@@ -10,7 +10,8 @@
             :quotes [\"]
             :sequence-separator " " :map-separator ", " :pair-separator " "
             :option-name ":%s" :option-assignment ":%s %s"
-            :ls-continue "(vis/ls … {%s})"}
+            :ls-continue "(vis/ls … {%s})"
+            :grep-continue "(vis/grep {… :offset %s})"}
  :catalog-help "Use (vis/doc 'namespace/tool) to read a contract."
  :extension-binding {"keywords" true}
  :bindings {"tools" {"symbol_items" true}
@@ -52,10 +53,14 @@
   "ui.patch" "(vis.ui/patch app patch)"
   "ui.close" "(vis.ui/close app ending)"}
  :overlays
- {"grep"
+ {"show" {:notes "Use `(vis/next-page page)` to continue or `(vis/all page)` to read the rest."}
+  "edit" {:notes "For a batch, give a sequence: `(vis/edit path [[old new] ...])`."}
+  "ls" {:notes "Examples: `(vis/ls [dir {:path other :depth 2}])`, `(vis/next-page page)`, `(:next-offset page)`, `(vis/pages page 10)`, `(vis/all page)` and `(vis/all page N)`."}
+  "grep"
   {:call "(vis/grep {:query q :paths [\"src\"] :context 1})"
    :text "Find a definition, a reference or a file. Search the whole repository or the named files and directories. Use one options map. `:query` takes a string or a vector of strings. The default is literal smart-case search with fuzzy file-name matches. Set `:is_regex true` to search content only with a regular expression. Use `:include` and `:exclude` to filter paths with globs. Set `:context 0` for locations only or `:is_files_only true` for match counts by file. Set `:limit` to cap a page. Only use `:offset` to continue the same query. Set `:is_hidden true` to include hidden paths. Use `:is_ignored true` only for ignored paths you need and restrict `:paths` to the relevant directory."
-   :result "Returns: A page of numbered hits, grouped by file. Print it with `(println page)`. `(vis/next-page page)` gives the next page or nil. `(:next-offset page)` gives its offset. Use `(vis/pages page 5)` to read at most five pages or `(vis/all page 5)` to join their text."}
+   :result "Returns: A page of numbered hits, grouped by file. Print it with `(println page)`. `(vis/next-page page)` gives the next page or nil. `(:next-offset page)` gives its offset. Use `(vis/pages page 5)` to read at most five pages."
+    :result-tail "Use `(vis/all page 5)` to read one text window of at most five pages."}
   "bash"
   {:call "(vis/bash command {:cwd dir})"
    :text "Start a command and return a handle at once. Use Clojure for file and data work. Use `(vis/wait sh 60000)` to wait without stopping a running command. Use `(vis/result sh 60000)` for its final result, `(vis/snapshot sh)` for its current state, or `(vis/logs sh {:lines 50})` for the last 50 log lines. To give input, use `(vis/send sh {:text \"y\" :is_enter true})`. Stop it with `(vis/cancel sh)`."

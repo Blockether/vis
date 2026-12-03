@@ -1,8 +1,6 @@
 (ns com.blockether.vis.internal.runtime.guest
   "The catalog and RPC operations shared by guest languages."
   (:require [charred.api :as json]
-            [clojure.edn :as edn]
-            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.walk :as walk]
             [com.blockether.vis.contract.wire :as wire]
@@ -17,6 +15,7 @@
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.foundation.shim-ls :as ls]
             [com.blockether.vis.internal.python.host :as host]
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.guest-file :as guest-file]
             [com.blockether.vis.internal.runtime.guest-render :as render]
             [com.blockether.vis.internal.runtime.guest-ui :as ui]
@@ -93,12 +92,19 @@
 
     (extension/with-context
       {:env environment}
-      (render/ls-reply #(json/read-json (door (wire/json-str %))) paths opts))))
+      (let [reply (render/ls-reply #(json/read-json (door (wire/json-str %))) paths opts)]
+        (if (contains? opts "max_pages")
+          (get-in reply ["__vis_page__" "text"])
+          reply)))))
 
 (defn- grep-page
-  [ctx spec]
-  (let [spec (options spec)]
-    (render/grep-reply (bound-call ctx "grep" [spec]) spec)))
+  [{:keys [python-tool] :as ctx} spec & [opts]]
+  (let [spec (options spec)
+        opts (options opts)
+        search (if python-tool #(python-tool "grep" [%]) #(bound-call ctx "grep" [%]))]
+    (if (contains? opts "max_pages")
+      (render/grep-window search spec opts)
+      (render/grep-reply (search spec) spec))))
 
 (defn- bash-capability!
   [{:keys [session] :as ctx} {:strs [id token]}]
@@ -137,17 +143,35 @@
 
         (fail! "Unknown Task operation.")))))
 
+(defn- log-page
+  [result handle opts]
+  (assoc-in (render/logs-reply result handle opts)
+    ["__vis_page__" "data" "out"] (get result "out")))
+
 (defn- logs
-  [ctx handle & [opts]]
-  (let [opts
-        (options opts)
+  [{:keys [python-tool] :as ctx} handle & [opts]]
+  (let [opts (options opts)]
+    (if python-tool
+      (let [read-logs #(wire/->wire (python-tool "_bash_logs" [(assoc %2 "id" %1)]))]
+        (if (contains? opts "max_pages")
+          (render/logs-window read-logs handle opts)
+          (log-page (read-logs handle opts) handle opts)))
+      (let [result (task-op ctx "logs" handle opts)]
+        (if (contains? opts "max_pages") (get result "out") (log-page result handle opts))))))
 
-        result
-        (task-op ctx "logs" handle opts)]
-
-    (assoc-in (render/logs-reply result handle opts)
-      ["__vis_page__" "data" "out"]
-      (get result "out"))))
+(defn python-page-result
+  "Wrap the first result of a paged Python tool. Other invocation forms keep their result."
+  [tool args value]
+  (let [[spec] args]
+    (if (and (= 1 (count args)) (map? spec))
+      (case tool
+        "grep" (if (string? value) (render/grep-reply value spec) value)
+        "_bash_logs" (let [result (wire/->wire value)]
+                       (if (and (map? result) (contains? result "out") (not (contains? spec "max_pages")))
+                         (log-page result (get spec "id") (dissoc spec "id"))
+                         value))
+        value)
+      value)))
 
 (defn- validate-timeout!
   [millis]
@@ -300,27 +324,62 @@
           file (.normalize (Paths/get ^String path (make-array String 0)))]
       (if (.startsWith file root) (or (not-empty (str (.relativize root file))) ".") path))))
 
+(defn- with-file-read
+  [ctx source mode validate! use-snapshot]
+  (if (true? (get source "__vis_file_pending__"))
+    (do (validate!)
+        (if-let [input (get source "path")]
+          (let [display (guest-file/path-spelling input)
+                path (if (str/starts-with? display "/")
+                       display
+                       (let [root (project-root ctx nil)
+                             separator (when-not (str/ends-with? root "/") "/")]
+                         (guest-file/path-spelling (str root separator display))))]
+            {"__vis_read__" {"limit" guest-file/max-text-bytes "mode" mode "path" path "input" display}})
+          {"__vis_path__" true}))
+    (use-snapshot (get source "__vis_file__"))))
+
 (defn- show-file
   [ctx source & [start end opts :as args]]
   (let [range-map? (and (= 1 (count args)) (map? start))
         opts (options (if range-map? start opts))
         start (cond range-map? (get opts "start" 1) (seq args) start :else 1)
         end (if range-map? (get opts "end") end)
-        limit (get opts "limit" 250)
-        file (get source "__vis_file__")
-        path (get file "path")
-        {:keys [text next-offset footer]} (guest-file/show-page (display-path ctx path) file start end limit)]
-    (render/page text next-offset
-                 (when next-offset {"tool" "show" "args" [path next-offset nil {"limit" limit}] "kwargs" nil})
-                 (if footer {"footer" footer} {}))))
+        limit (get opts "limit" 250)]
+    (with-file-read ctx source "read" #(guest-file/show-arguments start end limit opts)
+      (fn [file]
+        (let [display (or (get opts "display") (get file "input")
+                           (display-path ctx (get file "path")))
+              replay (cond-> {"limit" limit}
+                       (contains? opts "display") (assoc "display" display))
+              {:keys [text next-offset footer]} (guest-file/show-page display file start end limit opts)]
+          (if (contains? opts "max_pages")
+            (cond-> text footer (str "\n" footer))
+            (render/page text next-offset
+                         (when next-offset (render/request "show" [source next-offset nil replay] nil))
+                         (if footer {"footer" footer} {})
+                         (render/window-request "show" [source start end] replay))))))))
 
 (defn- edit-file
   [ctx source old & [new]]
-  (let [file (get source "__vis_file__")
-        path (get file "path")
-        {:keys [preview data expect]} (guest-file/edit-result (display-path ctx path) file old new)
-        value {"__vis_print__" nil "value" preview}]
-    (if data {"__vis_write__" {"path" path "data" data "expect" expect} "value" value} value)))
+  (with-file-read ctx source "write" #(guest-file/edit-arguments old new)
+    (fn [file]
+      (let [path (get file "path")
+            display (or (get file "input") (display-path ctx path))
+            {:keys [preview data expect read-changes?]} (guest-file/edit-result display file old new)
+            value {"__vis_print__" nil "value" preview}]
+        (cond read-changes? {"__vis_edit_arguments__" true}
+              data {"__vis_write__" {"path" path "data" data "expect" expect} "value" value}
+              :else value)))))
+
+(defn- file-reply [invoke]
+  (fn [& args]
+    (try (apply invoke args)
+         (catch clojure.lang.ExceptionInfo e
+           (let [{:keys [file/error-type file/argument-error]} (ex-data e)]
+             (cond error-type {"__vis_file_error__" {"kind" error-type "message" (ex-message e)}}
+                   argument-error {"__vis_edit_error__" argument-error}
+                   :else (throw e)))))))
 
 (defn- attachment-source
   [ctx source]
@@ -415,21 +474,19 @@
               (apply [])
               (get "__vis_mcp_catalog__")))))
 
-(declare descriptor qualified-name)
-
 (defn- mcp-rows
   [ctx id alias schemas]
   (when-let [door (mcp-lookup ctx)]
     (extension/with-context
       {:env (:environment ctx)}
-      (let [{:keys [naming]} (descriptor (:language ctx))
+      (let [{:keys [naming]} (guest-docs/descriptor (:language ctx))
             lookup #(json/read-json (door (wire/json-str (into [id "tool"] %))))
             schema-by-name (into {} (map (juxt #(get % "name") identity)) schemas)]
 
         (into {}
               (keep (fn [member]
                       (when-let [exact (get (lookup ["attribute" member]) "name")]
-                        (let [name (qualified-name naming alias member)
+                        (let [name (guest-docs/qualified-name naming alias member)
                               {:strs [description input_schema]} (get schema-by-name exact)
                               binding-id (str alias "." member)]
 
@@ -518,7 +575,9 @@
                     (remove #(contains? after %) (keys before))))
       value)))
 
-(declare list-tools find-tools tool-doc tool-contract)
+(declare list-tools find-tools tool-doc tool-contract page-call)
+
+(def ^:private grep-window-default 10)
 
 (defn- verb
   [id tag call description & {:keys [handler internal local params result options]}]
@@ -534,6 +593,11 @@
          (if (vector? call) {:ext.symbol/arglists call} {:ext.symbol/call call})
          options))
 
+(defn- documented-verb [id tag invoke & [options]]
+  (merge (guest-docs/shim-verbs id)
+         {:guest/handler invoke :ext.symbol/fn invoke :ext.symbol/tag tag}
+         options))
+
 (def verbs
   "Declarations for the guest operations that are not extension symbols."
   [(verb "guest.context"
@@ -547,6 +611,11 @@
          :internal true
          :handler (fn [_ rule request]
                     (ui/media-reply rule (options request))))
+   (verb "__vis_page_call__"
+         :observation {:pos ["request"]}
+         "Read a page or a window."
+         :internal true
+         :handler (file-reply #'page-call))
    (verb "tools"
          :observation {:pos []}
          "List the public tool names."
@@ -563,19 +632,11 @@
          :observation {:pos ["target"]}
          "Read the tool's callable contract."
          :handler #'tool-contract)
-   (verb "show"
-         :observation '[[path] [path start] [path start end]]
-         "Read UTF-8 lines. Both line numbers count from 1 and are inclusive."
-         :handler show-file
-         :options {:guest/files [0] :guest/file-limit guest-file/max-text-bytes}
-         :params [{:name "limit" :note "Lines per page."}]
-         :result "One page of numbered lines.")
-   (verb "edit"
-         :mutation {:pos ["path" "old"] :opt-pos ["new"]}
-         "Change a UTF-8 file. Each old string must occur once."
-         :handler edit-file
-         :options {:guest/files [0] :guest/file-limit guest-file/max-text-bytes}
-         :result "A short preview of the changed lines.")
+   (documented-verb "show" :observation (file-reply show-file)
+                    {:guest/files [0] :guest/file-limit guest-file/max-text-bytes :guest/file-mode "read"
+                      :guest/window-default nil})
+   (documented-verb "edit" :mutation (file-reply edit-file)
+                    {:guest/files [0] :guest/file-limit guest-file/max-text-bytes :guest/file-mode "write"})
    (verb
      "gather"
      :mutation '[[] [thunk & thunks]]
@@ -591,21 +652,20 @@
          :local true)
    (verb "all"
          :observation {:pos ["page"] :opt-pos ["max_pages"]}
-         "Join the text from these pages."
+         (str "Read one text window from this page. By default, grep reads up to "
+              grep-window-default " pages and other tools read to the end. "
+              "Give a positive count to set the limit or nil to read to the end.")
          :local true)
    (verb "defs"
          :observation {:opt-pos ["target"]}
          "List the session helpers and values, or read the entry for one name."
          :local true)
-   (verb "ls"
-         (:ext.symbol/tag ls/listing-symbol) {:opt-pos ["paths" "options"]}
-         "List paths through the Vis index."
-         :handler ls-page
-         :result "A page of tree text or, with as_paths, a flat vector of paths.")
+   (documented-verb "ls" (:ext.symbol/tag ls/listing-symbol) ls-page {:guest/window-default nil})
    (verb "grep"
          (:ext.symbol/tag editing/grep-symbol) {:pos ["spec"]}
          "Search the workspace with one options map."
          :handler grep-page
+         :options {:guest/window-default grep-window-default}
          :result "A page of numbered hits, grouped by file.")
    (verb "snapshot"
          :observation {:pos ["handle"]}
@@ -622,7 +682,8 @@
    (verb "logs"
          :observation {:pos ["handle"] :opt-pos ["options"]}
          "Read one shell log page."
-         :handler logs)
+         :handler logs
+         :options {:guest/window-default nil})
    (verb "wait"
          :observation {:pos ["handle"] :opt-pos ["millis"]}
          "Wait for a Task without stopping it."
@@ -636,27 +697,12 @@
          "Wait for any Task to finish. Do not stop pending Tasks."
          :handler wait-first
          :result "The done and pending handles.")
-   (verb "attach"
-         (artifact-tag "__vis_attach_page__") {:pos ["source"] :opt-pos ["options"]}
-         "Store bytes or a file, or open a live app. A large file stays on disk."
-         :handler attach-source
-         :options {:guest/files [0] :guest/file-limit mpl/max-capture-bytes})
-   (verb "attachments"
-         (artifact-tag "__vis_list_attachments__") {:opt-pos ["filename"]}
-         "List attachments, or the versions of one filename."
-         :handler attachments)
-   (verb "attachment"
-         (artifact-tag "__vis_get_attachment__") {:pos ["target"] :opt-pos ["version"]}
-         "Read an attachment descriptor."
-         :handler #(apply artifact-read %1 :get %&))
-   (verb "read-attachment"
-         (artifact-tag "__vis_read_attachment__") {:pos ["target"] :opt-pos ["version"]}
-         "Read the bytes of an attachment."
-         :handler #(apply artifact-read %1 :read %&))
-   (verb "show-attachment"
-         (artifact-tag "__vis_reinspect_attachment__") {:pos ["target"] :opt-pos ["version"]}
-         "Show an attached image to the model on the next request."
-         :handler #(apply artifact-read %1 :show %&))
+   (documented-verb "attach" (artifact-tag "__vis_attach_page__") attach-source
+                    {:guest/files [0] :guest/file-limit mpl/max-capture-bytes})
+   (documented-verb "attachments" (artifact-tag "__vis_list_attachments__") attachments)
+   (documented-verb "attachment" (artifact-tag "__vis_get_attachment__") #(apply artifact-read %1 :get %&))
+   (documented-verb "read-attachment" (artifact-tag "__vis_read_attachment__") #(apply artifact-read %1 :read %&))
+   (documented-verb "show-attachment" (artifact-tag "__vis_reinspect_attachment__") #(apply artifact-read %1 :show %&))
    (verb "mcp!"
          :mutation {:pos ["server"]}
          "Discover and bind the tools of an MCP server."
@@ -756,27 +802,6 @@
 
           [(extension/sym->py-name binding) {:ext ext :entry entry :binding binding}])))
 
-(defn- language-descriptor
-  [language]
-  (let [resource (when language (io/resource (str "vis-guest/" (name language) ".edn")))]
-    (when-not resource (fail! (str "No guest descriptor for " (pr-str language) ".")))
-    (edn/read-string (slurp resource))))
-
-(def ^:private descriptor (memoize language-descriptor))
-
-(defn- qualified-name [{:keys [separator]} namespace member]
-  (str namespace separator member))
-
-(defn- id-parts
-  [{:keys [id-separator]} ^String id]
-  (let [at (.lastIndexOf id ^String id-separator)]
-    (if (neg? at) [nil id] [(subs id 0 at) (subs id (+ at (count id-separator)))])))
-
-(defn- builtin-name
-  [{:keys [default-namespace builtin-namespaces] :as naming} id]
-  (let [[namespace member] (id-parts naming id)]
-    (qualified-name naming (get builtin-namespaces namespace (or namespace default-namespace)) member)))
-
 (defn- wire-member
   [{:keys [id-separator qualified-wire-separator wire-namespace-replacements wire-predicate-prefix]}
    namespace binding id]
@@ -791,68 +816,38 @@
 
 (defn- extension-name
   [{:keys [default-namespace] :as naming} binding id {owner-binding :binding :keys [ext]}]
-  (let [[namespace-id member] (id-parts naming id)
+  (let [[namespace-id member] (guest-docs/id-parts naming id)
         qualified (namespace binding)
         alias (extension/ext-alias-symbol ext)]
-    (cond qualified (qualified-name naming qualified (wire-member naming qualified binding id))
-          namespace-id (qualified-name naming namespace-id member)
-          alias (qualified-name naming alias
+    (cond qualified (guest-docs/qualified-name naming qualified (wire-member naming qualified binding id))
+          namespace-id (guest-docs/qualified-name naming namespace-id member)
+          alias (guest-docs/qualified-name naming alias
                                 (if-let [owner-namespace (namespace owner-binding)]
                                   (wire-member naming owner-namespace owner-binding id)
                                   id))
-          :else (qualified-name naming default-namespace id))))
-
-(defn- generic-call
-  [{:keys [generic-call]} name signature]
-  (when signature
-    (str/replace generic-call #"\{(name|signature)\}"
-                 (fn [[_ key]] (case key "name" name "signature" signature)))))
-
-(defn- binding-row
-  [id name local metadata page extra]
-  (let [body
-        (:text page)
-
-        doc
-        (when (some identity ((juxt :text :call :params :result) page))
-          (corpus/entry-text (assoc page :name name) "callable"))]
-
-    (merge {"id" id
-            "name" name
-            "local" local
-            "contract" metadata
-            "doc" doc
-            "body" (corpus/body-text body)}
-           extra)))
-
-(defn- tool-page
-  [{:keys [examples overlays] :as descriptor} id entry name]
-  (merge {:text (extension/symbol-doc-text entry)
-          :call (or (get examples id) (generic-call descriptor name (extension/symbol-signature entry)))
-          :params (extension/symbol-keys-line entry)
-          :result (extension/symbol-result-line entry)}
-         (get overlays id)))
+          :else (guest-docs/qualified-name naming default-namespace id))))
 
 (defn catalog
   "Return the SDK bindings for LANGUAGE and a map of admitted extension rows by door ID."
   [ctx language bound]
   (let [{:keys [naming bindings overlays extension-binding] :as descriptor}
-        (descriptor language)
+        (guest-docs/descriptor language)
 
         registered
         (registry ctx)
 
         rows
-        (keep (fn [{:guest/keys [id internal? local? files file-limit] :as entry}]
+        (keep (fn [{:guest/keys [id internal? local? files file-limit file-mode] :as entry}]
                 (when-not internal?
-                  (let [name (builtin-name naming id)]
-                    (binding-row id
+                  (let [name (guest-docs/builtin-name naming id)]
+                    (guest-docs/binding-row id
                                  name
                                  local?
                                  (extension/symbol-contract entry name)
-                                 (tool-page descriptor id entry name)
+                                 (guest-docs/tool-page descriptor id entry name)
                                  (cond-> (get bindings id)
-                                   (seq files) (assoc "files" files "file_limit" file-limit))))))
+                                   (seq files) (assoc "files" files "file_limit" file-limit)
+                                   file-mode (assoc "file_mode" file-mode))))))
               @declarations)
 
         ids
@@ -864,16 +859,16 @@
               (let [{:keys [entry] :as owner} (get registered id)]
                 (when-not (or (ids id) (str/starts-with? id "_") (:ext.symbol/hidden? entry))
                   (let [name (extension-name naming sym id owner)
-                        page (merge (tool-page descriptor id entry name)
+                        page (merge (guest-docs/tool-page descriptor id entry name)
                                     (into {}
                                           (filter (comp some? val))
                                           {:text (:doc row)
                                            :params (:keys row)
                                            :result (:result row)
-                                           :call (generic-call descriptor name (:signature row))})
+                                           :call (guest-docs/generic-call descriptor name (:signature row))})
                                     (get overlays id))]
 
-                    (binding-row id
+                    (guest-docs/binding-row id
                                  name
                                  false
                                  (or (:contract row) (extension/symbol-contract entry name))
@@ -918,7 +913,7 @@
 
 (defn- tool-doc
   [ctx & [target]]
-  (let [{:keys [catalog-help naming]} (descriptor (:language ctx))]
+  (let [{:keys [catalog-help naming]} (guest-docs/descriptor (:language ctx))]
     (if (nil? target)
       (str catalog-help "\n" (str/join "\n" (list-tools ctx)))
       (let [separator (:separator naming)
@@ -957,6 +952,20 @@
                 (when handler [id handler])))
         verbs))
 
+(defn- page-call
+  [ctx {:strs [door replay max_pages] :as request}]
+  (let [{:strs [tool args kwargs]} replay
+        {invoke :guest/handler default :guest/window-default}
+        (some #(when (and (= tool (:guest/id %)) (contains? % :guest/window-default)) %) verbs)]
+    (when-not (and invoke (vector? args) (or (nil? kwargs) (map? kwargs))
+                   (not (contains? kwargs "max_pages")))
+      (fail! "Invalid page replay."))
+    (case door
+      "page.next" (apply invoke ctx (host/call-args args kwargs))
+      "page.all" (let [count (render/page-count (if (contains? request "max_pages") max_pages default))]
+                   (apply invoke ctx (conj args (assoc kwargs "max_pages" count))))
+      (fail! "Unknown page operation."))))
+
 (defn handler
   "Return an admitted RPC handler. Read and write byte envelopes at this boundary."
   [ctx id]
@@ -965,5 +974,10 @@
                           (fn [ctx & args]
                             (bound-call ctx id args))))]
     (fn [& args]
-      (binding [render/*spelling* (some-> (:language ctx) descriptor :spelling)]
+      (binding [render/*spelling* (some-> (:language ctx) guest-docs/descriptor :spelling)]
         (encode-bytes (apply invoke ctx (map decode-bytes args)))))))
+
+(defn python-page-call
+  "Replay a Python page through the same door as the Babashka worker."
+  [ctx request]
+  ((handler ctx "__vis_page_call__") request))

@@ -465,12 +465,17 @@ class LocalBackend:
             pipe.write(args["text"].encode())
             pipe.flush()
         if op == "Bash.logs":
-            from blockether.vis._shell_windows import _read_log
+            from blockether.vis._shell_windows import _read_log, _read_log_window
 
             data = record.output.read_bytes()
-            tail, offset, cursor = _read_log(
-                data, args["offset"], args["limit"], args["lines"]
-            )
+            spec = data, args["offset"], args["limit"], args["lines"]
+            count = args["max_pages"]
+            if count is None:
+                tail, offset, cursor = _read_log(*spec)
+            else:
+                tail, offset, cursor = _read_log_window(
+                    *spec, None if count == "all" else count
+                )
             return {
                 "id": shell_id,
                 "stage": "logs",

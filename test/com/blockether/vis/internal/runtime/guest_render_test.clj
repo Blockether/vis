@@ -28,18 +28,25 @@
 
 (defn- next-ls
   [reply]
-  (let [{:strs [args kwargs]} (get-in reply ["__vis_page__" "next"])]
+  (let [{:strs [args kwargs]} (get-in reply ["__vis_page__" "next" "replay"])]
     (render/ls-reply list-rows (first args) kwargs nil)))
 
 (defdescribe
   page-test
   (it "packs page text, its cursor, the next request, and result fields"
-      (expect (= {"__vis_page__" {"text" "Last page" "next_offset" nil "next" nil "data" {}}}
-                 (render/page "Last page" nil nil)))
-      (let [next {"tool" "grep" "args" [{"offset" 50}] "kwargs" {}}]
+      (let [window (render/window-request "grep" [{"query" "one"}] {})
+            next {"tool" "grep" "args" [{"offset" 50}] "kwargs" {}}
+            all {"door" "page.all" "replay" window}]
+        (expect (= {"__vis_page__" {"text" "Last page" "next_offset" nil "next" nil "data" {} "all" all}}
+                   (render/page "Last page" nil nil {} window)))
         (expect (= {"__vis_page__"
-                    {"text" "First page" "next_offset" 50 "next" next "data" {"count" 50}}}
-                   (render/page "First page" 50 next {"count" 50}))))))
+                    {"text" "First page" "next_offset" 50
+                     "next" {"door" "page.next" "replay" next} "data" {"count" 50} "all" all}}
+                   (render/page "First page" 50 next {"count" 50} window)))))
+  (it "refuses to create a page without a host window"
+      (expect (= "The host did not supply a window for this page."
+                 (try (render/page "Text" nil nil {} nil)
+                      (catch clojure.lang.ExceptionInfo e (ex-message e)))))))
 
 (defdescribe
   ls-reply-test
@@ -52,12 +59,14 @@
 
         (expect (= {"text" "d  2d 1f  1-4 of 8\nb/ 2  c.txt\na/\n  1.txt  +2 more (2 .txt)"
                     "next_offset" 4
-                    "next" {"tool" "ls" "args" ["d"] "kwargs" {"depth" 2 "limit" 4 "offset" 4}}
+                    "next" {"door" "page.next" "replay" {"tool" "ls" "args" ["d"] "kwargs" {"depth" 2 "limit" 4 "offset" 4}}}
+                    "all" {"door" "page.all" "replay" {"tool" "ls" "args" ["d"] "kwargs" {"depth" 2 "limit" 4}}}
                     "data" {}}
                    (get first "__vis_page__")))
         (expect (= {"text" "d  2d 1f  5-8 of 8\na/\n  2.txt  3.txt\nb/\n  1.txt  2.txt"
                     "next_offset" nil
                     "next" nil
+                    "all" {"door" "page.all" "replay" {"tool" "ls" "args" ["d"] "kwargs" {"depth" 2 "limit" 4 "offset" 4}}}
                     "data" {}}
                    (get second "__vis_page__")))))
   (it
@@ -88,7 +97,7 @@
                  (get-in first ["__vis_page__" "text"])))
       (expect (= [2 2 nil] (get-in first ["__vis_page__" "next_offset"])))
       (expect (= {"tool" "ls" "args" [["d" spec]] "kwargs" (assoc opts "offset" [2 2])}
-                 (get-in first ["__vis_page__" "next"])))
+                 (get-in first ["__vis_page__" "next" "replay"])))
       (expect (= (str "d  2d 1f  3-4 of 8\nc.txt\na/\n  1.txt  +2 more (2 .txt)\n\n"
                       "e  0d 5f  3-4 of 5\nthree  four  +1 more (1 other)")
                  (get-in second ["__vis_page__" "text"])))
@@ -96,10 +105,11 @@
                  (get-in third ["__vis_page__" "text"])))
       (expect (= [6 nil] (get-in third ["__vis_page__" "next_offset"])))
       (expect (= {"tool" "ls" "args" [["d"]] "kwargs" (assoc opts "offset" [6])}
-                 (get-in third ["__vis_page__" "next"])))
+                 (get-in third ["__vis_page__" "next" "replay"])))
       (expect
         (=
-          {"text" "d  2d 1f  7-8 of 8\nb/\n  1.txt  2.txt" "next_offset" [nil] "next" nil "data" {}}
+          {"text" "d  2d 1f  7-8 of 8\nb/\n  1.txt  2.txt" "next_offset" [nil] "next" nil "data" {}
+            "all" {"door" "page.all" "replay" {"tool" "ls" "args" [["d"]] "kwargs" (assoc opts "offset" [6])}}}
           (get (next-ls third) "__vis_page__")))))
   (it "uses the last dot after a nonempty stem to count hidden file types"
       (doseq [[path names expected]
@@ -188,7 +198,7 @@
       (expect (= (str "d  2d 1f  1-1 of 8\na/ 3  +2 more (1 .txt, 1 dir)\n\n"
                       "f\none\n… stopped after 1 pages — more entries remain: "
                       "a higher max_pages, or limit=None.")
-                 (get-in (render/ls-reply list-rows ["d" "f"] {"limit" 1 "max_pages" 0} nil)
+                 (get-in (render/ls-reply list-rows ["d" "f"] {"limit" 1 "max_pages" 1} nil)
                          ["__vis_page__" "text"]))))
   (it "rejects a bad window before it lists files"
       (letfn [(message [opts]
@@ -255,11 +265,34 @@
       (expect (= {"text" text
                   "next_offset" 50
                   "data" {}
-                  "next" {"tool" "grep" "args" [{"query" "defdescribe" "offset" 50}] "kwargs" {}}}
+                  "next" {"door" "page.next" "replay" {"tool" "grep" "args" [{"query" "defdescribe" "offset" 50}] "kwargs" {}}}
+                  "all" {"door" "page.all" "replay" {"tool" "grep" "args" [spec] "kwargs" {}}}}
                  (get (render/grep-reply text spec) "__vis_page__"))))
     (let [text "grep 'defdescribe'  1 hit · 1 file\nfound next \"offset\": 50"]
-      (expect (= {"text" text "next_offset" nil "next" nil "data" {}}
+      (expect (= {"text" text "next_offset" nil "next" nil "data" {}
+                  "all" {"door" "page.all" "replay" {"tool" "grep" "args" [{"query" "defdescribe"}] "kwargs" {}}}}
                  (get (render/grep-reply text {"query" "defdescribe"}) "__vis_page__"))))))
+
+(defdescribe grep-window-test
+  (it "keeps the Python search headings and cap notice"
+      (let [first "grep 'a'  1 hit · 1 of 3 files  capped by limit, next \"offset\": 1\na:1"
+            second "grep 'a'  1 hit · 1 of 2 files  capped by limit, next \"offset\": 2\nb:1"
+            last "grep 'a'  1 hit · 1 file\nc:1"
+            calls (atom [])
+            spec {"query" "a" "limit" 1}
+            search (fn [spec]
+                     (let [offset (get spec "offset" 0)]
+                       (swap! calls conj offset)
+                       ([first second last] offset)))]
+        (expect (= (str first "\n" second
+                        "\n… stopped after 2 pages — more hits remain: "
+                        "grep({…, \"offset\": 2}), a higher max_pages, or a narrower search.")
+                   (render/grep-window search spec {"max_pages" 2})))
+        (expect (= [0 1] @calls))
+        (reset! calls [])
+        (expect (= (str second "\n" last)
+                   (render/grep-window search (assoc spec "offset" 1) {"max_pages" nil})))
+        (expect (= [1 2] @calls)))))
 
 (defdescribe
   logs-reply-test
@@ -274,7 +307,8 @@
                     "next_offset" 8
                     "data" (dissoc result "out")
                     "next"
-                    {"tool" "logs" "args" [handle] "kwargs" {"offset" 8 "lines" 2 "limit" 100}}}
+                    {"door" "page.next" "replay" {"tool" "logs" "args" [handle] "kwargs" {"offset" 8 "lines" 2 "limit" 100}}}
+                    "all" {"door" "page.all" "replay" {"tool" "logs" "args" [handle] "kwargs" {"offset" 0 "lines" 2 "limit" 100}}}}
                    (get (render/logs-reply result handle {"offset" 0 "lines" 2 "limit" 100})
                         "__vis_page__")))))
   (it "uses the window start for a backward page even when it reaches the end of the log"
@@ -282,7 +316,8 @@
         (expect (= {"text" "two\n"
                     "next_offset" 4
                     "data" (dissoc result "out")
-                    "next" {"tool" "logs" "args" ["capture"] "kwargs" {"lines" -1 "offset" 4}}}
+                    "next" {"door" "page.next" "replay" {"tool" "logs" "args" ["capture"] "kwargs" {"lines" -1 "offset" 4}}}
+                    "all" {"door" "page.all" "replay" {"tool" "logs" "args" ["capture"] "kwargs" {"lines" -1 "offset" 8}}}}
                    (get (render/logs-reply result "capture" {"lines" -1 "offset" 8})
                         "__vis_page__")))))
   (it "ends the page walk at EOF or when the cursor is absent or stalled"
@@ -291,9 +326,21 @@
                              [{"offset" 1 "next_offset" 0} {"offset" 0}]
                              [{"offset" 4} {"offset" 4 "lines" -1}]
                              [{"offset" 0} {"offset" 4 "lines" -1}] [{} {"offset" 4 "lines" -1}]]]
-        (expect (= {"text" "one\n" "next_offset" nil "next" nil "data" fields}
+        (expect (= {"text" "one\n" "next_offset" nil "next" nil "data" fields
+                    "all" {"door" "page.all" "replay" {"tool" "logs" "args" ["capture"] "kwargs" opts}}}
                    (get (render/logs-reply (assoc fields "out" "one\n") "capture" opts)
                         "__vis_page__"))))))
+
+(defdescribe logs-window-test
+  (it "keeps chunk whitespace and starts at the saved cursor"
+      (let [reads (atom [])
+            read-log (fn [handle {:strs [offset] :as opts}]
+                       (swap! reads conj [handle opts])
+                       (if (= offset 3)
+                         {"out" "one\n" "offset" 3 "next_offset" 7 "is_eof" false}
+                         {"out" "two\n" "offset" 7 "next_offset" 11 "is_eof" true}))]
+        (expect (= "one\ntwo\n" (render/logs-window read-log "capture" {"offset" 3 "max_pages" 2})))
+        (expect (= [["capture" {"offset" 3}] ["capture" {"offset" 7}]] @reads)))))
 
 (defdescribe
   attachment-reply-test
@@ -396,3 +443,28 @@
             "[Attached: geodata.txt] 1.5 MB kept on disk as a reference: /work/geodata.txt Raw data"
             "value" row}
            (render/attachment-reference-reply row))))))
+
+
+(defdescribe page-window-counts
+  (it "uses the same count rule for directory, search and log windows"
+      (let [listing #(get-in (render/ls-reply list-rows "d" {"limit" 1 "max_pages" %} nil)
+                             ["__vis_page__" "text"])
+            search (fn [spec] (if (get spec "offset") "second" "first next \"offset\": 1"))
+            grep #(render/grep-window search {"query" "x"} {"max_pages" %})
+            read-log (fn [_ opts]
+                       (if (get opts "offset")
+                         {"out" "second\n" "offset" 1 "is_eof" true}
+                         {"out" "first\n" "offset" 0 "next_offset" 1}))
+            logs #(render/logs-window read-log "capture" {"max_pages" %})]
+        (expect (str/includes? (listing nil) "c.txt"))
+        (expect (str/includes? (listing 1) "stopped after 1 pages"))
+        (expect (str/ends-with? (grep nil) "\nsecond"))
+        (expect (str/includes? (grep 1) "stopped after 1 pages"))
+        (expect (= "first\nsecond\n" (logs nil)))
+        (expect (= "first\n" (logs 1)))
+        (doseq [window [listing grep logs]
+                count [0 -3 0.5 "2" false]]
+          (expect (= ["ValueError" "The page count must be positive."]
+                     (try (window count)
+                          (catch clojure.lang.ExceptionInfo e
+                            [(:file/error-type (ex-data e)) (ex-message e)]))))))))

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Generator, Mapping, Sequence
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 import blockether.vis as _vis
 from blockether.vis._contracts import validate
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis._shell_result import AsyncBashResult, BashResult
+from blockether.vis._shell_result import AsyncBashResult, BashResult, _log_page_count
 from blockether.vis._types_generated import BashLogPage
 
 
@@ -29,13 +29,17 @@ def _shell_result(raw: Any, maker: Maker) -> BashResult | None:
     if maker.flavor == "async":
         return AsyncBashResult(raw, shell.logs)
 
-    def read_logs(options: Mapping[str, int]) -> Mapping[str, Any]:
+    def read_logs(options: Mapping[str, int | None]) -> Mapping[str, Any]:
+        count: int | Literal["all"] | None = options.get("max_pages")
+        if count is None and "max_pages" in options:
+            count = "all"
         return cast(
             Mapping[str, Any],
             shell.logs(
                 options.get("offset"),
                 lines=options.get("lines"),
                 limit=options.get("limit"),
+                max_pages=count,
             ),
         )
 
@@ -84,6 +88,8 @@ def _validate_logs(args: dict[str, Any]) -> None:
             raise ValueError(f"Bash log {name} must be a whole 64-bit integer")
     if args["limit"] is not None and args["limit"] < 0:
         raise ValueError("Bash log limit must not be negative")
+    if args["max_pages"] != "all":
+        _log_page_count(args["max_pages"])
 
 
 class Bash(Entity):
@@ -159,8 +165,13 @@ class Bash(Entity):
         *,
         lines: int | None = None,
         limit: int | None = None,
+        max_pages: int | Literal["all"] | None = None,
     ) -> BashLogPage:
-        """Read a byte and line window. A negative offset reads from the end."""
+        """Read a byte and line window. A negative offset reads from the end.
+
+        Give a positive page count or ``"all"`` to get the window text in one call.
+        The offsets and end flag then describe the last page.
+        """
         ...
 
     @operation("Bash.type", kind="method")

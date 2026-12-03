@@ -4,18 +4,9 @@
       "apropos": "META-INF/vis/apropos/docs.json",
       "register": "com.blockether.vis.internal.foundation.core/register!"
     },
-    {
-      "apropos": "META-INF/vis/apropos/shim-attach.json",
-      "register": "com.blockether.vis.internal.foundation.shim-attach/register!"
-    },
-    {
-      "apropos": "META-INF/vis/apropos/shim-ls.json",
-      "register": "com.blockether.vis.internal.foundation.shim-ls/register!"
-    },
-    {
-      "apropos": "META-INF/vis/apropos/shim-file.json",
-      "register": "com.blockether.vis.internal.foundation.shim-file/register!"
-    },
+    "com.blockether.vis.internal.foundation.shim-attach/register!",
+    "com.blockether.vis.internal.foundation.shim-ls/register!",
+    "com.blockether.vis.internal.foundation.shim-file/register!",
     {
       "apropos": "META-INF/vis/apropos/mcp.json",
       "register": "com.blockether.vis.internal.foundation.mcp.core/register!"

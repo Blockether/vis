@@ -21,7 +21,7 @@
           (expect (string? (:text e)))
           (expect (not (str/blank? (:text e))))
           (expect (contains? dc/kinds (:kind e)) (str (:name e) " carries no kind"))
-          (expect (empty? (dissoc e :name :text :call :kind)))))))
+          (expect (empty? (dissoc e :name :text :call :params :kind)))))))
 
 (defdescribe
   skill-entries-test

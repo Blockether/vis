@@ -768,7 +768,18 @@
                 "type": "integer",
                 "minimum": 0
               },
-              "description": "The maximum number of log bytes to return."
+              "description": "The maximum number of log bytes in each page."
+            },
+            {
+              "name": "max_pages",
+              "in": "query",
+              "schema": {
+                "oneOf": [
+                  {"type": "integer", "minimum": 1},
+                  {"type": "string", "const": "all"}
+                ]
+              },
+              "description": "The maximum number of pages in one window, or all to read until the end of the window. Omit for one page."
             }
           ],
           "statuses": {
@@ -785,7 +796,7 @@
               "description": "The session or bash process is not available."
             },
             "200": {
-              "description": "One page of log text and offsets."
+              "description": "Log text with the offsets of the last page."
             }
           },
           "tag": "observation",

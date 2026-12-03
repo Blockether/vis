@@ -46,7 +46,7 @@ from typing import (
 from blockether.vis import _contracts
 from blockether.vis._wire import _SignalWire
 
-from ._shell_windows import _LOG_PAGE_CAP_BYTES, _read_log
+from ._shell_windows import _LOG_PAGE_CAP_BYTES, _read_log, _read_log_window
 
 if TYPE_CHECKING:
     from blockether.vis._host_protocol import Host
@@ -1156,7 +1156,12 @@ def shell_task(
         lines = _whole(_shell_option(opts, "lines", "n", "tail"), "lines")
         limit = _not_negative(_shell_option(opts, "limit", "bytes"), "limit")
         raw = run.log()
-        out, start, end = _read_log(raw, offset, limit, lines)
+        if "max_pages" in opts:
+            out, start, end = _read_log_window(
+                raw, offset, limit, lines, opts["max_pages"]
+            )
+        else:
+            out, start, end = _read_log(raw, offset, limit, lines)
         return _result(
             run, "logs", out=out, offset=start, next_offset=end, is_eof=end >= len(raw)
         )

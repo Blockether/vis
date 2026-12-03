@@ -15,6 +15,7 @@
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.foundation.shim-ls :as shim-ls]
             [com.blockether.vis.internal.python.host :as host]
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.workspace.core :as workspace]))
 
@@ -226,20 +227,10 @@
           :params keys :result result}
          (case id
            "grep"
-           {:call "(vis/grep {:query q :paths [\"src\"] :context 1})"
-            :text (str "Find a definition, a reference or a file. Search the whole repository or the named "
-                       "files and directories. Use one options map. `:query` takes a string or a vector of "
-                       "strings. The default is literal smart-case search with fuzzy file-name matches. "
-                       "Set `:is_regex true` to search content only with a regular expression. "
-                       "Use `:include` and `:exclude` to filter paths with globs. "
-                       "Set `:context 0` for locations only or `:is_files_only true` for match counts by file. "
-                       "Set `:limit` to cap a page. Only use `:offset` to continue the same query. "
-                       "Set `:is_hidden true` to include hidden paths. Use `:is_ignored true` only for "
-                       "ignored paths you need and restrict `:paths` to the relevant directory.")
-            :result (str "Returns: A page of numbered hits, grouped by file. Print it with `(println page)`. "
-                         "`(vis/next-page page)` gives the next page or nil. `(:next-offset page)` gives its "
-                         "offset. Use `(vis/pages page 5)` to read at most five pages or `(vis/all page 5)` "
-                         "to join their text.")}
+           (let [descriptor (assoc-in (guest-docs/descriptor :clojure) [:overlays id :result-tail]
+                                      "Use `(vis/all page 5)` to join their text.")]
+             (select-keys (guest-docs/tool-page descriptor id editing/grep-symbol name)
+                          [:call :text :result]))
 
            "bash"
            {:call "(vis/bash command {:cwd dir})"

@@ -78,7 +78,8 @@
 (defn- observe [root source tool f]
   (try (f)
        (catch clojure.lang.ExceptionInfo error
-         (cond-> {"message" (str/replace (ex-message error) root "<root>")}
+         (cond-> {"message" (str/replace (ex-message error) root "<root>")
+                   "error_type" (:file/error-type (ex-data error))}
            (= "edit" tool) (assoc "file" source)))))
 
 (defn- pure-answer [path file source {:strs [tool start end limit old new]}]
@@ -89,7 +90,12 @@
              (edit-answer source preview data))))
 
 (defn- rpc-answer [root file source {:strs [tool start end limit old new]}]
-  (let [handler (guest/handler {:environment {:workspace/root root}} tool)
+  (let [invoke (guest/handler {:environment {:workspace/root root}} tool)
+        handler (fn [& args]
+                  (let [reply (apply invoke args)]
+                    (if-let [{:strs [kind message]} (get reply "__vis_file_error__")]
+                      (throw (ex-info message {:file/error-type kind}))
+                      reply)))
         arg {"__vis_file__" (if-let [data (get file "data")]
                               (assoc file "data" {"__vis_bytes__" (encode-bytes data)})
                               file)}]
@@ -97,9 +103,11 @@
       "show" (let [page (get (handler arg {"start" start "end" end "limit" limit}) "__vis_page__")
                    next-offset (get page "next_offset")]
                (expect (= (when next-offset {"tool" "show"
-                                             "args" [(get file "path") next-offset nil {"limit" limit}]
+                                             "args" [arg next-offset nil {"limit" limit}]
                                              "kwargs" nil})
-                          (get page "next")))
+                          (get-in page ["next" "replay"])))
+               (expect (= {"tool" "show" "args" [arg start end] "kwargs" {"limit" limit}}
+                          (get-in page ["all" "replay"])))
                (page-answer (get page "text") next-offset (get-in page ["data" "footer"])))
       "edit" (let [result (handler arg old new)
                    data (get-in result ["__vis_write__" "data" "__vis_bytes__"])
@@ -112,12 +120,30 @@
       (let [{:strs [path cases]} (json/read-json (slurp (io/resource "vis-contract/fixtures/file-verbs.json")
                                                      :encoding "UTF-8"))
             root (.getCanonicalPath (io/file "target/file-verb-fixture"))]
-        (doseq [{case-name "name" source "file" {:strs [tool] :as call} "call" expected "expect"} cases]
+        (doseq [{case-name "name" source "file" {:strs [tool] :as call} "call" expected "expect" python-only "python_only" :as row} cases
+                :when (not (or python-only (get row "path_conversion_fails") (get row "changes_conversion_fails")))]
           (let [{:strs [state base64 text]} source
                 data (cond base64 (decode-bytes base64) text (utf8 text))
-                file (cond-> {"path" (str (io/file root path)) "state" (or state "ok")}
-                       data (assoc "size" (alength ^bytes data) "data" data))]
-            (expect (= expected (observe root source tool #(pure-answer path file source call)))
+                file (if (nil? (get row "input_path" path))
+                       {"path" nil "name" "" "size" nil "state" "error"
+                        "error" {"kind" "TypeError"
+                                 "message" "argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'NoneType'"}}
+                       (cond-> {"path" (str (io/file root path)) "input" (file/path-spelling (get row "input_path" path)) "state" (or state "ok")}
+                         data (assoc "size" (alength ^bytes data) "data" data)))]
+            (expect (= (dissoc expected "window")
+                       (observe root source tool #(pure-answer (file/path-spelling (get row "input_path" path)) file source call)))
                     (str case-name " (pure)"))
-            (expect (= expected (observe root source tool #(rpc-answer root file source call)))
+            (expect (= (dissoc expected "window")
+                       (observe root source tool #(rpc-answer root file source call)))
                     (str case-name " (RPC)")))))))
+
+
+(defdescribe show-window-counts
+  (it "reads an unbounded or bounded window and refuses other counts"
+      (let [window #((guest/handler {} "show") {"__vis_file__" (content "a\nb\nc")} 1 nil
+                     {"limit" 1 "max_pages" %})]
+        (expect (str/ends-with? (window nil) "3│ c"))
+        (expect (str/ends-with? (window 1) "… more lines remain; next starts at 2."))
+        (doseq [count [0 -3 0.5 "2" false]]
+          (expect (= {"kind" "ValueError" "message" "The page count must be positive."}
+                     (get (window count) "__vis_file_error__")))))))

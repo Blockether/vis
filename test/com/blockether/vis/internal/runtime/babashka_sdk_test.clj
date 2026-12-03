@@ -13,16 +13,21 @@
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.guest :as sdk]
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
+            [com.blockether.vis.internal.runtime.guest-file-fixture :as fixture-file]
             [com.blockether.vis.internal.runtime.python :as python]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.task :as task]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [defdescribe expect it]])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]
+  (:import [java.io RandomAccessFile]
+           [java.nio.file CopyOption FileSystemException Files LinkOption StandardCopyOption]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]
+           [java.util Base64]
            [java.util.concurrent CountDownLatch TimeUnit]))
 
 (defn- package-file
@@ -166,8 +171,10 @@
                (block! env
                        (str "(let [f " path " p (vis/show f {:limit 1})] "
                             "(spit f \"first\\r\\nsecond-reopened\\r\\nthird\\r\\n\") "
-                            "(println (clojure.string/includes? (str (vis/next-page p)) \"2│ second-reopened\") "
-                            "(clojure.string/ends-with? (vis/all p 1) \"… more lines remain; next starts at 2.\")))"))))
+                            "(println (clojure.string/includes? (str (vis/next-page p)) \"2│ second\") "
+                            "(and (clojure.string/includes? (vis/all p) \"2│ second\") "
+                             "(not (clojure.string/includes? (vis/all p) \"second-reopened\")) "
+                             "(clojure.string/ends-with? (vis/all p 1) \"… more lines remain; next starts at 2.\"))))"))))
     (spit file "first\r\nsecond\r\nthird\r\n")
     (expect (= "2│ changed\n3│ again\n"
                (block! env
@@ -178,8 +185,9 @@
                                   (let [invoke (handler ctx tool)]
                                     (if (= "edit" tool)
                                       (fn [& args]
-                                        (assoc-in (apply invoke args) ["__vis_write__" "expect"]
-                                                  (apply str (repeat 64 "0"))))
+                                        (let [reply (apply invoke args)]
+                                          (cond-> reply (contains? reply "__vis_write__")
+                                            (assoc-in ["__vis_write__" "expect"] (apply str (repeat 64 "0"))))))
                                       invoke)))]
         (expect (= (str (.getPath file) ": file changed during the call; no edit was written.\n")
                    (block! env (str "(try (vis/edit " path " \"changed\" \"must not write\") "
@@ -471,11 +479,335 @@
                           (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env))))))))
       (finally (checkpoint/delete-tree! dir)))))
 
+(defn- window-code
+  [runtime-id]
+  (if (= "python" runtime-id)
+    (str "import json\n"
+         "s = next(show('./pages//./a.txt', limit=1))\n"
+         "l = ls('pages', limit=1, offset=0)\n"
+         "g = await grep({'query': 'window-test', 'paths': ['pages'], 'limit': 1, 'context': 0})\n"
+         "def invalid(p, size):\n"
+         "    try: p.all(size)\n"
+         "    except ValueError as ex: return str(ex)\n"
+         "print(json.dumps([[str(p.all()), str(p.all(3)), str(p.all(None)), str(next(p)), "
+         "[invalid(p, size) for size in (0, -1, True, 1.5, '2')]] for p in (s, l, g)]))")
+    (str "(require '[cheshire.core :as json]) "
+         "(let [s (vis/next-page (vis/show \"./pages//./a.txt\" {:limit 1})) "
+         "l (vis/ls \"pages\" {:limit 1 :offset 0}) "
+         "g (vis/grep {:query \"window-test\" :paths [\"pages\"] :limit 1 :context 0}) "
+         "invalid (fn [p size] (try (vis/all p size) (catch Exception e (ex-message e))))] "
+         "(println (json/generate-string (mapv (fn [p] [(vis/all p) (vis/all p 3) (vis/all p nil) "
+         "(str (vis/next-page p)) (mapv #(invalid p %) [0 -1 true 1.5 \"2\"])]) [s l g]))))")))
+
+(defn- window-hint [language tool cursor]
+  (let [{:keys [option-name option-assignment ls-continue grep-continue] :as spelling}
+        (:spelling (guest-docs/descriptor language))
+        max-pages (format option-name "max_pages")]
+    (case tool
+      :ls (str (format ls-continue (format option-assignment "offset" cursor))
+               ", a higher " max-pages ", or " (format option-assignment "limit" (:nil spelling)) ".")
+      :grep (str (format grep-continue cursor) ", a higher " max-pages ", or a narrower search."))))
+
+(defn- map-window-hint [text tool cursor]
+  (let [from (window-hint :clojure tool cursor)
+        to (window-hint :python tool cursor)]
+    (expect (str/ends-with? text from))
+    (str (subs text 0 (- (count text) (count from))) to)))
+
+(defn- read-windows!
+  [router dir runtime-id]
+  (let [env (environment/create-environment router {:runtime-id runtime-id
+                                                    :db (str (io/file dir "windows.db"))})]
+    (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+         (json/read-json (block! env (window-code runtime-id)))
+         (finally (environment/dispose-environment! env)
+                  (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
+
+(defn- check-window-parity!
+  [archive]
+  (let [dir (.toFile (Files/createTempDirectory "vis-bb-windows-" (make-array FileAttribute 0)))
+        router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
+                                   :models [{:name "model"}]}])
+        handler sdk/handler
+        calls (atom {})]
+    (try
+      (spit (io/file dir "vis.yml") "jail:\n  enabled: true\n")
+      (.mkdir (io/file dir "pages"))
+      (spit (io/file dir "pages/a.txt") (str "first\nwindow-test\n" (apply str (repeat 9 "show-line\n")) "last-line\n"))
+      (doseq [name ["b" "c" "d" "e" "f" "g" "h" "i" "j" "k"]]
+        (spit (io/file dir "pages" (str name ".txt")) "window-test\n"))
+      (binding [workspace/*workspace-root* (str dir)
+                runtime/*adapters* (atom {"python" python/adapter "babashka" babashka/adapter})]
+        (runtime/install! babashka/adapter {:archive archive})
+        (let [[python babashka]
+              (with-redefs [sdk/handler (fn [ctx tool]
+                                          (let [invoke (handler ctx tool)]
+                                            (if (= "__vis_page_call__" tool)
+                                              (fn [request]
+                                                (swap! calls update (:language ctx) (fnil conj [])
+                                                       [(get request "door") (get-in request ["replay" "tool"])])
+                                                (invoke request))
+                                              invoke)))]
+                (mapv #(read-windows! router dir %) ["python" "babashka"]))]
+          (doseq [language [:python :clojure]]
+            (expect (= {["page.next" "show"] 2 ["page.next" "ls"] 1 ["page.next" "grep"] 1
+                        ["page.all" "show"] 8 ["page.all" "ls"] 8 ["page.all" "grep"] 8}
+                       (frequencies (get @calls language)))))
+          (expect (= python (-> babashka
+                                (update-in [1 1] map-window-hint :ls 3)
+                                (update-in [2 0] map-window-hint :grep 10)
+                                (update-in [2 1] map-window-hint :grep 3))))
+          (expect (str/ends-with? (get-in python [0 1]) "… more lines remain; next starts at 5."))
+          (expect (= (get-in python [0 0]) (get-in python [0 2])))
+          (expect (= (get-in python [1 0]) (get-in python [1 2])))
+          (expect (str/includes? (get-in python [1 1]) "stopped after 3 pages"))
+          (expect (str/includes? (get-in python [2 0]) "stopped after 10 pages"))
+          (expect (str/includes? (get-in python [2 1]) "stopped after 3 pages"))
+          (expect (= 11 (count (re-seq #"(?m)^grep .*  1 hit ·" (get-in python [2 2])))))
+          (doseq [row python]
+            (expect (= (repeat 5 "The page count must be positive.") (last row))))))
+      (finally (checkpoint/delete-tree! dir)))))
+
+(defn- run-file-case! [env ^java.io.File dir path {:strs [call file] :as row}]
+  (let [target (io/file dir (get row "target_path" path))
+        state (get file "state")
+        tool (get call "tool")
+        input (if (get row "path_conversion_fails")
+                '(reify Object (toString [_] (throw (ex-info "path conversion happened" {:file/error-type "LookupError"}))))
+                (get row "input_path" path))
+        old (if (get row "changes_conversion_fails")
+              {"__vis_edit_arguments__" true}
+              (get call "old"))
+        invocation (case tool
+                     "show" (str "(vis/show " (pr-str input) " " (pr-str (update-keys (dissoc call "tool") keyword)) ")")
+                     "edit" (str "(vis/edit " (pr-str input) " " (pr-str old)
+                                 " " (pr-str (when-not (get row "changes_conversion_fails") (get call "new"))) ")"))
+        invocation (if (get row "changes_conversion_fails")
+                     (str "(do " invocation " (vis/edit " (pr-str input)
+                          " {\"__vis_edit_pairs__\" [{\"__vis_edit_error__\" 0}]}))")
+                     invocation)
+        result (str "(require '[cheshire.core :as json]) (println (json/generate-string "
+                    "(try (let [r " invocation "] "
+                    (case tool
+                      "show" (str "(let [text (str r) off (:next-offset r)] "
+                                  "{\"text\" text \"next_offset\" off \"footer\" "
+                                  "(when off (subs (vis/all r 1) (inc (count text))))"
+                                   (when (get-in row ["expect" "window"]) " \"window\" (vis/all r)") "})")
+                      "edit" (if (get row "changes_conversion_fails")
+                                (str "(if (= {\"__vis_edit_error__\" 0} r) "
+                                     "{\"error_type\" \"LookupError\" \"message\" \"pairs were read\"} "
+                                     "{\"preview\" (str r)})")
+                                "{\"preview\" (str r)}"))
+                    ") (catch Exception e {\"error_type\" (:file/error-type (ex-data e)) \"message\" (ex-message e)}))))")]
+    (io/make-parents target)
+    (when-let [directory (get row "make_directory")]
+      (.mkdir (io/file dir directory)))
+    (try (cond (= "directory" state) (.mkdir target)
+               (= "large" state) (with-open [f (RandomAccessFile. target "rw")] (.setLength f 16777217))
+               (contains? file "text") (spit target (get file "text") :encoding "UTF-8")
+               (contains? file "base64") (Files/write (.toPath target) (.decode (Base64/getDecoder) ^String (get file "base64"))
+                                                       (make-array java.nio.file.OpenOption 0)))
+         (let [run! #(block! env result)
+               observed (json/read-json (if (= "fifo" state) (fixture-file/with-fifo! target run!) (run!)))
+               after (cond (= "fifo" state) file
+                           (.isDirectory target) {"state" "directory"}
+                           (not (.exists target)) {"state" "missing"}
+                           (= "large" state) (do (expect (= 16777217 (.length target))) file)
+                           (contains? file "base64") {"base64" (.encodeToString (Base64/getEncoder) (Files/readAllBytes (.toPath target)))}
+                           :else {"text" (slurp target :encoding "UTF-8")})]
+           (cond-> observed
+             (contains? observed "message") (update "message" str/replace (.getPath dir) "<root>")
+             (= "edit" tool) (assoc "file" after)))
+         (finally (Files/deleteIfExists (.toPath target))))))
+
+(defn- check-file-cases! [archive]
+  (let [dir (.getCanonicalFile (.toFile (Files/createTempDirectory "vis-bb-file-cases-" (make-array FileAttribute 0))))
+        router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
+                                   :models [{:name "model"}]}])
+        {:strs [path cases]} (json/read-json (slurp (io/resource "vis-contract/fixtures/file-verbs.json") :encoding "UTF-8"))]
+    (try (binding [workspace/*workspace-root* (str dir)
+                   runtime/*adapters* (atom {"babashka" babashka/adapter})]
+           (runtime/install! babashka/adapter {:archive archive})
+           (let [env (environment/create-environment router {:runtime-id "babashka" :db (str dir "/file-cases.db")})]
+             (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+                  (doseq [row cases :when (not (get row "python_only"))]
+                    (expect (= (get row "expect") (run-file-case! env dir path row)) (get row "name")))
+                  (finally (environment/dispose-environment! env)
+                           (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
+         (finally (checkpoint/delete-tree! dir)))))
+
+(defn- check-file-primitives! [archive]
+  (let [parent (.toPath (io/file "target"))
+        ;; The OS temporary directory has its own write grant. Test the narrow grant outside it.
+        root (.getCanonicalFile (.toFile (Files/createTempDirectory parent "vis-bb-file-primitives-" (make-array FileAttribute 0))))
+        path (.getPath root)
+        grants (fixture-file/exact-grants path)
+        adapter (runtime/new-variant babashka/adapter {})
+        installed (runtime/install! adapter {:archive archive})]
+    (try
+      (doseq [limited? [false true]]
+        (let [env {:session-id (str (random-uuid))
+                   :workspace/root path
+                   :jail-policy-fn (constantly {:allow-read [path]
+                                                :allow-read-write (if limited? grants [path])
+                                                :write-limited? limited?
+                                                :net-enabled? false})}
+              context (runtime/start! adapter {:environment env})]
+          (try
+            (fixture-file/check-primitives!
+              path limited?
+              (fn [tool path]
+                (let [call (case tool
+                             "show" (str "(vis/show " (pr-str path) ")")
+                             "edit" (str "(vis/edit " (pr-str path) " \"old\" \"new\")"))
+                      result (runtime/eval-block! adapter env
+                               (str "(require '[cheshire.core :as json]) "
+                                    "(println (json/generate-string (try " call " nil "
+                                    "(catch Exception e (or (:file/error-type (ex-data e)) (ex-message e))))))")
+                               {:runtime/context context})]
+                  (expect (nil? (:error result)) (pr-str (:error result)))
+                  (json/read-json (:stdout result)))))
+            (finally (runtime/cancel! adapter context false)))))
+      (finally (checkpoint/delete-tree! installed)
+               (checkpoint/delete-tree! root)))))
+
+(defdescribe file-primitives
+  (it "edits the open file when Babashka cannot create a temporary sibling on a read-only mount"
+      ;; Load the guest on the JVM because SCI cannot construct FileSystemException.
+      (load-file "packages/vis-runtime-babashka/vis.clj")
+      (let [file-info (ns-resolve 'vis 'file-info)
+            commit! (ns-resolve 'vis 'commit-file!)
+            create-temp (ns-resolve 'vis 'create-sibling-temp)
+            dir (Files/createTempDirectory "vis-edit-erofs-" (make-array FileAttribute 0))
+            file (.toFile (.resolve dir "rows.txt"))
+            opened (volatile! [])]
+        (try
+          (spit file "old")
+          (with-open [descriptor (RandomAccessFile. file "r")]
+            (let [[info snapshot] (file-info file 128 "write" opened)]
+              (with-redefs-fn {create-temp (fn [_] (throw (FileSystemException. (str dir) nil "Read-only file system")))}
+                #(commit! {"path" (get info "path")
+                           "data" {"__vis_bytes__" "bmV3"}
+                           "expect" (util/sha256-hex (.getBytes "old" "UTF-8"))}
+                          snapshot)))
+            (expect (= "new" (slurp file)))
+            (expect (= "new" (.readLine descriptor))))
+          (finally (doseq [f @opened] (.close ^java.io.Closeable f))
+                   (checkpoint/delete-tree! (.toFile dir))))))
+  (when-let [archive (package-file)]
+    (it "runs the shared file primitive cases in the Babashka sandbox"
+        (check-file-primitives! archive))))
+
 (defdescribe
   babashka-sdk
   (when-let [archive (package-file)]
+    (it "keeps the shared file cases in the Babashka sandbox"
+        (check-file-cases! archive))
+    (it "reads the same windows as Python with one call per Babashka window"
+        (check-window-parity! archive))
+    (it "uses the original Babashka file snapshot after a change or removal"
+        (let [^java.io.File dir (.toFile (Files/createTempDirectory "vis-bb-snapshot-" (make-array FileAttribute 0)))
+              file (io/file dir "rows.txt")
+              router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
+                                         :models [{:name "model"}]}])]
+          (try
+            (binding [workspace/*workspace-root* (str dir)
+                      runtime/*adapters* (atom {"babashka" babashka/adapter})]
+              (runtime/install! babashka/adapter {:archive archive})
+              (let [env (environment/create-environment router {:runtime-id "babashka" :db (str (io/file dir "snapshot.db"))})]
+                (try
+                  (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+                  (spit file "first\nsecond\nthird\n")
+                  (block! env "(def snapshot-page (vis/show \"rows.txt\" {:limit 1}))")
+                  (spit file "new\nchanged\nreplaced\n")
+                  (expect (str/includes? (block! env "(println (vis/next-page snapshot-page))") "2│ second"))
+                  (io/delete-file file)
+                  (expect (str/includes? (block! env "(println (vis/all snapshot-page))") "3│ third"))
+                  (finally (environment/dispose-environment! env)
+                           (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
+            (finally (checkpoint/delete-tree! dir)))))
+    (it "refuses changed file identities or bytes and replaces ordinary edits atomically"
+        (let [dir (Files/createTempDirectory "vis-bb-edit-" (make-array FileAttribute 0))
+              router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
+                                         :models [{:name "model"}]}])
+              file (.resolve dir "rows.txt")
+              edit-code (fn [path]
+                          (str "(try (println (vis/edit " (pr-str (str path)) " \"old\" \"new\")) "
+                               "(catch Exception e (println (ex-message e))))"))
+              handler sdk/handler]
+          (try (binding [workspace/*workspace-root* (str dir)
+                         runtime/*adapters* (atom {"babashka" babashka/adapter})]
+                 (runtime/install! babashka/adapter {:archive archive})
+                 (let [env (environment/create-environment router {:runtime-id "babashka" :db (str dir "/edit.db")})]
+                   (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+                        (doseq [kind [:inode :content :link]]
+                          (let [link (.resolve dir "link.txt")
+                                path (if (= kind :link) link file)
+                                replacement (.resolve dir "replacement.txt")
+                                other (.resolve dir "other.txt")
+                                move! #(Files/move replacement path (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))]
+                            (spit (.toFile file) "old")
+                            (case kind
+                              :inode (spit (.toFile replacement) "old")
+                              :link (do (spit (.toFile other) "old")
+                                        (Files/createSymbolicLink link file (make-array FileAttribute 0))
+                                        (Files/createSymbolicLink replacement other (make-array FileAttribute 0)))
+                              :content nil)
+                            (with-redefs [sdk/handler (fn [ctx tool]
+                                                        (let [invoke (handler ctx tool)]
+                                                          (if (= "edit" tool)
+                                                            (fn [& args]
+                                                              (let [reply (apply invoke args)]
+                                                                (when (contains? reply "__vis_write__")
+                                                                  (if (= kind :content)
+                                                                    (spit (.toFile file) "external")
+                                                                    (move!)))
+                                                                reply))
+                                                            invoke)))]
+                              (expect (= (str path ": file changed during the call; no edit was written.\n")
+                                         (block! env (edit-code path)))))
+                            (expect (= (if (= kind :content) "external" "old") (slurp (.toFile path))))))
+                        (let [mode (PosixFilePermissions/fromString "rw-r-----")]
+                          (spit (.toFile file) "old")
+                          (Files/setPosixFilePermissions file mode)
+                          (with-open [opened (RandomAccessFile. (.toFile file) "r")]
+                            (expect (= "1│ new\n" (block! env (edit-code file))))
+                            (expect (= "old" (.readLine opened)))
+                            (expect (= "new" (slurp (.toFile file))))
+                            (expect (= mode (Files/getPosixFilePermissions file (make-array LinkOption 0))))))
+                        (finally (environment/dispose-environment! env)
+                                 (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
+               (finally (checkpoint/delete-tree! (.toFile dir))))))
     (it "reads relative files and parks host waits in both jailed guests"
         (check-project-path-and-wait! archive))
+    (it "does not read the next page when the host window request is absent"
+        (let [^java.io.File dir (.toFile (Files/createTempDirectory "vis-bb-window-" (make-array FileAttribute 0)))
+              router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
+                                         :models [{:name "model"}]}])
+              calls (atom [])
+              handler sdk/handler]
+          (try
+            (binding [workspace/*workspace-root* (str dir)
+                      runtime/*adapters* (atom {"babashka" babashka/adapter})]
+              (runtime/install! babashka/adapter {:archive archive})
+              (let [env (environment/create-environment router {:runtime-id "babashka" :db (str (io/file dir "page.db"))})]
+                (try
+                  (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+                  (with-redefs [sdk/handler (fn [ctx tool]
+                                              (if (= "ls" tool)
+                                                (fn [& args]
+                                                  (swap! calls conj args)
+                                                  (if (= 1 (count @calls))
+                                                    {"__vis_page__" {"text" "First page" "next_offset" 1 "data" {}
+                                                                      "next" {"tool" "ls" "args" ["."] "kwargs" {"offset" 1}}}}
+                                                    {"__vis_page__" {"text" "Last page" "next_offset" nil "data" {} "next" nil}}))
+                                                (handler ctx tool)))]
+                    (expect (= "The host did not supply a window for this page.\n"
+                               (block! env "(try (vis/all (vis/ls \".\")) (catch Exception e (println (ex-message e))))")))
+                    (expect (= 1 (count @calls))))
+                  (finally (environment/dispose-environment! env)
+                           (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
+            (finally (checkpoint/delete-tree! dir)))))
     (it "uses contracts, named tools, pages, live context and Tasks in a real guest"
         (let [^java.io.File dir (.toFile (Files/createTempDirectory "vis-bb-sdk-"
                                                                     (make-array FileAttribute 0)))
@@ -508,3 +840,44 @@
                                  (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
                                                                                      env))))))
                  (finally (checkpoint/delete-tree! dir))))))))
+
+
+(defn- read-log-windows!
+  [router dir runtime-id]
+  (let [env (environment/create-environment router {:runtime-id runtime-id
+                                                    :db (str (io/file dir "logs.db"))})]
+    (try
+      (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+      (json/read-json
+        (block! env
+                (if (= "python" runtime-id)
+                  (str "import json\n"
+                       "h = await bash(\"printf ' one\\ntwø \\nthree'\", wait=5)\n"
+                       "p = h.logs(0, lines=1)\n"
+                       "try:\n    p.all(0)\nexcept ValueError as e:\n    fault = str(e)\n"
+                       "print(json.dumps([p.all(), p.all(2), next(p).all(), h.logs(lines=-1).all(), fault]))")
+                  (str "(require '[cheshire.core :as json]) "
+                       "(let [h (vis/bash \"printf ' one\ntwø \nthree'\") _ (vis/result h 5000) "
+                       "p (vis/logs h {:offset 0 :lines 1}) "
+                       "fault (try (vis/all p 0) (catch Exception e (ex-message e)))] "
+                       "(println (json/generate-string [(vis/all p) (vis/all p 2) "
+                       "(vis/all (vis/next-page p)) (vis/all (vis/logs h {:lines -1})) fault])))"))))
+      (finally (environment/dispose-environment! env)
+               (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
+
+(defdescribe log-window-parity
+  (when-let [archive (package-file)]
+    (it "reads byte-equal shell log windows in both guests"
+        (let [dir (.toFile (Files/createTempDirectory "vis-log-windows-" (make-array FileAttribute 0)))
+              router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
+                                         :models [{:name "model"}]}])]
+          (try
+            (binding [workspace/*workspace-root* (str dir)
+                      runtime/*adapters* (atom {"python" python/adapter "babashka" babashka/adapter})]
+              (runtime/install! babashka/adapter {:archive archive})
+              (let [python (read-log-windows! router dir "python")
+                    babashka (read-log-windows! router dir "babashka")]
+                (expect (= python babashka))
+                (expect (= [" one\ntwø \nthree" " one\ntwø \n" "twø \nthree"
+                            "threetwø \n one\n" "The page count must be positive."] python))))
+            (finally (checkpoint/delete-tree! dir)))))))

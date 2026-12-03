@@ -586,18 +586,23 @@
 
        code
        (str
-         "import json\n" "saved = __vis_ls_page__\n"
-         "def bridge(payload):\n" "    query = json.loads(payload)\n"
-         "    if query['paths'] == 'd':\n"
-         "        cursor = {'tool': '__vis_ls_page__', 'args': [['e']], 'kwargs': {'offset': [7]}}\n"
-         "        page = {'text': 'first', 'next_offset': 1, 'next': cursor}\n" "    else:\n"
-         "        assert query == {'paths': ['e'], 'opts': {'offset': [7]}}\n"
-         "        page = {'text': 'second', 'next_offset': [None], 'next': None}\n"
-         "    return json.dumps({'__vis_page__': page})\n" "globals()['__vis_ls_page__'] = bridge\n"
+         "import json\n"
+         "saved = __vis_ls_page__\n"
+         "saved_page = __vis_page_call__\n"
+         "cursor = {'door': 'page.next', 'replay': {'tool': 'ls', 'args': [['e']], 'kwargs': {'offset': [7]}}}\n"
+         "def bridge(payload):\n"
+         "    assert json.loads(payload)['paths'] == 'd'\n"
+         "    return json.dumps({'__vis_page__': {'text': 'first', 'next_offset': 1, 'next': cursor, 'data': {}}})\n"
+         "def page_call(request):\n"
+         "    assert request == cursor\n"
+         "    return {'__vis_page__': {'text': 'second', 'next_offset': [None], 'next': None, 'data': {}}}\n"
+         "globals()['__vis_ls_page__'] = bridge\n"
+         "globals()['__vis_page_call__'] = page_call\n"
          "try:\n" "    first = ls('d')\n"
          "    second = next(first)\n"
          "    print(first, first.next_offset, second, second.next_offset, next(second, None))\n"
-         "finally:\n" "    globals()['__vis_ls_page__'] = saved\n")]
+         "finally:\n" "    globals()['__vis_ls_page__'] = saved\n"
+         "    globals()['__vis_page_call__'] = saved_page\n")]
 
       (expect (= "first 1 second [None] None\n" (out ctx code)))))
   (it

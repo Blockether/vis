@@ -680,16 +680,7 @@
 (def vis-extension
   (extension/extension
     {:ext/name "foundation-shim-attach"
-     :ext/description
-     (str
-       "Sandbox `attach(source)` stores any artifact (image, CSV/TSV, JSON, PDF, wav) as a durable "
-       "session attachment that survives a restart. The source is a confined path, in-memory bytes, "
-       "an image or a figure object. `image/*` replays to vision models, and a CSV/TSV becomes a "
-       "transcript table whose rows never reach the model. SAME DOCUMENT, SAME NAME: a revision goes "
-       "back under its filename as the next VERSION, and a new name is a different document. "
-       "`attach` returns the descriptor of the artifact. `list_attachments()`, `get_attachment` and "
-       "`read_attachment` take the same target, the filename or a descriptor id, also for an "
-       "artifact attached in the same block.")
+     :ext/description "Bind session attachment operations to Python."
      :ext/version "0.1.0"
      :ext/author "Blockether"
      :ext/owner "vis"
@@ -699,26 +690,6 @@
      [{:shim/name "attachments"
        :shim/globals ["attach" "list_attachments" "get_attachment" "read_attachment"
                       "show_attachment"]
-       :shim/docs
-       (str
-         "`attach` stores artifacts (images, CSV/TSV tables, JSON, PDF, audio) as durable "
-         "attachments of the iteration. The database owns them, sniffs their media types and "
-         "keeps them across restarts. A file larger than 32 MiB stays on disk: the attachment "
-         "keeps a reference to its path, and people stream it from there. SAME DOCUMENT, SAME NAME: a revision goes back under its "
-         "OWN filename as the next VERSION of that artifact. Never put `report_v2.png` beside "
-         "`report.png`, because a new name is a different document. `list_attachments(name)` "
-         "walks the versions.\n\n"
-         "Compose many images into one sheet per call. `audience='both'|'user'|'model'` sets who "
-         "sees it.\n\n"
-         "ONE ADDRESSING RULE applies on the read side. `get_attachment(target, version=None)`, "
-         "`read_attachment` and `show_attachment` take the FILENAME or an `id` from a "
-         "descriptor. A filename means the latest cut, unless you name a version. `attach` "
-         "RETURNS that descriptor, and an artifact that this block attached is addressable at "
-         "once. `read_attachment` is the only way to get the BYTES. `show_attachment` puts a "
-         "stored image back in front of the MODEL for the next request.\n\n"
-         "`attach(ui.app(title, *nodes))` opens an app: a live view that stays in the "
-         "session. People use it in the TUI and the Companion app, and the block gets a "
-         "`LiveAttachment` handle.\n\n" "The shim is native to Vis and uses no upstream library.")
        :shim/bindings attach-bridge-bindings
        :shim/source "vis-host-python/attach.py"}]}))
 

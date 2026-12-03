@@ -87,7 +87,7 @@
      [extension provider workspace session channel sandbox attachment external-opener context python
       inference speech decisions docs council automation view gateway.client gateway.resources
       gateway.runtime gateway.discovery gateway.diagnostics foundation.harness.discovery
-      foundation.housekeeping foundation.mpl-capture runtime.python-surface
+      foundation.housekeeping foundation.mpl-capture runtime.python-surface runtime.guest-docs
       runtime.execution]]
     ;; Built-in extensions over the services.
     [extensions [foundation python.extensions python.test-runner runtime.babashka runtime.babashka-legacy runtime.guest runtime.activation]]

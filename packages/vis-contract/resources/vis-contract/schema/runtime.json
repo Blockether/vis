@@ -445,7 +445,7 @@
         },
         "files": {
           "type": "array",
-          "description": "Use zero-based positions. For each path at one of these positions, send a file envelope. Leave bytes, maps, and null unchanged.",
+          "description": "Use zero-based positions. For tools with file_mode, send a file_pending value before you convert the path, then send it again with the converted path. For other tools, send a file envelope for a path and leave null, bytes and maps unchanged.",
           "items": {"type": "integer", "minimum": 0},
           "uniqueItems": true,
           "minItems": 1
@@ -453,11 +453,15 @@
         "file_limit": {
           "type": "integer",
           "minimum": 0,
-          "description": "Read at most this many bytes for a file argument. Use the door limit in the block context if the host supplies one."
+          "description": "This is the maximum byte size of a file snapshot. Read at most one additional byte to detect a larger file. Use the limit in the block context if the host supplies one."
+        },
+        "file_mode": {
+          "enum": ["read", "write"],
+          "description": "This tool uses file preflight. Wait for the host read envelope before you convert a path or do file I/O."
         }
       },
       "required": ["id", "name", "doc", "body", "contract", "local"],
-      "dependentRequired": {"files": ["file_limit"], "file_limit": ["files"]},
+      "dependentRequired": {"files": ["file_limit"], "file_limit": ["files"], "file_mode": ["files"]},
       "if": {"required": ["prefix"]},
       "then": {
         "properties": {"contract": {"type": ["object", "null"]}, "local": {"const": false}}
@@ -481,10 +485,10 @@
       },
       "required": ["__vis_bytes__"]
     },
-    "page_next": {
+    "tool_request": {
       "type": "object",
       "additionalProperties": false,
-      "description": "When asked for the next page, send this tool call.",
+      "description": "A host tool call with positional and named arguments.",
       "properties": {
         "tool": {"type": "string", "minLength": 1},
         "args": {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
@@ -497,10 +501,115 @@
       },
       "required": ["tool", "args", "kwargs"]
     },
+    "page_replay": {
+      "description": "Keep the host's replay call unchanged. Only the host inserts a window count.",
+      "allOf": [
+        {"$ref": "#/$defs/tool_request"},
+        {"properties": {
+          "tool": {"enum": ["show", "ls", "grep", "logs"]},
+          "kwargs": {"not": {"type": "object", "required": ["max_pages"]}}
+        }}
+      ]
+    },
+    "page_next": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "door": {"const": "page.next"},
+        "replay": {
+          "allOf": [
+            {"$ref": "#/$defs/page_replay"},
+            {"if": {"properties": {"tool": {"const": "show"}}}, "then": {"$ref": "#/$defs/show_continuation"}}
+          ]
+        }
+      },
+      "required": ["door", "replay"]
+    },
+    "page_all": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "door": {"const": "page.all"},
+        "replay": {"$ref": "#/$defs/page_window_replay"}
+      },
+      "required": ["door", "replay"]
+    },
+    "page_count": {
+      "description": "Use null for no limit, or a positive integer to bound the number of pages.",
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "show_replay_options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {"type": "integer", "minimum": 1},
+        "display": {"type": "string"},
+        "max_pages": {"$ref": "#/$defs/page_count"}
+      },
+      "required": ["limit"]
+    },
+    "page_all_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Read one text window. Omit max_pages to use the host default. Send the replay field unchanged.",
+      "properties": {
+        "door": {"const": "page.all"},
+        "replay": {"$ref": "#/$defs/page_window_replay"},
+        "max_pages": {"$ref": "#/$defs/page_count"}
+      },
+      "required": ["door", "replay"]
+    },
+    "page_window_replay": {
+      "allOf": [
+        {"$ref": "#/$defs/page_replay"},
+        {
+          "if": {"properties": {"tool": {"const": "show"}}},
+          "then": {
+            "properties": {
+              "args": {
+                "minItems": 3,
+                "prefixItems": [
+                  {"$ref": "#/$defs/file_envelope"},
+                  {"type": "integer", "minimum": 1},
+                  {"type": ["integer", "null"], "minimum": 1}
+                ],
+                "items": false
+              },
+              "kwargs": {"$ref": "#/$defs/show_replay_options"}
+            }
+          }
+        }
+      ]
+    },
+    "show_continuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Replay the file snapshot and the next line as supplied by the host.",
+      "properties": {
+        "tool": {"const": "show"},
+        "args": {
+          "type": "array",
+          "minItems": 4,
+          "prefixItems": [
+            {"$ref": "#/$defs/file_envelope"},
+            {"type": "integer", "minimum": 1},
+            {"type": "null"},
+            {
+              "$ref": "#/$defs/show_replay_options",
+              "not": {"required": ["max_pages"]}
+            }
+          ],
+          "items": false
+        },
+        "kwargs": {"type": "null"}
+      },
+      "required": ["tool", "args", "kwargs"]
+    },
     "page_envelope": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Return page text, a cursor, extra data, and an optional next call.",
+      "description": "Return page text, a cursor, extra data, and calls for more text.",
       "properties": {
         "__vis_page__": {
           "type": "object",
@@ -516,9 +625,10 @@
               ]
             },
             "next": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/page_next"}]},
+            "all": {"$ref": "#/$defs/page_all"},
             "data": {"type": "object", "additionalProperties": {"$ref": "#/$defs/guest_value"}}
           },
-          "required": ["text", "next_offset", "next", "data"]
+          "required": ["text", "next_offset", "next", "all", "data"]
         }
       },
       "required": ["__vis_page__"]
@@ -546,44 +656,151 @@
     "file_envelope": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Send one path as a file argument. Expand a leading tilde and resolve a relative path from the project root.",
+      "description": "Expand the home directory and apply the project root to a relative path. Snapshot at most the host byte limit plus one byte. Return the bytes and their length, or large with a size greater than the limit. In write mode keep the opened file, its resolved path, and its filesystem identity (device and inode or platform file key) locally until the call ends. Never put that identity in a replay. Return path and OS errors as state or typed file_error data; do not throw a transport error for a failed read.",
+      "x-vis-os-errors": {
+        "no-such-file": {"state": "missing", "kind": "FileNotFoundError"},
+        "is-a-directory": {"state": "directory", "kind": "IsADirectoryError"},
+        "access-denied-or-operation-not-permitted": {"state": "error", "kind": "PermissionError"},
+        "not-a-directory": {"state": "error", "kind": "NotADirectoryError"},
+        "other-io-error": {"state": "error", "kind": "OSError"}
+      },
       "properties": {
         "__vis_file__": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Send data only if the file is within the byte limit. Use a null size if the file has no size.",
           "properties": {
-            "path": {"type": "string", "pattern": "^/"},
+            "path": {"type": ["string", "null"], "pattern": "^/"},
+            "input": {"type": "string", "description": "The original path text after home expansion, before normalization or project root resolution."},
             "name": {"type": "string"},
-            "state": {"enum": ["ok", "missing", "directory", "large"]},
+            "state": {"enum": ["ok", "missing", "directory", "large", "error"]},
             "size": {"type": ["integer", "null"], "minimum": 0},
-            "data": {"$ref": "#/$defs/bytes_envelope"}
+            "data": {"$ref": "#/$defs/bytes_envelope"},
+            "error": {"$ref": "#/$defs/file_error"}
           },
           "required": ["path", "name", "state", "size"],
-          "if": {"properties": {"state": {"const": "ok"}}},
-          "then": {
-            "required": ["data"],
-            "properties": {"size": {"type": "integer", "minimum": 0}}
-          },
-          "else": {
-            "not": {"required": ["data"]},
-            "if": {"properties": {"state": {"const": "large"}}},
-            "then": {"properties": {"size": {"type": "integer", "minimum": 0}}},
-            "else": {"properties": {"size": {"type": "null"}}}
-          }
+          "allOf": [
+            {
+              "if": {"properties": {"state": {"const": "ok"}}},
+              "then": {"required": ["data"], "properties": {"size": {"type": "integer"}}},
+              "else": {"not": {"required": ["data"]}}
+            },
+            {
+              "if": {"properties": {"state": {"const": "error"}}},
+              "then": {"required": ["error"], "properties": {"size": {"type": "null"}}},
+              "else": {"not": {"required": ["error"]}, "properties": {"path": {"type": "string"}}}
+            },
+            {
+              "if": {"properties": {"state": {"const": "large"}}},
+              "then": {"properties": {"size": {"type": "integer"}}}
+            },
+            {
+              "if": {"properties": {"state": {"enum": ["missing", "directory"]}}},
+              "then": {"properties": {"size": {"type": "null"}}}
+            }
+          ]
         }
       },
       "required": ["__vis_file__"]
     },
+    "file_request": {
+      "description": "Send a show or edit call with a file envelope, even if the file read failed. Replay calls for show contain that same envelope.",
+      "allOf": [
+        {"$ref": "#/$defs/tool_request"},
+        {"properties": {
+          "tool": {"enum": ["show", "edit"]},
+          "args": {"minItems": 1, "prefixItems": [{"$ref": "#/$defs/file_envelope"}]}
+        }}
+      ]
+    },
+    "file_pending": {
+      "description": "Keep the original path value in the guest until the host requests its text. Then send that text in path without removing dots or separators.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"__vis_file_pending__": {"const": true}, "path": {"type": "string"}},
+      "required": ["__vis_file_pending__"]
+    },
+    "path_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Convert the original guest path to text and expand its home prefix, without opening it. Raise any conversion exception in the guest, or send file_pending again with path.",
+      "properties": {"__vis_path__": {"const": true}},
+      "required": ["__vis_path__"]
+    },
+    "edit_arguments_pending": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The guest has a nonempty batch. It can send this marker as the old argument without reading the pairs. The host replies with the same marker after it validates and decodes the file. Send the same file envelope again with the edit_pairs argument in place of this marker.",
+      "properties": {"__vis_edit_arguments__": {"const": true}},
+      "required": ["__vis_edit_arguments__"]
+    },
+    "edit_pairs": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The batch after the host requests the pairs. If reading the pairs raises a guest exception, append an edit_error marker in place of the pair and keep the exception in the guest.",
+      "properties": {"__vis_edit_pairs__": {"type": "array", "items": {"$ref": "#/$defs/guest_value"}}},
+      "required": ["__vis_edit_pairs__"]
+    },
+    "edit_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "An index in the guest's saved errors. Send this marker when conversion of a file argument or edit pair raises an exception. Raise the original exception only if the host returns this marker.",
+      "properties": {"__vis_edit_error__": {"type": "integer", "minimum": 0}},
+      "required": ["__vis_edit_error__"]
+    },
+    "file_preflight": {
+      "description": "Validate arguments that take precedence over file errors. Do not convert, stat or open the path before the reply.",
+      "allOf": [
+        {"$ref": "#/$defs/tool_request"},
+        {"properties": {
+          "tool": {"enum": ["show", "edit"]},
+          "args": {"minItems": 1, "prefixItems": [{"$ref": "#/$defs/file_pending"}]}
+        }}
+      ]
+    },
+    "read_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Open the absolute path from the host, without removing dot-dot parts. Put that path and the normalized input in the snapshot. Replace the marker with that snapshot and send the same call again.",
+      "properties": {
+        "__vis_read__": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {"enum": ["read", "write"]},
+            "limit": {"type": "integer", "minimum": 1},
+            "path": {"type": "string", "pattern": "^/"},
+            "input": {"type": "string", "minLength": 1}
+          },
+          "required": ["mode", "limit", "path", "input"]
+        }
+      },
+      "required": ["__vis_read__"]
+    },
+    "file_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["TypeError", "ValueError", "FileNotFoundError", "IsADirectoryError", "PermissionError", "NotADirectoryError", "OSError", "RuntimeError"]},
+        "message": {"type": "string"}
+      },
+      "required": ["kind", "message"]
+    },
+    "file_error_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Raise the file error with the given type and message.",
+      "properties": {"__vis_file_error__": {"$ref": "#/$defs/file_error"}},
+      "required": ["__vis_file_error__"]
+    },
     "write_envelope": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Apply a write only to a path sent as a file envelope with bytes in this call, and only once for that path. If the reply has an unlisted or repeated path, refuse all writes in the reply. Check the current file against expect. If the digest differs, refuse the write. If it matches, write data to a temporary file in the same directory and move it into place in one atomic step. Then decode and return value.",
+      "description": "Apply a write only to a path sent as a file envelope with bytes in this call, and only once for that path. If the reply has an unlisted or repeated path, refuse all writes in the reply. Check that the path still names the opened file and that its bytes match expect. Write to a temporary file in the same directory, copy all permission bits including sticky, set-user-ID and set-group-ID where the OS supports them, and replace the resolved target with one atomic rename. If the OS refuses the temporary file or replacement because permission is denied, the operation is not permitted, or the directory is on a read-only filesystem, repeat the checks and write to the opened file. Then decode and return value.",
       "properties": {
         "__vis_write__": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Write to this path only if its current bytes match the SHA-256 digest.",
+          "description": "Write only if the path still names the opened file and its current bytes match the SHA-256 digest.",
           "properties": {
             "path": {"type": "string", "pattern": "^/"},
             "data": {"$ref": "#/$defs/bytes_envelope"},
@@ -683,6 +900,13 @@
                 "__vis_print__",
                 "__vis_bind__",
                 "__vis_file__",
+                "__vis_file_pending__",
+                "__vis_path__",
+                "__vis_read__",
+                "__vis_edit_arguments__",
+                "__vis_edit_pairs__",
+                "__vis_edit_error__",
+                "__vis_file_error__",
                 "__vis_write__",
                 "__vis_host_task__",
                 "__vis_subagent_tasks__",
@@ -697,7 +921,14 @@
         {"$ref": "#/$defs/print_envelope"},
         {"$ref": "#/$defs/bind_envelope"},
         {"$ref": "#/$defs/file_envelope"},
+        {"$ref": "#/$defs/file_pending"},
+        {"$ref": "#/$defs/path_envelope"},
+        {"$ref": "#/$defs/read_envelope"},
+        {"$ref": "#/$defs/edit_arguments_pending"},
+        {"$ref": "#/$defs/edit_pairs"},
+        {"$ref": "#/$defs/edit_error"},
         {"$ref": "#/$defs/write_envelope"},
+        {"$ref": "#/$defs/file_error_envelope"},
         {"$ref": "#/$defs/host_task_envelope"},
         {"$ref": "#/$defs/subagent_tasks_envelope"},
         {"$ref": "#/$defs/shell_task_envelope"}

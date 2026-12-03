@@ -4,6 +4,8 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.foundation.shim-file :as shim-file]
             [com.blockether.vis.internal.python.worker-peer :as peer]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.guest :as guest]
@@ -65,6 +67,44 @@
                   row (get rows "fixture.echo")]
               (expect (= expected (get row "contract")))
               (matches! "binding_row" row))))))
+  (it "accepts the typed error from the Python file door"
+      (let [door (get-in (first (extension/ext-sandbox-shims shim-file/vis-extension))
+                         [:shim/bindings "__vis_file_call__"])
+            request (sample "file_request")
+            error (door (assoc-in request ["args" 1 "limit"] false))]
+        (matches! "file_request" request)
+        (matches! "file_error_envelope" error)
+        (expect (= {"__vis_file_error__" {"kind" "ValueError" "message" "show: limit must be a positive integer"}}
+                   error))))
+  (it "validates a Python file preflight and returns the host read instruction"
+      (let [door (get-in (first (extension/ext-sandbox-shims shim-file/vis-extension))
+                         [:shim/bindings "__vis_file_call__"])
+            request (sample "file_preflight")
+            error (door request)
+            preflight (assoc-in request ["args" 1 "start"] 1)
+            prepare (assoc-in preflight ["args" 0] (sample "file_pending"))
+            read (door prepare)]
+        (matches! "file_preflight" request)
+        (matches! "file_error_envelope" error)
+        (matches! "path_envelope" (door preflight))
+        (matches! "file_preflight" prepare)
+        (matches! "read_envelope" read)
+        (expect (= "show: start must be a positive integer" (get-in error ["__vis_file_error__" "message"])))
+        (expect (= (sample "read_envelope") read))))
+  (it "validates the deferred edit arguments and the replayed local error marker"
+      (let [door (get-in (first (extension/ext-sandbox-shims shim-file/vis-extension))
+                         [:shim/bindings "__vis_file_call__"])
+            pending (sample "edit_arguments_pending")
+            pairs (sample "edit_pairs")
+            file (sample "file_envelope")
+            request {"tool" "edit" "args" [file pending] "kwargs" nil}
+            replay (assoc-in request ["args" 1] pairs)
+            reply (door replay)]
+        (matches! "file_request" request)
+        (matches! "edit_arguments_pending" (door request))
+        (matches! "file_request" replay)
+        (matches! "edit_error" reply)
+        (expect (= (sample "edit_error") reply))))
   (it "accepts the page, print, bytes, bind and write values from the host"
       (let [file (sample "file_envelope")
             bytes (sample "bytes_envelope")
@@ -72,7 +112,11 @@
             write ((guest/handler {} "edit") file "a" "b")
             bind ((guest/handler {:mcp-bindings (atom {"fixture.echo" {}})} "guest.context"))]
         (matches! "page_envelope" (render/grep-reply "more: next \"offset\": 5" {"query" "x"}))
-        (matches! "page_envelope" ((guest/handler {} "show") file))
+        (let [page ((guest/handler {} "show") file)]
+          (matches! "page_envelope" page)
+          (matches! "page_all" (get-in page ["__vis_page__" "all"])))
+        (matches! "page_envelope" (render/logs-reply {"out" "a\n" "offset" 0 "is_eof" true}
+                                                    {"id" "capture"} {}))
         (let [rows (constantly [{"path" "a" "entries" [{"name" "one" "type" "file" "size" 1}
                                                        {"name" "two" "type" "file" "size" 1}]}
                                 {"path" "b" "entries" []}])
@@ -135,13 +179,15 @@
             (let [result (runtime/eval-block!
                            adapter env
                            (str "(println label (answer))"
-                                "(println (vis/next-page (vis/show \"example.txt\" {:limit 1})))"
+                                "(let [page (vis/show \"example.txt\" {:limit 1})] "
+                                "  (println (vis/next-page page)) (println (vis/all page)))"
                                 "(vis/edit \"example.txt\" \"first\" \"revised\")"
                                 "(try (vis/call \"missing-test-door\") (catch Exception _ nil))"
                                 "(throw (ex-info \"test block error\" {}))")
                            {:runtime/context context})]
               (expect (str/includes? (:stdout result) "data 42"))
               (expect (str/includes? (:stdout result) "second"))
+               (expect (str/includes? (:stdout result) "example.txt  1-2 of 2\n1│ first\n2│ second"))
               (expect (= "test block error" (get-in result [:error :message])))
               (expect (= "revised\nsecond\n" (slurp sample-file))))
             (expect (= "value" (get (:inventory (runtime/capture adapter context)) "n")))
@@ -173,7 +219,22 @@
                 replies (remove #(or (contains? % "op") (contains? % "event")) @inbound)]
             (expect (= (set (keys reply-definitions)) (set (vals ops))))
             (expect (= (set (keys ops)) (into #{} (map #(get % "id")) replies)))
-            (expect (some #(= "show" (get % "tool")) @inbound))
+            (let [[preflight prepare first-call]
+                  (for [frame @inbound :when (= "show" (get frame "tool"))]
+                    (assoc (json/read-json (get frame "payload")) "tool" "show"))
+                  [next-call all-call]
+                  (for [frame @inbound :when (= "__vis_page_call__" (get frame "tool"))]
+                    (first (get (json/read-json (get frame "payload")) "args")))
+                  page (some (fn [frame]
+                               (when (and (not (contains? frame "op")) (string? (get frame "value")))
+                                 (get-in (json/read-json (get frame "value")) ["value" "__vis_page__"])))
+                             @outbound)]
+              (matches! "file_preflight" preflight)
+              (expect (= prepare (assoc-in preflight ["args" 0 "path"] "example.txt")))
+               (expect (= first-call (assoc-in prepare ["args" 0] (get-in first-call ["args" 0]))))
+              (expect (= (first (get first-call "args")) (get-in page ["next" "replay" "args" 0])))
+              (expect (= (get page "next") next-call))
+              (expect (= (get page "all") all-call)))
             (expect (some #(= "block-stdout" (get % "event")) @inbound))
             (doseq [frame @outbound]
               (if (contains? frame "op")
@@ -182,8 +243,16 @@
                     (matches! "host_call_result" (json/read-json (get frame "value"))))))
             (doseq [frame @inbound]
               (cond (contains? frame "op")
-                    (do (matches! "host_call" frame)
-                        (matches! "host_call_arguments" (json/read-json (get frame "payload"))))
+                    (let [{:strs [args] :as payload} (json/read-json (get frame "payload"))
+                          tool (get frame "tool")
+                          replay (assoc payload "tool" tool)]
+                      (matches! "host_call" frame)
+                      (matches! "host_call_arguments" payload)
+                      (when (#{"show" "edit"} tool)
+                        (matches! (if (get-in args [0 "__vis_file_pending__"]) "file_preflight" "file_request") replay))
+                      (when (= "__vis_page_call__" tool)
+                        (let [request (first args)]
+                          (matches! (if (= "page.all" (get request "door")) "page_all_request" "page_next") request))))
                     (contains? frame "event")
                     (matches! "guest_to_host_event" frame)
                     :else

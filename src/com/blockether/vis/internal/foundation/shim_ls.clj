@@ -179,22 +179,18 @@
                              (json/read-json (str args-json))
 
                              reply
-                             (guest-render/ls-reply observed-listing paths opts)
+                             (try (guest-render/ls-reply observed-listing paths opts)
+                                  (catch clojure.lang.ExceptionInfo e
+                                    (if (= "ValueError" (:file/error-type (ex-data e)))
+                                      {"error" {"message" (ex-message e)}}
+                                      (throw e))))]
 
-                             next-path
-                             ["__vis_page__" "next"]]
-
-                         (json/write-json-str
-                           (if (get-in reply next-path)
-                             (assoc-in reply (conj next-path "tool") "__vis_ls_page__")
-                             reply))))})
+                         (json/write-json-str reply)))})
 
 (def vis-extension
   (extension/extension
     {:ext/name "foundation-shim-ls"
-     :ext/description
-     (str "Sandbox `ls(paths, depth=1, is_hidden=False)` — the directory listing as a Python "
-          "call: fff's ignore-aware walk, rendered as one compact printable tree string.")
+     :ext/description "Bind directory listing to Python."
      :ext/version "0.1.0"
      :ext/author "Blockether"
      :ext/owner "vis"

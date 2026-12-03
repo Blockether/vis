@@ -56,6 +56,7 @@
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.runtime.guest-render :as guest-render]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -2418,7 +2419,10 @@
   (when-not (opts-arg? opts)
     (throw (ex-info "bash takes one options map, e.g. bash({\"command\": \"ls\"})."
                     {:type ::bad-options})))
-  (let [raw-opts
+  (let [window? (contains? (into {} opts) "max_pages")
+        max-pages (get opts "max_pages")
+
+        raw-opts
         (into {}
               (remove (fn [[_ v]]
                         (or (nil? v) (and (string? v) (str/blank? v)) (and (coll? v) (empty? v)))))
@@ -2514,12 +2518,20 @@
       "logs"
       (do (reject-command)
           (reject-text)
-          (shell-logs-impl env
-                           (need-id)
-                           {:offset (->whole-long (opt opts :offset :start) "offset")
-                            :limit (->pos-long (opt opts :limit :bytes) "limit")
-                            :lines (->whole-long (opt opts :lines :n :tail) "lines")
-                            :generation (get opts "token")}))
+          (let [id (need-id)
+                read-page (fn [id page]
+                            (shell-logs-impl env id
+                                             {:offset (->whole-long (opt page :offset :start) "offset")
+                                              :limit (->pos-long (opt page :limit :bytes) "limit")
+                                              :lines (->whole-long (opt page :lines :n :tail) "lines")
+                                              :generation (get opts "token")}))]
+            (if window?
+              (let [envelope (volatile! nil)
+                    read-logs (fn [id page]
+                                (:result (vreset! envelope (read-page id page))))
+                    result (guest-render/logs-window-result read-logs id (assoc opts "max_pages" max-pages))]
+                (assoc @envelope :result result))
+              (read-page id opts))))
 
       "send"
       (do (reject-command) (shell-send-impl env (need-id) (need-text) opts))
@@ -2829,9 +2841,10 @@
    the ten ABOVE it — so a long log is walked a screenful at a time, both ways.
    Each page is still the shell result map, while a slice addresses its `out` text
    directly (`page[-4000:]`). It remembers the whole read: `next(page)` gets the next
-   ready page and `page.pages(max_pages=…)` lazily includes this page plus those after
-   it, bounded to ten pages by default. Paging stops at the current snapshot's EOF
-   the process is live; call `sh.logs()` later to read output written later.
+   ready page and `page.pages(max_pages=…)` includes this page and those after it, up
+   to ten pages by default. `page.all(max_pages=…)` reads the window as text in one
+   call. Omit the count to read to the end of the current window. Call `sh.logs()`
+   again to read new output from a live process.
    `out` is normalized text: terminal colours and controls are handled automatically.
    `log_path` keeps raw terminal bytes. If the file reaches its limit, it keeps
    the start and end and marks the removed bytes."
@@ -2973,7 +2986,7 @@
        "under a terminal. Without `wait` it does not wait. A handle is not awaitable: "
        "`wait(sh, timeout=60)` waits up to a limit and does not cancel; then read `sh.exit` and "
        "`sh.out`. `sh.snapshot()` gives the current state. `sh.logs(-50)` reads the last 50 lines and "
-       "`sh.logs(0, lines=10)` the first ten; `next(page)` reads on. Read the log again for new output: "
+       "`sh.logs(0, lines=10)` the first ten. Use `next(page)` to continue or `page.all()` to read the window as text. Read the log again for new output: "
        "do not rerun the command. `sh.cancel()` stops the process; `timeout=seconds` stops it at that "
        "limit. `stdin=\"tty\"` lets the program read `sh.type(text)`. "
        "`await bash(op=\"attach\", id=alias)` gets a live handle again.\n\n"

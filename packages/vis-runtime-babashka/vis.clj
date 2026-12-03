@@ -5,7 +5,7 @@
   (:import [java.nio ByteBuffer]
            [java.nio.channels Channels FileChannel]
            [java.nio.file CopyOption Files LinkOption NoSuchFileException OpenOption StandardCopyOption StandardOpenOption]
-           [java.nio.file.attribute FileAttribute]
+           [java.nio.file.attribute BasicFileAttributes FileAttribute]
            [java.security MessageDigest]
            [java.util Base64]))
 
@@ -21,7 +21,7 @@
 
 (def ^:private registry (atom {}))
 
-(declare ^:private rpc bind-tool! unbind-tool! commit-file! file-info)
+(declare ^:private bind-tool! unbind-tool! commit-file! file-info still-named? expand-file)
 
 (defrecord Page [text next-offset is-capped]
   Object
@@ -30,8 +30,8 @@
 (defmethod print-method Page [page out] (.write ^java.io.Writer out ^String (:text page)))
 
 (defn- page
-  [text offset resume]
-  (with-meta (->Page text offset (some? resume)) (when resume {::resume resume})))
+  [text offset resume window]
+  (with-meta (->Page text offset (some? resume)) {::resume resume ::window window}))
 
 (defn- encode
   [value]
@@ -44,39 +44,52 @@
         (or (symbol? value) (keyword? value)) (str (if (keyword? value) (name value) value))
         :else value))
 
+(defn- page-request
+  [request]
+  {"tool" "__vis_page_call__" "args" [request] "kwargs" nil})
+
+(defn- decode-bytes ^bytes [^String data]
+  (.decode (Base64/getDecoder) data))
+
 (defn- decode
-  [value]
-  (cond (vector? value) (mapv decode value)
-        (not (map? value)) value
-        (contains? value "__vis_bytes__") (.decode (Base64/getDecoder)
-                                                   ^String (get value "__vis_bytes__"))
-        (contains? value "__vis_write__") (do (commit-file! (get value "__vis_write__"))
-                                              (decode (get value "value")))
-        (contains? value "__vis_page__")
-        (let [{:strs [text next_offset next data]}
-              (get value "__vis_page__")
+  [value replay snapshots]
+  (let [decode #(decode % replay snapshots)]
+    (cond (vector? value) (mapv decode value)
+          (not (map? value)) value
+          (contains? value "__vis_bytes__") (decode-bytes (get value "__vis_bytes__"))
+          (contains? value "__vis_file_error__")
+          (let [{:strs [kind message]} (get value "__vis_file_error__")]
+            (throw (ex-info message {:file/error-type kind})))
+          (contains? value "__vis_write__")
+          (let [write (get value "__vis_write__")]
+            (commit-file! write (get snapshots (get write "path")))
+            (decode (get value "value")))
+          (contains? value "__vis_page__")
+          (let [{:strs [text next_offset next all data]}
+                (get value "__vis_page__")
 
-              resume
-              (when next
-                (fn []
-                  (rpc (get next "tool") (get next "args") (get next "kwargs"))))]
+                resume
+                (when next (fn [] (replay (page-request next))))
 
-          (into (page text next_offset resume) (update-vals (or data {}) decode)))
-        (contains? value "__vis_print__") (do (when-some [text (get value "__vis_print__")]
-                                                (println text))
-                                              (decode (get value "value")))
-        (contains? value "__vis_bind__") (let [{:strs [tools remove]} (get value "__vis_bind__")]
-                                           (doseq [id remove]
-                                             (unbind-tool! id))
-                                           (doseq [row tools]
-                                             (bind-tool! row))
-                                           (decode (get value "value")))
-        (contains? value "__vis_host_task__") (with-meta (get value "__vis_host_task__")
-                                                {:vis/task true})
-        (contains? value "__vis_subagent_tasks__") (mapv #(with-meta % {:vis/task true})
-                                                         (get value "__vis_subagent_tasks__"))
-        (contains? value "__vis_shell_task__") (with-meta value {:vis/task true})
-        :else (update-vals value decode)))
+                window
+                (when all (fn [count-arg] (replay (page-request (merge all count-arg)))))]
+
+            (into (page text next_offset resume window) (update-vals (or data {}) decode)))
+          (contains? value "__vis_print__") (do (when-some [text (get value "__vis_print__")]
+                                                  (println text))
+                                                (decode (get value "value")))
+          (contains? value "__vis_bind__") (let [{:strs [tools remove]} (get value "__vis_bind__")]
+                                             (doseq [id remove]
+                                               (unbind-tool! id))
+                                             (doseq [row tools]
+                                               (bind-tool! row))
+                                             (decode (get value "value")))
+          (contains? value "__vis_host_task__") (with-meta (get value "__vis_host_task__")
+                                                  {:vis/task true})
+          (contains? value "__vis_subagent_tasks__") (mapv #(with-meta % {:vis/task true})
+                                                           (get value "__vis_subagent_tasks__"))
+          (contains? value "__vis_shell_task__") (with-meta value {:vis/task true})
+          :else (update-vals value decode))))
 
 (defn- check-writes!
   [reply paths]
@@ -92,20 +105,41 @@
                 :when (and (map? value) (contains? value "__vis_write__"))]
             (get-in value ["__vis_write__" "path"]))))
 
-(defn- rpc
-  [tool args kwargs]
+(defn- send-request
+  [{:strs [tool args kwargs]} snapshots]
+  (let [reply (*invoke* tool args kwargs)]
+    (check-writes! reply snapshots)
+    (decode reply #(send-request % {}) snapshots)))
+
+(defn- rpc [tool args kwargs]
   (when-not *invoke* (throw (ex-info "No Vis block is active." {})))
-  (let [{:keys [files file-limit]} (get @registry tool)
-        limit (get-in *limits* ["file_limits" tool] file-limit)
-        sources (into {} (keep (fn [i]
-                                 (let [source (get (vec args) i)]
-                                   (when-not (or (nil? source) (map? source) (bytes? source))
-                                     [i (file-info source limit)])))) files)
-        paths (into #{} (comp (filter #(= "ok" (get % "state"))) (map #(get % "path"))) (vals sources))
-        args (reduce-kv (fn [args i info] (assoc args i {"__vis_file__" info})) (vec args) sources)
-        reply (*invoke* tool (mapv encode args) (when kwargs (encode kwargs)))]
-    (check-writes! reply paths)
-    (decode reply)))
+  (let [{:keys [files file-limit file-mode]} (get @registry tool)
+        args (vec args)
+        kwargs (when kwargs (encode kwargs))
+        request (fn [args] {"tool" tool "args" (mapv encode args) "kwargs" kwargs})
+        opened (volatile! [])]
+    (try
+      (if file-mode
+        (let [i (first files)
+              pending {"__vis_file_pending__" true}
+              _ (send-request (request (assoc args i pending)) {})
+              source (get args i)
+              {:strs [mode limit] :as read}
+              (when (some? source)
+                (get (send-request (request (assoc args i (assoc pending "path" (expand-file source)))) {})
+                     "__vis_read__"))
+              [info snapshot] (file-info read (or limit 0) (or mode file-mode) opened)]
+          (send-request (request (assoc args i {"__vis_file__" info}))
+                        (if snapshot {(get info "path") snapshot} {})))
+        (let [limit (get-in *limits* ["file_limits" tool] file-limit)
+              args (reduce (fn [args i]
+                             (let [source (get args i)]
+                               (if (or (nil? source) (bytes? source) (map? source))
+                                 args
+                                 (assoc args i {"__vis_file__" (first (file-info source limit nil opened))}))))
+                           args files)]
+          (send-request (request args) {})))
+      (finally (doseq [f @opened] (.close ^FileChannel f))))))
 
 (defn ^:no-doc call [tool & args] (rpc tool args nil))
 
@@ -117,7 +151,7 @@
       (swap! registry dissoc id))))
 
 (defn ^:no-doc bind-tool!
-  [{:strs [id name doc contract local prefix keywords keyword_result keyword_items symbol_items files file_limit]}]
+  [{:strs [id name doc contract local prefix keywords keyword_result keyword_items symbol_items files file_limit file_mode]}]
   (locking registry
     (unbind-tool! id)
     (when name
@@ -168,7 +202,7 @@
           (when-not v (throw (ex-info (str "Missing local guest binding: " name) {})))
           (alter-meta! v assoc :doc doc :contract contract)
           (swap! registry assoc id {:qualified qualified :interned? interned?
-                                    :files files :file-limit file_limit}))))))
+                                    :files files :file-limit file_limit :file-mode file_mode}))))))
 
 (defn defs
   ([] (defs nil))
@@ -185,65 +219,126 @@
    (when-not (pos-int? max-pages) (throw (ex-info "The page count must be positive." {})))
    (take max-pages (pages first-page))))
 
+(defn- page-window [page count-arg]
+  (if-let [window (::window (meta page))]
+    (window count-arg)
+    (throw (ex-info "The host did not supply a window for this page." {}))))
+
 (defn all
-  ([page] (str/join "\n" (map str (pages page))))
-  ([page max-pages]
-   (let [shown (vec (pages page max-pages))]
-     (str/join "\n" (cond-> shown (get (peek shown) "footer") (conj (get (peek shown) "footer")))))))
+  ([page] (page-window page nil))
+  ([page max-pages] (page-window page {"max_pages" (encode max-pages)})))
 
-(defn- project-file ^java.io.File [path]
-  (let [f (io/file (str/replace-first (str path) #"^~(?=/|$)" (System/getProperty "user.home")))]
-    (.getAbsoluteFile (if-let [root (and (not (.isAbsolute f)) (:project_root_path roots))]
-                        (io/file root (.getPath f)) f))))
+(defn- expand-file ^java.io.File [path]
+  (str/replace-first (str path) #"^(?:\./+)*~(?=/|$)" (fn [_] (System/getProperty "user.home"))))
 
-(defn- file-info [source ^long limit]
-  (let [file (project-file source)
-        path (.toPath file)
-        info {"path" (.getPath file) "name" (.getName file) "size" nil}]
-    (try (if (Files/isDirectory path (make-array LinkOption 0))
-           (assoc info "state" "directory")
-           (with-open [f (FileChannel/open path (into-array OpenOption [StandardOpenOption/READ]))]
-             (let [size (.size f)
-                   data (when (<= size limit) (.readNBytes (Channels/newInputStream f) (int limit)))
-                   size (.size f)]
-               (if (and data (<= size limit))
-                 (assoc info "state" "ok" "size" (alength ^bytes data) "data" data)
-                 (assoc info "state" "large" "size" size)))))
-         (catch NoSuchFileException _ (assoc info "state" "missing")))))
+(defn- absolute-file ^java.io.File [^java.io.File file]
+  (.getAbsoluteFile (if-let [root (and (not (.isAbsolute file)) (:project_root_path roots))]
+                      (io/file root (.getPath file)) file)))
+
+(defn- file-key [path]
+  (.fileKey (Files/readAttributes path BasicFileAttributes (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))))
+
+(defn- file-error [info kind message]
+  [(assoc info "state" "error" "error" {"kind" kind "message" message}) nil])
+
+(defn- permission-error? [e]
+  (or (= "java.nio.file.AccessDeniedException" (.getName (class e)))
+      (str/ends-with? (str (ex-message e)) ": Operation not permitted")))
+
+(defn- file-info [source ^long limit mode opened]
+  (if (nil? source)
+    (file-error {"path" nil "name" "" "size" nil} "TypeError"
+                "argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'NoneType'")
+    (let [input (if (map? source) (get source "input") (expand-file source))
+          file (if (map? source) (io/file (get source "path")) (absolute-file (io/file input)))
+          path (.toPath file)
+          info {"path" (if (map? source) (get source "path") (.getPath file))
+                "input" input "name" (.getName file) "size" nil}
+          writable? (= "write" mode)]
+      (try (if (Files/isDirectory path (make-array LinkOption 0))
+             [(assoc info "state" "directory") nil]
+             (let [target (when writable? (.toRealPath path (make-array LinkOption 0)))
+                   key (when target (file-key target))
+                   opts (cond-> [StandardOpenOption/READ]
+                          writable? (conj StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS))
+                   f (FileChannel/open (or target path) (into-array OpenOption opts))]
+                 (when writable? (vswap! opened conj f))
+                 (try (let [size (.size f)
+                            data (when (<= size limit)
+                                   (.readNBytes (Channels/newInputStream f) (int (inc limit))))]
+                        (cond (and writable? (not (still-named? path target key)))
+                              (file-error info "RuntimeError" (str path ": file changed during the call; no edit was written."))
+                              (and data (<= (alength ^bytes data) limit))
+                              [(assoc info "state" "ok" "size" (alength ^bytes data) "data" data)
+                               (when writable? {:target target :key key :original data :channel f})]
+                              :else [(assoc info "state" "large" "size" (max size (inc limit))) nil]))
+                      (finally (when-not writable? (.close f))))))
+           (catch NoSuchFileException _ [(assoc info "state" "missing") nil])
+           (catch java.io.IOException e
+             (if mode
+               (cond (permission-error? e)
+                     (file-error info "PermissionError" (ex-message e))
+                     (or (= "java.nio.file.NotDirectoryException" (.getName (class e)))
+                         (str/ends-with? (str (ex-message e)) ": Not a directory"))
+                     (file-error info "NotADirectoryError" (ex-message e))
+                     :else (file-error info "OSError" (ex-message e)))
+               (throw e)))))))
 
 (defn ^:no-doc source-bytes [source ^long limit]
   (let [{:strs [state data path]} (if (bytes? source) {"state" "ok" "data" source}
-                                     (file-info source limit))]
+                                     (first (file-info source limit nil nil)))]
     (case state
       "missing" (throw (NoSuchFileException. path))
       "directory" (throw (ex-info (str path ": Is a directory") {}))
       (if (and data (<= (alength ^bytes data) limit)) data
           (throw (ex-info (str "The file is larger than " limit " bytes.") {}))))))
 
-(defn- digest [^FileChannel f]
-  (let [md (MessageDigest/getInstance "SHA-256") buffer (ByteBuffer/allocate 65536)]
-    (loop []
-      (when (pos? (.read f buffer))
-        (.update md (.flip buffer))
-        (.clear buffer)
-        (recur)))
-    (format "%064x" (java.math.BigInteger. 1 (.digest md)))))
+(defn- digest [^bytes data]
+  (format "%064x" (java.math.BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") data))))
 
-(defn- commit-file! [{:strs [path data expect]}]
-  (let [target (.toRealPath (.toPath (project-file path)) (make-array LinkOption 0))
-        tmp (Files/createTempFile (.getParent target) ".vis-edit-" ".tmp" (make-array FileAttribute 0))]
-    (try (with-open [out (io/output-stream (.toFile tmp))] (.write out ^bytes (decode data)))
-         (try (Files/setPosixFilePermissions tmp (Files/getPosixFilePermissions target (make-array LinkOption 0)))
-              (catch UnsupportedOperationException _ nil))
-         ;; Opening the target for write checks its policy before replacing it.
-         (with-open [f (FileChannel/open target (into-array OpenOption [StandardOpenOption/READ
-                                                                      StandardOpenOption/WRITE
-                                                                      LinkOption/NOFOLLOW_LINKS]))]
-           (when-not (= expect (digest f))
-             (throw (ex-info (str path ": file changed during the call; no edit was written.") {}))))
-         (Files/move tmp target (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE
-                                                       StandardCopyOption/REPLACE_EXISTING]))
-         (finally (Files/deleteIfExists tmp)))))
+(defn- still-named? [path target key]
+  (try (and key (= target (.toRealPath path (make-array LinkOption 0))) (= key (file-key target)))
+       (catch java.io.IOException _ false)))
+
+(defn- create-sibling-temp [target]
+  (Files/createTempFile (.getParent target) ".vis-edit-" ".tmp" (make-array FileAttribute 0)))
+
+(defn- replacement-refused? [e]
+  (or (permission-error? e)
+      ;; Babashka does not expose FileSystemException or its getReason method.
+      (and (= "java.nio.file.FileSystemException" (.getName (class e)))
+           (str/ends-with? (str (ex-message e)) ": Read-only file system"))))
+
+(defn- commit-file! [{:strs [path data expect]} {:keys [target key original channel]}]
+  (let [name (.toPath (io/file path))
+        changed (fn [] (ex-info (str path ": file changed during the call; no edit was written.")
+                                 {:file/error-type "RuntimeError"}))]
+    (when-not (and (= expect (digest original)) (still-named? name target key))
+      (throw (changed)))
+    (let [data (decode-bytes (get data "__vis_bytes__"))
+          ^FileChannel f channel
+          verify! (fn []
+                    (.position f 0)
+                    (when-not (and (= expect (digest (.readNBytes (Channels/newInputStream f) (inc (alength ^bytes original)))))
+                                   (still-named? name target key))
+                      (throw (changed))))]
+      (try (let [tmp (create-sibling-temp target)]
+             (try (with-open [out (io/output-stream (.toFile tmp))] (.write out data))
+                  (try (let [mode (Files/getAttribute target "unix:mode" (make-array LinkOption 0))]
+                         (Files/setAttribute tmp "unix:mode" (int (bit-and mode 8r7777)) (make-array LinkOption 0)))
+                       (catch UnsupportedOperationException _ nil))
+                  (verify!)
+                  (Files/move tmp target (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE
+                                                                StandardCopyOption/REPLACE_EXISTING]))
+                  (finally (Files/deleteIfExists tmp))))
+           (catch java.io.IOException e
+             (when-not (replacement-refused? e) (throw e))
+             ;; An exact-file grant can forbid the temporary file. The check and the write are not atomic.
+             (verify!)
+             (.position f 0)
+             (let [buffer (ByteBuffer/wrap data)]
+               (while (.hasRemaining buffer) (.write f buffer)))
+             (.truncate f (alength data)))))))
 
 (defn gather
   [& thunks]

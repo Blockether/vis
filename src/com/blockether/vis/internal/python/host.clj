@@ -357,6 +357,37 @@
   #{"_task_start" "_task_await" "_task_ack" "_task_cancel" "_task_state" "_task_cancelling"
     "_task_uncancel" "_task_rename" "_task_list" "_task_snapshot" "_task_await_batch"})
 
+(defn call-bound-tool
+  "Replay a synchronous read through the current sandbox's own tool binding."
+  [tool args]
+  (if-let [f (get-in @registry [(first *caller*) tool])]
+    (let [value (apply f args)]
+      (if-let [row (and (map? value) (get value "__vis_page__"))]
+        (if (= "_bash_logs" tool) (get row "data") (get row "text"))
+        value))
+    (throw (ex-info "The tool is not bound to this block." {:tool tool}))))
+
+(defonce ^:private page-handlers (atom nil))
+
+(defn install-page-handlers!
+  "Install the Vars for first-page adaptation and page replay."
+  [result-var call-var]
+  (reset! page-handlers {:result result-var :call call-var}))
+
+(defn page-result
+  "Adapt the first result of a paged tool."
+  [tool args value]
+  (if-let [adapt (:result @page-handlers)]
+    (adapt tool args value)
+    (throw (IllegalStateException. "Guest page handlers are not installed."))))
+
+(defn page-call
+  "Replay a page through the same guest door as the Babashka worker."
+  [ctx request]
+  (if-let [replay (:call @page-handlers)]
+    (replay ctx request)
+    (throw (IllegalStateException. "Guest page handlers are not installed."))))
+
 (defn- dispatch-call
   [caller call tool payload]
   (let [request

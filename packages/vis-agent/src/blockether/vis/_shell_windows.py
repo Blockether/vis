@@ -84,3 +84,28 @@ def _read_log(
         keep = min(keep, max(0, anchor - start - head))
     text = buf[head : head + keep].decode("utf-8", "replace")
     return text, start + head, start + head + keep
+
+
+def _read_log_window(
+    raw: bytes,
+    offset: int | None,
+    limit: int | None,
+    lines: int | None,
+    max_pages: int | None,
+) -> tuple[str, int, int]:
+    """Answer a window in a local test host with no gateway."""
+    chunks = []
+    while True:
+        text, start, end = _read_log(raw, offset, limit, lines)
+        chunks.append(text)
+        if max_pages is not None and len(chunks) >= max_pages:
+            break
+        cursor = start if lines is not None and lines < 0 else end
+        if cursor == offset or (
+            cursor <= 0
+            if lines is not None and lines < 0
+            else cursor == start or cursor >= len(raw)
+        ):
+            break
+        offset = cursor
+    return "".join(chunks), start, end

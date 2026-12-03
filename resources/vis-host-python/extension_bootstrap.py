@@ -214,6 +214,7 @@ _vis_host = _vis_types.SimpleNamespace(
 )
 _vis_host.call_tool = __vis_typed__(_vis_host.call_tool)
 __VisGrep__.__vis_page_route__ = __vis_tool_route__(_vis_host.call_tool)  # noqa: F821
+__vis_page_call__ = _vis_host.page_call
 
 
 def __vis_session_result__(call):

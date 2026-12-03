@@ -20,6 +20,8 @@
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.babashka-legacy :as legacy]
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.python :as python]
             [com.blockether.vis.internal.sandbox.jail :as jail]
@@ -55,6 +57,21 @@
 
     (when (.isFile file) file)))
 
+(defdescribe legacy-grep-help
+  (it "uses shared grep facts and explains the old worker's text join"
+      (let [received (atom nil)
+            overlay (get-in (guest-docs/descriptor :clojure) [:overlays "grep"])]
+        (legacy/install! (fn [_ op payload _]
+                           (expect (= "bind-tools" op))
+                           (reset! received payload))
+                         {:tools (atom {}) :features {"tool-metadata" true}}
+                         [{:sym 'grep :val identity}])
+        (let [page (get-in @received ["tools" 0 "doc"])]
+          (doseq [fact ((juxt :call :text :result) overlay)]
+            (expect (str/includes? page fact)))
+          (expect (str/includes? page "Use `(vis/all page 5)` to join their text."))
+          (expect (not (str/includes? page (:result-tail overlay))))))))
+
 (defdescribe babashka-package-requirement
              (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
                (it "has the staged Babashka package for this host"
@@ -83,9 +100,11 @@
   (let [source (str "(let [path " (pr-str (.getCanonicalPath file))
                     " attempt (fn [f] (try {:value (f)} (catch Exception e {:error (ex-message e)}))) "
                     " previous (attempt #(java.nio.file.Files/readAllBytes (.toPath (clojure.java.io/file path)))) "
-                    " current (attempt #(vis/show path))] "
-                    "(println (if-let [error (:error previous)] (= error (:error current)) "
-                    "(and (zero? (alength (:value previous))) (clojure.string/ends-with? (str (:value current)) \"0 lines of 0\")))))")
+                    " current (attempt #(vis/show path)) "
+                    " same? (if-let [error (:error previous)] (= error (:error current)) "
+                    "         (and (zero? (alength (:value previous))) (clojure.string/ends-with? (str (:value current)) \"0 lines of 0\")))] "
+                    "(println (if same? true {:raw-error (:error previous) :show-error (:error current) "
+                    "                        :raw-size (some-> (:value previous) alength) :show-offset (:next-offset (:value current))})))")
         result (guest/run-block! env source nil)]
     (expect (nil? (:error result)) (pr-str result))
     (expect (= "true\n" (:stdout result)))))

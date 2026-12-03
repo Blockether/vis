@@ -28,7 +28,9 @@
             [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
+            [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.python.test-runner :as test-runner]
+            [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.session.model :as smodel]
@@ -100,6 +102,7 @@
     (python-env/install-extension-hooks! {:net-probe-report #'python-extensions/net-probe-report
                                           :close-session-contexts!
                                           #'python-extensions/close-session-contexts!})
+    (python-host/install-page-handlers! #'guest/python-page-result #'guest/python-page-call)
     (python-extensions/install-test-slash! #'test-runner/test-slash)
     ;; Events tailed from sibling processes reach this registry, and the tailer
     ;; drains only the journals of sessions this process tracks.

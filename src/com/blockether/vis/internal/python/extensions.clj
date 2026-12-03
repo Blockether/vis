@@ -1451,8 +1451,19 @@
     (put! g
           "__vis_host_call_tool__"
           (fn [tool args kwargs]
-            (let [value (call-tool! sess (str tool) args kwargs)]
-              (if (= "bash" (str tool)) (admit-shell value "tool") value))))
+            (let [tool (str tool)
+                  value (call-tool! sess tool args kwargs)]
+              (if (= "bash" tool)
+                (admit-shell value "tool")
+                (python-host/page-result tool (python-host/call-args (plainify args) (plainify kwargs)) value)))))
+    (put! g
+          "__vis_host_page_call__"
+          (fn [request]
+            (python-host/page-call
+               {:environment extension/*current-environment*
+                :language :python
+                :python-tool (fn [tool args] (call-tool! sess tool args {}))}
+               request)))
     (put! g
           "__vis_host_shell__"
           (fn [opts]

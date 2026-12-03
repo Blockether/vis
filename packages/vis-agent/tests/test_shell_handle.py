@@ -434,6 +434,8 @@ def test_public_shell_pages_the_same_process_log(shell_backend):
         "three\nfour\n",
     ]
     assert shell.logs(8, limit=5)["out"] == "three"
+    assert result.logs(0, lines=1).all(2) == "one\ntwo\n"
+    assert result.logs(0, lines=1).all() == "one\ntwo\nthree\nfour\n"
 
 
 def test_async_shell_result_reads_a_log_page(shell_backend):
@@ -447,6 +449,28 @@ def test_async_shell_result_reads_a_log_page(shell_backend):
         assert await shell.logs(offset=4, lines=1) == page
 
     asyncio.run(run())
+
+
+def test_all_replays_one_host_window_request():
+    from blockether.vis._shell_result import BashResult
+
+    calls = []
+
+    def read(options):
+        calls.append(options)
+        return {"stage": "logs", "out": "host window", "next_offset": 7}
+
+    page = BashResult({}, read).logs(3, lines=1)
+    assert page.all() == "host window"
+    assert page.all(2) == "host window"
+    for count in (0, -1, True, 1.0, "all"):
+        with pytest.raises(ValueError, match=r"^The page count must be positive\.$"):
+            page.all(count)
+    assert calls == [
+        {"offset": 3, "lines": 1},
+        {"offset": 3, "lines": 1, "max_pages": None},
+        {"offset": 3, "lines": 1, "max_pages": 2},
+    ]
 
 
 def test_a_log_page_walks_forward_by_lines(four_lines):

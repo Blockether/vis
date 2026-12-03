@@ -3,6 +3,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.runtime.guest :as guest]
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defdescribe guest-catalog
@@ -29,11 +30,12 @@
                      (expect (= [0] (get row "files")))
                      (expect (pos-int? (get row "file_limit")))
                      (expect (false? (get row "local"))))
+                   (expect (= ["read" "write" nil] (mapv #(get-in rows [% "file_mode"]) ["show" "edit" "attach"])))
                    (expect (document/valid? "runtime" "file_envelope" source) (pr-str source))
                    (expect (document/valid? "runtime" "page_envelope" page) (pr-str page))
                    (expect (document/valid? "runtime" "write_envelope" write) (pr-str write))
-                   (expect (= {"tool" "show" "args" ["/test/project/rows.txt" 2 nil {"limit" 1}] "kwargs" nil}
-                              (get-in page ["__vis_page__" "next"])))
+                   (expect (= {"tool" "show" "args" [source 2 nil {"limit" 1}] "kwargs" nil}
+                              (get-in page ["__vis_page__" "next" "replay"])))
                    (expect (= {"__vis_print__" nil "value" "1│ new"} (get write "value")))))
              (it "uses a second language descriptor for the whole catalog"
                  (let [rows (fn [language]
@@ -48,7 +50,7 @@
                                 :generic-call "{name}{signature}"
                                 :examples {"show" "agent.show(path)"}
                                 :overlays {"edit" {:text "One exact replacement."}}}]
-                   (with-redefs-fn {#'guest/descriptor (constantly fixture)}
+                   (with-redefs-fn {#'guest-docs/descriptor (constantly fixture)}
                      (fn []
                        (let [other (rows :test-language)]
                          (expect (= (set (keys original)) (set (keys other))))
@@ -102,3 +104,43 @@
                        {"__vis_bytes__" "YQ=="}]
 
                    (expect (= {"echo" [encoded]} (call {"data" encoded}))))))
+
+(defdescribe python-tool-pages
+  (it "names the supported edit batch type in each language"
+      (let [page (fn [language]
+                   (some #(when (= "edit" (get % "id")) (get % "doc"))
+                         (guest/catalog {} language {})))]
+        (expect (str/includes? (page :python) "For a batch, give a list or tuple"))
+        (expect (str/includes? (page :clojure) "For a batch, give a sequence"))))
+  (it "describes the Babashka grep window as one host read"
+      (let [page (some #(when (= "grep" (get % "id")) (get % "doc")) (guest/catalog {} :clojure {}))]
+        (expect (str/includes? page "`(vis/all page 5)` to read one text window of at most five pages."))))
+  (it "uses the same facts in the Python and Babashka pages"
+      (let [pages (fn [language]
+                    (into {} (map (juxt #(get % "id") #(get % "doc")))
+                          (guest/catalog {} language {})))
+            python (pages :python)
+            clojure (pages :clojure)]
+        (doseq [[id facts]
+                {"ls" ["two spaces" "+K more" "nearest existing directory" "override shared options"
+                        "Case-sensitive basename glob" ".gitignore, .ignore" "Do not set limit or offset"]
+                 "show" ["count from 1 and are inclusive" "An explicit end selects the whole range"
+                          "followed by numbered lines"]
+                 "edit" ["Each old string must occur once in the original file" "Matches cannot overlap"
+                          "A match error writes nothing" "bounded preview" "writes the file in place after the same checks"
+                          "cannot detect a change that occurs between the last check and the write"]
+                 "attach" ["same filename for the next version" "32 MiB" "people only" "attachment://"
+                            "id, filename, version, media_type, kind, size and audience"]
+                 "attachments" ["oldest first" "Empty if no artifact matches"]
+                 "attachment" ["negative number to count back" "without bytes"]
+                 "read-attachment" ["Bytes only" "error with the file path"]
+                 "show-attachment" ["only the next request" "image budget" "this tool does nothing"]}
+                fact facts]
+          (expect (str/includes? (get python id) fact) (str "Python " id ": " fact))
+          (expect (str/includes? (get clojure id) fact) (str "Babashka " id ": " fact)))
+        (doseq [[id python-text] {"ls" "r.all(max_pages=N)" "show" "next(page, None)"
+                                 "edit" "Path.write_text" "attach" "app.submissions()"
+                                 "attachments" "list_attachments" "attachment" "get_attachment"
+                                 "read-attachment" "Python `bytes`" "show-attachment" "show_attachment(attach(path))"}]
+          (expect (str/includes? (get python id) python-text))
+          (expect (not (str/includes? (get clojure id) python-text)))))))

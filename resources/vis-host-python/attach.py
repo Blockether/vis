@@ -17,8 +17,7 @@ def __vis_install_attach__():
 
     # ONE implementation of the five verbs: `_attachment_verbs` of the SDK module,
     # which `Attachment.publish` of an extension also uses. This shim gives it the host
-    # doors of this session, prints the host preview of an artifact, and
-    # holds the `doc()` pages.
+    # doors of this session and prints the host preview of an artifact.
     from blockether.vis import _binding, errors
     from blockether.vis._attachments import (
         _app_media_type,
@@ -160,145 +159,13 @@ def __vis_install_attach__():
         open_app=__vis_open_app,
     )
 
-    # ONE page per callable, in the shape every documented Vis verb wears: the
-    # CALL LINE and the KEYS are STRUCTURE - `doc(name)` prints them above the
-    # document, independently of the `apropos` name filter - and the page itself
-    # is prose plus the raw-result contract. The call line is DERIVED from the
-    # live `def` rather than retyped, because a signature spelled twice drifts
-    # one edit later; the keys line is where requiredness is stated, because a
-    # Python default can be a spelling detail (`source=None` exists only so that
-    # `path=` can reach it as a keyword).
-    def __vis_call_line(fn):
-        import inspect as _inspect
-
-        shown = [
-            p
-            for p in _inspect.signature(fn).parameters.values()
-            if p.kind is not p.VAR_KEYWORD
-        ]
-        return fn.__name__ + "(" + ", ".join(str(p) for p in shown) + ")"
-
-    __vis_target_keys = (
-        "Keys: target (REQUIRED — filename, id or descriptor)"
-        " · version (one cut, negative counts back)"
+    globals().update(
+        attach=attach,
+        list_attachments=list_attachments,
+        get_attachment=get_attachment,
+        read_attachment=read_attachment,
+        show_attachment=show_attachment,
     )
-
-    __vis_pages = (
-        (
-            attach,
-            "Keys: source (REQUIRED — path, bytes, PIL image, figure, ui.app, app row)"
-            " · filename (same name stores the next version)"
-            " · kind · media_type (overrides what the bytes sniff as)"
-            " · label (one-line caption)"
-            " · audience ('both', 'user' or 'model')"
-            " · on_event (the listener of an app, only in an extension)"
-            " · on_reload (opens a keyed app again after a reload, only in an extension)",
-            "Store a produced artifact as a durable attachment that survives restarts. "
-            "source is a confined PATH, in-memory BYTES (name them with filename), or "
-            "an in-memory image or figure object. SAME DOCUMENT, SAME NAME: "
-            "re-attaching a filename stores the next VERSION of that artifact. Never "
-            "put report_v2.png beside report.png, because a new name is a different "
-            "document. Attach one or two artifacts per turn, and compose many images "
-            "into ONE sheet."
-            "\n\naudience routes it: 'both' (default), 'user' (human only) "
-            "or 'model' (context only). A CSV/TSV becomes a transcript table whose "
-            "rows stay out of the model's context. A *.pdf/*.html is a human-only "
-            "document and refuses audience='model'. A script in an HTML page can still "
-            "call vis.setAgentNote(text) to tell the model what the page shows. Only the "
-            "Companion app runs it, so check window.vis first."
-            "\n\nkind, media_type and filename override inference, and label is a "
-            "one-line caption. A near-miss spelling FOLDS onto the keyword it meant, "
-            "so the call does not fail. The folds are name/file_name/fname -> "
-            "filename, path/file/src -> source, title/caption/description/alt -> "
-            "label, mime/mime_type/content_type -> media_type and type -> kind. Naming "
-            "one idea twice, the main name and an alias in the same call, is refused."
-            "\n\nA FILE larger than 32 MiB is not copied: Vis keeps a REFERENCE to its "
-            "path, stores no byte of it, and people stream it from disk. A reference "
-            "is for people only, so it refuses audience='model', and read_attachment "
-            "and show_attachment refuse it with its path; open the path itself. "
-            "In-memory bytes larger than 32 MiB are refused: write them to a file first."
-            "\n\nRaw result: the DESCRIPTOR dict of that artifact, with id, filename, "
-            "version, media_type, kind, size and audience. A reference also has "
-            "storage='reference' and path. Every read "
-            "verb here takes it as its target, also in this same block. To link the "
-            "artifact in a reply, write [label](attachment://<id>) with that id. People "
-            "click the link to open it. A sandbox: or /mnt/data link opens nothing."
-            "\n\nAPPS: attach(ui.app(title, *nodes)) opens an app, after "
-            "`from blockether.vis import ui`. An app is a live view that "
-            "stays in this session. It uses the same ui components, plus ui.diff and "
-            "ui.thread. ui.scene(node_id, width, height, objects=[ui.scene.object(...)]) "
-            "draws a 3D world from shapes, places and colors. "
-            "ui.canvas(node_id, [ui.canvas.card(card_id, title, after=[...])]) draws "
-            "a board with arrows that people can pan and zoom. People save drafts and "
-            "send comments in the TUI and the Companion app.\n\nattach returns a View handle. Its submissions() "
-            "reads the Send receipts, and reply(node_id, body, thread_id=, anchor=, item_id=, "
-            "submission_id=) answers them. set_status(submission_id, status) moves a "
-            "receipt, and archive() or close() ends the app. A Send reaches this "
-            "session as a new turn that names the app and its receipt. attach(row) "
-            "with the app row from list_attachments() gives the handle again."
-            "\n\nNOTES: set_agent_note(text) tells the model the current state of the "
-            "app, and a blank text removes it. The newest note of each open app and HTML "
-            "page reaches session['apps'] with every user message.",
-        ),
-        (
-            list_attachments,
-            "Keys: name (one artifact's versions, oldest first)",
-            "List the artifacts of this session, including the ones that this block "
-            "attached. Given a filename, list the versions of that ONE artifact, "
-            "oldest first."
-            "\n\nRaw result: a list of descriptor dicts (id, filename, version, "
-            "media_type, kind, size, audience, turn_id, is_pending, ...). It is [] "
-            "when nothing was ever attached under that name.",
-        ),
-        (
-            get_attachment,
-            __vis_target_keys,
-            "Get the descriptor of ONE artifact, never its bytes. target is the "
-            "FILENAME you attached under, an id, or a descriptor that attach() "
-            "returned. A filename means the latest cut, unless you name a version "
-            "(negative counts back). A descriptor is one exact cut. Every read verb "
-            "here uses the same addressing."
-            "\n\nRaw result: one descriptor dict, without bytes. If nothing in this "
-            "session has that target, you get a catchable host error.",
-        ),
-        (
-            read_attachment,
-            __vis_target_keys,
-            "Get the raw BYTES of the artifact for Python. This is the only way to get "
-            "them. The target works exactly as in get_attachment."
-            "\n\nRaw result: bytes and nothing else, so printing this call never shows "
-            "a metadata map that nobody asked for.",
-        ),
-        (
-            show_attachment,
-            __vis_target_keys,
-            "Show a stored IMAGE to the model for exactly the NEXT request. After "
-            "that, it is stored-only again, and nothing is stored twice. A local path "
-            "is a source, not an attachment address, so use "
-            "show_attachment(attach(path)). Images replay only while they fit the "
-            "image budget of the request. This verb brings back an image that dropped "
-            "out. The target works as in get_attachment."
-            "\n\nAn image that this block attached for the model is already on the "
-            "wire, so showing it does nothing."
-            "\n\nRaw result: {id, filename, media_type, size} for the image now queued "
-            "for the next request.",
-        ),
-    )
-
-    g = globals()
-    docs = g.setdefault("__vis_docs__", {})
-    calls = g.setdefault("__vis_calls__", {})
-    keys = g.setdefault("__vis_keys__", {})
-
-    for fn, keyline, page in __vis_pages:
-        name = fn.__name__
-        g[name] = fn
-        docs[name] = page
-        calls[name] = __vis_call_line(fn)
-        keys[name] = keyline
-        # ONE text for one handle: `help(attach)` and `doc("attach")` read the
-        # same string, so neither can go stale against the other.
-        fn.__doc__ = page
 
 
 __vis_install_attach__()

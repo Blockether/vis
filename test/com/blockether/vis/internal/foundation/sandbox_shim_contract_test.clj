@@ -8,7 +8,6 @@
    invisible until an agent imports the module, so this test pins the boundary."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [com.blockether.vis.internal.docs.corpus :as doc-corpus]
             [com.blockether.vis.internal.python.env :as ep]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.manifest :as manifest]
@@ -107,8 +106,7 @@
       ;; prebound globals: host functions (`:shim/bindings`, how the `attach` shim
       ;; publishes `attach` and friends) or names of its own source (`:shim/globals`,
       ;; how `mcp` publishes its handle) — declaring NONE makes it unreachable. WHAT each name does is
-      ;; documented in the shim's own Python `__doc__`, harvested into the resource
-      ;; that pack's own manifest entry names (`META-INF/vis/apropos/shim-<pack>.json`).
+      ;; documented in a host declaration or in the shim itself.
       (doseq [{:shim/keys [name imports globals bindings]} (registered-shims)]
         (expect (not (str/blank? name)))
         (expect (or (seq imports) (seq globals) (some? bindings))
@@ -194,29 +192,21 @@
                    (expect (empty? orphans)
                            (str "Python sources nobody uses: " (pr-str orphans))))))
 
-(defdescribe
-  shim-docs-are-pulled-test
-  "The detail a description no longer carries has to be reachable, or cutting it
-   was a deletion. `:shim/docs` is what `doc(name)` answers inside the sandbox."
-  (it "answers `doc(name)` with :shim/docs, not the pushed prompt line"
-      (let [shim
-            (->> (registered-shims)
-                 (filter :shim/docs)
-                 first)
-
-            ctx
-            (:python-context (tpc/new-context {}))
-
-            name
-            (first (concat (:shim/imports shim) (:shim/globals shim)))
-
-            doc
-            (:stdout (ep/run-python-block ctx (str "print(doc(" (pr-str name) "))") "t1/i1"))]
-
-        (expect (some? shim) "no shim declares :shim/docs — the pull path is untested")
-        (expect (str/includes? doc (subs (:shim/docs shim) 0 60))
-                (str name " doc() does not serve :shim/docs"))
-        (let [entry (some #(when (= name (:name %)) %) (doc-corpus/entries))]
-          (expect (some? entry) (str name " is absent from manifest apropos data"))
-          (expect (str/includes? doc (first (str/split-lines (:text entry))))
-                  (str name " doc() does not serve its Python __doc__"))))))
+(defdescribe shim-docs-are-pulled-test
+  (it "prints the host pages through doc and help and uses the opening in apropos"
+      (tpc/with-own [ctx {}]
+        (let [{:keys [error stdout]}
+              (ep/run-python-block
+                ctx
+                (str "print(doc('show'))\n"
+                     "help(ls)\n"
+                     "item, = apropos(r'^ls$')\n"
+                     "print('OPENING:', item.body)\n"
+                     "assert doc('show') == show.__doc__\n"
+                     "assert doc(item) == ls.__doc__\n"
+                     "assert doc('attach') == attach.__doc__\n"
+                     "assert '**aliases' in attach.__doc__"))]
+          (expect (nil? error))
+          (expect (str/includes? stdout "An explicit end selects the whole range without paging."))
+          (expect (str/includes? stdout "+K more (28 .md, 2 dirs)"))
+          (expect (str/includes? stdout "OPENING: List directories as a compact tree."))))))

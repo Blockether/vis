@@ -174,7 +174,18 @@
               (expect (= command (get result "command")))
               (expect (= root (get result "cwd")))
               (expect (integer? (get result "pid"))))
-            (expect (= "last\n" (get-in (call! app :get (str opaque "/log") "a" nil "start=-1") [1 "out"])))
+            (let [logs (fn [query] (call! app :get (str opaque "/log") "a" nil query))]
+              (expect (= "last\n" (get-in (logs "start=-1") [1 "out"])))
+              (let [[status first-page] (logs "start=0&lines=1&max_pages=1")]
+                (expect (= 200 status))
+                (expect (= "first\n" (get first-page "out")))
+                (doseq [count ["all" "2"]]
+                  (let [[status result] (logs (str "start=0&lines=1&max_pages=" count))]
+                    (expect (= 200 status))
+                    (expect (= {"out" "first\nlast\n" "offset" (get first-page "next_offset")
+                                "is_eof" true}
+                               (select-keys result ["out" "offset" "is_eof"]))))))
+              (expect (= 400 (first (logs "start=0&max_pages=0")))))
             (expect (= 403 (first (call! app :post route "a"
                                     {"command" "true" "is_jailed" true "allow_read_write" [root]})))))))))
 

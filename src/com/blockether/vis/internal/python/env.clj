@@ -39,6 +39,7 @@
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.python.worker :as pyext]
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
@@ -149,6 +150,12 @@
   (if-let [k (worker-of session)]
     (pyext/install-module! k session module)
     (runtime/install-module! session module)))
+
+(defn- paged-tool
+  [tool f]
+  (if (#{"grep" "_bash_logs"} tool)
+    (fn [& args] (python-host/page-result tool args (apply f args)))
+    f))
 
 (defn- py-install-tool!
   [session tool]
@@ -620,7 +627,7 @@
       (python-host/install-tools! session
                                   (into {}
                                         (map (fn [n]
-                                               [n val]))
+                                               [n (paged-tool n val)]))
                                         names)
                                   (partial py-install-tool!))
       (exec! session
@@ -783,7 +790,7 @@
         tools
         (into {}
               (keep (fn [{:keys [name val]}]
-                      (when (fn? val) [name val])))
+                      (when (fn? val) [name (paged-tool name val)])))
               entries)]
 
     (when (seq entries)
@@ -1052,6 +1059,9 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
           (let [document
                 (get documents nm)
 
+                options-line
+                (or (not-empty (str (get keys nm))) (:params document))
+
                 registered
                 (str (get docs nm ""))
 
@@ -1092,8 +1102,8 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
               (seq (str call))
               (assoc :call call)
 
-              (seq (str (get keys nm)))
-              (assoc :params (str (get keys nm)))
+              (seq options-line)
+              (assoc :params options-line)
 
               (seq (str (get results nm)))
               (assoc :result (str (get results nm)))))))
@@ -1415,6 +1425,23 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
          (catch Throwable t
            (tel/log! {:level :warn :id ::shim-install-failed :shim (:shim/name shim) :error t})))))
 
+(defn- install-shim-docs!
+  [session]
+  (let [names
+        (guest-docs/python-shim-names)
+
+        signatures
+        (guest-value session
+                     (str "__import__('vis_introspection').shim_signatures(globals(), "
+                          (py-json-literal names) ")"))
+
+        pages
+        (guest-docs/python-shim-pages (update-keys signatures name))]
+
+    (when (seq pages)
+      (exec! session (str "__import__('vis_introspection').install_shim_docs(globals(), "
+                          (py-json-literal pages) ")")))))
+
 (defn- guest-stdin-text
   "What the guest's `sys.stdin` reads for a context built with `stdin`.
 
@@ -1482,7 +1509,13 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
     ;; block parked inside C may be killed before its StringIO outcome returns.
     (python-host/install-sync-tools! session
                                      {"__vis_capture_stdout__" (partial append-block-stdout!
-                                                                        session)}
+                                                                        session)
+                                      "__vis_page_call__" (fn [request]
+                                                            (python-host/page-call
+                                                               {:environment extension/*current-environment*
+                                                                :language :python
+                                                                :python-tool python-host/call-bound-tool}
+                                                               request))}
                                      (partial py-install-sync-tool!))
     ;; `println` is the sandbox's historical second spelling of Python `print`, not a
     ;; host tool that callers must remember to inject. Seed it before protected-name
@@ -1501,7 +1534,9 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
     ;; and the contracts below stamp the wrappers that pass leaves behind.
     (let [tools (into {}
                       (keep (fn [[sym val]]
-                              (when (fn? val) [(sym->py-name sym) val])))
+                              (when (fn? val)
+                                 (let [name (sym->py-name sym)]
+                                   [name (paged-tool name val)]))))
                       (or custom-bindings {}))]
       (when (seq tools)
         (perf/timed :sandbox/tools
@@ -1534,7 +1569,9 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
       (seed-json! session "__vis_docs__" {"bash" shell-off-doc}))
     ;; The runtime says these sentences from a handle that outlived its tool.
     (seed-json! session "__vis_process_surface__" PROCESS_SURFACE)
-    (perf/timed :sandbox/shims (install-shims! session))
+    (perf/timed :sandbox/shims
+                (install-shims! session)
+                (install-shim-docs! session))
     (install-command-wait! session)
     (perf/timed :sandbox/introspection (install-introspection! session))
     (perf/timed :sandbox/results

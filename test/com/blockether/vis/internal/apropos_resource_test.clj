@@ -1,19 +1,20 @@
 (ns com.blockether.vis.internal.apropos-resource-test
-  "Harvest the Python shim surface into the static apropos resources.
+  "Harvest the Python shim packs that declare static apropos resources.
 
-   A shim documents itself in Python. Importing every shim is expensive, so this
-   test performs that introspection once and pins the flat records consumed by
-   `apropos` and `doc`. Each pack keeps its OWN resource, named by its own manifest
-   entry, so deleting a pack takes its documents with it. Regenerate after changing
-   a shim surface:
+   For a pack with Python-owned pages, use one sandbox to collect its docstrings.
+   Compare the flat records with the resource in its manifest entry. Shared guest
+   verbs have host pages and no static copy. To update the Python-owned records:
 
      (require (quote com.blockether.vis.internal.apropos-resource-test) :reload)
      (com.blockether.vis.internal.apropos-resource-test/regenerate!)"
   (:require [charred.api :as json]
             [clojure.string :as str]
+            [com.blockether.vis.internal.docs.corpus :as corpus]
             [com.blockether.vis.internal.python.env :as ep]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.manifest :as manifest]
+            [com.blockether.vis.internal.foundation.shim-file :as shim-file]
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [defdescribe expect it]]))
 
@@ -157,7 +158,7 @@ def __vis_harvest__(modules, names):
   "Import every declared shim in one throwaway context."
   []
   (let [shims
-        (registered-shims)
+        (mapcat :shims (filter :apropos (shim-entries)))
 
         modules
         (vec (distinct (filter string? (mapcat :shim/imports shims))))
@@ -268,11 +269,56 @@ def __vis_harvest__(modules, names):
   []
   (let [harvest (harvest!)]
     (into (sorted-map)
-          (for [{:keys [apropos shims]} (shim-entries)
+          (for [{:keys [apropos shims]} (filter :apropos (shim-entries))
                 :let [entries (apropos-entries (pack-harvest harvest shims))]]
 
             (do (spit (resource-file apropos) (json-text entries) :encoding "UTF-8")
                 [apropos (count entries)])))))
+
+(defdescribe python-shim-fallback
+  (it "builds all eight Python help pages without session facts"
+      (let [pages (guest-docs/python-shim-pages)
+            names ["attach" "edit" "get_attachment" "list_attachments" "ls"
+                   "read_attachment" "show" "show_attachment"]]
+        (expect (= (set names) (set (keys pages))))
+        (doseq [[name facts]
+                {"attach" ["Vis refuses in-memory bytes above the same limit"
+                           "A reference is for people only"
+                           "Do not write `report_v2.png`"
+                           "board with arrows"
+                           "People can click the link to open it"
+                           "Check for `window.vis` before calling `vis.setAgentNote(text)`"
+                           "**aliases: '_AttachmentSource | None'"]
+                 "edit" ["For a batch, give a list or tuple"]
+                 "get_attachment" ["An ID or descriptor selects one exact version"]
+                 "list_attachments" ["list of descriptor dicts" "or `[]`"]
+                 "ls" ["fails the batch with a host tool error"
+                       "Without a page cap, read this page and all later pages as one tree"
+                       "If a page cap stops the tree early, it shows a notice"
+                       "The tree page is a printable string"]
+                 "read_attachment" ["This is the only attachment tool that gives you the bytes"]
+                 "show" ["An explicit end selects the whole range without paging"]
+                 "show_attachment" ["for the image now queued for the next request"]}
+                fact facts]
+          (expect (str/includes? (get-in pages [name :rendered]) fact) (str name ": " fact)))
+        (let [records (into {} (map (juxt :name identity)) (corpus/entries))]
+          (doseq [name names]
+            (expect (= "function" (get-in records [name :kind])) name)
+            (expect (= (get-in pages [name :call]) (get-in records [name :call])) name)
+            (expect (= (get-in pages [name :params]) (get-in records [name :params])) name)))))
+  (it "uses the shared file pages as the extension summary"
+      (let [description (:ext/description shim-file/vis-extension)
+            pages (guest-docs/python-shim-pages)]
+        (expect (str/includes? description (first (str/split (get-in pages ["show" :text]) #"(?<=\.) " 2))))
+        (expect (str/includes? description (first (str/split (get-in pages ["edit" :text]) #"(?<=\.) " 2))))))
+  (it "reads listing help and searches attachments without live shim facts"
+      (let [page (#'ep/doc-text {} "ls" nil)
+            rows (#'ep/apropos-rows {} "^attach$")]
+        (expect (str/includes? page "ls(paths='.', depth=1"))
+        (expect (str/includes? page "Do not set limit or offset"))
+        (expect (str/includes? page "Raw result: One tree page"))
+        (expect (= ["attach"] (mapv #(get % "name") rows)))
+        (expect (str/includes? (get (first rows) "body") "Store an artifact as a durable attachment")))))
 
 (defdescribe
   apropos-resource-test
@@ -295,13 +341,15 @@ def __vis_harvest__(modules, names):
         (expect (empty? (remove listed expected)))))
   (it "stores one unique flat record for every documented name"
       (let [entries
-            (mapcat (comp stored-entries :apropos) (shim-entries))
+            (mapcat (comp stored-entries :apropos) (filter :apropos (shim-entries)))
 
             names
             (map :name entries)]
 
         (expect (= 4 (count (registered-shims))))
-        (expect (= 8 (count entries)))
+        (expect (= (set (guest-docs/python-shim-names))
+                   (set (mapcat (comp shim-names :shims) (remove :apropos (shim-entries))))))
+        (expect (not-any? (set (guest-docs/python-shim-names)) names))
         ;; Unique ACROSS packs, not merely within one: `apropos` answers the first
         ;; record to claim a name, so two packs claiming one name would hide a symbol.
         (expect (= (count names) (count (distinct names))))
@@ -316,7 +364,7 @@ def __vis_harvest__(modules, names):
           (harvest!)
 
           entries
-          (shim-entries)
+          (filter :apropos (shim-entries))
 
           failures
           (into {} (filter (comp #(contains? % "error") val)) live-harvest)

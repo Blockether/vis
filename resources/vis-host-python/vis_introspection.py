@@ -22,6 +22,31 @@ def _ask(namespace, tool, args):
     return namespace[tool](*args)
 
 
+def shim_signatures(namespace, names):
+    """Read the complete signature of each installed shim."""
+    import inspect
+
+    signatures = {}
+    for name in names:
+        fn = namespace.get(name)
+        if callable(fn):
+            signatures[name] = str(inspect.signature(fn))
+    return signatures
+
+
+def install_shim_docs(namespace, pages):
+    """Install the host pages and their parts in the discovery tables."""
+    columns = {"docs": "text", "calls": "call", "keys": "params", "results": "result"}
+    for table, field in columns.items():
+        namespace.setdefault(f"__vis_{table}__", {}).update(
+            (name, page[field]) for name, page in pages.items() if page.get(field)
+        )
+    kinds = namespace.setdefault("__vis_kinds__", {})
+    for name, page in pages.items():
+        namespace[name].__doc__ = page["rendered"]
+        kinds[name] = "function"
+
+
 def _tables(namespace):
     """The metadata tables the engine seeded, as plain dicts."""
     out = {}

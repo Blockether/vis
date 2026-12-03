@@ -11,12 +11,28 @@
            (java.util Arrays)))
 
 (defn page
-  "Return page text, its cursor, and the next request. Add result fields in data."
-  ([text next-offset next] (page text next-offset next {}))
-  ([text next-offset next data]
-   {"__vis_page__" {"text" text "next_offset" next-offset "next" next "data" data}}))
+  "Return page text, cursor, and requests for the next page and the full window."
+  [text next-offset next data all]
+  (when-not all (throw (ex-info "The host did not supply a window for this page." {})))
+  {"__vis_page__" {"text" text
+                   "next_offset" next-offset
+                   "next" (when next {"door" "page.next" "replay" next})
+                   "data" data
+                   "all" {"door" "page.all" "replay" all}}})
 
-(defn- request [tool args kwargs] {"tool" tool "args" args "kwargs" kwargs})
+(defn request [tool args kwargs] {"tool" tool "args" args "kwargs" kwargs})
+
+(defn window-request
+  "Return a request with all continuation state. The caller supplies only max_pages."
+  [tool args kwargs]
+  (request tool args (dissoc kwargs "max_pages")))
+
+(defn page-count
+  "Return nil for no limit, or a positive page count."
+  [value]
+  (when-not (or (nil? value) (and (integer? value) (pos? value)))
+    (throw (ex-info "The page count must be positive." {:file/error-type "ValueError"})))
+  value)
 
 (defn- one-decimal
   [n]
@@ -232,8 +248,11 @@
              opts
              (if (contains? opts "home") (get opts "home") (System/getProperty "user.home"))))
   ([list-rows paths opts home]
-   (let [{:strs [limit offset as_paths hidden max_pages path_roots] :or {limit 250 offset 0}}
+   (let [{:strs [limit offset as_paths hidden path_roots] :or {limit 250 offset 0}}
          opts
+
+         max-pages
+         (page-count (get opts "max_pages"))
 
          {:keys [option-name option-assignment ls-continue] :as spelling}
          (or *spelling* @default-spelling)
@@ -265,7 +284,7 @@
            (list-rows query)
 
            pages
-           (when (and limit (some? max_pages)) (max 1 max_pages))
+           (when limit max-pages)
 
            window
            (if (contains? opts "max_pages") (when pages (*' limit pages)) limit)]
@@ -305,9 +324,11 @@
                        offset
                        (if batch? (mapv second active) (first following))]
 
-                   (request "ls" [paths] (assoc opts "offset" offset))))]
+                   (request "ls" [paths] (assoc (dissoc opts "max_pages") "offset" offset))))]
 
-           (page (str (str/join "\n\n" (map first sections)) note) next-offset next-request)))))))
+           (page (str (str/join "\n\n" (map first sections)) note)
+                 next-offset next-request {}
+                 (window-request "ls" [paths] opts))))))))
 
 (defn grep-reply
   "Read the cursor from the search heading. Return the text and the next request."
@@ -322,7 +343,35 @@
                  second
                  parse-long)]
 
-    (page text cursor (when cursor (request "grep" [(assoc spec "offset" cursor)] {})))))
+    (page text cursor (when cursor (request "grep" [(assoc spec "offset" cursor)] {}))
+          {} (window-request "grep" [spec] {}))))
+
+(defn- window-pages
+  "Read pages in the host, so the guest sends one request for the window."
+  [read-page args opts pages]
+  (loop [page (read-page args opts)
+         n 1
+         texts []]
+    (let [{:strs [text next next_offset]} (get page "__vis_page__")
+          texts (conj texts text)]
+      (if (and next (or (nil? pages) (< n pages)))
+        (let [{:strs [args kwargs]} (get next "replay")]
+          (recur (read-page args kwargs) (inc n) texts))
+        {:texts texts :cursor (when next next_offset)}))))
+
+(defn grep-window
+  "Match the Python grep page walk and its cap notice in one host reply."
+  [search spec opts]
+  (let [pages (page-count (get opts "max_pages"))
+        {:keys [grep-continue option-name]}
+        (or *spelling* @default-spelling)
+        {:keys [texts cursor]}
+        (window-pages (fn [[spec] _] (grep-reply (search spec) spec)) [spec] {} pages)]
+    (str (str/join "\n" texts)
+         (when cursor
+           (str "\n… stopped after " pages " pages — more hits remain: "
+                (format grep-continue cursor)
+                ", a higher " (format option-name "max_pages") ", or a narrower search.")))))
 
 (defn logs-reply
   "Return the log text, result fields, and a request if the cursor advances."
@@ -345,7 +394,27 @@
     (page (or out "")
           cursor
           (when cursor (request "logs" [handle] (assoc opts "offset" cursor)))
-          (dissoc result "out"))))
+          (dissoc result "out")
+          (window-request "logs" [handle] opts))))
+
+(defn logs-window-result
+  "Return the last log page fields with the text of the whole window."
+  [read-logs handle {:strs [max_pages] :as opts}]
+  (let [pages (page-count max_pages)
+        opts (dissoc opts "max_pages")
+        last-page (volatile! nil)
+        {:keys [texts]}
+        (window-pages (fn [[handle] opts]
+                        (let [result (read-logs handle opts)]
+                          (vreset! last-page result)
+                          (logs-reply result handle opts)))
+                      [handle] opts pages)]
+    (assoc @last-page "out" (apply str texts))))
+
+(defn logs-window
+  "Return the available log pages as text with no separator between chunks."
+  [read-logs handle opts]
+  (get (logs-window-result read-logs handle opts) "out"))
 
 (defn- human-bytes
   [^long size]

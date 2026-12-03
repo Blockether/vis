@@ -1,0 +1,76 @@
+{
+  "description": "Use these cases with the staged Babashka worker and the Python sandbox. Prepare the path, call show or edit, and compare the file snapshot, result, and open descriptor.",
+  "cases": [
+    {
+      "name": "same-bytes-new-inode",
+      "tool": "edit",
+      "source": {"text": "old"},
+      "during_call": "replace",
+      "expect": {"state": "ok", "error": "RuntimeError", "at_path": "old", "on_descriptor": "old"}
+    },
+    {
+      "name": "changed-bytes",
+      "tool": "edit",
+      "source": {"text": "old"},
+      "during_call": "change",
+      "expect": {"state": "ok", "error": "RuntimeError", "at_path": "external", "on_descriptor": "external"}
+    },
+    {
+      "name": "symlink-retarget",
+      "tool": "edit",
+      "source": {"text": "old"},
+      "during_call": "retarget",
+      "expect": {"state": "ok", "error": "RuntimeError", "at_path": "old", "on_descriptor": "old"}
+    },
+    {
+      "name": "atomic-mode-0640",
+      "tool": "edit",
+      "source": {"text": "old", "mode": 416},
+      "expect": {"state": "ok", "at_path": "new", "on_descriptor": "old", "mode": 416}
+    },
+    {
+      "name": "atomic-mode-1750",
+      "tool": "edit",
+      "source": {"text": "old", "mode": 1000},
+      "expect": {"state": "ok", "at_path": "new", "on_descriptor": "old", "mode": 1000}
+    },
+    {
+      "name": "exact-file-grant",
+      "tool": "edit",
+      "policy": "exact",
+      "source": {"text": "old"},
+      "expect": {"state": "ok", "at_path": "new", "on_descriptor": "new"}
+    },
+    {
+      "name": "missing",
+      "tool": "show",
+      "source": {"state": "missing"},
+      "expect": {"state": "missing", "error": "FileNotFoundError"}
+    },
+    {
+      "name": "directory",
+      "tool": "show",
+      "source": {"state": "directory"},
+      "expect": {"state": "directory", "error": "IsADirectoryError"}
+    },
+    {
+      "name": "not-a-directory",
+      "tool": "show",
+      "source": {"state": "not-directory"},
+      "expect": {"state": "error", "error": "NotADirectoryError"}
+    },
+    {
+      "name": "over-limit",
+      "tool": "show",
+      "source": {"size": 16777217},
+      "expect": {"state": "large", "error": "ValueError", "size": 16777217}
+    },
+    {
+      "name": "permission-denied",
+      "tool": "edit",
+      "policy": "read-only",
+      "source": {"text": "old", "mode": 292},
+      "expect": {"state": "error", "error": "PermissionError", "at_path": "old", "on_descriptor": "old", "mode": 292}
+    }
+  ]
+}

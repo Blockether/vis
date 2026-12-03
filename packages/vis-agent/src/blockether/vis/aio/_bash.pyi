@@ -10,6 +10,7 @@ from blockether.vis._entities.bash import Sequence
 from blockether.vis._ops import Entity
 from blockether.vis._shell_result import AsyncBashResult
 from typing import Any
+from typing import Literal
 import builtins
 
 class Bash(Entity):
@@ -41,6 +42,7 @@ class Bash(Entity):
         *,
         lines: int | None = ...,
         limit: int | None = ...,
+        max_pages: int | Literal["all"] | None = ...,
     ) -> BashLogPage: ...
     @property
     def pid(self) -> int | None: ...

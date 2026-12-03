@@ -363,7 +363,14 @@
                                                 (assoc opts name value))
                                               (refuse! 400 :invalid-request))
                                             opts))
-                                        {} [["start" "offset"] ["lines" "lines"] ["limit" "limit"]])]
+                                        {} [["start" "offset"] ["lines" "lines"] ["limit" "limit"]])
+                        options (if (contains? (:query-params request) "max_pages")
+                                  (let [raw (http/query-str request "max_pages")
+                                        count (when (and raw (re-matches #"[0-9]+" raw)) (bigint raw))]
+                                    (cond (= "all" raw) (assoc options "max_pages" nil)
+                                          (and count (pos? count)) (assoc options "max_pages" count)
+                                          :else (refuse! 400 :invalid-request)))
+                                  options)]
                     (assoc (shell/sdk-task-op cap "logs" options) "id" id))
             :input (assoc (shell/sdk-task-op cap "send" {"text" (get body "text")}) "id" id)
             :stop (do (shell/sdk-task-op cap "cancel" nil) (shell-answer cap))))))))

@@ -4119,7 +4119,8 @@
 (defn sandbox-symbol-docs
   "Map `{sandbox-symbol -> doc-text}` for every engine-bound symbol across the
    registered extensions, keyed by the `:ext.symbol/symbol` as it is bound in
-   the Python sandbox. `doc-text` comes from `symbol-doc-text`.
+   the Python sandbox. `doc-text` comes from `symbol-doc-text`. Shared guest
+   verbs are not extension symbols; the guest catalog supplies their pages.
 
    `env_python/build-agent-context` seeds the sandbox `__vis_docs__` table from
    this so in-sandbox `doc(name)` returns the tool's real description instead of

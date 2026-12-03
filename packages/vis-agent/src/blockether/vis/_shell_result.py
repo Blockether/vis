@@ -18,6 +18,16 @@ _SHELL_LOG_ALIASES = {
     "bytes": "limit",
 }
 _SHELL_LOG_PAGE_CAP = 10
+
+
+def _log_page_count(value: int | None) -> int | None:
+    if value is not None and (
+        not isinstance(value, int) or isinstance(value, bool) or value <= 0
+    ):
+        raise ValueError("The page count must be positive.")
+    return value
+
+
 # Other attribute names of a field. A terminal joins stderr to stdout, so `out` holds both.
 _SHELL_FIELD_ALIASES = {"err": "out"}
 # The text reads that a log page answers from its `out` text.
@@ -94,7 +104,7 @@ class BashResult(dict[str, JSONValue]):
     def __init__(
         self,
         raw: Mapping[str, JSONValue],
-        read_logs: Callable[[Mapping[str, int]], Mapping[str, JSONValue]],
+        read_logs: Callable[[Mapping[str, int | None]], Mapping[str, JSONValue]],
     ) -> None:
         super().__init__(raw)
         self._vis_read_logs = read_logs
@@ -220,6 +230,19 @@ class BashResult(dict[str, JSONValue]):
             if cursor is None or cursor in (self.get("offset"), spec.get("offset")):
                 raise StopIteration
         return self._vis_log_page(dict(spec, offset=int(cursor)))
+
+    def all(self, max_pages: int | None = None) -> str:
+        """Read the log window in one host call, starting from this page's request.
+
+        Use a positive page count to limit the read. The default has no page limit.
+        """
+        spec = self._vis_log_spec()
+        return cast(
+            "str",
+            self._vis_read_logs({**spec, "max_pages": _log_page_count(max_pages)})[
+                "out"
+            ],
+        )
 
     def pages(self, max_pages: int | None = None) -> Iterator[BashResult]:
         """Yield this log page, then follow its paging direction.

@@ -1,170 +1,241 @@
-"""Show and edit UTF-8 files through the sandbox filesystem policy."""
-
-
 def __vis_install_file__():
-    from bisect import bisect_right
+    from base64 import b64decode, b64encode
+    from contextlib import ExitStack, contextmanager
+    from errno import EACCES, EPERM, EROFS
+    from hashlib import sha256
+    from os import fchmod, fdopen, fspath, fstat, replace
     from pathlib import Path
-    from re import compile as compile_pattern
+    from re import match
+    from stat import S_IMODE
+    from tempfile import mkstemp
 
-    newline = compile_pattern(r"\r\n|\r|\n")
+    from vis_results import page as _page
+
     g = globals()
+    exceptions = {
+        TypeError,
+        ValueError,
+        FileNotFoundError,
+        IsADirectoryError,
+        PermissionError,
+        OSError,
+        NotADirectoryError,
+        RuntimeError,
+    }
+    exceptions = {cls.__name__: cls for cls in exceptions}
 
-    def _project_file(path):
-        root = g.get("project_root_path")
-        return root / path if root is not None and not path.is_absolute() else path
-
-    def _decode(data, path):
+    def _path_arg(path):
         try:
-            return data.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise ValueError(f"{path}: not UTF-8 at byte {exc.start}") from exc
+            spelling = fspath(path)
+            if not isinstance(spelling, str):
+                raise TypeError
+        except TypeError:
+            # Match pathlib without calling __fspath__ a second time.
+            raise TypeError(
+                "argument should be a str or an os.PathLike object "
+                f"where __fspath__ returns a str, not {type(path).__name__!r}"
+            ) from None
+        spelling = str.__str__(spelling)
+        home = match(r"^(?:\./+)*(~[^/]*)(?=/|$)", spelling)
+        if home:
+            spelling = str(Path(home[1]).expanduser()) + spelling[home.end() :]
+        return spelling
 
-    def _lines(text):
-        rows = newline.split(text)
-        if not rows[-1]:
-            rows.pop()
-        return rows
+    @contextmanager
+    def _source(read):
+        path, cap = read["path"], read["limit"]
+        writable = read["mode"] == "write"
+        target = Path(path)
+        info = {"path": path, "input": read["input"], "name": target.name, "size": None}
+        local_error = None
+        original = resolved = identity = None
+        with ExitStack() as stack:
+            try:
+                file = stack.enter_context(target.open("r+b" if writable else "rb"))
+                resolved = target.resolve(strict=True) if writable else None
+                attrs = fstat(file.fileno())
+                identity = _identity(attrs)
+                if writable and not _still_named(target, resolved, identity):
+                    raise RuntimeError(
+                        f"{target}: file changed during the call; no edit was written."
+                    )
+                size = attrs.st_size
+                original = file.read(size + 1) if size <= cap else None
+                if original is not None and size < len(original) <= cap:
+                    original += file.read(cap + 1 - len(original))
+                if original is None or len(original) > cap:
+                    info.update(state="large", size=max(attrs.st_size, cap + 1))
+                    original = None
+                else:
+                    info.update(state="ok", size=len(original), data=_encode(original))
+            except (TypeError, ValueError, OSError, RuntimeError) as error:
+                local_error = error
+                if info["path"] is not None and isinstance(error, FileNotFoundError):
+                    info.update(state="missing")
+                elif info["path"] is not None and isinstance(error, IsADirectoryError):
+                    info.update(state="directory")
+                else:
+                    kind = type(error).__name__
+                    info.update(
+                        state="error",
+                        error={
+                            "kind": kind if kind in exceptions else "OSError",
+                            "message": str(error),
+                        },
+                    )
+            yield (
+                {"__vis_file__": info},
+                (original, resolved, identity, file if original is not None else None),
+                local_error,
+            )
 
-    def _numbered(rows, start):
-        return (f"{n}│ {row}" for n, row in enumerate(rows, start))
+    def _encode(data):
+        return {"__vis_bytes__": b64encode(data).decode("ascii")}
 
-    def _positive(name, value):
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ValueError(f"show: {name} must be a positive integer")
+    def _call(request, errors, local_error=None):
+        reply = __vis_file_call__(request)  # noqa: F821
+        if "__vis_edit_error__" in reply:
+            raise errors[reply["__vis_edit_error__"]]
+        if "__vis_file_error__" in reply:
+            error = reply["__vis_file_error__"]
+            if isinstance(local_error, exceptions[error["kind"]]):
+                raise local_error
+            raise exceptions[error["kind"]](error["message"])
+        return reply
 
-    class _FilePage(__VisGrep__):  # noqa: F821
-        def __reduce__(self):
-            return str, (str(self),)
+    def _save_error(errors, error):
+        index = len(errors)
+        errors.append(error)
+        return {"__vis_edit_error__": index}
 
-        def __next__(self):
-            if self.next_offset is None:
-                raise StopIteration
-            return _page(self._path, self._rows, self.next_offset, self._limit)
+    def _argument(value, errors):
+        try:
+            if value is None or type(value) is bool:
+                return value
+            if isinstance(value, int):
+                return int.__int__(value)
+            if isinstance(value, str):
+                return str.__str__(value)
+            if isinstance(value, (list, tuple)):
+                return [_argument(item, errors) for item in value]
+            # Opaque values have no scalar or array representation in this protocol.
+            return False
+        except BaseException as error:
+            return _save_error(errors, error)
 
-        def all(self, max_pages=None):
-            if max_pages is not None:
-                _positive("max_pages", max_pages)
-            limit = None if max_pages is None or self._limit is None else self._limit * max_pages
-            page = _page(self._path, self._rows, self._start, limit, self._stop)
-            rest = f"\n… more lines remain; next starts at {page.next_offset}." if page.is_capped else ""
-            return __VisResultStr__(str(page) + rest)  # noqa: F821
-
-    def _page(path, rows, start, limit, stop=None):
-        total = len(rows)
-        end = min(total, stop) if stop is not None else total
-        if limit is not None:
-            end = min(end, start + limit - 1)
-        region = f"{start}-{end}" if start <= end else "0 lines"
-        page = _FilePage("\n".join([f"{path}  {region} of {total}", *_numbered(rows[start - 1 : end], start)]))
-        page._path, page._rows, page._start, page._limit = path, rows, start, limit
-        page._stop = stop
-        page.next_offset = end + 1 if end < total and stop is None else None
-        page.is_capped = page.next_offset is not None
-        return page
+    def _file_call(tool, path, args, errors, read_changes=None):
+        pending = {"__vis_file_pending__": True}
+        request = {"tool": tool, "args": [pending, *args], "kwargs": None}
+        _call(request, errors)
+        pending["path"] = _path_arg(path)
+        read = _call(request, errors)["__vis_read__"]
+        with _source(read) as (source, snapshot, error):
+            request["args"][0] = source
+            reply = _call(request, errors, error)
+            if reply.get("__vis_edit_arguments__"):
+                request["args"][1] = {
+                    "__vis_edit_pairs__": _edit_changes(read_changes, errors)
+                }
+                reply = _call(request, errors)
+            if "__vis_write__" in reply:
+                _commit(reply["__vis_write__"], source, snapshot)
+                return reply["value"]
+            return reply
 
     def show(path, start=1, end=None, *, limit=250):
-        """show(path, start=1, end=None, *, limit=250) reads an inclusive 1-based range.
+        errors = []
+        opts = {
+            name: _argument(value, errors)
+            for name, value in (("start", start), ("limit", limit), ("end", end))
+        }
+        return _page(g, _file_call("show", path, [opts], errors))
 
-        Returns a path and range header, then numbered UTF-8 lines. Without end,
-        read up to limit lines per page; next(page, None) continues, page.all()
-        reads the rest. An explicit end selects the whole range without paging.
-        """
-        _positive("start", start)
-        _positive("limit", limit)
-        if end is not None:
-            _positive("end", end)
-            if end < start:
-                raise ValueError("show: end must not be less than start")
-        path = Path(path).expanduser()
-        rows = _lines(_decode(_project_file(path).read_bytes(), path))
-        return _page(path, rows, start, limit if end is None else None, end)
+    def _edit_changes(changes, errors):
+        rows = []
+        # A blocking iterator can still delay this request before the host checks its rows.
+        try:
+            for pair in changes:
+                rows.append(_argument(pair, errors))
+        except BaseException as error:
+            rows.append(_save_error(errors, error))
+        return rows
 
-    def _match(text, old, index):
-        if not old:
-            raise ValueError(f"edit: old #{index} is empty (no match checked)")
-        start = text.find(old)
-        count = int(start >= 0)
-        at = start
-        while at >= 0:
-            at = text.find(old, at + 1)
-            count += int(at >= 0)
-        if count != 1:
-            raise ValueError(f"edit: old #{index}: expected one match, found {count}")
-        return start, start + len(old)
+    def _identity(attrs):
+        return attrs.st_dev, attrs.st_ino
 
-    def _edits(text, changes):
-        spans = []
-        for index, pair in enumerate(changes, 1):
-            if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not all(
-                isinstance(value, str) for value in pair
+    def _still_named(path, target, identity):
+        try:
+            return (
+                path.resolve(strict=True) == target
+                and _identity(target.lstat()) == identity
+            )
+        except (OSError, RuntimeError):
+            return False
+
+    def _atomic_write(target, data, verify):
+        fd, tmp = mkstemp(prefix=".vis-edit-", suffix=".tmp", dir=target.parent)
+        try:
+            with fdopen(fd, "wb") as out:
+                out.write(data)
+                out.flush()
+                fchmod(out.fileno(), S_IMODE(verify().st_mode))
+                replace(tmp, target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+
+    def _commit(write, source, snapshot):
+        original, target, identity, file = snapshot
+        if original is None or write["path"] != source["__vis_file__"]["path"]:
+            raise RuntimeError("The write path was not sent by this call.")
+        path = Path(write["path"])
+        changed = RuntimeError(
+            f"{path}: file changed during the call; no edit was written."
+        )
+        if write["expect"] != sha256(original).hexdigest() or not _still_named(
+            path, target, identity
+        ):
+            raise changed
+        data = b64decode(write["data"]["__vis_bytes__"], validate=True)
+
+        def verify():
+            file.seek(0, 2)  # Discard data from the first read.
+            file.seek(0)
+            if sha256(file.read(len(original) + 1)).hexdigest() != write[
+                "expect"
+            ] or not _still_named(path, target, identity):
+                raise changed
+            return fstat(file.fileno())
+
+        try:
+            _atomic_write(target, data, verify)
+        except OSError as error:
+            if not isinstance(error, PermissionError) and error.errno not in (
+                EACCES,
+                EPERM,
+                EROFS,
             ):
-                raise TypeError(f"edit: change #{index} must be an (old, new) pair of strings")
-            old, new = pair
-            start, end = _match(text, old, index)
-            spans.append((start, end, index, new))
-        spans.sort()
-        for (start, _, index, _), (_, previous_end, previous, _) in zip(spans[1:], spans, strict=False):
-            if start < previous_end:
-                raise ValueError(f"edit: old #{index} overlaps old #{previous}; one match each")
-        return spans
-
-    def _apply(text, spans):
-        parts, changed = [], []
-        cursor, offset = 0, 0
-        for start, end, _, new in spans:
-            old = text[start:end]
-            parts.extend((text[cursor:start], new))
-            if old != new:
-                at = start + offset
-                changed.append((at, at + len(new)))
-            offset += len(new) - (end - start)
-            cursor = end
-        parts.append(text[cursor:])
-        return "".join(parts), changed
-
-    def _preview(text, changed):
-        rows = _lines(text)
-        starts = [0, *(m.end() for m in newline.finditer(text))]
-        output, previous = [], 0
-        for start, end in changed:
-            first = bisect_right(starts, start)
-            last = min(len(rows), bisect_right(starts, max(start, end - 1)))
-            for n in range(max(previous + 1, first), last + 1):
-                if len(output) == 50:
-                    output.append("… more changed lines.")
-                    return __VisResultStr__("\n".join(output))  # noqa: F821
-                row = rows[n - 1]
-                output.append(f"{n}│ {row[:400]}{'…' if len(row) > 400 else ''}")
-                previous = n
-        return __VisResultStr__("\n".join(output) or "No changed lines to show.")  # noqa: F821
+                raise
+            # An exact-file grant can forbid the temporary file. The check and the write are not atomic.
+            verify()
+            file.seek(0)
+            file.write(data)
+            file.truncate()
 
     def edit(path, old, new=None):
-        """edit(path, old, new) or edit(path, [(old, new), ...]) edits a UTF-8 file.
-
-        Each old must occur once in the original and must not overlap another old.
-        On a match error, nothing is written. Returns a bounded preview of changed
-        lines. The file must exist; use Path.write_text to create a file.
-        """
+        pending = None
         if new is None:
-            if not isinstance(old, (list, tuple)) or not old:
-                raise TypeError("edit: supply old and new text or a list of (old, new) pairs")
-            changes = old
-        else:
-            changes = [(old, new)]
-        path = Path(path).expanduser()
-        with _project_file(path).open("r+b") as file:
-            original = _decode(file.read(), path)
-            result, changed = _apply(original, _edits(original, changes))
-            preview = _preview(result, changed)
-            if result != original:
-                data = result.encode("utf-8")
-                file.seek(0)
-                file.write(data)
-                file.truncate()
-        return preview
+            if isinstance(old, (list, tuple)) and old:
+                pending = old
+            old = False
+        elif type(old) is not str or type(new) is not str:
+            pending = [(old, new)]
+            new = None
+        if pending is not None:
+            old = {"__vis_edit_arguments__": True}
+        reply = _file_call("edit", path, [old, new], [], read_changes=pending)
+        return g["__VisResultStr__"](reply["value"])
 
     g.update(show=show, edit=edit)
-    g.setdefault("__vis_docs__", {}).update(show=show.__doc__, edit=edit.__doc__)
 
 
 __vis_install_file__()

@@ -3,6 +3,67 @@
   "path": "rows.txt",
   "cases": [
     {
+      "name": "show-path-terminal-dot",
+      "input_path": "rows.txt/.",
+      "target_path": "rows.txt",
+      "file": {
+        "text": "first\nsecond\n"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 1
+      },
+      "expect": {
+        "text": "rows.txt  1-1 of 2\n1│ first",
+        "next_offset": 2,
+        "footer": "… more lines remain; next starts at 2.",
+        "window": "rows.txt  1-2 of 2\n1│ first\n2│ second"
+      }
+    },
+    {
+      "name": "show-path-repeated-slashes",
+      "input_path": "./a//b.txt",
+      "target_path": "a/b.txt",
+      "file": {
+        "text": "first\nsecond\n"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 1
+      },
+      "expect": {
+        "text": "a/b.txt  1-1 of 2\n1│ first",
+        "next_offset": 2,
+        "footer": "… more lines remain; next starts at 2.",
+        "window": "a/b.txt  1-2 of 2\n1│ first\n2│ second"
+      }
+    },
+    {
+      "name": "show-path-keep-dot-dot",
+      "input_path": "dir/../x.txt",
+      "target_path": "x.txt",
+      "make_directory": "dir",
+      "file": {
+        "text": "first\nsecond\n"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 1
+      },
+      "expect": {
+        "text": "dir/../x.txt  1-1 of 2\n1│ first",
+        "next_offset": 2,
+        "footer": "… more lines remain; next starts at 2.",
+        "window": "dir/../x.txt  1-2 of 2\n1│ first\n2│ second"
+      }
+    },
+    {
       "name": "show-empty",
       "file": {
         "text": ""
@@ -82,6 +143,7 @@
         "limit": 250
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "show: end must not be less than start"
       }
     },
@@ -131,6 +193,7 @@
         "limit": 250
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "rows.txt: not UTF-8 at byte 3"
       }
     },
@@ -146,6 +209,7 @@
         "limit": 250
       },
       "expect": {
+        "error_type": "FileNotFoundError",
         "message": "[Errno 2] No such file or directory: '<root>/rows.txt'"
       }
     },
@@ -161,6 +225,7 @@
         "limit": 250
       },
       "expect": {
+        "error_type": "IsADirectoryError",
         "message": "[Errno 21] Is a directory: '<root>/rows.txt'"
       }
     },
@@ -227,6 +292,7 @@
         "limit": 250
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "show: start must be a positive integer"
       }
     },
@@ -242,6 +308,7 @@
         "limit": 0
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "show: limit must be a positive integer"
       }
     },
@@ -290,6 +357,7 @@
         "new": "new"
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "rows.txt: not UTF-8 at byte 3",
         "file": {
           "base64": "b2sK/w=="
@@ -307,6 +375,7 @@
         "new": "b"
       },
       "expect": {
+        "error_type": "FileNotFoundError",
         "message": "[Errno 2] No such file or directory: '<root>/rows.txt'",
         "file": {
           "state": "missing"
@@ -324,6 +393,7 @@
         "new": "b"
       },
       "expect": {
+        "error_type": "IsADirectoryError",
         "message": "[Errno 21] Is a directory: '<root>/rows.txt'",
         "file": {
           "state": "directory"
@@ -341,6 +411,7 @@
         "new": "new"
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "edit: old #1: expected one match, found 0",
         "file": {
           "text": "before\nafter"
@@ -358,6 +429,7 @@
         "new": "new"
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "edit: old #1: expected one match, found 2",
         "file": {
           "text": "aaa"
@@ -375,6 +447,7 @@
         "new": "b"
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "edit: old #1 is empty (no match checked)",
         "file": {
           "text": "a"
@@ -400,6 +473,7 @@
         ]
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "edit: old #2: expected one match, found 0",
         "file": {
           "text": "alpha"
@@ -467,6 +541,7 @@
         ]
       },
       "expect": {
+        "error_type": "ValueError",
         "message": "edit: old #1 overlaps old #2; one match each",
         "file": {
           "text": "abc"
@@ -505,6 +580,7 @@
         ]
       },
       "expect": {
+        "error_type": "TypeError",
         "message": "edit: change #1 must be an (old, new) pair of strings",
         "file": {
           "text": "a"
@@ -521,9 +597,289 @@
         "old": []
       },
       "expect": {
+        "error_type": "TypeError",
         "message": "edit: supply old and new text or a list of (old, new) pairs",
         "file": {
           "state": "missing"
+        }
+      }
+    },
+    {
+      "name": "show-checks-start-before-path",
+      "file": {
+        "state": "missing"
+      },
+      "input_path": null,
+      "call": {
+        "tool": "show",
+        "start": 0,
+        "limit": 250
+      },
+      "expect": {
+        "error_type": "ValueError",
+        "message": "show: start must be a positive integer"
+      }
+    },
+    {
+      "name": "edit-checks-outer-call-before-path",
+      "file": {
+        "state": "missing"
+      },
+      "input_path": null,
+      "call": {
+        "tool": "edit",
+        "old": "a"
+      },
+      "expect": {
+        "error_type": "TypeError",
+        "message": "edit: supply old and new text or a list of (old, new) pairs",
+        "file": {
+          "state": "missing"
+        }
+      }
+    },
+    {
+      "name": "show-checks-range-before-path-conversion",
+      "file": {"state": "missing"},
+      "path_conversion_fails": true,
+      "call": {"tool": "show", "start": 0},
+      "expect": {"error_type": "ValueError", "message": "show: start must be a positive integer"}
+    },
+    {
+      "name": "show-checks-range-before-opening-a-fifo",
+      "file": {"state": "fifo"},
+      "call": {"tool": "show", "start": 0},
+      "expect": {"error_type": "ValueError", "message": "show: start must be a positive integer"}
+    },
+    {
+      "name": "edit-checks-outer-call-before-path-conversion",
+      "file": {"state": "missing"},
+      "path_conversion_fails": true,
+      "call": {"tool": "edit", "old": "a"},
+      "expect": {"error_type": "TypeError", "message": "edit: supply old and new text or a list of (old, new) pairs", "file": {"state": "missing"}}
+    },
+    {
+      "name": "edit-checks-path-conversion-before-validating-a-pair",
+      "file": {"state": "missing"},
+      "path_conversion_fails": true,
+      "call": {"tool": "edit", "old": [["", "X"]]},
+      "expect": {"error_type": "LookupError", "message": "path conversion happened", "file": {"state": "missing"}}
+    },
+    {
+      "name": "edit-opens-before-reading-batch",
+      "file": {"state": "missing"},
+      "changes_conversion_fails": true,
+      "call": {"tool": "edit", "old": [["old", "new"]]},
+      "expect": {"error_type": "FileNotFoundError", "message": "[Errno 2] No such file or directory: '<root>/rows.txt'", "file": {"state": "missing"}}
+    },
+    {
+      "name": "edit-decodes-before-reading-batch",
+      "file": {"base64": "Yf8="},
+      "changes_conversion_fails": true,
+      "call": {"tool": "edit", "old": [["old", "new"]]},
+      "expect": {"error_type": "ValueError", "message": "rows.txt: not UTF-8 at byte 1", "file": {"base64": "Yf8="}}
+    },
+    {
+      "name": "edit-keeps-local-batch-read-error",
+      "file": {"text": "old"},
+      "changes_conversion_fails": true,
+      "call": {"tool": "edit", "old": [["old", "new"]]},
+      "expect": {"error_type": "LookupError", "message": "pairs were read", "file": {"text": "old"}}
+    },
+    {
+      "name": "edit-opens-before-converting-single-pair",
+      "file": {"state": "missing"},
+      "changes_conversion_fails": true,
+      "call": {"tool": "edit", "old": "old", "new": "new"},
+      "expect": {"error_type": "FileNotFoundError", "message": "[Errno 2] No such file or directory: '<root>/rows.txt'", "file": {"state": "missing"}}
+    },
+    {
+      "name": "edit-keeps-local-single-pair-error",
+      "file": {"text": "old"},
+      "changes_conversion_fails": true,
+      "call": {"tool": "edit", "old": "old", "new": "new"},
+      "expect": {"error_type": "LookupError", "message": "pairs were read", "file": {"text": "old"}}
+    },
+    {
+      "name": "show-normalizes-display-input",
+      "file": {"text": "one\ntwo\n"},
+      "input_path": "././rows.txt",
+      "call": {"tool": "show", "start": 1, "end": null, "limit": 1},
+      "expect": {"text": "rows.txt  1-1 of 2\n1│ one", "next_offset": 2, "footer": "… more lines remain; next starts at 2."}
+    },
+    {
+      "name": "edit-checks-path-before-empty-old",
+      "file": {
+        "state": "missing"
+      },
+      "call": {
+        "tool": "edit",
+        "old": [
+          [
+            "",
+            "X"
+          ]
+        ]
+      },
+      "expect": {
+        "error_type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<root>/rows.txt'",
+        "file": {
+          "state": "missing"
+        }
+      }
+    },
+    {
+      "name": "edit-decodes-before-invalid-pair",
+      "file": {
+        "base64": "Yf8="
+      },
+      "call": {
+        "tool": "edit",
+        "old": [
+          [
+            "a",
+            1
+          ]
+        ]
+      },
+      "expect": {
+        "error_type": "ValueError",
+        "message": "rows.txt: not UTF-8 at byte 1",
+        "file": {
+          "base64": "Yf8="
+        }
+      }
+    },
+    {
+      "name": "edit-first-match-error-before-later-invalid-pair",
+      "file": {
+        "text": "a"
+      },
+      "call": {
+        "tool": "edit",
+        "old": [
+          [
+            "missing",
+            "X"
+          ],
+          [
+            "a",
+            1
+          ]
+        ]
+      },
+      "expect": {
+        "error_type": "ValueError",
+        "message": "edit: old #1: expected one match, found 0",
+        "file": {
+          "text": "a"
+        }
+      }
+    },
+    {
+      "name": "show-oversize",
+      "file": {
+        "state": "large"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "error_type": "ValueError",
+        "message": "rows.txt: file is larger than 16777216 bytes."
+      }
+    },
+    {
+      "name": "edit-oversize",
+      "file": {
+        "state": "large"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "a",
+        "new": "b"
+      },
+      "expect": {
+        "error_type": "ValueError",
+        "message": "rows.txt: file is larger than 16777216 bytes.",
+        "file": {
+          "state": "large"
+        }
+      }
+    },
+    {
+      "name": "show-bad-path",
+      "file": {
+        "state": "missing"
+      },
+      "input_path": null,
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "error_type": "TypeError",
+        "message": "argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'NoneType'"
+      }
+    },
+    {
+      "name": "edit-bad-path",
+      "file": {
+        "state": "missing"
+      },
+      "input_path": null,
+      "call": {
+        "tool": "edit",
+        "old": "a",
+        "new": "b"
+      },
+      "expect": {
+        "error_type": "TypeError",
+        "message": "argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'NoneType'",
+        "file": {
+          "state": "missing"
+        }
+      }
+    },
+    {
+      "name": "show-permission",
+      "file": {
+        "state": "permission"
+      },
+      "python_only": true,
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "error_type": "PermissionError",
+        "message": "[Errno 13] Permission denied: '<root>/rows.txt'"
+      }
+    },
+    {
+      "name": "edit-permission",
+      "file": {
+        "state": "permission"
+      },
+      "python_only": true,
+      "call": {
+        "tool": "edit",
+        "old": "a",
+        "new": "b"
+      },
+      "expect": {
+        "error_type": "PermissionError",
+        "message": "[Errno 13] Permission denied: '<root>/rows.txt'",
+        "file": {
+          "state": "permission"
         }
       }
     }

@@ -8,6 +8,7 @@
             [com.blockether.vis.internal.context.agents :as agents]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.context.prompt :as prompt]
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.python-surface :as python-surface]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
@@ -552,11 +553,7 @@
                                            text))
                              removed))))
              (it "pushes every REGISTERED shim's names, and its prose nowhere"
-                 ;; The registry itself, not a fixture: the model gets exactly these names. The
-                 ;; prose that used to ride along — one hand-written bullet per shim — now lives
-                 ;; in each module's own Python `__doc__`, is harvested into
-                 ;; the manifest-listed shim apropos resource, and is PULLED by `doc(name)`. A block
-                 ;; that grows back into prose is a context regression, not documentation.
+                 ;; List every installed name. Read each tool's details only through doc(name).
                  (let [text
                        (#'prompt/sandbox-shims-prompt-block
                         [{:ext/engine {:ext.engine/symbols [{:ext.symbol/symbol 'shell}]}}])
@@ -568,9 +565,10 @@
                    (doseq [nm (mapcat #(concat (:shim/imports %) (:shim/globals %)) shims)]
                      (expect (str/includes? text (str "`" nm "`"))
                              (str nm " is installed but the prompt never names it")))
-                   (doseq [shim (filter :shim/docs shims)]
-                     (expect (not (str/includes? text (subs (:shim/docs shim) 0 40)))
-                             (str (:shim/name shim) " pushes its pulled page into every request")))
+                   (doseq [[_ entry] guest-docs/shim-verbs
+                           :let [opening (first (str/split-lines (:ext.symbol/description entry)))]]
+                     (expect (not (str/includes? text opening))
+                             (str (:guest/id entry) " pushes its page into every request")))
                    ;; 1.5k → 1.55k: user report — a session read `blockether.vis.__file__` as proof the
                    ;; import was broken, so the frozen SDK's missing on-disk path is named here.
                    ;; 1.55k → 1.75k: the shell handle and the file-work rule moved here from the core.

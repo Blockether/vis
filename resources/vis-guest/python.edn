@@ -1,8 +1,36 @@
-{:spelling {:nil "None" :true "True" :false "False"
+{:naming {:separator "."
+          :id-separator "."
+          :builtin-namespaces {"ui" "vis.ui"}
+          :member-replacements {"-" "_"}
+          :names {"attachments" "list_attachments"
+                  "attachment" "get_attachment"}}
+ :generic-call "{name}{signature}"
+ :catalog-help "Use doc(name) to read a tool page."
+ :signatures {"attach" "(source: '_AttachmentSource | None' = None, filename: 'str | None' = None, kind: 'str | None' = None, media_type: 'str | None' = None, label: 'str | None' = None, audience: 'str' = 'both', *, on_event: 'Callable[[Any], object] | None' = None, on_reload: 'Callable[[Any], object] | None' = None, **aliases: '_AttachmentSource | None') -> 'dict[str, Any] | View'"
+              "attachment" "(target: '_AttachmentTarget', version: '_AttachmentVersion | None' = None) -> 'dict[str, Any]'"
+              "attachments" "(name: 'str | None' = None) -> 'list[dict[str, Any]]'"
+              "read-attachment" "(target: '_AttachmentTarget', version: '_AttachmentVersion | None' = None) -> 'bytes'"
+              "show-attachment" "(target: '_AttachmentTarget', version: '_AttachmentVersion | None' = None) -> 'dict[str, str | int]'"
+              "edit" "(path, old, new=None)"
+              "show" "(path, start=1, end=None, *, limit=250)"
+              "ls" "(paths='.', depth=1, is_hidden=False, *, hidden=None, is_ignored=False, pattern=None, as_paths=False, limit=250, offset=0)"}
+ :overlays
+ {"show" {:notes "Pass a string or `pathlib.Path`. Use `next(page, None)` to continue or `page.all()` to read the rest."}
+  "edit" {:notes "For a batch, give a list or tuple: `edit(path, [(old, new), ...])`. Pass a string or `pathlib.Path`. To create a file, use `Path.write_text()`."}
+  "ls" {:notes "Pass a string or `pathlib.Path`. Read files with `show(path)` or `Path.read_text()`. Examples: `ls([dir, {\"path\": other, \"depth\": 2}])`, `ls(dir, pattern='*snapshot*')` and `ls(dir, depth=3, as_paths=True)`. Pass paths from the last example to `grep` or `Path`.\n\nUse `next(r)` to continue. At the end, it raises `StopIteration`; `next(r, None)` gives `None` instead. `r.pages()` reads at most 10 pages. Use `r.all()` or `r.all(max_pages=N)`. The offset is `r.next_offset`, or `None` at the end. The tree page is a printable string, and the paths are a list."}
+  "attach" {:notes "The source can also be a Pillow image or a Matplotlib figure. The keyword aliases are `name`, `file_name` and `fname` for `filename`; `path`, `file` and `src` for `source`; `title`, `caption`, `description` and `alt` for `label`; `mime`, `mime_type` and `content_type` for `media_type`; and `type` for `kind`. A name and its alias in the same call give an error.\n\nUse `from blockether.vis import ui` and `attach(ui.app(title, *nodes))` to get a `View` handle. For example, use `ui.scene(node_id, width, height, objects=[ui.scene.object(...)])` or `ui.canvas(node_id, [ui.canvas.card(card_id, title, after=[...])])`. For receipts, use `app.submissions()`, `app.reply(node_id, body, thread_id=..., anchor=..., item_id=..., submission_id=...)` or `app.set_status(submission_id, status)`. Use `app.archive()` or `app.close()` to end the app. Set the note with `app.set_agent_note(text)` and read notes in `session['apps']`. App row example: `attach(next(row for row in list_attachments() if row.get('view_id') == view_id))`."
+            :extra-params [{:name "on_event" :note "App event listener. Extensions only."}
+                           {:name "on_reload" :note "Opens a keyed app again after a reload. Extensions only."}]}
+  "attachments" {:notes "Python returns a list of descriptor dicts, or `[]`."
+                 :param-names {"filename" "name"}}
+  "read-attachment" {:notes "The result type is Python `bytes`."}
+  "show-attachment" {:notes "Local path example: `show_attachment(attach(path))`."}}
+ :spelling {:nil "None" :true "True" :false "False"
             :quotes [\' \"]
             :sequence-separator ", " :map-separator ", " :pair-separator ": "
             :option-name "%s" :option-assignment "%s=%s"
-            :ls-continue "ls(…, %s)"}
+            :ls-continue "ls(…, %s)"
+             :grep-continue "grep({…, \"offset\": %s})"}
  :builder-notes
  {"vis.ui.app" "Pass this declaration to `View.open`. Give `shortcuts` as a list of `vis.ui.app.shortcut(...)` values. For `surfaces`, one example is `{\"inline\": False, \"session\": \"chat\"}`. For a global app, use `scope=\"global\"`. An SDK program opens it with `View.attach(...)`. An extension opens it with `vis.GlobalApp.open`. Set `is_persistent=False` to let it end at a gateway restart."
   "vis.ui.badge" "For each badge, give a dict such as `{'id': 'beta', 'label': 'Beta'}`."

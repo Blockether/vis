@@ -1436,7 +1436,8 @@
         "params": [
           "offset",
           "lines",
-          "limit"
+          "limit",
+          "max_pages"
         ],
         "returns": "BashLogPage",
         "stream": false,
@@ -1448,7 +1449,8 @@
         "query": [
           "offset",
           "lines",
-          "limit"
+          "limit",
+          "max_pages"
         ],
         "body": null,
         "host_mode": "background",

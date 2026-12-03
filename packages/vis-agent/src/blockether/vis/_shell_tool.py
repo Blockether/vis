@@ -124,7 +124,7 @@ class _ToolShellTask(HostFuture[BashResult]):
             value = {"op": "bash", **value}
         return BashResult(value, self._read_logs)
 
-    def _read_logs(self, spec: Mapping[str, int]) -> Mapping[str, JSONValue]:
+    def _read_logs(self, spec: Mapping[str, int | None]) -> Mapping[str, JSONValue]:
         return self._op("logs", **spec)
 
     @property
