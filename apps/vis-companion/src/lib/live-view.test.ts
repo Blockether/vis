@@ -812,6 +812,16 @@ describe('the record of a settled view', () => {
     expect(ids(record!.view)).toEqual([...ids(opened()), 'one', 'two']);
   });
 
+  it('ignores a recorded addition that repeats a held node ID', () => {
+    const record = liveRecordFromText([
+      openLine,
+      patchLine(1, [{ op: 'add-node', node_spec: status('hosts', 'Duplicate nested ID') }]),
+      patchLine(2, [{ op: 'add-node', node_spec: status('one', 'A later valid node') }]),
+    ].join('\n'));
+    expect(ids(record!.view)).toEqual([...ids(opened()), 'one']);
+    expect(record?.view.seq).toBe(2);
+  });
+
   it("takes the verdict's own picture over its replay of the patches", () => {
     // The trailer carries the state the MODEL was handed, so the app shows that
     // one — a record read at its two ends never folded the middle at all.

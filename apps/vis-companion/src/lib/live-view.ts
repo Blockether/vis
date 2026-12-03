@@ -2525,13 +2525,7 @@ function applyOp(view: LiveView, raw: unknown): LiveView {
     // The note is for the model. The Companion paints nothing for it.
     return view;
   }
-  if (name === 'add-node') {
-    const node = liveNodeFromWire(op.node_spec);
-    if (!node) return view;
-    const after = optionalText(op.after);
-    const grown = after ? insertAfter(view.nodes, after, node) : null;
-    return { ...view, nodes: grown ?? [...view.nodes, node] };
-  }
+  if (name === 'add-node') return applyAddition(view, op);
   const nodeId = text(op.node_id);
   if (nodeId === '') return view;
   if (name === 'remove-node') {
@@ -2560,6 +2554,25 @@ function applyOp(view: LiveView, raw: unknown): LiveView {
     }
   });
   return nodes === view.nodes ? view : { ...view, nodes };
+}
+
+function applyAddition(view: LiveView, op: Record<string, unknown>, isReplay = false): LiveView {
+  const node = liveNodeFromWire(op.node_spec);
+  if (!node || (isReplay && !hasUniqueAddedIds(view.nodes, node))) return view;
+  const after = optionalText(op.after);
+  const grown = after ? insertAfter(view.nodes, after, node) : null;
+  return { ...view, nodes: grown ?? [...view.nodes, node] };
+}
+
+/** Old records can contain additions that conflict with an existing node. */
+function hasUniqueAddedIds(nodes: LiveNode[], added: LiveNode): boolean {
+  const ids = (tree: LiveNode[]): string[] => tree.flatMap((node) => [node.id, ...ids(nestedLiveNodes(node))]);
+  const seen = new Set(ids(nodes));
+  for (const id of ids([added])) {
+    if (seen.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
 }
 
 /** The node with `id` anywhere in the tree of `nodes`. */
@@ -2686,6 +2699,15 @@ function splicedOps(view: LiveView, ops: readonly unknown[], splices: readonly u
  * fit the view makes it stale.
  */
 export function applyLivePatch(view: LiveView, frame: unknown): LiveView {
+  return foldLivePatch(view, frame, applyOp);
+}
+
+function applyRecordedOp(view: LiveView, raw: unknown): LiveView {
+  const op = record(raw);
+  return op?.op === 'add-node' ? applyAddition(view, op, true) : applyOp(view, raw);
+}
+
+function foldLivePatch(view: LiveView, frame: unknown, apply: typeof applyOp): LiveView {
   const envelope = record(frame);
   if (view.is_summary) return touchesDrafts(view, envelope) ? { ...view, is_stale: true } : view;
   if (envelope?.is_elided === true) {
@@ -2702,7 +2724,7 @@ export function applyLivePatch(view: LiveView, frame: unknown): LiveView {
   const splices = Array.isArray(envelope?.splices) ? envelope.splices : [];
   const resolved = splices.length ? splicedOps(view, ops, splices) : ops;
   if (resolved === null) return { ...view, is_stale: true };
-  return { ...resolved.reduce<LiveView>(applyOp, view), seq };
+  return { ...resolved.reduce<LiveView>(apply, view), seq };
 }
 
 /** The ops that can change the drafts of an app. */
@@ -2910,7 +2932,7 @@ export function liveRecordFromText(source: string): LiveRecord | null {
         view = migrateCanvasIds(view);
         hasSeparateCanvasIds = true;
       }
-      view = applyLivePatch(view, frame);
+      view = foldLivePatch(view, frame, applyRecordedOp);
     } else if (kind === 'close') {
       const result = record(frame.result);
       if (!result) continue;
