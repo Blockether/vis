@@ -15,6 +15,21 @@
 
 (defn getenv "Read an environment variable declared by this extension." [name] (call! :env name))
 
+(defn host-env
+  "Read a declared name from the host process, not from the workspace."
+  [name]
+  (call! :host-env name))
+
+(defn config
+  "Read python.environment or python.dependency_sync from the effective Vis config."
+  [key]
+  (call! :config key))
+
+(defn hook-env
+  "Return the per-call environment delta and the session scratch variables."
+  []
+  (call! :hook-env nil))
+
 (defn state-dir
   "Return the absolute path to this extension's state directory."
   []
@@ -66,7 +81,8 @@
      :pid (get row "pid")}))
 
 (defn shell!
-  "Start a jailed shell. :timeout-secs is the initial wait, not a process deadline."
+  "Start a jailed shell. Give absolute paths in :read-only and :read-write.
+   :timeout-secs is the initial wait, not a process deadline."
   ([command] (shell! command {}))
   ([command opts] (shell-handle (call! :shell [command opts]))))
 

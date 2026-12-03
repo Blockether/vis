@@ -1147,6 +1147,11 @@
    `vis.ctx.env.call()` reads it, so the tool can give it to the processes it starts."
   nil)
 
+(defn sdk-call-env
+  "Return the hook environment and the session scratch variables for a tool call."
+  [environment]
+  (merge *call-env* (paths/scratch-env (:session/scratch environment))))
+
 (declare loaded)
 
 (defn- context-extension-name
@@ -1402,9 +1407,7 @@
                              (json/read-json (str frame) :key-fn identity)))))
     (put! g
           "__vis_host_call_env__"
-          (fn []
-            (merge *call-env*
-                   (paths/scratch-env (:session/scratch extension/*current-environment*)))))
+          (fn [] (sdk-call-env extension/*current-environment*)))
     (put! g "__vis_host_is_detached__"
           (fn [] (and (not python-host/*guest-thread?*) (task/detached?))))
     (put! g

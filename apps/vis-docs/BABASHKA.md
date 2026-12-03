@@ -25,23 +25,38 @@ Call these functions on the tool thread:
   workspace. Use it to resolve relative paths. Do not use the worker directory.
 - `temp-dir` returns a directory in the session scratch area. The jail permits
   access to this area. Repeated calls in one tool call return the same path.
-  Vis removes the directory when the tool call ends.
+  Vis removes the directory when the tool call ends. Use `state-dir` for the
+  pipes or other files that a persistent runtime needs across tool calls.
 - `ask!` accepts `:prompt`, optional `:title`, and optional `:is-masked`. It
   returns `{:status :answered :value text}` or `{:status :cancelled :value nil}`.
   Set `:is-confirmation true` to show Continue and Stop without a text field.
   A submitted confirmation has `:value true`. Set `:timeout-ms` to limit the wait.
   Do not print, store, or return a masked answer. It is for use in the trusted
   extension only.
-- `setting`, `getenv`, `state-dir`, `attach-file!`, `attach-bytes!`, and `notify!`
-  read extension data or send output to Vis. Declare settings and environment
-  names in the contract. A file over the attachment limit stays on disk as a
-  reference for people. Use `attach-bytes!` for data that is not in a file.
-
+- `setting` reads a setting declared in the extension contract. `getenv` reads
+  the effective value of a declared environment name. `host-env` reads that
+  name from the host process only. It returns `nil` if the host has no value
+  and reports an error for an undeclared name. It does not read workspace `.env`
+  files or configured environment sources.
+- `config` reads an effective Vis config value. It accepts the strings
+  `"python.environment"` (`"project"` or `"shared"`) and
+  `"python.dependency_sync"` (`"auto"` or `"never"`). Other keys are not available.
+- `hook-env` returns a map with string keys for the current tool call. It
+  includes the changes from the call's hooks and the session scratch variables,
+  if available. A `nil` value means to unset the variable. Use the map in the
+  shell's `:env` options when the child process needs these changes.
+- `state-dir` returns the absolute path to the extension's persistent state.
+- `attach-file!` adds an absolute file path to the call. A file over the
+  attachment limit stays on disk as a reference. Use `attach-bytes!` for data
+  that is not in a file. `notify!` sends a notice to the session.
 - `run-process!` runs a literal argument vector in the session jail with one
   output stream. `shell!` starts a managed shell in the same jail. Its options
-  include `:cwd`, `:env`, `:read-write` (absolute paths), `:shell-id`, and
-  `:timeout-secs` (the initial wait, zero by default). A wait that ends before
-  the shell exits does not stop it.
+  include `:cwd`, `:env`, `:read-only`, `:read-write`, `:shell-id`, and
+  `:timeout-secs` (the initial wait, zero by default). Give absolute paths for
+  both grant options. Use `:read-only` for an extension toolchain. Vis checks
+  these paths as it checks Python extension read grants. The jail's deny rules
+  still apply. Do not select grant paths from tool inputs. A wait that ends
+  before the shell exits does not stop it.
 - `shell-wait` takes an owned shell ID and seconds. Use zero to read its current
   state. `shell-attach` returns a live owned shell or `nil`. `shell-cancel!`
   stops an owned shell. A shell snapshot includes `:id`, `:exit`, `:out`,

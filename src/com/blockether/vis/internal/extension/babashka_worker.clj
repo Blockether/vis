@@ -17,6 +17,8 @@
             [com.blockether.vis.internal.gateway.client :as gateway-client]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.python.runtime :as python-runtime]
+            [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.view.core :as view]
@@ -454,33 +456,64 @@
 
 (defn- owned-shell [entry environment id] (get @(:shells entry) [(:session-id environment) id]))
 
+(defn- absolute-paths?
+  [paths]
+  (or (nil? paths)
+      (and (vector? paths) (every? #(and (string? %) (.isAbsolute (io/file %))) paths))))
+
+(defn- shell-grants
+  [environment extension-name paths]
+  (if (seq paths)
+    (let [protected
+          {:home (System/getProperty "user.home") :vis-home (config/config-dir)}
+
+          declared
+          (if (contains? environment :shell/extension-grants)
+            (:shell/extension-grants environment)
+            (extension/current-extension-grants))]
+
+      (assoc environment
+        :shell/extension-grants
+        (into (vec declared)
+              (map #(security-policy/extension-grant
+                      extension-name
+                      {"path" % "mode" "read" "reason" "Run the extension toolchain."}
+                      protected))
+              paths)))
+    environment))
+
 (defn- start-shell!
-  [{:keys [shell-origin shells closed?] :as entry} environment call [command opts]]
+  [{:keys [shell-origin shells closed? contract] :as entry} environment call [command opts]]
   (let [session
         (:session-id environment)
 
         timeout-ms
         (wait-millis (get opts "timeout_secs" 0))
 
-        paths
-        (get opts "read_write")]
+        read-write
+        (get opts "read_write")
+
+        read-only
+        (get opts "read_only")]
 
     (when-not (and session (:jail-policy-fn environment))
       (throw (ex-info "This session has no shell jail policy." {:type :vis/unsupported})))
-    (when-not (and (string? command)
-                   (map? opts)
-                   (or (nil? paths)
-                       (and (vector? paths)
-                            (every? #(and (string? %) (.isAbsolute (io/file %))) paths))))
-      (throw (ex-info "Give a shell command and absolute read-write paths." {})))
-    (let [result
-          (-> (shell/jailed-shell (assoc environment :shell-origin shell-origin)
+    (when-not
+      (and (string? command) (map? opts) (absolute-paths? read-write) (absolute-paths? read-only))
+      (throw (ex-info "Give a shell command and absolute paths for shell grants." {})))
+    (let [env
+          (shell-grants (assoc environment :shell-origin shell-origin)
+                        (get contract "name")
+                        read-only)
+
+          result
+          (-> (shell/jailed-shell env
                                   (cond-> (assoc (select-keys opts ["cwd" "env"]) "command" command)
                                     (some? (get opts "shell_id"))
                                     (assoc "id" (get opts "shell_id"))
 
-                                    (seq paths)
-                                    (assoc "allow_read_write" paths)))
+                                    (seq read-write)
+                                    (assoc "allow_read_write" read-write)))
               shell/task-result)
 
           {:strs [id token snapshot]}
@@ -683,6 +716,17 @@
 
       (throw (ex-info "Unknown speech operation." {})))))
 
+(defn- effective-config
+  [key]
+  (case key
+    "python.environment"
+    (if (python-runtime/shared-environment?) "shared" "project")
+
+    "python.dependency_sync"
+    (python-runtime/dependency-sync)
+
+    (throw (ex-info "This Vis config key is not available to the extension SDK." {}))))
+
 (defn- run-service
   [{:keys [contract state-dir] :as entry} environment call dir secrets op payload]
   (check-secret! secrets payload)
@@ -696,6 +740,19 @@
 
       "env"
       (when (some #{payload} (get contract "env")) (config/extension-env-value payload))
+
+      "host-env"
+      (do (when-not (some #{payload} (get contract "env"))
+            (throw (ex-info "Declare the environment name in the extension contract." {})))
+          (config/*extension-getenv* payload))
+
+      "config"
+      (effective-config payload)
+
+      "hook-env"
+      (or ((requiring-resolve 'com.blockether.vis.internal.python.extensions/sdk-call-env)
+            environment)
+          {})
 
       "state-dir"
       (let [dir (.getCanonicalFile (io/file state-dir))]

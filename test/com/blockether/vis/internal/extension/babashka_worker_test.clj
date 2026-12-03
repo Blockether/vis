@@ -6,10 +6,12 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.babashka-worker :as worker]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.gateway.client :as gateway-client]
             [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -108,6 +110,23 @@
           (expect (= {"type" "string"} (:extension/result-schema tool)))
           (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"])))
           (expect (= "Hello, Ada!" (extension/invoke-symbol-wrapper spec tool ["Ada"] {})))))
+    (it "loads a prepared package through the installer current link"
+        (let [store (io/file *package* "extensions")
+              current (io/file store ".runtimes/babashka/vis-greeter/current")]
+          (with-redefs-fn {#'runtime/descriptors (constantly [{:id "babashka" :available true}])
+                           #'install/babashka-executable! (constantly @binary)
+                           #'python-extensions/install-package!
+                           (fn [& _] (throw (AssertionError. "Unexpected Python call")))}
+            (fn []
+              (with-bindings {#'install/*child-path* ""}
+                (install/install! {:source (str *package*) :directory store :scope :project
+                                   :runtime "babashka" :trust true}))))
+          (expect (Files/isSymbolicLink (.toPath current)))
+          (expect (= [(.getCanonicalPath (io/file current "babashka/src"))]
+                     (json/read-json (slurp (io/file current "classpath.json")))))
+          (let [entry (register! {:package-root current})]
+            (expect (:prepared? entry))
+            (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"]))))))
     (it "reports a missing var before registration"
         (set-tool! identity "(ns vis-greeter.core) (defn- greet [name] name)")
         (let [e (error-of register!)]
@@ -212,6 +231,123 @@
           (expect (= "test-VIS_GREETER_TOKEN" (get result "token")))
           (expect (nil? (get result "other")))
           (expect (.isDirectory (io/file (get result "state"))))))
+    (it "reads only declared host environment names without dotenv or configured sources"
+        (set-tool! #(assoc % "env" ["VIS_AMBIENT" "VIS_UNSET"])
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn greet [key] (str (vis/host-env key) \"/\" (vis/getenv key)))"))
+        (let [entry
+              (register!)
+
+              lookups
+              (atom [])
+
+              invoke
+              #(worker/invoke! entry {} "greet" [%])]
+
+          (binding [config/*extension-getenv* (fn [key]
+                                                (swap! lookups conj key)
+                                                (when (= key "VIS_AMBIENT") "from-host"))]
+            (with-redefs [config/extension-env-value #(when (= % "VIS_AMBIENT") "from-workspace")]
+              (expect (= "from-host/from-workspace" (invoke "VIS_AMBIENT")))
+              (expect (= "/" (invoke "VIS_UNSET")))
+              (expect (= "Declare the environment name in the extension contract."
+                         (ex-message (error-of #(invoke "VIS_UNDECLARED")))))
+              (expect (= ["VIS_AMBIENT" "VIS_UNSET"] @lookups))))))
+    (it "reads only the effective Python language configuration"
+        (set-tool! identity
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn greet [key] (vis/config key))"))
+        (let [entry
+              (register!)
+
+              env
+              {:workspace/root (str *package*)}
+
+              invoke
+              #(worker/invoke! entry env "greet" [%])]
+
+          (with-redefs [config/load-config-raw (constantly {})]
+            (expect (= "project" (invoke "python.environment")))
+            (expect (= "auto" (invoke "python.dependency_sync"))))
+          (with-redefs [config/load-config-raw (constantly {"python" {"environment" "shared"
+                                                                      "dependency_sync" "never"}})]
+            (expect (= "shared" (invoke "python.environment")))
+            (expect (= "never" (invoke "python.dependency_sync")))
+            (expect (= "This Vis config key is not available to the extension SDK."
+                       (ex-message (error-of #(invoke "python.tls_strict"))))))
+          (with-redefs [config/load-config-raw (constantly {"python" {"environment" "other"}})]
+            (expect (= "python.environment must be project or shared"
+                       (ex-message (error-of #(invoke "python.environment"))))))))
+    (it "gives Babashka tools the same call environment delta and scratch variables as Python"
+        (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn greet [_] (vis/hook-env))"))
+        (let [entry
+              (register!)
+
+              env
+              {:session/scratch (str (io/file *package* "scratch"))}
+
+              invoke
+              #(worker/invoke! entry % "greet" ["Ada"])]
+
+          (expect (= {} (invoke {})))
+          (binding [python-extensions/*call-env*
+                    {"PATH" "/test/bin" "UNSET_ME" nil "TMPDIR" "/not-session-scratch"}]
+            (expect (= (python-extensions/sdk-call-env env) (invoke env)))
+            (expect (= {"PATH" "/test/bin"
+                        "UNSET_ME" nil
+                        "TMPDIR" (:session/scratch env)
+                        "VIS_SESSION_TMPDIR" (:session/scratch env)}
+                       (invoke env))))
+          (expect (= {} (invoke {})))))
+    (it "uses Python Grant validation and read-only jail policy for toolchain paths"
+        (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn greet [path] (vis/shell! \"unused\""
+                        "  {:read-only [path] :read-write [(vis/workspace-root)]}))"))
+        (let [seen
+              (atom [])
+
+              entry
+              (register!)
+
+              root
+              (.getCanonicalPath ^File *package*)
+
+              path
+              (str (io/file root "toolchain"))
+
+              declared
+              (str (io/file root "declared"))
+
+              env
+              {:session-id "read-only-test"
+               :workspace/root root
+               :jail-policy-fn (constantly {})
+               :shell/extension-grants [{:path declared :mode :read :reason "Declared."}]}
+
+              invoke
+              #(worker/invoke! entry env "greet" [%])]
+
+          (with-redefs [shell/latest-jail-policy
+                        (constantly {})
+
+                        shell/public-shell-dispatch
+                        (fn [child-env _]
+                          (swap! seen conj ((:jail-policy-fn child-env)))
+                          {:success? true
+                           :result {"__vis_shell_task__" {"id" "task"
+                                                          "token" "test-generation"
+                                                          "snapshot" {"id" "shell"
+                                                                      "status" "running"}}}})]
+
+            (expect (= "running" (get (invoke path) "status")))
+            (expect (str/includes? (ex-message (error-of #(invoke "relative"))) "absolute paths"))
+            (expect (str/includes? (ex-message (error-of #(invoke (System/getProperty
+                                                                    "user.home"))))
+                                   "covers the filesystem root"))
+            (expect (= [{:allow-read [declared path] :allow-read-write [root]}] @seen)))))
     (it "attaches file data and bytes to the calling block"
         (let [file
               (io/file *package* "report.txt")
