@@ -26,6 +26,24 @@ function streamClient() {
 }
 
 describe('retained session visits', () => {
+  it('batches changes to the open mux and keeps the unaffected session cursors', async () => {
+    const { client, streams } = streamClient();
+    hub = new SessionSubscriptionHub(client);
+    hub.watchSessions(Array.from({ length: RECENT_VISITS }, (_, i) => `s${i}`));
+    streams[0].cursors.set('s0', 11);
+    hub.watchSessions(['n1']);
+    hub.watchSessions(['n2']);
+    hub.watchSessions(['n3']);
+    // Frames still arriving from the previous stream count towards its resume cursor.
+    streams[0].cursors.set('s0', 12);
+    await Promise.resolve();
+    expect(streams).toHaveLength(2);
+    expect([...streams[1].cursors].slice(-4)).toEqual([
+      ['s0', 12], ['n1', -1], ['n2', -1], ['n3', -1],
+    ]);
+    expect(streams[1].cursors.size).toBe(RECENT_VISITS);
+  });
+
   it('forgets old cursors and in-flight replay when more sessions are visited', () => {
     const { client, streams } = streamClient();
     hub = new SessionSubscriptionHub(client);

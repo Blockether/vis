@@ -96,6 +96,7 @@ export class SessionSubscriptionHub {
   private readonly teamListeners = new Map<string, Set<TeamListener>>();
   private readonly background = new Map<string, { seq: number; rows: readonly BackgroundTask[] }>();
   private stopStream: (() => void) | null = null;
+  private watchChangePending = false;
   private connected = false;
   private disposed = false;
   private suspended = false;
@@ -118,7 +119,7 @@ export class SessionSubscriptionHub {
     // Second safety net, for the case wake events cannot cover: the app stays
     // in the foreground on one session and the stream dies anyway.
     this.supervisor = setInterval(() => {
-      this.ensureStream('supervisor');
+      if (!this.stopStream && this.cursors.size) this.restart('supervisor');
       this.ensureFleetStream('supervisor');
     }, SUPERVISOR_INTERVAL_MS);
   }
@@ -151,8 +152,8 @@ export class SessionSubscriptionHub {
       this.background.delete(sid);
       changed = true;
     }
-    if (changed) this.restart({ reason: 'watch_changed' });
-    else this.ensureStream();
+    if (changed && this.stopStream) this.batchWatchChange();
+    else if (!this.stopStream && this.cursors.size) this.restart();
   }
 
   get gatewayUrl(): string {
@@ -400,7 +401,7 @@ export class SessionSubscriptionHub {
     this.replaying.add(sid);
     // The replay rebuilds the turn's buffer in order. The old buffer starts after the gap.
     this.buffers.delete(sid);
-    this.restart({ graceful: true, reason: 'resync' });
+    this.restart('resync');
   }
 
   private forgetCoverage(sid: string): void {
@@ -423,7 +424,7 @@ export class SessionSubscriptionHub {
   subscribeFleet(listener: FleetListener): () => void {
     this.fleetListeners.add(listener);
     if (this.cursors.size > 0) {
-      if (this.fleetListeners.size === 1) this.restart({ graceful: true, reason: 'watch_changed' });
+      if (this.fleetListeners.size === 1) this.restart('watch_changed');
     } else {
       this.ensureFleetStream();
     }
@@ -431,7 +432,7 @@ export class SessionSubscriptionHub {
       this.fleetListeners.delete(listener);
       if (this.fleetListeners.size === 0) {
         this.stopFleet();
-        if (this.cursors.size > 0) this.restart({ graceful: true, reason: 'watch_changed' });
+        if (this.cursors.size > 0) this.restart('watch_changed');
       }
     };
   }
@@ -472,7 +473,7 @@ export class SessionSubscriptionHub {
       return;
     }
     // Graceful: this is a precaution, not an observed failure — do not paint one.
-    this.restart({ graceful: true, reason });
+    this.restart(reason);
   }
 
   /** Retire transports before the native webview itself is suspended. */
@@ -516,33 +517,28 @@ export class SessionSubscriptionHub {
     this.teamListeners.clear();
   }
 
-  /**
-   * Start the stream when it is NOT running — it ended, or never started. The
-   * hub owns liveness: `stopStream` is nulled the moment the retry loop exits,
-   * so a dead stream is always detectable instead of looking connected.
-   */
-  private ensureStream(reason: GatewayStreamReason = 'subscribe'): void {
-    if (this.disposed || this.suspended || this.stopStream || this.cursors.size === 0) return;
-    this.restart({ reason });
+  private batchWatchChange(): void {
+    if (this.watchChangePending) return;
+    this.watchChangePending = true;
+    queueMicrotask(() => {
+      if (this.watchChangePending) this.restart('watch_changed');
+    });
   }
 
-  private restart({
-    graceful = false,
-    reason = 'subscribe',
-  }: { graceful?: boolean; reason?: GatewayStreamReason } = {}): void {
+  private restart(reason: GatewayStreamReason = 'subscribe'): void {
+    this.watchChangePending = false;
     if (this.disposed || this.suspended) return;
     this.stopStream?.();
     this.stopStream = null;
     this.clearGrace();
-    if (graceful && this.connected) {
+    if (this.connected) {
       this.graceTimer = setTimeout(() => {
         this.graceTimer = null;
         this.setConnected(false);
       }, RECONNECT_GRACE_MS);
-    } else {
-      this.setConnected(false);
     }
     if (this.cursors.size === 0) {
+      this.setConnected(false);
       this.setFleetStreaming(false);
       this.ensureFleetStream(reason);
       return;
@@ -671,7 +667,7 @@ export class SessionSubscriptionHub {
       for (const listener of [...(this.sessionListeners.get(sid) ?? [])]) listener(event);
       this.sessionListeners.delete(sid);
       for (const listener of [...this.fleetListeners]) listener(event);
-      if (wasWatched) this.restart({ graceful: true });
+      if (wasWatched) this.restart();
       return;
     }
     // `subscription.ready` is the server's verdict about THIS subscribe, not a
