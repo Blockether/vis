@@ -188,6 +188,13 @@ def test_gateway_routes_and_lease_policy_are_shared():
     )
 
 
+def test_public_contracts_export_media_type():
+    from blockether.vis import contracts
+
+    assert contracts.media_type(b"OggS", "audio") == "audio/ogg"
+    assert contracts.media_type(b"not media", "audio") is None
+
+
 def test_gateway_envelopes_validate_real_payloads():
     fields = _contracts.definition("gateway", "handshake")["properties"]
     handshake = {
