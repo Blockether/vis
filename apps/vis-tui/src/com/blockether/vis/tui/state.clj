@@ -3583,6 +3583,20 @@
   growing, steps through pages. The Companion app pages its archive by the same size."
   15)
 
+(defn shelf-limit
+  "The shelf depth one project read asks the gateway for: the deepest shelf the reader
+  opened in project `pid`, never less than `projects/group-shelf-rows`."
+  [db pid]
+  (reduce max
+          (long projects/group-shelf-rows)
+          (map long (vals (get-in db [:project-sidebar :shelf-limits pid])))))
+
+(reg-event-db :project-shelf-more
+              (fn [db [_ pid gid]]
+                (update-in db [:project-sidebar :shelf-limits pid gid]
+                           #(+ (long (or % projects/group-shelf-rows))
+                               (long projects/group-shelf-rows)))))
+
 (reg-event-db :project-group-turn
               (fn [db [_ pid direction]]
                 (if-not (true? (get-in db [:project-sidebar :group-archived? pid]))

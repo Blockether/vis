@@ -195,6 +195,25 @@
           dirty? "Dirty"
           :else "Idle")))
 
+;; The TUI rail used to paint every row of a group shelf. One live group of 615 sessions
+;; then made each poll of its project about 560 KB and a rail of 615 rows.
+(def group-shelf-rows
+  "How many rows ONE group shelf paints before the reader asks for more. The project read
+  asks the gateway for the deepest open shelf (`shelf_limit`); the rest arrive as counts."
+  30)
+
+(defn- add-shelf-rest
+  "Group `counts` plus the wire `rest` counts of the rows that the gateway did not send."
+  [counts shelf-rest]
+  (if shelf-rest
+    (merge-with +
+                counts
+                {:running (long (or (get shelf-rest "live") 0))
+                 :needs-input (long (or (get shelf-rest "awaiting") 0))
+                 :stopped (long (or (get shelf-rest "stopped") 0))
+                 :unread (long (or (get shelf-rest "unread") 0))})
+    counts))
+
 (defn- group-counts
   "Count each active session once, without counting HITL sessions as LIVE or
    STOPPED sessions as NEW."
@@ -250,6 +269,9 @@
                 groups-archived? (true? (get-in sidebar [:group-archived? pid]))
                 groups (get-in sidebar [:groups pid])
                 by-group (group-by #(str (get % "group_id")) (:grouped page))
+                rest-by-group (into {}
+                                    (map (juxt #(str (get % "group_id")) identity))
+                                    (:grouped-rest page))
                 loaded-ids (set (map #(str (get % "id")) (concat (:sessions page) (:grouped page))))
                 pinned (->> (concat (:awaiting page)
                                     (when (= (str (get-in db [:session :id]))
@@ -327,7 +349,13 @@
                     (concat
                       (mapcat (fn [group]
                                 (let [gid (str (get group "id"))
-                                      folded? (contains? (get-in sidebar [:group-folds pid]) gid)]
+                                      folded? (contains? (get-in sidebar [:group-folds pid]) gid)
+                                      rows (get by-group gid)
+                                      shelf-rest (get rest-by-group gid)
+                                      depth (long (or (get-in sidebar [:shelf-limits pid gid])
+                                                      group-shelf-rows))
+                                      hidden (+ (max 0 (- (count rows) depth))
+                                                (long (or (get shelf-rest "sessions") 0)))]
 
                                   (cons (merge {:kind :project-group
                                                 :project project
@@ -338,13 +366,22 @@
                                                                        0))
                                                 :folded? folded?
                                                 :action [:toggle-group pid gid]}
-                                               (group-counts (when-not (get group "archived_at")
-                                                               (get status-by-group gid))
-                                                             (some-> (get-in db [:session :id])
-                                                                     str)))
+                                               (cond-> (group-counts
+                                                         (when-not (get group "archived_at")
+                                                           (get status-by-group gid))
+                                                         (some-> (get-in db [:session :id])
+                                                                 str))
+                                                 (not (get group "archived_at"))
+                                                 (add-shelf-rest shelf-rest)))
                                         (when-not folded?
-                                          (map #(assoc (session-row %) :nested? true)
-                                               (get by-group gid))))))
+                                          (concat
+                                            (map #(assoc (session-row %) :nested? true)
+                                                 (take depth rows))
+                                            (when (pos? hidden)
+                                              [{:kind :project-group-page
+                                                :project project
+                                                :label (str "More in group (" hidden ")")
+                                                :action [:group-shelf pid gid]}]))))))
                               groups)
                       ;; Only the archive is paged: live groups always show whole.
                       (when (and groups-archived? (pos? (long (or (:group-offset page) 0))))

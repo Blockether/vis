@@ -718,11 +718,13 @@
    session a short id names, `:ids` exactly the rows those ids name, `:grouped` `:aside`
    the gateway's own split between a project's GROUPS and the loose sessions under them.
    `:dirty` names this terminal's unsent composer drafts, including empty sessions.
+   `:shelf-limit` is the number of rows of ONE group shelf that the reader paints: the
+   gateway then sends only those rows of each shelf and counts the rest in `grouped_rest`.
    The gateway owns the ordering, so a caller that wants ten rows asks for ten instead of
    downloading the fleet to slice it locally - and a read that names no cut and no limit
    is answered with the head window, never the fleet."
   [{:keys [limit after root project-id id-prefix ids dirty grouped archived group-limit
-           group-offset]}]
+           group-offset shelf-limit]}]
   (let [qs (->> [(when limit (str "limit=" (enc limit)))
                  (when (seq (str after)) (str "after=" (enc after)))
                  (when (seq (str root)) (str "root=" (enc root)))
@@ -733,7 +735,8 @@
                  (when grouped (str "grouped=" (enc (name grouped))))
                  (when archived (str "archived=" (enc (name archived))))
                  (when group-limit (str "group_limit=" (enc group-limit)))
-                 (when group-offset (str "group_offset=" (enc group-offset)))]
+                 (when group-offset (str "group_offset=" (enc group-offset)))
+                 (when shelf-limit (str "shelf_limit=" (enc shelf-limit)))]
                 (remove nil?)
                 (str/join "&"))]
     (cond-> "/v1/sessions"
@@ -765,11 +768,16 @@
    back COMPLETE under `:grouped`, while `:total`, `:next-cursor` and `:has-more` describe
    the loose sessions alone. A group is a shelf a surface paints whole, however deep in the
    fleet its rows sit. A project head also carries `:session-group-page` when the gateway
-   supplies it. Without `:grouped :aside`, `:grouped` is empty."
+   supplies it. Without `:grouped :aside`, `:grouped` is empty.
+
+   With `:shelf-limit` each shelf holds only its first rows, and `:grouped-rest` holds the
+   wire counts (`group_id`, `sessions`, `live`, `awaiting`, `unread`, `stopped`) of the
+   rows that each longer shelf did not send."
   [opts]
   (let [body (revalidated-json! (session-window-path opts))]
     {:sessions (vec (get body "sessions"))
      :grouped (vec (get body "grouped"))
+     :grouped-rest (vec (get body "grouped_rest"))
      :session-group-page (some-> (get body "session_group_page") session-group-page)
      :awaiting (vec (get body "awaiting"))
      :next-cursor (get body "next_cursor")

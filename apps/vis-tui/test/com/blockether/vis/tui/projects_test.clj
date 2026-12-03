@@ -263,6 +263,8 @@
         ((first @workers))
         (expect (= [:sessions :groups :sessions] (mapv first @requests)))
         (expect (= :aside (get-in @requests [0 1 :grouped])))
+        (expect (= projects/group-shelf-rows (get-in @requests [0 1 :shelf-limit]))
+                "A project read asks only for the rows that a shelf paints")
         (expect (<= (get-in @requests [0 1 :limit]) 30))
         (expect (= ["a1"] (get-in @requests [2 1 :ids])))
         (expect (= "a1" (get-in @state/app-db [:project-sidebar :pages "a" :current "id"])))
@@ -4970,3 +4972,46 @@
                       (assoc (nth (projects/sidebar-entries db) 3) :initial-action :ungroup-session)
                       nil)))
                  (expect (= [["a" ["s2"] nil]] @moved)))))
+
+(defdescribe
+  group-shelf-paints-only-its-depth-test
+  ;; Regression: the rail painted every row of a group shelf and asked the gateway for all
+  ;; of them. One live group held 615 sessions, so each poll was about 560 KB.
+  (it "paints the shelf depth, a More row, and counts the rows the gateway did not send"
+      (let [sessions
+            (mapv (fn [index]
+                    {"id" (str "filed-" index) "group_id" "g1" "title" (str "Filed " index)})
+                  (range 35))
+
+            db
+            (-> (fixture-db)
+                (assoc-in [:project-sidebar :expanded] #{"a"})
+                (assoc-in [:project-sidebar :groups "a"] [group-release])
+                (assoc-in [:project-sidebar :pages "a"]
+                          {:sessions []
+                           :grouped sessions
+                           :grouped-rest [{"group_id" "g1" "sessions" 600 "live" 2 "awaiting" 1
+                                           "unread" 3 "stopped" 1}]}))
+
+            entries
+            (projects/sidebar-entries db)
+
+            nested
+            (filter #(and (= :project-session (:kind %)) (:nested? %)) entries)
+
+            more
+            (first (filter #(= [:group-shelf "a" "g1"] (:action %)) entries))
+
+            group
+            (first (filter #(= :project-group (:kind %)) entries))]
+
+        (expect (= projects/group-shelf-rows (count nested)))
+        (expect (= "More in group (605)" (:label more)))
+        (expect (= {:running 2 :needs-input 1 :stopped 1 :unread 3}
+                   (select-keys group [:running :needs-input :stopped :unread])))
+        (let [deeper (state/shelf-limit
+                       (-> db
+                           (assoc-in [:project-sidebar :shelf-limits "a" "g1"]
+                                     (* 2 projects/group-shelf-rows)))
+                       "a")]
+          (expect (= (* 2 projects/group-shelf-rows) deeper))))))

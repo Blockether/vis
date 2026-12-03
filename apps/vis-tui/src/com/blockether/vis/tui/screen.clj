@@ -8040,7 +8040,8 @@
                  :archived group-archive
                  :grouped :aside
                  :group-limit group-limit
-                 :group-offset group-offset}
+                 :group-offset group-offset
+                 :shelf-limit (state/shelf-limit @state/app-db pid)}
 
                 sessions
                 (vis/gateway-list-sessions-page (assoc group-window
@@ -8079,6 +8080,7 @@
                 page-data
                 (assoc (dissoc sessions :session-group-page)
                   :grouped grouped
+                  :grouped-rest (:grouped-rest group-head)
                   :current current)
 
                 db
@@ -8412,7 +8414,7 @@
         "tui-choose-project"
         (fn []
           (try (let [page (vis/gateway-list-sessions-page
-                            {:project-id pid :limit 1 :grouped :aside :group-limit 1})
+                            {:project-id pid :limit 1 :grouped :aside :group-limit 1 :shelf-limit 1})
                      saved (first (concat (:sessions page) (:grouped page)))]
 
                  (if-let [sid (some-> (get saved "id")
@@ -9407,6 +9409,9 @@
 
       :group-page
       (do (state/dispatch [:project-group-turn value detail]) (load-project-page! value))
+
+      :group-shelf
+      (do (state/dispatch [:project-shelf-more value detail]) (load-project-page! value))
 
       :details
       (when-let [entry (some #(when (= value (str (get-in % [:session "id"]))) %)

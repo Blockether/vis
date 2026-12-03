@@ -889,7 +889,10 @@
       ;; A nil cursor or filter must not become the literal string "nil" on the wire.
       (expect (= "/v1/sessions?limit=10&project_id=a&grouped=aside"
                  (#'client/session-window-path {:limit 10 :project-id "a" :grouped :aside})))
-      (expect (= "/v1/sessions?ids=saved" (#'client/session-window-path {:ids ["saved"]})))))
+      (expect (= "/v1/sessions?ids=saved" (#'client/session-window-path {:ids ["saved"]})))
+      (expect (= "/v1/sessions?limit=1&project_id=a&grouped=aside&shelf_limit=30"
+                 (#'client/session-window-path {:limit 1 :project-id "a" :grouped :aside
+                                                :shelf-limit 30})))))
 
 (defdescribe
   saved-session-rename-uses-the-gateway-patch-test
