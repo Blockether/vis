@@ -195,6 +195,30 @@ def _image_bytes(image: AttachmentImage, name: str) -> bytes:
     return buffer.getvalue()
 
 
+def _attachment_value(
+    source: _AttachmentSource, filename: str | None
+) -> tuple[bytes | None, str | None, str | None]:
+    """Convert a Python-only source; never resolve or open a filesystem path."""
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        data, name = bytes(source), str(filename) if filename else "artifact"
+        return data, name, None
+    if hasattr(source, "savefig"):
+        buffer = io.BytesIO()
+        cast("AttachmentFigure", source).savefig(buffer, format="png")
+        data, name = buffer.getvalue(), str(filename) if filename else "figure.png"
+        return data, name, None
+    if hasattr(source, "save") and hasattr(source, "mode") and hasattr(source, "size"):
+        name = str(filename) if filename else "image.png"
+        data = _image_bytes(cast("AttachmentImage", source), name)
+        return data, name, None
+    if not isinstance(source, (str, PathLike)):
+        raise TypeError(
+            "attach: source must be a path, bytes, an image or a figure object, got "
+            + type(source).__name__
+        )
+    return None, filename, os.fsdecode(os.fspath(source))
+
+
 def _attachment_source(
     source: _AttachmentSource, filename: str | None, door: _AttachmentLimit
 ) -> tuple[bytes | None, str, str | None, int]:
@@ -203,26 +227,11 @@ def _attachment_source(
     `data` is None for a file larger than `door.attachment_limit()` bytes. Such a
     file is not read: the host keeps a reference to `path`.
     """
-    if isinstance(source, (bytes, bytearray, memoryview)):
-        data, name = bytes(source), str(filename) if filename else "artifact"
+    data, name, path = _attachment_value(source, filename)
+    if path is None:
+        assert data is not None and name is not None
         return data, name, None, len(data)
-    if hasattr(source, "savefig"):
-        buffer = io.BytesIO()
-        cast("AttachmentFigure", source).savefig(buffer, format="png")
-        data, name = buffer.getvalue(), str(filename) if filename else "figure.png"
-        return data, name, None, len(data)
-    if hasattr(source, "save") and hasattr(source, "mode") and hasattr(source, "size"):
-        name = str(filename) if filename else "image.png"
-        data = _image_bytes(cast("AttachmentImage", source), name)
-        return data, name, None, len(data)
-    # Each other source is a path. Refuse another object by its type: its repr is
-    # not a missing file.
-    if not isinstance(source, (str, PathLike)):
-        raise TypeError(
-            "attach: source must be a path, bytes, an image or a figure object, got "
-            + type(source).__name__
-        )
-    path = os.path.expanduser(os.path.expandvars(os.fspath(source)))
+    path = os.path.expanduser(os.path.expandvars(path))
     if os.path.isdir(path):
         raise IsADirectoryError(f"attach: {path} is a directory - attach one file")
     name = str(filename or os.path.basename(path) or "artifact")
@@ -272,6 +281,7 @@ def _attachment_verbs(
     *,
     present: _AttachmentPresenter | None = None,
     open_app: Callable[[Mapping[str, Any]], Any] | None = None,
+    gateway: bool = False,
 ) -> tuple[Callable[..., Any], ...]:
     """Build the five attachment verbs over one host door.
 
@@ -363,6 +373,20 @@ def _attachment_verbs(
             if hook is not None:
                 raise TypeError(f"attach: {name} is only for an app")
         door = host()
+        if gateway:
+            data, name, path = _attachment_value(source, filename)
+            options = {
+                "base64": None
+                if data is None
+                else base64.b64encode(data).decode("ascii"),
+                "path": path,
+                "filename": name,
+                "media_type": media_type,
+                "kind": kind,
+                "audience": audience,
+                "label": label,
+            }
+            return _attachment_row(_attachment_json(door.attach(options), "attach"))
         data, name, path, size = _attachment_source(source, filename, door)
         caption = _attachment_caption(label)
         options = {
@@ -403,6 +427,13 @@ def _attachment_verbs(
         The list includes the artifacts that the running block attached. With `name`,
         it lists the versions of that one artifact.
         """
+        if gateway:
+            return [
+                _attachment_row(row)
+                for row in _attachment_json(
+                    host().list_attachments(name), "list_attachments"
+                )
+            ]
         payload = _attachment_json(host().list_attachments(), "list_attachments")
         rows = [_attachment_row(row) for row in payload]
         if name is None:
@@ -418,7 +449,11 @@ def _attachment_verbs(
         `target` is a filename, an id or a descriptor. A filename means the latest
         version, unless you give `version`. A negative version counts back.
         """
-        wanted = _attachment_target("get_attachment", target, version)
+        wanted = (
+            (target, version)
+            if gateway
+            else _attachment_target("get_attachment", target, version)
+        )
         payload = host().get_attachment(*wanted)
         return _attachment_row(_attachment_json(payload, "get_attachment"))
 
@@ -426,7 +461,11 @@ def _attachment_verbs(
         target: _AttachmentTarget, version: _AttachmentVersion | None = None
     ) -> bytes:
         """Return the bytes of one artifact. `target` works as in `get_attachment`."""
-        wanted = _attachment_target("read_attachment", target, version)
+        wanted = (
+            (target, version)
+            if gateway
+            else _attachment_target("read_attachment", target, version)
+        )
         encoded = host().read_attachment(*wanted)
         return base64.b64decode(encoded) if encoded else b""
 
@@ -438,7 +477,11 @@ def _attachment_verbs(
         `target` works as in `get_attachment`. Returns the id, filename, media_type
         and size of the queued image.
         """
-        wanted = _attachment_target("show_attachment", target, version)
+        wanted = (
+            (target, version)
+            if gateway
+            else _attachment_target("show_attachment", target, version)
+        )
         shown = list(host().show_attachment(*wanted))
         return dict(zip(("id", "filename", "media_type", "size"), shown, strict=True))
 

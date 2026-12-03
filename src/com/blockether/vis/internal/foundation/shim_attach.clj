@@ -8,16 +8,9 @@
    surviving a web/TUI restart and (for image media-types) replayable to a
    vision model cross-turn.
 
-   No parsing, no round-trip through the model-facing stdout: we control the whole
-   boundary. One Python front serves `attach` in a block and `vis.attachments.create` in an
-   extension: `_attachment_verbs` of the SDK (`blockether.vis._attachments`). It reads
-   the file through the confined `open` of its process, so a path outside the roots
-   raises the normal sandbox error. Then it calls the host bridge with one options
-   map and the type that the filename suggests as a hint. Each operation has one
-   body here behind two door names: a `__vis_record_attachment__` name for the
-   sandbox and a `__vis_host_attach__` name for an extension
-   ([[extension-host-doors]]). The engine decides the media type
-   ([[decide-attachment]]). The bridge appends the attachment map to the
+   The sandbox sends a path or bytes in one request. The gateway checks file
+   access, decides whether to keep a reference and detects the media type.
+   The bridge appends the attachment map to the
    per-block `*attachment-sink*` (`mpl-capture/record-attachment!`). `run-python-block`
    drains that sink into the block outcome's `:attachments`; the loop stamps each with
    the producing block's tool-call-id and hands them to `db-store-iteration!`'s
@@ -33,11 +26,16 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.python.host :as python-host]
+            [com.blockether.vis.internal.runtime.guest-access :as access]
             [com.blockether.vis.internal.runtime.guest-render :as guest-render]
             [com.blockether.vis.internal.view.core :as view]
-            [com.blockether.vis.internal.workspace.read-gate :as read-gate]
             [charred.api :as json]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [ring.util.mime-type :as mime])
+  (:import (java.io File)
+           (java.nio.channels Channels SeekableByteChannel)
+           (java.nio.file Path)
+           (java.util Base64)))
 
 (defn- display-info
   "Write an attachment's decoded bytes to a HOST temp file and describe what a
@@ -294,6 +292,8 @@
                       {:type ::attachment-not-found :target (:id row) :version version})))
     row))
 
+(declare attachment-version)
+
 (defn- locate-attachment
   "Resolve an id, filename or relative version against this session's descriptors."
   [caller target version]
@@ -301,7 +301,10 @@
         (attachment-descriptors)
 
         wanted
-        (str target)
+        (str (if (map? target) (or (get target "id") (get target "filename")) target))
+
+        version
+        (attachment-version caller version)
 
         by-id
         (some #(when (= wanted (str (:id %))) %) rows)
@@ -315,8 +318,8 @@
     (or (when by-id (exact-attachment caller by-id version))
         (when (pos? n)
           (cond (nil? version) (last versions)
-                (<= (- n) (long version) -1) (nth (vec versions) (+ n (long version)))
-                :else (some #(when (= (long version) (long (or (:version %) 1))) %) versions)))
+                (<= (- n) version -1) (nth (vec versions) (+ n (long version)))
+                :else (some #(when (= version (or (:version %) 1)) %) versions)))
         ;; An attachment of the session wins over an outside one of the same name.
         (when (zero? n)
           (when-let [row (locate-outside caller wanted)]
@@ -403,70 +406,64 @@
                      (attachments/viewer-document-media-type? media-type) "doc"
                      :else "file"))}))
 
+(defn- record-reference!
+  [^File file size detect
+   {kind "kind" media-type "media_type" filename "filename" audience "audience" label "label"}]
+  (when (= "model" (str/lower-case (str audience)))
+    (throw (ex-info (str "attach: a file larger than "
+                         (limit-label)
+                         " is kept as a reference for people, so audience='model' cannot see it.")
+                    {})))
+  (when-not mpl-capture/*attachment-sink* (throw (ex-info "attach: call inside py3." {})))
+  (let [absolute
+        (.getPath file)
+
+        {:keys [kind media-type]}
+        (decide-attachment kind media-type audience detect)
+
+        recorded
+        (mpl-capture/record-attachment! (cond-> {:kind kind
+                                                 :media-type media-type
+                                                 :storage-uri (storage/reference-uri absolute)
+                                                 :size size
+                                                 :audience "user"}
+                                          (not (str/blank? (str filename)))
+                                          (assoc :filename (str filename))
+
+                                          (not (str/blank? (str label)))
+                                          (assoc :label (str/trim (str label)))))]
+
+    (dissoc (pending-descriptor 0 recorded) :position)))
+
+(defn- file-head
+  ^bytes [^java.io.InputStream source]
+  ;; Two maximum-length ADTS frames and the next header.
+  (.readNBytes source (+ 8191 8191 6)))
+
 (defn- record-reference-call
-  "Body of `attach` for a file that is larger than the attachment limit, for each
-   door: record a REFERENCE to its path on the gateway machine. No byte of the
-   file is stored in the session database. The one options map holds `path` and
-   the optional `filename`, `media_type`, `media_type_hint`, `kind`, `audience`
-   and `label`. Without an explicit media type, the engine reads only the head of
-   the file to name its type; the hint is the type that the filename suggests.
+  "Retain the extension reference door while an existing extension can call it."
+  [{:strs [path media_type_hint filename] :as opts}]
+  (access/with-regular-file extension/*current-environment*
+                            path
+                            "file-read"
+                            (fn [{:keys [^SeekableByteChannel channel ^Path target verify!]}]
+                              (let [file
+                                    (.toFile target)
 
-   The path goes through the same read gate as the file preview and the media stream
-   of the gateway, so a block cannot reference a file that a client could not read.
-   A reference is for people: its audience is always `user`, and its bytes never go
-   into a model request."
-  [{kind "kind"
-    media-type "media_type"
-    path "path"
-    filename "filename"
-    audience "audience"
-    label "label"
-    hint "media_type_hint"}]
-  (let [env
-        extension/*current-environment*
+                                    head
+                                    (file-head (Channels/newInputStream channel))
 
-        root
-        (read-gate/env-root env)]
+                                    size
+                                    (.size channel)]
 
-    (cond (str/blank? (str path)) (throw (ex-info "attach: missing path." {}))
-          (= "model" (str/lower-case (str audience)))
-          (throw (ex-info (str "attach: a file larger than " (limit-label)
-                               " is kept as a reference for people, so audience='model'"
-                               " cannot see it.")
-                          {}))
-          (nil? mpl-capture/*attachment-sink*) (throw (ex-info "attach: call inside py3." {}))
-          (nil? root) (throw (ex-info "attach: the session has no workspace to read the file from."
-                                      {}))
-          :else (let [{:keys [^java.io.File file refusal]}
-                      (read-gate/readable-file env root (str path))]
-                  (when refusal
-                    (throw (ex-info (str "attach: "
-                                         (:message refusal)
-                                         (when-let [p (:path refusal)]
-                                           (str ": " p)))
-                                    {:type ::reference-refused :status (:status refusal)})))
-                  (let [absolute (.getPath file)
-                        {:keys [kind media-type]} (decide-attachment
-                                                    kind
-                                                    media-type
-                                                    audience
-                                                    #(attachments/attached-file-media-type
-                                                       file
-                                                       hint
-                                                       (or (blank->nil filename) (.getName file))))
-                        recorded (mpl-capture/record-attachment!
-                                   (cond-> {:kind kind
-                                            :media-type media-type
-                                            :storage-uri (storage/reference-uri absolute)
-                                            :size (.length file)
-                                            :audience "user"}
-                                     (not (str/blank? (str filename)))
-                                     (assoc :filename (str filename))
-
-                                     (not (str/blank? (str label)))
-                                     (assoc :label (str/trim (str label)))))]
-
-                    (dissoc (pending-descriptor 0 recorded) :position))))))
+                                (verify!)
+                                (record-reference! file
+                                                   size
+                                                   #(attachments/attached-media-type
+                                                      head
+                                                      media_type_hint
+                                                      (or (blank->nil filename) (.getName file)))
+                                                   opts)))))
 
 (defn- record-attachment-call
   "Body of `__vis_record_attachment__`: validate the already-decided attachment
@@ -566,6 +563,122 @@
                  (fn [row data]
                    (guest-render/attachment-reply (guest-row row) data opts)))))
 
+(defn- source-options
+  [opts filename]
+  (let [filename
+        (or (blank->nil (get opts "filename")) (blank->nil filename) "artifact")
+
+        raw
+        (get opts "audience")
+
+        audience
+        (str/lower-case (str/trim (str (if (nil? raw) "both" raw))))
+
+        label
+        (not-empty (str/trim (str/replace (str (get opts "label")) #"(?U)\s+" " ")))]
+
+    (when-not (#{"both" "user" "model"} audience)
+      (throw (ex-info (str "attach: audience must be 'both', 'user' or 'model', got " (pr-str raw))
+                      {:file/error-type "ValueError"})))
+    (assoc opts
+      "filename" filename
+      "audience" audience
+      "label" label
+      "media_type_hint" (mime/ext-mime-type filename
+                                            {"tsv" "text/tab-separated-values"
+                                             "md" "text/markdown"
+                                             "epub" "application/epub+zip"}))))
+
+(defn- path-reply
+  [{:keys [^SeekableByteChannel channel ^Path target verify!]} opts]
+  (let [^File file
+        (.toFile target)
+
+        limit
+        (long mpl-capture/*attachment-limit-bytes*)
+
+        size
+        (.size channel)
+
+        opts
+        (source-options opts (.getName file))
+
+        source
+        (Channels/newInputStream channel)
+
+        reference
+        (fn [size ^bytes head]
+          (verify!)
+          (guest-render/attachment-reference-reply (guest-row (record-reference!
+                                                                file
+                                                                size
+                                                                #(attachments/attached-media-type
+                                                                   head
+                                                                   (get opts "media_type_hint")
+                                                                   (get opts "filename"))
+                                                                opts))
+                                                   opts))]
+
+    (if (> size limit)
+      (reference size (file-head source))
+      (let [data (.readNBytes source (int (inc limit)))]
+        (if (> (alength data) limit)
+          (do (.position channel 0) (reference (.size channel) (file-head source)))
+          (do (verify!)
+              (attach-print-reply (assoc (dissoc opts "path")
+                                    "base64" (.encodeToString (Base64/getEncoder) data)))))))))
+
+(defn attach-source
+  "Record one checked file path or a byte payload; return its descriptor and display text."
+  [source opts]
+  (let [{:strs [path data base64 filename]} (if (bytes? source) {"data" source} source)]
+    (cond (string? path)
+          (do (when (str/blank? path) (access/fail! "ValueError" "attach: missing path."))
+              (try (access/with-regular-file extension/*current-environment*
+                                             path
+                                             "file-read"
+                                             #(path-reply % (merge {"filename" filename} opts)))
+                   (catch clojure.lang.ExceptionInfo e
+                     (case (:file/error-type (ex-data e))
+                       "IsADirectoryError"
+                       (access/fail! "IsADirectoryError"
+                                     (str "attach: " path " is a directory - attach one file"))
+
+                       "FileNotFoundError"
+                       (access/fail! "FileNotFoundError" (str "attach: no such file: " path))
+
+                       (throw e)))))
+          (or (bytes? data) (string? base64))
+          (attach-print-reply (-> (source-options opts filename)
+                                  (dissoc "path")
+                                  (assoc "base64" (if (bytes? data)
+                                                    (.encodeToString (Base64/getEncoder)
+                                                                     ^bytes data)
+                                                    base64))))
+          :else (throw (ex-info "attach: give a file path or bytes."
+                                {:file/error-type "TypeError"})))))
+
+(defn- attachment-version
+  [caller version]
+  (try (cond (nil? version) nil
+             (integer? version) version
+             (and (number? version) (= (bigdec version) (bigdec (bigint version)))) (bigint version)
+             (string? version) (bigint (str/trim version))
+             :else (throw (IllegalArgumentException.)))
+       (catch IllegalArgumentException _
+         (throw (ex-info (str caller ": version must be an integer, got " (pr-str version))
+                         {:file/error-type "ValueError"})))))
+
+(defn- list-attachments
+  [filename]
+  (let [rows (into (attachment-descriptors) (outside-descriptors))]
+    (if (nil? filename)
+      rows
+      (->> rows
+           (filter #(= (str filename) (:filename %)))
+           (sort-by #(or (:version %) 1))
+           vec))))
+
 (defn- attachment-tool
   "Wrap an attachment operation with the standard error hook."
   [symbol tag f]
@@ -585,6 +698,32 @@
                                            extension/*current-environment*)))
       {:ext.symbol/tag tag})))
 
+(defn- start-app-watch!
+  "Send buffered view edits and register readiness in the same call."
+  [request]
+  (let [{:strs [view_id patch_request after_seq] :as opts}
+        (json/read-json (str request))
+
+        patch
+        (when patch_request
+          (json/read-json (view/app-json! (json/write-json-str (assoc (select-keys patch_request
+                                                                                   ["patch"
+                                                                                    "validators"])
+                                                                 "op" "patch"
+                                                                 "view_id" view_id)))))
+
+        opts
+        (cond-> (dissoc opts "patch_request")
+          (and (integer? after_seq) (= (get patch "seq") (inc (long after_seq))))
+          (assoc "after_seq" (get patch "seq")))
+
+        task
+        (python-host/start-readiness-task! (view/app-watch! (json/write-json-str opts)))]
+
+    (json/write-json-str (cond-> task
+                           patch
+                           (assoc "patch_result" patch)))))
+
 (defn attach-bridge-bindings
   "Shared sandbox operations for attachments and apps. Failures use the standard tool error hook."
   []
@@ -596,7 +735,14 @@
    "__vis_record_attachment_reference__"
    (attachment-tool 'attach :mutation #(json/write-json-str (record-reference-call %)))
    "__vis_attach_page__"
-   (attachment-tool 'attach :mutation #(json/write-json-str (attach-print-reply (dissoc % "path"))))
+   (attachment-tool 'attach
+                    :mutation
+                    (fn [opts]
+                      (json/write-json-str (try (attach-source opts opts)
+                                                (catch clojure.lang.ExceptionInfo e
+                                                  (if-let [kind (:file/error-type (ex-data e))]
+                                                    {"error" {"kind" kind "message" (ex-message e)}}
+                                                    (throw e)))))))
    "__vis_attach_reference_page__"
    (attachment-tool 'attach
                     :mutation
@@ -604,14 +750,11 @@
    "__vis_attachment_limit__" (fn []
                                 (long mpl-capture/*attachment-limit-bytes*))
    "__vis_live_app__" (attachment-tool 'attach :mutation view/app-json!)
-   "__vis_live_app_changed__"
-   (attachment-tool 'attach
-                    :observation
-                    #(json/write-json-str (python-host/start-readiness-task! (view/app-watch! %))))
+   "__vis_live_app_changed__" (attachment-tool 'attach :observation start-app-watch!)
    "__vis_list_attachments__" (attachment-tool 'list_attachments
                                                :observation
-                                               #(json/write-json-str (into (attachment-descriptors)
-                                                                           (outside-descriptors))))
+                                               (fn [& [filename]]
+                                                 (json/write-json-str (list-attachments filename))))
    "__vis_get_attachment__"
    (attachment-tool 'get_attachment
                     :observation

@@ -7,9 +7,8 @@ session can actually reach. That is which globals are callable, which modules
 were published, what its own `def`s say, and the prose on a live object.
 
 So this side gathers the facts, and the host merges them. The host resolves
-authoritative pages first. Only a missing page or an undocumented module needs a
-second call with live prose. Known pages never trigger speculative Python
-imports.
+authoritative pages first. Live prose is available only for objects already in
+the session. Discovery does not import modules.
 """
 
 #: Names that are globals but not tools: the async runtime a block imports, and
@@ -93,23 +92,54 @@ def _facts(namespace):
 
 
 def _live_doc(namespace, target):
-    """The prose on the OBJECT itself, which the host has no way to read."""
-    reader = namespace.get("__vis_dotted_doc__")
-    if not callable(reader) or not target:
+    """Read an already bound object without imports or dynamic member lookup."""
+    import inspect
+    import types
+
+    parts = target.split(".")
+    obj = namespace.get(parts[0])
+    if obj is None:
         return ""
-    try:
-        return reader(str(target)) or ""
-    except BaseException:
+    for name in parts[1:]:
+        obj = inspect.getattr_static(obj, name, None)
+        if type(obj) in (staticmethod, classmethod):
+            obj = obj.__func__
+        if obj is None:
+            return ""
+    if type(obj) in (
+        types.FunctionType,
+        types.BuiltinFunctionType,
+        type,
+        types.ModuleType,
+    ):
+        doc = obj.__doc__
+    else:
+        doc = inspect.getattr_static(obj, "__doc__", None)
+    if not isinstance(doc, str):
         return ""
+    if type(obj) in (types.FunctionType, types.BuiltinFunctionType):
+        try:
+            return (
+                target
+                + str(inspect.signature(obj, follow_wrapped=False, eval_str=False))
+                + "\n\n"
+                + doc
+            )
+        except (TypeError, ValueError):
+            pass
+    return doc
 
 
 class _AproposResults(list):
+    def __init__(self, rows, text=None):
+        super().__init__(rows)
+        self._text = text
+        self._original = tuple(self)
+
     def __repr__(self):
-        return "\n".join(map(str, self)) if self else "apropos: no matches"
-
-
-def _item_repr(item):
-    return f"{item.type} {item.name} — {item.body}"
+        if self._text is not None and tuple(self) == self._original:
+            return self._text
+        return list.__repr__(self)
 
 
 def install(namespace):
@@ -121,14 +151,17 @@ def install(namespace):
     """
 
     def apropos(pattern=""):
-        rows = _ask(
+        reply = _ask(
             namespace,
             "__vis_apropos__",
             [_facts(namespace), "" if pattern is None else str(pattern)],
         )
-        return _AproposResults(
-            item(row["kind"], row["name"], row["body"]) for row in rows
-        )
+        items = []
+        for row, text in zip(reply["value"], reply["row_displays"], strict=True):
+            value = item(row["kind"], row["name"], row["body"])
+            value._display = text
+            items.append(value)
+        return _AproposResults(items, reply["__vis_display__"])
 
     def doc(target=None):
         # A handle object names its own page: its `name` can be a child handle.
@@ -138,13 +171,15 @@ def install(namespace):
             name = getattr(target, "__name__", target)
         name = "" if name is None else str(name)
         facts = _facts(namespace)
-        page = _ask(namespace, "__vis_doc__", [facts, name, None])
-        if page is not None:
-            return page
         return _ask(namespace, "__vis_doc__", [facts, name, _live_doc(namespace, name)])
 
-    item = namespace["__vis_AproposItem__"]
-    item.__repr__ = _item_repr
+    class item(namespace["__vis_AproposItem__"]):
+        def __repr__(self):
+            return getattr(self, "_display", None) or super().__repr__()
+
+        def __reduce__(self):
+            return tuple, (tuple(self),)
+
     namespace["apropos"] = apropos
     namespace["doc"] = doc
     return ["apropos", "doc"]

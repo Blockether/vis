@@ -8,6 +8,7 @@ to dict()/json.dumps().
 """
 
 from collections import Counter
+from copy import deepcopy
 from reprlib import recursive_repr
 
 
@@ -469,8 +470,45 @@ def _mapping_repr(result):
     return repr({key: value for key, value in result.items() if value is not None})
 
 
+def _host_repr(result):
+    cached = result.__dict__.get("_vis_display")
+    if isinstance(cached, str):
+        return cached
+    if cached is not None:
+        text, original = cached
+        try:
+            if dict.__eq__(result, original):
+                return text
+        except RecursionError:
+            pass
+        return dict.__repr__(result)
+    return None
+
+
+def _host_result_repr(result):
+    shown = _host_repr(result)
+    if shown is not None:
+        return shown
+    if result.get("op") == "get_session":
+        return _mapping_repr(result)
+    return dict.__repr__(result)
+
+
+def _with_display(result, text):
+    if (
+        isinstance(result, dict)
+        and isinstance(text, str)
+        and hasattr(result, "__dict__")
+    ):
+        result._vis_display = (text, deepcopy(dict(result)))
+    return result
+
+
 def _result_repr(result):
     """Render known model-facing results without changing their underlying data."""
+    text = _host_repr(result)
+    if text is not None:
+        return text
     op = result.get("op")
     try:
         if op == "read_session":
@@ -487,6 +525,9 @@ def _result_repr(result):
 
 def _shell_repr(result):
     """Render a shell handle. The runtime decides which results are shell handles."""
+    text = _host_repr(result)
+    if text is not None:
+        return text
     try:
         return _shell(result)
     except (AttributeError, KeyError, TypeError, ValueError):
@@ -535,7 +576,9 @@ def page(namespace, reply):
         raise ValueError(reply["error"]["message"])
     row = reply["__vis_page__"]
     if row["data"].get("op") == "_bash_logs":
-        result = namespace["__vis_typed_result__"](row["data"])
+        result = _with_display(
+            namespace["__vis_typed_result__"](row["data"]), row.get("display")
+        )
     else:
         result = namespace["__vis_text_page__"](row["text"])
         result.next_offset = row["next_offset"]
@@ -547,9 +590,14 @@ def page(namespace, reply):
 def install(namespace):
     """Install presentation and the host page transport on session result types."""
     namespace["__VisDict__"].__repr__ = _mapping_repr
-    namespace["__VisResult__"].__repr__ = _result_repr
+    if namespace.get("__vis_host_display__"):
+        namespace["__VisResult__"].__repr__ = _host_result_repr
+    else:
+        namespace["__VisResult__"].__repr__ = _result_repr
     shell = namespace["__VisShell__"]
-    shell.__repr__ = _shell_repr
+    shell.__repr__ = (
+        _host_result_repr if namespace.get("__vis_host_display__") else _shell_repr
+    )
     if "__vis_page_call__" not in namespace:
         return
 
@@ -570,8 +618,13 @@ def install(namespace):
     original_log_spec = shell.__vis_log_spec__
 
     def as_result(value, paging=None):
-        if isinstance(value, dict) and "__vis_page__" in value:
-            return page(namespace, value)
+        if isinstance(value, dict):
+            if "__vis_page__" in value:
+                return page(namespace, value)
+            if "__vis_display__" in value and "value" in value:
+                return _with_display(
+                    original_as_result(value["value"], paging), value["__vis_display__"]
+                )
         return original_as_result(value, paging)
 
     def shell_next(result):
@@ -594,6 +647,7 @@ def install(namespace):
         log_spec(result)  # Keep the error that asks the reader to start on a page.
         return _all_pages(namespace, result, max_pages)
 
+    namespace["__vis_with_display__"] = _with_display
     namespace["__vis_as_result__"] = as_result
     shell.__next__ = shell_next
     shell.__vis_log_page__ = log_page

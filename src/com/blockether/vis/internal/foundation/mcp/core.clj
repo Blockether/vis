@@ -2020,14 +2020,14 @@
 (defn- method-result
   "The answer of `mcp_call` for the MCP request `method` with the params `args`:
    the result of the server under its own keys, one page for a list."
-  [env server conn method args]
+  [env server conn method args & [exact?]]
   (if (some #{method} (methods-of conn))
     (ok :mcp/call
         (merge {"server" server "method" method}
                (dissoc (mcp/request conn
                                     method
                                     (cond->> (if (map? args) args {})
-                                      (= "prompts/get" method)
+                                      (and (not exact?) (= "prompts/get" method))
                                       (prompt-named conn))
                                     (or (:timeout-ms conn) mcp/default-timeout-ms)
                                     (call-answers env server conn))
@@ -2124,6 +2124,8 @@
 
               (mcp/request conn method params timeout (call-answers env server conn)))))))))
 
+(declare handle-arguments)
+
 (defn- mcp-call-impl
   "The whole model-facing surface. `server` alone answers with that server's tools,
    descriptions and input schemas; `server` + `tool` invokes. A `tool` that names
@@ -2135,10 +2137,27 @@
    listing and calling all reach a remote peer."
   ([env server] (mcp-call-impl env server nil nil))
   ([env server tool] (mcp-call-impl env server tool nil))
-  ([env requested tool args]
-   (let [server (or (canonical-name requested) requested)
-         mcp-task? (and task/*task* (= :mcp (:kind (apply task/state task/*task*))))]
+  ([env requested tool args] (mcp-call-impl env requested tool args nil))
+  ([env requested tool args kwargs]
+   (let [server
+         (or (canonical-name requested) requested)
+
+         mcp-task?
+         (and task/*task* (= :mcp (:kind (apply task/state task/*task*))))
+
+         exact?
+         (some? kwargs)
+
+         prompt?
+         (and exact? (vector? tool) (= 2 (count tool)) (= "prompt" (first tool)))
+
+         tool
+         (if prompt? (second tool) tool)]
+
      (try
+       (when (and exact? (not (and (vector? args) (map? kwargs) (string? tool) (seq tool))))
+         (throw (ex-info "Give an exact MCP name, a list of arguments, and an options map."
+                         {:type :mcp/arguments})))
        (if-let [conn (when (scoped/resource-enabled? env :mcp server)
                        (ensure-connected! (:session-id env) server))]
          (with-current-era
@@ -2150,14 +2169,30 @@
                    names (map #(get % "name") rows)
                    ;; The name as a block types it after the server also finds the tool.
                    ;; An MCP request keeps its name for a tool with that exact name.
-                   named
-                   (when (string? tool)
-                     (if (contains? mcp-methods tool) (some #{tool} names) (match-name names tool)))
+                   named (when (string? tool)
+                           (if (or exact? (contains? mcp-methods tool))
+                             (some #{tool} names)
+                             (match-name names tool)))
                    row (when named (first (filter #(= named (get % "name")) rows)))
                    tool (or named tool)
                    methods (methods-of conn)]
 
                (cond
+                 prompt? (let [arguments (handle-arguments tool args kwargs)
+                               prompts (cached-list conn "prompts/list")]
+
+                           (if (and (some? prompts) (not-any? #(= tool (get % "name")) prompts))
+                             (err :mcp/call
+                                  (str "MCP server '" server "' exposes no prompt '" tool "'.")
+                                  :server server)
+                             (method-result env
+                                            server
+                                            conn
+                                            "prompts/get"
+                                            (cond-> {"name" tool}
+                                              (seq arguments)
+                                              (assoc "arguments" arguments))
+                                            true)))
                  ;; No tool named - or an args map drifted into its slot. Answer with the
                  ;; catalog rather than guessing at a call: this IS the schema lookup.
                  (or (not (string? tool)) (str/blank? tool)) (ok :mcp/call
@@ -2166,17 +2201,18 @@
                                                                    (seq methods)
                                                                    (assoc "methods" methods)))
                  ;; A tool of the server wins over a request of the same name.
-                 (and (nil? row) (contains? mcp-methods tool))
+                 (and (not exact?) (nil? row) (contains? mcp-methods tool))
                  (method-result env server conn tool args)
                  ;; A tool that an MCP App keeps for its view only.
                  (some #(and (= tool (get % "name")) (not (apps/model-visible? %)))
                        (mcp/list-tools conn))
-                 (err :mcp/call
-                      (str "MCP server '" server "' keeps the tool '" tool "' for its app view only.")
-                      :server server)
+                 (err
+                   :mcp/call
+                   (str "MCP server '" server "' keeps the tool '" tool "' for its app view only.")
+                   :server server)
                  ;; Unknown name, judged only against a catalog we actually have: a
                  ;; momentarily empty listing must never refuse a real call.
-                 (and (seq rows) (nil? row))
+                 (and (or exact? (seq rows)) (nil? row))
                  (err :mcp/call (str "MCP server '" server "' exposes no tool '" tool "'.")
                       :server server
                       :tools (mapv #(get % "name") rows)
@@ -2186,40 +2222,36 @@
                                    ")` lists the tools, and `doc("
                                    mine
                                    ".<tool>)` prints the input schema of one.")))
-                 :else (let [args (if (map? args) args {})
-                             app-tool (first (filter #(= tool (get % "name")) (mcp/list-tools conn)))
-                             r (call-once conn
-                                              tool
-                                              args
-                                              (or (:timeout-ms conn) mcp/default-timeout-ms)
-                                              ;; The server can ask the person of this session.
-                                              (call-answers env server conn))
-                             is-error (boolean (get r "isError"))
-                             app (open-app! env
-                                            server
-                                            conn
-                                            app-tool
-                                            args
-                                            r)]
+                 :else
+                 (let [args (if exact? (handle-arguments tool args kwargs) (if (map? args) args {}))
+                       app-tool (first (filter #(= tool (get % "name")) (mcp/list-tools conn)))
+                       r (call-once conn
+                                    tool
+                                    args
+                                    (or (:timeout-ms conn) mcp/default-timeout-ms)
+                                    ;; The server can ask the person of this session.
+                                    (call-answers env server conn))
+                       is-error (boolean (get r "isError"))
+                       app (open-app! env server conn app-tool args r)]
 
-                         (ok :mcp/call
-                             (cond-> {"server" server
-                                      "tool" tool
-                                      "content" (get r "content")
-                                      "is_error" is-error}
-                               ;; The person sees the view of an MCP App in the session.
-                               app
-                               (assoc "app" app)
+                   (ok :mcp/call
+                       (cond-> {"server" server
+                                "tool" tool
+                                "content" (get r "content")
+                                "is_error" is-error}
+                         ;; The person sees the view of an MCP App in the session.
+                         app
+                         (assoc "app" app)
 
-                               ;; The typed result of a tool with an output schema.
-                               (contains? r "structuredContent")
-                               (assoc "structured_content" (get r "structuredContent"))
+                         ;; The typed result of a tool with an output schema.
+                         (contains? r "structuredContent")
+                         (assoc "structured_content" (get r "structuredContent"))
 
-                               ;; A refused call is nearly always an argument mismatch, and the
-                               ;; schema is already cached: ship it WITH the refusal so the retry
-                               ;; costs no extra round trip.
-                               (and is-error row)
-                               (assoc "input_schema" (get row "input_schema")))))))))
+                         ;; A refused call is nearly always an argument mismatch, and the
+                         ;; schema is already cached: ship it WITH the refusal so the retry
+                         ;; costs no extra round trip.
+                         (and is-error row)
+                         (assoc "input_schema" (get row "input_schema")))))))))
          (if (and mcp-task? (.isInterrupted (Thread/currentThread)))
            (throw (InterruptedException.))
            (unavailable-err env server)))
@@ -2420,27 +2452,67 @@
        "defs" (merge (get-in row ["inputSchema" "definitions"])
                      (get-in row ["inputSchema" "$defs"]))})))
 
+(defn- catalog-descriptor
+  [kind rows]
+  (let [signatures
+        (into {}
+              (map (fn [row]
+                     [(get row "name") (catalog-parameters row kind)]))
+              rows)
+
+        candidates
+        (group-by identifier (keys signatures))]
+
+    {"attributes" (into (sorted-map)
+                        (keep (fn [[alias names]]
+                                (when (and (attribute? alias)
+                                           (not (and (= kind "tool") (= "prompts" alias))))
+                                  (when-let [exact (or (when (contains? signatures alias) alias)
+                                                       (when (= 1 (count names)) (first names)))]
+                                    [alias exact]))))
+                        candidates)
+     "signatures" signatures}))
+
+(defn guest-catalogs
+  "Snapshot the authorized MCP handles for one guest block without contacting MCP servers.
+   New members become visible at the next block. Calls recheck the selected target."
+  [env]
+  (binding [extension/*current-environment* env]
+    (into {}
+          (map (fn [server]
+                 [server
+                  (into {}
+                        (map (fn [kind]
+                               [kind
+                                (try (catalog-descriptor kind (warm-catalog server kind))
+                                     (catch clojure.lang.ExceptionInfo e
+                                       {"error" (ex-message e)}))]))
+                        ["tool" "prompt"])]))
+          (keys (visible-servers (:session-id env))))))
+
 (defn- catalog-answer
-  "List exact names or usable attributes, resolve a name, or read a signature."
+  "Read one entry for a client with no block catalog."
   [[server kind operation wanted]]
-  (let [rows (warm-catalog server kind)
-        names (mapv #(get % "name") rows)]
+  (let [rows
+        (warm-catalog server kind)
+
+        {:strs [attributes signatures]}
+        (catalog-descriptor kind rows)
+
+        exact
+        (if (= operation "attribute") (get attributes wanted) wanted)]
+
     (case operation
-      "names" {"names" names}
-      "dir" (let [exact (set names)
-                  normalized (frequencies (map identifier exact))]
-              {"names" (into []
-                             (filter #(and (attribute? %)
-                                           (not (and (= kind "tool") (= "prompts" %)))
-                                           (or (contains? exact %) (= 1 (get normalized %)))))
-                             (keys normalized))})
-      (let [named (if (= operation "attribute")
-                    (match-name names wanted)
-                    (some #{wanted} names))]
-        (cond (nil? named) {"missing" true}
-              (= operation "signature") (catalog-parameters
-                                          (first (filter #(= named (get % "name")) rows)) kind)
-              :else {"name" named})))))
+      "names"
+      {"names" (mapv #(get % "name") rows)}
+
+      "dir"
+      {"names" (vec (keys attributes))}
+
+      "signature"
+      (get signatures wanted {"missing" true})
+
+      (if (contains? signatures exact) {"name" exact} {"missing" true}))))
 
 (defn- bridge-bindings
   "The synchronous catalog read of the sandbox shim. Takes JSON and gives JSON."
@@ -2453,7 +2525,7 @@
 
 (defn- handle-arguments
   "The one dict of arguments of a call of the handle `target`: one dict, keyword
-   arguments, or both. The sandbox shim has the same rule."
+   arguments, or both."
   [target args kwargs]
   (when (or (next args) (and (seq args) (not (map? (first args)))))
     (throw (ex-info (str target " takes keyword arguments, or one dict of arguments.")

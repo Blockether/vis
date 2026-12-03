@@ -4,8 +4,7 @@
 # its name in lower-case snake form, with the prefix `mcp_` when Python or Vis has
 # that name. Before each block this shim binds that name to a handle, so a block
 # says `await linear.save_issue(title="...")`. There is no `mcp` name. The handles
-# hold no catalog: lookup and signatures read the host cache. Calls go through
-# `__vis_mcp_call__`. Explicit discovery can refresh an invalidated catalog.
+# read only the block catalog from the host. Calls go through `__vis_mcp_call__`.
 
 
 def __vis_install_mcp__():
@@ -14,6 +13,7 @@ def __vis_install_mcp__():
     g = globals()
     # The sandbox name of each server that is bound now. `_bind` is its only writer.
     bound = {}
+    catalogs = None
 
     def _door(name):
         door = g.get(name)
@@ -102,6 +102,22 @@ def __vis_install_mcp__():
         return plain.get(word, unknown) if isinstance(word, str) else unknown
 
     def _catalog(server, kind, operation, name=None):
+        if catalogs is not None:
+            row = catalogs.get(server, {}).get(kind)
+            if row is None:
+                raise RuntimeError(
+                    f"MCP server {server!r} is not available in this block."
+                )
+            if "error" in row:
+                raise RuntimeError(row["error"])
+            signatures = row["signatures"]
+            if operation == "dir":
+                return {"names": list(row["attributes"])}
+            if operation == "signature":
+                return signatures.get(name, {"missing": True})
+            exact = row["attributes"].get(name) if operation == "attribute" else name
+            return {"name": exact} if exact in signatures else {"missing": True}
+
         import json
 
         answer = json.loads(
@@ -183,6 +199,8 @@ def __vis_install_mcp__():
 
         def __call__(self, *args, **kwargs):
             server, _, name = self._parts
+            if catalogs is not None:
+                return _call(server, ["prompt", name], list(args), kwargs)
             params = {"name": name}
             arguments = _arguments(self, args, kwargs)
             if arguments:
@@ -210,6 +228,8 @@ def __vis_install_mcp__():
 
         def __call__(self, *args, **kwargs):
             server, tool = self._parts
+            if catalogs is not None:
+                return _call(server, tool, list(args), kwargs)
             return _call(server, tool, _arguments(self, args, kwargs))
 
     class _Server(_Handle):
@@ -233,6 +253,8 @@ def __vis_install_mcp__():
         return _b.getattr(_b.type(value), "__vis_mcp_handle__", False) is True
 
     def _bind(g, data):
+        nonlocal catalogs
+        catalogs = data.get("mcp_catalogs")
         # Runs before each block. It reads only `_b`: a block global named `set`
         # or `str` must not stop the next block.
         try:
@@ -284,8 +306,8 @@ def __vis_install_mcp__():
         "and the input schema of one tool, and `doc(<python_name>)` prints the tools "
         "and the prompts of the server. `inspect.signature(<python_name>.<tool>)` "
         "gives the named parameters of one tool. You can also give the arguments in one dict. "
-        "Attribute lookup, `dir` and signatures use the host catalog without a network request. "
-        "If the catalog is not available, call `doc(<python_name>)` to discover it. "
+        "Attribute lookup, `dir` and signatures use the catalog at the start of the block. "
+        "If the catalog is not available, call `doc(<python_name>)` to discover it for the next block. "
         "A server that adds or removes a tool or prompt can invalidate its catalog. "
         "`await <python_name>()` gives the tools with their input schemas as data."
         "\n\nWrite a tool name as an identifier: each character that an identifier "

@@ -3,8 +3,7 @@
 # A tool that PRODUCES an artifact (image/csv/json/pdf/wav/...) persists it as a
 # durable iteration attachment (a session_iteration_attachment DB row) so it
 # survives a restart and, for image media-types, replays to a vision model. The
-# bytes are read through the sandbox's own CONFINED open, so a path outside the
-# filesystem roots raises the normal sandbox error.
+# gateway checks access and reads files. The guest only converts Python objects.
 #
 # The five verbs are the verbs of the SDK (`_attachment_verbs` in
 # `blockether.vis._attachments`), bound to the bridges of this sandbox. This file
@@ -18,7 +17,7 @@ def __vis_install_attach__():
     # ONE implementation of the five verbs: `_attachment_verbs` of the SDK module,
     # which `Attachment.publish` of an extension also uses. This shim gives it the host
     # doors of this session and prints the host preview of an artifact.
-    from blockether.vis import _binding, errors
+    from blockether.vis import _binding
     from blockether.vis._attachments import (
         _app_media_type,
         _attachment_json,
@@ -44,6 +43,18 @@ def __vis_install_attach__():
 
         def door(opts):
             reply = _attachment_json(send(opts), "attach")
+            if "error" in reply:
+                error = reply["error"]
+                cls = {
+                    "ValueError": ValueError,
+                    "TypeError": TypeError,
+                    "OSError": OSError,
+                    "PermissionError": PermissionError,
+                    "FileNotFoundError": FileNotFoundError,
+                    "IsADirectoryError": IsADirectoryError,
+                    "NotADirectoryError": NotADirectoryError,
+                }.get(error["kind"], RuntimeError)
+                raise cls(error["message"])
             if reply["__vis_print__"] is not None:
                 print(reply["__vis_print__"])
             return json.dumps(reply["value"])
@@ -52,8 +63,6 @@ def __vis_install_attach__():
 
     __vis_door = _types.SimpleNamespace(
         attach=__vis_print_reply("__vis_attach_page__"),
-        attach_reference=__vis_print_reply("__vis_attach_reference_page__"),
-        attachment_limit=__vis_bridge("__vis_attachment_limit__", "attach"),
         list_attachments=__vis_bridge("__vis_list_attachments__", "list_attachments"),
         get_attachment=__vis_bridge("__vis_get_attachment__", "get_attachment"),
         read_attachment=__vis_bridge("__vis_read_attachment__", "read_attachment"),
@@ -81,9 +90,9 @@ def __vis_install_attach__():
     def _app_changed(view, envelope):
         import json
 
-        task = __vis_task_handle__(
-            json.loads(__vis_app_start_watch(json.dumps(envelope)))
-        )
+        row = json.loads(__vis_app_start_watch(json.dumps(envelope)))
+        patch = row.pop("patch_result", None)
+        task = __vis_task_handle__(row)
         # A recovered Task has the same id. Another watch of the same view id does not.
         watches[task._id] = view
         if view._validators:
@@ -96,7 +105,7 @@ def __vis_install_attach__():
 
             poller = loop.create_task(judge())
             task.add_done_callback(lambda _: poller.cancel())
-        return task
+        return task, patch
 
     class _SandboxApps(HostBackend):
         def call(self, op, args, binding):
@@ -109,20 +118,43 @@ def __vis_install_attach__():
 
     class _SandboxView(View):
         def changed(self):
-            try:
-                self.flush()
-            except errors.ViewClosed:
-                pass
-            return _app_changed(self, {
-                "op": "watch", "view_id": self.id,
-                "after": self._cursor, "after_seq": self._watch_seq,
-            })
+            import time
+
+            with self._lock:
+                envelope = {
+                    "op": "watch",
+                    "view_id": self.id,
+                    "after": self._cursor,
+                    "after_seq": self._watch_seq,
+                }
+                if self._buffer and self._is_open:
+                    body = {"ops": self._buffer}
+                    patch = {"patch": body}
+                    if self._validators_dirty:
+                        patch["validators"] = list(self._validators)
+                    envelope["patch_request"] = to_wire(patch)
+                    self._buffer = []
+                    self._validators_dirty = False
+                task, patch = _app_changed(self, envelope)
+                if patch is not None:
+                    self._settle(patch)
+                    self._last_flush = time.monotonic()
+                return task
 
         def _judge_pending(self):
-            answer = json.loads(_app_door(json.dumps({
-                "op": "events", "view_id": self.id, "after": self._cursor,
-                "timeout_ms": 0, "validation_only": True,
-            })))
+            answer = json.loads(
+                _app_door(
+                    json.dumps(
+                        {
+                            "op": "events",
+                            "view_id": self.id,
+                            "after": self._cursor,
+                            "timeout_ms": 0,
+                            "validation_only": True,
+                        }
+                    )
+                )
+            )
             for event in answer.get("events", ()):
                 if event.get("type") == "validate":
                     self._judge(event)
@@ -139,12 +171,22 @@ def __vis_install_attach__():
             view = dict(source)
             flush_ms = view.pop("flush_ms", None)
             view["nodes"], validators = _strip_validators(view["nodes"])
-            envelope = {"op": "open", "view": to_wire(view), "validators": list(validators)}
+            envelope = {
+                "op": "open",
+                "view": to_wire(view),
+                "validators": list(validators),
+            }
         raw = json.loads(_app_door(json.dumps(envelope)))
-        handle = _SandboxView._from_wire({
-            "view_id": envelope.get("view_id"), "session_id": binding.session_id,
-            "placement": "attachment", "_flush_ms": flush_ms, **raw,
-        }, binding)
+        handle = _SandboxView._from_wire(
+            {
+                "view_id": envelope.get("view_id"),
+                "session_id": binding.session_id,
+                "placement": "attachment",
+                "_flush_ms": flush_ms,
+                **raw,
+            },
+            binding,
+        )
         handle._validators = validators
         return handle
 
@@ -157,6 +199,7 @@ def __vis_install_attach__():
     ) = _attachment_verbs(
         lambda: __vis_door,
         open_app=__vis_open_app,
+        gateway=True,
     )
 
     globals().update(

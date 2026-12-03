@@ -39,6 +39,7 @@
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.python.worker :as pyext]
+            [com.blockether.vis.internal.runtime.guest-discovery :as guest-discovery]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.task :as task]
@@ -1125,9 +1126,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
         (doc-corpus/search (apropos-visible (sandbox-corpus facts)) (str pattern))))
 
 (defn- doc-text
-  "Resolve a corpus page first. Nil `live` asks whether guest prose is needed;
-   return nil only for a live fallback. An empty string completes a failed live
-   lookup and yields the ordinary missing-document guidance."
+  "Resolve the host corpus first. Use the supplied live prose only as a fallback."
   [facts target live]
   (let [es (sandbox-corpus facts)]
     (if (str/blank? (str target))
@@ -1135,9 +1134,8 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
       (let [wanted (doc-corpus/normalize-name target)
             listed (or (first (filter #(= (str target) (:name %)) es))
                        (first (filter #(= wanted (doc-corpus/normalize-name (:name %))) es)))
-            ;; A resolver gives the page of a handle that no source lists yet, and
-            ;; the body of a prompt. Only the first of the two calls asks it.
-            hit (or (when (and (nil? live) (or (nil? listed) (= "prompt" (str (:kind listed)))))
+            ;; The resolver can supply an unlisted handle or the body of a prompt.
+            hit (or (when (or (nil? listed) (= "prompt" (str (:kind listed))))
                       (doc-corpus/resolve-entry (or (:name listed) target)))
                     listed)]
 
@@ -1157,12 +1155,11 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
                 "becomes this page. Session-local helpers are listed by `defs()`, not `apropos`.")
               (and (= "module" (str (:kind hit)))
                    (contains? #{"" unharvested-shim-page} (str (:text hit))))
-              (when (some? live) (if (str/blank? (str live)) page (str live)))
+              (if (str/blank? (str live)) page (str live))
               :else page))
-          (when (some? live)
-            (if (str/blank? (str live))
-              (doc-corpus/miss-text (apropos-visible es) target)
-              (str live))))))))
+          (if (str/blank? (str live))
+            (doc-corpus/miss-text (apropos-visible es) target)
+            (str live)))))))
 
 (def ^:private introspection-doc
   "The pages of the two discovery verbs and the three runtime verbs beside them.
@@ -1171,7 +1168,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
   {'apropos
    "apropos(pattern='') -> [AproposItem(type, name, body)]. REGULAR-EXPRESSION FILTER over every SYMBOL name this session can reach, and over each documentation page and skill outline: title, first paragraph, headings and the problems its `When to use` section lists. The pattern ignores case. Clojure `re-find` tests each name and outline phrase separately: `numpy\\..*` finds NumPy members, `context window` finds the page about it, and an invalid expression is an error. A callable also matches by the opening that its row shows as `body`, never by later docstring words. Name matches come first, then outline and opening matches, each in corpus order, with no cap. With no argument, it lists every public symbol. `type` is function · class · module · tool · doc · skill; `name` is exactly what `doc()` reads; `body` is the start of the symbol's own text. Printed rows are compact `type name — body`; indexing, attributes, tuple unpacking and JSON keep all three fields. Pass a row to `doc(item)` for the whole document. `defs()`, not `apropos`, lists session `def`s."
    'doc
-   "doc(target) -> str. RETRIEVE one symbol whole: an `AproposItem` from a search, a function name, a Vis documentation slug or a skill name. Corpus names ignore case, surrounding whitespace and a trailing `.md`; on a name collision, the callable wins. Live Python member names stay exact and case-sensitive. Corpus pages come back without live lookup or imports. The result is the target itself: the docstring of a function, class or module, a whole documentation page or a whole `SKILL.md`. If the corpus does not have the target, or a module has no harvested documentation, `doc` reads the live object: `doc(\"pandas.read_csv\")` prints that member's signature and docstring and can import its module. If nothing has the name, the answer lists the handles whose name or outline contains it. `doc()` with no argument prints the curated index of starting verbs. A skill is one of these documents and nothing more: reading it is the whole of using it."
+   "doc(target) -> str. RETRIEVE one symbol whole: an `AproposItem` from a search, a function name, a Vis documentation slug or a skill name. Corpus names ignore case, surrounding whitespace and a trailing `.md`; on a name collision, the callable wins. Live Python member names stay exact and case-sensitive. Corpus pages take precedence over live Python prose. This call does not import modules. The result is the target itself: the docstring of a function, class or module, a whole documentation page or a whole `SKILL.md`. If the corpus does not have the target, or a module has no harvested documentation, `doc` reads the live object: `doc(\"pandas.read_csv\")` prints that member's signature and docstring when `pandas` is already bound. If nothing has the name, the answer lists the handles whose name or outline contains it. `doc()` with no argument prints the curated index of starting verbs. A skill is one of these documents and nothing more: reading it is the whole of using it."
    'gather
    (str "gather(*awaitables, return_exceptions=False) -> list. Wait for independent awaitables. "
         "Results stay in input order. You can give one list or tuple. Keep calls with dependencies in separate steps. "
@@ -1229,7 +1226,8 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
     session
     {"__vis_apropos__" (discovery-tool 'apropos
                                        (fn [facts pattern]
-                                         (apropos-rows (keywordize-facts facts) pattern)))
+                                         (guest-discovery/apropos-reply
+                                           (apropos-rows (keywordize-facts facts) pattern))))
      "__vis_doc__" (discovery-tool 'doc
                                    (fn [facts target live]
                                      (doc-text (keywordize-facts facts) target live)))}

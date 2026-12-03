@@ -1048,6 +1048,24 @@
              (f (ns-resolve 'com.blockether.vis.internal.foundation.mcp.core 'mcp-call-impl))
              (finally (reset! conns {})))))))
 
+(defdescribe
+  guest-mcp-call-test
+  (it "merges raw arguments at the host and never rebinds a handle to an alias"
+      (let [calls (atom [])]
+        (with-alpha
+          {#'client/connect (fn [_ _]
+                              {:transport :stdio :tools (atom nil)})
+           #'client/call-tool (fn [_ name args & _]
+                                (swap! calls conj [name args])
+                                {"content" [{"type" "text" "text" "ok"}]})}
+          (fn [call!]
+            (expect (= "ok"
+                       (get-in (call! {} "alpha" "write_file" [{"path" "first"}] {"path" "last"})
+                               [:result "content" 0 "text"])))
+            (expect (str/includes? (str (call! {} "alpha" "write-file" [] {})) "exposes no tool"))
+            (expect (str/includes? (str (call! {} "alpha" "write_file" [3] {})) "one dict"))
+            (expect (= [["write_file" {"path" "last"}]] @calls)))))))
+
 (defn- era-calls
   "Call a tool of a server that refuses each request of an older revision. The
    connections are stateless from the connect number `modern-from`. Returns the

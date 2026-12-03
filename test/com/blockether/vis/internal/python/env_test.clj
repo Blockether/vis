@@ -1207,7 +1207,7 @@
   doc-authoritative-lookup-test
   ;; Council 921: corpus hits discarded live docs after attempting imports.
   (it
-    "skips live imports for corpus pages and preserves exact live fallbacks"
+    "does not import modules and reads only exact live members"
     (doseq [worker? [false true]]
       (tpc/with-own
         [ctx {} (constantly [(System/getProperty "user.dir")])
@@ -1220,23 +1220,27 @@
            (ep/run-python-block
              ctx
              (str
-               "import sys, importlib.abc, types\n"
+               "import sys, importlib.abc, types, json\n"
                "class DocImportProbe(importlib.abc.MetaPathFinder):\n"
                "    def find_spec(self, fullname, path=None, target=None):\n"
                "        if fullname in ('council', 'doc', 'COUNCIL'):\n"
                "            imports.append(fullname)\n"
                "        return None\n" "imports = []\n"
                "probe = DocImportProbe()\n" "sys.meta_path.insert(0, probe)\n"
-               "original = __vis_dotted_doc__\n" "reads = []\n"
-               "def counted(name):\n" "    reads.append(name)\n"
-               "    return original(name)\n" "__vis_dotted_doc__ = counted\n"
+               "original = __vis_doc__\n" "reads = []\n"
+               "def counted(*args):\n" "    reads.append(args[1])\n"
+               "    return original(*args)\n" "__vis_doc__ = counted\n"
+               "class DocProbe:\n" "    def __getattr__(self, name):\n"
+               "        raise AssertionError(name)\n" "_doc_probe = DocProbe()\n"
                "try:\n" "    assert 'Council' in doc('council')\n"
                "    assert 'Council' in doc(' COUNCIL.md ')\n" "    assert 'doc' in doc(doc)\n"
                "    assert doc()\n"
                "    assert 'fixture helper prose' in doc('doc_fixture_helper')\n"
-               "    assert not reads, reads\n" "    assert not imports, imports\n"
-               "    assert 'Serialize' in doc('json.dumps')\n"
+               "    assert not imports, imports\n"
+               "    assert reads == ['council', ' COUNCIL.md ', 'doc', '', 'doc_fixture_helper'], reads\n"
+               "    reads.clear()\n" "    assert 'Serialize' in doc('json.dumps')\n"
                "    assert reads == ['json.dumps'], reads\n"
+               "    assert 'is not a handle' in doc('_doc_probe.missing')\n"
                "    assert 'Serialize' not in doc('JSON.dumps')\n"
                "    assert 'Serialize' not in doc('json.dumps.md')\n"
                "    doc_fixture_module = types.ModuleType('doc_fixture_module', 'live module prose')\n"
@@ -1246,7 +1250,7 @@
                "    assert reads[-1] == 'doc_fixture_module'\n"
                "    assert 'is not a handle' in doc('missing_doc_fixture')\n"
                "    print('host-first')\n" "finally:\n"
-               "    __vis_dotted_doc__ = original\n" "    sys.meta_path.remove(probe)\n"))]
+               "    __vis_doc__ = original\n" "    sys.meta_path.remove(probe)\n"))]
 
           (expect (nil? (:error setup)) (pr-str setup))
           (expect (nil? (:error result)) (pr-str result))

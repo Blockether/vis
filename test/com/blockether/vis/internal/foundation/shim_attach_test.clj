@@ -16,6 +16,8 @@
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
+(def ^:private ^:dynamic *test-roots* nil)
+
 ;; The attachments of an outside source stay out, such as the resources of an MCP
 ;; server of this machine: a test that needs one registers its own.
 (set-ns-context! [(around-each [f]
@@ -26,7 +28,9 @@
                                      @sources]
 
                                  (reset! sources (empty saved))
-                                 (try (f) (finally (reset! sources saved)))))])
+                                 (try (binding [*test-roots* (atom {})]
+                                        (f))
+                                      (finally (reset! sources saved)))))])
 
 (def ^:private picture-doubles
   "Python defining the two SHAPES `attach` duck-types, with no pip: a FIGURE
@@ -62,16 +66,23 @@
 (defn- ctx-with-root
   "A sandbox context whose filesystem is confined to a fresh temp root."
   [root]
-  (:python-context (tpc/new-context {}
-                                    (fn []
-                                      [root])
-                                    {:enabled? false :jail-enabled? true})))
+  (let [pctx (:python-context (tpc/new-context {}
+                                               (fn []
+                                                 [root])
+                                               {:enabled? false :jail-enabled? true}))]
+    (swap! *test-roots* assoc pctx root)
+    pctx))
 
 (defn- block
   "Run `code` as ONE driven block and return the flat outcome (so the per-block
    image sink is bound and drained into `:attachments`)."
   [pctx code]
-  (ep/run-python-block pctx code))
+  (let [root (get @*test-roots* pctx)]
+    (binding [extension/*current-environment*
+              (let [env extension/*current-environment*]
+                (assoc (merge {:workspace/root root :security/filesystem-roots [root]} env)
+                  :workspace/root (or (:workspace/root env) (get-in env [:workspace :root]) root)))]
+      (ep/run-python-block pctx code))))
 
 (defn- ev [c code] (tpc/ev c code))
 
@@ -350,6 +361,43 @@
         (expect (nil? (:error out)))
         (expect (= "report.json" (:filename att)))
         (expect (= "application/json" (:media-type att)))))
+  (it
+    "passes one path request to the gateway and uses the gateway read gate"
+    (let [root
+          (temp-root)
+
+          path
+          (str root "/notes.txt")
+
+          seen
+          (atom [])
+
+          _
+          (spit path "one")
+
+          out
+          (with-redefs [extension/gate-hooked?
+                        (fn [gate]
+                          (= :fs/access gate))
+
+                        extension/run-gate-hooks
+                        (fn [gate _ event]
+                          (swap! seen conj [gate event])
+                          nil)]
+
+            (block (ctx-with-root root)
+                   (str "original = __vis_attach_page__\n" "calls = []\n"
+                        "def counted(opts):\n" "    calls.append(opts['path'])\n"
+                        "    return original(opts)\n" "__vis_attach_page__ = counted\n"
+                        "attach('notes.txt')\n" "print(calls)\n")))]
+
+      (expect (nil? (:error out)))
+      (expect (= 1 (count (:attachments out))))
+      (expect (str/includes? (str (:stdout out)) "['notes.txt']"))
+      (expect (seq @seen))
+      (expect (= #{[:fs/access
+                    {:operation "file-read" :path (.getCanonicalPath (java.io.File. path))}]}
+                 (set @seen)))))
   (it "refuses a path outside the filesystem roots"
       (let [pctx
             (ctx-with-root (temp-root))
@@ -363,7 +411,7 @@
         (expect (nil? (:error out)))
         (expect (re-find #"RAISED" (str (:stdout out))))
         (expect (empty? (:attachments out)))))
-  (it "takes a pathlib.Path and a `~`-relative path, and names the file plainly when it is missing"
+  (it "takes a pathlib.Path, uses gateway paths, and names a missing file plainly"
       (let [root
             (temp-root)
 
@@ -378,17 +426,20 @@
                         "\n"
                         "with open(root + '/report.json','w') as f:\n" "    f.write('{}')\n"
                         ;; The interpreter and its environment serve every test in this JVM.
-                        "home = os.environ.get('HOME')\n" "os.environ['HOME'] = root\n"
-                        "try:\n" "    attach(pathlib.Path(root + '/report.json'), 'pathlib.json')\n"
-                        "    attach('~/report.json', 'tilde.json')\n" "    try:\n"
+                        "home = os.environ.get('HOME')\n"
+                        "os.environ['HOME'] = root\n" "try:\n"
+                        "    attach(pathlib.Path(root + '/report.json'), 'pathlib.json')\n"
+                        "    try:\n"
+                        "        attach('~/report.json', 'tilde.json')\n" "    except OSError:\n"
+                        "        print('GATEWAY_HOME')\n" "    try:\n"
                         "        attach(root + '/nope.json')\n" "    except Exception as e:\n"
                         "        print('RAISED', e)\n" "finally:\n"
                         "    if home is None:\n" "        os.environ.pop('HOME', None)\n"
                         "    else:\n" "        os.environ['HOME'] = home\n"))]
 
         (expect (nil? (:error out)))
-        (expect (= ["pathlib.json" "tilde.json"]
-                   (filterv #{"pathlib.json" "tilde.json"} (mapv :filename (:attachments out)))))
+        (expect (= ["pathlib.json"] (mapv :filename (:attachments out))))
+        (expect (str/includes? (str (:stdout out)) "GATEWAY_HOME"))
         (expect (re-find #"RAISED attach: no such file: .*nope\.json" (str (:stdout out)))))))
 
 (defdescribe
