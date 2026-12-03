@@ -187,7 +187,7 @@ def add_comparison(
     """Add the comparison source, using the same kind as the main source."""
     if source is not None:
         if isinstance(source, Mapping) and _source_rule(rule).get("read_size"):
-            fields[field] = _contracts.read_picture(dict(source))
+            fields[field] = dict(source)
         else:
             kind = fields.get(kind_field) if kind_field is not None else None
             comparison = source_fields(rule, source, kind)

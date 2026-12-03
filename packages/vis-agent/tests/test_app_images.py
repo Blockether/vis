@@ -3,6 +3,7 @@
 The review app shows a changed picture as its old and new version.
 """
 
+import base64
 import json
 import struct
 import zlib
@@ -81,6 +82,15 @@ def test_image_with_before_compares_two_pictures_from_files(tmp_path):
     assert recorder.node("logo")["before"] == node["before"]
 
 
+def test_before_declaration_gets_its_size_from_the_host():
+    before = {"media_type": "image/gif", "data": base64.b64encode(GIF).decode()}
+    image = ui.image("logo", png(1, 1), alt="The logo", before=before)
+    assert image["before"] == before
+    recorder = testing.LiveRecorder()
+    recorder.host_live(json.dumps({"op": "open", "view": ui.app("Pics", image)}))
+    assert recorder.node("logo")["before"] == dict(before, width=7, height=9)
+
+
 def test_image_refuses_a_large_picture_and_bytes_of_another_type(tmp_path):
     most = _contracts.definition("view", "picture")["properties"]["data"]["maxLength"]
     large = png(1, 1) + b"\x00" * (most // 4 * 3)
@@ -126,20 +136,19 @@ def test_a_fixture_picture_passes_with_its_header_size(case):
 def test_a_fixture_picture_is_refused_by_its_rule(case):
     with pytest.raises(ValueError, match=REASONS[case["rule"]]):
         _contracts.read_picture(case["picture"])
-    # The test recorder and a `before` mapping refuse it too (audit M6).
+    # The host refuses both a primary picture and a comparison (audit M6).
     node = {"id": "p", "type": "image", "alt": "A picture", **case["picture"]}
     recorder = testing.LiveRecorder()
     with pytest.raises((RuntimeError, AssertionError), match=REASONS[case["rule"]]):
         recorder.host_live(json.dumps({"op": "open", "view": ui.app("P", node)}))
-    with pytest.raises(ValueError, match=REASONS[case["rule"]]):
-        ui.image("p", png(1, 1), alt="New", before=case["picture"])
-    good = ui.image("p", png(1, 1), alt="New")
+    comparison = ui.image("p", png(1, 1), alt="New", before=case["picture"])
+    assert comparison["before"] == case["picture"]
     with pytest.raises((RuntimeError, AssertionError), match=REASONS[case["rule"]]):
         recorder.host_live(
             json.dumps(
                 {
                     "op": "open",
-                    "view": ui.app("P", dict(good, before=case["picture"])),
+                    "view": ui.app("P", comparison),
                 }
             )
         )

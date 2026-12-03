@@ -582,14 +582,6 @@ def read_picture(picture: Any) -> dict[str, Any]:
     return dict(picture, width=width, height=height)
 
 
-def media_type(data: bytes, kind: str) -> str | None:
-    """The media type of `kind` whose `x-vis-magic` the first bytes of `data` match, or None."""
-    for found in definition("view", "media")["x-vis-magic"]:
-        if found.startswith(kind + "/") and matches_magic(data, found, "media"):
-            return found
-    return None
-
-
 def _base64_bytes(data: Any) -> bytes | None:
     """The bytes of base64 text `data` as Java's decoder reads them, or None."""
     import base64
