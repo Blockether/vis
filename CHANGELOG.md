@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Prompt cache: the next turn can reuse the last provider request after a stop or error. The request keeps the stored tool results and the notice that ends the turn.
 - Prompt cache: a new turn continues the earlier provider request after an OAuth token refresh. Before, the turn start computed the cache identity with the token that the router had when Vis built it, so the turn sent the whole conversation without the cache. Vis also logs why a later turn has no request to continue: `absent`, `expired` or `invalid`.
 - Prompt cache: a renewed OAuth token keeps the provider cache of the conversation for Claude, Codex, Copilot and Antigravity. The cache identity uses the account of the sign-in, not the token. Before, each token renewal started the next turn without the cache. Svar 0.7.254.
 - Activity: each row of a command is in the Bash group in the TUI, in Companion and in the SDK. Before, a log read or an input in a later block made a row outside the group.

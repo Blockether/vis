@@ -535,7 +535,9 @@
                    (if-let [prepare-result (when-not (= :parked (:status raw))
                                              (get-in loop-opts [:hooks :prepare-result]))]
                      (let [prepared (prepare-result raw)]
-                       (assoc prepared :status-id (loop-router/status->id (:status prepared))))
+                       (cond-> (assoc prepared :status-id (loop-router/status->id (:status prepared)))
+                          (not= (:answer raw) (:answer prepared))
+                          (dissoc :prompt-cache-completion)))
                      raw)]
 
                (when-not (= :parked (:status result))
@@ -621,17 +623,21 @@
                                             (get-in loop-opts [:hooks :claim-terminal!])))
 
         prompt-cache-completion
-        (:prompt-cache-completion result)
+        (when persisted?
+          (or (when (or (nil? (:status result)) (= :success (:status result)))
+                (:prompt-cache-completion result))
+              (transcript/interrupted-prompt-cache-completion env session-turn-id
+                                                               (:prompt-cache-request result))))
 
         _prompt-cache-complete
-        (when (and persisted? prompt-cache-completion)
+        (when prompt-cache-completion
           (transcript/persist-prompt-cache-state! env
                                                   (:provider prompt-cache-completion)
                                                   (:model prompt-cache-completion)
                                                   prompt-cache-completion))]
 
     (-> result
-        (dissoc :prompt-cache-completion)
+        (dissoc :prompt-cache-completion :prompt-cache-request)
         (assoc :session-turn-id session-turn-id
                :prior-outcome prior-outcome))))
 

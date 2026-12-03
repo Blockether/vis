@@ -712,7 +712,7 @@
   [environment messages &
    [{:keys [routing iteration reasoning-level reasoning-effort resolved-model on-chunk extra-body
             llm-headers active-extensions answer-validation-context request-context on-response
-            message-token-counter input-token-estimator preferred-reasoning-effort turn-pricing]}]]
+            message-token-counter input-token-estimator preferred-reasoning-effort turn-pricing on-cache-request]}]]
   (binding [rt/*rlm-context* (merge rt/*rlm-context* {:rlm-phase :run-iteration})]
     (let [iteration-position (inc (long (or iteration 0)))
           turn-prefix (transcript/runtime-turn-prefix environment)
@@ -1100,6 +1100,8 @@
                                 (:input-tokens request-api-usage)
                                 (get-in request-api-usage [:input-tokens-details :cache-read])
                                 provider-started-at-ms)
+           _ (when (and on-cache-request prompt-cache-sample)
+               (on-cache-request actual-provider actual-model messages))
           prompt-cache-reusable-tokens (:reusable-tokens prompt-cache-sample)
           prompt-cache-continuity (:continuity prompt-cache-sample)
           prompt-cache-reuse-kind (:reuse-kind prompt-cache-sample)
@@ -2707,6 +2709,12 @@
                                                   stable-prompt-messages
                                                   current-turn-messages)
 
+        ;; The canonical tail has no context deltas; the next boundary states them.
+        checkpoint-baseline
+        (when (and resumed-message-base (contains? (get-in prompt-cache-state [:entry :completed-turn])
+                                                   :canonical-tail))
+          (get-in prompt-cache-state [:standing-ctx :baseline]))
+
         ;; A miss replays earlier turns from the store, without their step deltas, so the
         ;; boundary restates the whole state that they carried.
         ;; A carried prefix holds the deltas of the earlier requests, but the stored steps
@@ -2714,15 +2722,17 @@
         ;; since the last request.
         restated-boundary
         (when (and turn-boundary
-                   (or (nil? resumed-message-base) resume)
+                   (or (nil? resumed-message-base) resume checkpoint-baseline)
                    (not (and fresh-block? (nil? resumed-message-base))))
           (ctx-loop/render-block! environment
                                   #(ctx-renderer/restated-turn-boundary %
-                                                                        (if resumed-message-base
-                                                                          held-context
-                                                                          (:block-map
-                                                                           @standing-ctx-atom))
-                                                                        old-context-keys)))
+                                                                        (cond checkpoint-baseline nil
+                                                                               resumed-message-base held-context
+                                                                               :else (:block-map @standing-ctx-atom))
+                                                                         (if checkpoint-baseline
+                                                                           (distinct (concat old-context-keys
+                                                                                             (keys checkpoint-baseline)))
+                                                                           old-context-keys))))
 
         current-turn-messages
         (if restated-boundary
@@ -2850,6 +2860,7 @@
      :stable-prompt-messages stable-prompt-messages
      :standing-ctx-atom standing-ctx-atom
      :summaries-at-turn-start summaries-at-turn-start
+     :last-cache-request (volatile! nil)
      :take-user-input (:take-user-input hooks)
      :park-requested? (:park-requested? hooks)
      :resume resume
@@ -3413,11 +3424,11 @@
    [[request-with-retries]], and adds its `:iteration-result`."
   [{:keys [accounting-atom active-exts cancel-atom canonical-messages context-recovery-state
            council-active effective-messages-atom emergency-summaries-atom emit-hook! environment
-           install-projection! iteration iteration-extra-body max-context-tokens message-base-atom
+           install-projection! iteration iteration-extra-body last-cache-request max-context-tokens message-base-atom
            message-token-counter on-chunk pre-resolved-model preferred-reasoning-effort
            provider-output-started? provider-replay-evidence provider-stream reasoning-effort
            reasoning-level recall-options replay-target request-budget-atom route-change
-           route-command-at-turn-start routing session-turn-id summaries trailer-iters turn-pricing
+           route-command-at-turn-start routing session-turn-id standing-ctx-atom summaries trailer-iters turn-pricing
            user-request]
     :as state}]
   (let [resolved-model
@@ -3544,6 +3555,18 @@
                           @effective-messages-atom
                           {:iteration iteration
                            :request-context request-context
+                           :on-cache-request
+                           (fn [provider model messages]
+                             (when (empty? @emergency-summaries-atom)
+                               (vreset! last-cache-request
+                                        {:provider provider :model model :messages messages
+                                         :iteration-position (inc (long iteration))
+                                         :stable-message-count (count (canonical-messages))
+                                         :replay-target (transcript/replay-context
+                                                          (loop-router/resolve-model-info (:router attempt-env)
+                                                                                          provider model))
+                                         :summaries summaries
+                                         :standing-ctx (some-> standing-ctx-atom deref)})))
                            :message-token-counter message-token-counter
                            :input-token-estimator (request-input-token-estimator
                                                     (:prompt-cache-history-atom environment))
@@ -4446,7 +4469,11 @@
                                   (perf/ms-since turn-start)
                                   turn-phases
                                   turn-stages)
-                  outcome))))
+                  (if-let [request (when-not (= :parked (:status outcome))
+                                     @(:last-cache-request turn))]
+                    (assoc outcome :prompt-cache-request
+                           (assoc request :turn-position (or (:turn-position turn) 1)))
+                    outcome)))))
         (finally (cache-warmer/turn-settled! (:prompt-cache-warmer environment)))))))
 
 (defn iteration-loop

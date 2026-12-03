@@ -854,7 +854,7 @@
   "What a collapsed trailer entry keeps: where it came from, never what it said.
    Re-compaction needs the turn keys, and an exact prior-request prefix needs the
    replay flag to keep hiding the entry."
-  [:preserved-thinking/replay? :turn/boundary :turn/position :turn/current?])
+  [:preserved-thinking/replay? :turn/boundary :turn/position :turn/current? :turn/id ::turn-id :iteration-position])
 
 (defn- summary-gist-form
   "The synthetic form that carries the gist of one resolved summary, or its drop marker."
@@ -1108,7 +1108,8 @@
                   :interrupted? (interrupted-turn-status? status)
                   :forked? (boolean (some content/fork-notice? notices))
                   :leader-cancelled? (boolean (some content/leader-cancel-notice? notices))
-                  :cancelled? (= :cancelled status)})])))
+                  :cancelled? (and unfinished? (or (= :cancelled status)
+                                                    (= :cancelled (:prior-outcome turn))))})])))
         turns))))
 
 (defn- replay-tool-call-id
@@ -1251,13 +1252,10 @@
                               (load))))))
             turns))))
 
-(defn- read-prior-steps
-  [environment store session-id current-turn-id turn-position summaries]
+(defn- read-settled-steps
+  [environment store session-id read-turns summaries select-entry?]
   (let [db (:db-info environment)
-        turns (filter #(and (not= (str (:id %)) (str current-turn-id))
-                            (settled-turn-status? (:status %))
-                            (or (nil? turn-position) (< (long (:position %)) (long turn-position))))
-                (persistance/db-list-session-turns-meta db session-id))
+        turns (filter #(settled-turn-status? (:status %)) (read-turns db))
         history (provider-history-metadata db (map :id turns))
         turns (remove #(contains? (:local-turn-ids history) (str (:id %))) turns)
         boundary (fn [turn edge]
@@ -1270,6 +1268,7 @@
                [(str (:id iteration))
                 {::turn-id (:id turn)
                  ::replay-revision (:replay-revision iteration)
+                 :iteration-position (:position iteration)
                  :iteration-id (:id iteration)
                  :iteration-scope (str "t" (:position turn) "/i" (:position iteration))
                  :llm-provider (:provider iteration)
@@ -1287,31 +1286,23 @@
                                                      [(boundary turn :closing)])))
                                          turns)
                                    summaries)
+        compacted (cond->> compacted select-entry? (filterv select-entry?))
         visible (into [] (comp (map second) (remove :collapsed?)) compacted)
         steps (filter :iteration-id visible)
         replay (perf/timed :context/settled-turn-steps
                            (load-settled-turn-steps environment store (str session-id) steps))]
     {:entries compacted :visible visible :steps steps :replay replay}))
 
-(defn prior-turn-trailer
-  "The conversation before the current turn as trailer entries, oldest first:
-   for each prior turn its request, its settled steps and its closing answer.
-
-   Fold summaries apply before any iteration body, artifact or turn row is read,
-   so a collapsed entry costs no read. Synthetic slash turns stay local-only;
-   the current turn, running turns and later turns are excluded. Nothing here
-   replays provider-native reasoning (`:preserved-thinking/replay? false`).
-   Turn status, step revisions and step bodies share a read snapshot. Turn
-   boundary messages and attachment metadata still use separate reads."
-  [environment current-turn-id turn-position summaries]
+(defn- settled-turn-trailer
+  [environment read-turns summaries select-entry?]
   (when-let [session-id (:session-id environment)]
     (let [db (:db-info environment)
           {:keys [entries visible steps replay]}
           (persistance/db-with-read-snapshot
             db
-            #(read-prior-steps (assoc environment :db-info %)
-                               (or (:dispose-once db) (:datasource db))
-                               session-id current-turn-id turn-position summaries))
+            #(read-settled-steps (assoc environment :db-info %)
+                                (or (:dispose-once db) (:datasource db))
+                                session-id read-turns summaries select-entry?))
           step-ids (map :iteration-id steps)
           artifacts (persistance/db-list-iterations-attachments-meta db step-ids)
           messages (turn-boundary-messages db
@@ -1330,6 +1321,26 @@
                     :else (let [id (str (:iteration-id rec))]
                              [pos (add-step-attachments (get replay id) db (get artifacts id))])))
             entries))))
+
+(defn prior-turn-trailer
+  "The conversation before the current turn as trailer entries, oldest first:
+   for each prior turn its request, its settled steps and its closing answer.
+
+   Fold summaries apply before any iteration body, artifact or turn row is read,
+   so a collapsed entry costs no read. Synthetic slash turns stay local-only;
+   the current turn, running turns and later turns are excluded. Nothing here
+   replays provider-native reasoning (`:preserved-thinking/replay? false`).
+   Turn status, step revisions and step bodies share a read snapshot. Turn
+   boundary messages and attachment metadata still use separate reads."
+  [environment current-turn-id turn-position summaries]
+  (settled-turn-trailer
+    environment
+    (fn [db]
+      (filter #(and (not= (str (:id %)) (str current-turn-id))
+                    (or (nil? turn-position) (< (long (:position %)) (long turn-position))))
+              (persistance/db-list-session-turns-meta db (:session-id environment))))
+    summaries
+    nil))
 
 (defn- resume-note
   "The note that a park leaves for the model of the resumed turn. A forced park
@@ -2859,6 +2870,14 @@
     (let [age-ms (- (long (util/now-ms)) (long (:at-ms entry)))]
       (<= 0 age-ms (prompt-cache-window-ms provider)))))
 
+(defn- completed-turn-tail
+  "The saved suffix, or the one assistant message of a normal answer checkpoint."
+  [completed]
+  (if (contains? completed :canonical-tail)
+    (let [tail (:canonical-tail completed)]
+      (when (and (vector? tail) (every? map? tail)) tail))
+    (when (map? (:assistant-message completed)) [(:assistant-message completed)])))
+
 (defn- prompt-cache-state-shape?
   "True when a persisted checkpoint has every field of the exact-prefix contract."
   [{:keys [route entry standing-ctx]}]
@@ -2886,7 +2905,7 @@
          (map? completed)
          (integer? (:turn-position completed))
          (integer? (:stable-message-count completed))
-         (map? (:assistant-message completed))
+         (some? (completed-turn-tail completed))
          (map? standing-ctx)
          (string? (:block standing-ctx))
          (map? (:baseline standing-ctx)))))
@@ -2931,23 +2950,26 @@
            nil))))
 
 (defn- completed-prompt-cache-entry
-  "Build a transient exact checkpoint after the terminal outcome is accepted.
-   Neither the request nor completed answer is attached to live route history."
-  [entry messages turn-position summaries stable-message-count assistant-message]
-  (when (and entry
-             (seq messages)
-             (integer? turn-position)
-             (integer? stable-message-count)
-             (map? assistant-message))
-    (assoc (select-keys entry [:weights :input-tokens :at-ms :prompt-cache-context])
-      :messages (vec messages)
-      :weights (if (= (count messages) (count (:weights entry)))
-                 (:weights entry)
-                 (mapv #(count (util/content-str %)) messages))
-      :completed-turn {:turn-position (long turn-position)
-                       :summaries summaries
-                       :stable-message-count (long stable-message-count)
-                       :assistant-message assistant-message})))
+  "Build an exact checkpoint after the terminal outcome is accepted. `ending`
+   is the accepted assistant message, or the remaining canonical messages."
+  [entry messages turn-position summaries stable-message-count ending]
+  (let [canonical? (vector? ending)]
+    (when (and entry (seq messages) (integer? turn-position) (integer? stable-message-count)
+               (or (map? ending)
+                   ;; The live cache sample must still describe the saved request.
+                   (and canonical?
+                        (= (count messages) (count (:fingerprints entry)))
+                        (same-message-prefix? entry messages))))
+      (assoc (select-keys entry [:weights :input-tokens :at-ms :prompt-cache-context])
+        :messages (vec messages)
+        :weights (if (= (count messages) (count (:weights entry)))
+                   (:weights entry)
+                   (mapv #(count (util/content-str %)) messages))
+        :completed-turn (assoc {:turn-position (long turn-position)
+                                :summaries summaries
+                                :stable-message-count (long stable-message-count)}
+                               (if canonical? :canonical-tail :assistant-message)
+                               ending)))))
 
 (defn persist-prompt-cache-state!
   "Best-effort overwrite of the one restart-safe exact-prefix checkpoint."
@@ -2962,15 +2984,14 @@
 
           entry
           (completed-prompt-cache-entry (get @(:prompt-cache-history-atom environment) route)
-                                        (:messages completion)
-                                        (:turn-position completion)
-                                        (:summaries completion)
-                                        (:stable-message-count completion)
-                                        (:assistant-message completion))
+                                         (:messages completion)
+                                         (:turn-position completion)
+                                         (:summaries completion)
+                                         (:stable-message-count completion)
+                                         (or (:canonical-tail completion) (:assistant-message completion)))
 
           standing-ctx
-          (some-> (:standing-ctx-atom environment)
-                  deref)]
+          (or (:standing-ctx completion) (some-> (:standing-ctx-atom environment) deref))]
 
       (when (and (:completed-turn entry) (map? standing-ctx))
         (try (persistance/db-set-session-prompt-cache-state!
@@ -2984,11 +3005,46 @@
                                  :error (ex-message t)}
                           :msg "could not store the provider prefix checkpoint"})))))))
 
+(defn interrupted-prompt-cache-completion
+  "Extend a confirmed request with its remaining settled steps and canonical ending."
+  [environment turn-id {:keys [replay-target iteration-position summaries turn-position]
+                        :as request}]
+  (when (and request (= summaries (current-session-summaries environment)))
+    (try
+      (let [sid (:session-id environment)
+            id (str turn-id)
+            entries (settled-turn-trailer
+                      environment
+                      (fn [db]
+                        (filter #(<= (long (:position %)) (long turn-position))
+                                (persistance/db-list-session-turns-meta db sid)))
+                      summaries
+                      (fn [[_ rec]]
+                        (and (= id (str (or (:turn/id rec) (::turn-id rec))))
+                             (or (= :closing (:turn/boundary rec))
+                                 (when-let [position (:iteration-position rec)]
+                                   (<= (long iteration-position) (long position)))))))
+            trailer (mapv (fn [[pos rec :as entry]]
+                            ;; The confirmed request already delivered these messages.
+                            (if (= iteration-position (:iteration-position rec))
+                              [pos (dissoc rec :user-input :council-input)]
+                              entry))
+                          entries)]
+        (when (and (some #(= :closing (:turn/boundary (second %))) trailer)
+                   ;; Do not give a new description job to a terminal or drop a figure.
+                   (not-any? (comp seq :attachments second) trailer))
+          (assoc request :canonical-tail (conversation-suffix trailer replay-target))))
+      (catch Throwable t
+        (tel/log! {:level :warn :id ::prompt-cache-tail-failed
+                   :data {:session-turn-id (str turn-id) :error (ex-message t)}
+                   :msg "Could not add the settled turn to the provider prefix checkpoint"})
+        nil))))
+
 (defn resumable-prompt-message-base
   "Return an exact cross-turn provider prefix, or nil when any safety key changed.
 
    A hit preserves the complete final request byte-for-byte, then appends the
-   accepted assistant answer and this turn's user message. Same route, adjacent
+   settled turn ending and this turn's user message. Same route, adjacent
    turn, fresh cache residency, unchanged fold ledger, and an identical stable
    system prefix are all required; the canonical conversation owns every miss."
   [state provider model prompt-cache-context turn-position summaries stable-messages turn-messages]
@@ -3017,7 +3073,7 @@
              [:turn (= (long turn-position) (inc (long (:turn-position completed))))]
              [:summaries (= summaries (:summaries completed))]
              [:stable-count (= stable-count (:stable-message-count completed))]
-             [:assistant (map? (:assistant-message completed))]
+             [:assistant (some? (completed-turn-tail completed))]
              [:stable-prefix (and (<= stable-count (count request))
                                   (= stable (subvec request 0 stable-count)))]])
 
@@ -3031,7 +3087,7 @@
         ;; bytes are the same. The metadata is of this turn: a handoff to a child reads it.
         {:messages (-> stable
                        (into (subvec request stable-count))
-                       (conj (:assistant-message completed))
+                       (into (completed-turn-tail completed))
                        (into turn-messages))
          :summaries summaries
          :resumed? true}
@@ -3107,6 +3163,7 @@
                                  assoc
                                  :turn-position (long turn-position)
                                  :assistant-message answer)
+                      (update-in [:entry :completed-turn] dissoc :canonical-tail)
                       (assoc-in [:standing-ctx :baseline] {})))))))))
 
 (defn- prompt-message-base

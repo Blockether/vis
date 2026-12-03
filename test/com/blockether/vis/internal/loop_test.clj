@@ -15247,6 +15247,71 @@
       (expect (every? string? @ids))
       (expect (= 2 (count (partition-by identity @ids)))))))
 
+(defdescribe
+  interrupted-turn-prompt-cache-test
+  (it
+    "resumes the last confirmed request with its remaining tool results and canonical ending"
+    (doseq [[source prepare-result status notice]
+            [[:agent-cancel identity :cancelled "Cancelled by the leader."]
+             [:client-cancel-turn identity :cancelled "Cancelled by the user."]
+             [:stall-watchdog
+              #(assoc %
+                 :status :error
+                 :answer [(content/error "turn_failed" "The stream stalled.")]) :error
+              "No answer was given. Continue the work."]]]
+      (let [resumed (atom nil)
+            resume-base transcript/resumable-prompt-message-base
+            cache-policy svar/provider-prompt-cache
+            token (cancellation/cancellation-token)
+            [_ stopped-request next-request]
+            (restate-fold-context-run
+              1000000
+              (fn [environment requests _ _]
+                (with-redefs [providers/demote-unreachable-providers (fn [router]
+                                                                       {:router router})
+                              svar/provider-prompt-cache (fn [id]
+                                                           (assoc (cache-policy id) :ttl-ms 60000))
+                              transcript/resolved-prompt-cache-context
+                              (constantly {:id "pcctx-v1-a11" :fixed-prefix-weight 0})
+                              transcript/resumable-prompt-message-base
+                              (fn [& args]
+                                (reset! resumed (apply resume-base args)))
+                              transcript/ask-code-with-session!
+                              (fn [_ _ opts]
+                                (let [n (count (swap! requests conj (:messages opts)))]
+                                  (merge {:api-usage {:input-tokens 1000 :output-tokens 1}
+                                          :prompt-cache-context {:id "pcctx-v1-a11"
+                                                                 :fixed-prefix-weight 0}}
+                                         (if (= n 2)
+                                           (do (swap! (:ctx-atom environment) assoc
+                                                 "session_council"
+                                                 {"probe" "updated-after-stop"})
+                                               (restate-fold-tool-reply "final-tool-evidence" n))
+                                           (assoc restate-fold-answer
+                                             :assistant-message {:role "assistant"
+                                                                 :content "done"})))))]
+
+                  (turn/run-turn! environment "earlier request" {})
+                  (let [stopped (turn/run-turn!
+                                  environment
+                                  "first request"
+                                  {:cancel-token token
+                                   :cancel-atom (cancellation/cancellation-atom token)
+                                   :hooks {:prepare-result prepare-result
+                                           :on-chunk (fn [{:keys [phase]}]
+                                                       (when (= :iteration-final phase)
+                                                         (cancellation/cancel! token source)))}})]
+                    (expect (= status (:status stopped))))
+                  (turn/run-turn! environment "next request" {}))))
+            carried (vec (take (count stopped-request) next-request))]
+
+        (expect (true? (:resumed? @resumed)))
+        (expect (= stopped-request carried))
+        (expect (str/includes? (restate-fold-text (drop (count stopped-request) next-request))
+                               "final-tool-evidence"))
+        (expect (str/includes? (restate-fold-text next-request) "updated-after-stop"))
+        (expect (str/includes? (restate-fold-text next-request) notice))))))
+
 (defdescribe prompt-cache-checkpoint-miss-log-test
   (it "names why a later turn has no checkpoint to resume"
     (let [router (svar/make-router [{:id :openai :api-key "test" :base-url "http://127.0.0.1:1/v1"
