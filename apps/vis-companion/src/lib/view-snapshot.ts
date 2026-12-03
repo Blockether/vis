@@ -6,7 +6,7 @@ import type { SseEvent } from './types';
 const INITIAL_READY_WAIT_MS = 250;
 
 /** Read on mount and reconnect. Fold live events over one in-flight snapshot. */
-export function watchViewSnapshot<Row>({ hub, sid, read, apply, observe, receive, publish, keepFirstRead = false }: {
+export function watchViewSnapshot<Row>({ hub, sid, read, apply, observe, receive, publish, onRewind, keepFirstRead = false }: {
   hub: SessionSubscriptionHub;
   sid: string;
   read: (signal: AbortSignal) => Promise<Row[]>;
@@ -15,6 +15,7 @@ export function watchViewSnapshot<Row>({ hub, sid, read, apply, observe, receive
   observe?: (event: SseEvent) => void;
   receive: (event: SseEvent) => void;
   publish: (rows: Row[]) => void;
+  onRewind?: () => void;
   keepFirstRead?: boolean;
 }) {
   const controller = new AbortController();
@@ -65,6 +66,7 @@ export function watchViewSnapshot<Row>({ hub, sid, read, apply, observe, receive
         // before that rewind must not set the cursor back to the old epoch.
         readyCursor = snapshotCursor = event.cursor;
         streamEpoch++;
+        onRewind?.();
       }
       observe?.(event);
       if (typeof event.seq !== 'number' || event.seq > snapshotCursor || event.type === 'event.elided') receive(event);

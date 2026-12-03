@@ -194,7 +194,7 @@ function mountFiledViewTrace(isPending = false) {
   let finish: (value: typeof recorded) => void = () => {};
   const pending = new Promise<typeof recorded>((resolve) => { finish = resolve; });
   const liveViews = vi.fn(async () => []);
-  const filedViewTrace = vi.fn(async () => isPending ? pending : recorded);
+  const filedViewTrace = vi.fn(async (_sid: string, _turnId: string, _signal: AbortSignal) => isPending ? pending : recorded);
   renderSessionScreen({ client: { cachedTranscript: () => [before], liveViews, filedViewTrace }, subscriptions });
   const close = {
     type: 'view.close', kind: 'live', session_id: 's1', seq: 10,
@@ -225,4 +225,62 @@ it('reads one filed record when a close is replayed during and after its first r
   expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
   await act(async () => subscriptions.emit(close));
   expect(filedViewTrace).toHaveBeenCalledOnce();
+});
+
+it('retries a replayed close after the trace and fallback fail', async () => {
+  const subscriptions = subscriptionHub();
+  const before = { ...row, iterations: [{ ...row.iterations[0], position: 0, attachments: [] }] };
+  const recorded = [{ ...row.iterations[0], position: 0,
+    attachments: [{ ...row.iterations[0].attachments[0], view_id: 'late-view',
+      media_type: 'application/vnd.vis.live+ndjson', filename: 'Late Scan.live.ndjson' }] }];
+  const filedViewTrace = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(recorded);
+  const openingTranscript = vi.fn().mockRejectedValueOnce(new Error('offline'));
+  renderSessionScreen({ client: { cachedTranscript: () => [before], filedViewTrace, openingTranscript }, subscriptions });
+  const close = { type: 'view.close', kind: 'live', session_id: 's1', seq: 10,
+    view_id: 'late-view', record_turn_id: row.turn_id } as const;
+  await act(async () => subscriptions.emit(close));
+  expect(openingTranscript).toHaveBeenCalledOnce();
+  expect(filedViewTrace).toHaveBeenCalledOnce();
+  await act(async () => subscriptions.emit({type: 'subscription.ready', session_id: 's1', cursor: 9, tasks_seq: 10}));
+  await act(async () => subscriptions.emit(close));
+  expect(filedViewTrace).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
+});
+
+it('reads a different record when a rewound gateway reuses a close sequence', async () => {
+  const { subscriptions, filedViewTrace, close } = mountFiledViewTrace();
+  await act(async () => subscriptions.emit(close));
+  expect(filedViewTrace).toHaveBeenCalledOnce();
+  await act(async () => {
+    subscriptions.emit({type: 'event.elided', session_id: 's1', event_type: 'replay', cursor: 9, reason: 'replay_unavailable'});
+    subscriptions.emit({type: 'subscription.ready', session_id: 's1', cursor: 9, tasks_seq: 10});
+  });
+  await act(async () => subscriptions.emit({...close, view_id: 'another-view'}));
+  expect(filedViewTrace).toHaveBeenCalledTimes(2);
+});
+
+it('does not share a read between different views with the same turn and sequence', async () => {
+  const { subscriptions, filedViewTrace, close, finish } = mountFiledViewTrace(true);
+  await act(async () => {
+    subscriptions.emit(close);
+    subscriptions.emit({ ...close, view_id: 'another-view' });
+  });
+  expect(filedViewTrace).toHaveBeenCalledTimes(2);
+  await act(async () => finish());
+});
+
+it('starts a new read for the same close key after a cursor rewind', async () => {
+  const { subscriptions, filedViewTrace, close, finish } = mountFiledViewTrace(true);
+  await act(async () => subscriptions.emit(close));
+  const firstSignal = filedViewTrace.mock.calls[0][2];
+  await act(async () => {
+    subscriptions.emit({ type: 'event.elided', session_id: 's1', event_type: 'replay', cursor: 9 });
+    subscriptions.emit(close);
+  });
+  expect(firstSignal.aborted).toBe(true);
+  expect(filedViewTrace).toHaveBeenCalledTimes(2);
+  await act(async () => finish());
+  expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
+  await act(async () => subscriptions.emit(close));
+  expect(filedViewTrace).toHaveBeenCalledTimes(2);
 });

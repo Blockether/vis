@@ -2773,12 +2773,11 @@ export function SessionScreen({
         steps?.find((step) => step.attachments?.some((entry) => entry.view_id === viewId));
       const shown = findRecord(turnsRef.current.find((row) => rowId(row) === turnId)?.iterations);
       const filed = shown ?? findRecord(await client.filedViewTrace(sid, turnId, signal).catch(() => undefined));
-      if (signal.aborted) return;
-      if (!filed) {
-        await loadTranscript(undefined, signal);
-        return;
-      }
-      const record = { viewId, turnId, seq, step: filed };
+      if (signal.aborted) return false;
+      const step = filed ?? findRecord((await loadTranscript(undefined, signal))
+        ?.find((row) => rowId(row) === turnId)?.iterations);
+      if (!step || signal.aborted) return false;
+      const record = { viewId, turnId, seq, step };
       setFiledViews((current) => {
         const records = new Map(current?.client === client && current.sid === sid ? current.records : undefined);
         if ((records.get(viewId)?.seq ?? -Infinity) >= seq) return current;
@@ -2786,6 +2785,7 @@ export function SessionScreen({
         return { client, sid, records };
       });
       updateRunningTurn((turn) => turn?.id === turnId ? addFiledView(turn, record) : turn);
+      return true;
     },
     [client, sid, loadTranscript, updateRunningTurn],
   );

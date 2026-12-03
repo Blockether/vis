@@ -54,7 +54,7 @@ export function useLiveViews(
   subscriptions: SessionSubscriptionHub,
   sid: string,
   /** Read the record of a closed view; answer true once the transcript shows it. */
-  onRecordFiled?: (viewId: string, turnId: string | undefined, signal: AbortSignal, seq?: number) => Promise<boolean | void>,
+  onRecordFiled?: (viewId: string, turnId: string | undefined, signal: AbortSignal, seq?: number) => Promise<boolean>,
   onRead?: () => void,
 ): LiveViewModel[] {
   const [picture, setPicture] = useState<{ client: GatewayClient; sid: string; views: LiveViewModel[] }>();
@@ -70,7 +70,8 @@ export function useLiveViews(
     const controller = new AbortController();
     const mounted = new Map<string, LiveViewModel['placement']>();
     const recordRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
-    const filedRecordReads = new Set<string>();
+    const filedRecordReads = new Map<string, Promise<boolean>>();
+    let filedRecordController = new AbortController();
     let patchTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingPatches: SseEvent[] = [];
     const flushPatches = () => {
@@ -88,10 +89,13 @@ export function useLiveViews(
     const revealRecord = (viewId: string, turnId?: string | null, seq?: number) => {
       if (!onRecordFiled || !viewId || turnId === null) return;
       if (turnId !== undefined) {
-        const key = JSON.stringify([turnId, seq ?? viewId]);
+        const key = JSON.stringify([sid, viewId, turnId, seq]);
         if (filedRecordReads.has(key)) return;
-        filedRecordReads.add(key);
-        void onRecordFiled(viewId, turnId, controller.signal, seq).catch(() => undefined);
+        const read = onRecordFiled(viewId, turnId, filedRecordController.signal, seq).catch(() => false);
+        filedRecordReads.set(key, read);
+        void read.then((found) => {
+          if (!found && filedRecordReads.get(key) === read) filedRecordReads.delete(key);
+        });
         return;
       }
       // A close on the gateway thread files into the running block's collector
@@ -153,6 +157,11 @@ export function useLiveViews(
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
       keepFirstRead: true,
+      onRewind: () => {
+        filedRecordController.abort();
+        filedRecordReads.clear();
+        filedRecordController = new AbortController();
+      },
       observe: (event) => {
         if (event.type === VIEW_CLOSE_EVENT && isLiveViewEvent(event)
           && typeof event.view_id === 'string' && typeof event.record_turn_id === 'string') {
@@ -173,6 +182,8 @@ export function useLiveViews(
     });
     return () => {
       controller.abort();
+      filedRecordController.abort();
+      filedRecordReads.clear();
       reloadRef.current = null;
       snapshot.stop();
       stopSettings();
