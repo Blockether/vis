@@ -797,8 +797,8 @@
 (defn- write-migration-indexes!
   "Flyway discovers migrations by LISTING its classpath location dir — which
    native-image can't do. For every `**/migration/` dir of `.sql` we copied,
-   write an `_index.edn` of filenames so the SQLite backend's `migrate!` can
-   serve them by exact path via a ResourceProvider. JVM builds ignore the index."
+   write an `_index.json` of filenames so the SQLite backend can find each file
+   by its exact path."
   [class-dir]
   (let [sql
         (->> (file-seq (io/file class-dir))
@@ -811,8 +811,8 @@
 
     (doseq [[^java.io.File dir files] by-dir]
       (let [names (vec (sort (map #(.getName ^java.io.File %) files)))]
-        (spit (io/file dir "_index.edn") (pr-str names))
-        (println "Migration index:" (str (io/file dir "_index.edn")) "->" names)))))
+        (spit (io/file dir "_index.json") (json/write-json-str names))
+        (println "Migration index:" (str (io/file dir "_index.json")) "->" names)))))
 
 (defn- prepare-native-classes!
   "AOT-compile every engine namespace into `native-class-dir`,

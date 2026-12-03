@@ -921,11 +921,11 @@ CREATE TABLE extension_aggregate (
   id                          TEXT PRIMARY KEY NOT NULL,
 
   extension_id                TEXT NOT NULL CHECK (trim(extension_id) <> ''),
-  aggregate_key               TEXT NOT NULL CHECK (trim(aggregate_key) <> ''),
-  kind                        TEXT NOT NULL CHECK (trim(kind) <> ''),
+  aggregate_key               TEXT NOT NULL CHECK (trim(aggregate_key) <> ''), -- JSON
+  kind                        TEXT NOT NULL CHECK (trim(kind) <> ''),          -- JSON
 
-  index_data                  TEXT,            -- JSON-encoded extension-owned query/index fields
-  content                     BLOB,            -- Nippy-encoded extension-owned payload
+  index_data                  TEXT,            -- JSON query and index fields
+  content                     BLOB,            -- JSON TEXT for py-state; binary for other kinds
 
   session_soul_id        TEXT
                               REFERENCES session_soul(id) ON DELETE CASCADE,

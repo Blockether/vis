@@ -1,6 +1,10 @@
 (ns com.blockether.vis.internal.persistance.sqlite.migration-test
   "Indexed native migrations must not trigger Flyway's classpath scanner."
-  (:require [clojure.java.io :as io]
+  (:require [charred.api :as json]
+            [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.internal.persistance.sqlite.core :as db]
             [babashka.fs :as fs]
             [clojure.string :as str]
             [com.blockether.vis.internal.persistance.sqlite.migration :as migration]
@@ -18,14 +22,26 @@
     (doseq [indexed? [false true]]
       (let [dir (fs/create-temp-dir {:prefix "vis-migration-discovery-"})
             base "db/sqlite/migration"
-            index (io/file (str dir) base "_index.edn")
+            index (io/file (str dir) base "_index.json")
             scans (atom [])
             thread (Thread/currentThread)
             original-loader (.getContextClassLoader thread)
             ds (doto (SQLiteDataSource.)
                  (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))]
 
-        (try (when indexed? (io/make-parents index) (spit index (pr-str ["V1__schema.sql"])))
+        (try (when indexed?
+               (io/make-parents index)
+               (with-open [schema (io/input-stream (io/resource (str base "/V1__schema.sql")))]
+                 (io/copy schema (io/file (.getParentFile index) "V1__schema.sql")))
+               (let [program `(do (load-file "build.clj")
+                                  ((ns-resolve (symbol "build") (symbol "write-migration-indexes!"))
+                                    ~(str dir)))
+                     {:keys [exit out err]} (shell/sh "clojure" "-M:build" "-e" (pr-str program))]
+
+                 (expect (zero? exit) (str out err)))
+               (let [value (json/read-json (slurp index))]
+                 (expect (= ["V1__schema.sql"] value))
+                 (expect (document/valid? "store" "migration_index" value))))
              (with-open [loader (proxy [URLClassLoader] [(into-array URL
                                                                      [(-> dir
                                                                           .toUri
@@ -367,3 +383,140 @@
                          :args {"op" "bash" "command" "shell"} :note "shell"}
                         (payload)))
              (finally (fs/delete-tree dir))))))
+
+(defdescribe
+  aggregate-json-migration-test
+  (it
+    "converts old aggregate identifiers and Python state to JSON without changing row identity"
+    (let
+      [dir
+       (fs/create-temp-dir {:prefix "vis-aggregate-json-"})
+
+       locations
+       ["db/sqlite/migration"]
+
+       ds
+       (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))
+
+       store
+       {:datasource ds}
+
+       value
+       {"result" [1 false nil {"custom-key" "a:b"}]}
+
+       raw
+       #(jdbc/execute-one!
+          ds
+          ["SELECT aggregate_key, kind, content, typeof(content) AS storage FROM extension_aggregate WHERE id = ?"
+           %]
+          {:builder-fn rs/as-unqualified-lower-maps})
+
+       put-legacy!
+       (fn [id key kind content]
+         (jdbc/execute!
+           ds
+           [(str
+              "INSERT INTO extension_aggregate (id, extension_id, aggregate_key, kind, content, created_at, updated_at)"
+              " VALUES (?, 'test', ?, ?, ?, 1, 1)") id (pr-str key) (pr-str kind)
+            (nippy/freeze content)]))
+
+       key
+       {"z" ["a" false] "a" {"b" [1 "tag/status"]}}
+
+       query
+       {:extension-id "test" :aggregate-key key :kind "graph/node"}]
+
+      (try (migration/migrate! ds locations)
+           (jdbc/execute! ds ["UPDATE vis_schema SET generation = 23 WHERE id = 1"])
+           (put-legacy! "graph" {:z ["a" false] :a {:b [1 :tag/status]}} :graph/node {:old true})
+           (put-legacy! "state" "counter" "py-state" value)
+           (jdbc/execute! ds [(str "INSERT INTO extension_aggregate (id, extension_id, aggregate_key, kind, index_data, created_at, updated_at)"
+                                   " VALUES ('shell', 'foundation-core', ?, ':shell-log', ?, 1, 1)")
+                              (pr-str "shell")
+                              (json/write-json-str {"shell_origin" (pr-str [:sdk-shell :client "lease"])})])
+           (expect (= ":graph/node" (:kind (raw "graph"))))
+           (expect (= "blob" (:storage (raw "state"))))
+           (migration/migrate! ds locations)
+           (expect (= "graph" (:id (db/db-get-extension-aggregate store query))))
+           (let [origin (get-in (db/db-get-extension-aggregate store {:id "shell"})
+                                [:index-data "shell_origin"])]
+             (expect (= ["sdk-shell" "client" "lease"] (json/read-json origin)))
+             (expect (document/valid? "store" "shell_origin" (json/read-json origin))))
+           (expect (= "graph"
+                      (:id (db/db-put-extension-aggregate! store
+                                                           (assoc query :content {:new true})))))
+           (let [graph
+                 (raw "graph")
+
+                 state
+                 (raw "state")
+
+                 identifiers
+                 (fn [row]
+                   {"aggregate_key" (json/read-json (:aggregate_key row))
+                    "kind" (json/read-json (:kind row))})]
+
+             (expect (= "{\"a\":{\"b\":[1,\"tag/status\"]},\"z\":[\"a\",false]}"
+                        (:aggregate_key graph)))
+             (expect (= key (get (identifiers graph) "aggregate_key")))
+             (expect (document/valid? "store" "aggregate_identifiers" (identifiers graph)))
+             (expect (= "text" (:storage state)))
+             (expect (= value (json/read-json (:content state))))
+             (expect (= value (:content (db/db-get-extension-aggregate store {:id "state"}))))
+             (expect (document/valid? "store"
+                                      "python_state"
+                                      (assoc (identifiers state)
+                                        "content" (json/read-json (:content state)))))
+             (migration/migrate! ds locations)
+             (expect (= state (raw "state"))))
+           (let [fresh
+                 (db/db-put-extension-aggregate!
+                   store
+                   {:extension-id "test" :aggregate-key "fresh" :kind "py-state" :content false})
+
+                 row
+                 (raw (:id fresh))]
+
+             (expect (= false (:content fresh)))
+             (expect (document/valid? "store"
+                                      "python_state"
+                                      {"aggregate_key" (json/read-json (:aggregate_key row))
+                                       "kind" (json/read-json (:kind row))
+                                       "content" (json/read-json (:content row))})))
+           (finally (fs/delete-tree dir)))))
+  (it
+    "keeps all old rows when their normalized identifiers would collide"
+    (let [dir
+          (fs/create-temp-dir {:prefix "vis-aggregate-json-conflict-"})
+
+          locations
+          ["db/sqlite/migration"]
+
+          ds
+          (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))
+
+          rows
+          #(jdbc/execute! ds ["SELECT aggregate_key, kind FROM extension_aggregate ORDER BY id"])]
+
+      (try
+        (migration/migrate! ds locations)
+        (jdbc/execute! ds ["UPDATE vis_schema SET generation = 23 WHERE id = 1"])
+        (doseq [[id key] [["0" :other] ["1" :same] ["2" "same"]]]
+          (jdbc/execute!
+            ds
+            ["INSERT INTO extension_aggregate (id, extension_id, aggregate_key, kind, created_at, updated_at) VALUES (?, 'test', ?, ?, 1, 1)"
+             id (pr-str key) (pr-str :category)]))
+        (let [before
+              (rows)
+
+              error
+              (try (migration/migrate! ds locations)
+                   nil
+                   (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+
+          (expect (= :persistance/aggregate-json-migration (:type error)))
+          (expect (= before (rows)))
+          (expect (= 23
+                     (:vis_schema/generation
+                       (jdbc/execute-one! ds ["SELECT generation FROM vis_schema"])))))
+        (finally (fs/delete-tree dir))))))

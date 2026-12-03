@@ -29,15 +29,17 @@
    GraalVM native-image note: Flyway discovers migrations by LISTING the
    classpath location directory, which native-image does not support (it can
    `getResource` a specific file but not enumerate a dir). So `build.clj` writes
-   an `_index.edn` of filenames next to each migration dir, and here we feed
+   an `_index.json` of filenames next to each migration dir, and here we feed
    Flyway an explicit `ResourceProvider` built from those exact paths, paired
    with an empty Java migration `ClassProvider` for our SQL-only schema. Both
    providers are required to bypass scanning. On the JVM (no index) we fall
    back to Flyway's normal location scanning."
-  (:require [clojure.edn :as edn]
+  (:require [charred.api :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.walk :as walk]
+            [com.blockether.vis.internal.persistance.sqlite.aggregate-json :as aggregate-json]
             [taoensso.nippy :as nippy])
   (:import [javax.sql DataSource]
            [java.io File]
@@ -49,9 +51,14 @@
   [^String loc]
   (if (str/starts-with? loc "classpath:") (subs loc (count "classpath:")) loc))
 
+(defn- indexed-filenames
+  [base]
+  (when-let [index (io/resource (str base "/_index.json"))]
+    (json/read-json (slurp index))))
+
 (defn- index-resource-provider
   "A `ResourceProvider` serving the migrations named in each location's
-   build-generated `_index.edn`. Returns nil when no index exists (JVM/dev),
+   build-generated `_index.json`. Returns nil when no index exists (JVM/dev),
    so callers fall back to Flyway's directory scanning."
   ^ResourceProvider [locations]
   (let [cl
@@ -63,13 +70,9 @@
                 locations
 
                 :let [base
-                      (strip-classpath loc)
-
-                      idx
-                      (io/resource (str base "/_index.edn"))]
-                :when idx
+                      (strip-classpath loc)]
                 fname
-                (edn/read-string (slurp idx))]
+                (indexed-filenames base)]
 
             (ClassPathResource. (Location. loc) (str base "/" fname) cl StandardCharsets/UTF_8)))]
 
@@ -108,20 +111,19 @@
 
 (defn- migration-filenames
   "Names of the `.sql` files at one classpath `base`. Prefers the build-generated
-   `_index.edn` (the only thing that works in the native image) and falls back to
+   `_index.json` (the only thing that works in the native image) and falls back to
    listing the directory on the JVM."
   [^String base]
-  (if-let [idx (io/resource (str base "/_index.edn"))]
-    (vec (edn/read-string (slurp idx)))
-    (when-let [url (io/resource base)]
-      (when (= "file" (.getProtocol url))
-        (->> (.listFiles (io/file (.toURI url)))
-             (map (fn [^java.io.File f]
-                    (.getName f)))
-             (filter (fn [^String n]
-                       (str/ends-with? n ".sql")))
-             (sort)
-             (vec))))))
+  (or (indexed-filenames base)
+      (when-let [url (io/resource base)]
+        (when (= "file" (.getProtocol url))
+          (->> (.listFiles (io/file (.toURI url)))
+               (map (fn [^java.io.File f]
+                      (.getName f)))
+               (filter (fn [^String n]
+                         (str/ends-with? n ".sql")))
+               (sort)
+               (vec))))))
 
 (defn- migration-sql-texts
   "The SQL bodies of every migration shipped at `locations`, in file order."
@@ -463,14 +465,20 @@
   "The map keys whose string value names a tool, an operation or a group."
   #{:op :operation :presenter :kind :label :tool-name :vis/tool-name "op" "kind" "operation"})
 
+(def ^:private aggregate-json-generation
+  "First store generation that uses JSON for aggregate identifiers and Python state."
+  25)
+
 (def ^:private schema-generation
   "The generation of the store shape that this Vis leaves: one step for each entry in
    `retired-columns`, `janitor-retired-columns`, `retired-values`, `retired-rows`,
-   `retired-copies` and `retired-blob-columns`. Those lists
+   `retired-copies` and `retired-blob-columns`, plus one for the aggregate JSON
+   format. Those lists
    only grow, never remove an entry, so a newer Vis always has a higher generation. An
    older Vis cannot run against a store that a newer Vis removed columns or values from
    (#455)."
-  (+ (count retired-columns)
+  (+ 1
+     (count retired-columns)
      (count janitor-retired-columns)
      (count retired-values)
      (count retired-rows)
@@ -513,18 +521,13 @@
 
 (defn- record-generation!
   "Record this Vis' generation in the store. A higher recorded generation stays."
-  [^DataSource ds]
-  (with-open [conn
-              (.getConnection ds)
-
-              st
-              (.prepareStatement
-                conn
-                (str "INSERT INTO vis_schema (id, generation, updated_at) VALUES (1, ?, ?)"
-                     " ON CONFLICT (id) DO UPDATE SET generation = excluded.generation,"
-                     " updated_at = excluded.updated_at"
-                     " WHERE excluded.generation > vis_schema.generation"))]
-
+  [^java.sql.Connection conn]
+  (with-open [st (.prepareStatement
+                   conn
+                   (str "INSERT INTO vis_schema (id, generation, updated_at) VALUES (1, ?, ?)"
+                        " ON CONFLICT (id) DO UPDATE SET generation = excluded.generation,"
+                        " updated_at = excluded.updated_at"
+                        " WHERE excluded.generation > vis_schema.generation"))]
     (.setLong st 1 (long schema-generation))
     (.setLong st 2 (System/currentTimeMillis))
     (.executeUpdate st)))
@@ -1004,6 +1007,115 @@
                    (catch Throwable _ nil)))
             (when (seq rows) (recur (long (first (peek rows)))))))))))
 
+(defn shared-aggregate-store?
+  "Refuse a shared store that still uses EDN. A new database in a claimed
+   directory is not shared: another process can hold a replaced file open."
+  [^DataSource ds]
+  (with-open [conn (.getConnection ds)]
+    (cond (>= (stored-generation conn) (long aggregate-json-generation)) true
+          (empty? (existing-columns conn "session_soul")) false
+          :else
+          (throw
+            (ex-info
+              "Close other Vis processes that use this store, then restart Vis to update the store."
+              {:type :persistance/shared-aggregate-json-migration :vis/user-error true})))))
+
+(defn- read-legacy-aggregate-id
+  "Read a pre-JSON identifier. Use only in the one-time SQLite migration."
+  [^String text]
+  (with-open [r (java.io.PushbackReader. (java.io.StringReader. text))]
+    (let [value (edn/read {:eof ::end} r)]
+      (when (or (nil? value) (= ::end value) (not= ::end (edn/read {:eof ::end} r)))
+        (throw (ex-info "Invalid legacy aggregate identifier"
+                        {:type :persistance/aggregate-json-value})))
+      value)))
+
+(defn- legacy-shell-index-json
+  [extension-id kind index-text]
+  (when (and (= "foundation-core" extension-id) (= "shell-log" kind) index-text)
+    (let [index-data
+          (json/read-json index-text)
+
+          origin
+          (get index-data "shell_origin")]
+
+      (when (and (string? origin) (str/starts-with? origin "["))
+        (let [value (read-legacy-aggregate-id origin)]
+          (when (vector? value)
+            (json/write-json-str (assoc index-data
+                                   "shell_origin" (aggregate-json/encode value)))))))))
+
+(defn- legacy-aggregate-batch
+  [^java.sql.PreparedStatement select after]
+  (.setLong select 1 (long after))
+  (with-open [rs (.executeQuery select)]
+    (loop [rows []]
+      (if (.next rs)
+        (let [kind (read-legacy-aggregate-id (.getString rs "kind"))
+              kind-name (if (keyword? kind) (subs (str kind) 1) kind)]
+
+          (recur (conj rows
+                       [(.getLong rs "rowid")
+                        (aggregate-json/encode (read-legacy-aggregate-id
+                                                 (.getString rs "aggregate_key")))
+                        (aggregate-json/encode kind)
+                        (when (= kind-name aggregate-json/python-state-kind)
+                          (aggregate-json/encode (some-> (.getBytes rs "content")
+                                                         nippy/thaw)))
+                        (legacy-shell-index-json (.getString rs "extension_id")
+                                                 kind-name
+                                                 (.getString rs "index_data"))])))
+        rows))))
+
+(defn- rewrite-aggregate-json!
+  "Rewrite old values under the same transaction that records the new generation.
+   SQLite cannot parse EDN or Nippy. Read them here and bind JSON to the SQL update.
+   Refuse a collision or unreadable value instead of dropping an aggregate row."
+  [^java.sql.Connection conn]
+  (with-open
+    [select
+     (.prepareStatement
+       conn
+       (str
+         "SELECT rowid, extension_id, aggregate_key, kind, index_data, content FROM extension_aggregate "
+         "WHERE rowid > ? ORDER BY rowid LIMIT 500"))
+
+     update-row
+     (.prepareStatement
+       conn
+       (str
+         "UPDATE extension_aggregate SET aggregate_key = ?, kind = ?, "
+         "content = coalesce(?, content), index_data = coalesce(?, index_data) WHERE rowid = ?"))]
+
+    (loop [after Long/MIN_VALUE]
+      (let [rows (legacy-aggregate-batch select after)]
+        (doseq [[rowid key kind content index-data] rows]
+          (.setString update-row 1 key)
+          (.setString update-row 2 kind)
+          (.setString update-row 3 content)
+          (.setString update-row 4 index-data)
+          (.setLong update-row 5 (long rowid))
+          (.executeUpdate update-row))
+        (when (seq rows) (recur (first (peek rows))))))))
+
+(defn- finish-store-migration!
+  [^DataSource ds]
+  (with-open [conn (.getConnection ds)]
+    (when (< (stored-generation conn) (long schema-generation))
+      (execute-ddl! conn "BEGIN IMMEDIATE")
+      (try (when (< (stored-generation conn) (long aggregate-json-generation))
+             (rewrite-aggregate-json! conn))
+           (record-generation! conn)
+           (execute-ddl! conn "COMMIT")
+           (catch Throwable e
+             (try (execute-ddl! conn "ROLLBACK")
+                  (catch Throwable rollback (.addSuppressed e rollback)))
+             (throw
+               (ex-info
+                 "Cannot convert the old extension aggregates to JSON. The old rows are unchanged."
+                 {:type :persistance/aggregate-json-migration :vis/user-error true}
+                 e)))))))
+
 (defn- column-names
   "The column names of `table` in their stored order, generated and hidden columns too."
   [^java.sql.Connection conn ^String table]
@@ -1059,7 +1171,7 @@
       (loop [acc []]
         (if (.next rs)
           (recur (conj acc [(.getLong rs 1) (.getString rs 2) (.getLong rs 3) (.getString rs 4)]))
-          (sort-by pr-str acc))))))
+          (sort acc))))))
 
 (defn- reorder-space?
   "Check space for a table and its indexes without reading their pages. Use the size
@@ -1398,7 +1510,7 @@
        (copy-retired-values! ds)
        (drop-retired-columns! ds locs)
        (rewrite-retired-blob-names! ds)
-       (record-generation! ds))
+       (finish-store-migration! ds))
      (install-transcript-request-index! ds locs)
      (install-derived-tables! ds locs)
      (when verify? (verify-store-data! ds))

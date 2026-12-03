@@ -394,10 +394,9 @@
   (f (vec args)))
 
 (defn- plainify
-  "Deep-convert the `->clj` view of a Python value into plain EDN-printable
-   Clojure data (ordered maps -> hash maps, seqs -> vectors) so `vis.state`
-   rows round-trip through `pr-str`/`edn/read-string`. A map keeps its metadata:
-   the class name of a record argument travels there (#427)."
+  "Copy the `->clj` view of a Python value into plain Clojure maps and vectors.
+   A map keeps its metadata: the class name of a record argument travels there
+   (#427)."
   [x]
   (cond (map? x) (with-meta (into {}
                                   (map (fn [[k v]]
@@ -461,8 +460,7 @@
 ;; (`extension/*current-environment*`, installed by `extension/with-context`);
 ;; a context without :db-info (outside a session, or a session whose env
 ;; carries none) falls back to the process-wide shared DB connection (the same
-;; vis.db sessions use) — all :global scope needs. Values are the boundary view
-;; of Python data (plain EDN data).
+;; vis.db sessions use) — all :global scope needs. The store writes values as JSON.
 
 (def ^:private state-kind "py-state")
 
@@ -1233,7 +1231,7 @@
         shell-origin
         (fn [kind]
           (if (call-session bound-session)
-            (pr-str [kind home-root project-path (or (extension/current-extension-id) label)])
+            (wire/json-str [kind home-root project-path (or (extension/current-extension-id) label)])
             (str kind ":" sess)))
 
         shell-env

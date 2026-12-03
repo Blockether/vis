@@ -28,9 +28,9 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [charred.api :as json]
-            [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.walk :as walk]
+            [com.blockether.vis.internal.persistance.sqlite.aggregate-json :as aggregate-json]
             [com.blockether.vis.internal.persistance.sqlite.maintenance :as maintenance]
             [com.blockether.vis.internal.persistance.sqlite.migration :as migration]
             [com.blockether.vis.internal.attachment.codec :as attachment-codec]
@@ -1038,15 +1038,15 @@
 
 (defn- claim-store!
   "Claim the store directory `dir` for this process, and answer true when another
-   process already holds it. Then `migration/migrate!` removes nothing that an older
-   Vis in that process may still use (#455). A store that this process claimed
-   before also reads as held: its first open already ran the removals."
-  [^String dir]
+   process already holds it. Do not claim a shared store if its aggregates first
+   need an update. A store that this process claimed before also reads as held:
+   its first open already updated the aggregate format."
+  [ds ^String dir]
   (let [f
         (File. dir)
 
         shared?
-        (= :held (paths/claim-state f))]
+        (and (= :held (paths/claim-state f)) (migration/shared-aggregate-store? ds))]
 
     (paths/claim-dir! f)
     shared?))
@@ -1405,7 +1405,7 @@
 
     (try (with-migration-lock! path
                                #(do (maintenance/use-incremental-vacuum! pool)
-                                    (install-schema! pool {:shared? (claim-store! path)})))
+                                    (install-schema! pool {:shared? (claim-store! pool path)})))
          (maintenance/vacuum-async! pool
                                     file
                                     {:before #(rewrite-older-store! pool)
@@ -8467,18 +8467,16 @@
 
 ;; Extension aggregate sidecars
 
-(defn- ->edn-text [v] (util/content-str v))
-
-(defn- <-edn-text [s] (when s (try (edn/read-string s) (catch Throwable _ s))))
-
 (defn- extension-aggregate-sql-row
   [opts id now]
   (let [row {:id id
              :extension_id (str (:extension-id opts))
-             :aggregate_key (->edn-text (:aggregate-key opts))
-             :kind (->edn-text (:kind opts))
+             :aggregate_key (aggregate-json/encode (:aggregate-key opts))
+             :kind (aggregate-json/encode (:kind opts))
              :index_data (->json (:index-data opts))
-             :content (->blob (:content opts))
+             :content (if (= aggregate-json/python-state-kind (->kw (:kind opts)))
+                        (aggregate-json/encode (:content opts))
+                        (->blob (:content opts)))
              :session_soul_id (some-> (:session-soul-id opts)
                                       ->ref)
              :session_state_id (some-> (:session-state-id opts)
@@ -8531,16 +8529,21 @@
             (assoc :iteration-block-id (:session_turn_iteration_block_id row)))
 
           aggregate-key
-          (<-edn-text (:aggregate_key row))]
+          (aggregate-json/decode (:aggregate_key row))
+
+          kind
+          (aggregate-json/decode (:kind row))]
 
       {:id (:id row)
        :extension-id (:extension_id row)
        :aggregate-key aggregate-key
        :key aggregate-key
-       :kind (<-edn-text (:kind row))
+       :kind kind
        :scope scope
        :index-data (<-json (:index_data row))
-       :content (<-blob (:content row))
+       :content (if (= aggregate-json/python-state-kind kind)
+                  (aggregate-json/decode (:content row))
+                  (<-blob (:content row)))
        :created-at (->date (:created_at row))
        :updated-at (->date (:updated_at row))})))
 
@@ -8554,10 +8557,10 @@
     (conj [:= :extension_id (str (:extension-id opts))])
 
     (contains? opts :aggregate-key)
-    (conj [:= :aggregate_key (->edn-text (:aggregate-key opts))])
+    (conj [:= :aggregate_key (aggregate-json/encode (:aggregate-key opts))])
 
     (contains? opts :kind)
-    (conj [:= :kind (->edn-text (:kind opts))])
+    (conj [:= :kind (aggregate-json/encode (:kind opts))])
 
     (:session-soul-id opts)
     (conj [:= :session_soul_id (->ref (:session-soul-id opts))])
@@ -8738,12 +8741,12 @@
                          WHERE extension_id = ? AND kind = ?
                            AND (updated_at, rowid) > (?, ?) AND updated_at <= ?
                          ORDER BY updated_at, rowid LIMIT ?"
-        shell-log/index-extension-id (->edn-text shell-log/index-kind) after-ms after-rowid
-        before-ms limit])]
+        shell-log/index-extension-id (aggregate-json/encode shell-log/index-kind) after-ms
+        after-rowid before-ms limit])]
     (when (seq batch)
       (let [date-dirs (vec (paths/log-date-dirs))
             orphaned (into []
-                           (comp (map #(update % :aggregate_key <-edn-text))
+                           (comp (map #(update % :aggregate_key aggregate-json/decode))
                                  (filter #(shell-log/orphaned? date-dirs %)))
                            batch)
             deleted

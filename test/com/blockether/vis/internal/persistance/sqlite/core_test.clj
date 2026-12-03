@@ -787,8 +787,8 @@
         (expect (= {:state :done} (:content second-row)))
         (expect (= 1 (raw-count s :extension_aggregate)))
         (expect (= "test.ext.alpha" (:extension-id second-row)))
-        (expect (= :index/status (:key second-row)))
-        (expect (= :background/status (:kind second-row)))))
+        (expect (= "index/status" (:key second-row)))
+        (expect (= "background/status" (:kind second-row)))))
   (it "keeps extension rows isolated by extension id while admin list can inspect all"
       (let [s (h/store)]
         (persistance/db-put-extension-aggregate! s

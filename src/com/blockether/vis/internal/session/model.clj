@@ -226,7 +226,7 @@
     (try (persistance/db-create-extension-aggregate! db-info
                                                      {:extension-id "vis"
                                                       :aggregate-key (str (random-uuid))
-                                                      :kind :session-model-switch
+                                                      :kind "session-model-switch"
                                                       :session-soul-id sid
                                                       :content {:from from :to to :source source}})
          (catch Throwable _ nil))))

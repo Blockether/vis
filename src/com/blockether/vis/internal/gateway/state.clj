@@ -1225,7 +1225,7 @@
 (defn- voice-receipt-scope
   [sid voice-id]
   {:extension-id 'com.blockether.vis.internal.gateway.voice
-   :kind :admission
+   :kind "admission"
    :session-soul-id sid
    :index-data {"voice_session_id" voice-id}})
 
@@ -3152,7 +3152,7 @@
                    wire/canonical)
           (:content (persistance/db-get-extension-aggregate
                       db {:extension-id 'com.blockether.vis.internal.gateway.state
-                          :kind :sent-turn
+                          :kind "sent-turn"
                           :session-soul-id sid
                           :aggregate-key tid}))))
     (catch Throwable t (tel/log! :warn ["gateway: stored turn read failed" (ex-message t)]) nil)))
@@ -5694,7 +5694,7 @@
 (defn- sent-turn-receipt
   [turn]
   {:extension-id 'com.blockether.vis.internal.gateway.state
-   :kind :sent-turn
+   :kind "sent-turn"
    :session-soul-id (:session_id turn)
    :aggregate-key (:turn_id turn)
    :content (wire/canonical

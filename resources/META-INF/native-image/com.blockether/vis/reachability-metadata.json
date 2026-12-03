@@ -242,6 +242,9 @@
       "glob": "db/sqlite/migration/V1__schema.sql"
     },
     {
+      "glob": "db/sqlite/migration/_index.json"
+    },
+    {
       "glob": "models.dev.json"
     },
     {

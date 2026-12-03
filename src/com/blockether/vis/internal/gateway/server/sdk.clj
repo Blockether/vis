@@ -282,7 +282,7 @@
                     (refuse! 404 :view-not-found)))))))
 
 (defn- shell-origin [caller]
-  (pr-str (into [:sdk-shell] (:identity caller))))
+  (wire/json-str (into ["sdk-shell"] (:identity caller))))
 
 (defn- shell-capability [sid caller id]
   (task/shell-capability sid id (shell-origin caller)))

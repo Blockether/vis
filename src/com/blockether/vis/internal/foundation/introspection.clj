@@ -1118,7 +1118,7 @@
   (let [switches (->> (safe-call
                         #(persistance/db-list-extension-aggregates
                            db-info
-                           {:extension-id "vis" :kind :session-model-switch :session-soul-id sid})
+                           {:extension-id "vis" :kind "session-model-switch" :session-soul-id sid})
                         [])
                       (keep (fn [{:keys [content created-at]}]
                               (when (map? content)

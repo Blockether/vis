@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/store.json",
+  "$defs": {
+    "migration_index": {
+      "description": "SQL file names from the build. The files are in the same directory as the index.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]+\\.sql$"
+      }
+    },
+    "aggregate_identifiers": {
+      "description": "Decoded JSON from the extension_aggregate identifier columns. Encode object keys in sorted order before storing or comparing identifiers.",
+      "type": "object",
+      "required": [
+        "aggregate_key",
+        "kind"
+      ],
+      "properties": {
+        "aggregate_key": {
+          "type": [
+            "array",
+            "boolean",
+            "number",
+            "object",
+            "string"
+          ]
+        },
+        "kind": {
+          "type": [
+            "array",
+            "boolean",
+            "number",
+            "object",
+            "string"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "python_state": {
+      "description": "Decoded extension_aggregate columns for one Python state entry. Other aggregate kinds can have a binary payload.",
+      "type": "object",
+      "required": [
+        "aggregate_key",
+        "kind",
+        "content"
+      ],
+      "properties": {
+        "aggregate_key": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "py-state"
+        },
+        "content": {
+          "type": [
+            "array",
+            "boolean",
+            "null",
+            "number",
+            "object",
+            "string"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "shell_origin": {
+      "description": "Decoded JSON from a structured shell catalog origin. Unstructured origins are plain strings.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  }
+}
