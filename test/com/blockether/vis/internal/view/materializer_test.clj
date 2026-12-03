@@ -1175,3 +1175,19 @@
                     {:text "a\nb" :start-line 102 :marks [103]}]
                    (mapv #(select-keys % [:segments :total :rows :text :start-line :marks])
                          (:nodes (:view back))))))))
+
+(defdescribe
+  live-patch-policy-test
+  (it "refuses a timeline lane that ends before it starts"
+      (let [v (view {:id "timeline" :type :timeline :lanes []})]
+        (expect (str/includes?
+                  (refusal #(patched v {:op :append :node-id "timeline"
+                                        :lanes [{:id "bad" :label "Bad" :tone :ok
+                                                 :start 20 :end 10}]}))
+                  "the lane ends before it starts"))))
+  (it "refuses a diff thread without an anchor"
+      (let [v (view {:id "diff" :type :diff :patch "" :threads []})]
+        (expect (some? (refusal #(patched v {:op :thread :node-id "diff"
+                                             :thread {:id "t9" :messages []}}))))))
+  (it "refuses an agent note on a view that is not an app"
+      (expect (some? (refusal #(patched (view (log-node)) {:op :agent-note :text "Note"}))))))

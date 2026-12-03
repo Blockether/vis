@@ -1,5 +1,5 @@
 /** The TypeScript materializer against `internal.view.materializer` laws. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import fixture from './live-view.fixture.json';
 import legacyCanvas from '../../../../packages/vis-contract/resources/vis-contract/fixtures/legacy-canvas-record.json';
 import canonical from '../../../../packages/vis-contract/resources/vis-contract/fixtures/view.json';
@@ -467,6 +467,19 @@ describe('a patch frame', () => {
       'phases',
       'tail',
     ]);
+  });
+
+  it('appends an accepted node without reading IDs of unrelated nodes', () => {
+    const view = opened();
+    const held = view.nodes[0];
+    const readId = vi.fn(() => 'held');
+    const unchanged = { ...held, get id() { return readId(); } };
+    const changed = patched({ ...view, nodes: [unchanged] }, view.seq + 1, [
+      { op: 'add-node', node_spec: { id: 'notice', type: 'status', text: 'Ready' } },
+    ]);
+    expect(changed.nodes[0]).toBe(unchanged);
+    expect(changed.nodes[1].id).toBe('notice');
+    expect(readId).not.toHaveBeenCalled();
   });
 
   // The journal is re-read on every reconnect, so the same frame arrives twice.

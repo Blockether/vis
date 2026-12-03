@@ -2399,11 +2399,6 @@ function applyThread(node: LiveLeafNode, op: Record<string, unknown>): LiveNode 
   return thread ? upsertThread(node, thread) : node;
 }
 
-/** Every id in the tree, groups included (`live/node-ids`). */
-function treeIds(nodes: LiveNode[]): string[] {
-  return nodes.flatMap((node) => [node.id, ...treeIds(nestedLiveNodes(node))]);
-}
-
 /**
  * The tree with the node this op names rewritten wherever it stands, or the SAME
  * array when nothing matched — a frame naming a node that is gone must leave the
@@ -2532,10 +2527,6 @@ function applyOp(view: LiveView, raw: unknown): LiveView {
   if (name === 'add-node') {
     const node = liveNodeFromWire(op.node_spec);
     if (!node) return view;
-    // Ids are unique across the whole TREE, so a newcomer carrying an id the
-    // view already knows — its own children included — is refused, not merged.
-    const taken = new Set(treeIds(view.nodes));
-    if (treeIds([node]).some((id) => taken.has(id))) return view;
     const after = optionalText(op.after);
     const grown = after ? insertAfter(view.nodes, after, node) : null;
     return { ...view, nodes: grown ?? [...view.nodes, node] };

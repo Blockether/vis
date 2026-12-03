@@ -1109,14 +1109,6 @@
                                                             :updated-at 2)}]})]
 
         (expect (= [["s" "answered"]] (mapv (juxt :id :status) (:submissions patched))))))
-  (it "refuses a diff thread without an anchor"
-      (expect (try (materializer/apply-patch
-                     app-view
-                     {:view-id "app"
-                      :seq 2
-                      :ops [{:op :thread :node-id "d" :thread {:id "t9" :messages []}}]})
-                   false
-                   (catch clojure.lang.ExceptionInfo _ true))))
   (it "keeps the note for the model of an app and removes it with a blank text"
       (let [noted
             (materializer/apply-patch
@@ -1128,12 +1120,7 @@
                                       {:view-id "app" :seq 3 :ops [{:op :agent-note :text " "}]})]
 
         (expect (= "Row 2" (:agent-note noted)))
-        (expect (not (contains? cleared :agent-note)))
-        (expect (try (materializer/apply-patch
-                       (assoc app-view :placement :inline)
-                       {:view-id "app" :seq 2 :ops [{:op :agent-note :text "Row 2"}]})
-                     false
-                     (catch clojure.lang.ExceptionInfo _ true)))))
+        (expect (not (contains? cleared :agent-note)))))
   (it "reads a diff and a thread back from markdown"
       (let [markdown
             (materializer/->markdown app-view)
@@ -1169,16 +1156,7 @@
                  (into {} (map (juxt :id identity))))]
 
         (expect (= [3 "cone" "#7fd4ff"] ((juxt :x :mesh :color) (get objects "ship"))))
-        (expect (= ["box" "#cccccc" 1] ((juxt :mesh :color :scale) (get objects "new"))))))
-  (it "refuses a scene object that names an unknown mesh"
-      (let [view (fixture)]
-        (expect (try (materializer/apply-patch
-                       view
-                       {:view-id (:id view)
-                        :seq 1
-                        :ops [{:op :append :node-id "scene" :objects [{:id "x" :mesh "nope"}]}]})
-                     false
-                     (catch clojure.lang.ExceptionInfo _ true))))))
+        (expect (= ["box" "#cccccc" 1] ((juxt :mesh :color :scale) (get objects "new")))))))
 
 (defdescribe scrollbar-belongs-to-the-open-log-test
              (it "scrollbar belongs to the open log"
@@ -1249,31 +1227,20 @@
                    (mapv (juxt :id :tone)
                          (append
                            [{:id "build" :label "Build" :tone :error :start t0 :end (+ t0 1000)}
-                            {:id "new" :label "New" :tone :idle :start t0}])))))
-    (it "refuses a lane that ends before it starts"
-        (expect (= "node timeline /lanes/2 - the lane ends before it starts (lane)"
-                   (try (append [{:id "bad" :label "Bad" :tone :ok :start (+ t0 10) :end t0}])
-                        nil
-                        (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))))
+                            {:id "new" :label "New" :tone :idle :start t0}])))))))
 
 (defdescribe
-  handed-fault-test
-  (it "takes a patch that makes a fault from the engine smaller"
-      ;; The engine owns a fault that it hands over. A patch that removes one of 40
-      ;; stats (the limit is 32) changes only the count of the fault, so it is no new fault.
-      (let [stats
-            (mapv #(hash-map :id (str "s" %) :label "L" :value-text "1" :tone :ok) (range 40))
-
-            view
-            (assoc (fixture) :nodes [{:id "st" :type :stat :label "Counts" :stats stats}])
-
-            patched
-            (materializer/apply-patch view
-                                      {:view-id (:id view)
-                                       :seq (inc (long (:seq view)))
-                                       :ops [{:op :remove :node-id "st" :item-ids ["s0"]}]})]
-
-        (expect (= 39 (count (:stats (first (:nodes patched)))))))))
+  accepted-patch-test
+  (it "appends accepted output without checking the patch, node or view again"
+      (let [view (assoc (fixture) :nodes [{:id "log" :type :log :lines [] :total-lines 0}])
+            check (fn [& _] (throw (ex-info "Checked an accepted patch" {})))]
+        (with-redefs [spec/live-patch-error check
+                      spec/live-op-target-lines check
+                      spec/live-patched-lines check]
+          (let [pane (lv/patched (lv/opened view)
+                                 {:view-id (:id view) :seq (inc (long (:seq view)))
+                                  :ops [{:op :append :node-id "log" :lines ["Ready"]}]})]
+            (expect (= ["Ready"] (get-in pane [:view :nodes 0 :lines]))))))))
 
 (defdescribe timeline-geometry-test
              (let [[ended running]

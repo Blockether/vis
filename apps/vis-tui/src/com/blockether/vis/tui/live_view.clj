@@ -242,9 +242,7 @@
     state))
 
 (defn patched
-  "The pane one patch leaves behind. The view is advanced by the ENGINE's own
-   `live/apply-patch`, never by a second interpreter here: the terminal and the
-   phone disagreeing about a row is the one bug this primitive cannot afford.
+  "Apply one accepted patch to the held pane.
 
    A patch that does not ADVANCE the view is dropped rather than refused. A view
    opened in THIS process reaches the tab on two routes — the in-process channel

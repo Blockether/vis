@@ -1,34 +1,9 @@
 (ns com.blockether.vis.tui.view-materializer
-  "What a live view IS after patch N — and what the MODEL reads when it ends.
+  "Apply accepted live view changes. The gateway checks each change before it
+   sends it. The terminal keeps the full log that a person reads.
 
-   A form is answered once, so nobody has to own its state; a live view is a
-   stream of operations against nodes addressed by id, so somebody does.
-   [[apply-patch]] is that owner: pure, total, and the ONE place the surfaces
-   read from. The terminal pane, the companion screen and the model all paint
-   the same materialized map, so none of them can disagree about a row.
-
-   [[picture]] is the MODEL's surface: the finished view as DATA. Ids and tones
-   come with it, so a node the model read is a node it can patch, and a state is
-   never recovered from a sentence — the model acts on the same materialized map
-   the surfaces paint, budgeted, never on a description of it.
-
-   [[->markdown]] is the DOCUMENT that state renders into: what a human reopens,
-   what an artifact stores, what a transcript embeds. Markdown is a RENDERING,
-   never a fourth vocabulary: every node type has exactly one markdown form here,
-   so a view that reads well in the terminal already reads well on a page. Colour
-   is the only thing that cannot cross — where a surface paints red, the page
-   reads a `[tone]` token.
-
-   [[parse-markdown]] is that document read BACK. One markdown form per node type
-   in one direction is one form per node type in the other, so a whole view can be
-   AUTHORED as markdown and a rendered one re-read. What a budget left behind is
-   named, never guessed.
-
-   Nothing here evicts the RECORD, and nothing here drops a line this surface was
-   handed: a log KEEPS every line it receives, so an expanded log reads WHOLE in the
-   terminal. Bounds on keyed collections are REFUSALS of the shared node check
-   (`vis-contract`) naming the bound and the node, and the model's own budget always
-   says how many lines it left behind."
+   [[picture]] and [[->markdown]] render the held view. [[parse-markdown]] reads
+   its document form."
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [com.blockether.vis.contract.app :as app]
@@ -45,16 +20,6 @@
   (throw (ex-info (str spec/patch-refusal-prefix message)
                   {:type :vis/view-invalid-patch :reason message})))
 
-(defn- node-tree
-  "Every node of the view depth first, the children of a layout group included.
-   Ids are unique across the whole tree, so this is what an ADDRESS is looked up
-   in."
-  [nodes]
-  (into []
-        (mapcat (fn [node]
-                  (cons node (node-tree (:children node)))))
-        nodes))
-
 (defn- leaf-nodes
   "Every node that PAINTS something, depth first. A layout group holds no state of
    its own — it says where the nodes inside it stand — so the model and the
@@ -70,13 +35,6 @@
                     (seq (:children node)) (leaf-nodes (:children node))
                     :else [node])))
         nodes))
-
-(defn- node-ids
-  "Every node id in the view, in paint order — what a refusal lists when an op
-   named an address that is not there. Groups are in it: `add-node :after` and
-   `remove-node` speak to a row by id too."
-  [view]
-  (mapv :id (node-tree (:nodes view))))
 
 (defn- path-in
   [nodes node-id]
@@ -157,28 +115,8 @@
   [view]
   (update view :nodes #(mapv stamped %)))
 
-(defn- node-lines [node] (spec/live-node-lines (spec/wire-data node) false))
-
-(defn- checked-node
-  "`node` once it adds no fault to `before` under the one node check of every host,
-   else a refusal with the fault text the engine gives (`live-view-checks.json`). A
-   fault that the surface was handed is not a new fault, because the engine owns it."
-  ([node] (checked-node nil node))
-  ([before node]
-   (if-some [lines (seq (spec/live-patched-lines node-lines before node))]
-     (invalid-patch! (spec/node-fault-text (:id node) lines))
-     node)))
-
-(defn- checked-op!
-  "Refuse `op` when the shared patch target table says that it does not apply to
-   `node`, or that `node` does not take one of its keys."
-  [node op]
-  (when-some [lines (seq (spec/live-op-target-lines (name (:type node)) (:id node) op))]
-    (invalid-patch! (spec/node-fault-text (:id node) lines))))
-
 (defn- apply-set
-  "A node with its own state replaced. The target table allows each key, and the node
-   check after the op holds the result to the schema."
+  "A node with its own state replaced."
   [node op]
   (let [given (disj (set (keys op)) :op :node-id)]
     (cond-> (merge node (select-keys op (vec given)))
@@ -289,97 +227,41 @@
   [nodes idx]
   (into (subvec nodes 0 (long idx)) (subvec nodes (inc (long idx)))))
 
-(defn- checked-group
-  "`view` once the layout group that holds the node at `path` adds no fault to the
-   group in `before`. A node at the top has no group."
-  [before view path]
-  (when (< 2 (count path))
-    (let [group-path (pop (pop path))]
-      (checked-node (get-in before group-path) (get-in view group-path))))
-  view)
-
 (defn- apply-add-node
-  "The view with one more node — the shape changing while it runs, because a
-   scan that discovers a seventh device should not have to have declared it.
-   `:after` names the node the newcomer stands next to WHEREVER that node is, so
-   a node added after one inside a layout group joins that group; a group added
-   this way lands with everything inside it. The view check of [[apply-patch]]
-   refuses a repeated id and too many nodes."
   [view {:keys [node-spec after]}]
-  (let [node (stamped (checked-node node-spec))]
-    (if-let [path (when after
-                    (or (node-path view after)
-                        (invalid-patch!
-                          (spec/node-fault-text
-                            (:id node)
-                            [(document/named-line "/after" "missing_after" {"after" after})]))))]
-      (checked-group view (update-in view (pop path) insert-after (peek path) node) path)
+  (let [node (stamped node-spec)]
+    (if after
+      (if-let [path (node-path view after)]
+        (update-in view (pop path) insert-after (peek path) node)
+        (invalid-patch! (str "Missing patch anchor: " after)))
       (update view :nodes conj node))))
 
 (defn- apply-remove-node
-  "The view without that node, its items with it — and a layout group without the
-   nodes it arranged, because dropping the row drops what stood in it. Dropping a
-   node that is not there is a NO-OP — teardown is idempotent, while a WRITE to a
-   node that is gone is a lost patch and refuses."
   [view {:keys [node-id]}]
   (if-let [path (node-path view node-id)]
-    (checked-group view (update-in view (pop path) drop-at (peek path)) path)
+    (update-in view (pop path) drop-at (peek path))
     view))
 
 (defn- apply-set-value
-  "An input with its new `:value`, or without one when the value is nil. The node
-   check after the op holds the value to the input domain and refuses a value on a
-   secret input."
+  "An input with its new `:value`, or without one when the value is nil."
   [node {:keys [value]}]
   (if (nil? value) (dissoc node :value) (assoc node :value value)))
 
-(defn- required-node-path
-  [view op]
-  (or (node-path view (:node-id op))
-      (invalid-patch! (spec/node-fault-text (:node-id op)
-                                            [(document/named-line
-                                               "/node_id"
-                                               "missing_node"
-                                               {"ids" (str/join ", " (node-ids view))})]))))
-
 (defn- apply-node-op
-  "Apply an operation to its named node, or refuse a missing node. The shared target
-   table comes first, then one node check after the op, as in the engine."
-  [view op]
-  (let [path
-        (required-node-path view op)
-
-        node
-        (doto (get-in view path) (checked-op! op))
-
-        patched
-        (case (:op op)
-          :set
-          (apply-set node op)
-
-          :append
-          (apply-append node op)
-
-          :remove
-          (apply-remove node op)
-
-          :clear
-          (apply-clear node)
-
-          :replace
-          (apply-replace node op)
-
-          :set-value
-          (apply-set-value node op)
-
-          :thread
-          (app/upsert-thread node (:thread op)))]
-
-    (assoc-in view
-      path
-      (if (and (= :canvas (:type node)) (spec/canvas-change-checked? patched op))
-        patched
-        (checked-node node patched)))))
+  [view {:keys [node-id op] :as change}]
+  (if-let [path (node-path view node-id)]
+    (let [node (get-in view path)]
+      (assoc-in view path
+        (case op
+          :set (apply-set node change)
+          :append (apply-append node change)
+          :remove (apply-remove node change)
+          :clear (apply-clear node)
+          :replace (apply-replace node change)
+          :set-value (apply-set-value node change)
+          :thread (app/upsert-thread node (:thread change))
+          (invalid-patch! (str "Unknown patch operation: " op)))))
+    (invalid-patch! (str "Missing patch node: " node-id))))
 
 (defn- apply-shortcuts
   [view op]
@@ -409,30 +291,14 @@
     (apply-node-op view op)))
 
 (defn apply-patch
-  "`view` after every operation in `patch`, or a refusal naming the first one
-   that could not land.
-
-   ALL OR NOTHING: a patch that refuses half way returns nothing and leaves the
-   view it was handed, so no surface ever paints half a patch. `:seq` must
-   ADVANCE — a replayed or duplicated patch is refused rather than applied
-   twice, which is what lets a surface treat a gap as `re-read the snapshot`."
+  "Apply operations the gateway accepted. Check only that the frame fits the held view."
   [view patch]
-  (when-let [reason (spec/live-patch-error patch)]
-    (invalid-patch! reason))
   (when-not (= (:view-id patch) (:id view))
     (invalid-patch! (document/rule-text "patch_view"
                                         {"patch_view" (:view-id patch) "view" (:id view)})))
   (when-not (> (long (:seq patch)) (long (:seq view)))
     (invalid-patch! (document/rule-text "patch_seq" {"seq" (:seq patch) "view_seq" (:seq view)})))
-  (let [patched
-        (reduce apply-op view (:ops patch))
-
-        view-lines
-        #(spec/live-view-lines (spec/wire-data %) false)]
-
-    (when-some [lines (seq (spec/live-patched-lines view-lines view patched))]
-      (invalid-patch! (spec/view-fault-text lines)))
-    (assoc patched :seq (:seq patch))))
+  (assoc (reduce apply-op view (:ops patch)) :seq (:seq patch)))
 
 (defn log-head-filled
   "`view` with `lines` — and `tones`, one per line — standing IN FRONT of log node
