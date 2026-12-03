@@ -7,6 +7,7 @@
    does not unwind. `policy-reload-epoch` counts `/reload`s; an environment built
    under an older epoch is replaced unless the reload left its policy unchanged."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.activity.block :as activity-block]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
@@ -293,7 +294,7 @@
                        :let [{:keys [id name]} task
                              child (or (:id reason) (:title reason) (:session-id reason))]]
                    (str "[Vis] " name " runs in the background. " child " asks: "
-                        (pr-str (util/redact-secret-text (:question reason)))
+                        (wire/json-str (util/redact-secret-text (:question reason)))
                         ". Reply, then await the same Task (" id ")."))]
     (cond-> (dissoc envelope :task-ended-notices :task-detach-notices)
       (or (seq ended) (seq detached))

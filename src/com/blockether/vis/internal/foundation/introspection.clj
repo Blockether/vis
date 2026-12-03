@@ -3,6 +3,7 @@
    These reads are available to the sandbox only when introspection is on."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [clojure.string :as str]
@@ -187,7 +188,7 @@
   [error]
   (cond (nil? error) nil
         (string? error) error
-        (map? error) (or (:message error) (pr-str error))
+        (map? error) (or (:message error) (wire/json-str error))
         :else (str error)))
 
 (def ^:private schema-rejected-type-strings
@@ -1094,7 +1095,8 @@
        frequencies
        (map (fn [[[from to] count]]
               {:from from :to to :count count}))
-       (sort-by #(pr-str [(:from %) (:to %)]))
+       (sort-by (juxt (comp :provider :from) (comp :model :from)
+                      (comp :provider :to) (comp :model :to)))
        vec))
 
 (defn- usage-routing

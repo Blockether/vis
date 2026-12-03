@@ -44,6 +44,7 @@
    already-confined marker and the refusal on a host that cannot enforce all live
    there, beside the process launcher, so no enforcement text is assembled here."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
@@ -807,7 +808,7 @@
                     (map (fn [[k v]]
                            (let [k (str/trim (if (keyword? k) (name k) (str k)))]
                              (when-not (re-matches call-env-name-pattern k)
-                               (refuse-call-env (pr-str k) "not an environment variable name." :bash-env-invalid-name))
+                               (refuse-call-env (wire/json-str k) "not an environment variable name." :bash-env-invalid-name))
                              (when (pre-exec-hijack? k)
                                (refuse-call-env k "runs code before the process jail. No call may set it." :bash-env-blocked-name))
                              [k (cond (map? v) (call-env-source k v)

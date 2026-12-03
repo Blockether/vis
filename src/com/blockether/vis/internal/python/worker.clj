@@ -668,7 +668,7 @@
 (defn- refuse-runtime-dir!
   [setting reason]
   (throw (ex-info (str "VIS_RUNTIME_DIR "
-                       (pr-str setting)
+                       (wire/json-str setting)
                        " "
                        reason
                        ". Python workers do not start until it names a private directory.")

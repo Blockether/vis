@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.sandbox.jail-native
   "The Vis API for the standalone native process jail."
+  (:require [com.blockether.vis.contract.wire :as wire])
   (:import [com.blockether.vis.jail Jail JailPolicy JailPolicy$Egress SocketDirectory WindowsJail]
            [java.nio.file Path]))
 
@@ -165,7 +166,7 @@
    (when-let [unknown (seq (remove #{:environment :directory :pty? :merge-stderr? :rows :columns}
                              (keys options)))]
      (throw (IllegalArgumentException. (str "Unsupported Windows jail options: "
-                                            (pr-str unknown)))))
+                                            (wire/json-str unknown)))))
    (.spawn jail
            (vec command)
            (or environment {})

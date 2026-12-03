@@ -51,6 +51,7 @@
    MODEL's door only: an installed extension keeps its own trusted process boundary
    (`vis.shells.start`, `subprocess`), which the toggle does not gate."
   (:require [clojure.java.io :as io]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.activity.presenter :as presenter]
             [clojure.string :as str]
             [com.blockether.vis.internal.config.toggles :as toggles]
@@ -215,16 +216,16 @@
         (number? x) (let [d (double x)]
                       (cond (or (Double/isNaN d) (Double/isInfinite d))
                             (throw (ex-info
-                                     (str what " must be a finite number, got " (pr-str x) ".")
+                                     (str what " must be a finite number, got " (wire/json-str x) ".")
                                      {:type ::bad-option :option what :value x}))
                             (not= d (Math/rint d))
                             (throw (ex-info (str what
                                                  " must be a whole number, got "
-                                                 (pr-str x)
+                                                 (wire/json-str x)
                                                  " — a fraction rounds into a different value.")
                                             {:type ::bad-option :option what :value x}))
                             :else (long d)))
-        :else (throw (ex-info (str what " must be a number, got " (pr-str x) ".")
+        :else (throw (ex-info (str what " must be a number, got " (wire/json-str x) ".")
                               {:type ::bad-option :option what :value x}))))
 
 (defn- ->pos-long
@@ -238,7 +239,7 @@
   [x what]
   (let [n (->whole-long x what)]
     (when (and n (neg? (long n)))
-      (throw (ex-info (str what " must not be negative, got " (pr-str x) ".")
+      (throw (ex-info (str what " must not be negative, got " (wire/json-str x) ".")
                       {:type ::bad-option :option what :value x})))
     n))
 
@@ -1712,7 +1713,7 @@
         {:keys [row complete!]}
         (task/start-manual!
           session
-          {:kind :bash :name (str "bash(" (pr-str (one-line command 72)) ")") :label command
+          {:kind :bash :name (str "bash(" (wire/json-str (one-line command 72)) ")") :label command
            :origin python-host/*task-origin*
            :guest? (= "tool" (env-origin env))
            :shell-snapshot #(or @final (let [current (live-process-snapshot id entry)] (or @final current)))
@@ -1782,7 +1783,7 @@
       "tty"
       true
 
-      (throw (ex-info (str "bash `stdin` is \"tty\" or \"null\", not " (pr-str v) ".")
+      (throw (ex-info (str "bash `stdin` is \"tty\" or \"null\", not " (wire/json-str v) ".")
                       {:type ::bad-stdin :stdin v})))))
 
 (defn- shell-bg-spawn!
@@ -2379,13 +2380,13 @@
                       jailed? #{"command" "cwd" "id" "env" "stdin" "timeout" "allow_read_write" "unix_connect"}
                       :else #{"command" "cwd" "id" "env" "stdin" "timeout"})]
     (when (and attach? (not= "attach" op))
-      (throw (ex-info (str "Unknown bash op " (pr-str op) "; use 'attach' or omit op.")
+      (throw (ex-info (str "Unknown bash op " (wire/json-str op) "; use 'attach' or omit op.")
                       {:type ::unknown-op :op op})))
     (doseq [[k v] opts]
       (when-not (allowed k)
         (throw (ex-info (if (= "wait" k)
                           "bash: there is no `wait` option; wait on the returned handle."
-                          (str "Unknown bash option " (pr-str k) "."))
+                          (str "Unknown bash option " (wire/json-str k) "."))
                         {:type ::bad-option :option k})))
       (when (and (some? v)
                  (not (case k
@@ -2536,7 +2537,7 @@
       "send"
       (do (reject-command) (shell-send-impl env (need-id) (need-text) opts))
 
-      (throw (ex-info (str "Unknown bash op " (pr-str op)
+      (throw (ex-info (str "Unknown bash op " (wire/json-str op)
                            " — use \"run\" (default), \"background\", \"attach\", \"logs\" or \"send\".")
                       {:type ::unknown-op :op op})))))
 
@@ -2611,11 +2612,11 @@
                 (map (fn [x]
                        (if (util/non-blank-string? x)
                          x
-                         (throw (ex-info (str what " takes path strings, got " (pr-str x) ".")
+                         (throw (ex-info (str what " takes path strings, got " (wire/json-str x) ".")
                                          {:type ::bad-option :option what :value x})))))
                 v)
           :else (throw (ex-info
-                         (str what " must be a path string or a list of them, got " (pr-str v) ".")
+                         (str what " must be a path string or a list of them, got " (wire/json-str v) ".")
                          {:type ::bad-option :option what :value v})))))
 
 (defn- with-granted-paths

@@ -25,6 +25,7 @@
             [com.blockether.anomaly.core :as anomaly]
             [com.blockether.vis.contract.document :as contract-document]
             [com.blockether.vis.contract.gateway :as contract-gateway]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.activity.event :as activity-event]
             [com.blockether.vis.internal.attachment.storage :as attachment-storage]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -1269,7 +1270,7 @@
                                  "its (vis/symbol ...) opts map. Declare one of "
                                  (str/join ", " (map #(str "`:tag " % "`") (sort op-tags)))
                                  " inline. (op-keyword for reference: "
-                                 (pr-str op)
+                                 (wire/json-str op)
                                  ".)")
                             {:type :extension/missing-op-tag
                              :extension (:ext/name ext)
@@ -1292,7 +1293,7 @@
       (throw (ex-info
                (str
                  "Invalid key binding "
-                 (pr-str binding)
+                 (wire/json-str binding)
                  " of extension '"
                  (:ext/name ext)
                  "': give one key from ! to ~ and exactly one of command (with label) and action")
@@ -1835,7 +1836,7 @@
       ;; ex-data carries the structured `:error` ONLY — never the whole
       ;; failure envelope. The envelope nests the same `:error` (message +
       ;; trace) again, so embedding it doubled every byte of the failure in
-      ;; whatever pr-strs this exception downstream; the full envelope is
+      ;; whatever displays this exception downstream; the full envelope is
       ;; already persisted via the sink entry for anyone who needs fidelity.
       (throw (ex-info (or (:message err) "Tool failed")
                       {:type :vis/tool-failure :symbol (:symbol result) :error err})))))
@@ -3047,7 +3048,7 @@
         :else (throw (ex-info (str ":ext/cli entry '"
                                    name
                                    "' has :cmd/parent "
-                                   (pr-str parent)
+                                   (wire/json-str parent)
                                    " -- extension-owned CLI mounts only under [\"extension\" ...].")
                               {:type :ext/cli-bad-parent :entry entry}))))
 
@@ -3083,7 +3084,7 @@
                                  "': " (str/join
                                          ", "
                                          (for [{:keys [path other-ext]} collisions]
-                                           (str (pr-str path) " already owned by " other-ext))))
+                                           (str (wire/json-str path) " already owned by " other-ext))))
                             {:type :extension/slash-path-collision
                              :ext ns-sym
                              :collisions (vec collisions)}))))))
@@ -3706,7 +3707,7 @@
                    (get @op-keyword->tag op-keyword))]
     tag
     (anomaly/incorrect!
-      (str "Unregistered extension op " (pr-str op-keyword) " has no mandatory tag")
+      (str "Unregistered extension op " (wire/json-str op-keyword) " has no mandatory tag")
       {:type :extension/unregistered-op :op op-keyword :allowed op-tags})))
 
 (defn op-tag-index

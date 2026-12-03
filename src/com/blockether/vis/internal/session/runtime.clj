@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.session.runtime
   "Session runtime adapters and the boot catalog. An environment pins its adapter."
-  (:require [com.blockether.vis.internal.runtime.python-surface :as python]))
+  (:require [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.runtime.python-surface :as python]))
 
 (def python-id (:id python/descriptor))
 
@@ -63,10 +64,10 @@
   [id]
   (let [runtime (some #(when (= id (:id %)) %) (descriptors))]
     (cond (nil? runtime)
-          (throw (ex-info (str "Unknown session runtime: " (pr-str id))
+          (throw (ex-info (str "Unknown session runtime: " (wire/json-str id))
                           {:status 400 :type :unknown-runtime :runtime-id id}))
           (not (:available runtime))
-          (throw (ex-info (str "Session runtime is not available: " (pr-str id))
+          (throw (ex-info (str "Session runtime is not available: " (wire/json-str id))
                           {:status 400 :type :runtime-unavailable :runtime-id id})))))
 
 (defn adapter

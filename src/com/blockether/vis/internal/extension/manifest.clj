@@ -15,6 +15,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.util :as util]))
 
 (def manifest-resource "META-INF/vis/manifest.json")
@@ -49,14 +50,14 @@
   [source text]
   (try (json/read-json text :key-fn keyword)
        (catch Exception e
-         (throw (ex-info (str "Invalid JSON in distribution resource " (pr-str source))
+         (throw (ex-info (str "Invalid JSON in distribution resource " (wire/json-str source))
                          {:type :manifest/invalid-json :resource source}
                          e)))))
 
 (defn- read-resource
   [path]
   (let [url (or (io/resource path)
-                (throw (ex-info (str "Missing distribution resource " (pr-str path))
+                (throw (ex-info (str "Missing distribution resource " (wire/json-str path))
                                 {:type :manifest/missing-resource :resource path})))]
     (read-json path (slurp url :encoding "UTF-8"))))
 

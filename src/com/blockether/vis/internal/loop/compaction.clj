@@ -7,6 +7,7 @@
   (:require [charred.api :as json]
             [clojure.set :as set]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.context.engine :as ctx-engine]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as ctx-renderer]
@@ -396,7 +397,7 @@
                           (str "fold_session blocked: " (str/join ", " live-scopes)
                                " is not a completed step. "
                                (if suggested
-                                 (str "The last completed step is " (pr-str suggested) ": use "
+                                 (str "The last completed step is " (wire/json-str suggested) ": use "
                                        (ctx-engine/fold-call (runtime/babashka-session? extension/*current-environment*)
                                                              suggested)
                                        ". ")

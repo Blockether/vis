@@ -46,6 +46,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.activity.presenter :as presenter]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.scoped :as scoped]
@@ -1542,7 +1543,7 @@
                       server
                       "' is not configured or is disabled (see ~/.vis/state.yml :mcp :servers).")
                  :hint (str "Enabled servers: "
-                            (pr-str (vec (keys (visible-servers (:session-id env))))))))))
+                            (wire/json-str (vec (keys (visible-servers (:session-id env))))))))))
 
 (defn- model-tools
   "The tools of `conn` that the agent may see. An MCP App can keep a tool for its
@@ -1590,6 +1591,10 @@
   [id]
   (boolean (and (re-matches #"[A-Za-z][A-Za-z0-9_]*" id) (not (python-keywords id)))))
 
+(defn- python-string
+  [text]
+  (json/write-json-str text :escape-slash false :escape-unicode false))
+
 (defn- child-form
   "The Python expression for the child `name` of the handle `parent`: an attribute
    when the `identifier` of the name can be one, else an item with the exact name.
@@ -1599,7 +1604,7 @@
    (let [id (identifier name)]
      (if (and (attribute? id) (not (reserved id)))
        (str parent "." id)
-       (str parent "[" (pr-str (str name)) "]")))))
+       (str parent "[" (python-string (str name)) "]")))))
 
 (defn- sandbox-names
   "The sandbox names that Vis has: those that the engine binds itself, then for
@@ -1746,7 +1751,7 @@
   ([taken server skill body]
    (when-let [nm (skill-name skill)]
      (let [id (handle taken server "skills" nm)
-           call (str "doc(" (pr-str id) ")")
+           call (str "doc(" (python-string id) ")")
            description (not-empty (str/trim (str (get-in skill ["frontmatter" "description"]))))
            files (skill-files skill)]
        {:name id
@@ -2090,7 +2095,7 @@
    tools that list \"app\". A refusal throws an ex-info with an HTTP `:status`."
   [db sid server method params]
   (when-not (apps/app-method? method)
-    (throw (ex-info (str "An MCP App cannot send " (pr-str method) " through Vis.")
+    (throw (ex-info (str "An MCP App cannot send " (wire/json-str method) " through Vis.")
                     {:type :mcp-app/forbidden :status 403})))
   ;; Scoped definitions are read from the bound session environment.
   (binding [extension/*current-environment* {:session-id sid :db-info db}]
@@ -2430,7 +2435,7 @@
                 [])
               (some->> (:tools conn) deref (filterv apps/model-visible?)))))
         (throw (ex-info (str "MCP discovery required for server '" server
-                             "'. Call doc(" (pr-str (python-name server)) ") first.")
+                             "'. Call doc(" (python-string (python-name server)) ") first.")
                         {:type :mcp/discovery-required})))))
 
 (defn- catalog-parameters
@@ -2681,7 +2686,7 @@
 
         content
         (or (first (get result "contents"))
-            (throw (ex-info (str "MCP resource " (pr-str (:uri row)) " has no content.")
+            (throw (ex-info (str "MCP resource " (wire/json-str (:uri row)) " has no content.")
                             {:server server :uri (:uri row)})))
 
         blob

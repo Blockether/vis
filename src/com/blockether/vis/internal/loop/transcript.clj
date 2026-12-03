@@ -2466,7 +2466,7 @@
       (if (map? normalized)
         normalized
         (do (report-tool-protocol-leak! ::tool-input-not-an-object
-                                        {:type (str (type normalized)) :value (pr-str normalized)})
+                                        {:type (str (type normalized)) :value (wire/json-str normalized)})
             {})))))
 
 (defn normalize-tool-calls

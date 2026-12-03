@@ -9,7 +9,8 @@
    the visibility of a tool, the validation of a view resource, the Content Security
    Policy and the frame permissions, and the envelope. It does no I/O."
   (:require [clojure.string :as str]
-            [com.blockether.vis.contract.document :as document])
+            [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.wire :as wire])
   (:import (java.nio.charset StandardCharsets)
            (java.util Base64)))
 
@@ -133,13 +134,13 @@
    the media type is not [[mime-type]], or the content has no text."
   [uri result]
   (when-not (and (string? uri) (str/starts-with? uri "ui://"))
-    (invalid! (str "An MCP App resource URI must use the ui:// scheme: " (pr-str uri)) {:uri uri}))
+    (invalid! (str "An MCP App resource URI must use the ui:// scheme: " (wire/json-str uri)) {:uri uri}))
   (let [contents (filter map? (get result "contents"))
         content (or (first (filter #(= uri (get % "uri")) contents)) (first contents))
         _ (when-not content (invalid! (str "The MCP App resource " uri " has no content.") {:uri uri}))
         media (get content "mimeType")
         _ (when-not (= (normal-media-type mime-type) (normal-media-type media))
-            (invalid! (str "The MCP App resource " uri " has the media type " (pr-str media) ", not "
+            (invalid! (str "The MCP App resource " uri " has the media type " (wire/json-str media) ", not "
                            mime-type ".")
                       {:uri uri :media-type media}))
         html (cond (string? (get content "text")) (get content "text")
@@ -199,5 +200,5 @@
   [tools tool-name]
   (let [tool (first (filter #(= tool-name (get % "name")) tools))]
     (cond (not (string? tool-name)) "tools/call needs a tool name."
-          (nil? tool) (str "The server has no tool " (pr-str tool-name) ".")
-          (not (app-callable? tool)) (str "The tool " (pr-str tool-name) " is not visible to apps."))))
+          (nil? tool) (str "The server has no tool " (wire/json-str tool-name) ".")
+          (not (app-callable? tool)) (str "The tool " (wire/json-str tool-name) " is not visible to apps."))))

@@ -23,6 +23,7 @@
             [clojure.string :as str]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.contract.config :as contract-config]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.gateway.discovery :as discovery]
             [com.blockether.vis.internal.gateway.runtime :as gateway-runtime]
@@ -37,7 +38,6 @@
            [java.nio.file CopyOption FileVisitResult Files LinkOption OpenOption Path
             SimpleFileVisitor StandardCopyOption StandardOpenOption]
            [java.nio.file.attribute BasicFileAttributes FileAttribute]
-           [java.security MessageDigest]
            [java.util.concurrent TimeUnit]
            [java.util.concurrent.locks ReentrantLock]))
 
@@ -1173,25 +1173,11 @@
                     ["pyproject.toml" "setup.cfg" "setup.py"])]
              [path (.lastModified source)])))))
 
-(defn- update-digest!
-  "Add `part` to `digest` with a kind and length prefix, so two values never share input.
-   A sequential part adds its items. A string adds its UTF-8 bytes, other values `pr-str`."
-  [^MessageDigest digest part]
-  (if (sequential? part)
-    (do (.update digest (util/utf8 (str "[" (count part) ":")))
-        (doseq [item part]
-          (update-digest! digest item)))
-    (let [^bytes data (util/utf8 (if (string? part) part (pr-str part)))]
-      (.update digest (util/utf8 (str (if (string? part) "s" "v") (alength data) ":")))
-      (.update digest data))))
-
 (defn- digest-parts
-  "Lowercase-hex SHA-256 of `parts`. A string is hashed as it is: `pr-str` escaped a
-   500 KB `uv.lock` one character at a time on every extension load."
+  "Hash the canonical JSON arrays of preparation inputs. An old stamp misses once;
+   a successful preparation or shared check writes the new digest."
   ^String [parts]
-  (let [digest (util/sha256-digest)]
-    (update-digest! digest parts)
-    (util/bytes->hex (.digest digest))))
+  (util/sha256-hex (wire/json-str parts)))
 
 (defn- file-text
   "The contents of `file`, if it exists."

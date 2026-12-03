@@ -232,9 +232,9 @@
   (throw (ex-info (str "STRINGS-ONLY boundary violation: "
                        (name kind)
                        " "
-                       (pr-str x)
+                       (wire/json-str x)
                        (if (seq path)
-                         (str " at path " (pr-str (vec path)))
+                         (str " at path " (wire/json-str (vec path)))
                          (when (= :non-string-key kind) " at the TOP-LEVEL map key"))
                        " cannot cross Clojure->Python. Build boundary maps with"
                        " string keys and stringify enum values at the source."

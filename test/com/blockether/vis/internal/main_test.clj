@@ -926,7 +926,13 @@
                    (let [text (str/join "\n" @lines)]
                      (expect (str/includes? text "stdout"))
                      (expect (str/includes? text "hello"))
-                     (expect (not (str/includes? text "nil")))))))
+                     (expect (not (str/includes? text "nil"))))))
+             (it "prints structured trace data as JSON"
+                 (let [lines (atom [])]
+                   (with-redefs [commandline/stdout! #(swap! lines conj %)]
+                     (#'main/print-pretty-trace-chunk!
+                      {:phase :tool-start :tool-event {:status :running}}))
+                   (expect (str/includes? (str/join "\n" @lines) "{\"status\":\"running\"}")))))
 
 (def ^:private city-schema
   {"type" "object"
@@ -1031,7 +1037,7 @@
       (expect (str/starts-with? (first (:schema-errors (#'main/read-json-schema-arg
                                                         "{\"pattern\": \"([\"}")))
                                 "invalid regular expression"))
-      (expect (= ["cannot resolve $ref \"#/$defs/x\" (only references inside the schema resolve)"]
+      (expect (= ["cannot resolve $ref \"#\\/$defs\\/x\" (only references inside the schema resolve)"]
                  (:schema-errors (#'main/read-json-schema-arg "{\"$ref\": \"#/$defs/x\"}"))))
       (expect (= 1
                  (count (:schema-errors (#'main/read-json-schema-arg

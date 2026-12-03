@@ -747,7 +747,8 @@
         (expect (not= (digest ["ab" "c"]) (digest ["a" "bc"])))
         (expect (not= (digest [["a"] "b"]) (digest ["a" ["b"]])))
         (expect (not= (digest ["1"]) (digest [1])))
-        (expect (= (digest ["a" 1 nil]) (digest ["a" 1 nil])))))
+        (expect (= "0ae764bffd3a17b6454c8d9ebf712311d9b92efce67a4e4ea4f095fc05ed0122"
+                   (digest ["a" 1 nil])))))
   ;; A container image holds a prepared, read-only environment; a failed stamp must not fail it.
   (it "prepares a read-only environment with the uv check alone"
       (python-runtime/ensure-library!)

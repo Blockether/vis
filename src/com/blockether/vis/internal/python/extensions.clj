@@ -2635,7 +2635,7 @@
 
                      (some? (get res "data"))
                      (assoc :slash/data (get res "data")))
-        :else {:slash/status :ok :slash/title (pr-str res)}))
+        :else {:slash/status :ok :slash/title (wire/json-str res)}))
 
 (defn- app-hook-adapter
   "`:ext/app-hook-fn` for the `app_hook` callable that `extension_bootstrap.py` adds to
@@ -3146,7 +3146,7 @@
   (when (some? v)
     (let [raw (str v)]
       (or (config-validation/normalize-api-style raw)
-          (throw (ex-info (str "provider api_style " (pr-str raw)
+          (throw (ex-info (str "provider api_style " (wire/json-str raw)
                                " names no wire dialect - use one of "
                                (str/join ", " config-validation/api-style-values))
                           {:api-style raw :accepted config-validation/api-style-values}))))))
@@ -3293,13 +3293,13 @@
   [v]
   (when (some? v)
     (when-not (map? v)
-      (throw (ex-info (str "provider model pricing must be a dict of rates, got " (pr-str v))
+      (throw (ex-info (str "provider model pricing must be a dict of rates, got " (wire/json-str v))
                       {:type ::invalid-pricing :pricing v})))
     (not-empty (reduce-kv (fn [acc k rate]
                             (if (and (number? rate) (not (neg? (double rate))))
                               (assoc acc (wire/engine-key k) (double rate))
-                              (throw (ex-info (str "provider model pricing rate " (pr-str k)
-                                                   " must be a non-negative number, got " (pr-str
+                              (throw (ex-info (str "provider model pricing rate " (wire/json-str k)
+                                                   " must be a non-negative number, got " (wire/json-str
                                                                                             rate))
                                               {:type ::invalid-pricing :key k :rate rate}))))
                           {}
@@ -4338,7 +4338,7 @@
         (cond location
               [(str "tool.vis.project " shown " " location ".")
                (str "Check project = "
-                    (pr-str (paths/abbreviate-home declared))
+                    (wire/json-str (paths/abbreviate-home declared))
                     " in "
                     (.getName entry)
                     ".")

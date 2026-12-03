@@ -248,7 +248,7 @@
         (when (< 1 (count named))
           (throw (ex-info (str caller
                                ": "
-                               (pr-str wanted)
+                               (wire/json-str wanted)
                                " names "
                                (count named)
                                " attachments. Use one id: "
@@ -284,7 +284,7 @@
     (when (and (some? version) (not= version actual))
       (throw (ex-info (str caller
                            ": attachment "
-                           (pr-str (:id row))
+                           (wire/json-str (:id row))
                            " is version "
                            actual
                            ", not "
@@ -329,13 +329,13 @@
         (throw (ex-info (if (zero? n)
                           (str caller
                                ": unknown id or filename "
-                               (pr-str wanted)
+                               (wire/json-str wanted)
                                (if (= caller "show_attachment")
                                  "; local image: show_attachment(attach(path))."
                                  "; use list_attachments()."))
                           (str caller
                                ": "
-                               (pr-str wanted)
+                               (wire/json-str wanted)
                                " has no version "
                                version
                                " (versions: "
@@ -358,7 +358,7 @@
   [att]
   (if-not (and (str/starts-with? (str (:media-type att)) "image/")
                (not (str/blank? (str (:base64 att)))))
-    (throw (ex-info (str "show_attachment: " (pr-str (:filename att)) " is not an image.") {}))
+    (throw (ex-info (str "show_attachment: " (wire/json-str (:filename att)) " is not an image.") {}))
     (do (when (= "user" (attachments/attachment-audience att))
           (mpl-capture/queue-reinspection! att))
         [(str (:id att)) (str (:filename att)) (str (:media-type att)) (long (or (:size att) 0))])))
@@ -380,7 +380,7 @@
   [caller row]
   (when (= "reference" (:storage row))
     (throw (ex-info (str caller
-                         ": " (pr-str (str (:filename row)))
+                         ": " (wire/json-str (str (:filename row)))
                          " is a reference to " (:path row)
                          " (" (long (or (:size row) 0))
                          " bytes). The file is larger than the attachment limit, so Vis kept"
@@ -578,14 +578,8 @@
   [raw]
   (let [audience (if (nil? raw) "both" (some-> (when (string? raw) raw) str/trim str/lower-case))]
     (when-not (#{"both" "user" "model"} audience)
-      (let [shown (cond (and (string? raw) (not (str/includes? raw "'")))
-                        (let [quoted (pr-str raw)]
-                          (str "'" (str/replace (subs quoted 1 (dec (count quoted))) "\\\"" "\"") "'"))
-                        (true? raw) "True"
-                        (false? raw) "False"
-                        :else (wire/json-str raw))]
-        (throw (ex-info (str "attach: audience must be 'both', 'user' or 'model', got " shown)
-                        {:file/error-type "ValueError" :attachment/argument "audience"}))))
+      (throw (ex-info (str "attach: audience must be 'both', 'user' or 'model', got " (wire/json-str raw))
+                      {:file/error-type "ValueError" :attachment/argument "audience"})))
     audience))
 
 (defn validate-attach-options
@@ -754,7 +748,7 @@
                                  (bigint (str/replace digits "_" "")))
              :else (throw (IllegalArgumentException.)))
        (catch IllegalArgumentException _
-         (throw (ex-info (str caller ": version must be an integer, got " (pr-str version))
+         (throw (ex-info (str caller ": version must be an integer, got " (wire/json-str version))
                          {:file/error-type (if (or (number? version) (string? version))
                                              "ValueError"
                                              "TypeError")})))))
@@ -889,7 +883,7 @@
 
          (if attachment
            (:base64 attachment)
-           (throw (ex-info (str "read_attachment: bytes unavailable for " (pr-str (str target)) ".")
+           (throw (ex-info (str "read_attachment: bytes unavailable for " (wire/json-str (str target)) ".")
                            {:type ::attachment-not-found}))))))
    "__vis_reinspect_attachment__"
    (attachment-read-tool
@@ -910,7 +904,7 @@
            (if-let [a (when-let [reader mpl-capture/*attachment-reader*]
                         ((:reinspect reader) (str id)))]
              [(str (:id a)) (str (:filename a)) (str (:media-type a)) (long (or (:size a) 0))]
-             (throw (ex-info (str "show_attachment: " (pr-str (:filename row)) " is not an image.")
+             (throw (ex-info (str "show_attachment: " (wire/json-str (:filename row)) " is not an image.")
                              {:type ::not-an-image})))))))})
 
 (defn ^:no-doc extension-host-doors

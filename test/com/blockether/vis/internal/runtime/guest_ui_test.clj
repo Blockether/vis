@@ -5,8 +5,7 @@
             [com.blockether.vis.contract.view :as view]
             [com.blockether.vis.internal.runtime.guest-ui :as ui]
             [lazytest.core :refer [defdescribe expect it]])
-  (:import [java.io PushbackReader StringReader]
-           [java.util Base64]))
+  (:import [java.util Base64]))
 
 (def ^:private expected-builders
   '{vis.ui #{app badge board button canvas card chart checkbox code collapsible compare datetime
@@ -26,26 +25,6 @@
 
 (def ^:private host-app-verbs '#{state events changed patch close})
 
-(defn- source-forms
-  []
-  (with-open [r (PushbackReader. (StringReader. (ui/clojure-source)))]
-    (binding [*read-eval* false]
-      (into [] (take-while #(not= ::eof %)) (repeatedly #(read r false ::eof))))))
-
-(defn- defns
-  [forms]
-  (second (reduce (fn [[namespace result] form]
-                    (case (first form)
-                      ns
-                      [(second form) result]
-
-                      defn
-                      [namespace (update result namespace (fnil conj #{}) (second form))]
-
-                      [namespace result]))
-                  [nil {}]
-                  forms)))
-
 (defn- python-builder?
   [source path]
   (let [[domain part] (drop 2 (str/split path #"\."))]
@@ -61,6 +40,31 @@
              (re-find (re-pattern (str "(?m)^    " part ": Final = staticmethod\\("))
                       class-source)))
       (re-find (re-pattern (str "(?m)^" domain ": Final")) source))))
+
+(defn- eval-builders
+  [checks]
+  (let [prefix
+        (str (gensym "guest-ui-"))
+
+        kernel
+        (create-ns (symbol prefix))
+
+        rename-vis
+        (fn [source]
+          (str/replace source #"(?<![a-z.-])vis(?=[./\s)])" prefix))]
+
+    (try (binding [*ns* kernel] (refer 'clojure.core))
+         (intern kernel
+                 'call
+                 (fn [_ rule request]
+                   (ui/media-reply rule request)))
+         (load-string (rename-vis (str (ui/clojure-source) "\n" checks)))
+         (finally (doseq [one
+                          (all-ns)
+
+                          :when (str/starts-with? (str (ns-name one)) prefix)]
+
+                    (remove-ns (ns-name one)))))))
 
 (defdescribe
   generated-builders
@@ -78,50 +82,21 @@
         (doseq [path paths]
           (expect (python-builder? python path) path))))
   (it "defines the builders and leaves the five live app verbs to the host"
-      (let [forms
-            (source-forms)
-
-            actual
-            (defns forms)
-
-            builders
-            (for [[head _ doc & arities]
-                  forms
-
-                  :when (= 'defn head)]
-
-              [doc arities])]
-
-        (expect (= expected-builders actual))
+      (let [actual
+            (eval-builders
+              "(let [prefix (str (ns-name *ns*))]
+                  (into {} (for [n (all-ns) :let [name (str (ns-name n))]
+                                :when (clojure.string/starts-with? name (str prefix \".ui\"))]
+                             [(symbol (str \"vis\" (subs name (count prefix))))
+                              (into {} (keep (fn [[sym v]]
+                                  (when (:arglists (meta v)) [sym (select-keys (meta v) [:doc :arglists])])))
+                                (ns-publics n))])))")]
+        (expect (= expected-builders (update-vals actual (comp set keys))))
         (expect (not-any? (get actual 'vis.ui) host-app-verbs))
-        (doseq [[doc arities] builders]
+        (doseq [definitions (vals actual)
+                {:keys [doc arglists]} (vals definitions)]
           (expect (and (string? doc) (not (str/blank? doc))))
-          (expect (every? vector?
-                          (if (vector? (first arities)) (take 1 arities) (map first arities))))))))
-
-(defn- eval-builders
-  [checks]
-  (let [prefix
-        (str (gensym "guest-ui-"))
-
-        kernel
-        (create-ns (symbol prefix))
-
-        rename-vis
-        (fn [source]
-          (str/replace source #"(?<![a-z.-])vis(?=[./\s)])" prefix))]
-
-    (try (intern kernel
-                 'call
-                 (fn [_ rule request]
-                   (ui/media-reply rule request)))
-         (load-string (rename-vis (str (ui/clojure-source) "\n" checks)))
-         (finally (doseq [one
-                          (all-ns)
-
-                          :when (str/starts-with? (str (ns-name one)) prefix)]
-
-                    (remove-ns (ns-name one)))))))
+          (expect (every? vector? arglists))))))
 
 (defdescribe
   generated-builder-results

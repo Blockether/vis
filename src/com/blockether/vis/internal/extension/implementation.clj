@@ -3,6 +3,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.session.runtime :as runtime])
   (:import [java.io File InputStream]
            [java.nio ByteBuffer]
@@ -21,7 +22,7 @@
   [id]
   (try (runtime/require-available! id)
        (catch clojure.lang.ExceptionInfo e
-         (refuse! (str "Runtime " (pr-str id) " is not available in this gateway.") (ex-data e)))))
+         (refuse! (str "Runtime " (wire/json-str id) " is not available in this gateway.") (ex-data e)))))
 
 (defn regular-file!
   "Return a regular file. Do not follow links inside the package."

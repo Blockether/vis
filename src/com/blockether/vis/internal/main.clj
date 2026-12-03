@@ -432,7 +432,7 @@
 
              (if (seq missing)
                {:errors (mapv #(str "cannot resolve $ref "
-                                    (pr-str %)
+                                    (wire/json-str %)
                                     " (only references inside the schema resolve)")
                               missing)}
                {:compiled compiled}))
@@ -705,7 +705,7 @@
         (boolean (or config mdl provider))
 
         prompt-s
-        (if (string? prompt) prompt (pr-str prompt))
+        (if (string? prompt) prompt (wire/json-str prompt))
 
         ;; Forward only chunks with an iteration position, as the progress
         ;; tracker did. Nothing here reads a timeline, so none is built: the
@@ -905,7 +905,7 @@
   (cond (string? k) k
         (keyword? k) (name k)
         (symbol? k) (str k)
-        :else (pr-str k)))
+        :else (wire/json-str k)))
 
 (defn- json-safe
   [x]
@@ -956,10 +956,10 @@
 
 (defn- trace-value-str
   [x]
-  (try (pr-str (trace-safe x))
-       (catch Throwable t (str "#<unprintable " (type t) ": " (.getMessage t) ">"))))
+  (try (wire/json-str (trace-safe x))
+       (catch Throwable t (wire/json-str {:type (.getName (class t)) :message (ex-message t)}))))
 
-(defn- trace-pr-str
+(defn- trace-json-str
   [x]
   (let [s
         (trace-value-str x)
@@ -989,7 +989,7 @@
                           (str "\n" (trace-indent (str "hint: " hint))))
                         (when-let [trace (:trace err)]
                           (str "\n" (trace-indent trace))))
-        (some? err) (trace-pr-str err)
+        (some? err) (trace-json-str err)
         :else nil))
 
 (defn- print-full-trace-json-frame!
@@ -1228,7 +1228,7 @@
                                               (or (some-> chunk
                                                           :event
                                                           :error)
-                                                  (trace-pr-str (:error chunk))))))
+                                                  (trace-json-str (:error chunk))))))
 
       :reasoning
       ;; Discrete one-shot render: only fires once per iteration when
@@ -1276,7 +1276,7 @@
       :tool-start
       (commandline/stdout! (str head
                                 (trace-title "⚙" "tool")
-                                (pretty-block "event" (trace-pr-str (:tool-event chunk)))))
+                                (pretty-block "event" (trace-json-str (:tool-event chunk)))))
 
       :form-result
       (commandline/stdout!
@@ -1301,17 +1301,17 @@
              (if (:done? chunk) (trace-ok "✓ turn complete") (trace-title "·" "iteration complete"))
              (when-let [final (:final chunk)]
                (pretty-block "final"
-                             (trace-pr-str (select-keys final [:status :iteration-count]))))))
+                             (trace-json-str (select-keys final [:status :iteration-count]))))))
 
       :iteration-error
       (commandline/stdout!
         (str head
              (trace-bad "✗ iteration error")
-             (pretty-block "error" (or (trace-error-summary (:error chunk)) (trace-pr-str chunk)))))
+             (pretty-block "error" (or (trace-error-summary (:error chunk)) (trace-json-str chunk)))))
 
       (commandline/stdout! (str head
                                 (trace-title "•" (name (or phase :unknown)))
-                                (pretty-block "chunk" (trace-pr-str chunk)))))))
+                                (pretty-block "chunk" (trace-json-str chunk)))))))
 
 (defn- trace-final-summary-prose
   "Human prose for the pretty terminal trace footer. Keep raw maps for the
@@ -2205,7 +2205,7 @@
                            (System/exit (int (doctor/exit-code msgs))))
           ;; Without rows every snapshot would look orphaned.
           (nil? db-info) (do (commandline/stderr! (str "vis-agent: cannot open the database "
-                                                       (pr-str (:path db-spec))
+                                                       (wire/json-str (:path db-spec))
                                                        "; nothing was purged."))
                              (System/exit 1))
           :else (let [{:keys [purged count bytes reclaimed-bytes] :as report}
@@ -2514,7 +2514,7 @@
    trailing expression is never echoed."
   [ctx code]
   (let [{:keys [error]} (env/run-python-block ctx code)]
-    (if error (do (commandline/stdout! (or (:message error) (pr-str error))) 1) 0)))
+    (if error (do (commandline/stdout! (or (:message error) (wire/json-str error))) 1) 0)))
 
 (defn- python-repl!
   "Minimal interactive REPL over one persistent standalone sandbox `ctx`.
@@ -3759,7 +3759,7 @@
     (doseq [provider providers]
       (startup-measure-line! "provider"
                              (str "id=" (:provider/id provider))
-                             (str "label=" (pr-str (:provider/label provider)))))))
+                             (str "label=" (wire/json-str (:provider/label provider)))))))
 
 (defn -main
   "Initialize the closed distribution, walk the command tree, dispatch.

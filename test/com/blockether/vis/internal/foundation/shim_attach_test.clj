@@ -1169,7 +1169,7 @@
                                     "source, filename, kind, media_type, label, audience.")}
                     {"kind" "TypeError" "message" "attach: label must be a string."}
                     {"kind" "ValueError" "argument" "audience"
-                     "message" "attach: audience must be 'both', 'user' or 'model', got 'invalid'"}]
+                     "message" "attach: audience must be 'both', 'user' or 'model', got \"invalid\""}]
                    (mapv #(get % "error") lines)))
         (expect (empty? (:attachments out))))))
 

@@ -292,7 +292,7 @@
    `foundation.mcp.core/canonical-name`), so it cannot leave the directory."
   ^java.io.File [server-name]
   (when-not (re-matches #"[a-z0-9]+(?:-[a-z0-9]+)*" (str server-name))
-    (throw (ex-info (str "MCP server name is not canonical: " (pr-str server-name))
+    (throw (ex-info (str "MCP server name is not canonical: " (wire/json-str server-name))
                     {:type :mcp/invalid-name :server server-name})))
   (io/file (paths/vis-home) "mcp-tokens" (str server-name ".client-secret.json")))
 

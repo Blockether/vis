@@ -34,6 +34,10 @@
               (f))
             (finally (when-not registered? (extension/deregister-extension! "foundation-mcp"))))))])
 
+(defdescribe mcp-child-form-test
+  (it "keeps a slash in a Python subscript"
+      (expect (= "server[\"a/b\"]" (#'mcp/child-form "server" "a/b" #{"a_b"})))))
+
 (defdescribe
   mcp-sandbox-name-test
   "Regression: every string the MODEL reads has to name the binding it can type.

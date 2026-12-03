@@ -5,6 +5,7 @@
    child environments, and replaced only by an explicit environment rebuild.
    Enforcement and context both derive from this value."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.util :as util]
@@ -68,7 +69,7 @@
 
         refuse
         (fn [why]
-          (throw (ex-info (str "Extension '" ext-name "' grant " (pr-str path) " " why ".")
+          (throw (ex-info (str "Extension '" ext-name "' grant " (wire/json-str path) " " why ".")
                           {:type ::bad-grant :extension ext-name :path path})))]
 
     (when-not (util/non-blank-string? path) (refuse "needs a path"))

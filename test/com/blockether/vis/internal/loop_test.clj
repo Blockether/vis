@@ -12373,7 +12373,8 @@
             (expect (not (::loop-errors/fatal-iteration-error result)))
             (expect (= :svar.llm/max-tokens-exceeded (get-in iteration-error [:data :type])))
             (expect (= "max_output_tokens" (get-in iteration-error [:data :reason])))
-            (expect (str/includes? feedback ":llm-provider/output-budget-exhausted")))))))
+            (expect (= "llm-provider/output-budget-exhausted"
+                       (get (json/read-json (nth (str/split-lines feedback) 2)) "type"))))))))
 
 (defdescribe
   provider-classification-survives-normalization-test
@@ -13187,10 +13188,7 @@
 
                   (expect (some? leak))
                   (expect (= :warn (:level leak)))
-                  (expect (str/includes? (str (-> leak
-                                                  :data
-                                                  :value))
-                                         "</invoke>"))))))
+                  (expect (= "</invoke>" (json/read-json (get-in leak [:data :value]))))))))
 
 ;; GitHub Copilot bills a request as a FULL premium interaction unless the
   ;; caller marks it `X-Initiator: agent` (a MISSING header means `user`), and

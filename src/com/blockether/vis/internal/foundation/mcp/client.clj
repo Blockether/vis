@@ -49,6 +49,7 @@
             [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.foundation.mcp.apps :as apps]
             [com.blockether.vis.internal.foundation.mcp.body :as body]
@@ -1511,7 +1512,7 @@
     :sse
     (start-sse! name spec)
 
-    (throw (ex-info (str "MCP: unknown transport " (pr-str transport))
+    (throw (ex-info (str "MCP: unknown transport " (wire/json-str transport))
                     {:type :mcp/config :server name}))))
 
 (defn- initialize-request

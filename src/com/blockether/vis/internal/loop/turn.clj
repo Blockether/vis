@@ -7,6 +7,7 @@
             [com.blockether.anomaly.core :as anomaly]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.content :as content-contract]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.attachment.audio-transcribe :as audio-transcribe]
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.storage :as attachment-storage]
@@ -74,7 +75,7 @@
         (string? body) body
         (and (vector? body) (every? content-contract/block-valid? body)) (content/text-projection
                                                                            body)
-        :else (pr-str body)))
+        :else (wire/json-str body)))
 
 (defn- slash-result->answer-markdown
   "Build the prose Markdown carried by a slash result's canonical prose block."
@@ -231,7 +232,7 @@
             (if (= "error" (get res "status"))
               {:error (or message "The automation callback failed.")}
               {:answer (or message "[SILENT]")}))
-          :else {:answer (pr-str res)})))
+          :else {:answer (wire/json-str res)})))
 
 (def ^:private AUTOMATION_SETTLE_MS
   "Time that a stopped automation callback gets to end before its turn ends."
@@ -1292,7 +1293,7 @@
                                           root-resolved-model
                                           reasoning-effort))
           _ (when (and (some? reasoning-effort) (nil? (:effective reasoning-effort-resolution)))
-              (throw (ex-info (str "Reasoning effort " (pr-str reasoning-effort)
+              (throw (ex-info (str "Reasoning effort " (wire/json-str reasoning-effort)
                                    " is unsupported for " (some-> root-provider
                                                                   name)
                                    "/" root-model

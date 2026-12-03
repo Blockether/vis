@@ -640,7 +640,7 @@
               (vector? s) (content/answer-content s)
               (string? s) {:answer s}
               (nil? s) {:answer ""}
-              :else {:answer (pr-str s) :vis/coerced? true})
+              :else {:answer (wire/json-str s) :vis/coerced? true})
 
         answer-text
         (cond (and (map? value) (string? (:answer value))) (:answer value)
@@ -1634,7 +1634,7 @@
     (str "[Iteration "
          (:iteration llm-provider-error)
          "]\n"
-         ";; llm-provider-error =\n" (pr-str llm-provider-error)
+         ";; llm-provider-error =\n" (wire/json-str llm-provider-error)
          "\n" (when (output-budget-exhausted? iteration-error-data)
                 (str "Original request: " user-request)))))
 
