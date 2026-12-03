@@ -8661,8 +8661,13 @@
                   whole
                   (wire/parse-json (slurp (io/resource "vis-contract/fixtures/activity.json")))
 
-                  settled
+                  expected
                   (-> whole
+                      (assoc-in ["rows" 0 "fallback"] {"headline" "Searched" "object" "18 matches"})
+                      (assoc-in ["rows" 1 "fallback"] {"headline" "suite"}))
+
+                  settled
+                  (-> expected
                       (assoc "state" "succeeded")
                       (assoc-in ["rows" 1 "state"] "succeeded")
                       (assoc "counts" {"running" 0 "succeeded" 2 "failed" 0 "cancelled" 0}))
@@ -8693,7 +8698,7 @@
                          read-back
                          (atom [])]
 
-                     (expect (= whole (get first-frame "activity")))
+                     (expect (= expected (get first-frame "activity")))
                      (expect (not (contains? first-frame "row_ids")))
                      (expect (= ["call-1" "call-2"] (get second-frame "row_ids")))
                      (expect (= [(get-in settled ["rows" 1])]
@@ -8703,7 +8708,7 @@
                                     (swap! read-back conj event)
                                     nil)
                                   nil)
-                     (expect (= [whole settled] (mapv #(get % "activity") (activities @read-back))))
+                     (expect (= [expected settled] (mapv #(get % "activity") (activities @read-back))))
                      (expect (not-any? #(contains? % "row_ids") @read-back)))
                    (finally (future-cancel pump))))))))))
 

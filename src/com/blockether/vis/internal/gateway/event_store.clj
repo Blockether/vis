@@ -40,6 +40,14 @@
             (.compareAndSet ^AtomicLong inline-bytes held (+ held n)) true
             :else (recur)))))
 
+(defn- document-bytes ^bytes [event]
+  (.getBytes (storage-codec/json-document event) StandardCharsets/UTF_8))
+
+(defn decoded-size
+  "Byte count of the uncompressed document used to size replay pages."
+  ^long [event]
+  (alength (document-bytes event)))
+
 (defn write-event!
   "Persist before publishing the descriptor. Failed writes declare a replay gap."
   [event]
@@ -51,7 +59,7 @@
           block-id
           (assoc "block_id" block-id))]
 
-    (try (let [document (.getBytes (storage-codec/json-document event) StandardCharsets/UTF_8)
+    (try (let [document (document-bytes event)
                ^bytes frozen (storage-codec/encode-document document)
                size (alength frozen)
                decoded-size (alength document)]

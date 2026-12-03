@@ -108,6 +108,41 @@ it('replaces a cached running headline with the latest gateway headline', async 
   expect(screen.queryByText('Reading')).toBeNull();
 });
 
+it('keeps each invocation once when a new live page splits a cached group', async () => {
+  const first = groupPage(ids[2]);
+  const [read, other] = first.rows;
+  const cached = {
+    ...first,
+    rows: [{ ...read, id: 'group', operation: 'inspect', children: [read, other] }],
+  };
+  const load = vi.fn(async (_id: string, after: number) => groupPage(ids[2], after));
+  const source = { load };
+  const paint = (activity: typeof first) => (
+    <ActivityHistoryContext.Provider value={source}>
+      <ActivityPanel activity={activity} />
+    </ActivityHistoryContext.Provider>
+  );
+  const view = render(paint(cached));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  await waitFor(() => expect(document.querySelector('[data-activity-row="0:op-3"]')).not.toBeNull());
+  const group = '[data-activity-row="0:group"]';
+  const toggle = document.querySelector<HTMLElement>(`${group} [data-disclosure-toggle]`)!;
+  fireEvent.click(toggle);
+  expect(document.querySelector(`${group} [data-activity-row="0:op-1"]`)).not.toBeNull();
+  load.mockImplementation(() => new Promise(() => {}));
+  const latest = structuredClone(first);
+  latest.history!.revision++;
+  latest.history!.next_after = read.sequence;
+  latest.rows = [{ ...read, fallback: { headline: 'Newest read' } }];
+  view.rerender(paint(latest));
+  expect(document.querySelector(`${group} [data-activity-row="0:op-1"]`)).toBeNull();
+  expect(document.querySelector(`${group} [data-activity-row="0:op-2"]`)).not.toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Read ×2/ }));
+  expect(screen.getByText('Newest read')).toBeVisible();
+  expect(document.querySelectorAll('[data-activity-row="0:op-1"]')).toHaveLength(1);
+  expect(document.querySelector('[data-activity-row="0:op-3"]')).not.toBeNull();
+});
+
 it('keeps offline Copy available and explains how to retry incomplete history', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });

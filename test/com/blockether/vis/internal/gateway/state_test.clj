@@ -9421,24 +9421,26 @@
 (defdescribe
   transcript-iteration-wire-test
   (it "stamps old inline receipts and replaces a stale headline when their form ends"
-      (let [iteration
+      (let [row {:id "old-1" :sequence 1 :presenter "observation" :signal "observation"
+                 :summary "source" :resources [] :evidence []}
+            counts {:running 0 :succeeded 0 :failed 0 :cancelled 0}
+            iteration
             {:forms [{:success? true
                       :activity {:state "succeeded"
-                                 :rows [{:operation "grep" :summary "source" :state "succeeded"}]}}
+                                 :counts (assoc counts :succeeded 1)
+                                 :rows [(assoc row :operation "grep" :state "succeeded")]}}
                      {:error {:message "Cannot read source"}
                       :activity {:state "running"
-                                 :counts {:running 1 :failed 0}
-                                 :rows [{:operation "cat"
-                                         :summary "source"
-                                         :state "running"
-                                         :fallback {:headline "Reading"}}]}}]}
+                                 :counts (assoc counts :running 1)
+                                 :rows [(assoc row :operation "cat" :state "running"
+                                                   :fallback {:headline "Reading"})]}}]}
 
             [done failed]
             (map :activity (:forms (#'state/with-display-iteration iteration)))]
 
         (expect (= {:headline "Searched" :object "source"} (get-in done [:rows 0 :fallback])))
         (expect (= "failed" (get-in failed [:rows 0 :state])))
-        (expect (= {:running 0 :failed 1} (:counts failed)))
+        (expect (= (assoc counts :failed 1) (:counts failed)))
         (expect (= {:headline "Read failed" :object "source"}
                    (get-in failed [:rows 0 :fallback])))))
   (it "keeps typed history and removes provider prose, including an empty presentation"

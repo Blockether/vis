@@ -4,6 +4,7 @@
    Wrapper-entry sequence owns row placement and terminal events update rows in place."
   (:require [com.blockether.vis.internal.activity.event :as event]
             [com.blockether.vis.internal.activity.presenter :as presenter]
+            [com.blockether.vis.contract.activity :as contract]
             [com.blockether.vis.contract.wire :as wire]))
 
 (def empty-state
@@ -491,6 +492,15 @@
              (seq (get row children))
              (update children #(mapv stamp %)))))]
       (update projection (k :rows) #(mapv stamp %)))))
+
+(defn stamp-fallbacks-if-valid
+  "Return the stamped page if it fits the Activity contract, or the original page."
+  ([projection] (stamp-fallbacks-if-valid projection projection))
+  ([original refreshed]
+   (let [stamped (stamp-fallbacks refreshed)]
+     (if (or (= original stamped) (contract/valid-projection? stamped))
+       stamped
+       original))))
 
 (defn settle-inline
   "Close an old inline receipt left running when its stored form ended."

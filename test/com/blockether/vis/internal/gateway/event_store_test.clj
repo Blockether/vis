@@ -1,5 +1,7 @@
 (ns com.blockether.vis.internal.gateway.event-store-test
-  (:require [com.blockether.vis.internal.gateway.state :as state]
+  (:require [com.blockether.vis.contract.activity :as contract]
+            [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.turn-archive :as archive]
             [com.blockether.vis.internal.gateway.event-store :as store]
@@ -21,6 +23,48 @@
       (fn []
         (try (f sid registry) (finally (#'state/drop-session! sid)))))))
 
+(defn- legacy-activity [summary]
+  {"state" "running" "counts" {"running" 2 "succeeded" 0 "failed" 0 "cancelled" 0}
+   "rows" (mapv (fn [n] {"id" (str "read-" n) "sequence" n "operation" "cat"
+                         "presenter" "observation" "signal" "observation" "state" "running"
+                         "summary" summary "resources" [] "evidence" []})
+                 [1 2])
+   "history" {"id" (str (random-uuid)) "revision" 1 "total" 2 "after" 0 "next_after" nil}})
+
+(defn- append-legacy-activity! [sid receipt]
+  (with-redefs-fn {#'state/with-activity-fallbacks identity}
+    #(state/append-event! sid "block.activity" {"form_index" 0 "activity" receipt})))
+
+(defdescribe legacy-activity-replay-bounds-test
+  (it "keeps a valid two-row Activity page at the contract byte target decodable"
+      (with-replay
+        (fn [sid _]
+          (let [base (legacy-activity "")
+                left (- contract/page-byte-target (count (wire/json-str base)))
+                receipt (assoc-in base ["rows" 0 "summary"] (apply str (repeat left \x)))]
+            (expect (= contract/page-byte-target (count (wire/json-str receipt))))
+            (expect (some? (contract/from-wire receipt)))
+            (append-legacy-activity! sid receipt)
+            (let [frame (first (:events (state/events-page sid 0 :full)))]
+              (expect (= "block.activity" (get frame "type")))
+              (expect (some? (contract/from-wire (get frame "activity"))))
+              (expect (= (mapv #(get % "id") (get receipt "rows"))
+                         (mapv #(get % "id") (get-in frame ["activity" "rows"])))))))))
+  (it "does not grow a selected replay page beyond its stored byte budget"
+      (with-replay
+        (fn [sid _]
+          (let [first-frame (append-legacy-activity! sid (legacy-activity "small"))
+                second-frame (state/append-event! sid "block.output" {:output "end"})
+                size #(count (storage-codec/json-document %))
+                cap (+ (size first-frame) (size second-frame))
+                {:keys [descriptors]} (state/subscribe-replay! sid "bounded" (fn [_]) 0 :full)]
+            (binding [state/*replay-page-bytes* cap]
+              (doseq [result [(state/read-replay-page! sid descriptors) (state/events-page sid 0 :full)]]
+                (let [events (:events result)]
+                  (expect (= ["block.activity" "block.output"] (mapv #(get % "type") events)))
+                  (expect (<= (reduce + (map size events)) cap))
+                  (expect (some? (contract/from-wire (get (first events) "activity"))))))))))))
+
 (defdescribe
   activity-replay-fallback-test
   (it
@@ -28,11 +72,13 @@
     (with-replay
       (fn [sid registry]
         (let [row
-              {:id "read-1" :operation "cat" :summary "source" :state "running"}
+              (first (get (legacy-activity "source") "rows"))
 
               receipt
               (fn [r]
-                {:state (:state r) :rows [r]})
+                {"state" (get r "state")
+                 "counts" {"running" 1 "succeeded" 0 "failed" 0 "cancelled" 0}
+                 "rows" [r]})
 
               headline
               (fn [frame]

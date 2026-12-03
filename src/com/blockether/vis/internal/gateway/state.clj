@@ -1090,7 +1090,7 @@
 (defn- with-activity-fallbacks
   [event]
   (if (and (= "block.activity" (get event "type")) (map? (get event "activity")))
-    (update event "activity" activity/stamp-fallbacks)
+    (update event "activity" activity/stamp-fallbacks-if-valid)
     event))
 
 (defn- read-activity-event
@@ -1111,25 +1111,41 @@
 (def ^:dynamic *replay-page-count* 128)
 (def ^:dynamic *replay-page-bytes* (* 2 1024 1024))
 
+(defn- replay-cost ^long [descriptor]
+  (let [size (frame-bytes descriptor)]
+    (if (> size (long *replay-page-bytes*)) 0 size)))
+
 (defn- page-of
   "Select a prefix using uncompressed frozen sizes. An oversized descriptor contributes only an elision."
   [descriptors]
   (loop [n 0 bytes 0]
     (if (or (= n (count descriptors)) (= n (long *replay-page-count*)))
       n
-      (let [size (frame-bytes (nth descriptors n))
-            cost (if (> size (long *replay-page-bytes*)) 0 size)]
+      (let [cost (replay-cost (nth descriptors n))]
         (if (> (+ bytes cost) (long *replay-page-bytes*)) n (recur (inc n) (+ bytes cost)))))))
 
 (defn- load-page!
   [sid entry page]
-  (try (mapv (fn [descriptor]
-               (if (> (frame-bytes descriptor) (long *replay-page-bytes*))
-                 (gateway-contract/elided-event descriptor "replay_unavailable")
-                 (read-activity-event descriptor)))
-             page)
-       (catch Exception e
-         (drop-replay! sid entry e))))
+  (try
+    ;; Keep the selected prefix. Legacy stamps may use its unspent bytes, but must
+    ;; not displace a stored frame or send an over-budget page.
+    (loop [descriptors (seq page)
+           spare (- (long *replay-page-bytes*) (long (reduce + 0 (map replay-cost page))))
+           events (transient [])]
+      (if-let [descriptor (first descriptors)]
+        (if (> (frame-bytes descriptor) (long *replay-page-bytes*))
+          (recur (next descriptors) spare
+                 (conj! events (gateway-contract/elided-event descriptor "replay_unavailable")))
+          (let [stored (event-store/read-event descriptor)
+                stamped (with-activity-fallbacks stored)
+                growth (if (= stored stamped) 0
+                         (- (event-store/decoded-size stamped) (frame-bytes descriptor)))
+                fits? (<= growth spare)]
+            (recur (next descriptors) (if fits? (- spare growth) spare)
+                   (conj! events (if fits? stamped stored)))))
+        (persistent! events)))
+    (catch Exception e
+      (drop-replay! sid entry e))))
 
 (defn- replay-gap
   [sid through]
@@ -3202,7 +3218,7 @@
                                            (or (:message error) error)))
                               :failed
                               :cancelled)]
-                (activity/stamp-fallbacks (activity/settle-inline receipt outcome)))))))
+                (activity/stamp-fallbacks-if-valid receipt (activity/settle-inline receipt outcome)))))))
 
 (defn- with-display-iteration
   "Attach channel display projections absent from the durable store, and leave out

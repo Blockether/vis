@@ -1443,16 +1443,25 @@ function ActivityHistoryThread({
     if (!cached || (activity.history?.after === 0 && activity.history.next_after === null)) {
       return activity;
     }
-    const revision = activity.history?.revision ?? 0;
-    if ((cached.history?.revision ?? 0) > revision) return cached;
-    // Keep the loaded tail, but show updated rows from the new receipt immediately.
-    const latest = new Map(activity.rows.map((row) => [row.id, row]));
-    const rows = cached.rows.map((row) => {
-      const current = latest.get(row.id);
-      latest.delete(row.id);
-      return current ?? row;
-    });
-    return { ...activity, rows: [...rows, ...latest.values()], history: cached.history };
+    // A new page can split a cached group. Prefer the new row wherever it appears
+    // and keep only cached invocations the new page did not include.
+    const latest = new Set<string>();
+    const indexRow = (row: ActivityRow) => {
+      latest.add(row.id);
+      row.children?.forEach(indexRow);
+    };
+    activity.rows.forEach(indexRow);
+    const keepUnseen = (row: ActivityRow): ActivityRow[] => {
+      const children = row.children?.flatMap(keepUnseen);
+      if (latest.has(row.id)) return children ?? [];
+      if (!children) return [row];
+      return children.length ? [{ ...row, children }] : [];
+    };
+    return {
+      ...activity,
+      rows: [...activity.rows, ...cached.rows.flatMap(keepUnseen)],
+      history: cached.history,
+    };
   });
   const page = mergeActivity(pages);
   // What the source still holds back, and what this screen is still short of.
