@@ -2236,3 +2236,8 @@
         (expect (= 83 (reduce + (second between))))
         (expect (> (second (first growing)) (second (first between))))
         (expect (= (second between) (second growing))))))
+
+(defdescribe
+  log-fill-page-size-contract
+  (it "uses the contract window for one page of log backfill"
+      (expect (= (:window-lines hi-spec/log-defaults) lv/log-fill-page-size))))

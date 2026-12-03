@@ -21,6 +21,7 @@ import {
   timelineGeometry,
   timelineStill,
   LIVE_LOG_WINDOW,
+  LIVE_NODE_TYPES,
   LIVE_OPS,
   type LiveInputNode,
   type LiveNode,
@@ -1072,6 +1073,10 @@ it('LIVE_OPS names every patch op that view.json declares', () => {
     (branch: { properties: { op: { const: string } } }) => branch.properties.op.const,
   );
   expect([...LIVE_OPS].sort()).toEqual([...declared].sort());
+});
+
+it('reads the live node vocabulary from view.json, including containers and inputs', () => {
+  expect(LIVE_NODE_TYPES).toEqual(viewSchema.$defs.component.oneOf.map((node) => node.properties.type.const));
 });
 
 describe('a timeline', () => {

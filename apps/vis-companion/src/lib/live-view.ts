@@ -77,142 +77,54 @@ import {
   type HumanInputField,
 } from './human-input';
 
-/** What a view can be MADE of (`view.spec/live-node-types`). CLOSED. */
-export const LIVE_NODE_TYPES = [
-  'status',
-  'progress',
-  'stat',
-  'tally',
-  'compare',
-  'steps',
-  'timeline',
-  'badge',
-  'list',
-  'chart',
-  'log',
-  'table',
-  'link',
-  'paragraph',
-  'heading',
-  'code',
-  'spinner',
-  'button',
-  'divider',
-  'card',
-  'diff',
-  'thread',
-  'scene',
-  'canvas',
-  'board',
-  'image',
-  'media',
-] as const;
+const DEFS = viewSchema.$defs;
+const LIVE_COMPONENTS = DEFS.component.oneOf;
 
-/** The inputs a live view can hold: the form's own input types. */
+/** Node types in a live view. A client can paint only the types it supports. */
+export const LIVE_NODE_TYPES = LIVE_COMPONENTS.map((node) => node.properties.type.const);
 export const LIVE_INPUT_TYPES = HUMAN_INPUT_FIELD_TYPES;
+export const LIVE_TONES = DEFS.tone.enum as readonly ViewTone[];
+export const LIVE_OPS = DEFS.live_op.oneOf.map((patch) => patch.properties.op.const);
 
-/** How a surface COLOURS one line, row, step or stat (`live-tones`). CLOSED. */
-export const LIVE_TONES = viewSchema.$defs.tone.enum as readonly ViewTone[];
+export type LiveImageMedia = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type LiveLogLevel = 'debug' | 'info' | 'warn' | 'error';
+export type LivePlacement = 'inline' | 'panel' | 'attachment';
+export type LiveSubmissionStatus = 'accepted' | 'delivered' | 'processing' | 'answered' | 'failed';
+export type LiveLinkTarget = 'attachment' | 'path' | 'url';
+export type LiveAlign = 'left' | 'right';
+export type LiveSortDir = 'asc' | 'desc';
+type LiveSimpleOrder = 'insertion' | 'newest-first';
 
-/**
- * Everything a patch can do to a view (`live-ops`). CLOSED.
- *
- * Most address ONE node by id: `set-value` puts an input's value in place, the
- * value the engine answers each accepted `change` and `submit` with. `add-node`
- * and `remove-node` change the view's SHAPE. There is no seventh: protocol 7 took Activity off the Live View rail
- * and gave it to the form that produced it, so a view no longer carries a
- * projection for a patch to replace.
- */
-export const LIVE_OPS = [
-  'set',
-  'set-value',
-  'append',
-  'remove',
-  'clear',
-  'replace',
-  'add-node',
-  'remove-node',
-  'thread',
-  'submission',
-  'shortcuts',
-  'agent-note',
-  'log',
-] as const;
+export const LIVE_IMAGE_MEDIA = DEFS.picture.properties.media_type.enum as readonly LiveImageMedia[];
+export const LIVE_LOG_LEVELS = DEFS.log_level.enum as readonly LiveLogLevel[];
+export const LIVE_PLACEMENTS = DEFS.placement.enum as readonly LivePlacement[];
+export const APP_ATTACHMENT_MEDIA = DEFS.app_attachment.contentMediaType;
+export const LIVE_SUBMISSION_STATUSES = DEFS.submission_status.enum as readonly LiveSubmissionStatus[];
+export const LIVE_LINK_TARGETS = DEFS.link_target.enum as readonly LiveLinkTarget[];
+export const LIVE_ALIGNS = DEFS.alignment.enum as readonly LiveAlign[];
+export const LIVE_ORDERS = DEFS.table_order.enum as readonly LiveSimpleOrder[];
+export const LIVE_SORT_DIRS = DEFS.sort_direction.enum as readonly LiveSortDir[];
 
-/** The picture formats an `image` node carries (`picture.media_type`). CLOSED. */
-export const LIVE_IMAGE_MEDIA = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
-
-const MEDIA_FIELDS = viewSchema.$defs.media.properties;
-const MEDIA_URL = viewSchema.$defs.canvas_media.properties.url;
+const MEDIA_FIELDS = DEFS.media.properties;
+const MEDIA_URL = DEFS.canvas_media.properties.url;
 const MEDIA_URL_PATTERN = new RegExp(MEDIA_URL.pattern);
+const LOG_FIELDS = LIVE_COMPONENTS.find((node) => node.properties.type.const === 'log')?.properties;
+const TABLE_FIELDS = LIVE_COMPONENTS.find((node) => node.properties.type.const === 'table')?.properties;
+if (!LOG_FIELDS?.window_lines || !TABLE_FIELDS?.max_rows) {
+  throw new Error('view.json has no live log or table bounds');
+}
 
-/** How serious one app log entry is (`log_level`), least serious first. CLOSED. */
-export const LIVE_LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+export const LIVE_APP_LOG_MAX = DEFS.live_view.properties.log.maxItems;
+export const LIVE_LOG_MESSAGE_MAX = DEFS.log_entry.properties.message.maxLength;
+export const LIVE_LOG_DETAIL_MAX = DEFS.log_entry.properties.detail.maxLength;
+export const LIVE_SUBMISSIONS_MAX = DEFS.live_view.properties.submissions.maxItems;
+export const LIVE_MESSAGE_CHARS = DEFS.message.properties.body.maxLength;
+export const LIVE_LOG_WINDOW = LOG_FIELDS.window_lines.default;
+export const LIVE_TABLE_MAX_ROWS = TABLE_FIELDS.max_rows.maximum;
+export const LIVE_NOTE_CHARS = DEFS.live_result.properties.note.maxLength;
 
-/** An app keeps at most this many log entries (`live_view.log.maxItems`). */
-export const LIVE_APP_LOG_MAX = 200;
-
-/** The longest log message and detail in code points (`log_entry`). */
-export const LIVE_LOG_MESSAGE_MAX = 2000;
-export const LIVE_LOG_DETAIL_MAX = 16000;
-
-/** Where a view stands (`view.spec/placements`). CLOSED. An `attachment` is an app. */
-export const LIVE_PLACEMENTS = ['inline', 'panel', 'attachment'] as const;
-
-/** The media type of the transcript row that lists an app attachment. */
-export const APP_ATTACHMENT_MEDIA = 'application/vnd.vis.app+json';
-
-/** The delivery stages of one Send, in order (`submission_status`). CLOSED. */
-export const LIVE_SUBMISSION_STATUSES = [
-  'accepted',
-  'delivered',
-  'processing',
-  'answered',
-  'failed',
-] as const;
-
-/** An app holds at most this many receipts (`live_view.submissions.maxItems`). */
-export const LIVE_SUBMISSIONS_MAX = 50;
-
-/** The longest message or draft text (`message.body.maxLength`). */
-export const LIVE_MESSAGE_CHARS = 20000;
-
-/** What a link POINTS AT (`live-link-targets`). CLOSED. */
-export const LIVE_LINK_TARGETS = ['attachment', 'path', 'url'] as const;
-
-/** How a column's cells sit under their header (`live-aligns`). CLOSED. */
-export const LIVE_ALIGNS = ['left', 'right'] as const;
-
-/** The paint order a table can declare (`live-orders`). CLOSED. */
-export const LIVE_ORDERS = ['insertion', 'newest-first'] as const;
-
-/** Which way a `{by: …}` order runs (`live-sort-dirs`). CLOSED. */
-export const LIVE_SORT_DIRS = ['asc', 'desc'] as const;
-
-/** The window a log declares when the wire leaves it out; a panel keeps every line. */
-export const LIVE_LOG_WINDOW = 2000;
-/** A table holds this many rows. */
-export const LIVE_TABLE_MAX_ROWS = 5000;
-
-/**
- * The most characters a stop note carries (`note-chars`). The engine cuts a
- * longer one rather than refusing the stop, so the field stops growing here for
- * the same reason: a comment the human cannot see the end of would be a comment
- * the model reads differently than they wrote it.
- */
-export const LIVE_NOTE_CHARS = 500;
-
-export type LiveNodeType = (typeof LIVE_NODE_TYPES)[number];
 export type LiveInputType = (typeof LIVE_INPUT_TYPES)[number];
 export type LiveTone = ViewTone;
-export type LivePlacement = (typeof LIVE_PLACEMENTS)[number];
-export type LiveLinkTarget = (typeof LIVE_LINK_TARGETS)[number];
-export type LiveAlign = (typeof LIVE_ALIGNS)[number];
-export type LiveSortDir = (typeof LIVE_SORT_DIRS)[number];
-export type LiveSubmissionStatus = (typeof LIVE_SUBMISSION_STATUSES)[number];
-export type LiveImageMedia = (typeof LIVE_IMAGE_MEDIA)[number];
-export type LiveLogLevel = (typeof LIVE_LOG_LEVELS)[number];
-
 /** `insertion`, `newest-first`, or one DECLARED column, ties kept in insertion order. */
 export type LiveOrder = (typeof LIVE_ORDERS)[number] | { by: string; dir?: LiveSortDir };
 
@@ -1551,8 +1463,8 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
       ...(node.is_set === undefined ? {} : { is_set: node.is_set === true }),
     };
   }
-  if (!(LIVE_NODE_TYPES as readonly string[]).includes(type)) return null;
-  switch (type as LiveNodeType) {
+  if (!LIVE_NODE_TYPES.includes(type)) return null;
+  switch (type) {
     case 'divider':
       return { id, type: 'divider', ...(base.is_growing ? { is_growing: true } : {}) };
     case 'paragraph':
@@ -1769,6 +1681,7 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
         threads: keyed(node.threads, threadFromWire).filter((thread) => thread.item_id !== undefined),
       };
     }
+    default: return null;
   }
 }
 
