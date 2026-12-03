@@ -54,7 +54,7 @@ export function useLiveViews(
   subscriptions: SessionSubscriptionHub,
   sid: string,
   /** Read the record of a closed view; answer true once the transcript shows it. */
-  onRecordFiled?: (viewId: string, turnId: string | undefined, signal: AbortSignal) => Promise<boolean | void>,
+  onRecordFiled?: (viewId: string, turnId: string | undefined, signal: AbortSignal, seq?: number) => Promise<boolean | void>,
   onRead?: () => void,
 ): LiveViewModel[] {
   const [picture, setPicture] = useState<{ client: GatewayClient; sid: string; views: LiveViewModel[] }>();
@@ -84,10 +84,10 @@ export function useLiveViews(
         setViews((current) => batch.reduce(applySessionViewEvent, current));
       });
     };
-    const revealRecord = (viewId: string, turnId?: string | null) => {
+    const revealRecord = (viewId: string, turnId?: string | null, seq?: number) => {
       if (!onRecordFiled || !viewId || turnId === null) return;
       if (turnId !== undefined) {
-        void onRecordFiled(viewId, turnId, controller.signal).catch(() => undefined);
+        void onRecordFiled(viewId, turnId, controller.signal, seq).catch(() => undefined);
         return;
       }
       // A close on the gateway thread files into the running block's collector
@@ -144,12 +144,14 @@ export function useLiveViews(
         if (mounted.get(viewId) === 'attachment') snapshot.reload();
         mounted.delete(viewId);
         const result = event.result as { artifact_id?: unknown } | undefined;
-        if (typeof event.record_turn_id === 'string') revealRecord(viewId, event.record_turn_id);
+        if (typeof event.record_turn_id === 'string') revealRecord(viewId, event.record_turn_id, event.seq);
         else if (event.record_turn_id === undefined && result?.artifact_id) revealRecord(viewId);
       }
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
+      keepFirstRead: true,
       apply: applySessionViewEvent, receive, publish: (open) => {
+        flushPatches();
         mounted.clear();
         for (const view of open) mounted.set(view.id, view.placement);
         setViews(open);

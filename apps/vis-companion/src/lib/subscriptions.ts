@@ -362,6 +362,11 @@ export class SessionSubscriptionHub {
     };
   }
 
+  /** Last delivered session event, if the hub has a cursor for this session. */
+  deliveredSessionSeq(sid: string): number | undefined {
+    return this.delivered.get(sid);
+  }
+
   /** Resume `sid` at `from` when this hub never streamed the frames after it. */
   private requireFrom(sid: string, from: number): void {
     const covered = this.coveredFrom.get(sid);

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { renderSessionScreen } from './session-screen-harness';
+import { renderSessionScreen, subscriptionHub } from './session-screen-harness';
 import { DIFF_MEDIA } from '../lib/artifacts';
 import diffFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/diff.json';
 
@@ -161,4 +161,26 @@ describe('an attachment link in an answer', () => {
       ).toBeInTheDocument();
     });
   });
+});
+
+it('keeps a late view record after an older transcript read settles', async () => {
+  const subscriptions = subscriptionHub();
+  const before = { ...row, iterations: [{ ...row.iterations[0], position: 0, attachments: [] }] };
+  const recorded = [{ ...row.iterations[0], position: 0,
+    attachments: [{ ...row.iterations[0].attachments[0], view_id: 'late-view',
+      media_type: 'application/vnd.vis.live+ndjson', filename: 'Late Scan.live.ndjson' }] }];
+  let finish: (value: [typeof before]) => void = () => {};
+  const pending = new Promise<[typeof before]>((resolve) => { finish = resolve; });
+  const transcript = vi.fn(() => pending);
+  const filedViewTrace = vi.fn(async () => recorded);
+  renderSessionScreen({client: {
+    cachedTranscript: () => [before], transcript, filedViewTrace,
+  }, subscriptions});
+  await act(async () => subscriptions.emit({type: 'event.elided', event_type: 'replay', reason: 'replay_unavailable'}));
+  await waitFor(() => expect(transcript).toHaveBeenCalled());
+  await act(async () => subscriptions.emit({type: 'view.close', kind: 'live',
+    view_id: 'late-view', record_turn_id: row.turn_id, seq: 7}));
+  await screen.findByRole('button', { name: 'Open run Late Scan' });
+  await act(async () => finish([before]));
+  expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
 });

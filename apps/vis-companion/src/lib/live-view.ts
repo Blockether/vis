@@ -2709,7 +2709,10 @@ function applyRecordedOp(view: LiveView, raw: unknown): LiveView {
 
 function foldLivePatch(view: LiveView, frame: unknown, apply: typeof applyOp): LiveView {
   const envelope = record(frame);
-  if (view.is_summary) return touchesDrafts(view, envelope) ? { ...view, is_stale: true } : view;
+  if (view.is_summary) {
+    const seq = count(envelope?.is_elided === true ? envelope.last_seq : record(envelope?.patch)?.seq, 0);
+    return seq > view.seq && touchesDrafts(view, envelope) ? { ...view, is_stale: true } : view;
+  }
   if (envelope?.is_elided === true) {
     return count(envelope.last_seq, 0) > view.seq ? { ...view, is_stale: true } : view;
   }
@@ -2805,6 +2808,16 @@ export function applyLiveViewEvent(views: LiveView[], event: SseEvent): LiveView
     const current = views;
     const at = current.findIndex((open) => open.id === view.id);
     if (at < 0) return [...current, view];
+    const held = current[at];
+    if (view.seq < held.seq) return current;
+    // The owner can attach or detach without changing the app document.
+    if (view.seq === held.seq) {
+      if (typeof event.seq !== 'number' || view.placement !== 'attachment'
+        || (held.is_disconnected === view.is_disconnected && held.is_reconnectable === view.is_reconnectable)) return current;
+      const merged = current.slice();
+      merged[at] = { ...held, is_disconnected: view.is_disconnected, is_reconnectable: view.is_reconnectable };
+      return merged;
+    }
     const merged = current.slice();
     merged[at] = view;
     return merged;

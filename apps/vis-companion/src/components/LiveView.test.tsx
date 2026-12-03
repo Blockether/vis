@@ -730,9 +730,9 @@ describe('what a run says about its own layout', () => {
       const close = { type: VIEW_CLOSE_EVENT, kind: 'live', view_id: opened().id };
       act(() => receive?.({ ...close, record_turn_id: null }));
       expect(onRecordFiled).not.toHaveBeenCalled();
-      act(() => receive?.({ ...close, record_turn_id: 'turn-with-record' }));
+      act(() => receive?.({ ...close, record_turn_id: 'turn-with-record', seq: 11 }));
       await act(() => vi.advanceTimersByTimeAsync(8_000));
-      expect(onRecordFiled).toHaveBeenCalledExactlyOnceWith(opened().id, 'turn-with-record', expect.any(AbortSignal));
+      expect(onRecordFiled).toHaveBeenCalledExactlyOnceWith(opened().id, 'turn-with-record', expect.any(AbortSignal), 11);
     } finally {
       vi.useRealTimers();
     }
@@ -989,4 +989,77 @@ it('submits only the values in the nearest layout', async () => {
   render(<LiveViewPanel view={view} onSubmit={onSubmit} />);
   fireEvent.click(screen.getByRole('button', { name: 'Send section' }));
   await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('submit', { inside: 'sent' }));
+});
+
+it('keeps the successful view-list read when the reconnect follow-up fails', async () => {
+  const running = opened();
+  let finish: (rows: LiveView[]) => void = () => {};
+  const pending = new Promise<LiveView[]>((resolve) => { finish = resolve; });
+  const liveViews = vi.fn().mockReturnValueOnce(pending).mockRejectedValueOnce(new Error('offline'));
+  const client = { liveViews } as unknown as GatewayClient;
+  let receive: (event: SseEvent) => void = () => {};
+  const hub = {
+    subscribeSession: (_sid: string, listener: typeof receive) => { receive = listener; return () => {}; },
+  } as unknown as SessionSubscriptionHub;
+  function Probe() {
+    const views = useLiveViews(client, hub, 'session-1');
+    return <span>{views[0]?.title ?? 'No views'}</span>;
+  }
+  render(<Probe />);
+  act(() => receive({ type: 'subscription.ready' }));
+  await act(async () => finish([running]));
+  expect(liveViews).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(running.title)).toBeVisible();
+});
+
+it('refreshes views when the ordinary ready frame is elided and repaired', async () => {
+  const running = opened();
+  const liveViews = vi.fn().mockResolvedValueOnce([running]).mockResolvedValueOnce([{ ...running, title: 'After reconnect' }]);
+  const client = { liveViews } as unknown as GatewayClient;
+  let receive: (event: SseEvent) => void = () => {};
+  const hub = {
+    subscribeSession: (_sid: string, listener: typeof receive) => { receive = listener; return () => {}; },
+  } as unknown as SessionSubscriptionHub;
+  function Probe() {
+    const views = useLiveViews(client, hub, 'session-1');
+    return <span>{views[0]?.title ?? 'No views'}</span>;
+  }
+  render(<Probe />);
+  await screen.findByText(running.title);
+  await act(async () => {
+    receive({ type: 'event.elided', session_id: 'session-1', seq: 3, cursor: 3,
+      event_type: 'subscription.ready', reason: 'frame_size' });
+    receive({ type: 'subscription.ready', session_id: 'session-1', is_repair: true, cursor: 4 });
+  });
+  expect(liveViews).toHaveBeenCalledTimes(2);
+});
+
+it('folds only events newer than the cursor of a view-list read', async () => {
+  const running = opened();
+  const liveViews = vi.fn<() => Promise<LiveView[]>>();
+  let finish: (rows: LiveView[]) => void = () => {};
+  liveViews.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  const client = { liveViews } as unknown as GatewayClient;
+  let receive: (event: SseEvent) => void = () => {};
+  const hub = {
+    subscribeSession: (_sid: string, listener: typeof receive, options: { onAwaitReady: () => void }) => {
+      receive = listener;
+      options.onAwaitReady();
+      return () => {};
+    },
+  } as unknown as SessionSubscriptionHub;
+  function Probe() {
+    const views = useLiveViews(client, hub, 'session-1');
+    return <span>{views[0]?.title ?? 'No views'}</span>;
+  }
+  const close = { type: 'view.close', kind: 'live', view_id: running.id };
+  render(<Probe />);
+  act(() => receive({ type: 'subscription.ready', cursor: 9 }));
+  act(() => receive({ ...close, seq: 9 }));
+  await act(async () => finish([running]));
+  expect(screen.getByText(running.title)).toBeVisible();
+  act(() => receive({ ...close, seq: 8 }));
+  expect(screen.getByText(running.title)).toBeVisible();
+  act(() => receive({ ...close, seq: 10 }));
+  expect(screen.getByText('No views')).toBeVisible();
 });

@@ -6,7 +6,7 @@ import { useCallback, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GatewayClient } from '../lib/gateway';
-import { liveViewFromWire, type LiveView } from '../lib/live-view';
+import { appSummary, liveViewFromWire, type LiveView } from '../lib/live-view';
 import { SessionEventsContext } from '../lib/session-events';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { IterationAttachment, SseEvent } from '../lib/types';
@@ -18,7 +18,7 @@ import {
   AppsListDialog,
   SessionAppViewsContext,
 } from './AppAttachment';
-import { useLiveViews, useSessionAppList } from '../lib/session-views';
+import { useLiveViews, useSessionAppList, useSessionViews } from '../lib/session-views';
 import { StoryAppHost, TODO, type StoryApp } from '../dev/story-apps';
 import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT } from '../lib/view';
 
@@ -1040,4 +1040,28 @@ it('shows the header nodes that an app declares in its header, and the other nod
   open(fakeClient([withState()], async () => ({})).client, null);
   const inBand = await screen.findByText('AI review in progress');
   expect(inBand.closest('[data-app-surface]')).toBeNull();
+});
+
+it('keeps the app draft from the snapshot when an old open is replayed', async () => {
+  const old = wire(1);
+  const current = appSummary(view(9, 'My draft'));
+  let receive: (event: SseEvent) => void = () => {};
+  const hub = {
+    subscribeSession: (_sid: string, listener: typeof receive) => {
+      receive = listener;
+      return () => {};
+    },
+  } as unknown as SessionSubscriptionHub;
+  const client = { base: 'http://view-replay.test', liveViews: async () => [current] } as unknown as GatewayClient;
+  function Probe() {
+    const apps = useSessionViews(client, 's1', hub, undefined).sessionAppViews;
+    return <span>{apps[0]?.drafts?.[0]?.body ?? '(no draft)'}{apps[0]?.is_disconnected ? ' (disconnected)' : ''}</span>;
+  }
+  render(<Probe />);
+  await screen.findByText('My draft');
+  act(() => receive({ type: 'view.open', kind: 'live', view_id: old.id, view: old }));
+  expect(screen.getByText('My draft')).toBeVisible();
+  act(() => receive({ type: 'view.open', kind: 'live', view_id: old.id, seq: 10,
+    view: { ...wire(9), is_stale: true } }));
+  expect(screen.getByText('My draft (disconnected)')).toBeVisible();
 });

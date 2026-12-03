@@ -549,15 +549,29 @@ function transcriptShowsRecord(turns: readonly TranscriptTurn[] | null | undefin
   );
 }
 
-/** Update the artifact of one step without replacing the streamed part of that turn. */
-function addFiledStep<T extends { iterations?: TranscriptIteration[] }>(turn: T, filed: TranscriptIteration): T {
+type FiledView = { viewId: string; turnId: string; seq: number; step: TranscriptIteration };
+
+/** A stored view record can arrive before a transcript read includes it. */
+function addFiledView<T extends { iterations?: TranscriptIteration[] }>(turn: T, { step: filed, viewId }: FiledView): T {
   const steps = turn.iterations ?? [];
-  const held = steps.find((step) => step.position === filed.position);
-  if (!held) return { ...turn, iterations: [...steps, filed].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) };
-  const ids = new Set(held.attachments?.map((row) => row.attachment_id));
-  const added = filed.attachments?.filter((row) => !ids.has(row.attachment_id)) ?? [];
+  if (steps.some((step) => step.attachments?.some((row) => row.view_id === viewId))) return turn;
+  const held = steps.find((step) => (filed.id && step.id === filed.id) || step.position === filed.position);
+  if (held?.id && filed.id && held.id !== filed.id) return turn;
+  const added = filed.attachments?.filter((row) => row.view_id === viewId) ?? [];
+  if (!held) return { ...turn, iterations: [...steps, { ...filed, attachments: added }].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) };
   return added.length ? { ...turn, iterations: steps.map((step) => step === held
     ? { ...step, attachments: [...(step.attachments ?? []), ...added] } : step) } : turn;
+}
+
+function applyFiledViews(turns: TranscriptTurn[], records: ReadonlyMap<string, FiledView>): TranscriptTurn[] {
+  const next = turns.map((turn) => {
+    let row = turn;
+    for (const record of records.values()) {
+      if (rowId(turn) === record.turnId) row = addFiledView(row, record);
+    }
+    return row;
+  });
+  return next.some((row, i) => row !== turns[i]) ? next : turns;
 }
 
 /** The status a terminal frame gives the turn it ends. */
@@ -1205,7 +1219,14 @@ export function SessionScreen({
   // An archived session is read-only: the gateway takes no new turn in it.
   const isArchived = session !== null && sessionIsArchived(session);
   const [isUnarchiving, setUnarchiving] = useState(false);
-  const [turns, setTurns] = useState<TranscriptTurn[]>(() => openingTranscript ?? []);
+  const [transcriptRows, setTurns] = useState<TranscriptTurn[]>(() => openingTranscript ?? []);
+  const [filedViews, setFiledViews] = useState<{
+    client: GatewayClient; sid: string; records: ReadonlyMap<string, FiledView>;
+  }>();
+  // Transcript requests can finish out of order. An absent record in their rows
+  // never overrides a view close that the gateway has already filed.
+  const turns = useMemo(() => filedViews?.client === client && filedViews.sid === sid
+    ? applyFiledViews(transcriptRows, filedViews.records) : transcriptRows, [client, sid, filedViews, transcriptRows]);
   // Whether the turns on screen were confirmed against the gateway during THIS
   // visit. Cached rows paint the first frame, but a cached 'running' row is a
   // placeholder with no outcome: rendered before confirmation it spins and
@@ -2745,18 +2766,26 @@ export function SessionScreen({
   // Activity is transcript-native, like in the TUI. Resolve its live picture before
   // building either row owner so optimistic and persisted handoff paints one slot.
   const revealFiledLiveRecord = useCallback(
-    async (viewId: string, turnId: string | undefined, signal: AbortSignal) => {
-      if (transcriptShowsRecord(turnsRef.current, viewId)) return true;
-      if (!turnId) return transcriptShowsRecord(await loadTranscript(undefined, signal), viewId);
-      const trace = await client.filedViewTrace(sid, turnId, signal).catch(() => undefined);
+    async (viewId: string, turnId: string | undefined, signal: AbortSignal, seq = -1) => {
+      if (!turnId) return transcriptShowsRecord(turnsRef.current, viewId)
+        || transcriptShowsRecord(await loadTranscript(undefined, signal), viewId);
+      const findRecord = (steps: TranscriptIteration[] | undefined) =>
+        steps?.find((step) => step.attachments?.some((entry) => entry.view_id === viewId));
+      const shown = findRecord(turnsRef.current.find((row) => rowId(row) === turnId)?.iterations);
+      const filed = shown ?? findRecord(await client.filedViewTrace(sid, turnId, signal).catch(() => undefined));
       if (signal.aborted) return;
-      const filed = trace?.find((step) => step.attachments?.some((entry) => entry.view_id === viewId));
       if (!filed) {
         await loadTranscript(undefined, signal);
         return;
       }
-      setTurns((current) => current.map((turn) => rowId(turn) === turnId ? addFiledStep(turn, filed) : turn));
-      updateRunningTurn((turn) => turn?.id === turnId ? addFiledStep(turn, filed) : turn);
+      const record = { viewId, turnId, seq, step: filed };
+      setFiledViews((current) => {
+        const records = new Map(current?.client === client && current.sid === sid ? current.records : undefined);
+        if ((records.get(viewId)?.seq ?? -Infinity) >= seq) return current;
+        records.set(viewId, record);
+        return { client, sid, records };
+      });
+      updateRunningTurn((turn) => turn?.id === turnId ? addFiledView(turn, record) : turn);
     },
     [client, sid, loadTranscript, updateRunningTurn],
   );
