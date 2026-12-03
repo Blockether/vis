@@ -923,4 +923,3 @@ export function AppsListDialog({
     </Modal>
   );
 }
-

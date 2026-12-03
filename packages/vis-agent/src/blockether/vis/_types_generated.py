@@ -5379,6 +5379,7 @@ class TurnStartedData(TypedDict):
 class ViewCloseData(TypedDict):
     """The `data` of an event of type `view.close`."""
 
+    record_turn_id: NotRequired[str | None]
     schema: int
     ts: int
 

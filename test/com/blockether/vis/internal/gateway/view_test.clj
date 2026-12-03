@@ -29,6 +29,8 @@
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.loop :as lp]
+            [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.view.core :as hi]
             [com.blockether.vis.internal.view.materializer :as live]
@@ -972,6 +974,34 @@
                    (expect (true? (:is-selectable board)))
                    (expect (empty? (:selected-ids board))))))
 
+(defdescribe late-view-close-record-test
+  (it "names the turn only after the late record is stored"
+      (gw-hi/install!)
+      (let [store (db/db-create-connection! :memory)]
+        (try
+          (with-redefs [lp/db-info (constantly store)]
+            (recorded
+              (fn []
+                (with-events
+                  (fn [seen]
+                    (let [sid (h/store-session! store {:channel :api})
+                          tid (db/db-store-session-turn! store {:parent-session-id sid :user-request "Watch"})
+                          iid (h/store-iteration! store {:session-turn-id tid :status :done :code ""})
+                          previous @(var-get #'hi/late-artifact-filer)]
+                      (try
+                        (hi/set-late-artifact-filer! #'state/append-iteration-attachment!)
+                        (let [view (hi/open-live! {:title "CI" :session-id (str sid)
+                                                  :nodes [{:id "now" :type "status" :text "Running"}]})
+                              id (:id view)]
+                          (hi/adopt-open-views! (str sid) iid)
+                          (hi/close-live! id)
+                          (let [[[_ close]] (live-events-of seen gateway-contract/view-close-event id)
+                                [step] (state/turn-trace sid tid)]
+                            (expect (= (str tid) (get close "record_turn_id")))
+                            (expect (= [id] (mapv #(get % "view_id") (get step "attachments"))))))
+                        (finally (hi/set-late-artifact-filer! previous)))))))))
+          (finally (db/db-dispose-connection! store))))))
+
 (defdescribe
   the-app-watches-a-live-view-test
   (it
@@ -1033,6 +1063,8 @@
                         #(seq (live-events-of seen gateway-contract/view-close-event view-id))))
               (let [[[_ event]] (live-events-of seen gateway-contract/view-close-event view-id)]
                 (expect (true? (get-in event ["result" "is_completed"])))
+                (expect (contains? event "record_turn_id"))
+                (expect (nil? (get event "record_turn_id")))
                 (expect (= "completed" (get-in event ["result" "reason"])))
                 (expect (= ["now" "tail"]
                            (mapv #(get % "id") (get-in event ["result" "view" "nodes"]))))

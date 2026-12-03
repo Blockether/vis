@@ -621,9 +621,10 @@
           (expect (= {:phase :human-input-close :request-id "input-one" :reason "submitted"}
                      (g->c
                        {"type" "view.close" "kind" "input" "view_id" "input-one" "result" answer})))
-          (expect (= {:phase :live-view-close :view-id "live-one" :result result}
+          (expect (= {:phase :live-view-close :view-id "live-one" :result result :record-turn-id "turn-one"}
                      (g->c
-                       {"type" "view.close" "kind" "live" "view_id" "live-one" "result" result})))))
+                       {"type" "view.close" "kind" "live" "view_id" "live-one" "result" result
+                        "record_turn_id" "turn-one"})))))
     (it "typed reasoning block delta projects the block's full live text onto :thinking"
         (let [frame (fn [offset text]
                       {"type" "content.block.delta"

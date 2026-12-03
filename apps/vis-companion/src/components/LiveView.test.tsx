@@ -645,7 +645,7 @@ describe('what a run says about its own layout', () => {
         return () => undefined;
       },
     } as unknown as SessionSubscriptionHub;
-    const onRecordFiled = vi.fn();
+    const onRecordFiled = vi.fn(async () => false);
 
     function Probe() {
       const views = useLiveViews(client, subscriptions, 'session-1', onRecordFiled);
@@ -697,10 +697,10 @@ describe('what a run says about its own layout', () => {
     await waitFor(() => expect(screen.getByText('1')).toBeVisible());
     vi.useFakeTimers();
     try {
-      act(() => receive?.({ type: VIEW_CLOSE_EVENT, kind: 'live', view_id: opened().id }));
+      act(() => receive?.({ type: VIEW_CLOSE_EVENT, kind: 'live', view_id: opened().id, result: { artifact_id: 'record-1' } }));
       await act(() => vi.advanceTimersByTimeAsync(8_000));
       expect(onRecordFiled).toHaveBeenCalledTimes(2);
-      expect(onRecordFiled).toHaveBeenLastCalledWith(opened().id);
+      expect(onRecordFiled).toHaveBeenLastCalledWith(opened().id, undefined, expect.any(AbortSignal));
     } finally {
       vi.useRealTimers();
     }
@@ -709,6 +709,35 @@ describe('what a run says about its own layout', () => {
   // The settled-Activity-close cases that stood here are gone with the lifecycle
   // they tested: protocol 7 keeps no view alive past its own close, because the
   // form that produced the work carries the terminal snapshot.
+  it('reads one turn only when a close names an already filed record', async () => {
+    let receive: ((event: SseEvent) => void) | undefined;
+    const client = { liveViews: () => Promise.resolve([opened()]) } as unknown as GatewayClient;
+    const subscriptions = {
+      subscribeSession: (_sid: string, listener: typeof receive) => {
+        receive = listener;
+        return () => undefined;
+      },
+    } as unknown as SessionSubscriptionHub;
+    const onRecordFiled = vi.fn(async () => false);
+    function Probe() {
+      const views = useLiveViews(client, subscriptions, 'session-1', onRecordFiled);
+      return <span>{views.length}</span>;
+    }
+    render(<Probe />);
+    await waitFor(() => expect(screen.getByText('1')).toBeVisible());
+    vi.useFakeTimers();
+    try {
+      const close = { type: VIEW_CLOSE_EVENT, kind: 'live', view_id: opened().id };
+      act(() => receive?.({ ...close, record_turn_id: null }));
+      expect(onRecordFiled).not.toHaveBeenCalled();
+      act(() => receive?.({ ...close, record_turn_id: 'turn-with-record' }));
+      await act(() => vi.advanceTimersByTimeAsync(8_000));
+      expect(onRecordFiled).toHaveBeenCalledExactlyOnceWith(opened().id, 'turn-with-record', expect.any(AbortSignal));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('repairs a sequence gap from the materialized snapshot', async () => {
     let receive: ((event: SseEvent) => void) | null = null;
     const running = opened();

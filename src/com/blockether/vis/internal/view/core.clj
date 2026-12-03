@@ -3899,16 +3899,16 @@
 
 (defn- file-late-artifact!
   "File `attachment` on iteration `home`, for a view whose block is already over.
-   True when a row was stored. Never throws: a close owes a verdict first."
+   Return the stored row or nil. Never throw: a close owes a verdict first."
   [home attachment]
-  (boolean (when-let [f @late-artifact-filer]
-             (try (some? (f home attachment))
-                  (catch Throwable t
-                    (tel/log! {:level :warn
-                               :id ::live-artifact-not-filed
-                               :data {:iteration-id (str home) :error (ex-message t)}
-                               :msg "Late live-view artifact could not be filed"})
-                    false)))))
+  (when-let [f @late-artifact-filer]
+    (try (f home attachment)
+         (catch Throwable t
+           (tel/log! {:level :warn
+                      :id ::live-artifact-not-filed
+                      :data {:iteration-id (str home) :error (ex-message t)}
+                      :msg "Late live-view artifact could not be filed"})
+           nil))))
 
 (defn- file-task-artifact!
   [home attachment]
@@ -3920,7 +3920,7 @@
     (or (= ::queued id) (and id (file-late-artifact! id attachment)))))
 
 (defn set-task-view-home!
-  "Set the persisted iteration for its Task views and file any early closes."
+  "Set the persisted iteration for its Task views and return the count of early closes filed."
   [home iteration-id]
   (when home
     (let [attachments (locking home
@@ -3928,7 +3928,7 @@
                           (reset! home {:iteration-id iteration-id})
                           attachments))]
       (when iteration-id
-        (doseq [attachment attachments] (file-late-artifact! iteration-id attachment))))))
+        (transduce (map #(if (file-late-artifact! iteration-id %) 1 0)) + attachments)))))
 
 (defn close-live!
   "End live view `view-id` and return what the model should read. nil when the
@@ -4066,7 +4066,8 @@
                  (swap! ended-owned assoc view-id (select-keys @cell [:session-id :extension])))
                (when (:owned-key entry) (save-owned-soon!))
                (publish! (:channel-ids entry)
-                         (lifecycle-event :view/close entry {:result artifact-result}))
+                         (lifecycle-event :view/close entry {:result artifact-result
+                                                             :record-turn-id (:turn-id filed?)}))
                (tel/log! {:level :debug
                           :id ::live-closed
                           :data {:view-id view-id

@@ -2874,3 +2874,17 @@ it('reads the views and the apps of a session with one summary request', async (
   expect(views.map((view) => view.id)).toEqual(['app-1', 'run-1']);
   expect(views[0]).toEqual(expect.objectContaining({ id: 'app-1', nodes: [], is_summary: true }));
 });
+
+// A late view close names one stored turn. Ask for its trace, not a transcript page.
+it('reads the trace of the turn that filed the record', async () => {
+  const attachment = { index: 0, view_id: 'v1', attachment_id: 'record-1', iteration_id: 'step-1' };
+  const trace = [{ id: 'step-1', position: 0, attachments: [attachment] }];
+  const fetchMock = vi.fn(async (_input: string) => Response.json({ iterations: trace }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { GatewayClient } = await import('./gateway');
+  const client = new GatewayClient(conn);
+  expect(await client.filedViewTrace('session-with-views', 'turn-with-record', new AbortController().signal)).toEqual(trace);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(new URL(String(fetchMock.mock.calls[0]![0])).pathname)
+    .toBe('/v1/sessions/session-with-views/turns/turn-with-record/trace');
+});

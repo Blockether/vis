@@ -594,6 +594,11 @@
             },
             "result": {
               "$ref": "#/$defs/live_close"
+            },
+            "record_turn_id": {
+              "description": "The turn for a record already added to a stored iteration. Null means no late record was stored. An ordinary iteration publishes its records in iteration.completed.",
+              "type": ["string", "null"],
+              "minLength": 1
             }
           },
           "required": [

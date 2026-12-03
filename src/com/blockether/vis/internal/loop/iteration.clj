@@ -4080,7 +4080,7 @@
                   (:tokens tc) :cost-usd
                   (:cost-usd tc)))))
           _ (ctx-loop/set-turn-state! environment :iteration-id iteration-id)
-          _ (view/set-task-view-home! task-view-home iteration-id)
+          late-attachment-count (long (or (view/set-task-view-home! task-view-home iteration-id) 0))
           ;; A view still open when the block ends outlives the collector that
           ;; block was draining: from here on its record belongs to the
           ;; ITERATION, which is only nameable now.
@@ -4155,7 +4155,7 @@
                          :assistant-prose assistant-prose
                          :presentation-content presentation-content
                          :iteration-id iteration-id
-                         :attachment-count (count iteration-attachments)
+                         :attachment-count (+ (count iteration-attachments) late-attachment-count)
                          :final {:answer (:answer final-result)
                                  :iteration-count (inc (long iteration))
                                  :status :success}
@@ -4214,7 +4214,7 @@
                              :assistant-prose assistant-prose
                              :presentation-content presentation-content
                              :iteration-id iteration-id
-                             :attachment-count (count iteration-attachments)
+                             :attachment-count (+ (count iteration-attachments) late-attachment-count)
                              :final
                              {:answer answer :iteration-count (inc (long iteration)) :status status}
                              :done? true}))
@@ -4369,7 +4369,7 @@
                            :assistant-prose assistant-prose
                            :presentation-content presentation-content
                            :iteration-id iteration-id
-                           :attachment-count (count iteration-attachments)
+                           :attachment-count (+ (count iteration-attachments) late-attachment-count)
                            :final final
                            :done? repeated?}))
               (if repeated?

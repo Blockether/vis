@@ -1794,6 +1794,8 @@ export interface RecordingTranscription {
 
 export interface SseEvent {
   event_type?: string;
+  /** Live close only. Names a late record committed before this frame's sequence. */
+  record_turn_id?: string | null;
   /** `turn.attachment_updated` only: the row and its new data. */
   attachment_id?: string;
   change?: 'measures' | 'words';

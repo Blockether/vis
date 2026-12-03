@@ -1182,7 +1182,8 @@
           (str (:view-id event))
 
           payload
-          {:kind (:kind event) :view-id (:view-id event) :result (:result event)}
+          (cond-> {:kind (:kind event) :view-id (:view-id event) :result (:result event)}
+            (contains? event :record-turn-id) (assoc :record-turn-id (:record-turn-id event)))
 
           ;; The close of an input View goes where its open went, and after it.
           [homes _]

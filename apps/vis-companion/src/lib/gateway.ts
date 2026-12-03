@@ -6893,6 +6893,11 @@ export class GatewayClient {
    * with everything that happened while we were away instead of a blank one.
    * The rows also go to `cachedTurnTrace` for the next visit.
    */
+  /** Read after the close commit, not from a trace warm started before its event. */
+  filedViewTrace(sid: string, tid: string, signal: AbortSignal): Promise<TranscriptIteration[]> {
+    return this.turnTrace(sid, tid, signal);
+  }
+
   async turnTrace(
     sid: string, tid: string, signal?: AbortSignal, turn?: TranscriptTurn,
   ): Promise<TranscriptIteration[]> {

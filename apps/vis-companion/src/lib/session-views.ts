@@ -54,7 +54,7 @@ export function useLiveViews(
   subscriptions: SessionSubscriptionHub,
   sid: string,
   /** Read the record of a closed view; answer true once the transcript shows it. */
-  onRecordFiled?: (viewId: string) => boolean | void | Promise<boolean | void>,
+  onRecordFiled?: (viewId: string, turnId: string | undefined, signal: AbortSignal) => Promise<boolean | void>,
   onRead?: () => void,
 ): LiveViewModel[] {
   const [picture, setPicture] = useState<{ client: GatewayClient; sid: string; views: LiveViewModel[] }>();
@@ -67,9 +67,9 @@ export function useLiveViews(
   const reloadRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const mounted = new Map<string, LiveViewModel['placement']>();
-    const recordRefreshTimers: ReturnType<typeof setTimeout>[] = [];
+    const recordRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
     let patchTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingPatches: SseEvent[] = [];
     const flushPatches = () => {
@@ -84,7 +84,12 @@ export function useLiveViews(
         setViews((current) => batch.reduce(applySessionViewEvent, current));
       });
     };
-    const revealRecord = (viewId: string) => {
+    const revealRecord = (viewId: string, turnId?: string | null) => {
+      if (!onRecordFiled || !viewId || turnId === null) return;
+      if (turnId !== undefined) {
+        void onRecordFiled(viewId, turnId, controller.signal).catch(() => undefined);
+        return;
+      }
       // A close on the gateway thread files into the running block's collector
       // immediately, but that collector reaches the persisted iteration only when
       // the block returns. The close frame can therefore beat one transcript read.
@@ -93,11 +98,16 @@ export function useLiveViews(
       // first read that shows it: each read is a whole transcript page.
       let step = 0;
       const attempt = async () => {
-        const shown = await onRecordFiled?.(viewId);
-        if (cancelled || shown === true || step >= RECORD_REREAD_MS.length) return;
+        if (controller.signal.aborted) return;
+        const shown = await onRecordFiled(viewId, undefined, controller.signal).catch(() => false);
+        if (controller.signal.aborted || shown === true || step >= RECORD_REREAD_MS.length) return;
         const delay = RECORD_REREAD_MS[step];
         step += 1;
-        recordRefreshTimers.push(setTimeout(() => void attempt(), delay));
+        const timer = setTimeout(() => {
+          recordRefreshTimers.delete(timer);
+          void attempt();
+        }, delay);
+        recordRefreshTimers.add(timer);
       };
       void attempt();
     };
@@ -133,7 +143,9 @@ export function useLiveViews(
       if (event.type === VIEW_CLOSE_EVENT) {
         if (mounted.get(viewId) === 'attachment') snapshot.reload();
         mounted.delete(viewId);
-        revealRecord(viewId);
+        const result = event.result as { artifact_id?: unknown } | undefined;
+        if (typeof event.record_turn_id === 'string') revealRecord(viewId, event.record_turn_id);
+        else if (event.record_turn_id === undefined && result?.artifact_id) revealRecord(viewId);
       }
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
@@ -149,7 +161,7 @@ export function useLiveViews(
       if (isAppSurfaceSetting(updated.id)) snapshot.reload();
     });
     return () => {
-      cancelled = true;
+      controller.abort();
       reloadRef.current = null;
       snapshot.stop();
       stopSettings();

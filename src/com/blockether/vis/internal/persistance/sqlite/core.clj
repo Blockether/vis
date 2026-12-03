@@ -5927,7 +5927,7 @@
    sibling row would drop it for having no siblings.
 
    `att` is `{:media-type :base64 :filename? :kind? :audience?}`. Returns
-   `{:id :version :position}` for the stored row, or nil when the iteration is
+   `{:id :version :position :turn-id}` for the stored row, or nil when the iteration is
    unknown or the payload does not decode."
   [db-info iteration-id att]
   (when (and (ds db-info) iteration-id)
@@ -5983,7 +5983,7 @@
                                           :created_at (now-ms)}
                                          (attachment-live-view-cols att)
                                          payload)]})
-              {:id id :version version :position position})))))))
+              {:id id :version version :position position :turn-id soul-id-s})))))))
 
 (defn db-council-source
   "Resolve immutable execution identities from trusted host coordinates, never client fields.

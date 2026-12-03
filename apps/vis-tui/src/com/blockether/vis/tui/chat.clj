@@ -1540,10 +1540,10 @@
          :reason (event-get (event-get event :result) :reason)}
 
         :live
-        {:phase :live-view-close
-         :view-id (some-> (event-get event :view-id)
-                          str)
-         :result (event-get event :result)}
+        (cond-> {:phase :live-view-close
+                 :view-id (some-> (event-get event :view-id) str)
+                 :result (event-get event :result)}
+          (event-get event :record-turn-id) (assoc :record-turn-id (event-get event :record-turn-id)))
 
         nil)
 

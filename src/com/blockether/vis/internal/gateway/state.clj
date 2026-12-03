@@ -2558,7 +2558,8 @@
                                             (when (= (str (:id row)) (str (:id stored))) i))
                                           rows))]
 
-             (when idx (nth (attachment-descriptors iid rows) idx nil)))))
+             (when idx
+               (assoc (nth (attachment-descriptors iid rows) idx) :turn-id (:turn-id stored))))))
        (catch clojure.lang.ExceptionInfo e (throw e))
        (catch Throwable t
          (tel/log! :warn ["gateway: append-iteration-attachment! failed" (str iid) (ex-message t)])

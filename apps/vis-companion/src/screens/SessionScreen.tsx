@@ -549,6 +549,17 @@ function transcriptShowsRecord(turns: readonly TranscriptTurn[] | null | undefin
   );
 }
 
+/** Update the artifact of one step without replacing the streamed part of that turn. */
+function addFiledStep<T extends { iterations?: TranscriptIteration[] }>(turn: T, filed: TranscriptIteration): T {
+  const steps = turn.iterations ?? [];
+  const held = steps.find((step) => step.position === filed.position);
+  if (!held) return { ...turn, iterations: [...steps, filed].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) };
+  const ids = new Set(held.attachments?.map((row) => row.attachment_id));
+  const added = filed.attachments?.filter((row) => !ids.has(row.attachment_id)) ?? [];
+  return added.length ? { ...turn, iterations: steps.map((step) => step === held
+    ? { ...step, attachments: [...(step.attachments ?? []), ...added] } : step) } : turn;
+}
+
 /** The status a terminal frame gives the turn it ends. */
 function terminalStatus(type: string): RunningTurn['status'] {
   if (type === 'turn.failed') return 'failed';
@@ -2734,11 +2745,20 @@ export function SessionScreen({
   // Activity is transcript-native, like in the TUI. Resolve its live picture before
   // building either row owner so optimistic and persisted handoff paints one slot.
   const revealFiledLiveRecord = useCallback(
-    async (viewId: string) => {
+    async (viewId: string, turnId: string | undefined, signal: AbortSignal) => {
       if (transcriptShowsRecord(turnsRef.current, viewId)) return true;
-      return transcriptShowsRecord(await loadTranscript(), viewId);
+      if (!turnId) return transcriptShowsRecord(await loadTranscript(undefined, signal), viewId);
+      const trace = await client.filedViewTrace(sid, turnId, signal).catch(() => undefined);
+      if (signal.aborted) return;
+      const filed = trace?.find((step) => step.attachments?.some((entry) => entry.view_id === viewId));
+      if (!filed) {
+        await loadTranscript(undefined, signal);
+        return;
+      }
+      setTurns((current) => current.map((turn) => rowId(turn) === turnId ? addFiledStep(turn, filed) : turn));
+      updateRunningTurn((turn) => turn?.id === turnId ? addFiledStep(turn, filed) : turn);
     },
-    [loadTranscript],
+    [client, sid, loadTranscript, updateRunningTurn],
   );
   const { sessionLiveViews, sessionAppViews, isAppsRead } = useSessionViews(client, sid, subscriptions, revealFiledLiveRecord);
   // Comments that were sent or removed stay hidden until the gateway's list shows the change.
