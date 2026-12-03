@@ -131,14 +131,17 @@ describe('the ways to keep an export', () => {
 });
 
 describe('the words of a failed export', () => {
-  it('says that a gateway without a web app cannot make the HTML page', () => {
-    const refusal = new GatewayError(503, 'transcript export template missing');
-    expect(exportFailure(refusal, 'html')).toMatch(/cannot export HTML/);
+  it.each([
+    ['web_app_missing', 'The HTML export needs the Vis web app.'],
+    ['service_unavailable', 'Try again when maintenance ends.'],
+  ])('shows the gateway message for HTTP 503 with %s', (type, message) => {
+    const refusal = new GatewayError(503, message, { error: { type, message } });
+    expect(exportFailure(refusal)).toBe(`The export failed: ${message}`);
   });
 
   it('keeps the reason that the gateway gave', () => {
     const refusal = new GatewayError(413, 'The session snapshot exceeds the size limit');
-    expect(exportFailure(refusal, 'vissnap')).toBe(
+    expect(exportFailure(refusal)).toBe(
       'The export failed: The session snapshot exceeds the size limit',
     );
   });

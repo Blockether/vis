@@ -116,7 +116,8 @@
            (http/session-404 (get-in request [:path-params :sid])))
          (catch clojure.lang.ExceptionInfo error
            (if (= :transcript-export/no-template (:type (ex-data error)))
-             (http/error-response 503 "web_app_missing" (ex-message error))
+             (http/error-response 503 "web_app_missing"
+                                  "HTML export needs the Vis web app. Export Markdown or a snapshot.")
              (throw error))))
     (http/session-404 (get-in request [:path-params :sid]))))
 

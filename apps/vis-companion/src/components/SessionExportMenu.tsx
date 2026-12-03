@@ -127,7 +127,7 @@ export function useSessionExport(notices: Notices): {
       if (kept.text) push({ id, kind: 'ok', title, text: kept.text, path: kept.path, durationMs: 8_000 });
       else dismiss(id);
     } catch (cause) {
-      push({ id, kind: 'err', title, text: exportFailure(cause, format) });
+      push({ id, kind: 'err', title, text: exportFailure(cause) });
     }
   };
   const run = async (client: GatewayClient, session: ExportedSession, format: SessionExportFormat, at: MenuPosition) => {
@@ -142,7 +142,7 @@ export function useSessionExport(notices: Notices): {
         setMade({ session, format, blob, ways, at });
       } else await keep({ session, format, blob, ways }, ways[0]!);
     } catch (cause) {
-      push({ id, kind: 'err', title, text: exportFailure(cause, format) });
+      push({ id, kind: 'err', title, text: exportFailure(cause) });
     }
     running.current.delete(id);
   };

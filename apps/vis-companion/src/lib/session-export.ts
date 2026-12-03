@@ -1,7 +1,7 @@
 import { keepFile, type KeptFile } from './artifact-open';
 import { fileHost } from './artifact-save';
 import { canShareArtifactFiles, shareArtifact } from './artifact-share';
-import { GatewayError, type GatewayClient } from './gateway';
+import type { GatewayClient } from './gateway';
 
 /**
  * EXPORT ONE SESSION AS A FILE.
@@ -98,10 +98,7 @@ export async function keepExport(
 }
 
 /** The words of a failed export, for a toast. */
-export function exportFailure(cause: unknown, format: SessionExportFormat): string {
-  // The gateway makes the HTML page from its web app. A gateway without one cannot make it.
-  if (format === 'html' && cause instanceof GatewayError && cause.status === 503)
-    return 'This gateway cannot export HTML, because it has no web app. Export Markdown or a snapshot.';
+export function exportFailure(cause: unknown): string {
   const reason = cause instanceof Error && cause.message ? cause.message : String(cause);
   return `The export failed: ${reason}`;
 }

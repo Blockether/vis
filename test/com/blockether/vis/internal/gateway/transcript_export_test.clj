@@ -1,7 +1,9 @@
 (ns com.blockether.vis.internal.gateway.transcript-export-test
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.gateway.server.transcripts :as transcripts]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.transcript-export :as transcript-export]
             [com.blockether.vis.internal.loop :as lp]
@@ -9,6 +11,20 @@
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.test-temp :as test-temp]
             [lazytest.core :refer [defdescribe describe expect it]]))
+
+(defdescribe unavailable-html-test
+  (it "returns an alternative when the Vis web app is missing"
+    (with-redefs [transcript-export/html (fn [_]
+                                          (throw (ex-info "Technical build instructions"
+                                                          {:type :transcript-export/no-template})))]
+      (let [response (#'transcripts/transcript-html-handler
+                       {:path-params {:sid "12345678-1234-1234-1234-123456789012"}})
+            body (wire/parse-json (:body response))]
+        (expect (= 503 (:status response)))
+        (expect (document/valid-json? "gateway" "error_response" body))
+        (expect (= {"type" "web_app_missing"
+                    "message" "HTML export needs the Vis web app. Export Markdown or a snapshot."}
+                   (get body "error")))))))
 
 (def ^:private template
   (str "<html><head>" transcript-export/data-element "<script>app()</script></head></html>"))
