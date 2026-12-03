@@ -3,25 +3,33 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [com.blockether.skjema.core :as skjema]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.toggles :as toggles]
+            [com.blockether.vis.internal.context.loop :as loop]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
+            [com.blockether.vis.internal.gateway.client :as gateway-client]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.internal.workspace.read-gate :as read-gate])
   (:import [java.io BufferedInputStream BufferedReader File Writer]
            [java.lang ProcessBuilder$Redirect]
-           [java.nio.file Files]
+           [java.net URLEncoder]
+           [java.nio.charset StandardCharsets]
+           [java.nio.file FileVisitOption Files]
            [java.nio.file.attribute FileAttribute]
            [java.security MessageDigest]
-           [java.util Base64 HexFormat]
+           [java.util Base64 HexFormat UUID]
            [java.util.concurrent CancellationException]))
 
 (set! *warn-on-reflection* true)
@@ -135,7 +143,7 @@
     (remove-assets! dir)))
 
 ;; A base64 message can carry the full 32 MiB inline attachment limit.
-(def ^:private line-limit (* 48 1024 1024))
+(def ^:private ^:const line-limit (* 48 1024 1024))
 
 (defn- read-line!
   [^BufferedReader input]
@@ -146,7 +154,7 @@
         (cond (= -1 ch) (throw (ex-info "The Babashka extension worker exited."
                                         {:type ::worker-exit}))
               (= 10 ch) (json/read-json (.toString buffer))
-              (>= (.length buffer) line-limit)
+              (>= (.length buffer) (long line-limit))
               (throw (ex-info "The Babashka extension reply is too large." {:type ::protocol}))
               :else (do (.append buffer (char ch)) (recur)))))))
 
@@ -162,23 +170,11 @@
 (defn- service-reply
   [service op payload]
   (try {:value (service op payload)}
-       (catch Exception t {:error (or (ex-message t) "The Vis extension service failed.")})))
-
-(defn- serve-call!
-  [in out request service]
-  (write-line! out request)
-  (loop []
-
-    (let [reply (read-line! in)]
-      (cond (and service (string? (get reply "service")))
-            (do (write-line! out
-                             (service-reply service (get reply "service") (get reply "payload")))
-                (recur))
-            (and (map? reply)
-                 (= 1 (count reply))
-                 (or (contains? reply "value") (string? (get reply "error"))))
-            {:value (get reply "value") :error (get reply "error")}
-            :else (throw (ex-info "Invalid Babashka extension reply." {:type ::protocol}))))))
+       (catch InterruptedException t (throw t))
+       (catch Exception t
+         (cond-> {:error (or (ex-message t) "The Vis extension service failed.")}
+           (= :vis/unsupported (:type (ex-data t)))
+           (assoc :error-type "unsupported")))))
 
 (defn- exchange-lines!
   [{:keys [in out]} request service]
@@ -190,10 +186,12 @@
             (do (write-line! out
                              (service-reply service (get reply "service") (get reply "payload")))
                 (recur))
+            (and (map? reply) (= 1 (count reply)) (contains? reply "value")) {:value (get reply
+                                                                                          "value")}
             (and (map? reply)
-                 (= 1 (count reply))
-                 (or (contains? reply "value") (string? (get reply "error"))))
-            {:value (get reply "value") :error (get reply "error")}
+                 (string? (get reply "error"))
+                 (every? #{"error" "error_type"} (keys reply)))
+            {:error (get reply "error") :error-type (get reply "error_type")}
             :else (throw (ex-info "Invalid Babashka extension reply." {:type ::protocol}))))))
 
 (defn- exchange!
@@ -203,7 +201,7 @@
                 (throw (ex-info "The Babashka extension is closed." {:type ::closed})))
               (reset! active (future (try (exchange-lines! process request service)
                                           (catch Exception t t)))))]
-    (try (let [reply (deref job timeout-ms ::timeout)]
+    (try (let [reply (if timeout-ms (deref job timeout-ms ::timeout) @job)]
            (cond (= ::timeout reply) (throw (ex-info "The Babashka extension worker timed out."
                                                      {:type ::timeout}))
                  (instance? Exception reply) (throw reply)
@@ -313,9 +311,13 @@
                            (when (seq optional) " and an optional map")
                            ".")
                       {:type ::arguments})))
-    (cond-> {:op "call" :id id :args (subvec args 0 n)}
-      (seq optional)
-      (assoc :options (resolve-options id optional (or options {}))))))
+    (walk/postwalk (fn [value]
+                     (if (bytes? value)
+                       {"__vis_bytes__" (.encodeToString (Base64/getEncoder) ^bytes value)}
+                       value))
+                   (cond-> {:op "call" :id id :args (subvec args 0 n)}
+                     (seq optional)
+                     (assoc :options (resolve-options id optional (or options {})))))))
 
 (defn- state-directory
   [scope name]
@@ -347,8 +349,343 @@
                   (assoc "base64" (.encodeToString (Base64/getEncoder) data))))))))
     payload))
 
+(defn- caller-info
+  [{:keys [session-id db-info] :as environment}]
+  (when-not session-id (throw (ex-info "No session called this tool." {})))
+  {:session-id (str session-id)
+   :turn (or (:turn-position (loop/read-turn-state environment)) 1)
+   :is-child (boolean (when db-info (:parent_id (db/db-agent-info db-info session-id))))})
+
+(defn- ask!
+  [session-id {:strs [prompt title is_masked is_confirmation timeout_ms]} secrets]
+  (when-not (and session-id
+                 (string? prompt)
+                 (not (str/blank? prompt))
+                 (or (nil? title) (string? title))
+                 (or (nil? is_masked) (boolean? is_masked))
+                 (or (nil? is_confirmation) (boolean? is_confirmation))
+                 (not (and is_masked is_confirmation))
+                 (or (nil? timeout_ms) (nat-int? timeout_ms)))
+    (throw (ex-info "Give a prompt and valid options in a session to ask for input." {})))
+  (let [answer
+        (view/request! (cond-> {:session-id (str session-id)
+                                :title (or (not-empty title)
+                                           (if is_confirmation "Confirmation" "Input"))
+                                :nodes (if is_confirmation
+                                         [{:id "prompt" :type :paragraph :text prompt}]
+                                         [{:id "value"
+                                           :label prompt
+                                           :type (if is_masked :password :plaintext)
+                                           :is-required true}])}
+                         is_confirmation
+                         (assoc :submit-label
+                           "Continue" :cancel-label
+                           "Stop")
+
+                         (some? timeout_ms)
+                         (assoc :timeout-ms timeout_ms)))
+
+        value
+        (get-in answer [:values "value"])]
+
+    (if (:is-submitted answer)
+      (if is_masked
+        (try (if-let [secret (view/reveal-secret value)]
+               (do (swap! secrets conj secret) {:status "answered" :value secret})
+               {:status "cancelled"})
+             (finally (view/forget-secret! value)))
+        {:status "answered" :value (if is_confirmation true value)})
+      {:status "cancelled"})))
+
+(defn- check-secret!
+  [secrets data]
+  (when (and (seq @secrets)
+             (some (fn [value]
+                     (and (string? value) (some #(and (seq %) (str/includes? value %)) @secrets)))
+                   (tree-seq coll? seq data)))
+    (throw (ex-info "A masked answer cannot leave the extension." {}))))
+
+(defn- temp-dir!
+  [{:keys [session/scratch jail-policy-fn]} dir]
+  (when-not (and scratch jail-policy-fn)
+    (throw (ex-info "This session has no writable scratch directory." {:type :vis/unsupported})))
+  (locking dir
+    (when (= ::closed @dir) (throw (ex-info "The tool call has ended." {})))
+    (or @dir
+        (reset! dir (Files/createTempDirectory (.toPath (.getCanonicalFile (io/file scratch)))
+                                               "extension-"
+                                               (make-array FileAttribute 0))))))
+
+(defn- delete-temp!
+  [dir]
+  (when dir
+    ;; Do not follow links made by the tool inside this directory.
+    (with-open [tree (Files/walk dir (make-array FileVisitOption 0))]
+      (doseq [path (reverse (iterator-seq (.iterator tree)))]
+        (Files/deleteIfExists path)))))
+
+(defn- wait-millis
+  [seconds]
+  (when-not (and (number? seconds) (not (neg? (double seconds))) (Double/isFinite (double seconds)))
+    (throw (ex-info "Give a finite, nonnegative shell wait in seconds." {})))
+  (long (Math/ceil (* 1000.0 (double seconds)))))
+
+(defn- wait-shell
+  [capability ^long timeout-ms]
+  (let [started (System/nanoTime)]
+    (loop [left timeout-ms]
+      (let [{:strs [state value snapshot]}
+            (shell/sdk-task-op capability "await" {"timeout_ms" left})
+            remaining (- timeout-ms (quot (- (System/nanoTime) started) 1000000))]
+
+        (cond (= "missing" state) (throw (ex-info "This shell is no longer available." {}))
+              (and (= "running" state) (pos? remaining)) (recur remaining)
+              :else (or value snapshot (shell/sdk-task-op capability "snapshot" {})))))))
+
+(defn- cancel-shells!
+  [entry pred]
+  (let [[before after] (swap-vals! (:shells entry)
+                                   (fn [rows]
+                                     (into {} (remove (comp pred val)) rows)))]
+    (doseq [[key capability] before
+            :when (not (contains? after key))]
+
+      (shell/sdk-task-op capability "cancel" {}))))
+
+(defn- owned-shell [entry environment id] (get @(:shells entry) [(:session-id environment) id]))
+
+(defn- start-shell!
+  [{:keys [shell-origin shells closed?] :as entry} environment call [command opts]]
+  (let [session
+        (:session-id environment)
+
+        timeout-ms
+        (wait-millis (get opts "timeout_secs" 0))
+
+        paths
+        (get opts "read_write")]
+
+    (when-not (and session (:jail-policy-fn environment))
+      (throw (ex-info "This session has no shell jail policy." {:type :vis/unsupported})))
+    (when-not (and (string? command)
+                   (map? opts)
+                   (or (nil? paths)
+                       (and (vector? paths)
+                            (every? #(and (string? %) (.isAbsolute (io/file %))) paths))))
+      (throw (ex-info "Give a shell command and absolute read-write paths." {})))
+    (let [result
+          (-> (shell/jailed-shell (assoc environment :shell-origin shell-origin)
+                                  (cond-> (assoc (select-keys opts ["cwd" "env"]) "command" command)
+                                    (some? (get opts "shell_id"))
+                                    (assoc "id" (get opts "shell_id"))
+
+                                    (seq paths)
+                                    (assoc "allow_read_write" paths)))
+              shell/task-result)
+
+          {:strs [id token snapshot]}
+          (get-in result [:result "__vis_shell_task__"])
+
+          shell-id
+          (get snapshot "id")
+
+          key
+          [session shell-id]
+
+          capability
+          {:session session :task-id id :token token :origin shell-origin :id shell-id :call call}]
+
+      (when-not (and (:success? result) id token shell-id)
+        (throw (ex-info (or (get-in result [:error :message]) "Cannot start the jailed shell.")
+                        {})))
+      (swap! shells update
+        key
+        (fn [prior]
+          (if (= token (:token prior)) prior capability)))
+      (when (or @closed? (cancellation/cancelled? (:cancel-token environment)) (not @call))
+        (cancel-shells! entry #(identical? call (:call %)))
+        (throw (InterruptedException. "The Babashka extension call ended.")))
+      (if (pos? timeout-ms) (wait-shell capability timeout-ms) snapshot))))
+
+(defn- shell-service
+  [entry environment call op payload]
+  (case op
+    "shell"
+    (start-shell! entry environment call payload)
+
+    "shell-attach"
+    (when-let [capability (owned-shell entry environment payload)]
+      (let [row (wait-shell capability 0)]
+        (when (= "running" (get row "status")) row)))
+
+    "shell-wait"
+    (let [[id seconds] payload]
+      (if-let [capability (owned-shell entry environment id)]
+        (wait-shell capability (wait-millis seconds))
+        (throw (ex-info "This extension does not own that shell." {}))))
+
+    "shell-cancel"
+    (if-let [capability (owned-shell entry environment payload)]
+      (shell/sdk-task-op capability "cancel" {})
+      false)))
+
+(defn- run-process!
+  [environment [argv opts]]
+  (when-not (:jail-policy-fn environment)
+    (throw (ex-info "This session has no shell jail policy." {:type :vis/unsupported})))
+  (when-not (and (vector? argv) (seq argv) (every? string? argv) (map? opts))
+    (throw (ex-info "Give a command argument vector and an options map." {})))
+  (shell/run-argv environment argv (select-keys opts ["dir" "timeout_secs" "env"])))
+
+(defn- speech-query
+  [params]
+  (when-let [parts (seq (keep (fn [[k v]]
+                                (when (some? v)
+                                  (str k "=" (URLEncoder/encode (str v) StandardCharsets/UTF_8))))
+                              params))]
+    (str "?" (str/join "&" parts))))
+
+(defn- speech-id
+  [id]
+  (when-not (and (string? id) (not (str/blank? id)) (not (#{"." ".."} id)))
+    (throw (ex-info "Give a speech or voice ID." {})))
+  (str/replace (URLEncoder/encode ^String id StandardCharsets/UTF_8) "+" "%20"))
+
+(defn- speech-body
+  [{:keys [status body]}]
+  (let [data (wire/parse-json (if (bytes? body) (String. ^bytes body StandardCharsets/UTF_8) body))]
+    (when-not (<= 200 status 299)
+      (throw (ex-info (or (get-in data ["error" "message"]) (str "Speech gateway HTTP " status))
+                      {:http-status status})))
+    data))
+
+(defn- speech-upload
+  [{:strs [base64]}]
+  (when-not (and (string? base64) (not (empty? base64)))
+    (throw (ex-info "Give audio as a base64 string." {})))
+  {:body (.decode (Base64/getDecoder) ^String base64)
+   :raw-body? true
+   :headers {"Content-Type" "audio/wav"}})
+
+(defn- speech-audio
+  [{:keys [status body] :as response}]
+  (when-not (= 200 status) (speech-body response))
+  {:base64 (.encodeToString (Base64/getEncoder) ^bytes body)})
+
+(defn- speech-requester
+  [seconds]
+  (let [timeout-ms
+        (long (wait-millis seconds))
+
+        started
+        (System/nanoTime)]
+
+    (fn [method path opts]
+      (let [remaining (- timeout-ms (quot (- (System/nanoTime) started) 1000000))]
+        (when (not (pos? remaining)) (throw (ex-info "The speech request timed out." {})))
+        (gateway-client/request! method path (assoc opts :timeout-ms remaining))))))
+
+(defn- prepare-speech!
+  [request path]
+  (loop [method :post]
+    (let [model (speech-body (request method path {}))]
+      (case (get model "status")
+        "ready"
+        nil
+
+        "failed"
+        (throw (ex-info (or (get model "error") "Speech model preparation failed.") {}))
+
+        (do (Thread/sleep 250) (recur :get))))))
+
+(defn- speech-job!
+  [request path speak?]
+  (try (loop []
+
+         (let [{:strs [error is_done text]} (speech-body (request :get path {}))]
+           (cond error (throw (ex-info error {}))
+                 (not is_done) (do (Thread/sleep 250) (recur))
+                 speak? (speech-audio (request :get (str path "/audio") {:as :bytes}))
+                 :else {:text text})))
+       (finally (try (gateway-client/request! :delete path {:timeout-ms 1000})
+                     (catch Exception _ nil)))))
+
+(defn- speak-or-transcribe!
+  [request op {:strs [text voice engine seed] :as payload}]
+  (let [speak?
+        (= "speak" op)
+
+        base
+        (if speak? "/v1/speech" "/v1/voice")
+
+        query
+        (speech-query {"engine" engine})
+
+        opts
+        (if speak?
+          {:as :bytes
+           :body (cond-> {:text text}
+                   voice
+                   (assoc :voice voice)
+
+                   (some? seed)
+                   (assoc :seed seed))}
+          (speech-upload payload))]
+
+    (prepare-speech! request (str base "/model" (speech-query {"engine" engine "voice_id" voice})))
+    (let [response (request :post (str base query) opts)]
+      (if (and speak? (= 200 (:status response)))
+        (speech-audio response)
+        (speech-job! request
+                     (str base "/jobs/" (speech-id (get (speech-body response) "id")))
+                     speak?)))))
+
+(defn- speech-service
+  [[op {:strs [voice_id engine name language transcript timeout] :as payload}]]
+  (when-not (map? payload) (throw (ex-info "Give speech options as a map." {})))
+  (let [request
+        (speech-requester (or timeout 600))
+
+        base
+        "/v1/speech/voices"
+
+        query
+        (speech-query {"engine" engine})
+
+        voice-path
+        #(str base "/" (speech-id voice_id) query)]
+
+    (case op
+      ("speak" "transcribe")
+      (speak-or-transcribe! request op payload)
+
+      "voices"
+      (get (speech-body (request :get (str base query) {})) "voices")
+
+      "add-voice"
+      (get (speech-body (request
+                          :post
+                          (str base
+                               (speech-query
+                                 {"engine" engine "name" name "lang" language "text" transcript}))
+                          (speech-upload payload)))
+           "voice")
+
+      "update-voice"
+      (let [changes (cond-> (select-keys payload ["name" "language"])
+                      (contains? payload "transcript")
+                      (assoc "text" transcript))]
+        (get (speech-body (request :patch (voice-path) {:body changes})) "voice"))
+
+      "remove-voice"
+      (let [response (request :delete (voice-path) {})]
+        (and (not= 404 (:status response)) (true? (get (speech-body response) "is_forgotten"))))
+
+      (throw (ex-info "Unknown speech operation." {})))))
+
 (defn- run-service
-  [{:keys [contract state-dir]} environment op payload]
+  [{:keys [contract state-dir] :as entry} environment call dir secrets op payload]
+  (check-secret! secrets payload)
   (extension/with-context
     {:env environment}
     (case op
@@ -369,17 +706,26 @@
       "attach"
       (get (attach/attach-print-reply (attach-options environment payload)) "value")
 
+      "caller"
+      (caller-info environment)
+
+      "workspace-root"
+      (workspace/workspace-root environment)
+
+      "temp-dir"
+      (str (temp-dir! environment dir))
+
+      "ask"
+      (ask! (:session-id environment) payload secrets)
+
+      ("shell" "shell-wait" "shell-attach" "shell-cancel")
+      (shell-service entry environment call op payload)
+
       "process"
-      (let [[argv opts] payload]
-        (when-not (and (:jail-policy-fn environment)
-                       (vector? argv)
-                       (seq argv)
-                       (every? string? argv)
-                       (map? opts))
-          (throw (ex-info "Give a command argument vector in a session with a jail policy." {})))
-        (shell/run-argv environment
-                        argv
-                        (select-keys (wire/->wire opts) ["dir" "timeout_secs" "env"])))
+      (run-process! environment payload)
+
+      "speech"
+      (speech-service payload)
 
       "notify"
       ((requiring-resolve 'com.blockether.vis.internal.python.extensions/sdk-notify!)
@@ -390,8 +736,9 @@
       (throw (ex-info "Unknown Vis extension service." {})))))
 
 (defn- stop-entry!
-  [{:keys [worker closed?]}]
-  (locking worker (reset! closed? true) (stop-process! (first (reset-vals! worker nil)))))
+  [{:keys [worker closed?] :as entry}]
+  (locking worker (reset! closed? true) (stop-process! (first (reset-vals! worker nil))))
+  (cancel-shells! entry (constantly true)))
 
 (defn- discard-worker!
   [{:keys [worker]} process]
@@ -424,26 +771,55 @@
              process)
            (catch Throwable t (discard-worker! entry process) (throw t))))))
 
+(defn- invoke-worker!
+  [{:keys [calls timeout-ms] :as entry} environment request dir secrets]
+  (locking calls
+    (let [token (:cancel-token environment)]
+      (when (cancellation/cancelled? token) (throw (InterruptedException.)))
+      (let [process (ensure-worker! entry)
+            call (atom true)
+            stop! (fn []
+                    (reset! call false)
+                    (try (discard-worker! entry process)
+                         (finally (cancel-shells! entry #(identical? call (:call %))))))
+            dispose! (cancellation/on-cancel! token stop!)]
+
+        (try (let [reply (exchange! process
+                                    request
+                                    (partial run-service entry environment call dir secrets)
+                                    timeout-ms)]
+               (when (cancellation/cancelled? token) (throw (InterruptedException.)))
+               reply)
+             (catch Throwable t
+               (stop!)
+               (if (cancellation/cancelled? token) (throw (InterruptedException.)) (throw t)))
+             (finally (reset! call false) (when dispose! (dispose!))))))))
+
 (defn invoke!
   "Call a registered tool. A dead worker starts again for the next call. A call
    that loses its worker is never tried again."
-  [{:keys [tools calls timeout-ms] :as entry} environment id args]
+  [{:keys [tools] :as entry} environment id args]
   (let [{:keys [validator] :as tool} (get tools id)]
     (when-not tool (throw (ex-info (str "Unknown Babashka tool " id ".") {:type ::unknown-tool})))
     (let [request (call-request tool id args)
-          {:keys [error value]}
-          (locking calls
-            (let [process (ensure-worker! entry)]
-              (try (exchange! process request (partial run-service entry environment) timeout-ms)
-                   (catch Throwable t (discard-worker! entry process) (throw t)))))]
+          dir (atom nil)
+          secrets (atom [])]
 
-      (when error (throw (ex-info error {:type ::tool-error :tool id})))
-      (when-let [explanation (skjema/explain validator value)]
-        (throw (ex-info (str "Babashka tool " id
-                             " returned a value outside its result schema: "
-                             (document/explain-text explanation value))
-                        {:type ::invalid-result :tool id})))
-      value)))
+      (try (let [{:keys [error error-type value] :as reply}
+                 (invoke-worker! entry environment request dir secrets)]
+             (check-secret! secrets reply)
+             (when error
+               (throw (ex-info error
+                               {:type
+                                (if (= "unsupported" error-type) :vis/unsupported ::tool-error)
+                                :tool id})))
+             (when-let [explanation (skjema/explain validator value)]
+               (throw (ex-info (str "Babashka tool " id
+                                    " returned a value outside its result schema: "
+                                    (document/explain-text explanation value))
+                               {:type ::invalid-result :tool id})))
+             value)
+           (finally (locking dir (delete-temp! (first (reset-vals! dir ::closed)))))))))
 
 (defn- setting-spec
   [{:strs [type] :as setting}]
@@ -512,7 +888,7 @@
   [pool
    {:keys [scope package-root classpath executable environment state-dir state-scope path-env
            startup-timeout-ms timeout-ms]
-    :or {startup-timeout-ms 5000 timeout-ms 60000}}]
+    :or {startup-timeout-ms 5000}}]
   (let [root
         (.getCanonicalFile (io/file package-root))
 
@@ -528,7 +904,7 @@
     (when-not (and (some? scope)
                    (.isAbsolute executable)
                    (.canExecute executable)
-                   (pos-int? timeout-ms)
+                   (or (nil? timeout-ms) (pos-int? timeout-ms))
                    (pos-int? startup-timeout-ms))
       (throw (ex-info "Give an owner scope, an absolute Babashka binary, and positive time limits."
                       {})))
@@ -570,6 +946,8 @@
                          :worker (atom nil)
                          :closed? (atom false)
                          :calls (Object.)
+                         :shell-origin (str "babashka-extension:" (UUID/randomUUID))
+                         :shells (atom {})
                          :startup-timeout-ms startup-timeout-ms
                          :timeout-ms timeout-ms
                          :tools (into {}

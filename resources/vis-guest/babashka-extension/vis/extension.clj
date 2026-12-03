@@ -1,6 +1,6 @@
 (ns vis.extension
   "Host services for trusted Babashka extension tools."
-  (:refer-clojure :exclude [getenv])
+  (:require [clojure.string :as str])
   (:import [java.util Base64]))
 
 (def ^:dynamic ^:no-doc *host-call* nil)
@@ -30,10 +30,75 @@
   [^bytes data opts]
   (call! :attach (assoc opts :base64 (.encodeToString (Base64/getEncoder) data))))
 
+(defn caller
+  "Return the session ID, turn number, and whether the caller is a child session."
+  []
+  (let [row (call! :caller nil)]
+    {:session-id (get row "session_id") :turn (get row "turn") :is-child (get row "is_child")}))
+
+(defn workspace-root
+  "Return the absolute workspace path for the calling session."
+  []
+  (call! :workspace-root nil))
+
+(defn temp-dir "Return a writable scratch directory for this tool call." [] (call! :temp-dir nil))
+
+(defn ask!
+  "Ask for text or confirmation. Set :is-masked for a secret or :is-confirmation for Continue/Stop."
+  [opts]
+  (let [row (call! :ask opts)]
+    {:status (keyword (get row "status")) :value (get row "value")}))
+
 (defn run-process!
-  "Run an argument vector in the session jail. Options include :dir and :timeout-secs."
+  "Run an argument vector in the session jail with merged output."
   ([argv] (run-process! argv {}))
   ([argv opts] (call! :process [argv opts])))
+
+(defn- shell-handle
+  [row]
+  (when row
+    {:id (get row "id")
+     :exit (get row "exit")
+     :out (get row "out")
+     :status (keyword (get row "status"))
+     :command (get row "command")
+     :cwd (get row "cwd")
+     :pid (get row "pid")}))
+
+(defn shell!
+  "Start a jailed shell. :timeout-secs is the initial wait, not a process deadline."
+  ([command] (shell! command {}))
+  ([command opts] (shell-handle (call! :shell [command opts]))))
+
+(defn shell-wait
+  "Wait up to timeout-secs for an owned shell. Use 0 to poll without waiting."
+  [id timeout-secs]
+  (shell-handle (call! :shell-wait [id timeout-secs])))
+
+(defn shell-attach
+  "Attach to a live shell that this extension owns, or return nil."
+  [shell-id]
+  (shell-handle (call! :shell-attach shell-id)))
+
+(defn shell-cancel!
+  "Request that Vis stop an owned shell and its descendants."
+  [id]
+  (call! :shell-cancel id))
+
+(defn- speech-value
+  [value]
+  (cond (map? value) (into {}
+                           (map (fn [[k v]]
+                                  [(keyword (str/replace k "_" "-")) (speech-value v)]))
+                           value)
+        (vector? value) (mapv speech-value value)
+        :else value))
+
+(defn speech!
+  "Call :voices, :speak, :transcribe, :add-voice, :update-voice, or :remove-voice.
+   Audio enters and leaves as :base64 strings."
+  [op payload]
+  (speech-value (call! :speech [(name op) payload])))
 
 (defn notify!
   "Send a session notice. Options include :level, :title, and :duration-ms."

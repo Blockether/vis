@@ -2,18 +2,24 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.internal.channel.events :as events]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.babashka-worker :as worker]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
+            [com.blockether.vis.internal.gateway.client :as gateway-client]
+            [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.view.core :as view]
             [lazytest.core :refer [around-each defdescribe expect it]])
   (:import [java.io File]
            [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute]
+           [java.util Arrays]))
 
 (def ^:private greeter (io/file "apps/vis-docs/examples/vis-greeter"))
 
@@ -189,44 +195,23 @@
                      (:type (ex-data (error-of #(worker/invoke! entry {} "greet" ["slow"]))))))
           (expect (not (.isAlive process)))
           (expect (= "Ada" (worker/invoke! entry {} "greet" ["Ada"])))))
-    (it
-      "reads only declared settings and env and passes process requests to the session jail"
-      (set-tool!
-        #(-> %
-             (assoc "settings" [{"id" "hello" "label" "Hello" "type" "string" "default" "Hi"}]
-                    "env" ["VIS_GREETER_TOKEN"])
-             (assoc-in ["tools" 0 "result"] {"type" "object"}))
-        (str
-          "(ns vis-greeter.core (:require [vis.extension :as vis])) (defn greet [name]"
-          " {:path (System/getenv \"PATH\") :hello (vis/setting :hello)"
-          " :token (vis/getenv \"VIS_GREETER_TOKEN\") :other (vis/getenv \"VIS_OTHER\")"
-          " :state (vis/state-dir) :child (vis/run-process! [\"greet\" name] {:timeout-secs 3})})"))
-      (let [entry
-            (register!)
-
-            env
-            {:jail-policy-fn (constantly {:allow-read ["/example"]})}
-
-            seen
-            (atom nil)
-
-            result
-            (with-redefs [config/extension-env-value
-                          #(str "test-" %)
-
-                          shell/run-argv
-                          (fn [actual argv opts]
-                            (reset! seen [((:jail-policy-fn actual)) argv opts])
-                            {"exit" 0})]
-
-              (worker/invoke! entry env "greet" ["Ada"]))]
-
-        (expect (= "" (get result "path")))
-        (expect (= "Hi" (get result "hello")))
-        (expect (= "test-VIS_GREETER_TOKEN" (get result "token")))
-        (expect (nil? (get result "other")))
-        (expect (.isDirectory (io/file (get result "state"))))
-        (expect (= [{:allow-read ["/example"]} ["greet" "Ada"] {"timeout_secs" 3}] @seen))))
+    (it "reads only declared settings and env"
+        (set-tool!
+          #(-> %
+               (assoc "settings" [{"id" "hello" "label" "Hello" "type" "string" "default" "Hi"}]
+                      "env" ["VIS_GREETER_TOKEN"])
+               (assoc-in ["tools" 0 "result"] {"type" "object"}))
+          (str "(ns vis-greeter.core (:require [vis.extension :as vis])) (defn greet [_]"
+               " {:path (System/getenv \"PATH\") :hello (vis/setting :hello)"
+               " :token (vis/getenv \"VIS_GREETER_TOKEN\") :other (vis/getenv \"VIS_OTHER\")"
+               " :state (vis/state-dir)})"))
+        (let [result (with-redefs [config/extension-env-value #(str "test-" %)]
+                       (worker/invoke! (register!) {} "greet" ["Ada"]))]
+          (expect (= "" (get result "path")))
+          (expect (= "Hi" (get result "hello")))
+          (expect (= "test-VIS_GREETER_TOKEN" (get result "token")))
+          (expect (nil? (get result "other")))
+          (expect (.isDirectory (io/file (get result "state"))))))
     (it "attaches file data and bytes to the calling block"
         (let [file
               (io/file *package* "report.txt")
@@ -275,30 +260,325 @@
           (expect (= "Greetings, Ada!" (worker/invoke! (register!) {} "greet" ["Ada"])))
           (spit marker (json/write-json-str [(.getCanonicalPath (io/file *package* ".."))]))
           (expect (str/includes? (ex-message (error-of register!)) "leaves its package"))))
-    (it "cancels a host service when the owner scope stops"
+    (it "uses live caller identity and the session workspace"
+        (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn greet [_] (assoc (vis/caller) :root (vis/workspace-root)))"))
+        (let [entry
+              (register!)
+
+              id
+              (str (random-uuid))
+
+              env
+              {:session-id id
+               :db-info :fixture
+               :turn-state-atom (atom {:turn-position 4})
+               :workspace-atom (atom {:root (str *package*)})}]
+
+          (with-redefs [db/db-agent-info (fn [store session]
+                                           (when (= [store session] [:fixture id])
+                                             {:parent_id "parent"}))]
+            (expect (= {"session_id" id "turn" 4 "is_child" true "root" (.getPath ^File *package*)}
+                       (worker/invoke! entry env "greet" ["Ada"]))))))
+    (it "uses a different writable directory in the session scratch for each call"
+        (set-tool! identity
+                   (str
+                     "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                     " (defn greet [_] (let [dir (vis/temp-dir)]"
+                     " (assert (= dir (vis/temp-dir))) (spit (str dir \"/file\") \"yes\") dir))"))
+        (let [entry
+              (register!)
+
+              scratch
+              (io/file *package* "scratch")
+
+              _
+              (.mkdir scratch)
+
+              env
+              {:session/scratch (str scratch)
+               :jail-policy-fn (constantly {:session/scratch (str scratch)})}
+
+              paths
+              (mapv (fn [_]
+                      (io/file (worker/invoke! entry env "greet" ["Ada"])))
+                    (range 2))]
+
+          (expect (apply not= paths))
+          (expect (every? #(= (.getCanonicalFile scratch) (.getParentFile ^File %)) paths))
+          (expect (not-any? #(.exists ^File %) paths))
+          (expect (= :vis/unsupported
+                     (:type (ex-data (error-of #(worker/invoke! entry {} "greet" ["Ada"]))))))))
+    (it "fails closed without a session jail and does not expose raw process services"
         (set-tool! identity
                    (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [name] (vis/run-process! [\"greet\" name]) name)"))
+                        " (defn greet [op] (case op"
+                        " \"run\" (:out (vis/run-process! [\"unused\"]))"
+                        " \"shell\" (:out (vis/shell! \"unused\"))"
+                        " (str (resolve (symbol \"vis.extension\" op)))))"))
+        (let [entry (register!)]
+          (doseq [op ["spawn-process!" "write-stdin!" "read-line" "alive?" "kill!"]]
+            (expect (= "" (worker/invoke! entry {} "greet" [op]))))
+          (doseq [op ["shell" "run"]]
+            (expect (= :vis/unsupported
+                       (:type (ex-data (error-of #(worker/invoke! entry {} "greet" [op])))))))))
+    (it
+      "uses the host jail and owns shell generations across calls until scope close"
+      (set-tool!
+        #(assoc-in % ["tools" 0 "result"] {"type" ["object" "boolean" "null"]})
+        (str "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (defn greet [op] (case op"
+             " \"start\" (vis/shell! \"printf hello; sleep 6\""
+             "                      {:shell-id \"owned\" :timeout-secs 0.01"
+             "                       :read-write [(vis/workspace-root)]})"
+             " \"cancel\" (vis/shell-cancel! \"owned\")"
+             " \"attach\" (vis/shell-attach \"owned\")" " \"wait\" (vis/shell-wait \"owned\" 2)"
+             " \"short\" (vis/shell! \"printf bye\" {:timeout-secs 2})"
+             " \"argv\" (vis/run-process! [\"/bin/echo\" \"argv\"])))"))
+      (let [env
+            {:session-id (str (random-uuid))
+             :workspace/root (str *package*)
+             :jail-policy-fn (constantly {:disabled? true})}
+
+            invoke
+            #(worker/invoke! %1 env "greet" [%2])
+
+            entry
+            (register!)
+
+            other
+            (register! {:scope :other})
+
+            seen
+            (atom nil)]
+
+        (with-redefs [shell/latest-jail-policy #(do (reset! seen (:session-id %))
+                                                    {:disabled? true})]
+          (expect (= {"id" "owned" "status" "running" "exit" nil}
+                     (select-keys (invoke entry "start") ["id" "exit" "status"])))
+          (expect (= (:session-id env) @seen))
+          (expect (nil? (invoke other "attach")))
+          (expect (false? (invoke other "cancel")))
+          (expect (= "running" (get (invoke entry "attach") "status")))
+          (expect (true? (invoke entry "cancel")))
+          (expect (= "stopped" (get (invoke entry "wait") "status")))
+          (expect (= 0 (get (invoke entry "short") "exit")))
+          (expect (= "argv" (str/trim (get (invoke entry "argv") "out"))))
+          (invoke entry "start")
+          (let [capability (get @(:shells entry) [(:session-id env) "owned"])]
+            (worker/stop-scope! *pool* :test)
+            (expect (= "cancelled"
+                       (get (shell/sdk-task-op capability "await" {"timeout_ms" 250}) "state")))))))
+    (it "interrupts an unbounded worker call and cancels its jailed shell on Stop"
+        (set-tool! identity
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn greet [mode] (if (= mode \"slow\")"
+                        " (let [{:keys [id]} (vis/shell! \"sleep 120\" {:shell-id \"stop-me\"})]"
+                        "   (vis/shell-wait id 120) mode) mode))"))
+        (let [{:keys [worker shells] :as entry}
+              (register!)
+
+              token
+              (cancellation/cancellation-token)
+
+              env
+              {:session-id (str (random-uuid))
+               :workspace/root (str *package*)
+               :jail-policy-fn (constantly {:disabled? true})
+               :cancel-token token}
+
+              ^Process process
+              (:process @worker)
+
+              awaiting
+              (promise)
+
+              sdk-op
+              shell/sdk-task-op]
+
+          (with-redefs [shell/latest-jail-policy
+                        (constantly {:disabled? true})
+
+                        shell/sdk-task-op
+                        (fn [cap op opts]
+                          (when (= op "await") (deliver awaiting cap))
+                          (sdk-op cap op opts))]
+
+            (let [call (future (try (worker/invoke! entry env "greet" ["slow"])
+                                    (catch InterruptedException _ :interrupted)))]
+              (try (let [cap (deref awaiting 5000 nil)]
+                     (expect (some? cap))
+                     (cancellation/cancel! token)
+                     (expect (= :interrupted (deref call 5000 nil)))
+                     (expect (not (.isAlive process)))
+                     (expect (empty? @shells))
+                     (expect (= "cancelled" (get (sdk-op cap "await" {"timeout_ms" 250}) "state")))
+                     (expect (= "next" (worker/invoke! entry {} "greet" ["next"]))))
+                   (finally (future-cancel call)))))))
+    (it "sends byte arguments as the guest protocol marker"
+        (set-tool! identity
+                   "(ns vis-greeter.core) (defn greet [audio] (get audio \"__vis_bytes__\"))")
+        (expect (= "VkVX" (worker/invoke! (register!) {} "greet" [(.getBytes "VEW" "UTF-8")]))))
+    (it
+      "uses the canonical gateway client for all six speech operations"
+      (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" ["object" "array" "boolean"]})
+                 (str
+                   "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                   " (defn greet [op]"
+                   " (vis/speech! (keyword op) {:text \"say\" :voice \"v\" :engine \"test engine\""
+                   "    :seed 5 :timeout 5 :base64 \"VkVX\" :name \"A & B\" :language nil"
+                   "    :transcript \"a b\" :voice-id \"a/b\"}))"))
+      (let [seen
+            (atom {})
+
+            entry
+            (register!)
+
+            audio
+            (.getBytes "VEW" "UTF-8")
+
+            ok
+            (fn [body]
+              {:status 200 :body (json/write-json-str body)})
+
+            requests
+            (fn [method path opts]
+              (swap! seen assoc [method path] opts)
+              (cond (str/includes? path "/model?") (ok {"status" "ready"})
+                    (str/ends-with? path "/audio") {:status 200 :body audio}
+                    (= path "/v1/speech/jobs/s") (ok {"is_done" true})
+                    (= path "/v1/voice/jobs/t") (ok {"is_done" true "text" "words"})
+                    (str/starts-with? path "/v1/speech?")
+                    {:status 202 :body (.getBytes "{\"id\":\"s\"}" "UTF-8")}
+                    (str/starts-with? path "/v1/voice?") (ok {"id" "t"})
+                    (= :delete method) (ok {"is_forgotten" true})
+                    (= :get method) (ok {"voices" [{"id" "v" "is_imported" true}]})
+                    :else (ok {"voice" {"id" "v"}})))]
+
+        (with-redefs [gateway-client/request! requests]
+          (expect (= [{"id" "v" "is_imported" true}] (worker/invoke! entry {} "greet" ["voices"])))
+          (doseq [op ["add-voice" "update-voice"]]
+            (expect (= {"id" "v"} (worker/invoke! entry {} "greet" [op]))))
+          (expect (true? (worker/invoke! entry {} "greet" ["remove-voice"])))
+          (expect (= {"base64" "VkVX"} (worker/invoke! entry {} "greet" ["speak"])))
+          (expect (= {"text" "words"} (worker/invoke! entry {} "greet" ["transcribe"]))))
+        (let [post-voice
+              [:post "/v1/voice?engine=test+engine"]
+
+              post-speech
+              [:post "/v1/speech?engine=test+engine"]
+
+              upload
+              [:post "/v1/speech/voices?engine=test+engine&name=A+%26+B&text=a+b"]
+
+              patch
+              [:patch "/v1/speech/voices/a%2Fb?engine=test+engine"]]
+
+          (doseq [call [post-voice upload]]
+            (expect (true? (get-in @seen [call :raw-body?])))
+            (expect (Arrays/equals ^bytes audio ^bytes (get-in @seen [call :body]))))
+          (expect (= {:text "say" :voice "v" :seed 5} (get-in @seen [post-speech :body])))
+          (expect (= {"name" "A & B" "language" nil "text" "a b"} (get-in @seen [patch :body])))
+          (expect (every? #(contains? @seen %)
+                          [[:delete "/v1/voice/jobs/t"] [:delete "/v1/speech/jobs/s"]])))))
+    (it "asks for a confirmation without an input field and applies the timeout"
+        (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn greet [prompt]"
+                        " (vis/ask! {:prompt prompt :is-confirmation true :timeout-ms 37}))"))
         (let [entry
               (register!)
 
               env
-              {:jail-policy-fn (constantly {:allow-read ["/example"]})}
+              {:session-id (str (random-uuid))}
 
-              running
+              seen
+              (atom nil)]
+
+          (with-redefs [view/request! (fn [request]
+                                        (reset! seen request)
+                                        {:is-submitted true})]
+            (expect (= {"status" "answered" "value" true}
+                       (worker/invoke! entry env "greet" ["Go?"])))
+            (expect (= {:nodes [{:id "prompt" :type :paragraph :text "Go?"}]
+                        :submit-label "Continue"
+                        :cancel-label "Stop"
+                        :timeout-ms 37}
+                       (select-keys @seen [:nodes :submit-label :cancel-label :timeout-ms]))))))
+    (it "uses human input and does not publish or return a masked answer"
+        (set-tool!
+          identity
+          (str
+            "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+            " (defn greet [mode] (let [{:keys [status value]}"
+            " (vis/ask! {:prompt \"Enter text\" :title \"Test\" :is-masked (not= mode \"plain\")})]"
+            " (cond (= status :cancelled) \"cancelled\" (= mode \"echo\") value"
+            "       (= mode \"plain\") value :else (str status \"/\" (count value)))))"))
+        (let [entry
+              (register!)
+
+              env
+              {:session-id (str (random-uuid))}
+
+              event-log
+              (atom [])
+
+              opened
+              (atom nil)
+
+              fixture-value
+              "fixture-answer"]
+
+          (with-redefs [events/publish-channel-event! (fn [_ event]
+                                                        (swap! event-log conj event)
+                                                        (when (= :view/open (:op event))
+                                                          (deliver @opened (:view event)))
+                                                        1)]
+            (doseq [[mode action expected]
+                    [["masked" :submit ":answered/14"] ["masked" :cancel "cancelled"]
+                     ["echo" :submit "A masked answer cannot leave the extension."]
+                     ["plain" :submit fixture-value]]]
+              (reset! opened (promise))
+              (let [call (future (try (worker/invoke! entry env "greet" [mode])
+                                      (catch clojure.lang.ExceptionInfo e (ex-message e))))]
+                (try (let [form (deref @opened 5000 nil)]
+                       (expect (= (if (= mode "plain") :plaintext :password)
+                                  (get-in form [:nodes 0 :type])))
+                       (if (= action :submit)
+                         (view/submit! (:id form) {"value" fixture-value})
+                         (view/cancel! (:id form)))
+                       (expect (= expected (deref call 5000 nil))))
+                     (finally (future-cancel call)))))
+            (expect (not (str/includes? (pr-str @event-log) fixture-value))))))
+    (it "cancels a human-input request when the owner scope stops"
+        (set-tool! identity
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn greet [name] (vis/ask! {:prompt name}) name)"))
+        (let [entry
+              (register!)
+
+              env
+              {:session-id (str (random-uuid))}
+
+              opened
               (promise)
 
-              cancelled
+              closed
               (promise)]
 
-          (with-redefs [shell/run-argv
-                        (fn [& _]
-                          (deliver running true)
-                          (try (Thread/sleep 60000)
-                               (catch InterruptedException e (deliver cancelled true) (throw e))))]
+          (with-redefs [events/publish-channel-event! (fn [_ event]
+                                                        (case (:op event)
+                                                          :view/open
+                                                          (deliver opened true)
+
+                                                          :view/close
+                                                          (deliver closed true)
+
+                                                          nil)
+                                                        1)]
             (let [call (future (error-of #(worker/invoke! entry env "greet" ["Ada"])))]
-              (try (expect (true? (deref running 5000 nil)))
+              (try (expect (true? (deref opened 5000 nil)))
                    (worker/stop-scope! *pool* :test)
-                   (expect (true? (deref cancelled 5000 nil)))
+                   (expect (true? (deref closed 5000 nil)))
                    (expect (= ::worker/closed (:type (ex-data (deref call 5000 nil)))))
                    (finally (future-cancel call)))))))))

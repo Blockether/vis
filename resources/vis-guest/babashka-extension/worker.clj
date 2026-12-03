@@ -2,7 +2,8 @@
          '[cheshire.core :as json]
          '[clojure.edn :as edn]
          '[clojure.java.io :as io]
-         '[clojure.string :as str])
+         '[clojure.string :as str]
+         '[vis.extension :as extension])
 
 (import '[java.io File])
 
@@ -93,7 +94,7 @@
 
 (defn- call-tool!
   [tools host-call id args options]
-  (binding [vis.extension/*host-call* host-call]
+  (binding [extension/*host-call* host-call]
     (apply (get tools id)
       (cond-> args
         (some? options)
@@ -127,14 +128,18 @@
         (let [reply (receive!)]
           (when-not reply (throw (ex-info "Vis closed the extension connection." {})))
           (if-let [error (get reply "error")]
-            (throw (ex-info error {}))
+            (throw (ex-info
+                     error
+                     (if (= "unsupported" (get reply "error_type")) {:type :vis/unsupported} {})))
             (get reply "value"))))
 
       reply!
       (fn [f]
         (try (send! {:value (f)})
              (catch Throwable t
-               (send! {:error (or (ex-message t) "The Babashka extension failed.")}))))]
+               (send! (cond-> {:error (or (ex-message t) "The Babashka extension failed.")}
+                        (= :vis/unsupported (:type (ex-data t)))
+                        (assoc :error-type "unsupported"))))))]
 
   (binding [*out*
             *err*
