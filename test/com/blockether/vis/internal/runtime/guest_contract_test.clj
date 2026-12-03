@@ -80,9 +80,8 @@
         (matches! "file_error_envelope" error)
         (expect (= {"__vis_file_error__" {"kind" "ValueError" "message" "show: limit must be a positive integer"}}
                    error))))
-  (it "validates a Python file preflight and returns the host read instruction"
-      (let [door (get-in (first (extension/ext-sandbox-shims shim-file/vis-extension))
-                         [:shim/bindings "__vis_file_call__"])
+  (it "validates a legacy Babashka file preflight and returns the host read instruction"
+      (let [door (fn [{:strs [tool args]}] (apply (guest/handler {} tool) args))
             request (sample "file_preflight")
             error (door request)
             preflight (assoc-in request ["args" 1 "start"] 1)
@@ -96,8 +95,7 @@
         (expect (= "show: start must be a positive integer" (get-in error ["__vis_file_error__" "message"])))
         (expect (= (sample "read_envelope") read))))
   (it "validates the deferred edit arguments and the replayed local error marker"
-      (let [door (get-in (first (extension/ext-sandbox-shims shim-file/vis-extension))
-                         [:shim/bindings "__vis_file_call__"])
+      (let [door (fn [{:strs [tool args]}] (apply (guest/handler {} tool) args))
             pending (sample "edit_arguments_pending")
             pairs (sample "edit_pairs")
             file (sample "file_envelope")

@@ -666,25 +666,28 @@
       "expect": {"error_type": "LookupError", "message": "path conversion happened", "file": {"state": "missing"}}
     },
     {
-      "name": "edit-opens-before-reading-batch",
+      "name": "edit-rejects-custom-batch-for-missing-file",
       "file": {"state": "missing"},
       "changes_conversion_fails": true,
+      "python_only": true,
       "call": {"tool": "edit", "old": [["old", "new"]]},
-      "expect": {"error_type": "FileNotFoundError", "message": "[Errno 2] No such file or directory: '<root>/rows.txt'", "file": {"state": "missing"}}
+      "expect": {"error_type": "TypeError", "message": "edit: supply old and new text or a list of (old, new) pairs", "file": {"state": "missing"}}
     },
     {
-      "name": "edit-decodes-before-reading-batch",
+      "name": "edit-rejects-custom-batch-for-invalid-utf8",
       "file": {"base64": "Yf8="},
       "changes_conversion_fails": true,
+      "python_only": true,
       "call": {"tool": "edit", "old": [["old", "new"]]},
-      "expect": {"error_type": "ValueError", "message": "rows.txt: not UTF-8 at byte 1", "file": {"base64": "Yf8="}}
+      "expect": {"error_type": "TypeError", "message": "edit: supply old and new text or a list of (old, new) pairs", "file": {"base64": "Yf8="}}
     },
     {
-      "name": "edit-keeps-local-batch-read-error",
+      "name": "edit-rejects-custom-batch-without-iteration",
       "file": {"text": "old"},
       "changes_conversion_fails": true,
+      "python_only": true,
       "call": {"tool": "edit", "old": [["old", "new"]]},
-      "expect": {"error_type": "LookupError", "message": "pairs were read", "file": {"text": "old"}}
+      "expect": {"error_type": "TypeError", "message": "edit: supply old and new text or a list of (old, new) pairs", "file": {"text": "old"}}
     },
     {
       "name": "edit-opens-before-converting-single-pair",
@@ -694,11 +697,12 @@
       "expect": {"error_type": "FileNotFoundError", "message": "[Errno 2] No such file or directory: '<root>/rows.txt'", "file": {"state": "missing"}}
     },
     {
-      "name": "edit-keeps-local-single-pair-error",
+      "name": "edit-rejects-custom-pair-value",
       "file": {"text": "old"},
       "changes_conversion_fails": true,
+      "python_only": true,
       "call": {"tool": "edit", "old": "old", "new": "new"},
-      "expect": {"error_type": "LookupError", "message": "pairs were read", "file": {"text": "old"}}
+      "expect": {"error_type": "TypeError", "message": "edit: change #1 must be an (old, new) pair of strings", "file": {"text": "old"}}
     },
     {
       "name": "show-normalizes-display-input",
@@ -849,6 +853,8 @@
     },
     {
       "name": "show-permission",
+      "target_path": "blocked.txt",
+      "input_path": "blocked.txt",
       "file": {
         "state": "permission"
       },
@@ -861,11 +867,13 @@
       },
       "expect": {
         "error_type": "PermissionError",
-        "message": "[Errno 13] Permission denied: '<root>/rows.txt'"
+        "message": "<root>/blocked.txt: Blocked by jail.filesystem.deny_read: <root>/blocked.txt is closed to this session: nothing here can read or change it — continue without that file, or ask the operator to change the rule."
       }
     },
     {
       "name": "edit-permission",
+      "target_path": "blocked.txt",
+      "input_path": "blocked.txt",
       "file": {
         "state": "permission"
       },
@@ -877,7 +885,7 @@
       },
       "expect": {
         "error_type": "PermissionError",
-        "message": "[Errno 13] Permission denied: '<root>/rows.txt'",
+        "message": "<root>/blocked.txt: Blocked by jail.filesystem.deny_read: <root>/blocked.txt is closed to this session: nothing here can read or change it — continue without that file, or ask the operator to change the rule.",
         "file": {
           "state": "permission"
         }

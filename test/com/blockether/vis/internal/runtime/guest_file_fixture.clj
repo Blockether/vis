@@ -4,6 +4,7 @@
             [clojure.java.shell :as shell]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.runtime.guest :as guest]
+            [com.blockether.vis.internal.runtime.guest-file :as guest-file]
             [lazytest.core :refer [expect]])
   (:import [java.io File RandomAccessFile]
            [java.nio.charset StandardCharsets]
@@ -18,11 +19,11 @@
   (let [path (.getPath fifo)
         marker (io/file (str path ".opened"))
         {:keys [exit err]} (shell/sh "mkfifo" path)]
-    (when-not (zero? exit) (throw (ex-info err {:path path})))
-    (let [watchdog (.start (ProcessBuilder.
-                            ^java.util.List ["/bin/bash" "-c"
-                                             "if ! read -r -t 20; then touch \"$2\"; printf x > \"$1\"; fi"
-                                             "watchdog" path (.getPath marker)]))]
+    (when-not (zero? (long exit)) (throw (ex-info err {:path path})))
+    (let [^java.util.List args ["/bin/bash" "-c"
+                                "if ! read -r -t 20; then touch \"$2\"; printf x > \"$1\"; fi"
+                                "watchdog" path (.getPath marker)]
+          watchdog (.start (ProcessBuilder. args))]
       (try (let [result (run!)]
              (expect (not (.exists marker)) "The guest tried to read a FIFO before argument validation.")
              result)
@@ -64,63 +65,139 @@
             reply))
         invoke))))
 
-(defn- primitive-case! [root run! {:strs [name tool source during_call policy] :as row}]
-  (let [file (case-file root name)
-        target (.toPath file)
-        link (.resolveSibling target "link.txt")
-        replacement (.resolveSibling target "replacement.txt")
-        other (.resolveSibling target "other.txt")
-        {:strs [text size state mode]} source
-        path (cond (= "retarget" during_call) link
-                   (= "not-directory" state) (.resolve target "inside.txt")
-                   :else target)
-        snapshot (atom nil)
-        opts (make-array LinkOption 0)]
+(defn- primitive-case!
+  [root run! host? {:strs [name tool source during_call policy] :as row}]
+  (let [file
+        (case-file root name)
+
+        target
+        (.toPath file)
+
+        link
+        (.resolveSibling target "link.txt")
+
+        replacement
+        (.resolveSibling target "replacement.txt")
+
+        other
+        (.resolveSibling target "other.txt")
+
+        {:strs [text size state mode]}
+        source
+
+        path
+        (cond (= "retarget" during_call) link
+              (= "not-directory" state) (.resolve target "inside.txt")
+              :else target)
+
+        snapshot
+        (atom nil)
+
+        opts
+        (make-array LinkOption 0)]
+
     (io/make-parents file)
     (cond text (spit file text)
-          size (with-open [f (RandomAccessFile. file "rw")] (.setLength f (long size)))
+          size (with-open [f (RandomAccessFile. file "rw")]
+                 (.setLength f (long size)))
           (= state "directory") (Files/createDirectory target (make-array FileAttribute 0))
           (= state "not-directory") (spit file ""))
     (when mode (Files/setAttribute target "unix:mode" (int mode) opts))
     (case during_call
-      "replace" (spit (.toFile replacement) text)
-      "retarget" (do (spit (.toFile other) text)
-                    (Files/createSymbolicLink link target (make-array FileAttribute 0))
-                    (Files/createSymbolicLink replacement other (make-array FileAttribute 0)))
+      "replace"
+      (spit (.toFile replacement) text)
+
+      "retarget"
+      (do (spit (.toFile other) text)
+          (Files/createSymbolicLink link target (make-array FileAttribute 0))
+          (Files/createSymbolicLink replacement other (make-array FileAttribute 0)))
+
       nil)
-    (let [mutate! (fn [] (case during_call
-                            ("replace" "retarget") (move! replacement path)
-                            "change" (spit file "external")
-                            nil))
-          descriptor (when text (RandomAccessFile. file "r"))
-          parent (.getParent target)
-          parent-mode (when (= "exact" policy) (Files/getAttribute parent "unix:mode" opts))]
+    (let [mutate!
+          (fn []
+            (case during_call
+              ("replace" "retarget")
+              (move! replacement path)
+
+              "change"
+              (spit file "external")
+
+              nil))
+
+          descriptor
+          (when text (RandomAccessFile. file "r"))
+
+          parent
+          (.getParent target)
+
+          parent-mode
+          (when (and (not host?) (= "exact" policy)) (Files/getAttribute parent "unix:mode" opts))]
+
       (try
         ;; The native jail can grant system temporary folders. Deny creation next to this file also at the filesystem.
         (when parent-mode (Files/setAttribute parent "unix:mode" (int 8r555) opts))
-        (let [result (with-redefs [guest/handler (watch-file guest/handler snapshot mutate!)]
-                       (run! tool (str path)))
-              expected (get row "expect")
-              actual (cond-> {"state" (get @snapshot "state")}
-                       (some? result) (assoc "error" result)
-                       text (assoc "at_path" (slurp (.toFile path)) "on_descriptor" (.readLine descriptor))
-                       mode (assoc "mode" (bit-and 8r7777 (Files/getAttribute path "unix:mode" opts)))
-                       size (assoc "size" (get @snapshot "size")))]
-          (expect (= expected actual) name)
-          (expect (document/valid-json? "runtime" "file_envelope" {"__vis_file__" @snapshot}) name)
-          (when (and text (= "ok" (get @snapshot "state")))
-            (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
-              (expect (= (alength bytes) (get @snapshot "size")) name)
-              (expect (= (.encodeToString (Base64/getEncoder) bytes)
-                         (get-in @snapshot ["data" "__vis_bytes__"])) name)))
-          (when (= "error" (get @snapshot "state"))
-            (expect (= result (get-in @snapshot ["error" "kind"])) name)))
-        (finally
-          (when parent-mode (Files/setAttribute parent "unix:mode" (int (bit-and parent-mode 8r7777)) opts))
-          (when descriptor (.close descriptor)))))))
+        (let [result
+              (if host?
+                (with-redefs [guest-file/*before-edit-commit* mutate!]
+                  (run! tool (str path)))
+                (with-redefs [guest/handler (watch-file guest/handler snapshot mutate!)]
+                  (run! tool (str path))))
+
+              expected
+              (get row "expect")
+
+              actual
+              (cond-> (if host? {} {"state" (get @snapshot "state")})
+                (some? result)
+                (assoc "error" result)
+
+                text
+                (assoc "at_path"
+                  (slurp (.toFile path)) "on_descriptor"
+                  (.readLine descriptor))
+
+                mode
+                (assoc "mode" (bit-and 8r7777 (Files/getAttribute path "unix:mode" opts)))
+
+                size
+                (assoc "size" (.length file)))]
+
+          (expect (= (cond-> expected
+                       host?
+                       (dissoc "state"))
+                     actual)
+                  name)
+          (when-not host?
+            (expect (document/valid-json? "runtime" "file_envelope" {"__vis_file__" @snapshot})
+                    name)
+            (when (and text (= "ok" (get @snapshot "state")))
+              (let [bytes (.getBytes ^String text StandardCharsets/UTF_8)]
+                (expect (= (alength bytes) (get @snapshot "size")) name)
+                (expect (= (.encodeToString (Base64/getEncoder) bytes)
+                           (get-in @snapshot ["data" "__vis_bytes__"]))
+                        name)))
+            (when (= "error" (get @snapshot "state"))
+              (expect (= result (get-in @snapshot ["error" "kind"])) name))))
+        (finally (when parent-mode
+                   (Files/setAttribute parent "unix:mode" (int (bit-and parent-mode 8r7777)) opts))
+                 (when descriptor (.close descriptor)))))))
 
 (defn check-primitives!
   "Run the shared primitive cases in the guest with the given policy class."
   [root limited? run!]
-  (doseq [row @primitives :when (= limited? (contains? row "policy"))]
-    (primitive-case! root run! row)))
+  (doseq [row
+          @primitives
+
+          :when (= limited? (contains? row "policy"))]
+
+    (primitive-case! root run! false row)))
+
+(defn check-host-primitives!
+  "Run the shared primitives through a guest that uses host file transactions."
+  [root limited? run!]
+  (doseq [row
+          @primitives
+
+          :when (= limited? (contains? row "policy"))]
+
+    (primitive-case! root run! true row)))

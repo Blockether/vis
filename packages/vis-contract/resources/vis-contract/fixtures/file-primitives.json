@@ -1,5 +1,5 @@
 {
-  "description": "Use these cases with the staged Babashka worker and the Python sandbox. Prepare the path, call show or edit, and compare the file snapshot, result, and open descriptor.",
+  "description": "Use these cases with the host file transaction and both runtimes. Prepare the path, call show or edit, and compare the result, file path, and open descriptor. Legacy workers also report the snapshot state.",
   "cases": [
     {
       "name": "same-bytes-new-inode",

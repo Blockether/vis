@@ -14,7 +14,12 @@
             [com.blockether.vis.internal.activity.event :as activity-event]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.editing.core :as editing]
-            [com.blockether.vis.internal.runtime.guest-render :as guest-render]))
+            [com.blockether.vis.internal.runtime.guest-access :as access]
+            [com.blockether.vis.internal.runtime.guest-render :as guest-render])
+  (:import [java.nio.file Files LinkOption Path]
+           [java.nio.file.attribute BasicFileAttributes]))
+
+(set! *warn-on-reflection* true)
 
 (defn- pattern-label
   [pattern]
@@ -139,6 +144,53 @@
        "content" []
        "sections" sections})))
 
+(def ^:private ^"[Ljava.nio.file.LinkOption;" follow-links (make-array LinkOption 0))
+
+(defn- target-key
+  [^Path target]
+  (when (Files/isDirectory target follow-links)
+    (.fileKey ^BasicFileAttributes (Files/readAttributes target BasicFileAttributes
+                                                       ^"[Ljava.nio.file.LinkOption;" follow-links))))
+
+(defn- filter-visible-entries [env ^Path parent entries]
+  (into []
+        (keep (fn [{:strs [children] entry-name "name" :as entry}]
+                (let [path (str (.resolve parent ^String entry-name))]
+                  (when-let [^Path target
+                             (try (:target (access/resolve-target! env path "file-read"))
+                                  (catch clojure.lang.ExceptionInfo _ nil)
+                                  (catch java.io.IOException _ nil))]
+                    (cond-> entry
+                      (some? children) (assoc "children" (filter-visible-entries env target children)))))))
+        entries))
+
+(defn- scoped-listing
+  "Check the batch before reading it, and do not publish rows from an exchanged directory."
+  [env args]
+  (let [specs (or (get args "paths") (when-let [path (get args "path")] [path]))
+        admit (fn [spec]
+                (let [path (if (map? spec) (get spec "path") spec)]
+                  (try
+                    (when (and (string? path) (not (str/blank? path)))
+                      (let [{:keys [target]} (access/resolve-target! env path "file-read")]
+                        [target (target-key target)]))
+                    (catch clojure.lang.ExceptionInfo e
+                      (throw (ex-info (str "ls blocked: " (ex-message e))
+                                      {:type :ext.foundation.editing/path-protected :path path} e))))))
+        before (mapv admit specs)
+        checked (mapv (fn [spec [target]]
+                        (cond (nil? target) spec
+                              (map? spec) (assoc spec "path" (str target))
+                              :else (str target)))
+                      specs before)
+        rows (editing/list-directories env (assoc args "paths" checked))]
+    (when-not (= before (mapv admit specs))
+      (throw (ex-info "ls: a directory changed during the call."
+                      {:type :ext.foundation.editing/path-protected})))
+    (mapv (fn [row [target]]
+            (if target (update row "entries" #(filter-visible-entries env target %)) row))
+          rows before)))
+
 (def listing-symbol
   {:ext.symbol/symbol 'ls
    :ext.symbol/tag :observation
@@ -146,20 +198,20 @@
    :ext.symbol/activity {:headline "List directories" :show-start false}
    :ext.symbol/inject-env? true
    :ext.symbol/on-error-fn (editing/tool-failure-on-error :ls :dir)
-   :ext.symbol/fn (fn [env args]
-                    (let [rows
-                          (editing/list-directories env args)
+   :ext.symbol/fn
+   (fn [env args]
+     (let [rows
+           (scoped-listing env args)
 
-                          shown
-                          (mapv (fn [row spec]
-                                  (assoc row
-                                    "pattern"
-                                    (get (if (map? spec) spec {}) "pattern" (get args "pattern"))))
-                                rows
-                                (or (get args "paths") [(get args "path")]))]
+           shown
+           (mapv (fn [row spec]
+                   (assoc row
+                     "pattern" (get (if (map? spec) spec {}) "pattern" (get args "pattern"))))
+                 rows
+                 (or (get args "paths") [(get args "path")]))]
 
-                      (extension/publish-activity! (listing-presentation shown))
-                      (extension/success {:result rows})))})
+       (extension/publish-activity! (listing-presentation shown))
+       (extension/success {:result rows})))})
 
 (defn- observed-listing
   [args]
@@ -168,24 +220,52 @@
                                    [args]
                                    extension/*current-environment*))
 
+(defn- normalize-spec
+  [env spec]
+  (if (map? spec) (update spec "path" #(access/expand-home env %)) (access/expand-home env spec)))
+
+(defn- check-options!
+  [opts]
+  (when (and (contains? opts "depth")
+             (not (and (integer? (get opts "depth")) (<= 0 (get opts "depth") Long/MAX_VALUE))))
+    (access/fail! "ValueError" "ls: depth must be a non-negative integer"))
+  (doseq [flag
+          ["is_hidden" "is_ignored" "as_paths" "hidden"]
+
+          :let [value
+                (get opts flag)]
+          :when (and (contains? opts flag) (not (and (= flag "hidden") (nil? value))))]
+
+    (when-not (boolean? value) (access/fail! "ValueError" (str "ls: " flag " must be a boolean")))))
+
+(defn ls-reply!
+  "Validate the portable request and list under live policy, without an inner JSON bridge."
+  [env paths opts]
+  (let [paths (if (nil? paths) "." paths)
+        opts (dissoc opts "home" "path_roots")]
+    (try (check-options! opts)
+         (let [paths
+               (if (vector? paths) (mapv #(normalize-spec env %) paths) (normalize-spec env paths))]
+           (doseq [spec (if (vector? paths) paths [paths])
+                   :when (map? spec)]
+
+             (check-options! spec))
+           (extension/with-context
+             {:env env}
+             (let [reply (guest-render/ls-reply observed-listing paths opts (access/home env))]
+               (if (contains? opts "max_pages") (get-in reply ["__vis_page__" "text"]) reply))))
+         (catch clojure.lang.ExceptionInfo e
+           (if (or (= "ValueError" (:file/error-type (ex-data e))) (empty? (ex-data e)))
+             {"error" {"message" (ex-message e)}}
+             (throw e))))))
+
 (defn- ls-bridge-bindings
-  "Return JSON doors for a rendered page and for legacy directory rows."
   []
   {"__vis_list_directories__" (fn list-directories [args-json]
                                 (json/write-json-str (observed-listing (json/read-json
                                                                          (str args-json)))))
-   "__vis_ls_page__" (fn ls-page [args-json]
-                       (let [{:strs [paths opts]}
-                             (json/read-json (str args-json))
-
-                             reply
-                             (try (guest-render/ls-reply observed-listing paths opts)
-                                  (catch clojure.lang.ExceptionInfo e
-                                    (if (= "ValueError" (:file/error-type (ex-data e)))
-                                      {"error" {"message" (ex-message e)}}
-                                      (throw e))))]
-
-                         (json/write-json-str reply)))})
+   "__vis_ls_page__" (fn ls-page [paths opts]
+                       (ls-reply! extension/*current-environment* paths opts))})
 
 (def vis-extension
   (extension/extension

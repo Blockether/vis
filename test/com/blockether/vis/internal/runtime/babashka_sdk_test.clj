@@ -671,6 +671,57 @@
       (finally (checkpoint/delete-tree! installed)
                (checkpoint/delete-tree! root)))))
 
+(defn- check-raw-file-primitives! [archive]
+  (let [root (.getCanonicalFile (.toFile (Files/createTempDirectory "vis-bb-host-files-" (make-array FileAttribute 0))))
+        path (.getPath root)
+        grants (fixture-file/exact-grants path)
+        adapter (runtime/new-variant babashka/adapter {})
+        installed (runtime/install! adapter {:archive archive})
+        handler sdk/handler
+        catalog sdk/catalog]
+    (try
+      (with-redefs [sdk/catalog (fn [& args]
+                                 (mapv (fn [row]
+                                         (if (#{"show" "edit"} (get row "id"))
+                                           (dissoc row "files" "file_limit" "file_mode")
+                                           row))
+                                       (apply catalog args)))]
+        (doseq [limited? [false true]]
+          (let [env {:session-id (str (random-uuid))
+                     :workspace/root path
+                     :security-policy {:jail-enabled true
+                                       :process-jail (when limited? {:write-limited? true :write-rules grants
+                                                                     :deny-write-rules [(str path "/permission-denied")]})}
+                     :jail-policy-fn (constantly {:allow-read [path] :allow-read-write [path]
+                                                  :net-enabled? false})}
+                context (runtime/start! adapter {:environment env})]
+            (try
+              (fixture-file/check-host-primitives!
+                path limited?
+                (fn [tool path]
+                  (let [calls (atom [])
+                        call (case tool
+                               "show" (str "(vis/show " (pr-str path) ")")
+                               "edit" (str "(vis/edit " (pr-str path) " \"old\" \"new\")"))
+                        result (with-redefs [sdk/handler (fn [ctx id]
+                                                          (let [run (handler ctx id)]
+                                                            (if (= id tool)
+                                                              (fn [& args]
+                                                                (swap! calls conj args)
+                                                                (apply run args))
+                                                              run)))]
+                                 (runtime/eval-block! adapter env
+                                   (str "(require '[cheshire.core :as json]) "
+                                        "(println (json/generate-string (try " call " nil "
+                                        "(catch Exception e (or (:file/error-type (ex-data e)) (ex-message e))))))")
+                                   {:runtime/context context}))]
+                    (expect (nil? (:error result)) (pr-str (:error result)))
+                    (expect (= [path] (mapv first @calls)))
+                    (json/read-json (:stdout result)))))
+              (finally (runtime/cancel! adapter context false))))))
+      (finally (checkpoint/delete-tree! installed)
+               (checkpoint/delete-tree! root)))))
+
 (defdescribe file-primitives
   (it "edits the open file when Babashka cannot create a temporary sibling on a read-only mount"
       ;; Load the guest on the JVM because SCI cannot construct FileSystemException.
@@ -696,7 +747,9 @@
                    (checkpoint/delete-tree! (.toFile dir))))))
   (when-let [archive (package-file)]
     (it "runs the shared file primitive cases in the Babashka sandbox"
-        (check-file-primitives! archive))))
+        (check-file-primitives! archive))
+    (it "runs the host file transaction with one raw request per Babashka call"
+        (check-raw-file-primitives! archive))))
 
 (defdescribe
   babashka-sdk

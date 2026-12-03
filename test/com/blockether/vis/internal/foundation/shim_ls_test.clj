@@ -38,7 +38,7 @@
   [ctx code entries]
   (with-redefs [editing/list-directories (fn [_ {:strs [paths]}]
                                            (mapv (fn [spec]
-                                                   {"path" (if (map? spec) (get spec "path") spec)
+                                                   {"path" (.getName (io/file (if (map? spec) (get spec "path") spec)))
                                                     "entries" entries})
                                                  paths))]
     (out ctx code)))
@@ -269,16 +269,16 @@
                  "print(\"list `src/com/blockether` first\" in m, \"namespace\" not in m)")]
 
         (expect (= "True True\n" (out ctx code)))))
-  ;; Regression: a bridge answer that is not JSON surfaced as a bare
+  ;; Regression: an invalid bridge answer surfaced as a bare
   ;; JSONDecodeError underlining the caller's own `ls(...)` line, so a host
   ;; marshalling regression read as a mistake in the block that called it.
-  (it "names the listing bridge when its answer is not JSON"
+  (it "names the listing bridge when its reply is not a map or list"
       (let [ctx
             (sandbox)
 
             code
             (str "g = globals()\n" "saved = g[\"__vis_ls_page__\"]\n"
-                 "g[\"__vis_ls_page__\"] = lambda _a: \"[Ljava.lang.String;@1a\"\n" "try:\n"
+                 "g[\"__vis_ls_page__\"] = lambda *_a: \"[Ljava.lang.String;@1a\"\n" "try:\n"
                  "    ls(\".\")\n" "except Exception as e:\n"
                  "    m = str(e)\n"
                  "    print(type(e).__name__, \"listing bridge\" in m, \"Ljava\" in m)\n"
@@ -308,7 +308,19 @@
 
       ;; The gate's own sentence crosses the boundary verbatim, and a directory
       ;; it did not name stays readable.
-      (expect (= "VisToolError:said none\n" (with-fs-gate! hook #(out ctx code)))))))
+      (expect (= "VisToolError:said none\n" (with-fs-gate! hook #(out ctx code))))))
+  (it "omits a denied child from both text and flat paths"
+      (let [ctx (sandbox)
+            hook (fn [_env _op {:keys [path]}]
+                   (when (string/ends-with? path "/resources/vis-host-python/ls.py")
+                     "sealed"))
+            code (str names-py "p = 'resources/vis-host-python'\n"
+                      "import json\n"
+                      "rows = json.loads(__vis_list_directories__(json.dumps({'path': p})))\n"
+                      "print('ls.py' in names(ls(p)), 'file.py' in names(ls(p)), "
+                      "p + '/ls.py' in ls(p, as_paths=True), "
+                      "any(row['name'] == 'ls.py' for row in rows[0]['entries']))")]
+        (expect (= "False True False False\n" (with-fs-gate! hook #(out ctx code)))))))
 
 (defdescribe
   ls-shim-host-failure-test
@@ -430,7 +442,8 @@
                          (extension/invoke-symbol-wrapper {:ext/name "foundation-shim-ls"}
                                                           symbol
                                                           [{"paths" paths}]
-                                                          {:workspace/root project})))
+                                                          {:workspace/root project
+                                                            :security-policy {:process-jail {:allow-read [other]}}})))
               view (get-in (activity/presentation (activity/replay @events))
                            [:rows 0 :presentation])]
 
@@ -587,21 +600,19 @@
        code
        (str
          "import json\n"
-         "saved = __vis_ls_page__\n"
-         "saved_page = __vis_page_call__\n"
+         "saved = __vis_ls_page__\n" "saved_page = __vis_page_call__\n"
          "cursor = {'door': 'page.next', 'replay': {'tool': 'ls', 'args': [['e']], 'kwargs': {'offset': [7]}}}\n"
-         "def bridge(payload):\n"
-         "    assert json.loads(payload)['paths'] == 'd'\n"
-         "    return json.dumps({'__vis_page__': {'text': 'first', 'next_offset': 1, 'next': cursor, 'data': {}}})\n"
-         "def page_call(request):\n"
-         "    assert request == cursor\n"
+         "def bridge(paths, opts):\n"
+         "    assert paths == 'd' and opts == {}\n"
+         "    return {'__vis_page__': {'text': 'first', 'next_offset': 1, 'next': cursor, 'data': {}}}\n"
+         "def page_call(request):\n" "    assert request == cursor\n"
          "    return {'__vis_page__': {'text': 'second', 'next_offset': [None], 'next': None, 'data': {}}}\n"
          "globals()['__vis_ls_page__'] = bridge\n"
-         "globals()['__vis_page_call__'] = page_call\n"
-         "try:\n" "    first = ls('d')\n"
-         "    second = next(first)\n"
+         "globals()['__vis_page_call__'] = page_call\n" "try:\n"
+         "    first = ls('d')\n" "    second = next(first)\n"
          "    print(first, first.next_offset, second, second.next_offset, next(second, None))\n"
-         "finally:\n" "    globals()['__vis_ls_page__'] = saved\n"
+         "finally:\n"
+         "    globals()['__vis_ls_page__'] = saved\n"
          "    globals()['__vis_page_call__'] = saved_page\n")]
 
       (expect (= "first 1 second [None] None\n" (out ctx code)))))

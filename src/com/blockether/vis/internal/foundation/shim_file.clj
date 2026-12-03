@@ -1,15 +1,34 @@
 (ns com.blockether.vis.internal.foundation.shim-file
   (:require [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.runtime.guest :as guest]
-            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]))
+            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
+            [com.blockether.vis.internal.runtime.guest-file :as guest-file]))
 
 (defn- file-call
   [{:strs [tool args kwargs]}]
-  (when-not (#{"show" "edit"} tool)
-    (throw (ex-info "Unknown file operation." {})))
-  (apply (guest/handler {:environment extension/*current-environment*
-                         :language :python} tool)
-         (cond-> args kwargs (conj kwargs))))
+  (let [[path & values]
+        (cond-> args
+          kwargs
+          (conj kwargs))
+
+        env
+        extension/*current-environment*]
+
+    (try (case tool
+           "show"
+           (let [[start end opts] values]
+             (if (map? start)
+               (guest-file/show! env path (get start "start" 1) (get start "end") start)
+               (guest-file/show! env path (if (seq values) start 1) end opts)))
+
+           "edit"
+           (let [[old new] values]
+             (dissoc (guest-file/edit! env path old new) "__vis_print__"))
+
+           (throw (ex-info "Unknown file operation." {})))
+         (catch clojure.lang.ExceptionInfo e
+           (if-let [kind (:file/error-type (ex-data e))]
+             {"__vis_file_error__" {"kind" kind "message" (ex-message e)}}
+             (throw e))))))
 
 (def vis-extension
   (extension/extension

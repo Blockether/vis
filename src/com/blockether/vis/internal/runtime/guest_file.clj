@@ -1,12 +1,18 @@
 (ns com.blockether.vis.internal.runtime.guest-file
-  "Pure UTF-8 file operations for guest RPC. This namespace does not open files."
+  "UTF-8 file operations and checked file transactions for guest RPC."
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.guest-access :as access]
             [com.blockether.vis.internal.runtime.guest-render :as render]
             [com.blockether.vis.internal.util :as util])
-  (:import [java.math BigInteger]
+  (:import [java.io InputStream]
+           [java.math BigInteger]
            [java.nio ByteBuffer]
+           [java.nio.channels Channels SeekableByteChannel]
            [java.nio.charset CharacterCodingException StandardCharsets]
-           [java.util Collections]))
+           [java.nio.file Files LinkOption Path SecureDirectoryStream StandardOpenOption]
+           [java.nio.file.attribute BasicFileAttributeView BasicFileAttributes FileAttribute
+            PosixFileAttributeView PosixFilePermissions]
+           [java.util Collections UUID]))
 
 (set! *warn-on-reflection* true)
 
@@ -53,10 +59,12 @@
       "directory" (fail! "IsADirectoryError" (str "[Errno 21] Is a directory: '" path "'"))
       (fail! "Give a file path."))))
 
+(def ^:private ^:dynamic *legacy-argument-errors?* true)
+
 (defn argument-error!
   "Ask the guest to raise the error it saved for this argument."
   [value]
-  (when (and (map? value) (= 1 (count value)))
+  (when (and *legacy-argument-errors?* (map? value) (= 1 (count value)))
     (when-let [index (get value "__vis_edit_error__")]
       (throw (ex-info "The guest could not read an argument." {:file/argument-error index})))))
 
@@ -219,3 +227,172 @@
         (cond-> {:preview (preview after ranges)}
           (not= before after) (assoc :data (.getBytes ^String after StandardCharsets/UTF_8)
                                      :expect (util/sha256-hex data)))))))
+(defn- read-bounded
+  ^bytes [^SeekableByteChannel channel ^long cap]
+  (when (<= (.size channel) cap)
+    (.position channel 0)
+    (let [^InputStream in
+          (Channels/newInputStream channel)
+
+          data
+          (.readNBytes in (int (inc cap)))]
+
+      (when (<= (alength data) cap) data))))
+
+(defn- snapshot
+  [requested {:keys [^Path target channel]}]
+  (if-let [data (read-bounded channel max-text-bytes)]
+    {"state" "ok" "data" data "input" requested "path" (str target)}
+    {"state" "large" "input" requested "path" (str target)}))
+
+(defn show!
+  "Open a live path, render a window and reauthorize on each page replay."
+  [env requested start end opts]
+  (let [limit
+        (get opts "limit" 250)
+
+        _
+        (show-arguments start end limit opts)
+
+        display
+        (or (get opts "display") (path-spelling (access/expand-home env requested)))
+
+        file
+        (access/with-regular-file env
+                                  (path-spelling requested)
+                                  "file-read"
+                                  (fn [{:keys [verify!] :as opened}]
+                                    (let [data (snapshot requested opened)]
+                                      (verify!)
+                                      data)))
+
+        {:keys [text next-offset footer]}
+        (binding [*legacy-argument-errors?* false]
+          (show-page display file start end limit opts))
+
+        replay
+        (dissoc opts "start" "end" "max_pages")]
+
+    (if (contains? opts "max_pages")
+      (cond-> text
+        footer
+        (str "\n" footer))
+      (render/page text
+                   next-offset
+                   (when next-offset (render/request "show" [requested next-offset nil] replay))
+                   (if footer {"footer" footer} {})
+                   (render/window-request "show" [requested start end] replay)))))
+
+(def ^:dynamic *before-edit-commit*
+  "Host transaction barrier for tests. Called after matching, before any write."
+  (constantly nil))
+
+(def ^:private ^"[Ljava.nio.file.LinkOption;" nofollow
+  (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+
+(defn- overwrite!
+  [^SeekableByteChannel channel data]
+  (let [buffer (ByteBuffer/wrap data)]
+    (.position channel 0)
+    (while (.hasRemaining buffer) (.write channel buffer))
+    (.truncate channel (.position channel))))
+
+(defn- verified-digest!
+  [{:keys [target channel verify!]} expect]
+  (verify!)
+  (when-not (= expect
+               (some-> (read-bounded channel max-text-bytes)
+                       util/sha256-hex))
+    (access/changed! target))
+  (verify!))
+
+(defn- atomic-write!
+  [{:keys [^Path target ^SecureDirectoryStream directory ^Path name] :as opened} ^Path temp data
+   expect permit!]
+  (let [mode
+        (bit-and 8r7777 (long (Files/getAttribute target "unix:mode" nofollow)))
+
+        temp-name
+        (.getFileName temp)
+
+        attrs
+        (into-array FileAttribute
+                    [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString
+                                                             "rw-------"))])]
+
+    (with-open [out (.newByteChannel directory
+                                     temp-name
+                                     #{StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE
+                                       LinkOption/NOFOLLOW_LINKS}
+                                     attrs)]
+      (let [^BasicFileAttributeView temp-view
+            (.getFileAttributeView directory temp-name BasicFileAttributeView nofollow)
+            key (.fileKey (.readAttributes temp-view))
+            same-temp? #(and key (= key (.fileKey (.readAttributes temp-view))))
+            check-temp! (fn []
+                          (when-not (and (same-temp?)
+                                         (= key
+                                            (.fileKey (Files/readAttributes temp
+                                                                            BasicFileAttributes
+                                                                            nofollow))))
+                            (access/changed! temp)))]
+
+        (try (overwrite! out data)
+             (verified-digest! opened expect)
+             (check-temp!)
+             (permit!)
+             ;; The POSIX attribute view preserves ordinary permissions. The Unix
+             ;; view is needed for the set-ID and sticky mode bits.
+             (if (zero? (bit-and mode 8r7000))
+               (let [^PosixFileAttributeView original
+                     (.getFileAttributeView directory name PosixFileAttributeView nofollow)
+                     ^PosixFileAttributeView replacement
+                     (.getFileAttributeView directory temp-name PosixFileAttributeView nofollow)]
+
+                 (.setPermissions replacement (.permissions (.readAttributes original))))
+               (Files/setAttribute temp "unix:mode" (int mode) nofollow))
+             (verified-digest! opened expect)
+             (check-temp!)
+             (.move directory temp-name directory name)
+             (finally (try (when (same-temp?) (.deleteFile directory temp-name))
+                           (catch java.nio.file.NoSuchFileException _ nil))))))))
+
+(def ^:private commit-locks
+  ;; Serialize gateway commits to the same inode without keeping a lock per path.
+  (vec (repeatedly 64 #(Object.))))
+
+(defn edit!
+  "Match edits on one bounded snapshot. Write only after verifying the open file and policy."
+  [env requested old new]
+  (when (and (nil? new) (map? old))
+    (fail! "TypeError" "edit: supply old and new text or a list of (old, new) pairs"))
+  (edit-arguments old new)
+  (let [display (path-spelling (access/expand-home env requested))]
+    (access/with-regular-file
+      env
+      (path-spelling requested)
+      "file-write"
+      (fn [{:keys [^Path target channel file-key] :as opened}]
+        (let [{:keys [preview data expect]}
+              (binding [*legacy-argument-errors?* false]
+                (edit-result display (snapshot requested opened) old new))]
+          (when data
+            (*before-edit-commit*)
+            (let [monitor (commit-locks (bit-and 63 (hash file-key)))]
+              (locking monitor
+                (verified-digest! opened expect)
+                (let [parent (.getParent target)
+                      temp (.resolve parent (str ".vis-edit-" (UUID/randomUUID) ".tmp"))
+                      blocked #(or (access/refusal env "file-write" parent)
+                                   (access/refusal env "file-write" temp))]
+
+                  (if (blocked)
+                    ;; An exact grant permits changing its file, not adding or replacing names.
+                    (do (verified-digest! opened expect) (overwrite! channel data))
+                    (atomic-write! opened
+                                   temp
+                                   data
+                                   expect
+                                   #(when-let [reason (blocked)] (access/fail! "PermissionError"
+                                                                               reason))))))))
+          {"__vis_print__" nil "value" preview})))))

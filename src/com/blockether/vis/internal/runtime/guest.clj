@@ -73,29 +73,10 @@
 
 (defn- ls-page
   [{:keys [environment]} & [paths opts]]
-  (let [door
-        (get (((comp :shim/bindings first extension/ext-sandbox-shims) ls/vis-extension))
-             "__vis_list_directories__")
-
-        opts
-        (options opts)
-
-        normalize
-        (fn [spec]
-          (if (map? spec) (update (options spec) "path" expand) (expand spec)))
-
-        paths
-        (or paths ".")
-
-        paths
-        (if (vector? paths) (mapv normalize paths) (normalize paths))]
-
-    (extension/with-context
-      {:env environment}
-      (let [reply (render/ls-reply #(json/read-json (door (wire/json-str %))) paths opts)]
-        (if (contains? opts "max_pages")
-          (get-in reply ["__vis_page__" "text"])
-          reply)))))
+  (let [reply (ls/ls-reply! environment paths (options opts))]
+    (if-let [message (get-in reply ["error" "message"])]
+      (fail! message)
+      reply)))
 
 (defn- grep-page
   [{:keys [python-tool] :as ctx} spec & [opts]]
@@ -341,36 +322,78 @@
 
 (defn- show-file
   [ctx source & [start end opts :as args]]
-  (let [range-map? (and (= 1 (count args)) (map? start))
-        opts (options (if range-map? start opts))
-        start (cond range-map? (get opts "start" 1) (seq args) start :else 1)
-        end (if range-map? (get opts "end") end)
-        limit (get opts "limit" 250)]
-    (with-file-read ctx source "read" #(guest-file/show-arguments start end limit opts)
-      (fn [file]
-        (let [display (or (get opts "display") (get file "input")
-                           (display-path ctx (get file "path")))
-              replay (cond-> {"limit" limit}
-                       (contains? opts "display") (assoc "display" display))
-              {:keys [text next-offset footer]} (guest-file/show-page display file start end limit opts)]
-          (if (contains? opts "max_pages")
-            (cond-> text footer (str "\n" footer))
-            (render/page text next-offset
-                         (when next-offset (render/request "show" [source next-offset nil replay] nil))
-                         (if footer {"footer" footer} {})
-                         (render/window-request "show" [source start end] replay))))))))
+  (let [range-map?
+        (and (= 1 (count args)) (map? start))
+
+        opts
+        (options (if range-map? start opts))
+
+        start
+        (cond range-map? (get opts "start" 1)
+              (seq args) start
+              :else 1)
+
+        end
+        (if range-map? (get opts "end") end)
+
+        limit
+        (get opts "limit" 250)]
+
+    (if (and (map? source) (not= :python (:language ctx)))
+      (with-file-read
+        ctx
+        source
+        "read"
+        #(guest-file/show-arguments start end limit opts)
+        (fn [file]
+          (let [display
+                (or (get opts "display") (get file "input") (display-path ctx (get file "path")))
+
+                replay
+                (cond-> {"limit" limit}
+                  (contains? opts "display")
+                  (assoc "display" display))
+
+                {:keys [text next-offset footer]}
+                (guest-file/show-page display file start end limit opts)]
+
+            (if (contains? opts "max_pages")
+              (cond-> text
+                footer
+                (str "\n" footer))
+              (render/page text
+                           next-offset
+                           (when next-offset
+                             (render/request "show" [source next-offset nil replay] nil))
+                           (if footer {"footer" footer} {})
+                           (render/window-request "show" [source start end] replay))))))
+      (guest-file/show! (:environment ctx) source start end opts))))
 
 (defn- edit-file
   [ctx source old & [new]]
-  (with-file-read ctx source "write" #(guest-file/edit-arguments old new)
-    (fn [file]
-      (let [path (get file "path")
-            display (or (get file "input") (display-path ctx path))
-            {:keys [preview data expect read-changes?]} (guest-file/edit-result display file old new)
-            value {"__vis_print__" nil "value" preview}]
-        (cond read-changes? {"__vis_edit_arguments__" true}
-              data {"__vis_write__" {"path" path "data" data "expect" expect} "value" value}
-              :else value)))))
+  (if (and (map? source) (not= :python (:language ctx)))
+    (with-file-read ctx
+                    source
+                    "write"
+                    #(guest-file/edit-arguments old new)
+                    (fn [file]
+                      (let [path
+                            (get file "path")
+
+                            display
+                            (or (get file "input") (display-path ctx path))
+
+                            {:keys [preview data expect read-changes?]}
+                            (guest-file/edit-result display file old new)
+
+                            value
+                            {"__vis_print__" nil "value" preview}]
+
+                        (cond read-changes? {"__vis_edit_arguments__" true}
+                              data {"__vis_write__" {"path" path "data" data "expect" expect}
+                                    "value" value}
+                              :else value))))
+    (guest-file/edit! (:environment ctx) source old new)))
 
 (defn- file-reply [invoke]
   (fn [& args]

@@ -2,10 +2,18 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.runtime.guest-file :as file]
+            [com.blockether.vis.internal.runtime.guest-file-fixture :as fixture]
+            [com.blockether.vis.internal.sandbox.jail :as jail]
+            [com.blockether.vis.test-temp :as tmp]
             [lazytest.core :refer [defdescribe expect it]])
-  (:import [java.nio.charset StandardCharsets]
+  (:import [java.io RandomAccessFile]
+           [java.nio.charset StandardCharsets]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]
            [java.util Base64]))
 
 (defn- utf8 [^String text] (.getBytes text StandardCharsets/UTF_8))
@@ -147,3 +155,80 @@
         (doseq [count [0 -3 0.5 "2" false]]
           (expect (= {"kind" "ValueError" "message" "The page count must be positive."}
                      (get (window count) "__vis_file_error__")))))))
+(defn- file-error [f]
+  (try (f) nil
+       (catch clojure.lang.ExceptionInfo e (:file/error-type (ex-data e)))))
+
+(defdescribe live-file-transactions
+  (it "runs the shared primitive cases in the host filesystem"
+      (let [root (.getCanonicalPath (tmp/temp-dir "vis-host-file-primitives"))
+            grants (fixture/exact-grants root)]
+        (doseq [limited? [true false]]
+          (let [env {:workspace/root root
+                     :security-policy {:jail-enabled true
+                                       :process-jail (when limited? {:write-limited? true :write-rules grants
+                                                                     :deny-write-rules [(str root "/permission-denied")]})}}]
+            (fixture/check-host-primitives!
+              root limited?
+              (fn [tool path]
+                (file-error #(case tool
+                               "show" (file/show! env path 1 nil {})
+                               "edit" (file/edit! env path "old" "new")))))))))
+  (it "refuses cross-root symlinks, held files, and process-only grants"
+      (let [base (tmp/temp-dir "vis-file-scope")
+            root (io/file base "project")
+            other (io/file base "other")
+            link (.toPath (io/file root "link.txt"))
+            target (io/file other "target.txt")
+            local (io/file root "local.txt")
+            attrs (make-array FileAttribute 0)
+            env {:workspace/root (.getCanonicalPath root)
+                 :security-policy
+                 {:jail-enabled true
+                  :process-jail {:allow-read [(.getCanonicalPath other)]
+                                 :path-descriptions {(.getCanonicalPath other)
+                                                     "Java runtime installation (automatic, process read-only)."}}}}
+            owner (Object.)]
+        (io/make-parents target)
+        (io/make-parents local)
+        (spit target "secret")
+        (spit local "local")
+        (Files/createSymbolicLink link (.toPath target) attrs)
+        (expect (= "PermissionError" (file-error #(file/show! env "link.txt" 1 nil {}))))
+        (try (paths/hold-files! owner [local])
+             (Files/createLink (.toPath (io/file root "alias.txt")) (.toPath local))
+             (doseq [path ["local.txt" "alias.txt"]]
+               (expect (= "PermissionError" (file-error #(file/show! env path 1 nil {})))))
+             (finally (paths/release-held-files! owner))))))
+  (it "uses live grants at commit and applies the gate to resolved paths"
+      (let [root (tmp/temp-dir "vis-file-live-grant")
+            file (io/file root "file.txt")
+            path (.getCanonicalPath file)
+            sid (random-uuid)
+            owner (Object.)
+            env {:workspace/root (.getCanonicalPath root) :session-id sid
+                 :security-policy {:jail-enabled true}}]
+        (spit file "old")
+        (Files/createSymbolicLink (.toPath (io/file root "alias.txt")) (.toPath file)
+                                  (make-array FileAttribute 0))
+        (try (jail/own-grants! sid owner)
+             (with-redefs [file/*before-edit-commit* #(jail/grant-jail! sid {:deny-write-rules [path]})]
+               (expect (= "PermissionError" (file-error #(file/edit! env "alias.txt" "old" "new")))))
+             (expect (= "old" (slurp file)))
+             (extension/register-op-hook! {:op :fs/access :owner ::gate
+                                           :fn (fn [_ _ target]
+                                                 (when (= path (:path target)) "The resolved file is closed."))})
+             (expect (str/includes? (message #(file/show! env "alias.txt" 1 nil {})) "The resolved file is closed."))
+             (finally (jail/release-grants! sid owner)
+                      (extension/unregister-op-hooks-for-owner! ::gate)))))
+  (it "edits in place when the policy denies sibling creation"
+      (let [root (tmp/temp-dir "vis-file-no-sibling")
+            file (io/file root "file.txt")
+            env {:workspace/root (.getCanonicalPath root)
+                 :security-policy {:jail-enabled true
+                                   :process-jail {:deny-write-rules [(str (.getCanonicalPath root) "/.vis-edit-*")]}}}]
+        (spit file "old")
+        (with-open [opened (RandomAccessFile. file "r")]
+          (expect (= "1│ new" (get (file/edit! env "file.txt" "old" "new") "value")))
+          (expect (= "new" (.readLine opened)))
+        (expect (= ["file.txt"] (vec (.list root)))))))
