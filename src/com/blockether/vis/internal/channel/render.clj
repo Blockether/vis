@@ -10,6 +10,7 @@
    intermediate trees are canonical message data."
   (:require [clojure.string :as str]
             [clojure+.walk :as cwalk]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.util :as util])
   (:import [org.commonmark.ext.gfm.strikethrough Strikethrough StrikethroughExtension]
            [org.commonmark.ext.gfm.tables TableBlock TableCell TablesExtension]
@@ -502,12 +503,12 @@
                                      (string? v) [v]
                                      (and (vector? v) (keyword? (first v))) [v]
                                      (sequential? v) (seq v)
-                                     :else [[:code {:lang "edn"} (pr-str v)]])
+                                     :else [[:code {:lang "json"} (wire/json-str v)]])
                   coerced (mapv (fn [x]
                                   (cond (string? x) x
                                         (and (vector? x) (keyword? (first x))) x
                                         (nil? x) nil
-                                        :else [:code {:lang "edn"} (pr-str x)]))
+                                        :else [:code {:lang "json"} (wire/json-str x)]))
                                 raw-children)]
 
               (into [:ast {}] (canon-blocks-strict (filter some? coerced))))))))))

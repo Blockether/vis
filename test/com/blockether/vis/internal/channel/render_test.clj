@@ -15,6 +15,14 @@
       (expect (= [:ast {} [:h {:level 1} [:span {} "Low"]]] (render/->ast [:ast [:h 0 "Low"]])))
       (expect (= [:ast {} [:h {:level 6} [:span {} "High"]]] (render/->ast [:ast [:h 9 "High"]])))))
 
+(defdescribe generic-value-render-test
+  (it "uses JSON for a generic value and for generic children"
+      (let [value {:row-count 2 :labels ["A" :missing]}
+            block [:code {:lang "json"} "{\"row_count\":2,\"labels\":[\"A\",\"missing\"]}"]]
+        (expect (= [:ast {} block] (render/->ast value)))
+        (expect (= [:ast {} [:p {} [:span {} "Rows"]] block]
+                   (render/->ast [:ast "Rows" value]))))))
+
 (defdescribe
   host-bookkeeping-render-test
   (it
