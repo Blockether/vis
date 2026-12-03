@@ -94,7 +94,7 @@
     ;; Built-in extensions over the services.
     [extensions
      [foundation python.extensions python.test-runner extension.babashka-worker extension.install
-      runtime.babashka runtime.babashka-legacy runtime.guest runtime.activation]]
+      runtime.babashka runtime.guest runtime.activation]]
     ;; The agent loop.
     [loop [loop runtime.python]]
     ;; The gateway daemon, including the wiring that fills upward slots.

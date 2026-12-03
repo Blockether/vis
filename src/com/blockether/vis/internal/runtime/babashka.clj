@@ -14,7 +14,6 @@
             [com.blockether.vis.internal.python.host :as host]
             [com.blockether.vis.internal.python.worker :as worker]
             [com.blockether.vis.internal.python.worker-peer :as peer]
-            [com.blockether.vis.internal.runtime.babashka-legacy :as legacy]
             [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis.internal.runtime.guest-ui :as guest-ui]
@@ -40,7 +39,7 @@
 (def ^:private state-format
   {"runtime_id" "babashka" "format_id" "vis-babashka-json" "format_version" 1})
 
-(def ^:private legacy-state-format
+(def ^:no-doc legacy-state-format
   {"runtime_id" "babashka" "format_id" "vis-babashka-edn" "format_version" 1})
 
 (def ^:private source-file "helpers.clj")
@@ -86,10 +85,10 @@
          (catch Throwable t (checkpoint/delete-tree! dir) (throw t)))))
 
 (defn- request!
-  [{:keys [peer session lock features]} op code timeout & [call deadline block-context]]
+  [{:keys [peer session lock]} op code timeout & [call deadline block-context]]
   (locking lock
     (peer/request! peer
-                   (cond-> {"op" (legacy/wire-name (if (map? features) features @features) op)
+                   (cond-> {"op" op
                             "session" session "code" code}
                      call
                      (assoc "call" call "stream_stdout" true)
@@ -102,8 +101,8 @@
 (def ^:private stdout-limit (* 64 1024))
 
 (defn- receive-output!
-  [{:keys [session output features]} {:strs [event call data] caller "session"}]
-  (when (and (= (legacy/wire-name @features "block_stdout") event) (= session caller) (string? data) (<= (count data) 8192))
+  [{:keys [session output]} {:strs [event call data] caller "session"}]
+  (when (and (= "block_stdout" event) (= session caller) (string? data) (<= (count data) 8192))
     (when-let [^ByteArrayOutputStream out (get @output call)]
       (when-let [^bytes chunk (try (.decode (Base64/getDecoder) ^String data)
                                    (catch IllegalArgumentException _ nil))]
@@ -111,13 +110,13 @@
           (.write out chunk 0 (min (alength chunk) (- stdout-limit (.size out)))))))))
 
 (defn- sdk-service
-  [{:keys [session active environment features] :as context} message]
+  [{:keys [session active environment] :as context} message]
   (let [{:strs [call op tool payload] caller "session"} message
         environment (or (some-> environment :extension-sync deref :env) environment)]
     {"value"
      (wire/json-str
-       (try (if-let [invoke (and (= (legacy/wire-name @features "host_call") op) (= session caller) (get @active call))]
-              (if-let [handler ((if (= 1 (get @features "protocol")) legacy/sdk-handler guest/handler)
+       (try (if-let [invoke (and (= "host_call" op) (= session caller) (get @active call))]
+              (if-let [handler (guest/handler
                                 (assoc context :environment environment :call call
                                                :cancel-token (:cancel-token (meta invoke))) tool)]
                 (let [{:strs [args kwargs]} (json/read-json payload)]
@@ -130,9 +129,7 @@
 
 (defn- serve!
   [context connection message]
-  (let [reply (if (= 2 (get @(:features context) "sdk"))
-                (sdk-service context message)
-                (legacy/service context message))
+  (let [reply (sdk-service context message)
         id (get message "id")]
     (when (peer/claim-reply! connection id) (peer/send-line! connection (assoc reply "id" id)))))
 
@@ -162,34 +159,21 @@
 (defn- tool-name [sym] (extension/sym->py-name sym))
 
 (defn- bind-tools!
-  [{:keys [tools features catalog-rows environment] :as context} bindings removals]
-  (if (= 2 (get @features "sdk"))
-    (let [bound (into {} (keep (fn [{:keys [sym val] :as row}]
-                                 (when (fn? val) [(tool-name sym) row]))) bindings)
-          removed (map tool-name removals)
-          current (swap! tools #(merge (apply dissoc % removed) bound))
-          facts (guest/catalog (assoc context :environment (or (some-> environment :extension-sync deref :env)
-                                                                environment))
-                               :clojure current)
-          facts (if (= 1 (get @features "protocol")) (mapv legacy/sdk-binding facts) facts)
-          by-id (into {} (map (juxt #(get % "id") identity)) facts)
-          before (into {} (map (juxt #(get % "id") identity)) @catalog-rows)
-          stale (keep (fn [[id row]] (when (not= (get row "name") (get-in by-id [id "name"])) id)) before)
-          changed (filterv #(not= % (get before (get % "id"))) facts)]
-      (when (or (seq changed) (seq stale))
-        (request! context "bind_tools" {"tools" changed "remove" (vec stale)} 5000))
-      (reset! catalog-rows facts))
-    (legacy/bind-tools! request! (assoc context :features @features) bindings removals)))
-
-(defn- worker-features!
-  [context]
-  (try (request! context "install_runtime" nil 5000)
-       (catch clojure.lang.ExceptionInfo e
-         (when-not (= "Unknown worker operation." (ex-message e)) (throw e))
-         ;; A session can keep its exact runtime package from before protocol 2.
-         (let [{metadata "tool-metadata" :as features} (request! context "install-runtime" nil 5000)]
-           (when-not (= 1 (get features "protocol")) (throw e))
-           (cond-> (dissoc features "tool-metadata") metadata (assoc "tool_metadata" metadata))))))
+  [{:keys [tools catalog-rows environment] :as context} bindings removals]
+  (let [bound (into {} (keep (fn [{:keys [sym val] :as row}]
+                               (when (fn? val) [(tool-name sym) row]))) bindings)
+        removed (map tool-name removals)
+        current (swap! tools #(merge (apply dissoc % removed) bound))
+        facts (guest/catalog (assoc context :environment (or (some-> environment :extension-sync deref :env)
+                                                            environment))
+                             :clojure current)
+        by-id (into {} (map (juxt #(get % "id") identity)) facts)
+        before (into {} (map (juxt #(get % "id") identity)) @catalog-rows)
+        stale (keep (fn [[id row]] (when (not= (get row "name") (get-in by-id [id "name"])) id)) before)
+        changed (filterv #(not= % (get before (get % "id"))) facts)]
+    (when (or (seq changed) (seq stale))
+      (request! context "bind_tools" {"tools" changed "remove" (vec stale)} 5000))
+    (reset! catalog-rows facts)))
 
 (defn- start!
   [^File dir {:keys [environment bindings]}]
@@ -205,6 +189,7 @@
          :tools (atom {})
          :language :clojure
          :features (atom nil)
+         :migration-omissions (atom nil)
          :mcp-bindings (atom {})
          :page-store (pages/new-store)
          :catalog-rows (atom nil)
@@ -239,17 +224,14 @@
                                            (with-meta (partial serve! context)
                                               {:receive-event! (partial receive-output! context)})))]
 
-    (try (let [features (worker-features! context)
+    (try (let [features (request! context "install_runtime" nil 5000)
                bindings (map (fn [[sym val]] {:sym sym :val val}) bindings)]
            (when-not (and (string? (get features "version"))
-                          (or (= 1 (get features "protocol"))
-                              (= [2 2 "json"] (mapv features ["protocol" "sdk" "capture_codec"]))))
+                          (= [2 2 "json"] (mapv features ["protocol" "sdk" "capture_codec"])))
              (throw (ex-info "Babashka worker protocol does not match." {})))
            (reset! (:features context) features)
-           (if (= 2 (get features "sdk"))
-             (do (request! context "install_sdk" {"source" (guest-ui/clojure-source)} 5000)
-                 (bind-tools! context bindings []))
-             (legacy/install! request! (assoc context :features features) bindings))
+           (request! context "install_sdk" {"source" (guest-ui/clojure-source)} 5000)
+           (bind-tools! context bindings [])
            context)
          (catch Throwable t (close-context! context) (throw t)))))
 
@@ -285,10 +267,12 @@
                           :reinspect-attachments (mpl-capture/drain-reinspections reinspections))]
     (swap! output assoc call out)
     (swap! active assoc call (with-meta invoke {:cancel-token token}))
-    (try (let [block-context (when (= "json" (get @(:features context) "capture_codec"))
-                                (guest/block-context (assoc context :environment environment)))
-               reply (request! context "run_block" source limit call deadline block-context)]
+    (try (let [block-context (guest/block-context (assoc context :environment environment))
+               reply (request! context "run_block" source limit call deadline block-context)
+               omitted (first (reset-vals! (:migration-omissions context) nil))]
            (cond-> (assoc (result) :stdout (get reply "stdout" (stdout)))
+             (seq omitted) (update :stdout #(str % (when (seq %) "\n")
+                                                  "Runtime snapshot partial: missing " (str/join ", " (sort omitted)) ".\n"))
              (get reply "error") (assoc :error {:message (get-in reply ["error" "message"])})))
          (catch Exception e
            (let [timeout? (= :vis/python-worker-timeout (:type (ex-data e)))
@@ -309,10 +293,16 @@
                   (task/leave-block! sid call)
                   (task/take-detach-notices! sid call)))))
 
+(defn- migrate-values!
+  [context values]
+  (let [encoder (Base64/getEncoder)
+        {:strs [values omissions]} (request! context "migrate_checkpoint"
+                                             (update-vals values #(.encodeToString encoder ^bytes %)) 5000)]
+    {"values" (update-vals values #(util/utf8 (wire/json-str %))) "omissions" omissions}))
+
 (defn- make-adapter
   []
-  (let [installed (atom nil)
-        format (atom state-format)]
+  (let [installed (atom nil)]
     (reify
       runtime/ArtifactVariants
       (new-variant [_ _] (make-adapter))
@@ -330,9 +320,10 @@
         (locking installed
           (or @installed
               (let [dir (unpack! archive)]
-                ;; Only the pinned protocol 1 worker uses the old checkpoint codec.
                 (when-not (str/includes? (slurp (io/file dir "worker.clj")) "\"capture_codec\"")
-                  (reset! format legacy-state-format))
+                  (checkpoint/delete-tree! dir)
+                  (throw (ex-info "The Babashka package requires an upgrade."
+                                  {:type :runtime/legacy-package})))
                 (reset! installed dir)))))
       (start! [_ request]
         (start! (or @installed (throw (ex-info "Babashka is not installed." {}))) request))
@@ -355,25 +346,23 @@
         ;; Parsing and evaluation share a reader: a form can add an alias for the next form.
         (when (str/blank? source) "Give the Babashka block some source."))
       (format-source [_ source] source)
-      (snapshot [_] @format)
+      (snapshot [_] state-format)
       (capture [_ context]
-        (let [{:strs [source values inventory omissions]} (request! context "capture" nil 5000)
-              json? (= "json" (get @(:features context) "capture_codec"))]
+        (let [{:strs [source values inventory omissions]} (request! context "capture" nil 5000)]
           {:source source
            :source-file source-file
            :inventory inventory
-           :omissions (if json? omissions (update-vals omissions #(if (= % "not-readable-edn") "not_serializable" %)))
-           :values (update-vals values #(util/utf8 (if json? (wire/json-str %) %)))}))
+           :omissions omissions
+           :values (update-vals values #(util/utf8 (wire/json-str %)))}))
       (restore! [_ context sid]
-        (when-let [{:keys [source values]} (checkpoint/read-state sid @format source-file)]
-          (let [json? (= "json" (get @(:features context) "capture_codec"))]
-            (request! context
-                      "restore"
-                      {"source" source
-                       "values" (update-vals values (fn [value]
-                                                       (let [text (String. ^bytes value StandardCharsets/UTF_8)]
-                                                         (if json? (json/read-json text) text))))}
-                      5000))))
+        (when-let [{:strs [omissions]}
+                   (checkpoint/migrate! sid legacy-state-format state-format source-file
+                                        (partial migrate-values! context))]
+          (reset! (:migration-omissions context) (keys omissions)))
+        (when-let [{:keys [source values]} (checkpoint/read-state sid state-format source-file)]
+          (request! context "restore"
+                    {"source" source "values" (update-vals values #(json/read-json (String. ^bytes % StandardCharsets/UTF_8)))}
+                    5000)))
       (core-section [_ interactive?]
         (str "`bb`, your only tool, runs Babashka in a sandbox. Print the result with `println`. "
              "Define helpers with `defn` and data with `def`. Keep secrets out of output and files. "

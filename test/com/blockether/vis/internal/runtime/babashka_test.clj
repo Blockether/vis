@@ -19,10 +19,10 @@
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.python.worker :as worker]
+            [com.blockether.vis.internal.python.worker-peer :as peer]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
-            [com.blockether.vis.internal.runtime.babashka-legacy :as legacy]
-            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.python :as python]
             [com.blockether.vis.internal.sandbox.jail :as jail]
@@ -57,21 +57,6 @@
         (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
 
     (when (.isFile file) file)))
-
-(defdescribe legacy-grep-help
-  (it "uses shared grep facts and explains the old worker's text join"
-      (let [received (atom nil)
-            overlay (get-in (guest-docs/descriptor :clojure) ["overlays" "grep"])]
-        (legacy/install! (fn [_ op payload _]
-                           (expect (= "bind_tools" op))
-                           (reset! received payload))
-                         {:tools (atom {}) :features {"tool_metadata" true}}
-                         [{:sym 'grep :val identity}])
-        (let [page (get-in @received ["tools" 0 "doc"])]
-          (doseq [fact (map overlay ["call" "text" "result"])]
-            (expect (str/includes? page fact)))
-          (expect (str/includes? page "Use `(vis/all page 5)` to join their text."))
-          (expect (not (str/includes? page (get overlay "result_tail"))))))))
 
 (defdescribe babashka-package-requirement
              (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
@@ -288,6 +273,44 @@
              (artifact/release! store ref))
            (checkpoint/delete-tree! dir)))))
 
+(defn- capture-old-archive!
+  [archive]
+  (let [^java.io.File installed (#'babashka/unpack! archive)
+        path (.getCanonicalPath installed)
+        caller "old-checkpoint-fixture"]
+    (try
+      (let [{:keys [peer close!]} (worker/start-runtime-peer!
+                                  {:allow-read-write [path] :net-enabled? false} path [path]
+                                  (fn [socket] [(str (io/file path "bb")) "--config" (str (io/file path "bb.edn"))
+                                                "--classpath" path (str (io/file path "worker.clj")) socket caller])
+                                  {"BABASHKA_CLASSPATH" ""} (fn [& _] nil))
+            invoke (fn [op code] (peer/request! peer {"op" op "session" caller "code" code} 5000))]
+        (try
+          (expect (= 1 (get (invoke "install-runtime" nil) "protocol")))
+          (let [result (invoke "run-block" (str "(def answer #{:alpha :beta}) (defn count-answer [] (count answer))"
+                                                "(def omitted Double/POSITIVE_INFINITY) (def null-value nil)"))]
+            (expect (nil? (get result "error"))))
+          (invoke "capture" nil)
+          (finally (close!))))
+      (finally (checkpoint/delete-tree! installed)))))
+
+(defn- stage-old-checkpoint!
+  [sid {:strs [source values inventory omissions]}]
+  (let [turn-id (str (random-uuid))
+        owner (checkpoint/begin-snapshot! sid turn-id "legacy")
+        staged (checkpoint/publish! sid turn-id "legacy" owner (fn [f] (f)) true (constantly true)
+                 (fn [previous]
+                   (checkpoint/stage! sid previous babashka/legacy-state-format "helpers.clj" (* 4 1024 1024)
+                     (util/utf8 source)
+                     (fn [dir _ _]
+                       {"values" (update-vals values #(checkpoint/stage-blob! dir nil (* 16 1024 1024)
+                                                                             (util/utf8 %)))
+                        "inventory" inventory
+                        "omissions" omissions})))
+                 (fn [] nil))]
+    (expect (contains? #{:committed :partial} (:status staged)))
+    [turn-id (:revision staged)]))
+
 (defn- hang-reports
   "hang.json files that the host saved for this Babashka worker process."
   [^Process process]
@@ -433,16 +456,13 @@
                 (expect (= "42\n" (:stdout (guest/run-block! env "(println answer)" nil))))
                 (expect (not (identical? worker (runtime/context env))))
                 (expect (empty? (hang-reports (:process worker))))))))))
-    (it "opens an older pin after a new boot selects another package"
+    (it "opens an older JSON pin after a new boot selects another package"
       (with-runtime-store
         (fn [dir open! activate!]
           (let [first-dir (io/file dir "first")
                 next-dir (io/file dir "next")
                 bytes (Files/readAllBytes (.toPath archive))
-                legacy (io/file "target" "vis-runtime-babashka-legacy.tar.gz")
-                legacy? (.isFile legacy)
-                first-digest (catalog! first-dir (if legacy? (Files/readAllBytes (.toPath legacy)) bytes))
-                ;; Ensure a different digest even without a separate legacy archive.
+                first-digest (catalog! first-dir bytes)
                 _ (aset-byte bytes 4 (unchecked-byte (bit-xor (aget bytes 4) 1)))
                 next-digest (catalog! next-dir bytes)
                 sid (binding [activation/*boot-view* (atom nil)
@@ -461,21 +481,69 @@
                 (expect (= first-digest (get-in reopened [:runtime/artifact :digest])))
                 (expect (= next-digest (get-in current [:runtime/artifact :digest])))
                 (expect (not (identical? (runtime/adapter reopened) (runtime/adapter current))))
-                (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))
-                (when legacy?
-                  (let [features @(:features (runtime/context reopened))]
-                    (expect (= 1 (get features "protocol")))
-                    (when (= 2 (get features "sdk"))
-                      (expect (= "{:done [], :pending []}\n"
-                                 (:stdout (guest/run-block! reopened "(prn (vis/wait-first []))" nil)))))))
-                (expect (= ":fresh\n" (:stdout (guest/run-block! current "(println :fresh)" nil))))
-                (expect (= 2 (get @(:features (runtime/context current)) "sdk")))))
+                (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))))
             (binding [activation/*boot-view* (atom nil)
                       runtime/*adapters* (atom {"python" python/adapter})]
               (activate! nil)
               (let [reopened (open! {:session sid})]
                 (expect (= first-digest (get-in reopened [:runtime/artifact :digest])))
-                (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))))))))))
+                (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))))))))
+    (let [legacy (io/file "target" "vis-runtime-babashka-legacy.tar.gz")]
+      (when (.isFile legacy)
+        (it "opens a protocol-1 pin with the current worker and migrates its checkpoint once"
+          (with-runtime-store
+            (fn [dir open! activate!]
+              (binding [activation/*boot-view* (atom nil)
+                        runtime/*adapters* (atom {"python" python/adapter})]
+                (let [first-dir (io/file dir "first")
+                      catalog (io/file dir "current")
+                      old-digest (catalog! first-dir (Files/readAllBytes (.toPath legacy)))
+                      current-digest (catalog! catalog (Files/readAllBytes (.toPath archive)))
+                      view (activate! catalog)
+                      store (:store view)
+                      ref (artifact/claim! store "babashka" old-digest (io/file first-dir "babashka.tar.gz"))
+                      conn (db/db-create-connection! (.getPath (io/file dir "sessions.db")))
+                      sid (try
+                            (db/db-store-session! conn {:channel :tui :runtime-id "babashka"
+                                                        :workspace-id (:id (workspace/ensure-workspace! conn {}))
+                                                        :runtime-artifact-digest (activation/pin-session! ref)})
+                            (finally (artifact/release! store ref)))
+                      capture (capture-old-archive! legacy)
+                      [turn-id old-revision] (stage-old-checkpoint! sid capture)
+                      send! peer/send-line!
+                      request! peer/request!
+                      requests (atom [])
+                      replies (atom [])]
+                  (expect (contains? #{"#{:alpha :beta}" "#{:beta :alpha}"} (get-in capture ["values" "answer"])))
+                  (with-redefs [peer/send-line! (fn [connection frame]
+                                                (when (= "migrate_checkpoint" (get frame "op"))
+                                                  (swap! requests conj frame))
+                                                (send! connection frame))
+                                peer/request! (fn [connection frame timeout]
+                                                (let [reply (request! connection frame timeout)]
+                                                  (when (= "migrate_checkpoint" (get frame "op"))
+                                                    (swap! replies conj reply))
+                                                  reply))]
+                    (let [env (open! {:session sid})
+                          context (runtime/context-if-built env)
+                          format (runtime/snapshot (runtime/adapter env))
+                          {:keys [manifest]} (checkpoint/read-state sid format "helpers.clj")
+                          rev (get manifest "revision")]
+                      (expect (= current-digest (get-in env [:runtime/artifact :digest])))
+                      (expect (= 2 (some-> (:features context) deref (get "protocol"))))
+                      (expect (not= old-revision rev))
+                      (expect (not (.exists ^java.io.File (checkpoint/revision-dir sid old-revision))))
+                      (expect (= rev (get-in (checkpoint/read-catalog sid) ["turns" turn-id])))
+                      (expect (= {"omitted" "not_serializable"} (get manifest "omissions")))
+                      (expect (= 1 (count @requests) (count @replies)))
+                      (expect (document/valid-json? "runtime" "host_to_guest_request" (first @requests)))
+                      (expect (document/valid-json? "runtime" "guest_to_host_reply" {"id" 1 "value" (first @replies)}))
+                      (expect (= {"omitted" "not_serializable"} (get (first @replies) "omissions")))
+                      (expect (= "2 true false\n\nRuntime snapshot partial: missing omitted.\n"
+                                 (:stdout (guest/run-block! env "(println (count-answer) (nil? null-value) (contains? (ns-interns 'vis.session) 'omitted))" nil))))
+                      (runtime/replace-worker! (runtime/adapter env) env)
+                      (expect (= "2\n" (:stdout (guest/run-block! env "(println (count-answer))" nil))))
+                      (expect (= 1 (count @requests))))))))))))))
 
 
 (defn- with-jailed-artifact-session

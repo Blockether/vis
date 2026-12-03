@@ -1,10 +1,11 @@
 (ns worker
   (:require [cheshire.core :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [vis])
   (:import [clojure.lang LineNumberingPushbackReader]
-           [java.io BufferedWriter OutputStream OutputStreamWriter StringReader StringWriter]
+           [java.io BufferedWriter OutputStream OutputStreamWriter PushbackReader StringReader StringWriter]
            [java.net UnixDomainSocketAddress]
            [java.nio.channels Channels SocketChannel]
            [java.util Arrays Base64]
@@ -182,8 +183,8 @@
           :else data)))
 
 (defn- captured-value
-  [var]
-  (try (let [data (encode-value @var 0 (volatile! 100000))]
+  [value]
+  (try (let [data (encode-value value 0 (volatile! 100000))]
          (when (<= (alength (.getBytes (json/generate-string data) "UTF-8")) (* 16 1024 1024))
            [data]))
        (catch Exception _ nil)))
@@ -230,7 +231,7 @@
                        (if (contains? helper-names nm)
                          (assoc-in state ["inventory" id] "helper")
                          (let [state (assoc-in state ["inventory" id] "value")]
-                           (if-let [[data] (captured-value var)]
+                           (if-let [[data] (captured-value @var)]
                              (assoc-in state ["values" id] data)
                              (assoc-in state ["omissions" id] "not_serializable"))))))
                    {"inventory" {} "values" {} "omissions" {}}
@@ -260,6 +261,24 @@
     (intern guest (symbol nm) (decode-value raw 0 (volatile! 100000))))
   (read-block source eval-form)
   nil)
+
+(defn- migrate-value
+  [^String encoded]
+  (try (with-open [r (PushbackReader. (StringReader. (String. (.decode (Base64/getDecoder) encoded) "UTF-8")))]
+         (let [opts {:eof eof}
+               value (edn/read opts r)]
+           (when (and (not (identical? eof value)) (identical? eof (edn/read opts r)))
+             (captured-value value))))
+       (catch Exception _ nil)))
+
+(defn- migrate-checkpoint
+  [values]
+  (reduce-kv (fn [state name encoded]
+               (if-let [[data] (migrate-value encoded)]
+                 (assoc-in state ["values" name] data)
+                 (assoc-in state ["omissions" name] "not_serializable")))
+             {"values" {} "omissions" {}}
+             values))
 
 (def ^:private sdk-state (atom :new))
 
@@ -293,6 +312,9 @@
 
     "restore"
     (restore! code)
+
+    "migrate_checkpoint"
+    (migrate-checkpoint code)
 
     (throw (ex-info "Unknown worker operation." {:op op}))))
 
