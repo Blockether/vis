@@ -62,7 +62,7 @@
                       vis/remove-title-listener! (constantly nil)
                       vis/remove-title-pending-listener! (constantly nil)
                       chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) (fn []))
-                      vis/worker-future (fn [_ f & _] (swap! workers conj f))
+                      vis/worker-future (fn [_ f] (swap! workers conj f))
                       vis/refresh-session-model! (constantly nil)
                       vis/gateway-input-views (constantly [])
                       vis/gateway-live-views (constantly [])
@@ -880,7 +880,7 @@
                                                   (some #(when (= :atif (:id %)) %) items))
                            #'vis/gateway-soul (constantly {"title" "Shop" "turn_count" 1})
                            #'artifact-inspector/saved-artifacts-dir (constantly dir)
-                           #'vis/worker-future (fn [_ f & _]
+                           #'vis/worker-future (fn [_ f]
                                                  (f))
                            #'vis/session-export (fn [_ fmt]
                                                   (when (= :atif fmt)
@@ -900,7 +900,7 @@
                                                          (f))
                              #'dlg/text-input-dialog! (fn [& _]
                                                         typed)
-                             #'vis/worker-future (fn [_ f & _]
+                             #'vis/worker-future (fn [_ f]
                                                    (f))
                              #'vis/import-session! (fn [file opts]
                                                      (swap! calls conj

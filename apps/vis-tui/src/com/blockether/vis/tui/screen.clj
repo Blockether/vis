@@ -3925,7 +3925,10 @@
    gateway runs here and keeps it, else from a downloaded temporary copy."
   [sid {:keys [source path] :as entry}]
   (if (= :user source)
-    {:file (java.io.File. (str path)) :is-temp false}
+    {:file (or (when path (java.io.File. (str path)))
+               (recordings/fetch-recording! sid entry)
+               (throw (ex-info "The gateway has no bytes for this recording" {})))
+     :is-temp false}
     (if-let [local (artifact-inspector/reference-local-path entry (vis/gateway-local?))]
       {:file (java.io.File. (str local)) :is-temp false}
       {:file (or (artifact-inspector/materialize-artifact! sid entry)
@@ -5111,6 +5114,7 @@
        :heights (:heights layout)
        :offsets (:offsets layout)
        :row-anchors (:row-anchors layout)
+       :visible (:visible layout)
        :inline-live-ids (render/owned-live-view-ids (:iterations progress)
                                                     (:live-runs progress-extra))
        ;; Did this frame place any inline terminal images? Carried for downstream
@@ -6277,6 +6281,24 @@
         input-only? :input
         :else :full))
 
+(defonce ^:private loading-history-media? (atom false))
+
+(defn- load-visible-history-media!
+  [sid messages visible]
+  (when (and sid (not @loading-history-media?))
+    (when-let [message (some (fn [{:keys [idx]}]
+                              (let [message (get messages idx)]
+                                (when (:history-media message) message)))
+                            (some-> visible rseq))]
+      (when (compare-and-set! loading-history-media? false true)
+        (vis/worker-future "tui-history-media"
+          (fn []
+            (let [loaded (try (chat/load-visible-images sid message)
+                              (finally (reset! loading-history-media? false)))]
+              (state/dispatch [:history-media-loaded sid message loaded])
+              (when (not= (str sid) (str (get-in @state/app-db [:session :id])))
+                (state/dispatch [:bump-render-version])))))))))
+
 (defn- paint-frame!
   "Run and measure EVERY repaint path, including input-only and header-only.
    Returns [layout publish-layout?]; only geometry changes publish a layout."
@@ -6386,6 +6408,9 @@
                        :outside-phases-ms (max 0.0 (- total-ms (double (:total-ms @phases 0.0)))))
                      db)
     (record-frame! path-name total-ms db)
+    (when (second result)
+      (load-visible-history-media! (get-in db [:session :id]) (:messages db)
+                                   (:visible (first result))))
     result))
 
 (defn- park-wait-ms

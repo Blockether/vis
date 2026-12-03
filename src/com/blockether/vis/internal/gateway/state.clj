@@ -3058,14 +3058,14 @@
   "The stored user attachments of `turn-ids` for transcript rows, keyed by turn id.
    A payload over [[TRANSCRIPT_INLINE_ATTACHMENT_BYTES]] stays in the store, unless
    `full?` asks for each payload (the standalone export has no gateway to ask)."
-  ([db turn-ids] (row-attachments db turn-ids false))
-  ([db turn-ids full?]
+  ([db turn-ids] (row-attachments db turn-ids false false))
+  ([db turn-ids full? descriptors-only?]
    (try (if full?
           (persistance/db-list-turns-attachments db turn-ids)
           (persistance/db-list-turns-attachments db
                                                  turn-ids
                                                  {:inline-limit
-                                                  TRANSCRIPT_INLINE_ATTACHMENT_BYTES}))
+                                                  (if descriptors-only? -1 TRANSCRIPT_INLINE_ATTACHMENT_BYTES)}))
         (catch Throwable _ {}))))
 
 (def ^:private persisted-status->wire
@@ -4403,7 +4403,7 @@
 
   Returns `{:turns <oldest-first window> :total <turn count> :offset <window
   start> :has-more <older rows exist>}`."
-  [sid {:keys [limit offset iteration-limit full-attachments? retain-json?]}]
+  [sid {:keys [limit offset iteration-limit full-attachments? descriptors-only? retain-json?]}]
   (try
     (let [db
           (lp/db-info)
@@ -4418,7 +4418,7 @@
               {:total total :start start :window (subvec all start)}))
 
           att-by-soul
-          (row-attachments db (map :id window) full-attachments?)
+          (row-attachments db (map :id window) full-attachments? descriptors-only?)
 
           hydrate
           (if iteration-limit

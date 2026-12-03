@@ -8,9 +8,9 @@
    `:path`. A `:produced` entry has the `:iteration-id` and `:index` of the byte route,
    and the client downloads it when the person plays it."
   (:require [clojure.string :as str]
+            [com.blockether.vis.tui.client :as vis]
             [com.blockether.vis.tui.terminal-image :as timg])
   (:import [java.io File]
-           [java.nio.file Files OpenOption]
            [java.util Base64]))
 
 (set! *warn-on-reflection* true)
@@ -40,32 +40,30 @@
   (.isFile (cache-file att)))
 
 (defn- cached-recording!
-  "The cache file of `att`, written from its inline bytes when the cache does not hold it."
   ^File [att]
-  (let [f (cache-file att)]
-    (when-not (.isFile f)
-      (Files/write (.toPath f)
-                   ^bytes (.decode (Base64/getDecoder) (str (get att "base64")))
-                   ^"[Ljava.nio.file.OpenOption;" (make-array OpenOption 0)))
-    f))
+  (timg/cache-media! (cache-file att) #(.decode (Base64/getDecoder) ^String (get att "base64"))))
 
 (defn persisted-recordings
-  "The entries for the audio files that a person sent in one persisted turn, from its
-   wire `attachments`. Each file goes to the attachment cache, so the entry still plays
-   after the original file is gone. A file with no inline bytes and no cache file is
-   left out."
-  [attachments]
-  (into []
-        (keep (fn [att]
-                (when (and (= "user" (str (get att "source")))
-                           (audio? (get att "media_type"))
-                           (or (not (str/blank? (str (get att "base64")))) (cached? att)))
-                  (try {:source :user
-                        :filename (str (or (get att "filename") "recording"))
-                        :media-type (str (get att "media_type"))
-                        :path (.getAbsolutePath (cached-recording! att))}
-                       (catch Exception _ nil)))))
-        attachments))
+  "Read recording entries. A descriptor without local bytes loads when selected."
+  ([attachments] (persisted-recordings nil attachments))
+  ([turn-id attachments]
+   (into []
+         (keep (fn [att]
+                 (when (and (= "user" (get att "source")) (audio? (get att "media_type")))
+                   (let [entry {:source :user :filename (or (get att "filename") "recording")
+                                :media-type (get att "media_type")}]
+                     (cond (or (get att "base64") (cached? att))
+                           (try (assoc entry :path (.getAbsolutePath (cached-recording! att)))
+                                (catch Exception _ nil))
+                           (and turn-id (get att "id"))
+                           (assoc entry :turn-id turn-id :attachment att))))))
+         attachments)))
+
+(defn fetch-recording!
+  "Load a persisted recording by ID when the person selects Play."
+  [sid {:keys [turn-id attachment]}]
+  (timg/cache-media! (cache-file attachment)
+                     #(vis/turn-attachment-bytes sid turn-id (get attachment "id"))))
 
 (defn staged-recordings
   "The entries for the audio files among the composer `attachments` of a message that

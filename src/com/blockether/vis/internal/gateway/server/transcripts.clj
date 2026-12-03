@@ -46,7 +46,9 @@
                              :invalid-window
                              "limit and offset must be integers; iteration_limit must be positive")
         (let [page (state/transcript-page sid
-                                          (cond-> {:limit limit :offset offset :retain-json? true}
+                                          (cond-> {:limit limit :offset offset :retain-json? true
+                                                   :descriptors-only?
+                                                   (= "descriptors" (get-in request [:query-params "attachments"]))}
                                             iteration-limit
                                             (assoc :iteration-limit iteration-limit)))
               envelope {"total" (:total page) "offset" (:offset page) "has_more" (:has-more page)}]

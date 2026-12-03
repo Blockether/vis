@@ -743,16 +743,28 @@
   [att]
   (.isFile (attachment-cache-file att)))
 
+(defn cache-media!
+  "Save immutable bytes once. Publish the cache file only after the write completes."
+  [^java.io.File f load!]
+  (let [target (.toPath f)]
+    (when-not (.isFile f)
+      (when-let [^bytes bytes (load!)]
+        (let [stage (java.nio.file.Files/createTempFile (.getParent target) "media-" nil
+                                                       (make-array java.nio.file.attribute.FileAttribute 0))]
+          (try (java.nio.file.Files/write stage bytes
+                                           ^"[Ljava.nio.file.OpenOption;" (make-array java.nio.file.OpenOption 0))
+               (java.nio.file.Files/move stage target
+                                         (into-array java.nio.file.CopyOption
+                                                     [java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
+               (finally (java.nio.file.Files/deleteIfExists stage))))))
+    (when (.isFile f) f)))
+
+(defn cache-attachment!
+  [att load!]
+  (cache-media! (attachment-cache-file att) load!))
+
 (defn materialize-attachment
-  "Decode ONE persisted user image attachment (canonical wire map, STRING keys
-   `id`/`base64`/`media_type`/`filename`) into a STABLE cache file keyed by its
-   row id and return the descriptor a `vis-image` fence needs -
-   `{:path :mime :filename :size :size-label :width :height}` - or nil when it is
-   neither a usable still nor a decodable clip. Idempotent: an already-written
-   cache file is reused,
-   never rewritten, so a resumed session re-renders the picture from DB-owned
-   bytes even after the original source path is gone. A row without `base64`
-   uses its cache file, and is nil when the cache does not hold it. Never throws."
+  "Build a fence descriptor from a cached image or inline attachment bytes."
   [att]
   (try (let [media
              (str (get att "media_type"))
@@ -765,11 +777,7 @@
 
          (when (and (or (str/starts-with? media "image/") (video-mime? media))
                     (or (.isFile f) (not (str/blank? b64))))
-           (when-not (.isFile f)
-             (java.nio.file.Files/write (.toPath f)
-                                        ^bytes (.decode (java.util.Base64/getDecoder) b64)
-                                        ^"[Ljava.nio.file.OpenOption;"
-                                        (make-array java.nio.file.OpenOption 0)))
+           (cache-media! f #(.decode (java.util.Base64/getDecoder) b64))
            (let [path
                  (.getAbsolutePath f)
 

@@ -632,12 +632,7 @@
         (do (.append out ^String (attach/text->inline-chips (subs s pos))) (str out))))))
 
 (defn- attachment-image-fence
-  "One `vis-image` fenced block pointing at a DURABLE cache file materialized from
-   a persisted attachment, so a resumed session re-renders the picture from
-   DB-owned bytes even after the original (OS-temp) source path is gone. `n` is
-   the 1-based caption index; `desc` a `terminal-image/materialize-attachment`
-   descriptor. Body lines mirror `input/collapse-paste-placeholders`: summary,
-   path, mime, `WxH`, size-label."
+  "Build a fence that points to a durable attachment cache file."
   [n {:keys [path mime filename width height size-label]}]
   (str "\n````vis-image\n"
        "[Image #"
@@ -801,6 +796,15 @@
                                   visuals))
            files))))
 
+(defn- pending-image?
+  [att]
+  (let [media (str (get att "media_type"))]
+    (and (= "user" (get att "source"))
+         (not-empty (get att "id"))
+         (not (get att "base64"))
+         (or (str/starts-with? media "image/") (timg/video-mime? media))
+         (not (timg/materialized? att)))))
+
 (defn- turns->messages
   "Wire transcript turns (oldest-first) -> the TUI's flat message vector.
    Returns a vec of {:role :user|:assistant :text str :timestamp #inst ...}.
@@ -821,7 +825,7 @@
         []
         (mapcat
           (fn [q]
-            (let [turn-recordings (recordings/persisted-recordings (get q "attachments"))
+            (let [turn-recordings (recordings/persisted-recordings (get q "turn_id") (get q "attachments"))
                   user-message (cond-> (assoc (user-message (user-request-with-images
                                                               (or (get q "request") "")
                                                               (get q "attachments"))
@@ -846,6 +850,10 @@
                                  ;; C-x a p plays the recordings of the turn.
                                  (seq turn-recordings)
                                  (assoc :recordings turn-recordings))
+                  user-message (cond-> user-message
+                                 (some pending-image? (get q "attachments"))
+                                 (assoc :history-media {:request (or (get q "request") "")
+                                                        :attachments (get q "attachments")}))
                   ;; `:prior-outcome :cancelled` is how the
                   ;; persistance layer marks an aborted turn (the
                   ;; sweep + cancel paths both write that value).
@@ -989,81 +997,35 @@
                :msg (str "Failed to rebuild history: " (ex-message e))})
       [])))
 
-(defn- lacks-bytes?
-  "True when the TUI shows or plays user attachment `att` and has no bytes for it: its
-   transcript row has no `base64` and the attachment cache does not hold its file."
-  [att]
-  (let [media (str (get att "media_type"))]
-    (and (= "user" (str (get att "source")))
-         (str/blank? (str (get att "base64")))
-         (cond (recordings/audio? media) (not (recordings/cached? att))
-               (or (str/starts-with? media "image/") (timg/video-mime? media))
-               (not (timg/materialized? att))
-               :else false))))
-
-(defn- with-attachment-bytes
-  "`turns` with the bytes that their transcript rows left out. The gateway sends a large
-   user file as a row with a `size` and no `base64`, and the turn attachments route has
-   its bytes. This makes one read for each turn that needs it, and no read after the
-   attachment cache holds the file. A failed read leaves the row as it came."
-  [session-id turns]
-  (mapv (fn [turn]
-          (if (or (= "running" (str (get turn "status")))
-                  (not-any? lacks-bytes? (get turn "attachments")))
-            turn
-            (let [payloads (try (into {}
-                                      (map (juxt #(get % "id") #(get % "base64")))
-                                      (vis/gateway-turn-attachments session-id
-                                                                    (get turn "turn_id")))
-                                (catch Exception _ {}))]
-              (update turn
-                      "attachments"
-                      (partial mapv
-                               (fn [att]
-                                 (if-let [payload (and (lacks-bytes? att)
-                                                       (get payloads (get att "id")))]
-                                   (assoc att "base64" payload)
-                                   att)))))))
-        turns))
-
 (defn rebuild-history
-  "The WHOLE session's history. UNBOUNDED: the gateway hydrates every turn and
-   every iteration before this returns, which on a long session is seconds of
-   work and megabytes of JSON. Kept for surfaces that genuinely need all of it
-   (a whole-session export); interactive open goes through `history-page`."
+  "Read the whole transcript for non-interactive callers."
   [session-id]
-  (try (turns->messages (with-attachment-bytes session-id (vis/gateway-transcript session-id)))
+  (try (turns->messages (vis/gateway-transcript session-id))
        (catch Exception e
-         (t/log! {:level :warn
-                  :id ::rebuild-history-failed
-                  :data (exception->log-data e)
-                  :msg (str "Failed to rebuild history: " (ex-message e))})
+         (t/log! {:level :warn :id ::rebuild-history-failed :error e})
          [])))
 
-(def ^:const resume-tail-turns
-  "How many of the NEWEST turns a session opens with. The TUI lands at the
-   bottom, so anything above the first viewport is invisible work — it is
-   fetched lazily when the user actually scrolls UP."
-  10)
+(defn load-visible-images
+  "Load just the named images of one visible message. Keep the offline text on failure."
+  [sid {:keys [session-turn-id history-media] :as message}]
+  (let [{:keys [request attachments]} history-media]
+    (doseq [att attachments :when (pending-image? att)]
+      (try (timg/cache-attachment! att #(vis/turn-attachment-bytes sid session-turn-id (get att "id")))
+           (catch Exception _ nil)))
+    (assoc (dissoc message :history-media) :text (user-request-with-images request attachments))))
+
+(def ^:const resume-tail-turns "Maximum turns in the first transcript window." 10)
 
 (def ^:const older-page-turns "Window size for one scroll-up page of OLDER turns." 10)
 
 (defn history-page
-  "ONE window of `session-id`'s history, projected like `rebuild-history`.
-
-   `opts`: `:limit` turns (nil = all), `:offset` 0-based start in the
-   OLDEST-FIRST turn list (nil = the NEWEST `:limit` turns). The gateway also
-   caps a window in BYTES, so `:offset` comes back as the window it ACTUALLY
-   served — always page from THAT, never from your own arithmetic.
-
-   Returns `{:messages [...] :offset n :total n :has-more bool}`, or a
-   zero-length page on failure (never nil, so callers need no nil-dance)."
+  "Read one transcript window without fetching media. Page from the returned offset."
   [session-id opts]
   (try (let [page
-             (vis/gateway-transcript-page session-id (select-keys opts [:limit :offset]))
+             (vis/gateway-transcript-page session-id (assoc opts :descriptors-only? true))
 
              turns
-             (with-attachment-bytes session-id (get page "turns"))]
+             (get page "turns")]
 
          {:messages (turns->messages turns)
           :offset (long (or (get page "offset") 0))
@@ -1081,14 +1043,7 @@
          {:messages [] :offset 0 :total 0 :has-more false :failed true})))
 
 (defn older-history
-  "The page of turns immediately ABOVE `offset` (the current oldest loaded
-   window start). `nil` when there is nothing older left to fetch.
-
-   The window ENDS at `offset`. A session opens on its NEWEST turns and the
-   gateway caps a page in BYTES as well, so the oldest loaded turn can sit less
-   than one page above the start; asking for a whole page from there serves
-   turns the transcript already holds. Duplicated turns give the layout two rows
-   per semantic anchor, and the viewport then flips between the copies (#278)."
+  "Read the preceding window, ending at the current oldest loaded offset."
   [session-id offset]
   (let [offset
         (long (or offset 0))

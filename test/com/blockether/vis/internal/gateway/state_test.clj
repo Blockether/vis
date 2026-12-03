@@ -2032,7 +2032,7 @@
 
 (defdescribe
   queue-drain-mirror-event-test
-  (it "broadcasts queue drain live without adding it to replay persistence"
+  (it "replays a queue drain to a client that read the queue before it subscribed"
       (let [sid
             (str "drain-test-" (java.util.UUID/randomUUID))
 
@@ -2059,7 +2059,7 @@
              (expect (= [sid "q1"] @launched))
              (expect (= "streaming" (get (state/get-turn sid "q1") "status")))
              (expect (= ["turn.queued.drained"] (mapv #(get % "type") @seen)))
-             (expect (empty? (state/events-since sid 0)))
+             (expect (= @seen (state/events-since sid 0)))
              (finally (swap! registry dissoc sid))))))
 
 (defdescribe
@@ -10427,6 +10427,12 @@
                  (expect (= lazy
                             (attachments-of (first (:turns (state/transcript-page sid
                                                                                   {:limit 5}))))))
+                 (let [page (state/transcript-page sid {:limit 5 :descriptors-only? true})
+                       body {"turns" (:turns page) "total" (:total page)
+                             "offset" (:offset page) "has_more" (:has-more page)}]
+                   (expect (contract/valid-json? "gateway" "transcript" body))
+                   (expect (= (mapv #(dissoc % "base64") lazy)
+                              (attachments-of (first (:turns page))))))
                  (expect (= lazy (attachments-of (first (state/list-turns sid)))))
                  ;; The turn attachments route is where a client reads those bytes.
                  (expect (= full

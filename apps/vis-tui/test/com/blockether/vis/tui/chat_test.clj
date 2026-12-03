@@ -965,7 +965,7 @@
                                     "resume" {"cursor" 15 "workspace" {"root" "/test"}
                                               "queued_turns" [{"turn_id" "q2" "queued_at" 2}
                                                               {"turn_id" "q1" "queued_at" 1}]}}
-                                   (= path (str base "/transcript?limit=10"))
+                                   (= path (str base "/transcript?limit=10&attachments=descriptors"))
                                    {"turns" [] "total" 247 "offset" 237 "has_more" true}
                                    :else (throw (ex-info "Unexpected exchange" {:path path}))))
            #'vis/gateway-mux-subscribe! (fn [session _ cursor]
@@ -975,7 +975,7 @@
             (let [session (chat/resume-session sid)]
               ((chat/subscribe-session-events! sid identity (:event-cursor session)))
               (expect (= [["GET" (str base "?include=resume")]
-                          ["GET" (str base "/transcript?limit=10")]
+                          ["GET" (str base "/transcript?limit=10&attachments=descriptors")]
                           [:subscribe sid 15]] @calls))
               (expect (= "Saved" (:title session)))
               (expect (= {"root" "/test"} (:workspace session)))
@@ -1286,7 +1286,7 @@
                            older (chat/older-history "sid" (:offset opened))]
 
                        (expect (= 1 (:offset opened)))
-                       (expect (= {:limit 1 :offset 0} (peek @asked)))
+                       (expect (= {:limit 1 :offset 0 :descriptors-only? true} (peek @asked)))
                        (expect (= ["t0"] (page-turn-ids older)))
                        (expect (= 0 (:offset older)))
                        (expect (false? (:has-more older)))))))
@@ -1296,7 +1296,7 @@
                                                                (swap! asked conj opts)
                                                                (transcript-window 40 opts))]
                      (let [older (chat/older-history "sid" 30)]
-                       (expect (= {:limit chat/older-page-turns :offset 20} (peek @asked)))
+                       (expect (= {:limit chat/older-page-turns :offset 20 :descriptors-only? true} (peek @asked)))
                        (expect (= (mapv #(str "t" %) (range 20 30)) (page-turn-ids older)))))))
              (it "asks for nothing once the oldest turn is loaded"
                  (let [asked (atom [])]

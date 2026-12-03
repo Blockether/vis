@@ -1070,23 +1070,17 @@
   (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/transcript")) "turns"))
 
 (defn transcript-page
-  "A WINDOW of `sid`'s transcript — the paging counterpart of `transcript`.
-
-   `opts`: `:limit` window size (nil = the whole transcript), `:offset` 0-based
-   start in the OLDEST-FIRST list (nil = the NEWEST `:limit` turns). The gateway
-   also caps a window in BYTES, so the reply's `offset` can come back HIGHER
-   than the one asked for — page from the RETURNED `offset`, never from your own
-   arithmetic.
-
-   Returns the canonical wire map `{\"turns\" [...] \"total\" n \"offset\" n
-   \"has_more\" bool}` (oldest-first turns)."
-  [sid {:keys [limit offset]}]
+  "Read one transcript window. `:descriptors-only?` leaves media bytes in the store."
+  [sid {:keys [limit offset descriptors-only?]}]
   (let [qs (cond-> []
              (some? limit)
              (conj (str "limit=" (enc limit)))
 
              (some? offset)
-             (conj (str "offset=" (enc offset))))]
+             (conj (str "offset=" (enc offset)))
+
+             descriptors-only?
+             (conj "attachments=descriptors"))]
     (send-json! "GET"
                 (str "/v1/sessions/" (enc sid)
                      "/transcript" (when (seq qs) (str "?" (str/join "&" qs)))))))
@@ -1503,6 +1497,13 @@
    (vec (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/turns/" (enc tid) "/attachments"
                                    (when metadata-only? "?transcription_only=true")))
              "attachments"))))
+
+(defn turn-attachment-bytes
+  "Read one persisted attachment, without a JSON wrapper."
+  [sid tid aid]
+  (let [response (request! :get (str "/v1/sessions/" (enc sid) "/turns/" (enc tid)
+                                     "/attachments/" (enc aid)) {:as :bytes})]
+    (when (= 200 (:status response)) (:body response))))
 
 (defn cancel-turn!
   [sid tid]

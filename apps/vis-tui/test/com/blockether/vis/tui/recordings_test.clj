@@ -66,38 +66,39 @@
 
 ;; Session 475b983a-62be-400c-aaf7-ff7bb4822c88: a transcript read sent a 32 MiB
 ;; recording each time. The gateway now sends a large user file as a row without bytes.
-(defdescribe
-  recording-without-inline-bytes-test
-  (it "reads the bytes that the transcript row of a recording left out, one time"
-      (let [turn
-            {"turn_id" "t1"
-             "status" "completed"
-             "request" "listen"
-             "attachments" [(assoc (dissoc persisted-memo "base64") "size" (alength memo-bytes))]}
+(defdescribe image-without-inline-bytes-test
+  (it "keeps the offline text until a visible image is read from the binary route"
+      (let [reads (atom [])
+            att {"id" "image-1" "filename" "shot.png" "source" "user" "media_type" "image/png"}
+            bytes (.decode (Base64/getDecoder)
+                          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            turn {"turn_id" "t1" "status" "completed" "request" "look" "attachments" [att]}]
+        (with-redefs [vis/gateway-transcript-page (constantly {"turns" [turn]})
+                      vis/turn-attachment-bytes (fn [& args] (swap! reads conj args) bytes)]
+          (let [message (first (:messages (chat/history-page "sid" {:limit 10})))]
+            (expect (empty? @reads))
+            (expect (= "look" (:text message)))
+            (expect (not (re-find #"vis-image" (:text message))))
+            (expect (re-find #"vis-image" (:text (chat/load-visible-images "sid" message))))
+            (expect (re-find #"vis-image" (:text (chat/load-visible-images "sid" message))))
+            (expect (= [["sid" "t1" "image-1"]] @reads)))))))
 
-            reads
-            (atom [])]
-
+(defdescribe recording-without-inline-bytes-test
+  (it "binds the recording without bytes and fetches exactly one binary body on play"
+      (let [att (assoc (dissoc persisted-memo "base64") "size" (alength memo-bytes))
+            turn {"turn_id" "t1" "status" "completed" "request" "listen" "attachments" [att]}
+            reads (atom [])]
         (with-redefs [vis/gateway-transcript-page
-                      (fn [_ _]
+                      (fn [_ opts]
+                        (expect (:descriptors-only? opts))
                         {"turns" [turn] "offset" 0 "total" 1 "has_more" false})
-
-                      vis/gateway-turn-attachments
-                      (fn [sid tid]
-                        (swap! reads conj [sid tid])
-                        [persisted-memo])]
-
-          (let [recording
-                #(first (recordings/session-recordings (:messages (chat/history-page "s1"
-                                                                                     {:limit 10}))))
-
-                opened
-                (recording)
-
-                reopened
-                (recording)]
-
-            (expect (= (seq memo-bytes)
-                       (seq (Files/readAllBytes (.toPath (File. (str (:path opened))))))))
-            (expect (= (:path opened) (:path reopened)))
-            (expect (= [["s1" "t1"]] @reads)))))))
+                      vis/turn-attachment-bytes
+                      (fn [sid tid aid] (swap! reads conj [sid tid aid]) memo-bytes)]
+          (let [recording (-> (chat/history-page "s1" {:limit 10})
+                              :messages recordings/session-recordings first)]
+            (expect (empty? @reads))
+            (expect (nil? (:path recording)))
+            (let [file (recordings/fetch-recording! "s1" recording)]
+              (expect (= (seq memo-bytes) (seq (Files/readAllBytes (.toPath ^File file)))))
+              (expect (= file (recordings/fetch-recording! "s1" recording))))
+            (expect (= [["s1" "t1" (get att "id")]] @reads)))))))

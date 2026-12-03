@@ -7557,6 +7557,16 @@
                       (>= (- (long now-ms) (long resynced-ms))
                           (long turn-liveness-probe-interval-ms)))))))
 
+(reg-event-db :history-media-loaded
+              (fn [db [_ sid before after]]
+                (if-let [tab-id (tab-id-for-session db sid)]
+                  (update-tab db tab-id
+                              (fn [tab]
+                                (update tab :messages
+                                        (fn [messages]
+                                          (mapv #(if (= % before) after %) messages)))))
+                  db)))
+
 (reg-event-db :repair-transcript
               (fn [db [_ tab-id sid messages]]
                 (if (= (str sid) (str (get-in (db-for-tab db tab-id) [:session :id])))

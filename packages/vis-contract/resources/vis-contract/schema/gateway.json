@@ -6128,6 +6128,12 @@
           "response_schema": "transcript",
           "parameters": [
             {
+              "name": "attachments",
+              "in": "query",
+              "schema": {"type": "string", "const": "descriptors"},
+              "description": "Set to `descriptors` to omit the bytes of user attachments."
+            },
+            {
               "name": "limit",
               "in": "query",
               "schema": {

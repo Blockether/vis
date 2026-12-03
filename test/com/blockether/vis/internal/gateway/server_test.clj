@@ -2781,7 +2781,8 @@
             (reset! seen ::unset)
             (with-redefs-fn {#'state/transcript-page
                              (fn [_sid opts]
-                               (reset! seen (select-keys opts [:limit :offset :iteration-limit]))
+                               (reset! seen (cond-> (select-keys opts [:limit :offset :iteration-limit])
+                                              (:descriptors-only? opts) (assoc :descriptors-only? true)))
                                {:turns [] :total 0 :offset 0 :has-more false})}
               #(let [r (#'transcripts-api/transcript-handler (q qs))] [(:status r) @seen])))]
 
@@ -2796,6 +2797,8 @@
       (expect (= -5 (query-long (q "limit=-5") "limit")))
       ;; no window params = the whole transcript, so an older client is unaffected
       (expect (= [200 {:limit nil :offset nil}] (call "")))
+      (expect (= [200 {:limit 10 :offset nil :descriptors-only? true}]
+                 (call "limit=10&attachments=descriptors")))
       ;; ?limit=0 honestly means zero rows, never the whole transcript
       (expect (= [200 {:limit 0 :offset nil}] (call "limit=0")))
       ;; a duplicated param answers on its last value instead of a 500
