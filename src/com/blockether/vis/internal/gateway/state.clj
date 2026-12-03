@@ -8944,49 +8944,46 @@
    `question_entry_id` and any budget or file request. `note` is the newest progress note of a
    queued or running child, and `activity` its latest Activity line. `turn_ids` names each leader
    turn in which the child worked (see `child-turns`)."
-  [db child]
-  (let [sid
-        (:session_id child)
+  ([db child]
+   (agent-view db child (when (team-live? (:status child))
+                          (agents/latest-note db child (util/now-ms)))))
+  ([db child note]
+   (let [sid
+         (:session_id child)
 
-        request
-        (agents/open-request sid)
+         request
+         (agents/open-request sid)
 
-        live?
-        (contains? #{"queued" "running"} (:status child))
+         activity
+         (when (team-live? (:status child)) (agent-activity sid))
 
-        note
-        (when live? (agents/latest-note db child (util/now-ms)))
+         ;; The leader session shows the forms of the child, so count by who asks.
+         pending
+         (journal/raised-waiting-count sid)]
 
-        activity
-        (when live? (agent-activity sid))
+     (cond-> (merge (dissoc child :spawn_key :spawn_fingerprint :started_at)
+                    (smodel/model-of db sid)
+                    {:routing_locked (persistance/db-routing-locked? db sid)
+                     :pending_input (pos? pending)
+                     :pending_input_count pending
+                     :usage (session-usage-info sid)
+                     :turn_ids (child-turns child)})
+       request
+       (assoc :question
+         (:question request) :question_entry_id
+         (:entry_id request))
 
-        ;; The leader session shows the forms of the child, so count by who asks.
-        pending
-        (journal/raised-waiting-count sid)]
+       (:budget request)
+       (assoc :budget_request (:budget request))
 
-    (cond-> (merge (dissoc child :spawn_key :spawn_fingerprint :started_at)
-                   (smodel/model-of db sid)
-                   {:routing_locked (persistance/db-routing-locked? db sid)
-                    :pending_input (pos? pending)
-                    :pending_input_count pending
-                    :usage (session-usage-info sid)
-                    :turn_ids (child-turns child)})
-      request
-      (assoc :question
-        (:question request) :question_entry_id
-        (:entry_id request))
+       (:files request)
+       (assoc :files_request (:files request))
 
-      (:budget request)
-      (assoc :budget_request (:budget request))
+       note
+       (assoc :note note)
 
-      (:files request)
-      (assoc :files_request (:files request))
-
-      note
-      (assoc :note note)
-
-      activity
-      (assoc :activity activity))))
+       activity
+       (assoc :activity activity)))))
 
 (defn- clock-rows
   "The stored clocks of the teams of `leader` for the wire, as `[{:turn_id :worked_ms :busy_since}]`
@@ -9000,41 +8997,27 @@
        (sort-by :turn_id)
        vec))
 
+(defn- team-projection
+  [sid clocks?]
+  (let [db (lp/db-info)
+        sid (str sid)
+        child (agents/info db sid)
+        leader (or (:leader_id child) sid)
+        rows (cond->> (persistance/db-agent-list db leader)
+               child (filterv #(= (:team_id child) (:team_id %))))
+        notes (agents/latest-notes db (filter #(team-live? (:status %)) rows) (util/now-ms))]
+    (cond-> {:agents (mapv #(agent-view db % (get notes (str (:session_id %)))) rows)}
+      clocks? (assoc :team-clocks (clock-rows db leader (when child #{(str (:team_id child))}))))))
+
 (defn agent-rows
-  "The team rows of session `sid`: each child of a leader, or the team of a child. The
-   `subscription.ready` frame of each stream carries them. A read of the store only, so it runs in
-   a process without a gateway, as an export does."
+  "The team rows of session `sid`, from the store even without a running gateway."
   [sid]
-  (let [db
-        (lp/db-info)
+  (:agents (team-projection sid false)))
 
-        sid
-        (str sid)
-
-        child
-        (agents/info db sid)
-
-        leader
-        (or (:leader_id child) sid)]
-
-    (mapv #(agent-view db %)
-          (cond->> (persistance/db-agent-list db leader)
-            child
-            (filter #(= (:team_id child) (:team_id %)))))))
-
-(defn team-clocks
-  "The stored team clocks of session `sid`, for the `subscription.ready` frame: the clock of each
-   team of a leader, or the clock of the team of a child. A read of the store only."
+(defn subscription-team
+  "The rows and clocks of the teams visible to this session on `subscription.ready`."
   [sid]
-  (let [db
-        (lp/db-info)
-
-        child
-        (agents/info db (str sid))]
-
-    (if child
-      (clock-rows db (:leader_id child) #{(str (:team_id child))})
-      (clock-rows db (str sid) nil))))
+  (team-projection sid true))
 
 (defn- agent-model!
   [router provider model]

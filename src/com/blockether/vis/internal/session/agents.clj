@@ -1451,6 +1451,13 @@
     (some-> (ps/db-latest-turn-prose db (:id turn))
             (clip 300))))
 
+(defn latest-notes
+  "The newest progress note of each child in its current task, in one store read."
+  [db rows now]
+  (let [since (into {} (map (fn [row] [(str (:session_id row)) (- (long (started-at row now)) 1000)])) rows)]
+    (into {} (map (fn [[sid prose]] [sid (clip prose 300)]))
+          (ps/db-latest-session-notes db since))))
+
 (defn- digest
   "The recent progress of running child `row`: its `activity`, its new progress
    `notes` and Council `messages`, `step_secs` in its current step, `elapsed_secs` in its task

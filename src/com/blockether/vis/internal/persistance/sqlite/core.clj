@@ -8412,6 +8412,31 @@
                     "AND i.llm_assistant_prose <> '' ORDER BY i.position DESC LIMIT 1") turn-id
                   turn-id]))))))
 
+(defn db-latest-session-notes
+  [db-info earliest-by-session]
+  (when (and (ds db-info) (seq earliest-by-session))
+    (into {}
+          (keep (fn [{:keys [sid prose]}] (when prose [sid prose])))
+          (query-sql!
+            db-info
+            [(str "WITH RECURSIVE chain(sid, since, id, parent_id, depth) AS ("
+                  "SELECT wanted.key, wanted.value, s.id, s.parent_state_id, 0 "
+                  "FROM json_each(?) wanted JOIN session_state s ON s.id = ("
+                  "SELECT id FROM session_state WHERE session_soul_id = wanted.key ORDER BY version DESC LIMIT 1) "
+                  "UNION ALL SELECT c.sid, c.since, s.id, s.parent_state_id, c.depth + 1 "
+                  "FROM chain c JOIN session_state s ON s.id = c.parent_id), "
+                  "latest AS (SELECT c.sid, q.id, ROW_NUMBER() OVER (PARTITION BY c.sid "
+                  "ORDER BY c.depth, q.position DESC, q.created_at DESC) AS rank "
+                  "FROM chain c JOIN session_turn_soul q ON q.session_state_id = c.id "
+                  "WHERE q.created_at >= c.since AND EXISTS (SELECT 1 FROM session_turn_state s "
+                  "WHERE s.session_turn_soul_id = q.id)) "
+                  "SELECT sid, (SELECT i.llm_assistant_prose FROM session_turn_iteration i "
+                  "WHERE i.session_turn_state_id = (SELECT s.id FROM session_turn_state s "
+                  "WHERE s.session_turn_soul_id = latest.id ORDER BY s.version DESC LIMIT 1) "
+                  "AND i.llm_assistant_prose <> '' ORDER BY i.position DESC LIMIT 1) AS prose "
+                  "FROM latest WHERE rank = 1")
+             (wire/json-str earliest-by-session)]))))
+
 (defn db-turn-published-after
   "True when an iteration after `position` in the latest state of turn `session-turn-id` published
    a Council message. Reads at most one row and no iteration payload. The writer stores no column

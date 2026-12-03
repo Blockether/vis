@@ -892,7 +892,10 @@
         (state/current-turn-id sid)
 
         latest-iteration
-        (latest-replay-iteration replay tid)]
+        (latest-replay-iteration replay tid)
+
+        {:keys [agents team-clocks]}
+        (state/subscription-team sid)]
     (gateway-contract/subscription-ready-event {:session-id sid
                                                     :cursor cursor
                                                     :current-turn-id tid
@@ -902,8 +905,8 @@
                                                     :agent-name (get session "agent_name")
                                                     :tasks tasks
                                                     :tasks-seq tasks-seq
-                                                    :agents (state/agent-rows sid)
-                                                    :team-clocks (state/team-clocks sid)
+                                                    :agents agents
+                                                    :team-clocks team-clocks
                                                     :latest-iteration (when (pos? latest-iteration)
                                                                         latest-iteration)})))
 

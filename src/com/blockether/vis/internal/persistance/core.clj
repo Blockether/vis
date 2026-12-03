@@ -328,6 +328,8 @@
     "The stored clock of each team of a leader, keyed by the id of its leader turn, in one read.")
   (db-latest-turn-prose [db-info session-turn-id]
     "The newest nonblank assistant prose in the latest state of one turn, or nil, in one read.")
+  (db-latest-session-notes [db-info earliest-by-session]
+    "Newest prose of the last eligible turn on each session's active state chain, in one read.")
   (db-turn-published-after [db-info session-turn-id position]
     "True when an iteration after `position` in the latest state of one turn published a Council
      message, in one read.")

@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as contract]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.council.core :as council]
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.server :as server]
@@ -950,6 +951,51 @@
 
 ;; A team pushed rows to nobody: without an open client, each child step still read the store.
 ;; The clients then read the team with GET /agents. The ready frame of each stream holds it now.
+(defdescribe subscription-ready-read-count-test
+  (it "reads the roster and clocks once and batches notes for the visible live children"
+      (with-team
+        {:statuses ["running" "running" "completed"]}
+        (fn [{:keys [db leader children]}]
+          (let [[one two ended] children
+                turn (ps/db-store-session-turn! db {:parent-session-id leader :user-request "Other team"})
+                other (str (h/fork-session-at-turn! db leader {:through-turn-id turn
+                                                               :agent {:parent_id leader
+                                                                       :leader_id leader
+                                                                       :team_id (str turn)
+                                                                       :status "running"
+                                                                       :task "Other task"
+                                                                       :spawn_key (str (random-uuid))
+                                                                       :spawn_fingerprint "f"
+                                                                       :checkpoint [{:role :user :content "Context"}]
+                                                                       :iteration_budget 4}}))
+                _ (doseq [[sid label] [[one "First"] [two "Second"] [ended "Ended"] [other "Hidden"]]]
+                    (let [turn (ps/db-store-session-turn! db {:parent-session-id sid :user-request label})]
+                      (ps/db-store-iteration! db {:session-turn-id turn :code "" :assistant-prose label})
+                      (ps/db-store-iteration! db {:session-turn-id turn :code "" :assistant-prose " "})))
+                sql (atom [])
+                run jdbc/execute!
+                owner (Thread/currentThread)
+                ;; Count JDBC reads only in the ready frame, not in the supplied soul.
+                frame (with-redefs [state/soul (constantly {})
+                                    jdbc/execute! (fn [ds statement & opts]
+                                                    (when (identical? owner (Thread/currentThread))
+                                                      (swap! sql conj statement))
+                                                    (apply run ds statement opts))]
+                        (ready-frame one))
+                queries (map first @sql)
+                notes (filter #(str/includes? (first %) "llm_assistant_prose") @sql)
+                old-agents (wire/canonical (mapv (fn [sid] (#'state/agent-view db (agents/info db sid))) children))]
+            (expect (document/valid-json? "gateway" "subscription_ready" frame))
+            (expect (= {one "First" two "Second" ended nil}
+                       (into {} (map (juxt #(get % "session_id") #(get % "note")))
+                             (get frame "agents"))))
+            (expect (= old-agents (get frame "agents")))
+            (expect (= 1 (count (filter #(str/includes? % "FROM session_agent WHERE session_id = ?") queries))))
+            (expect (= 1 (count notes)))
+            (expect (= #{one two} (set (keys (wire/parse-json (second (first notes)))))))
+            (expect (= 1 (count (filter #(str/includes? % "FROM session_agent WHERE leader_id = ? ORDER BY") queries))))
+            (expect (= 1 (count (filter #(str/includes? % "FROM session_team WHERE") queries)))))))))
+
 (defdescribe
   team-watcher-test
   (it "builds nothing without a watcher and gives the whole team in the ready frame of a stream"
