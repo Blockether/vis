@@ -15372,7 +15372,13 @@
     },
     "session_create_request": {
       "type": "object",
+      "not": {"required": ["client_extensions", "idempotency_key"]},
+      "not": {"required": ["idempotency_key", "client_extensions"]},
       "properties": {
+        "client_extensions": {
+          "$ref": "#/$defs/client_extensions",
+          "description": "Register extensions from the live client lease on creation. A bad declaration does not create a session. Do not send with idempotency_key."
+        },
         "runtime_id": {
           "$ref": "runtime.json#/$defs/runtime_id",
           "default": "python",

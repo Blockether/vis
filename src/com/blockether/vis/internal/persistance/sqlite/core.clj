@@ -2005,7 +2005,7 @@
    Optional `:origin` is a JSON map that names the program that created the session."
   [db-info
    {:keys [channel external-id title provider model workspace-id parent-state-id claimed? owner-id
-           origin parent-session-id runtime-id runtime-artifact-digest]
+           origin parent-session-id runtime-id runtime-artifact-digest session-id]
     :or {claimed? true}}]
   (when-not workspace-id
     (throw (ex-info "db-store-session! requires :workspace-id (1:1 invariant)"
@@ -2015,7 +2015,7 @@
       db-info
       (fn [tx-info]
         (let [soul-id
-              (new-uuid)
+              (or session-id (new-uuid))
 
               state-id
               (new-uuid)

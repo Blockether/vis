@@ -251,7 +251,8 @@
 
               :when (map? spec)
               gate
-              (get spec "gates")
+              (let [gates (get spec "gates")]
+                (when (sequential? gates) gates))
 
               :when (map? gate)]
 
@@ -283,9 +284,9 @@
    The caller holds its turn lock through installation. live? checks the actual lease."
   [sid owner payload live? environment]
   (validate-gates! payload)
-  (when-not (and (util/non-blank-string? owner) (live?))
-    (refuse! 403 :client_extension_owner "A live client lease is required"))
   (locking registrations
+    (when-not (and (util/non-blank-string? owner) (live?))
+      (refuse! 403 :client_extension_owner "A live client lease is required"))
     (let [sid
           (str sid)
 

@@ -12,6 +12,7 @@
             [com.blockether.vis.internal.gateway.push :as push]
             [com.blockether.vis.internal.gateway.resources :as resources]
             [com.blockether.vis.internal.gateway.server.http :as http]
+            [com.blockether.vis.internal.gateway.server.instance :as instance]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.view :as gw-view]
             [com.blockether.vis.internal.provider.service :as providers]
@@ -185,6 +186,13 @@
         idempotency-key
         (get body "idempotency_key")
 
+        client-registration
+        (when (and (map? body) (contains? body "client_extensions"))
+          (let [owner (get-in request [:headers "x-vis-client-id"])]
+            {:owner owner
+             :payload (get body "client_extensions")
+             :live? #(boolean (instance/live-client? owner))}))
+
         runtime-id
         (get body "runtime_id")
 
@@ -238,6 +246,10 @@
           (http/error-response 400
                                :invalid-request
                                "idempotency_key must be a string of 1 to 200 characters")
+          (and client-registration (some? idempotency-key))
+          (http/error-response 400 :invalid-request "client_extensions cannot use idempotency_key")
+          (and client-registration (not ((:live? client-registration))))
+          (http/error-response 403 :client_extension_owner "A live client lease is required")
           :else (try (let [created (state/create-session!
                                      (cond-> {:channel (some-> (get body "channel")
                                                                keyword)
@@ -249,7 +261,8 @@
                                               :extensions extensions
                                               :tools tools
                                               :idempotency-key idempotency-key
-                                              :runtime-id runtime-id}
+                                              :runtime-id runtime-id
+                                              :client-registration client-registration}
                                        gid
                                        (assoc :group-id gid)
 
@@ -261,13 +274,15 @@
                        (when pid (state/set-session-model! (get created "id") pid model))
                        (http/json-response 201 created))
                      (catch clojure.lang.ExceptionInfo e
-                       (if-let [status (:status (ex-data e))]
-                         (http/error-response status
-                                              (or (:type (ex-data e)) :invalid-request)
-                                              (ex-message e)
-                                              (when (contains? (ex-data e) :runtime-id)
-                                                {:runtime_id (:runtime-id (ex-data e))}))
-                         (throw e)))))))
+                       (let [{:keys [status type code runtime-id manifest-field] :as data} (ex-data e)]
+                         (if status
+                           (http/error-response status
+                                                (or code type :invalid-request)
+                                                (ex-message e)
+                                                (cond-> {}
+                                                  (contains? data :runtime-id) (assoc :runtime_id runtime-id)
+                                                  manifest-field (assoc :manifest_field manifest-field)))
+                           (throw e))))))))
 
 (defn- sessions-etag
   "Conditional-GET validator for a session-list ANSWER: SHA-256 over the rows

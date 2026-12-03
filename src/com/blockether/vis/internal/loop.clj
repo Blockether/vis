@@ -56,7 +56,7 @@
      :claimed?      false keeps the session out of every session list."
   ([channel] (create! channel nil))
   ([channel {:keys [title external-id workspace-id sources extensions tools origin parent-session-id
-                    claimed? runtime-id]}]
+                    claimed? runtime-id client-registration]}]
    (let [env
          (loop-env/open-env! nil
                              (cond-> {:channel channel
@@ -66,7 +66,8 @@
                                       :sources sources
                                       :extensions extensions
                                       :tools tools
-                                      :runtime-id runtime-id}
+                                      :runtime-id runtime-id
+                                      :client-registration client-registration}
                                workspace-id
                                (assoc :workspace-id workspace-id)
 

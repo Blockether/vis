@@ -34,6 +34,28 @@ def gateway():
         "busy": 0,
     }
 
+    def validate_manifest(manifest):
+        try:
+            contracts.validate("gateway", manifest, definition="client_extensions")
+        except ValueError as error:
+            return 400, {
+                "error": {
+                    "type": "invalid_client_extension",
+                    "message": str(error),
+                }
+            }
+        specs = manifest["extensions"]
+        if any(
+            len({item[key] for item in specs}) != len(specs)
+            for key in ("name", "alias")
+        ):
+            return 409, {
+                "error": {
+                    "type": "client_extension_conflict",
+                    "message": "Extension or symbol name already exists",
+                }
+            }
+
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
@@ -54,6 +76,11 @@ def gateway():
                     }
                 }
             sid = f"session {len(state['sessions']) + 1}"
+            if "client_extensions" in options:
+                manifest = options["client_extensions"]
+                if error := validate_manifest(manifest):
+                    return error
+                state["manifests"][sid] = manifest["extensions"]
             state["sessions"].append(sid)
             return 201, {"id": sid}
         sid = parts[3]
@@ -70,29 +97,9 @@ def gateway():
                         "error": {"type": "collision", "message": "Rejected append"}
                     }
                 manifest = json.loads(body)
-                try:
-                    contracts.validate(
-                        "gateway", manifest, definition="client_extensions"
-                    )
-                except ValueError as error:
-                    return 400, {
-                        "error": {
-                            "type": "invalid_client_extension",
-                            "message": str(error),
-                        }
-                    }
-                specs = manifest["extensions"]
-                if any(
-                    len({item[key] for item in specs}) != len(specs)
-                    for key in ("name", "alias")
-                ):
-                    return 409, {
-                        "error": {
-                            "type": "client_extension_conflict",
-                            "message": "Extension or symbol name already exists",
-                        }
-                    }
-                state["manifests"][sid] = specs
+                if error := validate_manifest(manifest):
+                    return error
+                state["manifests"][sid] = manifest["extensions"]
                 return 200, {"is_registered": True}
             state["manifests"].pop(sid, None)
             return 200, {"is_removed": True}
@@ -341,7 +348,7 @@ def test_busy_session_refuses_a_manifest_update(gateway):
             )
         assert (busy.value.status, busy.value.code) == (409, "client_extension_busy")
         assert state["manifests"][sid] == original
-        assert len([call for call in calls if call[0] == "PUT"]) == 2
+        assert len([call for call in calls if call[0] == "PUT"]) == 1
 
 
 def test_update_extension_prompt_keeps_symbols_and_callbacks(gateway):

@@ -522,7 +522,7 @@
 
    Returns the vis environment map."
   [router {:keys [db session channel external-id title workspace-id sources tools origin parent-session-id
-                 claimed? defer-project-extensions? runtime-id]}]
+                 claimed? defer-project-extensions? runtime-id client-registration]}]
   (when-not router (anomaly/incorrect! "Missing router" {:type :vis/missing-router}))
   ;; Everything from here to the end runs with the sandbox GUARDED: the session is
   ;; built ~130 lines before this function returns, and workspace resolution,
@@ -533,7 +533,8 @@
   ;; for the process. So the failure path leaked worse than success ever could, on
   ;; exactly the runs a caller would retry.
   (let [pending (volatile! nil)
-        scratch-lease (volatile! nil)]
+        scratch-lease (volatile! nil)
+        client-session-id (volatile! nil)]
     (try
       (let [db-info (persistance/db-create-connection! db)
             _ (compactor/watch! db-info)
@@ -596,6 +597,18 @@
             routing-digest (cond-> {"model" root-model}
                              root-provider
                              (assoc "provider" (name root-provider)))
+            ;; Check the full project catalog before storing the session. Install
+            ;; the same catalog below so a concurrent reload cannot change the check.
+            catalog (when client-registration
+                      (manifest/initialize!)
+                      (python-extensions/ensure-python-extensions-loaded!)
+                      (let [{:keys [owner payload live?]} client-registration
+                            catalog (extension/registered-extensions)
+                            sid (java.util.UUID/randomUUID)]
+                        (client-extensions/register! sid owner payload live?
+                                                     {:extensions (atom catalog)})
+                        (vreset! client-session-id sid)
+                        catalog))
             ;; Workspace pin (1:1 with session_state):
             ;;   - resuming a session       → derive workspace from its latest state
             ;;   - brand-new session        → mint a workspace, pass its id
@@ -624,6 +637,9 @@
                                                                    ;; `:claimed? false` keeps scaffolding,
                                                                    ;; such as a temporary automation run, out.
                                                                    :claimed? (not (false? claimed?))}
+                                                            @client-session-id
+                                                            (assoc :session-id @client-session-id)
+
                                                             root-provider
                                                             (assoc :provider root-provider)
 
@@ -1045,9 +1061,11 @@
         ;; A deferred env installs only the global catalog: its first turn rebuilds it
         ;; with the project catalog that is prepared meanwhile (#508).
         (extension/with-context {:env env}
-                                (python-extensions/ensure-python-extensions-loaded!
-                                  (when defer-project-extensions? {:global-only? true}))
-                                (extension/register-extensions! env install-extension!))
+                                (if catalog
+                                  (doseq [ext catalog] (install-extension! env ext))
+                                  (do (python-extensions/ensure-python-extensions-loaded!
+                                        (when defer-project-extensions? {:global-only? true}))
+                                      (extension/register-extensions! env install-extension!))))
         (doseq [ext (client-extensions/extensions-for session-id)]
           (install-extension! env ext))
         (let [final-env (loop-router/kickoff-session-providers env)]
@@ -1058,6 +1076,8 @@
           final-env))
       (catch Throwable t
         ;; Best-effort: a teardown must never replace the real failure with its own.
+        (when-let [sid @client-session-id]
+          (try (client-extensions/detach! sid) (catch Throwable _ nil)))
         (try (env/dispose-python-context! (:python-context @pending)) (catch Throwable _ nil))
         (when-let [release! (:release! @scratch-lease)]
           (try (release!) (catch Throwable _ nil)))
@@ -2307,7 +2327,7 @@
    first turn, or the end of that preparation when the session is idle, rebuilds the env
    with the project catalog (#508)."
   [id {:keys [channel external-id title workspace-id sources extensions tools origin parent-session-id
-              claimed? runtime-id]}]
+              claimed? runtime-id client-registration]}]
   (let [db
         (config/resolve-db-spec)
 
@@ -2334,6 +2354,7 @@
             (and (not id)
                  (nil? extensions)
                  (nil? tools)
+                 (nil? client-registration)
                  (not (python-extensions/project-ready? (workspace/cwd))))
 
             _
@@ -2347,7 +2368,8 @@
 
             env
             (create-environment (loop-router/get-router)
-                                (cond-> {:db db :sources sources}
+                                (cond-> {:db db :sources sources
+                                         :client-registration client-registration}
                                   deferred?
                                   (assoc :defer-project-extensions? true)
 

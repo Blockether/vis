@@ -8453,7 +8453,7 @@
 
 (defn- create-session-cold!
   [{:keys [channel title external-id workspace-id root group-id sources extensions tools origin
-            parent-session-id claimed? runtime-id]}]
+            parent-session-id claimed? runtime-id client-registration]}]
   ;; The store cannot make a workspace in a folder that does not exist, and a blank
   ;; root names no folder. Without this refusal the create failed later and the
   ;; caller read 500 engine-error (#484). Only a nil root asks for the default folder.
@@ -8485,41 +8485,48 @@
         _
         (session-runtime/require-available! runtime-id)
 
+        ;; Bind the folder without writing a workspace row before manifest validation.
+        manifest-root
+        (when (and client-registration (not workspace-id) root) (workspace/normalize-root root))
+
         workspace-id
-        (or workspace-id (when root (:id (workspace/create-trunk-at! (lp/db-info) root))))
+        (or workspace-id (when (and root (not manifest-root))
+                           (:id (workspace/create-trunk-at! (lp/db-info) root))))
 
         created
-        (lp/create! channel
-                    (cond-> {:runtime-id runtime-id}
-                      title
-                      (assoc :title title)
+        (binding [workspace/*workspace-root* (or manifest-root workspace/*workspace-root*)]
+          (lp/create! channel
+                      (cond-> {:runtime-id runtime-id :client-registration client-registration}
+                        title
+                        (assoc :title title)
 
-                      external-id
-                      (assoc :external-id external-id)
+                        external-id
+                        (assoc :external-id external-id)
 
-                      workspace-id
-                      (assoc :workspace-id workspace-id)
+                        workspace-id
+                        (assoc :workspace-id workspace-id)
 
-                      (some? sources)
-                      (assoc :sources sources)
+                        (some? sources)
+                        (assoc :sources sources)
 
-                      (some? extensions)
-                      (assoc :extensions extensions)
+                        (some? extensions)
+                        (assoc :extensions extensions)
 
-                      (some? tools)
-                      (assoc :tools tools)
+                        (some? tools)
+                        (assoc :tools tools)
 
-                      origin
-                      (assoc :origin origin)
+                        origin
+                        (assoc :origin origin)
 
-                      parent-session-id
-                      (assoc :parent-session-id parent-session-id)
+                        parent-session-id
+                        (assoc :parent-session-id parent-session-id)
 
-                      (false? claimed?)
-                      (assoc :claimed? false)))]
+                        (false? claimed?)
+                        (assoc :claimed? false))))]
 
     (put-session! (:id created) {:next-seq 0 :last-active (util/now-ms)})
-    (when-not group-id (file-in-root-project! (:id created) workspace-id))
+    (when-not group-id
+      (file-in-root-project! (:id created) (if manifest-root (:workspace-id created) workspace-id)))
     ;; A session STARTED inside a group belongs to it from its first breath. The
     ;; client that offered the verb had the group under the cursor; filing the row
     ;; afterwards would show it loose for a beat and then move it.

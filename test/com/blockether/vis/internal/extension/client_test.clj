@@ -184,7 +184,8 @@
 
         (try (doseq [body [(payload "read" "read.child") (payload "same" "same")
                            (assoc-in (payload "lookup") ["extensions" 0 "symbols" 0 "fn"] "code")
-                           (assoc-in (payload "lookup") ["extensions" 0 "providers"] [])]]
+                           (assoc-in (payload "lookup") ["extensions" 0 "providers"] [])
+                           (assoc-in (payload "lookup") ["extensions" 0 "gates"] 1)]]
                (expect (some? (failure-code
                                 #(client/register! sid "owner" body (constantly true) env))))
                (expect (nil? (client/extensions-for sid))))

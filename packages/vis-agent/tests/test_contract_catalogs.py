@@ -515,9 +515,9 @@ def test_the_gateway_checks_the_count_of_client_extensions(monkeypatch, gateway)
         with Agent("/work", client=client, extensions=two):
             pytest.fail("The gateway accepted too many extensions")
     registered = [
-        json.loads(body)["extensions"]
+        json.loads(body)["client_extensions"]["extensions"]
         for method, path, _, body in calls
-        if method == "PUT" and path.endswith("/client-extensions")
+        if method == "POST" and path == "/v1/sessions"
     ]
     assert [len(manifest) for manifest in registered] == [1, 2]
 

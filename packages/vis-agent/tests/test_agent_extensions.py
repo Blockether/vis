@@ -211,9 +211,16 @@ def test_host_only_fields_reach_the_gateway(options, gateway):
         with Agent("/work", client=client, extensions=[extension(read, **options)]):
             pytest.fail("The gateway accepted the declaration")
     assert any(
-        method == "PUT" and path.endswith("/client-extensions")
+        method == "POST"
+        and path == "/v1/sessions"
+        and "client_extensions" in json.loads(body)
+        for method, path, _, body in calls
+    )
+    assert not any(
+        method in {"PUT", "DELETE"} and path.startswith("/v1/sessions/")
         for method, path, *_ in calls
     )
+    assert state["sessions"] == []
     assert state["manifests"] == {}
 
 
@@ -405,8 +412,10 @@ def test_op_hook_becomes_a_deny_only_gate_that_the_model_cannot_call(gateway):
     with pytest.raises(errors.GatewayError, match="invalid_client_extension"):
         with Agent("/work", client=client, extensions=[after]):
             pytest.fail("The gateway accepted an after hook")
-    body = json.loads([row[3] for row in calls if row[0] == "PUT"][-1])
-    assert body["extensions"][0]["op_hooks"] is True
+    body = json.loads(
+        [row[3] for row in calls if row[:2] == ("POST", "/v1/sessions")][-1]
+    )
+    assert body["client_extensions"]["extensions"][0]["op_hooks"] is True
 
 
 GATE_CODE = """
