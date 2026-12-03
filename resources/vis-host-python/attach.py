@@ -20,6 +20,7 @@ def __vis_install_attach__():
     from blockether.vis import _binding
     from blockether.vis._attachments import (
         _app_media_type,
+        _attachment_audience,
         _attachment_json,
         _attachment_verbs,
     )
@@ -45,6 +46,9 @@ def __vis_install_attach__():
             reply = _attachment_json(send(opts), "attach")
             if "error" in reply:
                 error = reply["error"]
+                if error.get("argument") == "audience":
+                    # Describe the original Python value, not its JSON spelling.
+                    _attachment_audience(opts.get("audience"))
                 cls = {
                     "ValueError": ValueError,
                     "TypeError": TypeError,
@@ -61,12 +65,24 @@ def __vis_install_attach__():
 
         return door
 
+    def __vis_read_reply(bridge, verb):
+        send = __vis_bridge(bridge, verb)
+
+        def door(target, version):
+            reply = send(target, version, True)
+            if isinstance(reply, dict) and "version_error" in reply:
+                cls = TypeError if reply["version_error"] == "TypeError" else ValueError
+                raise cls(f"{verb}: version must be an integer, got {version!r}")
+            return reply
+
+        return door
+
     __vis_door = _types.SimpleNamespace(
         attach=__vis_print_reply("__vis_attach_page__"),
         list_attachments=__vis_bridge("__vis_list_attachments__", "list_attachments"),
-        get_attachment=__vis_bridge("__vis_get_attachment__", "get_attachment"),
-        read_attachment=__vis_bridge("__vis_read_attachment__", "read_attachment"),
-        show_attachment=__vis_bridge("__vis_reinspect_attachment__", "show_attachment"),
+        get_attachment=__vis_read_reply("__vis_get_attachment__", "get_attachment"),
+        read_attachment=__vis_read_reply("__vis_read_attachment__", "read_attachment"),
+        show_attachment=__vis_read_reply("__vis_reinspect_attachment__", "show_attachment"),
     )
 
     _app_door = __vis_bridge("__vis_live_app__", "attach")

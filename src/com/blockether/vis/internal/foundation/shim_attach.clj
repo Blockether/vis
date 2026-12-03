@@ -304,7 +304,8 @@
         (str (if (map? target) (or (get target "id") (get target "filename")) target))
 
         version
-        (attachment-version caller version)
+        (some-> (attachment-version caller version)
+                long)
 
         by-id
         (some #(when (= wanted (str (:id %))) %) rows)
@@ -579,7 +580,7 @@
 
     (when-not (#{"both" "user" "model"} audience)
       (throw (ex-info (str "attach: audience must be 'both', 'user' or 'model', got " (pr-str raw))
-                      {:file/error-type "ValueError"})))
+                      {:file/error-type "ValueError" :attachment/argument "audience"})))
     (assoc opts
       "filename" filename
       "audience" audience
@@ -661,13 +662,20 @@
 (defn- attachment-version
   [caller version]
   (try (cond (nil? version) nil
+             (true? version) 1
+             (false? version) 0
              (integer? version) version
              (and (number? version) (= (bigdec version) (bigdec (bigint version)))) (bigint version)
-             (string? version) (bigint (str/trim version))
+             (string? version) (let [digits (str/trim version)]
+                                 (when-not (re-matches #"(?U)[+-]?\d(?:_?\d)*+" digits)
+                                   (throw (NumberFormatException.)))
+                                 (bigint (str/replace digits "_" "")))
              :else (throw (IllegalArgumentException.)))
        (catch IllegalArgumentException _
          (throw (ex-info (str caller ": version must be an integer, got " (pr-str version))
-                         {:file/error-type "ValueError"})))))
+                         {:file/error-type (if (or (number? version) (string? version))
+                                             "ValueError"
+                                             "TypeError")})))))
 
 (defn- list-attachments
   [filename]
@@ -697,6 +705,18 @@
                                            args
                                            extension/*current-environment*)))
       {:ext.symbol/tag tag})))
+
+(defn- attachment-read-tool
+  "Allow a guest to request typed argument errors without changing other clients' replies."
+  [symbol f]
+  (attachment-tool symbol
+                   :observation
+                   (fn [target version & [typed-errors?]]
+                     (try (f target version)
+                          (catch clojure.lang.ExceptionInfo e
+                            (if-let [kind (and typed-errors? (:file/error-type (ex-data e)))]
+                              {"version_error" kind}
+                              (throw e)))))))
 
 (defn- start-app-watch!
   "Send buffered view edits and register readiness in the same call."
@@ -738,11 +758,14 @@
    (attachment-tool 'attach
                     :mutation
                     (fn [opts]
-                      (json/write-json-str (try (attach-source opts opts)
-                                                (catch clojure.lang.ExceptionInfo e
-                                                  (if-let [kind (:file/error-type (ex-data e))]
-                                                    {"error" {"kind" kind "message" (ex-message e)}}
-                                                    (throw e)))))))
+                      (json/write-json-str
+                        (try (attach-source opts opts)
+                             (catch clojure.lang.ExceptionInfo e
+                               (if-let [kind (:file/error-type (ex-data e))]
+                                 {"error" (cond-> {"kind" kind "message" (ex-message e)}
+                                            (:attachment/argument (ex-data e))
+                                            (assoc "argument" (:attachment/argument (ex-data e))))}
+                                 (throw e)))))))
    "__vis_attach_reference_page__"
    (attachment-tool 'attach
                     :mutation
@@ -755,15 +778,14 @@
                                                :observation
                                                (fn [& [filename]]
                                                  (json/write-json-str (list-attachments filename))))
-   "__vis_get_attachment__"
-   (attachment-tool 'get_attachment
-                    :observation
-                    (fn [target version]
-                      (json/write-json-str (locate-attachment "get_attachment" target version))))
+   "__vis_get_attachment__" (attachment-read-tool
+                              'get_attachment
+                              (fn [target version]
+                                (json/write-json-str
+                                  (locate-attachment "get_attachment" target version))))
    "__vis_read_attachment__"
-   (attachment-tool
+   (attachment-read-tool
      'read_attachment
-     :observation
      (fn [target version]
        (let [row
              (doto (locate-attachment "read_attachment" target version)
@@ -783,9 +805,8 @@
            (throw (ex-info (str "read_attachment: bytes unavailable for " (pr-str (str target)) ".")
                            {:type ::attachment-not-found}))))))
    "__vis_reinspect_attachment__"
-   (attachment-tool
+   (attachment-read-tool
      'show_attachment
-     :observation
      (fn [target version]
        (let [row
              (doto (locate-attachment "show_attachment" target version)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import mimetypes
 import os
 from collections.abc import Callable, Mapping
@@ -269,6 +270,18 @@ def _attachment_target(
     return str(target_text), whole
 
 
+def _gateway_target(
+    verb: str, target: _AttachmentTarget, version: _AttachmentVersion | None
+) -> tuple[_AttachmentTarget, object]:
+    """Convert values JSON cannot carry. The gateway checks the other values."""
+    if version is not None and (
+        type(version) not in (int, bool, float, str, list, tuple, dict)
+        or (isinstance(version, float) and not math.isfinite(version))
+    ):
+        _, version = _attachment_target(verb, "", version)
+    return dict(target) if isinstance(target, Mapping) else str(target), version
+
+
 def _app_media_type() -> str:
     """The media type of an app attachment row. The view schema owns it."""
     from blockether.vis import _contracts
@@ -450,7 +463,7 @@ def _attachment_verbs(
         version, unless you give `version`. A negative version counts back.
         """
         wanted = (
-            (target, version)
+            _gateway_target("get_attachment", target, version)
             if gateway
             else _attachment_target("get_attachment", target, version)
         )
@@ -462,7 +475,7 @@ def _attachment_verbs(
     ) -> bytes:
         """Return the bytes of one artifact. `target` works as in `get_attachment`."""
         wanted = (
-            (target, version)
+            _gateway_target("read_attachment", target, version)
             if gateway
             else _attachment_target("read_attachment", target, version)
         )
@@ -478,7 +491,7 @@ def _attachment_verbs(
         and size of the queued image.
         """
         wanted = (
-            (target, version)
+            _gateway_target("show_attachment", target, version)
             if gateway
             else _attachment_target("show_attachment", target, version)
         )
