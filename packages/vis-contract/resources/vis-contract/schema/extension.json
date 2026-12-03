@@ -275,7 +275,7 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/identifier",
-          "description": "The stable tool name and the function name in each implementation."
+          "description": "The stable tool ID. Python uses this name. Babashka replaces underscores with hyphens and uses a public function in the declared namespace."
         },
         "doc": {
           "type": "string",
@@ -318,6 +318,7 @@
       ]
     },
     "babashka_implementation": {
+      "description": "Pass required parameters by position, in contract order. If the tool declares optional parameters, pass one final map with hyphenated keyword keys. Vis converts returned EDN data to JSON and checks the result schema. An ex-info exception becomes a tool error with its message.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
