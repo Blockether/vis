@@ -148,7 +148,8 @@ def compatible(method, path, body):
             "protocol": {
                 "protocol": _HANDSHAKE["protocol"]["const"],
                 "min_client": _HANDSHAKE["min_client"]["const"],
-            }
+            },
+            "session_create_client_extensions": True,
         }
     if path == "/v1/clients":
         return 201, {"client_id": "sdk-lease"}

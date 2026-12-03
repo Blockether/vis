@@ -392,6 +392,7 @@ def test_tool_records_have_the_same_shape_on_each_backend(transport, tmp_path):
 
     call = {"id": "call", "name": "inspect_callback", "args": [], "kwargs": {}}
     responses = {
+        ("GET", "/v1/capabilities"): (200, {"session_create_client_extensions": True}),
         ("POST", "/v1/clients"): (201, {"client_id": "sdk-lease"}),
         ("DELETE", "/v1/clients/sdk-lease"): (200, {"is_released": True}),
         ("POST", "/v1/sessions"): (201, {"id": "agent"}),

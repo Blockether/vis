@@ -1844,6 +1844,7 @@ class Capabilities(TypedDict):
     protocol: ProtocolInfo
     addresses: NotRequired[list[str]]
     compatibility: NotRequired[ProtocolCompatibility]
+    session_create_client_extensions: NotRequired[bool]
     session_runtime_selection: NotRequired[bool]
     attachment_update_event: NotRequired[Literal["turn.attachment_updated"]]
     features: CapabilitiesFeatures

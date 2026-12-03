@@ -15373,11 +15373,10 @@
     "session_create_request": {
       "type": "object",
       "not": {"required": ["client_extensions", "idempotency_key"]},
-      "not": {"required": ["idempotency_key", "client_extensions"]},
       "properties": {
         "client_extensions": {
           "$ref": "#/$defs/client_extensions",
-          "description": "Register extensions from the live client lease on creation. A bad declaration does not create a session. Do not send with idempotency_key."
+          "description": "Register extensions from the live client lease on creation. A bad declaration does not create a session. Send only when the gateway reports session_create_client_extensions: true. Do not send with idempotency_key."
         },
         "runtime_id": {
           "$ref": "runtime.json#/$defs/runtime_id",
@@ -16438,6 +16437,10 @@
         },
         "compatibility": {
           "$ref": "#/$defs/protocol_compatibility"
+        },
+        "session_create_client_extensions": {
+          "type": "boolean",
+          "description": "True when the gateway can register client extensions in the session creation request."
         },
         "session_runtime_selection": {
           "type": "boolean",

@@ -1652,6 +1652,7 @@
                          (get feature key)))))
           (expect (= 200 (:status response)))
           (expect (= 1 (get body "version")))
+          (expect (true? (get body "session_create_client_extensions")))
           (expect (true? (get-in body ["features" "attachments" "enabled"])))
           (expect (= 8 (get-in body ["features" "attachments" "max_files"])))
           (expect (= "turn.attachment_updated" (get body "attachment_update_event")))

@@ -161,6 +161,69 @@ def test_session_create_list_and_export(transport, is_async, tmp_path):
         exercise(sdk.stdio(executable=[sys.executable, __file__], root=tmp_path))
 
 
+def _older_gateway(method, path, body):
+    if path == _SESSION_PATH and method == "POST":
+        options = json.loads(body)
+        assert "client_extensions" not in options
+        return 201, {"id": "plain-session"}
+    result = compatible(method, path, body)
+    if result is not None and path == "/v1/capabilities":
+        result[1].pop("session_create_client_extensions", None)
+    return result or (404, {})
+
+
+@pytest.mark.parametrize("transport", ["http", "stdio"])
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_older_gateway_refuses_client_extensions_before_posting_a_session(
+    transport, is_async, tmp_path
+):
+    extension = Extension("application", description="Read the application state.")
+
+    @extension.tool(activity=Activity(label="Read state"))
+    def remember():
+        """Remember a value."""
+
+    def exercise(client):
+        with client:
+            with pytest.raises(
+                errors.NotSupported, match="client extensions on session creation"
+            ):
+                with Agent(tmp_path, client=client, extensions=[extension]):
+                    pytest.fail("The old gateway ignored the manifest")
+            with Agent(tmp_path, client=client) as agent:
+                assert agent.session.id == "plain-session"
+
+    async def aexercise(client):
+        async with client:
+            with pytest.raises(
+                errors.NotSupported, match="client extensions on session creation"
+            ):
+                async with AsyncAgent(tmp_path, client=client, extensions=[extension]):
+                    pytest.fail("The old gateway ignored the manifest")
+            async with AsyncAgent(tmp_path, client=client) as agent:
+                assert (await agent.session).id == "plain-session"
+
+    sdk = AsyncClient if is_async else Client
+
+    def run(client):
+        if is_async:
+            asyncio.run(aexercise(client))
+        else:
+            exercise(client)
+
+    if transport == "http":
+        with endpoint(_older_gateway) as (url, calls):
+            run(sdk.gateway(url))
+        assert [
+            path
+            for method, path, *_ in calls
+            if method == "POST" and path == _SESSION_PATH
+        ] == [_SESSION_PATH]
+    else:
+        executable = [sys.executable, __file__, "older"]
+        run(sdk.stdio(executable=executable, root=tmp_path))
+
+
 def _callback_responder(operation):
     pending = operation not in {"events", "wait"}
     polls = 0
@@ -490,4 +553,9 @@ assert "blockether.vis._outside" not in sys.modules
 
 
 if __name__ == "__main__":
-    _stdio(_callback_responder(sys.argv[2]) if "callbacks" in sys.argv else _respond)
+    if "older" in sys.argv:
+        _stdio(_older_gateway)
+    else:
+        _stdio(
+            _callback_responder(sys.argv[2]) if "callbacks" in sys.argv else _respond
+        )

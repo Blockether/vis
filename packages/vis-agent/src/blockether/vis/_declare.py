@@ -918,12 +918,10 @@ def _validate_setting(setting: Any) -> Any:
         problems := _contracts.problems("toggle", "setting_storage_callbacks", storage)
     ):
         raise ValueError(f"Invalid setting {declaration.id}: {' '.join(problems)}")
-    if problems := _contracts.problems(
-        "toggle",
-        "python_setting_choices",
-        {key: spec[key] for key in ("type", "choices") if key in spec},
-    ):
-        raise ValueError(f"Invalid setting {declaration.id}: {' '.join(problems)}")
+    if spec.get("type") == "enum":
+        choices = {key: spec[key] for key in ("type", "choices") if key in spec}
+        if problems := _contracts.problems("toggle", "python_setting_choices", choices):
+            raise ValueError(f"Invalid setting {declaration.id}: {' '.join(problems)}")
     binding = _binding.current.get()
     host_validate = (
         getattr(binding.backend, "setting_declaration", None) if binding else None

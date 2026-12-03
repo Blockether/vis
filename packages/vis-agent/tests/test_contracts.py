@@ -30,6 +30,20 @@ def test_schemas_are_the_only_contract_resources():
         assert not hasattr(_contracts, retired)
 
 
+def test_gateway_schema_has_no_duplicate_object_keys():
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            assert key not in result, f"Duplicate gateway schema key: {key}"
+            result[key] = value
+        return result
+
+    json.loads(
+        (_contracts._DATA / "schema/gateway.json").read_text(encoding="utf-8"),
+        object_pairs_hook=unique_keys,
+    )
+
+
 def test_store_codec_accepts_the_engine_fixture():
     fixture_path = (
         Path(__file__).resolve().parents[2]

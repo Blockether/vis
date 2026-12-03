@@ -364,6 +364,13 @@ class _Agent(Generic[_Client, _Session]):
             self.client._backend._client_extensions.pop(self._session.id, None)
         self._extensions.clear()
 
+    @staticmethod
+    def _require_client_extensions(capabilities: Mapping[str, object]) -> None:
+        if capabilities.get("session_create_client_extensions") is not True:
+            raise errors.NotSupported(
+                "this gateway does not support client extensions on session creation"
+            )
+
     def _record(self, cls: type[_Session], raw: Any) -> _Session:
         ident = _field(raw, "id", str)
         binding = replace(self.client._binding, session_id=ident)
@@ -394,6 +401,10 @@ class Agent(_Agent[Client, Session]):
             raise errors.TransportError("agent is closed")
         if self._session is None:
             try:
+                if self._extensions.manifest:
+                    self._require_client_extensions(
+                        self.client.routes.get_capabilities()
+                    )
                 raw = self.client.routes.post_sessions(
                     body=self._options,
                     timeout=self.client._backend.session_timeout(None),
@@ -527,6 +538,8 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                     routes: Any = (
                         self.client.routes
                     )  # Async methods are generated from Routes.
+                    if self._extensions.manifest:
+                        self._require_client_extensions(await routes.get_capabilities())
                     raw = await routes.post_sessions(
                         body=self._options,
                         timeout=self.client._backend.session_timeout(None),
