@@ -9,14 +9,17 @@
   "rows": [
     {
       "id": "call-1",
+      "summary": "18 matches",
+      "signal": "observation",
       "sequence": 1,
       "operation": "grep",
       "presenter": "observation",
-      "signal": "observation",
-      "state": "succeeded",
-      "summary": "18 matches",
       "duration_ms": 41,
-      "resources": [],
+      "fallback": {
+        "headline": "Searched",
+        "object": "18 matches"
+      },
+      "state": "succeeded",
       "evidence": [
         {
           "kind": "arguments",
@@ -26,24 +29,28 @@
           "kind": "result",
           "text": "18 matches"
         }
-      ]
+      ],
+      "resources": []
     },
     {
+      "result_summary": "24 passed",
       "id": "call-2",
+      "summary": "suite",
+      "signal": "verification",
       "sequence": 2,
       "operation": "suite",
       "presenter": "tests",
-      "signal": "verification",
+      "fallback": {
+        "headline": "suite"
+      },
       "state": "running",
-      "summary": "suite",
-      "result_summary": "24 passed",
-      "resources": [],
       "evidence": [
         {
           "kind": "arguments",
           "text": "suite"
         }
-      ]
+      ],
+      "resources": []
     }
   ]
 }

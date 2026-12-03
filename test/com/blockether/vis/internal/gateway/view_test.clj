@@ -10,7 +10,8 @@
 
    The matching TUI half — one request driving the terminal dialog and this
    bridge at the same time — is the standalone app suite under `apps/vis-tui/test`."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway-contract]
@@ -1493,47 +1494,49 @@
           ;; and an input inside a live view
           (expect (some (set (keys hi-spec/field-types)) covered)))))))
 
+(defn- app-activity-fixture
+  []
+  (wire/->wire
+    (activity/presentation
+      {:state :running
+       :counts {:running 1 :succeeded 1 :failed 0 :cancelled 0}
+       :rows [{:id "call-1"
+               :sequence 1
+               :operation :grep
+               :presenter :observation
+               :classification :observation
+               :state :succeeded
+               :summary "18 matches"
+               :duration-ms 41
+               :resources []
+               :evidence [{:kind :arguments :text "[{query: needle}]"}
+                          {:kind :result :text "18 matches"}]}
+              {:id "call-2"
+               :sequence 2
+               :operation :suite
+               :presenter :tests
+               :classification :verification
+               :state :running
+               :summary "suite"
+               :result-summary "24 passed"
+               :resources []
+               :evidence [{:kind :arguments :text "suite"}]}]})))
+
+(defn regenerate-activity-fixture!
+  "Write the Activity fixture from the engine projection."
+  []
+  (spit "packages/vis-contract/resources/vis-contract/fixtures/activity.json"
+        (str (json/write-str (app-activity-fixture) :indent true :escape-slash false) "\n")))
+
 (defdescribe
   the-app-activity-fixture-is-the-host-projection-test
   (it
     "the app activity fixture is the host projection"
-    (let [state
-          {:state :running
-           :counts {:running 1 :succeeded 1 :failed 0 :cancelled 0}
-           :rows [{:id "call-1"
-                   :sequence 1
-                   :operation :grep
-                   :presenter :observation
-                   :classification :observation
-                   :state :succeeded
-                   :summary "18 matches"
-                   :duration-ms 41
-                   :resources []
-                   :evidence [{:kind :arguments :text "[{query: needle}]"}
-                              {:kind :result :text "18 matches"}]}
-                  {:id "call-2"
-                   :sequence 2
-                   :operation :suite
-                   :presenter :tests
-                   :classification :verification
-                   :state :running
-                   :summary "suite"
-                   :result-summary "24 passed"
-                   :resources []
-                   :evidence [{:kind :arguments :text "suite"}]}]}
-
-          file
-          (io/resource "vis-contract/fixtures/activity.json")
-
-          fixture
-          (some-> file
-                  slurp
-                  wire/parse-json)]
-
+    (let [file (io/resource "vis-contract/fixtures/activity.json")]
       (expect (some? file))
-      (when fixture
-        ;; Activity does not know its owner: the fixture IS the whole snapshot.
-        (expect (= (wire/parse-json (wire/json-str (activity/presentation state))) fixture))))))
+      (when file
+        (expect (= (app-activity-fixture) (wire/parse-json (slurp file)))
+                "Run view-test/regenerate-activity-fixture! to write the fixture again.")))))
 
 (defdescribe
   live-buttons-use-the-shared-http-action-test

@@ -862,6 +862,7 @@ describe('the axis says a thing once', () => {
     paintStep({
       operation: 'cat',
       summary: '2 files',
+      fallback: { headline: 'Read', object: '2 files' },
       state: 'succeeded' as const,
       resources: [
         { type: 'file', id: 'src/components/ui.tsx' },
@@ -940,7 +941,7 @@ describe('what the axis does while the work is still moving', () => {
 // rows, and every row's words were read literally, so `probe_1.json` could not be marked
 // as code and a group had no head naming the one cause that produced it.
 describe('what a code block changed with its own hands', () => {
-  it('hangs every change under one cause, indented, and stops at three levels', () => {
+  it('groups changes from an older receipt and stops at three levels', () => {
     render(<ActivityPanel activity={ACTIVITY_TREE_CHANGES} />);
     openEverySettledStep();
 
@@ -950,7 +951,7 @@ describe('what a code block changed with its own hands', () => {
 
     expect(heads).toHaveLength(1);
     expect(heads[0].querySelector('h4')?.textContent).toContain(
-      'Changed 13 files and 2 directories',
+      'change 13 files and 2 directories',
     );
     expect(children).toHaveLength(5);
     expect(
@@ -960,13 +961,13 @@ describe('what a code block changed with its own hands', () => {
         return (head.textContent ?? '').replace(duration, '');
       }),
     ).toEqual([
-      'Created 2 directories',
+      'mkdir 2 directories',
       // A change that carries a diff prints it, and a count already answered by the
       // paths listed under it is not printed a second time.
-      'Wrote +4 −2',
-      'Copied',
-      'Moved vis/PLAN.md → docs/PLAN.md',
-      'Deleted 6 files',
+      'write +4 −2',
+      'copy',
+      'move vis/PLAN.md → docs/PLAN.md',
+      'delete 6 files',
     ]);
     // Three levels, hard stop: the cause, the change, the paths it touched.
     expect(chronology.querySelector('[data-activity-depth="2"]')).toBeNull();

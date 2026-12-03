@@ -8676,13 +8676,11 @@
                   text
                   #(.toString out "UTF-8")
 
-                  whole
+                  expected
                   (wire/parse-json (slurp (io/resource "vis-contract/fixtures/activity.json")))
 
-                  expected
-                  (-> whole
-                      (assoc-in ["rows" 0 "fallback"] {"headline" "Searched" "object" "18 matches"})
-                      (assoc-in ["rows" 1 "fallback"] {"headline" "suite"}))
+                  whole
+                  (update expected "rows" #(mapv (fn [row] (dissoc row "fallback")) %))
 
                   settled
                   (-> expected
@@ -8703,13 +8701,13 @@
                      %)
 
                   pump
-                  (future (try (write-body ((rv 'multi-sse-body) [[sid 0]] false nil) {} out)
-                               (catch Throwable _ nil)))]
+                  (future (write-body ((rv 'multi-sse-body) [[sid 0]] false nil) {} out))]
 
-              (try (expect (wait-until #(re-find #"subscription.ready" (text))))
+              (try (expect (wait-until-slow #(do (when (realized? pump) @pump)
+                                                (re-find #"subscription.ready" (text)))))
                    (activity! whole)
                    (activity! settled)
-                   (expect (wait-until #(= 2 (count (activities (sse-jobs (text)))))))
+                   (expect (wait-until-slow #(= 2 (count (activities (sse-jobs (text)))))))
                    (let [[first-frame second-frame]
                          (activities (sse-jobs (text)))
 
