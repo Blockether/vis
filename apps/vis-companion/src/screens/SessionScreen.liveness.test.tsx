@@ -73,12 +73,13 @@ async function quietTurn() {
 describe('session metadata audit lease', () => {
   const ready: SseEvent = { type: 'subscription.ready', is_live: false, cursor: 9, audit_after_ms: auditMs };
 
-  function open(live: boolean, read = async () => sessionFixture({ live: false, current_turn_id: null })) {
+  function open(live: boolean, read = async () => sessionFixture({ live: false, current_turn_id: null }),
+    turnStatus = vi.fn(async () => null), turnTrace = vi.fn(async (): Promise<[]> => [])) {
     const session = vi.fn(read);
     const events = subscriptionHub();
     const resync = vi.fn();
     renderSessionScreen({
-      client: { session, noteSessionGoal: () => null, turnTrace: async () => [] },
+      client: { session, noteSessionGoal: () => null, turnTrace, turnStatus },
       subscriptions: {
         ...events, resync,
         subscribeConnection: (listener: (connected: boolean) => void) => {
@@ -189,6 +190,55 @@ describe('session metadata audit lease', () => {
     expect(read.mock.calls[1][1]?.aborted).toBe(true);
     await act(async () => { release(); });
     expect(screen.queryByText('Stale session title')).toBeNull();
+  });
+
+  it('does not resurrect a turn from an audit older than a newer idle ready frame', async () => {
+    const idle = sessionFixture({ live: false, current_turn_id: null });
+    const finished = { ...idle, live: true, current_turn_id: 'brief-turn', running_request: 'A now-finished remote turn' };
+    let finish!: (value: typeof idle) => void;
+    const held = new Promise<typeof idle>((resolve) => { finish = resolve; });
+    const read = vi.fn(async () => idle).mockResolvedValueOnce(idle).mockImplementationOnce(() => held);
+    const { session, events } = open(true, read);
+    await advance(0);
+    act(() => events.emit({ ...ready, is_live: true, current_turn_id: 'brief-turn' }));
+    expect(session).toHaveBeenCalledTimes(2);
+    act(() => events.emit({ ...ready, cursor: 10, current_turn_id: null }));
+    await act(async () => { finish(finished); });
+    await advance(5_001);
+    expect(screen.queryByText('A now-finished remote turn')).not.toBeInTheDocument();
+  });
+
+  it('does not leave the Stop button on if ready reports idle while adoption waits for a trace', async () => {
+    const idle = sessionFixture({ live: false, current_turn_id: null });
+    const running = { ...idle, live: true, current_turn_id: 'brief-turn', running_request: 'A remote turn' };
+    const read = vi.fn(async () => idle).mockResolvedValueOnce(idle).mockResolvedValueOnce(running);
+    let finish!: (steps: []) => void;
+    const trace = vi.fn(() => new Promise<[]>((resolve) => { finish = resolve; }));
+    const { events } = open(true, read, undefined, trace);
+    await advance(0);
+    act(() => events.emit({ ...ready, is_live: true, current_turn_id: 'brief-turn' }));
+    await advance(0);
+    expect(trace).toHaveBeenCalledOnce();
+    act(() => events.emit({ ...ready, cursor: 10, current_turn_id: null }));
+    await act(async () => { finish([]); });
+    expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
+  });
+
+  it('clears a painted running turn within 30 seconds when its status probe is unavailable', async () => {
+    const idle = sessionFixture({ live: false, current_turn_id: null });
+    const running = { ...idle, live: true, current_turn_id: 'brief-turn', running_request: 'A remote turn' };
+    const read = vi.fn(async () => idle).mockResolvedValueOnce(idle).mockResolvedValueOnce(running);
+    const turnStatus = vi.fn(async () => { throw new Error('Temporary status read failure'); });
+    const { session, events } = open(true, read, turnStatus);
+    await advance(0);
+    act(() => events.emit({ ...ready, is_live: true, current_turn_id: 'brief-turn' }));
+    await advance(0);
+    expect(screen.getByRole('button', { name: 'Stop response' })).toBeVisible();
+    // The turn finishes, but the terminal event is lost and the fast probe fails.
+    await advance(30_000);
+    expect(turnStatus).toHaveBeenCalled();
+    expect(session).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
   });
 
   it('repairs disagreement, a replay gap and wake before the lease ends', async () => {

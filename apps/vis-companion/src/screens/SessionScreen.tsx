@@ -1050,7 +1050,7 @@ function composerAttachmentIntake(limits: AttachmentLimits | null, attached: num
 }
 
 /** Schedule metadata reads without letting repeated ready frames extend a lease. */
-function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<boolean>) {
+function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<boolean>, isRunning: () => boolean) {
   const cadence = SESSION_METADATA_AUDIT;
   let auditMs = cadence.legacy_live_ms;
   let lastReadAt = Date.now();
@@ -1065,7 +1065,8 @@ function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<bo
   function arm() {
     window.clearTimeout(timer);
     const interval = requested > repaired ? cadence.repair_retry_ms : live ? auditMs : cadence.disconnected_ms;
-    const due = lastReadAt + Math.min(cadence.maxRetryMs, interval * 2 ** failures);
+    const cap = isRunning() ? cadence.legacy_live_ms : cadence.maxRetryMs;
+    const due = lastReadAt + Math.min(cap, interval * 2 ** failures);
     if (!stopped) timer = window.setTimeout(tick, Math.max(0, due - Date.now()));
   }
   async function tick(replace = false) {
@@ -1084,17 +1085,28 @@ function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<bo
   }
   arm();
   return {
-    disagree: () => {
-      const now = Date.now();
-      // A routine audit may already have sampled stale state. Replace it now;
-      // if the stream repeats the disagreement, leave a repair pending instead.
-      if (attempt && now - lastDisagreementAt < cadence.disconnected_ms) {
+    ready: (verdict?: 'repair' | 'disagree') => {
+      // An HTTP read started before this ready frame cannot apply its snapshot.
+      // Abort it even if the frame agrees with what the screen already paints.
+      const pending = attempt !== null;
+      attempt?.abort();
+      attempt = null;
+      if (verdict === 'disagree') {
+        const now = Date.now();
+        if (!pending || now - lastDisagreementAt >= cadence.disconnected_ms) {
+          lastDisagreementAt = now;
+          void tick();
+          return;
+        }
         requested += 1;
+      } else if (verdict === 'repair') {
+        requested += 1;
+        void tick();
         return;
       }
-      lastDisagreementAt = now;
-      void tick(true);
+      if (pending) arm();
     },
+    reschedule: () => { if (!attempt) arm(); },
     repair: () => { requested += 1; void tick(); },
     wake: () => void tick(true),
     connection: (connected: boolean) => {
@@ -1640,6 +1652,7 @@ export function SessionScreen({
   const endedTurnIdsRef = useRef(new Set<string>());
   const probeTurnOnWakeRef = useRef<(() => void) | null>(null);
   const reconcileRefusedStopRef = useRef<(() => void) | null>(null);
+  const rescheduleAuditRef = useRef<(() => void) | null>(null);
   // turn id -> what THIS device authored for a message it queued behind the running
   // turn. A user cancel drops the whole pre-cancel backlog server-side
   // (`drop-cancelled-backlog!`), so without a local copy the text, its pastes and its
@@ -2743,7 +2756,6 @@ export function SessionScreen({
       if (settledTurnRow(transcript, tid)) return;
       const persisted = transcript.find((turn) => rowId(turn) === tid) ?? null;
 
-      setRunning(true);
       // A streaming bubble owns deltas newer than the durable row. Adopt only when
       // no running bubble for this canonical id is already painted.
       const held = runningTurnRef.current;
@@ -2754,9 +2766,11 @@ export function SessionScreen({
         const reopened: RunningTurn = { ...held, status: 'running', cancelling: false };
         runningTurnRef.current = reopened;
         setRunningTurn(reopened);
+      }
+      if (held && (held.status === 'running' || held.id === tid)) {
+        setRunning(true);
         return;
       }
-      if (held && (held.status === 'running' || held.id === tid)) return;
 
       const inlineTrace = persisted?.iterations;
       let iterations: TranscriptIteration[];
@@ -2967,7 +2981,8 @@ export function SessionScreen({
       resumePinRef.current = false;
       return true;
     };
-    const audit = sessionAudit(reconcileOnce);
+    const audit = sessionAudit(reconcileOnce, () => runningRef.current);
+    rescheduleAuditRef.current = audit.reschedule;
     reconcileRefusedStopRef.current = audit.repair;
     const stopLive = subscriptions.subscribeConnection(audit.connection);
     // Every wake signal, DOM *and* native resume (a Capacitor iOS webview can
@@ -3013,7 +3028,8 @@ export function SessionScreen({
       sid,
       (event) => {
         if (event.type === 'event.elided' && event.reason === 'replay_unavailable') return audit.repair();
-        if (event.type !== 'subscription.ready' || typeof event.is_live !== 'boolean') return;
+        if (event.type !== 'subscription.ready') return;
+        if (typeof event.is_live !== 'boolean') return audit.ready();
         audit.lease(event.cursor, event.audit_after_ms);
         const nextSession = client.noteSessionGoal(sid, event.goal);
         if (nextSession) setSession(nextSession);
@@ -3042,13 +3058,13 @@ export function SessionScreen({
         } else if (event.is_live === false) {
           latestReplayHeadRef.current = null;
         }
-        if (event.is_repair) audit.repair();
-        else if (running !== painted) audit.disagree();
+        audit.ready(event.is_repair ? 'repair' : running !== painted ? 'disagree' : undefined);
       },
       { replay: false },
     );
     return () => {
       if (reconcileRefusedStopRef.current === audit.repair) reconcileRefusedStopRef.current = null;
+      rescheduleAuditRef.current = null;
       audit.stop();
       if (wakeGeometryFrame !== null) window.cancelAnimationFrame(wakeGeometryFrame);
       stopWake();
@@ -3066,6 +3082,10 @@ export function SessionScreen({
     adoptRunningTurn,
     handOverSettledRow,
   ]);
+
+  // Keep the 30-second fallback while a running turn is painted, even if its
+  // quicker status probe cannot reach the gateway.
+  useEffect(() => { rescheduleAuditRef.current?.(); }, [running]);
 
   const refreshSlashCommands = useCallback(
     (signal?: AbortSignal) => {
