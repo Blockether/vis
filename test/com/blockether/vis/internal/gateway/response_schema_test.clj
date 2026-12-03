@@ -472,6 +472,17 @@
               (expect (= (if retry? 200 202) status))
               (expect (contains? (get-in responses [(str status) "content"]) "application/json"))))))))
 
+(defdescribe capabilities-feature-response-test
+  (it "validates the live feature reports and rejects invalid fields"
+      (let [{:keys [status body]} (call (app) :get "/v1/capabilities")]
+        (expect (= 200 status))
+        (expect (document/valid-json? "gateway" "capabilities" body)
+                (pr-str (document/explain "gateway" "capabilities" body)))
+        (doseq [[feature field] [["voice" "enabled"] ["speech" "is_enabled"] ["push" "provider"]]]
+          (expect (not (document/valid-json? "gateway" "capabilities"
+                                              (assoc-in body ["features" feature field] 1)))
+                  (str feature "." field))))))
+
 (defn- capabilities-handler
   "A router that answers GET /v1/capabilities with `body`, checked by the hook."
   [body]

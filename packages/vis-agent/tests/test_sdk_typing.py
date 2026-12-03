@@ -305,10 +305,16 @@ def test_setting_value_has_the_type_of_its_default(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-_ROUTES_FIXTURE = """from blockether.vis import AsyncClient, Client
+_ROUTES_FIXTURE = """from typing import assert_type
+
+from blockether.vis import AsyncClient, Client
 
 
 def sync_routes(client: Client) -> None:
+    caps = client.routes.get_capabilities()
+    assert_type(caps["features"]["voice"]["enabled"], bool)
+    assert_type(caps["features"]["speech"]["is_enabled"], bool)
+    assert_type(caps["features"]["push"]["provider"], str)
     voice = client.routes.post_voice_model()
     status = client.routes.delete_apps("view")
     print(voice["status"], status)

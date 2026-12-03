@@ -1823,6 +1823,10 @@ class ProtocolCompatibility(TypedDict):
     upgrade: str | None
 
 
+class CapabilitiesFeaturesChat(TypedDict):
+    enabled: bool
+
+
 class AttachmentCapabilities(TypedDict):
     enabled: bool
     transport: Literal["inline-base64"]
@@ -1835,8 +1839,118 @@ class AttachmentCapabilities(TypedDict):
     max_audio_bytes: int
 
 
+class CapabilitySpeechModel(TypedDict):
+    status: str
+    progress: NotRequired[float]
+    phase: NotRequired[str]
+    error: NotRequired[str | None]
+
+
+class CapabilityVoiceEngine(TypedDict):
+    id: str
+    label: str | None
+    is_voice_import: NotRequired[bool]
+
+
+class CapabilityVoice(TypedDict):
+    enabled: bool
+    transcription: Literal["gateway-local"]
+    transport: Literal["audio/wav"]
+    is_async: bool
+    progress: Literal["sse"]
+    phases: list[str]
+    model: CapabilitySpeechModel
+    selected: str | None
+    progress_event: Literal["voice.job"]
+    engines: list[CapabilityVoiceEngine]
+
+
+class CapabilitySpeechVoice(TypedDict):
+    id: str
+    label: str
+    language: NotRequired[str]
+    license: NotRequired[str]
+    notice: NotRequired[str]
+    source_url: NotRequired[str]
+    is_opt_in: NotRequired[bool]
+    clip_text: NotRequired[str]
+    is_imported: NotRequired[bool]
+    model: NotRequired[CapabilitySpeechModel]
+    is_sample_ready: NotRequired[bool]
+    is_sample_preparable: NotRequired[bool]
+
+
+class CapabilitySpeechEngine(TypedDict):
+    id: str
+    label: str | None
+    is_voice_import: NotRequired[bool]
+    voices: NotRequired[list[CapabilitySpeechVoice]]
+
+
+class CapabilitySpeech(TypedDict):
+    is_enabled: bool
+    synthesis: Literal["gateway-local"]
+    transport: Literal["audio/wav"]
+    is_async: bool
+    progress: Literal["sse"]
+    phases: list[str]
+    model: CapabilitySpeechModel
+    selected: str | None
+    progress_event: Literal["speech.job"]
+    inline_max_chars: int
+    max_chars: int
+    engines: list[CapabilitySpeechEngine]
+
+
+class CapabilityPushApns(TypedDict):
+    is_available: bool
+    environment: str
+    topic: str | None
+    missing: list[str]
+    key_source: str
+
+
+class CapabilityPushFcm(TypedDict):
+    is_available: bool
+    project_id: str | None
+    source: str | None
+    missing: list[str]
+
+
+class CapabilityPushWebPush(TypedDict):
+    is_available: bool
+    application_server_key: str | None
+    subject: str
+    source: str | None
+    missing: list[str]
+
+
+class CapabilityPushRelay(TypedDict):
+    is_available: bool
+    url: str | None
+    source: str
+    is_insecure: bool
+
+
+class CapabilityPush(TypedDict):
+    is_available: bool
+    provider: str
+    environment: str
+    topic: str | None
+    missing: list[str]
+    apns: CapabilityPushApns
+    fcm: CapabilityPushFcm
+    web_push: CapabilityPushWebPush
+    relay: CapabilityPushRelay
+    devices: int
+
+
 class CapabilitiesFeatures(TypedDict):
+    chat: CapabilitiesFeaturesChat
     attachments: AttachmentCapabilities
+    voice: CapabilityVoice
+    speech: CapabilitySpeech
+    push: CapabilityPush
 
 
 class Capabilities(TypedDict):

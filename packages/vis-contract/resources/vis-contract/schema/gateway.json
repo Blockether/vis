@@ -16453,12 +16453,36 @@
         "features": {
           "type": "object",
           "properties": {
+            "chat": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            },
             "attachments": {
               "$ref": "#/$defs/attachment_capabilities"
+            },
+            "voice": {
+              "$ref": "#/$defs/capability_voice"
+            },
+            "speech": {
+              "$ref": "#/$defs/capability_speech"
+            },
+            "push": {
+              "$ref": "#/$defs/capability_push"
             }
           },
           "required": [
-            "attachments"
+            "chat",
+            "attachments",
+            "voice",
+            "speech",
+            "push"
           ]
         }
       },
@@ -16466,6 +16490,415 @@
         "version",
         "protocol",
         "features"
+      ]
+    },
+    "capability_voice": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "transcription": {
+          "const": "gateway-local"
+        },
+        "transport": {
+          "const": "audio/wav"
+        },
+        "is_async": {
+          "type": "boolean"
+        },
+        "progress": {
+          "const": "sse"
+        },
+        "phases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "$ref": "#/$defs/capability_speech_model"
+        },
+        "selected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "progress_event": {
+          "const": "voice.job"
+        },
+        "engines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/capability_voice_engine"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "transcription",
+        "transport",
+        "is_async",
+        "progress",
+        "phases",
+        "model",
+        "selected",
+        "progress_event",
+        "engines"
+      ]
+    },
+    "capability_speech": {
+      "type": "object",
+      "properties": {
+        "is_enabled": {
+          "type": "boolean"
+        },
+        "synthesis": {
+          "const": "gateway-local"
+        },
+        "transport": {
+          "const": "audio/wav"
+        },
+        "is_async": {
+          "type": "boolean"
+        },
+        "progress": {
+          "const": "sse"
+        },
+        "phases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "$ref": "#/$defs/capability_speech_model"
+        },
+        "selected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "progress_event": {
+          "const": "speech.job"
+        },
+        "inline_max_chars": {
+          "type": "integer"
+        },
+        "max_chars": {
+          "type": "integer"
+        },
+        "engines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/capability_speech_engine"
+          }
+        }
+      },
+      "required": [
+        "is_enabled",
+        "synthesis",
+        "transport",
+        "is_async",
+        "progress",
+        "phases",
+        "model",
+        "selected",
+        "progress_event",
+        "inline_max_chars",
+        "max_chars",
+        "engines"
+      ]
+    },
+    "capability_speech_model": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "progress": {
+          "type": "number"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "capability_voice_engine": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_voice_import": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "capability_speech_engine": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_voice_import": {
+          "type": "boolean"
+        },
+        "voices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/capability_speech_voice"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "capability_speech_voice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "source_url": {
+          "type": "string"
+        },
+        "is_opt_in": {
+          "type": "boolean"
+        },
+        "clip_text": {
+          "type": "string"
+        },
+        "is_imported": {
+          "type": "boolean"
+        },
+        "model": {
+          "$ref": "#/$defs/capability_speech_model"
+        },
+        "is_sample_ready": {
+          "type": "boolean"
+        },
+        "is_sample_preparable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "capability_push": {
+      "type": "object",
+      "properties": {
+        "is_available": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "apns": {
+          "type": "object",
+          "properties": {
+            "is_available": {
+              "type": "boolean"
+            },
+            "environment": {
+              "type": "string"
+            },
+            "topic": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "key_source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is_available",
+            "environment",
+            "topic",
+            "missing",
+            "key_source"
+          ]
+        },
+        "fcm": {
+          "type": "object",
+          "properties": {
+            "is_available": {
+              "type": "boolean"
+            },
+            "project_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "is_available",
+            "project_id",
+            "source",
+            "missing"
+          ]
+        },
+        "web_push": {
+          "type": "object",
+          "properties": {
+            "is_available": {
+              "type": "boolean"
+            },
+            "application_server_key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subject": {
+              "type": "string"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "is_available",
+            "application_server_key",
+            "subject",
+            "source",
+            "missing"
+          ]
+        },
+        "relay": {
+          "type": "object",
+          "properties": {
+            "is_available": {
+              "type": "boolean"
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "type": "string"
+            },
+            "is_insecure": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "is_available",
+            "url",
+            "source",
+            "is_insecure"
+          ]
+        },
+        "devices": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "is_available",
+        "provider",
+        "environment",
+        "topic",
+        "missing",
+        "apns",
+        "fcm",
+        "web_push",
+        "relay",
+        "devices"
       ]
     },
     "attachment_capabilities": {
