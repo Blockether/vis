@@ -48,8 +48,6 @@ if TYPE_CHECKING:
 
 CATALOG = "https://vis.blockether.com"
 CATEGORIES = ("tools", "providers", "workflows")
-_Runtime = Literal["python", "babashka"]
-_CONTRACT_FILE = "vis-extension.json"
 LATEST = "latest"
 # A sync can fetch several packages; a second start waits for it this long.
 LOCK_WAIT_S = 300
@@ -79,19 +77,11 @@ class _SkillMetadata(TypedDict):
     settings: bool
 
 
-class _Implementation(TypedDict):
-    entry: str
-    ns: NotRequired[str]
-
-
-class _PackageIdentity(TypedDict):
+class _SourceMetadata(TypedDict):
     name: str
     version: str
     description: str
     category: str
-
-
-class _SourceMetadata(_PackageIdentity):
     requires_python: str
     dependencies: list[str]
     source_paths: list[str]
@@ -138,7 +128,6 @@ class _InstallResult(TypedDict):
     revision: str | None
     next: str
     declaration: NotRequired[dict[str, str]]
-    implementation: NotRequired[_Implementation]
     save_state: NotRequired[_SaveState]
 
 
@@ -415,22 +404,7 @@ def inspect_source(
         resolved = (directory / path).resolve(strict=True)
         if not resolved.is_relative_to(directory) or not resolved.is_dir():
             raise ValueError("source_paths must be directories inside the project")
-    _inspect_skills(directory, metadata["skills"])
-    container = directory.parent
-    if container.name == metadata["name"] and directory.name == metadata["version"]:
-        active = container / "current"
-        if active.is_symlink() and active.resolve() == directory:
-            _, record = _managed(container.parent, metadata["name"])
-            metadata["repository"] = github_repository(record["repository_url"])[
-                len("https://github.com/") :
-            ].lower()
-    return metadata
-
-
-def _inspect_skills(directory: Path, skills: list[_SkillMetadata]) -> None:
-    if len({entry["path"] for entry in skills}) != len(skills):
-        raise ValueError("skills must not repeat a directory")
-    for path in (entry["path"] for entry in skills):
+    for path in (entry["path"] for entry in metadata["skills"]):
         skill = directory / path
         if not skill.is_dir() or not (skill / "SKILL.md").is_file():
             raise ValueError(
@@ -442,84 +416,15 @@ def _inspect_skills(directory: Path, skills: list[_SkillMetadata]) -> None:
                     "skills and their resources must stay inside the project"
                 )
             _relative(resource.relative_to(directory).as_posix())
-
-
-def _runtime_id(runtime: str) -> _Runtime:
-    if runtime not in ("python", "babashka"):
-        raise ValueError("Runtime must be python or babashka")
-    return cast(_Runtime, runtime)
-
-
-def _project_file(directory: Path, name: str) -> Path:
-    file = directory / name
-    if not file.resolve().is_relative_to(directory) or not file.is_file():
-        raise ValueError(f"Project needs a regular file inside the project at {name}")
-    return file
-
-
-def _select_implementation(
-    directory: Path, runtime: _Runtime
-) -> tuple[_Implementation, dict | None]:
-    file = directory / _CONTRACT_FILE
-    if runtime == "python" and not os.path.lexists(file):
-        # Extensions made before the shared contract can still run in Python.
-        _project_file(directory, "extension.py")
-        return {"entry": "extension.py"}, None
-    _project_file(directory, _CONTRACT_FILE)
-    with file.open("rb") as source:
-        data = source.read(MAX_METADATA + 1)
-    if len(data) > MAX_METADATA:
-        raise ValueError(f"{_CONTRACT_FILE} exceeds 128 KiB")
-    try:
-        contract = json.loads(data.decode("utf-8"))
-    except (ValueError, RecursionError) as exc:
-        raise ValueError(f"{_CONTRACT_FILE} is not valid UTF-8 JSON") from exc
-    from blockether.vis._contracts import problems
-
-    try:
-        errors = problems("extension", None, contract)
-    except RecursionError as exc:
-        raise ValueError(f"{_CONTRACT_FILE} has too many nested values") from exc
-    if errors:
-        raise ValueError(f"Invalid {_CONTRACT_FILE}: {errors[0]}")
-    implementation = contract["implementations"][runtime]
-    _project_file(directory, implementation["entry"])
-    return implementation, contract
-
-
-def select_implementation(
-    directory: str | PathLike[str], runtime: str
-) -> _Implementation:
-    """Return the entry for one runtime without loading it or its dependencies."""
-    implementation, _ = _select_implementation(
-        Path(directory).resolve(strict=True), _runtime_id(runtime)
-    )
-    return implementation
-
-
-def _inspect_install_source(
-    source: Path, runtime: _Runtime | None, vis_version: str | None, python_version: str
-) -> tuple[_PackageIdentity, _Implementation | None]:
-    if runtime is None:
-        return inspect_source(source, vis_version, python_version), None
-    implementation, contract = _select_implementation(source, runtime)
-    if contract is not None:
-        _inspect_skills(source, [_skill(skill) for skill in contract.get("skills", [])])
-    if runtime == "python":
-        metadata = inspect_source(source, vis_version, python_version)
-        if contract is not None and any(
-            contract[key] != metadata[key]
-            for key in ("name", "version", "description", "category")
-        ):
-            raise ValueError(f"{_CONTRACT_FILE} metadata must match pyproject.toml")
-        return metadata, implementation
-    assert contract is not None  # Only legacy Python packages can omit the contract.
-    return {
-        "name": contract["name"],
-        "version": _version(contract["version"]),
-        "description": contract["description"],
-        "category": contract["category"],
-    }, implementation
+    container = directory.parent
+    if container.name == metadata["name"] and directory.name == metadata["version"]:
+        active = container / "current"
+        if active.is_symlink() and active.resolve() == directory:
+            _, record = _managed(container.parent, metadata["name"])
+            metadata["repository"] = github_repository(record["repository_url"])[
+                len("https://github.com/") :
+            ].lower()
+    return metadata
 
 
 def _step(name: str, started: float) -> None:
@@ -717,16 +622,12 @@ def _keep_release(path: Path, release: _CatalogRelease) -> None:
         pass
 
 
-def _copy_project(
-    source: Path, destination: Path, omit: frozenset[str] = frozenset()
-) -> None:
-    def excluded(directory: str, names: Iterable[str]) -> set[str]:
+def _copy_project(source: Path, destination: Path) -> None:
+    def excluded(_directory: str, names: Iterable[str]) -> set[str]:
         return {
             name
             for name in names
-            if name in _EXCLUDED
-            or name.startswith(_EXCLUDED_PREFIXES)
-            or (Path(directory) / name).relative_to(source).as_posix() in omit
+            if name in _EXCLUDED or name.startswith(_EXCLUDED_PREFIXES)
         }
 
     count, size = 0, 0
@@ -910,26 +811,6 @@ def _destination(directory: Path, name: str) -> Path:
             "Unmanaged package directory already exists; no files replaced"
         )
     return container / "current"
-
-
-def _runtime_directory(directory: Path, runtime: _Runtime) -> Path:
-    if runtime == "python":
-        return directory
-    runtimes = directory / ".runtimes"
-    selected = runtimes / runtime
-    if runtimes.is_symlink() or selected.is_symlink():
-        raise ValueError("Runtime install directories must not be symlinks")
-    return selected
-
-
-def install_pointer(directory: str | PathLike[str], name: str, runtime: str) -> Path:
-    """Return the active link path. Python keeps the existing install layout."""
-    return _destination(
-        _runtime_directory(
-            Path(directory).expanduser().resolve(), _runtime_id(runtime)
-        ),
-        name,
-    )
 
 
 def _version(value: object) -> str:
@@ -1130,7 +1011,6 @@ def _admit(
     expected_target: str | None = None,
     sync_records: Mapping[str, _SyncRecord] | None = None,
     source_cache: str | PathLike[str] | None = None,
-    runtime: _Runtime | None = None,
 ) -> _InstallResult:
     path = Path(source).expanduser()
     if path.is_file() and path.name == "pyproject.toml":
@@ -1183,9 +1063,7 @@ def _admit(
             and not selected.is_relative_to(path.resolve())
         ):
             raise ValueError("Selected folder must stay inside the repository")
-        metadata, implementation = _inspect_install_source(
-            selected.resolve(), runtime, vis_version, python_version
-        )
+        metadata = inspect_source(selected, vis_version, python_version)
         if expected_name is not None and metadata["name"] != expected_name:
             raise ValueError("Configured name does not match the package manifest")
         if release and (
@@ -1299,9 +1177,7 @@ def _admit(
                             raise ValueError(
                                 "An installed name/version cannot change its source or revision"
                             )
-                        _inspect_install_source(
-                            snapshot, runtime, vis_version, python_version
-                        )
+                        inspect_source(snapshot, vis_version, python_version)
                         if previous == snapshot.name:
                             record["previous"] = installed.get("previous")
                         backup = stage / "receipt-backup.json"
@@ -1314,16 +1190,7 @@ def _admit(
                         saved_receipt = backup
                     else:
                         prepared = stage / "prepared"
-                        # Keep a complete cached source, but never activate the other entry.
-                        omit = (
-                            frozenset({"babashka/bb.edn"})
-                            if runtime == "python"
-                            and (selected / _CONTRACT_FILE).is_file()
-                            else frozenset({"extension.py", "pyproject.toml"})
-                            if runtime == "babashka"
-                            else frozenset()
-                        )
-                        _copy_project(selected, prepared, omit)
+                        _copy_project(selected, prepared)
                         if (prepared / "receipt.json").exists():
                             raise ValueError(
                                 "receipt.json is reserved for the installed package receipt"
@@ -1395,8 +1262,6 @@ def _admit(
         "revision": revision,
         "next": "Start Vis or /reload to prepare dependencies and load the extension",
     }
-    if implementation is not None:
-        result["implementation"] = implementation
     if sync_records is not None:
         assert save_state is not None  # A sync-owned install saves its previous state.
         result["save_state"] = save_state
@@ -1412,7 +1277,6 @@ def install(
     vis_version: str | None = None,
     version: str | None = None,
     save: bool = False,
-    runtime: str | None = None,
 ) -> _InstallResult:
     """Install an approved version, an explicit SHA, or a linked local project.
 
@@ -1420,21 +1284,10 @@ def install(
     branch. A GitHub source can include its project folder, as `owner/repository/folder`.
     Release selection does not import publisher code. Dependencies are prepared on reload.
 
-    When the caller supplies a runtime, install selects its entry without loading
-    any extension code. A Babashka install has its own pointer and source snapshot.
-    An omitted runtime keeps the legacy Python install API for existing callers.
-
     Save admits the source as sync-owned and returns its declaration and a rollback token.
     The host writes the configuration and then discards the token on success.
     """
     _trust(trust)
-    selected_runtime = _runtime_id(runtime) if runtime is not None else None
-    if selected_runtime == "babashka":
-        if save:
-            raise ValueError("Babashka install does not yet support --save")
-        directory = _runtime_directory(
-            Path(directory).expanduser().resolve(), selected_runtime
-        )
     subdirectory = project_subdirectory(subdirectory)
     if revision is not None and (
         not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision)
@@ -1464,23 +1317,9 @@ def install(
         revision = release["revision"]
     if save:
         return _install_saved(
-            source,
-            directory,
-            subdirectory,
-            revision,
-            vis_version,
-            release,
-            selected_runtime,
+            source, directory, subdirectory, revision, vis_version, release
         )
-    return _admit(
-        source,
-        directory,
-        subdirectory,
-        revision,
-        vis_version,
-        release,
-        runtime=selected_runtime,
-    )
+    return _admit(source, directory, subdirectory, revision, vis_version, release)
 
 
 def _replace_managed(
@@ -1822,7 +1661,6 @@ def _install_saved(
     revision: str | None,
     vis_version: str | None,
     release: _CatalogRelease | None,
-    runtime: _Runtime | None = None,
 ) -> _InstallResult:
     path = Path(source).expanduser()
     local = path.is_dir() or (path.is_file() and path.name == "pyproject.toml")
@@ -1854,7 +1692,6 @@ def _install_saved(
             vis_version,
             release,
             sync_records=records,
-            runtime=runtime,
         )
         name = result["name"]
         save_state = result.pop("save_state")
