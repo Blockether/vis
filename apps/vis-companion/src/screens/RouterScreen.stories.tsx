@@ -18,7 +18,6 @@ const meta = {
     sid: STORY_SESSION.id,
     onClose: fn(),
     onPicked: fn(),
-    onManageProviders: fn(),
   },
 } satisfies Meta<typeof ProviderRouterDialog>;
 
@@ -28,15 +27,10 @@ type Story = StoryObj<typeof meta>;
 
 /** The body meets the title band on one edge, with compact chrome above the fleet. */
 export const Default: Story = {
-  play: async ({ args, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(await page.findByRole('dialog', { name: 'Model' })).toBeVisible();
     await expect(page.getByText('Anthropic')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Refresh models' })).toBeVisible();
-    const settings = page.getByRole('button', { name: 'Open provider settings' });
-    await expect(settings).toBeVisible();
-    await userEvent.click(settings);
-    await expect(args.onManageProviders).toHaveBeenCalledOnce();
   },
 };
 

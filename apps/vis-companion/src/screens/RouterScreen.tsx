@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEv
 import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
 import {
-  BandButton,
   Banner,
   CloseButton,
   DialogFrame,
@@ -12,7 +11,7 @@ import {
   Modal,
   Text,
 } from '../components/ui';
-import { CheckIcon, RefreshIcon, SearchIcon, SettingsIcon } from '../components/icons';
+import { CheckIcon, SearchIcon } from '../components/icons';
 import {
   ProviderLimitMeters,
   ProviderSummary,
@@ -37,11 +36,6 @@ interface Props {
    * Resolves true when the choice is saved.
    */
   onChoose?: (pref: ModelPref) => Promise<boolean>;
-  /**
-   * Jump to gateway settings, where provider accounts and OAuth live. A provider id
-   * focuses that provider's row there (#406).
-   */
-  onManageProviders?: (providerId?: string) => void;
 }
 
 /**
@@ -71,20 +65,18 @@ function matchesQuery(provider: RouterProvider, model: string, words: string[]):
  * gateway's settings, so a credential is never managed from two screens.
  *
  * This dialog reads the same cached `/v1/router` fleet those settings write, so
- * a sign-in there is reflected here without a refetch, and a signed-out
- * provider is shown as such with a direct way over to fix it.
+ * a sign-in there is reflected here without a refetch.
  */
 export function ProviderRouterDialog({
   client,
   sid,
   onClose,
   onPicked,
-  onManageProviders,
   onChoose,
 }: Props) {
   // The session's project decides the providers that only projects register (#410).
   const fleet = useProviderFleet(client, sid);
-  const { providers, err, note, pending, refresh } = fleet;
+  const { providers, err, note } = fleet;
   const [pinned, setPref] = useState<ModelPref | null>(null);
   const pref = onChoose ? null : pinned;
   const canPick = Boolean(sid || onChoose);
@@ -176,11 +168,6 @@ export function ProviderRouterDialog({
     }
   }
 
-  function manageProviders(providerId?: string) {
-    onClose();
-    onManageProviders?.(providerId);
-  }
-
   return (
     // A model pick is a QUESTION — six provider rows, and the models under one of
     // them — so it opens in the sheet a question opens in: up from the bottom edge,
@@ -201,25 +188,6 @@ export function ProviderRouterDialog({
         subtitle={pref?.model ? `${pref.provider ?? '?'}/${pref.model}` : onChoose ? 'Choose a model' : 'No model pinned'}
         closeLabel="Close model picker"
         onClose={onClose}
-        actions={
-          <>
-            <BandButton
-              label={pending === 'reload' ? 'Refreshing models' : 'Refresh models'}
-              title="Refresh models"
-              disabled={pending === 'reload'}
-              onClick={() => void refresh()}
-            >
-              <RefreshIcon isBusy={pending === 'reload'} />
-            </BandButton>
-            <BandButton
-              label="Open provider settings"
-              title="Sign-in, OAuth and API keys live in machine settings"
-              onClick={() => manageProviders()}
-            >
-              <SettingsIcon />
-            </BandButton>
-          </>
-        }
       >
         {hasModels && (
           <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">

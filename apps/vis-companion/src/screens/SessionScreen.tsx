@@ -6645,7 +6645,6 @@ export function SessionScreen({
               sid={sid}
               onClose={() => setRouterOpen(false)}
               onPicked={commitModelPref}
-              onManageProviders={onManageProviders}
             />
           )}
 
