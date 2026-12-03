@@ -154,23 +154,30 @@
       (first (remove str/blank? (map (comp :headline :presentation) rows)))
       operation))
 
+(defn- group-operation
+  "The operation that names the group of `row`. A read of or an input to a command is a
+   row of that command, so each row of the Bash presenter is in the group of `bash`."
+  [row]
+  (if (= "bash" (some-> (:presenter row) name)) "bash" (:operation row)))
+
 (defn operation-groups
-  "One group per exact operation across the block, ordered by first entry, labelled by
-   `operation-label` in invocation order. Preserve member order and shell evidence, with
-   the first invocation as disclosure identity."
+  "One group per operation across the block, ordered by first entry, labelled by
+   `operation-label` in invocation order. Each row of the Bash presenter is in the group
+   of `bash`; other rows group by exact operation. Preserve member order and shell
+   evidence, with the first invocation as disclosure identity."
   [rows]
   (let [ordered
         (sort-by :sequence rows)
 
         grouped
-        (group-by :operation ordered)]
+        (group-by group-operation ordered)]
 
     (mapv (fn [operation]
             (let [members (get grouped operation)]
               {:id (first-invocation-id (first members))
                :label (operation-label operation members)
                :rows members}))
-          (distinct (map :operation ordered)))))
+          (distinct (map group-operation ordered)))))
 
 (defn- content-copy-text
   [{:keys [type text columns rows label value total attachment-id command lines omitted-lines

@@ -91,7 +91,9 @@ export function argumentGroups(rows: readonly ActivityRow[]): ArgumentGroup[] {
 }
 
 /**
- * Group exact operations in invocation order, preserving Bash evidence and identity.
+ * Group operations in invocation order, preserving Bash evidence and identity.
+ * A read of or an input to a command is a row of that command, so each row of the Bash
+ * presenter is in the group of `bash`; other rows group by exact operation.
  * Canonical labels win; otherwise use the first nonblank presentation headline,
  * falling back to the operation name when no member has one.
  */
@@ -100,9 +102,10 @@ export function operationGroups(rows: readonly ActivityRow[]): OperationGroup[] 
     activitySchema.$defs.row.properties.operation['x-vis-group-labels'];
   const byOperation = new Map<string, ActivityRow[]>();
   for (const row of [...rows].sort((a, b) => a.sequence - b.sequence)) {
-    const members = byOperation.get(row.operation);
+    const operation = row.presenter === 'bash' ? 'bash' : row.operation;
+    const members = byOperation.get(operation);
     if (members) members.push(row);
-    else byOperation.set(row.operation, [row]);
+    else byOperation.set(operation, [row]);
   }
   return [...byOperation].map(([operation, members]) => ({
     id: firstInvocationId(members[0]),

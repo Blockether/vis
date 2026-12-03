@@ -1414,5 +1414,93 @@
         ]
       }
     ]
+  },
+  {
+    "name": "each call on a command is in the Bash group",
+    "projection": {
+      "state": "succeeded",
+      "counts": {
+        "running": 0,
+        "succeeded": 5,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "rows": [
+        {
+          "id": "logs-1",
+          "sequence": 1,
+          "operation": "_bash-logs",
+          "presenter": "bash",
+          "signal": "observation",
+          "state": "succeeded",
+          "summary": "npx vite --port 5199",
+          "resources": [],
+          "evidence": []
+        },
+        {
+          "id": "read-1",
+          "sequence": 2,
+          "operation": "cat",
+          "presenter": "generic",
+          "signal": "observation",
+          "state": "succeeded",
+          "summary": "src/extension.py",
+          "resources": [],
+          "evidence": []
+        },
+        {
+          "id": "run-1",
+          "sequence": 3,
+          "operation": "bash",
+          "presenter": "bash",
+          "signal": "mutation",
+          "state": "succeeded",
+          "summary": "git status --short",
+          "resources": [],
+          "evidence": []
+        },
+        {
+          "id": "type-1",
+          "sequence": 4,
+          "operation": "_bash-type",
+          "presenter": "bash",
+          "signal": "mutation",
+          "state": "succeeded",
+          "summary": "npx vite --port 5199",
+          "resources": [],
+          "evidence": []
+        },
+        {
+          "id": "read-2",
+          "sequence": 5,
+          "operation": "cat",
+          "presenter": "generic",
+          "signal": "observation",
+          "state": "succeeded",
+          "summary": "src/extension.py",
+          "resources": [],
+          "evidence": []
+        }
+      ]
+    },
+    "groups": [
+      {
+        "id": "logs-1",
+        "label": "Bash",
+        "rows": [
+          "logs-1",
+          "run-1",
+          "type-1"
+        ]
+      },
+      {
+        "id": "read-1",
+        "label": "Read",
+        "rows": [
+          "read-1",
+          "read-2"
+        ]
+      }
+    ]
   }
 ]

@@ -218,8 +218,10 @@ def _argument_groups(
 
 @dataclass(frozen=True, slots=True)
 class ActivityGroup:
-    """One exact operation across the block, ordered by first invocation.
+    """One operation across the block, ordered by first invocation.
 
+    Each row of the Bash presenter is in the group of `bash`: a read of or an input to a
+    command is a row of that command. Other rows group by exact operation.
     Bash polling remains child evidence. Unknown operations use their exact names.
     Disclosure state belongs to the reader, never to this receipt.
     """
@@ -266,7 +268,8 @@ class ActivityProjection:
         """
         grouped: dict[str, list[ActivityRow]] = {}
         for row in sorted(self.rows, key=lambda row: row.sequence):
-            grouped.setdefault(row.operation, []).append(row)
+            operation = "bash" if row.presenter == "bash" else row.operation
+            grouped.setdefault(operation, []).append(row)
         return tuple(
             ActivityGroup(
                 _first_invocation_id(rows[0]),

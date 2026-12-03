@@ -668,6 +668,95 @@
     }
   },
   {
+    "command": "cd apps/vis-companion && npx vite --port 5199 --strictPort",
+    "name": "Log read in a later block",
+    "operation": "_bash-logs",
+    "projection": 
+    {
+      "counts": 
+      {
+        "running": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "succeeded": 1
+      },
+      "state": "succeeded",
+      "rows": [
+        {
+          "result_summary": "{\"command\" \"cd apps/vis-companion && npx vite --port 5199 --strictPort\", \"id\" \"job-11\", \"cwd\" \"/home/dev/vis\", \"status\" \"running\", \"out\" \"\u2819[vis] auto-connecting 1 local gateway\\n11:37:40 AM [vite] (client) Re-optimizing dependencies because lockfile has changed\\n\\n  VITE v8.3.8  ready in 355 ms\\n\\n  \u279c  Local:   http://127.0.0.1:5199/\\n11:37:41 AM [vite] (client) [optimizer] scanning dependencies...\\n\", \"exit\" nil}",
+          "argument_key": "1d28e9a55aaab40dfefbd77f7645ca1f954ea0fa4a77d477f348fc43aba42baa",
+          "handle_id": "job-11",
+          "id": "shell-log-read-in-a-later-block",
+          "summary": "_bash-logs",
+          "signal": "generic",
+          "sequence": 1,
+          "operation": "_bash-logs",
+          "presentation": 
+          {
+            "summary": "",
+            "content": [
+              {
+                "command": ["npx vite --port 5199 --strictPort"],
+                "lines": [
+                  {
+                    "stream": "stdout",
+                    "text": "\u2819[vis] auto-connecting 1 local gateway"
+                  },
+                  {
+                    "stream": "stdout",
+                    "text": "11:37:40 AM [vite] (client) Re-optimizing dependencies because lockfile has changed"
+                  },
+                  {
+                    "stream": "stdout",
+                    "text": ""
+                  },
+                  {
+                    "stream": "stdout",
+                    "text": "  VITE v8.3.8  ready in 355 ms"
+                  },
+                  {
+                    "stream": "stdout",
+                    "text": ""
+                  },
+                  {
+                    "stream": "stdout",
+                    "text": "  \u279c  Local:   http://127.0.0.1:5199/"
+                  },
+                  {
+                    "stream": "stdout",
+                    "text": "11:37:41 AM [vite] (client) [optimizer] scanning dependencies..."
+                  }],
+                "type": "terminal"
+              }],
+            "aside": "apps/vis-companion \u00b7 started",
+            "headline": "npx vite --port 5199 --strictPort"
+          },
+          "presenter": "bash",
+          "duration_ms": 1200,
+          "state": "succeeded",
+          "evidence": [
+            {
+              "text": "[{\"id\" \"job-11\"}]",
+              "kind": "arguments"
+            }],
+          "resources": [
+            {
+              "id": "job-11",
+              "type": "bash-handle"
+            }]
+        }]
+    },
+    "result": 
+    {
+      "command": "cd apps/vis-companion && npx vite --port 5199 --strictPort",
+      "id": "job-11",
+      "cwd": "/home/dev/vis",
+      "status": "running",
+      "out": "\u2819[vis] auto-connecting 1 local gateway\n11:37:40 AM [vite] (client) Re-optimizing dependencies because lockfile has changed\n\n  VITE v8.3.8  ready in 355 ms\n\n  \u279c  Local:   http://127.0.0.1:5199/\n11:37:41 AM [vite] (client) [optimizer] scanning dependencies...\n",
+      "exit": null
+    }
+  },
+  {
     "command": "clojure -M:test --namespace com.blockether.vis.internal.activity.presenter-test",
     "name": "Command in progress",
     "projection": 

@@ -39,19 +39,23 @@
                                 (.getBytes name "UTF-8")))))
 
 (defn- projection
-  "The wire projection that the engine makes for one `bash` call of ENTRY."
-  [{:strs [name command result]}]
+  "The wire projection that the engine makes for the call of ENTRY: a `bash` call, or the
+   call on a bash handle that `operation` names."
+  [{:strs [name command result operation]}]
   (let [ctx
         (event/context)
 
         invocation
         (event/invocation ctx nil)
 
+        operation
+        (keyword (or operation "bash"))
+
         common
-        {:operation :bash
+        {:operation operation
          :presenter :bash
-         :activity (presenter/for-tool :bash)
-         :args [command]
+         :activity (presenter/for-tool operation)
+         :args [(if (= :bash operation) command {"id" (get result "id")})]
          :workspace-root (str home "/vis")}
 
         events
