@@ -258,7 +258,8 @@
   (it "keeps a retired column and its values while another process has the store open"
       (let [[^java.io.File file ds] (temp-ds)]
         (try (migration/migrate! ds [migration-dir])
-             (exec! ds "DELETE FROM vis_schema")
+             ;; Generation 26 uses JSON but does not have the latest schema.
+             (exec! ds "UPDATE vis_schema SET generation = 26")
              (exec! ds "ALTER TABLE session_state ADD COLUMN system_prompt TEXT")
              (exec! ds
                     (str "INSERT INTO session_state (id, session_soul_id, workspace_id, title,"
@@ -266,11 +267,12 @@
                          " VALUES ('st1', 's1', 'w1', 'Kept', 0, 'old prompt', 1)"))
              (migration/migrate! ds [migration-dir] {:shared? true})
              (expect (= "old prompt" (scalar ds "SELECT system_prompt FROM session_state")))
-             (expect (= 0 (row-count ds "vis_schema")))
+             (expect (= "26" (scalar ds "SELECT generation FROM vis_schema")))
              ;; the next open that has the store alone retires it
              (migration/migrate! ds [migration-dir])
              (expect (not (contains? (columns-of ds "session_state") "system_prompt")))
-             (expect (= 1 (row-count ds "vis_schema")))
+             (expect (= (str @#'migration/schema-generation)
+                        (scalar ds "SELECT generation FROM vis_schema")))
              (finally (.delete file)))))
   (it "refuses a store that a newer Vis migrated, and changes nothing in it"
       (let [[^java.io.File file ds] (temp-ds)]
@@ -393,7 +395,6 @@
       (let [[^java.io.File file ds] (temp-ds)]
         (try (migration/migrate! ds [migration-dir])
              (draft-store! ds)
-             (exec! ds "DELETE FROM vis_schema")
              (migration/migrate! ds [migration-dir] {:shared? true})
              (expect (contains? (columns-of ds "workspace") "repo_root"))
              (expect (= "/home/u/.vis/drafts/r1/fix"

@@ -940,7 +940,10 @@
    directory is not shared: another process can hold a replaced file open."
   [^DataSource ds]
   (with-open [conn (.getConnection ds)]
-    (cond (>= (stored-generation conn) (long blob-json-generation)) true
+    (cond (legacy/checkpoint conn)
+          (throw (ex-info "Close other Vis processes that use this store, then restart Vis to update the store."
+                          {:type :persistance/shared-json-migration :vis/user-error true}))
+          (>= (stored-generation conn) (long blob-json-generation)) true
           (empty? (existing-columns conn "session_soul")) false
           :else
           (throw
@@ -1028,14 +1031,13 @@
 
 (defn- prepare-json-migration!
   [^DataSource ds shared?]
-  (with-open [conn (.getConnection ds)]
-    (when (and (< (stored-generation conn) (long blob-json-generation))
-               (seq (existing-columns conn "session_soul")))
-      (when shared?
-        (throw (ex-info "Close other Vis processes that use this store before upgrading."
-                        {:type :persistance/shared-json-migration :vis/user-error true})))
-      (migration-progress/*report!* {:rows_done 0 :rows_total nil})
-      (legacy/backup! conn))))
+  (if shared?
+    (do (shared-store? ds) nil)
+    (with-open [conn (.getConnection ds)]
+      (when (and (< (stored-generation conn) (long blob-json-generation))
+                 (seq (existing-columns conn "session_soul")))
+        (migration-progress/*report!* {:rows_done 0 :rows_total nil})
+        (legacy/backup! conn)))))
 
 (defn- begin-store-migration!
   [^java.sql.Connection conn backup]
@@ -1468,6 +1470,7 @@
      (when-let [newer (newer-store-error ds nil)]
        (throw newer))
      (let [backup (prepare-json-migration! ds shared?)
+           generation (with-open [conn (.getConnection ds)] (stored-generation conn))
            ^org.flywaydb.core.Flyway flyway (.load cfg)]
        (try (.migrate flyway)
             (catch Throwable e
@@ -1483,9 +1486,10 @@
          (delete-retired-rows! ds)
          (copy-retired-values! ds)
          (drop-retired-columns! ds locs))
-       ;; Only a new store can start with `shared?` and no generation record.
        (ensure-transcript-fts-update-trigger! ds locs)
-       (finish-store-migration! ds backup)
+       ;; A new store needs its first record, even when the directory is claimed.
+       (when (or (not shared?) (zero? generation))
+         (finish-store-migration! ds backup))
        (install-transcript-request-index! ds locs)
        (install-derived-tables! ds locs)
        (when verify? (verify-store-data! ds))

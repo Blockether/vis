@@ -579,7 +579,11 @@
              (expect (= (seq legacy) (seq (blob backup))))
              (expect (storage-codec/framed? (blob ds)))
              (with-open [conn (.getConnection ds)]
-               (expect (= [1 2] ((juxt :rows-done :rows-total) (legacy-codec/checkpoint conn))))))
+               (expect (= [1 2] ((juxt :rows-done :rows-total) (legacy-codec/checkpoint conn)))))
+             (let [error (try (migration/migrate! ds ["db/sqlite/migration"] {:shared? true})
+                              nil
+                              (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+               (expect (= :persistance/shared-json-migration (:type error)))))
            (jdbc/execute! ds ["UPDATE request_roots SET roots = ? WHERE digest = 'bad'" legacy])
            (let [progress (atom [])]
              (binding [migration-progress/*report!* #(swap! progress conj %)]
