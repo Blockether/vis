@@ -131,8 +131,14 @@ describe('the ways to keep an export', () => {
 });
 
 describe('the words of a failed export', () => {
+  it('offers alternate formats when a compatible older gateway cannot export HTML', () => {
+    const message = 'The HTML export needs the Vis web app, and VIS_WEB_DIR holds no transcript-export.html. Build it in apps/vis-companion with: npm run build:web';
+    const refusal = new GatewayError(503, message, { error: { type: 'web_app_missing', message } });
+    expect(exportFailure(refusal)).toMatch(/Markdown.*snapshot/i);
+  });
+
   it.each([
-    ['web_app_missing', 'The HTML export needs the Vis web app.'],
+    ['web_app_missing', 'HTML export needs the Vis web app. Export Markdown or a snapshot.'],
     ['service_unavailable', 'Try again when maintenance ends.'],
   ])('shows the gateway message for HTTP 503 with %s', (type, message) => {
     const refusal = new GatewayError(503, message, { error: { type, message } });

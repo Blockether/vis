@@ -1,7 +1,7 @@
 import { keepFile, type KeptFile } from './artifact-open';
 import { fileHost } from './artifact-save';
 import { canShareArtifactFiles, shareArtifact } from './artifact-share';
-import type { GatewayClient } from './gateway';
+import { GatewayError, type GatewayClient } from './gateway';
 
 /**
  * EXPORT ONE SESSION AS A FILE.
@@ -100,5 +100,11 @@ export async function keepExport(
 /** The words of a failed export, for a toast. */
 export function exportFailure(cause: unknown): string {
   const reason = cause instanceof Error && cause.message ? cause.message : String(cause);
+  // Older compatible gateways send build instructions for this error.
+  if (cause instanceof GatewayError && cause.status === 503 &&
+      (cause.body as { error?: { type?: unknown } } | undefined)?.error?.type === 'web_app_missing' &&
+      reason.includes('npm run build:web')) {
+    return 'The export failed: HTML export needs the Vis web app. Export Markdown or a snapshot.';
+  }
   return `The export failed: ${reason}`;
 }
