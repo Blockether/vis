@@ -206,7 +206,7 @@
                                     (throw (ex-info (get (source-rule rule) "input_type") {:media-error "TypeError"})))
                                   data)
                            data (source-bytes! rule data)]
-                       (if (and probe? (> (alength ^bytes data) limit))
+                       (if (and probe? (> (alength ^bytes data) (long limit)))
                          (java.util.Arrays/copyOf ^bytes data (int limit))
                          data)))]
      (case rule
