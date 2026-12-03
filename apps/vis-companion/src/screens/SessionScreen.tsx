@@ -1050,14 +1050,15 @@ function composerAttachmentIntake(limits: AttachmentLimits | null, attached: num
 }
 
 /** Schedule metadata reads without letting repeated ready frames extend a lease. */
-function sessionAudit(read: (repair: boolean) => Promise<boolean>) {
+function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<boolean>) {
   const cadence = SESSION_METADATA_AUDIT;
   let auditMs = cadence.legacy_live_ms;
   let lastReadAt = Date.now();
   let failures = 0;
   let requested = 0;
   let repaired = 0;
-  let attempt: object | null = null;
+  let attempt: AbortController | null = null;
+  let startedAt = 0;
   let live = false;
   let stopped = false;
   let timer: number;
@@ -1067,12 +1068,14 @@ function sessionAudit(read: (repair: boolean) => Promise<boolean>) {
     const due = lastReadAt + Math.min(cadence.maxRetryMs, interval * 2 ** failures);
     if (!stopped) timer = window.setTimeout(tick, Math.max(0, due - Date.now()));
   }
-  async function tick() {
-    if (stopped || attempt || document.visibilityState === 'hidden') return;
+  async function tick(replace = false) {
+    if (stopped || (!replace && attempt) || document.visibilityState === 'hidden') return;
     window.clearTimeout(timer);
-    const current = (attempt = {});
+    attempt?.abort();
+    const current = (attempt = new AbortController());
+    startedAt = Date.now();
     const revision = requested;
-    const ok = await read(revision > repaired).catch(() => false);
+    const ok = await read(revision > repaired, current.signal).catch(() => false);
     if (attempt !== current) return;
     if (ok) repaired = revision;
     failures = ok ? 0 : failures + 1;
@@ -1082,9 +1085,9 @@ function sessionAudit(read: (repair: boolean) => Promise<boolean>) {
   }
   arm();
   return {
-    read: () => void tick(),
+    disagree: () => void tick(Date.now() - startedAt >= cadence.disconnected_ms),
     repair: () => { requested += 1; void tick(); },
-    wake: () => { attempt = null; void tick(); },
+    wake: () => void tick(true),
     connection: (connected: boolean) => {
       if (connected === live) return;
       live = connected;
@@ -1096,7 +1099,7 @@ function sessionAudit(read: (repair: boolean) => Promise<boolean>) {
       auditMs = interval;
       if (live && !attempt) arm();
     },
-    stop: () => { stopped = true; window.clearTimeout(timer); },
+    stop: () => { stopped = true; attempt?.abort(); window.clearTimeout(timer); },
   };
 }
 
@@ -2837,8 +2840,7 @@ export function SessionScreen({
   // The replay cursor repairs gaps immediately. The gateway's audit lease also
   // catches metadata changes that never reached the stream.
   useEffect(() => {
-    let cancelled = false;
-    const reconcileOnce = async (repair: boolean) => {
+    const reconcileOnce = async (repair: boolean, signal: AbortSignal) => {
       // Reconciliation uses the running-turn snapshot taken before later transcript and
       // queue reads, so a newly started turn cannot be cleared by an older verdict.
       const runningTurnBefore = runningTurnRef.current;
@@ -2851,11 +2853,11 @@ export function SessionScreen({
       const queuePausedRevision = queuePausedRevisionRef.current;
       let next: Session;
       try {
-        next = await client.session(sid, undefined, true);
+        next = await client.session(sid, signal, true);
       } catch {
         return false;
       }
-      if (cancelled) return false;
+      if (signal.aborted) return false;
       setSession(next);
       acceptQueueBacklog(client.cachedQueuedTurns(sid) ?? [], backlogReadAt);
       if (queuePausedRevisionRef.current === queuePausedRevision) {
@@ -2869,15 +2871,15 @@ export function SessionScreen({
       // request per tick instead of re-reading its whole transcript.
       const read = () =>
         repair
-          ? client.transcript(sid, undefined, undefined, true)
-          : client.transcriptIfMoved(sid, next);
+          ? client.transcript(sid, signal, undefined, true)
+          : client.transcriptIfMoved(sid, next, signal);
       let nextTurns: TranscriptTurn[] | null = null;
       try {
         nextTurns = await read();
       } catch {
         if (repair) return false;
       }
-      if (cancelled) return false;
+      if (signal.aborted) return false;
       // A warm read can already have moved the cache while the screen held old rows.
       const rowsNow = nextTurns ?? client.cachedTranscript(sid) ?? turnsRef.current;
       const landedRow = settledTurnRow(rowsNow, runningTurnId);
@@ -2925,7 +2927,7 @@ export function SessionScreen({
           return settledTurn;
         });
       }
-      if (cancelled) return false;
+      if (signal.aborted) return false;
       // Last, against the canonical gateway claim this tick read: adopt a turn we are
       // not painting. That covers a webview the OS reloaded while backgrounded, a turn
       // another client started, or a stream that reconnected past `turn.started`.
@@ -2936,7 +2938,7 @@ export function SessionScreen({
         const before = runningTurnRef.current;
         const applyTrace = (restored: TranscriptIteration[]) => {
           const current = runningTurnRef.current;
-          if (!cancelled && current?.id === tid && current.status === 'running') {
+          if (!signal.aborted && current?.id === tid && current.status === 'running') {
             const { turn, complete } = repairRunningTrace(current, before, restored);
             runningTurnRef.current = turn;
             setRunningTurn(turn);
@@ -2945,12 +2947,13 @@ export function SessionScreen({
           return true;
         };
         try {
-          if (!applyTrace(await client.turnTrace(sid, tid))) return false;
+          if (!applyTrace(await client.turnTrace(sid, tid, signal))) return false;
         } catch {
           return false;
         }
       }
-      if ((await adoptRunningTurn(next, undefined, rowsNow)) === false && repair) return false;
+      if ((await adoptRunningTurn(next, signal, rowsNow)) === false && repair) return false;
+      if (signal.aborted) return false;
       // Consumed either way: with no new turns the wake's own pin was enough.
       resumePinRef.current = false;
       return true;
@@ -3031,12 +3034,11 @@ export function SessionScreen({
           latestReplayHeadRef.current = null;
         }
         if (event.is_repair) audit.repair();
-        else if (running !== painted) audit.read();
+        else if (running !== painted) audit.disagree();
       },
       { replay: false },
     );
     return () => {
-      cancelled = true;
       if (reconcileRefusedStopRef.current === audit.repair) reconcileRefusedStopRef.current = null;
       audit.stop();
       if (wakeGeometryFrame !== null) window.cancelAnimationFrame(wakeGeometryFrame);

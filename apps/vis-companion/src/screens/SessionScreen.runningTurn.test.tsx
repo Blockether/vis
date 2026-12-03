@@ -1047,8 +1047,8 @@ describe('gateway recovery while a turn is visible', () => {
         });
       }
     });
-    expect(transcript).toHaveBeenCalledWith('s1', undefined, undefined, true);
-    expect(turnTrace).toHaveBeenCalledWith('s1', 't-live');
+    expect(transcript).toHaveBeenCalledWith('s1', expect.any(AbortSignal), undefined, true);
+    expect(turnTrace).toHaveBeenCalledWith('s1', 't-live', expect.any(AbortSignal));
     act(() => {
       for (const listener of listeners) {
         listener({

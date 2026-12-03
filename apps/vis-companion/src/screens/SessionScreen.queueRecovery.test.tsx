@@ -64,7 +64,7 @@ describe('a queued turn after a failed request', () => {
 
     await advance(5000);
     expect(readSession).toHaveBeenCalledTimes(2);
-    expect(readSession).toHaveBeenLastCalledWith('s1', undefined, true);
+    expect(readSession).toHaveBeenLastCalledWith('s1', expect.any(AbortSignal), true);
     expect(queuedTurns).not.toHaveBeenCalled();
     expect(screen.getByText('Next request')).toBeVisible();
     expect(screen.getByText('1 held · turn failed')).toBeVisible();

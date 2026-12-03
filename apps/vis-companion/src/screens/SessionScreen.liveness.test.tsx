@@ -132,6 +132,28 @@ describe('session metadata audit lease', () => {
     expect(session).toHaveBeenCalledTimes(16);
   });
 
+  it('supersedes a pending metadata read on a newer ready disagreement', async () => {
+    const old = sessionFixture({ live: false, current_turn_id: null });
+    let release!: () => void;
+    const pending = new Promise<typeof old>((resolve) => {
+      release = () => resolve({ ...old, title: 'Stale session title' });
+    });
+    const read = vi.fn(async (_sid?: string, _signal?: AbortSignal) => old).mockImplementationOnce(async () => old)
+      .mockImplementationOnce(() => pending);
+    const { session, events } = open(true, read);
+    await advance(0);
+    act(() => events.emit({ ...ready, is_live: true, current_turn_id: 'changed' }));
+    await advance(0);
+    expect(session).toHaveBeenCalledTimes(2);
+    await advance(gatewaySchema['x-vis-session-metadata-audit'].disconnected_ms + 1);
+    act(() => events.emit({ ...ready, cursor: 10, is_live: true, current_turn_id: 'changed' }));
+    await advance(0);
+    expect(session).toHaveBeenCalledTimes(3);
+    expect(read.mock.calls[1][1]?.aborted).toBe(true);
+    await act(async () => { release(); });
+    expect(screen.queryByText('Stale session title')).toBeNull();
+  });
+
   it('repairs disagreement, a replay gap and wake before the lease ends', async () => {
     const { session, events, resync } = open(true);
     await advance(0);
