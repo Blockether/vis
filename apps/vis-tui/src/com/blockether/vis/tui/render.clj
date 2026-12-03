@@ -6591,12 +6591,8 @@
                "idle")))
 
 (defn- activity-row-tone
-  "The state of a row; a settled row whose presenter says `failed`, as a command that exits 1, is an error."
   [row]
-  (case (if (and (= :succeeded (activity-row-state row))
-                 (= "failed" (some-> (get-in row [:presentation :verdict]) name)))
-          :failed
-          (activity-row-state row))
+  (case (activity-row-state row)
     :running
     :running
 
