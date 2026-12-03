@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import uuid
 from collections.abc import Iterable, Iterator
@@ -21,7 +22,15 @@ if not _DATA.is_dir():
     _DATA = Path(__file__).resolve().parents[4] / "vis-contract/resources/vis-contract"
 
 # The bundled files are the catalog. Keep the same allowlist in a source checkout.
-_SCHEMA_NAMES = tuple(sorted(path.stem for path in (_DATA / "schema").glob("*.json")))
+# `os.listdir`, not `Path.glob`: the sandbox audit refuses a glob pattern, and this
+# module loads inside the sandbox (`attach`, `errors`).
+_SCHEMA_NAMES = tuple(
+    sorted(
+        name[: -len(".json")]
+        for name in os.listdir(_DATA / "schema")
+        if name.endswith(".json")
+    )
+)
 
 
 @cache

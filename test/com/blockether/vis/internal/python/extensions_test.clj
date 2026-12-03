@@ -3665,10 +3665,11 @@ ext.tool(wait_large, activity=vis.activity.Activity(label='Wait large', show_sta
             (set (keys worker/engine-sources))
 
             schemas
-            (->> (re-seq #"\"([a-z_-]+)\""
-                         (second (re-find #"(?s)_SCHEMA_NAMES\s*=\s*\(([^)]*)\)"
-                                          (slurp (io/file package "_contracts.py")))))
-                 (map second))]
+            ;; `_SCHEMA_NAMES` reads the schema folder of the contract package.
+            (->> (.listFiles (io/file "packages/vis-contract/resources/vis-contract/schema"))
+                 (map #(.getName ^java.io.File %))
+                 (filter #(str/ends-with? % ".json"))
+                 (map #(subs % 0 (- (count %) (count ".json")))))]
 
         (expect (seq schemas))
         (doseq [module modules]
