@@ -9992,6 +9992,21 @@
                 (expect (nil? (get-in (response {"accept-encoding" "identity"})
                                       [:headers "Content-Encoding"]))))))))))
 
+(defdescribe create-session-default-runtime-test
+  (it "uses the effective runtime when POST does not specify a runtime"
+      (let [handler (get sessions-api/handlers [:post "/v1/sessions"])
+            request {:body (java.io.ByteArrayInputStream. (.getBytes "{}" "UTF-8"))}]
+        (with-redefs-fn {#'config/effective-runtime (constantly "babashka")
+                         #'com.blockether.vis.internal.session.runtime/require-available! (constantly nil)
+                         #'lp/create! (fn [channel opts]
+                                        {:id (random-uuid) :channel channel :runtime-id (:runtime-id opts)})
+                         #'state/put-session! (fn [_ _] nil)
+                         #'state/publish-session-created! (fn [_ session] session)}
+          (fn []
+            (let [response (handler request)]
+              (expect (= 201 (:status response)))
+              (expect (= "babashka" (get (wire/parse-json (:body response)) "runtime_id")))))))))
+
 (defdescribe
   create-session-sources-test
   (let [request

@@ -1,6 +1,7 @@
 (ns com.blockether.vis.tui.screen
   (:require
     [clojure.string :as str]
+    [com.blockether.vis.contract.config :as contract-config]
     [com.blockether.vis.contract.gateway :as gateway-contract]
     [com.blockether.vis.tui.client :as vis]
     [com.blockether.vis.tui.artifact-inspector :as artifact-inspector]
@@ -6962,26 +6963,6 @@
                        (:project-id (some #(when (= (:active-tab-id db) (:id %)) %) (:tabs db)))
                        (:active-project-id db)))}))
 
-(defn- choose-session-runtime!
-  "Return the create options, or nil if the user cancels."
-  [screen]
-  (let [runtimes (vis/available-runtimes)]
-    (cond (nil? runtimes) {}
-          (empty? runtimes) (throw (ex-info "No session runtimes are available" {}))
-          (= ["python"] (mapv #(get % "id") runtimes)) {}
-          :else (when-let [choice (with-dialog-lock
-                                    #(dlg/searchable-select!
-                                       screen
-                                       "Choose a session runtime"
-                                       (mapv (fn [runtime]
-                                               {:id (get runtime "id")
-                                                :label (get runtime "display_name")})
-                                             (sort-by (fn [runtime] [(not= "python" (get runtime "id"))
-                                                                     (get runtime "display_name")])
-                                                      runtimes))
-                                       {:placeholder "Filter runtimes…" :enter-label "choose"}))]
-                  {:runtime-id (:id choice)}))))
-
 (defn- create-tab-session!
   "Create the session for a new tab and file it in its group or project. This
    blocks, so call it on a worker. Returns the session with its group and project IDs."
@@ -12185,9 +12166,8 @@
                                              :ttl-ms copy-success-ttl-ms)))))))
                  start-new-session!
                  (fn [config seed-text & [opts]]
-                   (try (when-let [runtime-opts (if (:build-id opts) {} (choose-session-runtime! screen))]
-                          (when-not opts (state/dispatch [:reset-input]))
-                          (build-new-session! config seed-text (merge opts runtime-opts)))
+                   (try (when-not opts (state/dispatch [:reset-input]))
+                        (build-new-session! config seed-text opts)
                         (catch Exception e
                           (vis/notify! (ex-message e) :level :error :ttl-ms copy-success-ttl-ms))))
                  refresh-active-tab-impl! (fn []
@@ -12724,7 +12704,7 @@
 
 ;;; ── CLI argument parsing for the TUI channel ─────────────────────────
 (def ^:private tui-usage
-  "vis-agent tui [--gateway HOST[:PORT]] [--gateway-token TOKEN] [--session-id ID | --resume | --continue] [--no-global] [--no-project] [--vanilla] [--extensions LIST] [--tools LIST] [--debug]")
+  "vis-agent [--runtime python|babashka] tui [--gateway HOST[:PORT]] [--gateway-token TOKEN] [--session-id ID | --resume | --continue] [--no-global] [--no-project] [--vanilla] [--extensions LIST] [--tools LIST] [--debug]")
 
 (defn- missing-value? [v] (or (nil? v) (str/starts-with? v "--")))
 
@@ -12752,6 +12732,9 @@
             (next args)]
 
         (case arg
+          "--runtime"
+          (recur (next more) (assoc opts :runtime (flag-value arg more tui-usage)))
+
           "--session-id"
           (let [v (flag-value arg more tui-usage)]
             (recur (next more) (assoc opts :session-id v)))
@@ -12795,13 +12778,12 @@
     (if (= ["none"] names) [] names)))
 
 (defn- launch-session-options
-  "Build the new-session options from the source, extension and tool flags.
-   Without a flag, read `VIS_SOURCES`, `VIS_EXTENSIONS` and `VIS_TOOLS` from `env`.
+  "Build the new-session options from the launch flags and environment.
    These options apply to each session that this client creates; an existing
-   session keeps the sources and extensions that it started with. With
+   session keeps its runtime, sources and extensions. With
    `--session-id`, `--resume` or `--continue`, the `--tools` flag also replaces the
    tool list of the first saved session that this client opens (`:open-tools`)."
-  [{:keys [no-global no-project extensions tools session-id resume continue]} env]
+  [{:keys [runtime no-global no-project extensions tools session-id resume continue]} env]
   (when (and (or no-global no-project extensions) (or session-id resume continue))
     (throw (ex-info
              (str
@@ -12829,9 +12811,15 @@
 
         session-tools
         (some-> (or tools (env-value "VIS_TOOLS"))
-                name-list)]
+                name-list)
+
+        runtime-id
+        (some-> (or runtime (get env "VIS_RUNTIME")) contract-config/assert-runtime-id!)]
 
     (cond-> {}
+      runtime-id
+      (assoc :runtime-id runtime-id)
+
       sources
       (assoc :sources sources)
 

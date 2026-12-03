@@ -1,6 +1,7 @@
 (ns com.blockether.vis.contract.config
   "Vis configuration vocabulary and JSON Schema validation."
-  (:require [com.blockether.vis.contract.document :as document]))
+  (:require [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document]))
 
 (set! *warn-on-reflection* true)
 
@@ -39,6 +40,23 @@
 (def machine-name-max-length
   "Greatest length of a machine name."
   (get-in @schema ["$defs" "machineName" "maxLength"]))
+
+(def runtime-values
+  "Accepted IDs for new session runtimes."
+  (get-in @schema ["$defs" "config" "properties" "runtime" "enum"]))
+
+(def default-runtime
+  "Runtime for new sessions without a selection."
+  (get-in @schema ["$defs" "config" "properties" "runtime" "default"]))
+
+(defn assert-runtime-id!
+  "Return a valid runtime ID, or report a usage error."
+  [id]
+  (when-not (some #{id} runtime-values)
+    (throw (ex-info (str "Invalid runtime: " (if (nil? id) "no value" (pr-str id))
+                         ". Use " (str/join " or " runtime-values) ".")
+                    {:vis/user-error true :type :config/invalid-runtime :status 400})))
+  id)
 
 (defn config-valid?
   "True when the raw string-keyed configuration satisfies the contract schema."

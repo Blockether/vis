@@ -182,7 +182,7 @@
         (get body "idempotency_key")
 
         runtime-id
-        (get body "runtime_id" session-runtime/python-id)
+        (get body "runtime_id")
 
         pid
         (trimmed (get body "provider"))

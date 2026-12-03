@@ -8408,9 +8408,7 @@
 
 (defn- create-session-cold!
   [{:keys [channel title external-id workspace-id root group-id sources extensions tools origin
-            parent-session-id claimed? runtime-id]
-    :or {runtime-id session-runtime/python-id}}]
-  (session-runtime/require-available! runtime-id)
+            parent-session-id claimed? runtime-id]}]
   ;; The store cannot make a workspace in a folder that does not exist, and a blank
   ;; root names no folder. Without this refusal the create failed later and the
   ;; caller read 500 engine-error (#484). Only a nil root asks for the default folder.
@@ -8426,6 +8424,21 @@
         ;; project's folder, not in the gateway directory.
         root
         (or root (when-not workspace-id (group-project-root group-id)))
+
+        runtime-id
+        (or runtime-id
+            (binding [workspace/*workspace-root* (or (some->> workspace-id
+                                                                 (persistance/db-workspace-get (lp/db-info))
+                                                                 :root)
+                                                     root
+                                                     workspace/*workspace-root*)
+                      workspace/*config-sources* (if (some? sources)
+                                                    (workspace/normalize-config-sources sources)
+                                                    workspace/*config-sources*)]
+              (config/effective-runtime)))
+
+        _
+        (session-runtime/require-available! runtime-id)
 
         workspace-id
         (or workspace-id (when root (:id (workspace/create-trunk-at! (lp/db-info) root))))

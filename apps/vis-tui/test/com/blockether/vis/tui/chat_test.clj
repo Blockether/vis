@@ -78,6 +78,22 @@
                                                                {"id" (str sid) "runtime_id" "babashka"})]
                      (expect (= "babashka" (:runtime-id (chat/make-session nil {:runtime-id "babashka"}))))))))
 
+(defdescribe launch-runtime-transmission-test
+  (it "sends the launch runtime with each new session"
+      (let [sid (random-uuid)
+            requests (atom [])]
+        (try
+          (with-redefs [vis/gateway-create-session! (fn [opts]
+                                                     (let [body (wire/->wire opts)]
+                                                       (expect (document/valid-json? "gateway" "session_create_request" body))
+                                                       (swap! requests conj (get body "runtime_id")))
+                                                     {"id" (str sid)})]
+            (chat/set-launch-session-options! {:runtime-id "babashka"})
+            (chat/make-session nil)
+            (chat/make-session nil)
+            (expect (= ["babashka" "babashka"] @requests)))
+          (finally (chat/set-launch-session-options! {}))))))
+
 (defdescribe
   rebuild-history-renders-answer-test
   (it "resumed assistant message routes the stored IR answer through render-answer"

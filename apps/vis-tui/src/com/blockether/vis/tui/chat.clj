@@ -1893,10 +1893,10 @@
 (defonce ^:private open-session-tools* (atom nil))
 
 (defn set-launch-session-options!
-  "Send `:sources`, `:extensions` and `:tools` with each new session that this client
+  "Send `:sources`, `:extensions`, `:runtime-id` and `:tools` with each new session that this client
    creates. Keep `:open-tools` for the first saved session that it opens."
   [opts]
-  (reset! launch-session-options* (select-keys opts [:sources :extensions :tools]))
+  (reset! launch-session-options* (select-keys opts [:sources :extensions :runtime-id :tools]))
   (reset! open-session-tools* (:open-tools opts)))
 
 (defn- apply-open-tools!

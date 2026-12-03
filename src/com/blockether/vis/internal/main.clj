@@ -38,6 +38,7 @@
     [com.blockether.skjema.core :as skjema]
     [com.blockether.svar.core :as svar]
     [com.blockether.vis.internal.commandline :as commandline]
+    [com.blockether.vis.contract.config :as contract-config]
     [com.blockether.vis.internal.config.core :as config]
     [com.blockether.vis.internal.content :as content]
     [com.blockether.vis.internal.doctor :as doctor]
@@ -49,6 +50,7 @@
     [com.blockether.vis.internal.gateway.cli :as gateway-cli]
     [com.blockether.vis.internal.provider.catalog :as catalog]
     [com.blockether.vis.internal.provider.cli :as provider-cli]
+    [com.blockether.vis.internal.runtime.activation :as runtime-activation]
     [com.blockether.vis.internal.session.cli :as session-cli]
     [com.blockether.vis.internal.workspace.cli :as workspace-cli]
     [com.blockether.vis.internal.workspace.core :as workspace]
@@ -738,6 +740,7 @@
         persistent?
         (and (or persist? session-id) (not no-persist?))]
 
+    (runtime-activation/activate-boot-catalog!)
     (if-not persistent?
       ;; Ephemeral path: build a fresh env on a `:memory` SQLite DB so
       ;; nothing touches `~/.vis/vis.mdb`. Disposing the env tears the
@@ -754,6 +757,7 @@
       (let [env (assoc (loop-env/create-environment (router-for-run cfg local-router?)
                                                     {:db (or db :memory)
                                                      :channel :cli
+                                                     :runtime-id (config/effective-runtime)
                                                      :sources (workspace/normalize-config-sources sources)
                                                      :tools (loop-env/check-tool-selection! tools)})
                   :host-exchange gateway-server/one-shot-host-exchange)]
@@ -1686,6 +1690,7 @@
   (commandline/stdout! "Usage: vis-agent -p [FLAGS] \"prompt\"")
   (commandline/stdout! "")
   (commandline/stdout! "Flags:")
+  (commandline/stdout! "  --runtime ID      Use python or babashka for a new session.")
   (commandline/stdout! "  -p, --print       Run one-shot agent work. Required for a prompt.")
   (commandline/stdout! "  --json            Print result as a single JSON envelope.")
   (commandline/stdout! "  --code            Print only [:code] block contents from the")
@@ -2844,7 +2849,22 @@
 
 (doseq
   [spec
-   [{:cmd/name "stdio"
+   [{:cmd/name "set"
+     :cmd/doc "Read or change Vis settings."
+     :cmd/subcommands #(registry/registered-under ["set"])}
+    {:cmd/name "runtime"
+     :cmd/parent ["set"]
+     :cmd/doc "Read or change the runtime for new sessions."
+     :cmd/usage "vis-agent set runtime [python|babashka]"
+     :cmd/args [{:name "id" :kind :positional :type :string :doc "python or babashka."}]
+     :cmd/run-fn (fn [{:strs [id]} _]
+                   (if id
+                     (do (contract-config/assert-runtime-id! id)
+                         (config/update-machine-config! #(assoc % "runtime" id) :cli)
+                         (commandline/stdout! id))
+                     (let [{:keys [id source]} (config/runtime-setting)]
+                       (commandline/stdout! (str id " (" (name source) ")")))))}
+    {:cmd/name "stdio"
      :cmd/doc "Serve a Python SDK-owned local engine over stdin/stdout without HTTP."
      :cmd/usage "vis-agent stdio"
      :cmd/extra-sections
@@ -3241,7 +3261,7 @@
    without importing configured entrypoints."
   [args]
   (let [[command subcommand] args]
-    (or (contains? #{"stdio" "python" "web" "gateway" "sessions" "projects" "speech" "decisions"
+    (or (contains? #{"set" "stdio" "python" "web" "gateway" "sessions" "projects" "speech" "decisions"
                      "automations"}
                    command)
         (and (= "extension" command)
@@ -3321,6 +3341,7 @@
      (help-row "--debug, --verbose, -v" "Enable verbose debug logging.")
      (help-row "--" "End flags: every later word is prompt text.")
      (help-row "--help, -h" "Show help.") "" "RUNTIME"
+     (help-row "--runtime python|babashka" "Select the runtime for new sessions in this start.")
      (help-row "--jvm" "Run on the JVM once, without changing the installed track.") ""
      "GATEWAY (WHICH DAEMON RUNS THE WORK)"
      (help-row "--gateway HOST[:PORT]|URL" "Drive another machine's gateway (VIS_GATEWAY_URL).")
@@ -3587,24 +3608,20 @@
 (def ^:private launcher-owned-args
   ;; `bin/vis-agent` normally consumes these before invoking Clojure, but keep
   ;; the JVM entry point tolerant too (e.g. `clojure -M:vis-agent channels --jfr --help`).
-  ;; Runtime selection belongs to the launcher, not the engine.
+  ;; These flags select the engine, not the session runtime.
   #{"--jfr" "--stream-trace"})
 
 (defn- global-arg? [arg] (or (measure-arg? arg) (contains? launcher-owned-args arg)))
 
 (defn- strip-global-args [args] (vec (remove global-arg? args)))
 
-(def ^:private gateway-flags
-  ;; Root flags that aim EVERY gateway call at a daemon this machine does not
-  ;; manage. They are consumed here, ahead of the command tree, because they are
-  ;; not one command's option: they decide WHICH gateway the whole invocation
-  ;; drives — `vis-agent --gateway 10.0.0.5 tui`, `--gateway ... sessions list`.
-  {"--gateway" :url "--gateway-token" :token})
+(def ^:private root-value-flags
+  ;; These options apply to the entire invocation, not to one command.
+  {"--gateway" :url "--gateway-token" :token "--runtime" :runtime})
 
-(defn- split-gateway-flags
-  "Split `--gateway URL` / `--gateway-token TOKEN` (space- or `=`-joined) out of
-   `args`. Returns `{:gateway {:url :token} :args [...]}` with `:gateway` nil when
-   neither appears. Parsing stops at a bare `--`, so prompt text is never eaten."
+(defn- split-root-value-flags
+  "Split `--gateway`, `--gateway-token` and `--runtime` (space- or `=`-joined) out of
+   `args`. Return `{:options {...} :args [...]}`. Stop at `--` so prompt text stays intact."
   [args]
   (loop [remaining
          (seq args)
@@ -3612,19 +3629,19 @@
          kept
          (transient [])
 
-         gateway
+         options
          nil]
 
     (let [arg (first remaining)]
-      (cond (nil? remaining) {:gateway gateway :args (persistent! kept)}
-            (= "--" arg) {:gateway gateway :args (into (persistent! kept) remaining)}
+      (cond (nil? remaining) {:options options :args (persistent! kept)}
+            (= "--" arg) {:options options :args (into (persistent! kept) remaining)}
             :else (let [[flag inline] (str/split (str arg) #"=" 2)
-                        k (get gateway-flags flag)]
+                        k (get root-value-flags flag)]
 
-                    (cond (nil? k) (recur (next remaining) (conj! kept arg) gateway)
-                          inline (recur (next remaining) kept (assoc gateway k inline))
+                    (cond (nil? k) (recur (next remaining) (conj! kept arg) options)
+                          inline (recur (next remaining) kept (assoc options k inline))
                           :else
-                          (recur (nnext remaining) kept (assoc gateway k (fnext remaining)))))))))
+                          (recur (nnext remaining) kept (assoc options k (fnext remaining)))))))))
 
 (defn- python-program-split
   "Split the raw `args` of a `python` invocation at the first token that Vis does not own.
@@ -3650,7 +3667,7 @@
           width
           (cond (nil? arg) nil
                 (global-arg? arg) 1
-                (contains? gateway-flags flag) (if inline 1 2)
+                (contains? root-value-flags flag) (if inline 1 2)
                 (not python?) (when (= "python" arg) 1)
                 (= "--env" flag) (if inline 1 2)
                 (contains? #{"--shared" "--no-network" "--no-env"} arg) 1)
@@ -3792,8 +3809,8 @@
         measure?
         (startup-measure? (or own raw-args))
 
-        {gateway :gateway stripped :args}
-        (split-gateway-flags (strip-global-args (or own raw-args)))
+        {{:keys [runtime] :as root-flags} :options stripped :args}
+        (split-root-value-flags (strip-global-args (or own raw-args)))
 
         ;; `configure-logging!` owns the debug flags, so the command tree never reads them in
         ;; `args`. The one-shot agent parses them from `run-args` itself.
@@ -3814,7 +3831,10 @@
     (try
       ;; `--gateway` decides WHICH daemon this invocation drives, so it is applied
       ;; before anything can reach for one.
-      (when gateway (connect-gateway! gateway))
+      (when (contains? root-flags :runtime)
+        (System/setProperty "vis.runtime" (contract-config/assert-runtime-id! runtime)))
+      (when-let [gateway (not-empty (dissoc root-flags :runtime))]
+        (connect-gateway! gateway))
       ;; Quiet stdout BEFORE any extension load triggers Telemere registration
       ;; spam - the user only sees logs when they pass --debug / --verbose / -v
       ;; (or set VIS_DEBUG=1).

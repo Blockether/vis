@@ -226,12 +226,12 @@ for arg in "$@"; do
       *) end_of_flags=1; args+=("$arg"); continue ;;
     esac
   fi
-  # The command is the first word that is not a root gateway flag or a wrapper flag.
+  # The command is the first word that is not a root flag or a wrapper flag.
   if [[ -z "$command" ]]; then
     if (( option_value )); then option_value=0; args+=("$arg"); continue; fi
     case "$arg" in
-      --gateway|--gateway-token) option_value=1; args+=("$arg"); continue ;;
-      --gateway=*|--gateway-token=*) args+=("$arg"); continue ;;
+      --runtime|--gateway|--gateway-token) option_value=1; args+=("$arg"); continue ;;
+      --runtime=*|--gateway=*|--gateway-token=*) args+=("$arg"); continue ;;
       --|--measure|--jfr|--jvm|--stream-trace) ;;
       *) command="$arg" ;;
     esac
@@ -252,8 +252,13 @@ if (( ${#args[@]} > 0 )); then set -- "${args[@]}"; else set --; fi
 # the launcher's own `tui` and `desktop`, move them after it: `vis-agent --debug tui`
 # is `vis-agent tui --debug`. The engine reads them anywhere.
 leading_args=()
+session_runtime_args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --runtime)
+      if [[ $# -lt 2 || "$2" == -* ]]; then break; fi
+      session_runtime_args+=("$1" "$2"); shift 2 ;;
+    --runtime=*) session_runtime_args+=(--runtime "${1#*=}"); shift ;;
     --gateway|--gateway-token) [[ $# -ge 2 ]] || break; leading_args+=("$1" "$2"); shift 2 ;;
     --gateway=*|--gateway-token=*) leading_args+=("$1"); shift ;;
     --debug|--verbose|-v) leading_args+=("$1"); shift ;;
@@ -262,6 +267,12 @@ while [[ $# -gt 0 ]]; do
 done
 case "${1:-}" in
   tui|desktop) set -- "$1" ${leading_args[@]+"${leading_args[@]}"} "${@:2}" ;;
+  "")
+    if (( ${#session_runtime_args[@]} > 0 )); then
+      set -- tui ${leading_args[@]+"${leading_args[@]}"}
+    else
+      set -- ${leading_args[@]+"${leading_args[@]}"}
+    fi ;;
   *) set -- ${leading_args[@]+"${leading_args[@]}"} "$@" ;;
 esac
 
@@ -2586,7 +2597,7 @@ if (( tui_requested )) && [[ "$runtime" == native ]]; then
     measure_log "native TUI → $tui_runtime"
     cd "$invocation_cwd"
     if (( ! tui_local )); then
-      run_measured_or_exec "process native TUI" "$tui_runtime" "-Duser.home=${HOME:-$vis_home}" "$@"
+      run_measured_or_exec "process native TUI" "$tui_runtime" "-Duser.home=${HOME:-$vis_home}" ${session_runtime_args[@]+"${session_runtime_args[@]}"} "$@"
     fi
     [[ -n "$native_runtime" ]] || die "the native engine is not installed" "Run: vis-agent update"
     set -- gateway tui -- "$tui_runtime" "-Duser.home=${HOME:-$vis_home}" "$@"
@@ -2638,7 +2649,7 @@ case "$runtime" in
     export VIS_WEB_DIR="${VIS_WEB_DIR:-$native_home/vis-web}"
     stream_trace_args=()
     if stream_trace_on; then stream_trace_args=("-Dsvar.stream.trace=true"); fi
-    run_measured_or_exec "process native runtime" "$native_runtime" "-Duser.home=${HOME:-$vis_home}" ${trust_native_args[@]+"${trust_native_args[@]}"} ${stream_trace_args[@]+"${stream_trace_args[@]}"} "$@"
+    run_measured_or_exec "process native runtime" "$native_runtime" "-Duser.home=${HOME:-$vis_home}" ${trust_native_args[@]+"${trust_native_args[@]}"} ${stream_trace_args[@]+"${stream_trace_args[@]}"} ${session_runtime_args[@]+"${session_runtime_args[@]}"} "$@"
     ;;
   jvm)
     source_root="$(find_jvm_source 2>/dev/null || true)"
@@ -2694,7 +2705,7 @@ if (( tui_requested )); then
   tui_classpath="$(absolute_project_classpath "$tui_root" -Spath -M:run)" || exit 1
   tui_command=(clojure -J--enable-native-access=ALL-UNNAMED "-J-Duser.dir=$invocation_cwd" ${trust_jvm_args[@]+"${trust_jvm_args[@]}"} -Scp "$tui_classpath" -M:run)
   if (( ! tui_local )); then
-    run_measured_or_exec "process JVM TUI" "${tui_command[@]}" "$@"
+    run_measured_or_exec "process JVM TUI" "${tui_command[@]}" ${session_runtime_args[@]+"${session_runtime_args[@]}"} "$@"
   fi
   # The engine resolves its own classpath below and re-execs that JVM for the daemon.
   set -- gateway tui -- "$JAVA_CMD" --enable-native-access=ALL-UNNAMED "-Duser.dir=$invocation_cwd" ${trust_native_args[@]+"${trust_native_args[@]}"} -cp "$tui_classpath" clojure.main -m com.blockether.vis.tui.main "$@"
@@ -2723,4 +2734,4 @@ ensure_source_prepared "$source_root" || exit 1
 # `vis.agent.launcher` names this file to the engine. An extension starts Vis again
 # through it, for example for `vis-agent python`, and so gets the same choices.
 vis_classpath="$(absolute_project_classpath "$source_root" -Spath -M:vis)" || exit 1
-run_measured_or_exec "process cold clojure -M:vis" clojure "-J-Duser.dir=$invocation_cwd" "-J-Dvis.agent.launcher=$bin_dir/${launcher_path##*/}" ${trust_jvm_args[@]+"${trust_jvm_args[@]}"} ${stream_trace_jvm_opts[@]+"${stream_trace_jvm_opts[@]}"} -Scp "$vis_classpath" -M:vis "$@"
+run_measured_or_exec "process cold clojure -M:vis" clojure "-J-Duser.dir=$invocation_cwd" "-J-Dvis.agent.launcher=$bin_dir/${launcher_path##*/}" ${trust_jvm_args[@]+"${trust_jvm_args[@]}"} ${stream_trace_jvm_opts[@]+"${stream_trace_jvm_opts[@]}"} -Scp "$vis_classpath" -M:vis ${session_runtime_args[@]+"${session_runtime_args[@]}"} "$@"

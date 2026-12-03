@@ -23,6 +23,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
+            [com.blockether.vis.contract.config :as contract-config]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.mcp-json :as mcp-json]
             [com.blockether.vis.internal.config.validation :as config-validation]
@@ -990,7 +991,8 @@
                  :host :methods :allow :method :text :is-replace :include-gitignored-paths
                  :always-exclude :backend :theme-name :contributors-disabled :servers :transport
                  :command :args :cwd :env :url :headers :python :source-paths :index-url :tls-strict
-                 :titling :mode :provider :gateway :advertise :reasoning-level :reasoning-effort})
+                 :titling :mode :provider :gateway :advertise :reasoning-level :reasoning-effort
+                 :runtime})
          svar-wire->runtime))
 
 (defn runtime-config
@@ -1655,6 +1657,21 @@
                                      (load-project-config-raw))]
         (reset! config-raw-cache {:stamp stamp :value value})
         value))))
+
+(defn runtime-setting
+  "Return the runtime selected for new sessions and its source."
+  []
+  (if-let [id (or (System/getProperty "vis.runtime") (System/getenv "VIS_RUNTIME"))]
+    {:id (contract-config/assert-runtime-id! id) :source :flag}
+    (let [raw (load-config-raw)]
+      (if (contains? raw "runtime")
+        {:id (contract-config/assert-runtime-id! (get raw "runtime")) :source :config}
+        {:id contract-config/default-runtime :source :default}))))
+
+(defn effective-runtime
+  "Return the runtime ID for new work: --runtime, then merged config, then Python."
+  []
+  (:id (runtime-setting)))
 
 (defn- valid-agent-name
   "`value` trimmed when it is an agent name, else nil."

@@ -1470,6 +1470,12 @@
     "config": {
       "type": "object",
       "properties": {
+        "runtime": {
+          "type": "string",
+          "enum": ["python", "babashka"],
+          "default": "python",
+          "description": "Runtime for new sessions. Saved sessions keep their runtime."
+        },
         "providers": {
           "type": "array",
           "items": {

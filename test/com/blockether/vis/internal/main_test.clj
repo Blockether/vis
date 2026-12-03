@@ -23,6 +23,7 @@
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.config.toggles :as toggles]
+            [com.blockether.vis.test-temp :as test-temp]
             [lazytest.core :refer [defdescribe describe expect it throws?]]))
 
 (toggles/register-toggle!
@@ -314,17 +315,64 @@
                  (expect (true? (#'main/deferred-python-dispatch? ["stdio"])))))
 
 (defdescribe
-  gateway-flags-test
+  root-value-flags-test
   (it "splits --gateway and --gateway-token out of the args, in either order"
-      (expect (= {:gateway {:url "10.0.0.5:7890" :token "t"} :args ["tui"]}
-                 (#'main/split-gateway-flags
+      (expect (= {:options {:url "10.0.0.5:7890" :token "t"} :args ["tui"]}
+                 (#'main/split-root-value-flags
                   ["--gateway" "10.0.0.5:7890" "tui" "--gateway-token" "t"]))))
   (it "accepts the =-joined form and stops at a bare --"
-      (expect (= {:gateway {:url "gateway.example.com"} :args ["--" "--gateway" "prompt text"]}
-                 (#'main/split-gateway-flags
+      (expect (= {:options {:url "gateway.example.com"} :args ["--" "--gateway" "prompt text"]}
+                 (#'main/split-root-value-flags
                   ["--gateway=gateway.example.com" "--" "--gateway" "prompt text"]))))
   (it "refuses a token with no address instead of silently using the local daemon"
       (expect (throws? clojure.lang.ExceptionInfo #(#'main/connect-gateway! {:token "t"})))))
+
+(defdescribe runtime-selection-test
+  (it "reads the default, writes the machine store and applies the root override"
+      (let [home (str (test-temp/temp-dir "vis-runtime-config"))
+            previous (System/getProperty "vis.runtime")
+            output (atom [])
+            run! (fn [& args]
+                   (commandline/dispatch! (main/root-command) (cons "vis-agent" args)))]
+        (try
+          (System/clearProperty "vis.runtime")
+          (with-redefs [config/config-dir (constantly home)
+                        config/load-project-root-config-raw (constantly nil)
+                        config/load-project-config-raw (constantly nil)
+                        commandline/stdout! #(swap! output conj %)]
+            (run! "set" "runtime")
+            (run! "set" "runtime" "babashka")
+            (expect (= "babashka" (get (config/load-global-config-raw) "runtime")))
+            (expect (= "babashka" (config/effective-runtime)))
+            (run! "set" "runtime")
+            (System/setProperty "vis.runtime" "python")
+            (expect (= "python" (config/effective-runtime)))
+            (run! "set" "runtime")
+            (expect (= ["python (default)" "babashka" "babashka (config)" "python (flag)"] @output))
+            (try
+              (run! "set" "runtime" "ruby")
+              (expect false "set runtime must reject an unknown ID")
+              (catch clojure.lang.ExceptionInfo e
+                (expect (= :config/invalid-runtime (:type (ex-data e))))
+                (expect (str/includes? (ex-message e) "Use python or babashka"))))
+            (expect (= "babashka" (get (config/load-global-config-raw) "runtime"))))
+          (finally
+            (if previous (System/setProperty "vis.runtime" previous) (System/clearProperty "vis.runtime"))
+            (config/invalidate-config-cache!)))))
+  (it "uses the selected runtime when a one-shot turn does not persist"
+      (let [created (atom nil)]
+        (with-redefs [config/effective-runtime (constantly "babashka")
+                      loop-router/build-router identity
+                      loop-env/create-environment (fn [_ opts] (reset! created opts) {})
+                      loop-env/dispose-environment! (constantly nil)
+                      turn/turn! (fn [& _] {:answer "done"})]
+          (main/run! {} "task" {:config {:providers []}})
+          (expect (= "babashka" (:runtime-id @created))))))
+  (it "keeps the root runtime out of one-shot prompt text and honors --"
+      (expect (= {:options {:runtime "babashka"} :args ["-p" "--" "--runtime" "python"]}
+                 (#'main/split-root-value-flags ["--runtime" "babashka" "-p" "--" "--runtime" "python"])))
+      (expect (= {:options {:runtime "python"} :args ["gateway" "start"]}
+                 (#'main/split-root-value-flags ["--runtime=python" "gateway" "start"])))))
 
 (defdescribe log-role-for-args-test
              (it "labels only the long-lived gateway server process"

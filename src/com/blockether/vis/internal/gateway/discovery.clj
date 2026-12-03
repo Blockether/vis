@@ -495,6 +495,8 @@
     ;; foreground daemon. The daemon should self-reap when the last client dies;
     ;; a manually-run `vis-agent gateway start` must not.
     (.put (.environment pb) "VIS_GATEWAY_MANAGED" "1")
+    (when-let [runtime (System/getProperty "vis.runtime")]
+      (.put (.environment pb) "VIS_RUNTIME" runtime))
     (let [wrapper (.start pb)]
       ;; Read one line, not to EOF: the wrapper prints the pid before it exits.
       {:pid (with-open [r (io/reader (.getInputStream wrapper))]

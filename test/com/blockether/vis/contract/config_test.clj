@@ -3,6 +3,13 @@
             [com.blockether.vis.contract.document :as document]
             [lazytest.core :refer [defdescribe expect it]]))
 
+(defdescribe runtime-config-schema-test
+  (it "accepts the session runtimes and rejects other IDs"
+      (expect (= "python" config/default-runtime))
+      (expect (document/valid? "config" {"runtime" "python"}))
+      (expect (document/valid? "config" {"runtime" "babashka"}))
+      (expect (not (document/valid? "config" {"runtime" "ruby"})))))
+
 (defdescribe schema-root-validates-configuration
              (it "schema root validates configuration"
                  (expect (document/valid? "config" {"titling" {"mode" "llm"}}))

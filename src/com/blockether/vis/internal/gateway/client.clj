@@ -1321,6 +1321,8 @@
       (.put env "VIS_GATEWAY_URL" url)
       (.put env "VIS_GATEWAY_TOKEN" (str (:secret entry)))
       (.put env "VIS_TUI_LOCAL_GATEWAY" (if (:remote? entry) "" url))
+      (when-let [runtime (System/getProperty "vis.runtime")]
+        (.put env "VIS_RUNTIME" runtime))
       (.directory pb (io/file (System/getProperty "user.dir")))
       (.inheritIO pb)
       (let [child

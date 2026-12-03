@@ -5,6 +5,8 @@ projects or to commit them to a repository. This page describes each configurati
 
 ## When to use
 
+- **New sessions must use Python or Babashka.** Read [Choose the session
+  runtime](#choose-the-session-runtime).
 - **You want a model from OpenAI, Ollama, another provider, or your own endpoint, or you must set
   its API key.** Use [Quick setup](#quick-setup) in the Companion app, or YAML under [Providers and
   models](#providers-and-models).
@@ -48,6 +50,24 @@ In the terminal, open the provider picker and select **Add Provider**. In the Co
 
 For API keys, local models, and custom endpoints, read [Providers and
 models](#providers-and-models).
+
+## Choose the session runtime
+
+Use `vis-agent set runtime babashka` to write the machine setting to `~/.vis/state.yml`.
+Use `vis-agent set runtime` to see the current runtime and its source. If no configuration
+file sets `runtime`, Vis uses `python`.
+
+Use `--runtime` before a command to override the setting for that start:
+
+```sh
+vis-agent --runtime babashka tui
+vis-agent --runtime python -p "Run the tests"
+```
+
+A project can set `runtime: babashka` in `vis.yml`. A project setting takes priority over
+the machine setting. On the release or beta track, run `vis-agent update --runtimes babashka`
+to install Babashka before you start a Babashka session. An existing session keeps the runtime
+it started with.
 
 ## Coding-agent name
 

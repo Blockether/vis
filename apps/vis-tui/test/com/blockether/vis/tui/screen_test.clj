@@ -3410,20 +3410,15 @@ therapy line 2"
                      ((deref #'screen/persist-tabs-order!) pid ids))
                    (expect (= [[:reorder pid ids]] @calls)))))
 
-(defdescribe new-session-runtime-picker-test
-  (it "passes the selected runtime to session creation"
-      (with-redefs-fn {#'vis/available-runtimes (constantly [{"id" "babashka" "display_name" "Babashka"}
-                                                            {"id" "python" "display_name" "Python"}])
-                       #'screen/with-dialog-lock (fn [f] (f))
-                       #'dlg/searchable-select! (fn [_ _ items _]
-                                                 (expect (= ["python" "babashka"] (mapv :id items)))
-                                                 (second items))}
-        (fn [] (expect (= {:runtime-id "babashka"} (#'screen/choose-session-runtime! nil))))))
-  (it "does not create a session when the user cancels the choice"
-      (with-redefs-fn {#'vis/available-runtimes (constantly [{"id" "babashka" "display_name" "Babashka"}])
-                       #'screen/with-dialog-lock (fn [f] (f))
-                       #'dlg/searchable-select! (constantly nil)}
-        (fn [] (expect (nil? (#'screen/choose-session-runtime! nil)))))))
+(defdescribe new-session-runtime-launch-test
+  (it "applies the launch runtime only to new sessions"
+      (expect (= {:runtime-id "babashka"}
+                 (launch-session-options (parse-args ["--runtime" "babashka" "--resume"]) {})))
+      (expect (= {:runtime-id "python"}
+                 (launch-session-options {:runtime "python"} {"VIS_RUNTIME" "babashka"})))
+      (expect (= {:runtime-id "babashka"}
+                 (launch-session-options {} {"VIS_RUNTIME" "babashka"})))
+      (expect (user-error? #(launch-session-options {:runtime "ruby"} {})))))
 
 ;; Regression, this Vis session (paraphrased: a new session that the user starts from a
 ;; session in a project must open in that same project): Ctrl+N filed the new session in

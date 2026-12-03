@@ -707,6 +707,27 @@
                 (expect (zero? (:exit result)) (:output result)))
               (expect (= second-release (active-native-dir bin)))))))))
 
+(defdescribe runtime-launcher-forwarding-test
+  (it "passes the root runtime to the engine and the terminal client"
+      (with-native-install-fixture
+        {:installed? true}
+        (fn [{:keys [exit output bin native launcher env]}]
+          (expect (zero? exit) output)
+          (let [tui (io/file (active-native-dir bin) "vis-tui")
+                call (fn [& args]
+                       (run-bash (into ["bash" (.getAbsolutePath launcher)] args) env))]
+            (write-executable! native "#!/usr/bin/env bash\nprintf 'engine:%s\\n' \"$@\"\n")
+            (write-executable! tui "#!/usr/bin/env bash\nprintf 'tui:%s\\n' \"$@\"\n")
+            (let [{:keys [exit output]} (call "--runtime" "babashka" "-p" "task")]
+              (expect (zero? exit) output)
+              (expect (str/includes? output "engine:--runtime\nengine:babashka\nengine:-p\n")))
+            (let [{:keys [exit output]} (call "--runtime=babashka" "tui")]
+              (expect (zero? exit) output)
+              (expect (str/includes? output "engine:--runtime\nengine:babashka\nengine:gateway\nengine:tui\n")))
+            (let [{:keys [exit output]} (call "--runtime" "python" "--gateway" "127.0.0.1" "tui")]
+              (expect (zero? exit) output)
+              (expect (str/includes? output "tui:--runtime\ntui:python\n"))))))))
+
 (defdescribe
   production-install-test
   (it "installs a stable native engine, Python runtime and matching TUI without Git or Java"

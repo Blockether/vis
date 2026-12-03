@@ -291,10 +291,11 @@
             (expect (= 0 (:deleted (artifact/collect! store))))
             (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
               (activation/activate! (:dir second-package) {"babashka" second-adapter} store)
-              (let [resumed (loop-env/create-environment (router) {:db db-path :session sid})
+              (let [resumed (loop-env/create-environment (router) {:db db-path :session sid :runtime-id "python"})
                     fresh (activation/session-binding! "babashka" nil)]
                 (try
-                  (expect (= (:digest binding-one) (runtime/context resumed)))
+                  (expect (= "babashka" (:runtime-id resumed)))
+                   (expect (= (:digest binding-one) (runtime/context resumed)))
                   (expect (not (identical? second-adapter (runtime/adapter resumed))))
                   (expect (= (:digest second-package) (:digest fresh)))
                   (expect (not (identical? second-adapter (:adapter fresh))))
