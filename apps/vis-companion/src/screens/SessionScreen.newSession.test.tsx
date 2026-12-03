@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { Capacitor } from '@capacitor/core';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -66,27 +66,20 @@ describe('/new-session', () => {
     });
   });
 
-  it('keeps the selected runtime when a create must be retried', async () => {
-    const availableRuntimes = vi.fn(async () => [
-      { id: 'python', display_name: 'Python', available: true },
-      { id: 'babashka', display_name: 'Babashka', available: true },
-    ]);
+  it('omits the runtime and keeps the key when a create must be retried', async () => {
     const createSession = vi.fn()
       .mockRejectedValueOnce(new Error('Gateway is busy'))
       .mockResolvedValueOnce(sessionFixture({ id: 'created' }));
     const submitTurn = vi.fn(() => Promise.resolve(null));
-    renderSessionScreen({ session: inNotes(), client: { availableRuntimes, createSession, submitTurn } });
+    renderSessionScreen({ session: inNotes(), client: { createSession, submitTurn } });
 
     await runNewSession('/new-session Check the notes');
-    const picker = within(await screen.findByRole('dialog', { name: 'Choose a session runtime' }));
-    fireEvent.click(picker.getByRole('button', { name: 'Babashka' }));
     await screen.findByText('Gateway is busy');
     await runNewSession('/new-session Check the notes');
 
     await waitFor(() => expect(submitTurn).toHaveBeenCalled());
-    expect(availableRuntimes).toHaveBeenCalledTimes(1);
     expect(createSession).toHaveBeenCalledTimes(2);
-    expect(createSession.mock.calls[0][0]).toMatchObject({ runtimeId: 'babashka' });
+    expect(createSession.mock.calls[0][0]).not.toHaveProperty('runtimeId');
     expect(createSession.mock.calls[1][0]).toEqual(createSession.mock.calls[0][0]);
   });
 

@@ -1,4 +1,4 @@
-"""Runtime selection is explicit and requires gateway support."""
+"""Check session creation with and without a runtime ID."""
 
 import asyncio
 import json
@@ -109,3 +109,24 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
         if supports_selection:
             assert requests[requests.index(create) - 1] == ("GET", "/v1/capabilities")
             assert validate("gateway", "session_block", block) == block
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_create_uses_configured_runtime_when_omitted(asynchronous):
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        assert (method, path) == ("POST", "/v1/sessions")
+        assert validate("gateway", "session_create_request", json.loads(body)) == {}
+        return 201, {"id": "s1", "runtime_id": "babashka"}
+
+    async def check_async(url):
+        async with AsyncClient.gateway(url):
+            assert (await aio.Session.create()).runtime_id == "babashka"
+
+    with endpoint(respond) as (url, _):
+        if asynchronous:
+            asyncio.run(check_async(url))
+        else:
+            with Client.gateway(url):
+                assert Session.create().runtime_id == "babashka"

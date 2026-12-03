@@ -232,7 +232,8 @@ class Session(Entity):
     ) -> Session:
         """Make a session with the specified model, group, and workspace.
 
-        The runtime defaults to `python` and does not change after creation.
+        Omit `runtime_id` to use the runtime configured on the gateway.
+        The runtime does not change after creation.
         A retry with the same `idempotency_key` returns the same session.
         Only an extension with a bound session can set `is_child` to true.
         """

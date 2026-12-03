@@ -20,8 +20,6 @@ import {
   type SessionRowCommands,
 } from '../components/SessionList';
 import { SearchMessages } from '../components/SearchMessages';
-import { SessionRuntimePicker } from '../components/SessionRuntimePicker';
-import { useSessionRuntimePicker } from '../components/session-runtime-picker';
 import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { SearchSessionRows, SessionSearchScopes, useSessionSearchScope, type SearchScope } from './sessions/SessionSearchScopes';
 import {
@@ -1702,7 +1700,6 @@ export function SessionsScreen({
     setProjectFolder({ conn: machine.conn, at });
   }, []);
 
-  const { chooseRuntime, runtimeQuestion } = useSessionRuntimePicker();
   const createSession = useCallback(
     // `groupId`: the reader asked on a GROUP's band, so the session is minted inside
     // that group and the new row appears at the top of the band they started it in.
@@ -1711,12 +1708,10 @@ export function SessionsScreen({
       const at = creationKey(client.base, root, groupId);
       setCreateError(null);
       try {
-        const choice = await chooseRuntime(client);
-        if (!choice) return;
-        const { key, idempotencyKey } = createAttempt(createKeysRef.current, at, choice.runtimeId);
+        const idempotencyKey = createAttempt(createKeysRef.current, at);
         setCreating({ at, label: 'Creating...' });
-        const session = await client.createSession({ root, groupId, idempotencyKey, ...choice });
-        createKeysRef.current.delete(key);
+        const session = await client.createSession({ root, groupId, idempotencyKey });
+        createKeysRef.current.delete(at);
         // Open before refreshing the fleet. The full list walk is background work,
         // while the session the reader just requested is their immediate destination.
         if (session.id) await onOpen(on, session.id, true);
@@ -1726,7 +1721,7 @@ export function SessionsScreen({
       }
       setCreating(null);
     },
-    [chooseRuntime, load, onOpen],
+    [load, onOpen],
   );
 
   /** Copy the whole conversation and open the fork without waiting for the fleet read. */
@@ -2477,7 +2472,6 @@ export function SessionsScreen({
           }}
         />
       )}
-      <SessionRuntimePicker question={runtimeQuestion} />
       {isSearchOpen && (
         <SessionSearchDialog
           query={query}

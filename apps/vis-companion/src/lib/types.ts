@@ -7,13 +7,6 @@
 import type { ActivityProjection } from './activity';
 import type { LiveViewOwner } from './live-view';
 
-/** Fields used from the `runtime_descriptor` contract. */
-export interface RuntimeDescriptor {
-  id: string;
-  display_name: string;
-  available: boolean;
-}
-
 export interface GatewayConn {
   /** Base URL, e.g. http://100.64.0.10:7890 (LAN, Tailscale, or cloudflared). */
   url: string;

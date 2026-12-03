@@ -8,17 +8,9 @@ export function creationKey(base: string, root: string, groupId?: string): strin
   return groupId ? `${base}\u0000${root}\u0000${groupId}` : `${base}\u0000${root}`;
 }
 
-/**
- * The retry key of one create: the same plus and runtime reuse the key of a create that
- * failed, so a create that reached the gateway is not made twice.
- */
-export function createAttempt(
-  keys: Map<string, string>,
-  at: string,
-  runtimeId: string | undefined,
-): { key: string; idempotencyKey: string } {
-  const key = JSON.stringify([at, runtimeId ?? 'python']);
-  const idempotencyKey = keys.get(key) ?? `companion:${randomUuid()}`;
-  keys.set(key, idempotencyKey);
-  return { key, idempotencyKey };
+/** Reuse the key if a create on the same project or group gets no answer. */
+export function createAttempt(keys: Map<string, string>, at: string): string {
+  const idempotencyKey = keys.get(at) ?? `companion:${randomUuid()}`;
+  keys.set(at, idempotencyKey);
+  return idempotencyKey;
 }

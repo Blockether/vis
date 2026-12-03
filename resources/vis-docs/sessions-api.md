@@ -141,8 +141,8 @@ Neither cancellation nor this event undoes completed actions.
 
 ## Operations
 
-`Session.create(runtime_id=...)` selects the runtime for the lifetime of the session.
-The default is `python`. A retry with the same idempotency key keeps the first selection.
+Omit `runtime_id` in `Session.create()` to use the runtime configured on the gateway.
+The session keeps its runtime after creation. A retry with the same idempotency key returns the first session.
 When you send a direct HTTP request with an ID other than `python`, first check that
 `client.routes.get_capabilities()` reports `session_runtime_selection: true`.
 Its runtime catalog is a `types.RuntimeList` response.
