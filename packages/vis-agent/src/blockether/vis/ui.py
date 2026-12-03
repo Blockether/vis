@@ -320,22 +320,6 @@ def _log_op(message: str, level: str, detail: str | None) -> dict[str, str]:
     return op
 
 
-def _agent_note_text(text: str) -> str:
-    """Check the note of an app for the model before the host sees it."""
-    from blockether.vis import _contracts
-
-    if not isinstance(text, str):
-        raise TypeError("an agent note must be text")
-    limit = _contracts.definition("view", "live_view")["properties"]["agent_note"][
-        "maxLength"
-    ]
-    if len(text) > limit:
-        raise ValueError(
-            f"an agent note holds at most {limit} characters, got {len(text)}"
-        )
-    return text
-
-
 def _shortcut_list(
     shortcuts: Sequence[Mapping[str, object]],
 ) -> list[dict[str, JSONValue]]:
@@ -1328,11 +1312,6 @@ class Canvas(_KeyedNode):
         `is_locked=True` stops a person from moving the board. `flow` sets the
         direction of the steps. `pattern` sets the background of the board.
         """
-        from blockether.vis import _contracts
-
-        for key, value in (("flow", flow), ("pattern", pattern)):
-            if value is not None:
-                _contracts.validate("view", f"canvas_{key}", value)
         return self._op(
             "set",
             zoom=zoom,

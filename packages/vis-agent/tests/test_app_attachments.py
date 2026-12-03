@@ -7,7 +7,7 @@ answers with `reply` and moves each Send receipt with `set_status`.
 import json
 
 import pytest
-from blockether.vis import View, _contracts, testing, ui
+from blockether.vis import View, _contracts, errors, testing, ui
 from blockether.vis._contracts import validate
 
 PATCH = (
@@ -112,6 +112,10 @@ class AppHost(testing.LocalBackend):
         return {"view_id": "app-1", "is_open": True, "seq": self._bump()}
 
     def _receive_reply(self, envelope):
+        if not isinstance(envelope.get("body"), str) or _contracts.blank_live_text(
+            envelope["body"]
+        ):
+            raise errors.GatewayError(400, "invalid-request")
         node = self._node(envelope["node_id"])
         message = {"id": f"m-{len(self.sent)}", "body": envelope["body"]}
         node.setdefault("messages", []).append(message)
@@ -124,6 +128,11 @@ class AppHost(testing.LocalBackend):
         }
 
     def _receive_submission(self, envelope):
+        if (
+            envelope.get("status")
+            not in _contracts.definition("view", "submission_status")["enum"]
+        ):
+            raise errors.GatewayError(400, "invalid-request")
         receipt = next(
             item
             for item in self.view["submissions"]
@@ -306,14 +315,13 @@ def test_canvas_events_keep_the_draft_and_submitted_item():
     assert submit.comments == [comment]
 
 
-def test_reply_refuses_a_blank_or_non_text_body_before_the_host(host):
+def test_the_host_refuses_a_blank_or_non_text_reply(host):
     app = View.attach(ui.app("Review", ui.thread("general")))
     sent = len(host.sent)
-    with pytest.raises(ValueError, match="blank"):
-        app.reply("general", "  \n")
-    with pytest.raises(TypeError, match="string"):
-        app.reply("general", None)
-    assert len(host.sent) == sent
+    for body in ("  \n", None):
+        with pytest.raises(errors.GatewayError, match="invalid-request"):
+            app.reply("general", body)
+    assert len(host.sent) == sent + 2
 
 
 def test_set_status_moves_a_receipt_and_answers_it(host):
@@ -329,9 +337,9 @@ def test_set_status_moves_a_receipt_and_answers_it(host):
         }
     ]
     assert receipt["status"] == "processing"
-    with pytest.raises(ValueError, match="status must be one of"):
+    with pytest.raises(errors.GatewayError, match="invalid-request"):
         app.set_status("sub-1", "sent")
-    assert len(host.ops("submission")) == 1
+    assert len(host.ops("submission")) == 2
 
 
 def test_submissions_read_the_receipts_from_the_app_state(host):
@@ -362,7 +370,7 @@ def test_a_receipt_takes_each_stage_of_the_schema(host, monkeypatch):
     app = View.attach(ui.app("Review", ui.thread("general")))
     assert app.submissions(status="archived") == []
     assert app.set_status("sub-1", "archived")["status"] == "archived"
-    with pytest.raises(ValueError, match="accepted, .*, archived, got 'sent'"):
+    with pytest.raises(errors.GatewayError, match="invalid-request"):
         app.set_status("sub-1", "sent")
 
 

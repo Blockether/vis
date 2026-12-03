@@ -372,12 +372,6 @@ def _views(raw: object, maker: Maker) -> list[View]:
     return maker.many(View, raw)
 
 
-def _open_options(args: dict[str, Any]) -> None:
-    options = args["options"]
-    if (shortcuts := options.get("shortcuts")) is not None:
-        options["shortcuts"] = ui._shortcut_list(shortcuts)
-
-
 def _operator_action(args: dict[str, Any]) -> None:
     from blockether.vis._contracts import validate
 
@@ -439,7 +433,7 @@ class View(Entity):
         return self
 
     @classmethod
-    @operation("View.open", kind="classmethod", result=_view, validate=_open_options)
+    @operation("View.open", kind="classmethod", result=_view)
     def open(
         cls,
         title: str,
@@ -1308,12 +1302,6 @@ class View(Entity):
         submission_id: object = None,
     ) -> _Work[dict[str, Any]]:
         """Reply to a person in a thread of this app."""
-        from blockether.vis import _contracts
-
-        if not isinstance(body, str):
-            raise TypeError("reply body must be a string")
-        if _contracts.blank_live_text(body):
-            raise ValueError("reply body must not be blank")
 
         def optional_id(value: object) -> str | None:
             return None if value is None else str(value)
@@ -1335,7 +1323,6 @@ class View(Entity):
         self, submission_id: object, status: str, *, note: str | None = None
     ) -> _Work[dict[str, Any] | None]:
         """Advance the status of a submission."""
-        self._check_status(status)
         answer = yield from self._app_call(
             "set_status", submission_id=str(submission_id), status=status, note=note
         )
@@ -1398,7 +1385,7 @@ class View(Entity):
         return (
             yield from self._app_call(
                 "set_shortcuts",
-                ops=[{"op": "shortcuts", "shortcuts": ui._shortcut_list(shortcuts)}],
+                ops=[{"op": "shortcuts", "shortcuts": shortcuts}],
             )
         )
 
@@ -1417,7 +1404,7 @@ class View(Entity):
         return (
             yield from self._app_call(
                 "set_agent_note",
-                ops=[{"op": "agent-note", "text": ui._agent_note_text(text)}],
+                ops=[{"op": "agent-note", "text": text}],
             )
         )
 
