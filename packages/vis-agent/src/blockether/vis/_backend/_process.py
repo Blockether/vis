@@ -38,7 +38,7 @@ from blockether.vis._backend._transport import (
     _duration,
     _gateway_error,
 )
-from blockether.vis._wire import JSONValue
+from blockether.vis._wire import JSONValue, compact_json_bytes
 from blockether.vis.errors import (
     InstallError,
     ProtocolError,
@@ -407,13 +407,16 @@ class _StdioProcess:
         body: object = None,
         content: bytes | BinaryIO | None = None,
         timeout: float | None = None,
+        compact: bool = False,
     ) -> _Reply:
         self.connect()
         assert self._process is not None and self._process.stdin is not None
         deadline = time.monotonic() + _duration(
             self.timeout if timeout is None else timeout
         )
-        data = _frame_bytes(self._frame(method, route, query, body, content))
+        data = _frame_bytes(
+            self._frame(method, route, query, body, content, compact=compact)
+        )
         if not self._exchange.acquire(timeout=max(0.0, deadline - time.monotonic())):
             raise VisTimeout("local engine request timed out")
         try:
@@ -428,6 +431,8 @@ class _StdioProcess:
         query: Query | None,
         body: object,
         content: bytes | BinaryIO | None,
+        *,
+        compact: bool = False,
     ) -> dict[str, object]:
         request = _request_frame(
             method,
@@ -439,6 +444,9 @@ class _StdioProcess:
         )
         if method == "POST" and route == "/v1/events" and "body" in request:
             request["body_json"] = json.dumps(request.pop("body"), allow_nan=False)
+        elif compact and "body" in request:
+            # Older engines use the parsed body. New engines count the request text.
+            request["body_json"] = compact_json_bytes(body).decode("utf-8")
         return request
 
     def _exchange_frame(self, data: bytes, deadline: float) -> _Reply:

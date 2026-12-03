@@ -12288,7 +12288,7 @@
       ]
     },
     "client_call_result": {
-      "description": "The complete callback result. The byte limit applies to the UTF-8 JSON text.",
+      "description": "The complete callback result. The byte limit applies to the UTF-8 request body after decompression, before JSON decoding.",
       "x-vis-max-bytes": 1048576,
       "oneOf": [
         {

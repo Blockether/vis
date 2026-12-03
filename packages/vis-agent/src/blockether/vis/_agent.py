@@ -73,6 +73,10 @@ def _gone(error: errors.GatewayError) -> bool:
     return error.status == 410 and error.code == "client_call_gone"
 
 
+def _result_too_large(error: errors.GatewayError) -> bool:
+    return error.status == 413 and error.code == "client_call_result_limit"
+
+
 def _pump(client: Client, sid: str) -> None:
     extensions = client._backend._client_extensions.get(sid)
     if extensions is None or extensions._draining:
@@ -89,7 +93,16 @@ def _pump(client: Client, sid: str) -> None:
                         sid, call["id"], body=receipt
                     )
                 except errors.GatewayError as error:
-                    if not _gone(error):
+                    if _result_too_large(error):
+                        bounded = extensions._replace_oversized_receipt(call["id"])
+                        try:
+                            client.routes.post_session_client_call_result(
+                                sid, call["id"], body=bounded
+                            )
+                        except errors.GatewayError as retry:
+                            if not _gone(retry):
+                                raise
+                    elif not _gone(error):
                         raise
     finally:
         extensions._draining = False
@@ -111,7 +124,16 @@ async def _apump(client: AsyncClient, sid: str) -> None:
                         sid, call["id"], body=receipt
                     )
                 except errors.GatewayError as error:
-                    if not _gone(error):
+                    if _result_too_large(error):
+                        bounded = extensions._replace_oversized_receipt(call["id"])
+                        try:
+                            await client.routes.post_session_client_call_result(
+                                sid, call["id"], body=bounded
+                            )
+                        except errors.GatewayError as retry:
+                            if not _gone(retry):
+                                raise
+                    elif not _gone(error):
                         raise
     finally:
         extensions._draining = False

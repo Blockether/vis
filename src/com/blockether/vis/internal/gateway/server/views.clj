@@ -55,11 +55,11 @@
                         (client-extensions/pending sid owner)
 
                         :result
-                        (client-extensions/complete! sid
-                                                     owner
-                                                     (get-in request [:path-params :call_id])
-                                                     (http/body-json request)
-                                                     #(turns/call-attachment-rows sid %))
+                        (client-extensions/complete-request! sid
+                                                              owner
+                                                              (get-in request [:path-params :call_id])
+                                                              (:body request)
+                                                              #(turns/call-attachment-rows sid %))
 
                         :activity
                         (client-extensions/activity! sid

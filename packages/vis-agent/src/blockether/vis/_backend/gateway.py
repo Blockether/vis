@@ -49,7 +49,7 @@ from blockether.vis._backend._transport import (
 )
 from blockether.vis._binding import Binding
 from blockether.vis._contracts import schema
-from blockether.vis._wire import _LazyModule, to_wire
+from blockether.vis._wire import _LazyModule, compact_json_bytes, to_wire
 
 if TYPE_CHECKING:
     import httpx
@@ -306,7 +306,13 @@ class GatewayBackend(RouteBackend):
         self._local_service: _LocalService | None = None
 
     def _options(
-        self, body: Any, content: bytes | None, timeout: float | None, stream: bool
+        self,
+        body: Any,
+        content: bytes | None,
+        timeout: float | None,
+        stream: bool,
+        *,
+        compact: bool = False,
     ) -> tuple[str | None, dict[str, Any]]:
         if self._closed:
             raise errors.TransportError("client is closed")
@@ -325,7 +331,11 @@ class GatewayBackend(RouteBackend):
         if body is not None:
             if content is not None:
                 raise ValueError("body and content are mutually exclusive")
-            content = json.dumps(to_wire(body), allow_nan=False).encode()
+            content = (
+                compact_json_bytes(body)
+                if compact
+                else json.dumps(to_wire(body), allow_nan=False).encode()
+            )
             headers["Content-Type"] = "application/json"
             if self._is_remote and self._inflates and len(content) >= _GZIP_MIN_BYTES:
                 content = gzip.compress(content, 6, mtime=0)
@@ -392,9 +402,13 @@ class GatewayBackend(RouteBackend):
         upload_sha256: str | None = None,
         upload_length: int | None = None,
     ) -> Response:
-        target, _ = resolve(method, route, path, query, body, content)
+        target, operation = resolve(method, route, path, query, body, content)
         lease, options = self._options(
-            body, content if isinstance(content, bytes) else None, timeout, False
+            body,
+            content if isinstance(content, bytes) else None,
+            timeout,
+            False,
+            compact=operation.get("request_schema") == "client_call_result",
         )
         if content is not None:
             options["content"] = self._upload_options(
@@ -425,9 +439,13 @@ class GatewayBackend(RouteBackend):
         upload_sha256: str | None = None,
         upload_length: int | None = None,
     ) -> Response:
-        target, _ = resolve(method, route, path, query, body, content)
+        target, operation = resolve(method, route, path, query, body, content)
         lease, options = self._options(
-            body, content if isinstance(content, bytes) else None, timeout, False
+            body,
+            content if isinstance(content, bytes) else None,
+            timeout,
+            False,
+            compact=operation.get("request_schema") == "client_call_result",
         )
         if content is not None:
             options["content"] = self._upload_options(

@@ -8,7 +8,9 @@
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.util :as util])
-  (:import [java.util UUID]))
+  (:import [java.io InputStream]
+           [java.nio.charset StandardCharsets]
+           [java.util UUID]))
 
 (defonce ^:private registrations (atom {}))
 
@@ -340,32 +342,50 @@
   (locking registrations
     {:calls (mapv :wire (remove :response (vals (:calls (owned sid owner)))))}))
 
+(defn- check-result-size!
+  [^bytes bytes]
+  (when (> (alength bytes) (long result-max-bytes))
+    (refuse! 413
+             :client_call_result_limit
+             (str "Application result exceeds " result-max-bytes " bytes"))))
+
+(defn- accept-result!
+  [sid owner id payload resolve-attachments]
+  (validate! "client_call_result" payload)
+  (locking registrations
+    (let [call (get-in (owned sid owner) [:calls id])]
+      (when-not call (refuse! 410 :client_call_gone "Application call is no longer pending"))
+      (if-let [response (:response call)]
+        (when (not= payload response)
+          (refuse! 409 :client_call_conflict "Application call already has a different result"))
+        (let [ids (get payload "attachments")
+              rows (when (seq ids)
+                     (if resolve-attachments
+                       (resolve-attachments ids)
+                       (refuse! 400 :invalid_client_extension "Attachment uploads are not available")))]
+          (swap! registrations assoc-in [(str sid) :calls id]
+                 (-> call (assoc :response payload) (dissoc :signal)))
+          (deliver (:signal call) {:payload payload :attachments rows})))))
+  {})
+
 (defn complete!
-  "Deliver once, acknowledging identical retries and refusing conflicting outcomes."
+  "Deliver a result from an in-process caller."
   ([sid owner id payload] (complete! sid owner id payload nil))
   ([sid owner id payload resolve-attachments]
-   (validate! "client_call_result" payload)
-   (when (> (alength (.getBytes ^String (wire/json-str payload)
-                                java.nio.charset.StandardCharsets/UTF_8))
-            (long result-max-bytes))
-     (refuse! 413
-              :client_call_result_limit
-              (str "Application result exceeds " result-max-bytes " bytes")))
-   (locking registrations
-     (let [call (get-in (owned sid owner) [:calls id])]
-       (when-not call (refuse! 410 :client_call_gone "Application call is no longer pending"))
-       (if-let [response (:response call)]
-         (when (not= payload response)
-           (refuse! 409 :client_call_conflict "Application call already has a different result"))
-         (let [ids (get payload "attachments")
-               rows (when (seq ids)
-                      (if resolve-attachments
-                        (resolve-attachments ids)
-                        (refuse! 400 :invalid_client_extension "Attachment uploads are not available")))]
-           (swap! registrations assoc-in [(str sid) :calls id]
-                  (-> call (assoc :response payload) (dissoc :signal)))
-           (deliver (:signal call) {:payload payload :attachments rows})))))
-   {}))
+   (check-result-size! (.getBytes ^String (wire/json-str payload) StandardCharsets/UTF_8))
+   (accept-result! sid owner id payload resolve-attachments)))
+
+(defn complete-request!
+  "Check the decompressed byte count before decoding the result."
+  [sid owner id ^InputStream body resolve-attachments]
+  (let [bytes (if body
+                (with-open [in body]
+                  (.readNBytes in (int (inc (long result-max-bytes)))))
+                (byte-array 0))]
+    (check-result-size! bytes)
+    (accept-result! sid owner id
+                    (wire/parse-json (String. ^bytes bytes StandardCharsets/UTF_8))
+                    resolve-attachments)))
 
 (defn activity!
   "Publish presentation data; lifecycle and invocation identity remain host-owned."

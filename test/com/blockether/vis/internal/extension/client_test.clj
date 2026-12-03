@@ -1,11 +1,18 @@
 (ns com.blockether.vis.internal.extension.client-test
-  (:require [lazytest.core :refer [defdescribe expect it]]
+  (:require [clojure.string :as str]
+            [lazytest.core :refer [defdescribe expect it]]
             [com.blockether.vis.contract.document :as contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.client :as client]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.gateway.server.instance :as instance]
+            [com.blockether.vis.internal.gateway.server.views :as views]
+            [com.blockether.vis.internal.gateway.state :as state]
+            [com.blockether.vis.internal.gateway.stdio :as stdio]
             [com.blockether.vis.internal.python.host :as python-host])
-  (:import [java.util UUID]))
+  (:import [java.io ByteArrayInputStream]
+           [java.nio.charset StandardCharsets]
+           [java.util UUID]))
 
 (defn- tool
   [n]
@@ -261,6 +268,40 @@
                            #(failure-code (fn [] (client/complete! sid "owner" id answer))))))
               (client/complete! sid "owner" id answer)
               (expect (= text (:result (deref f 2000 ::timeout))))))))))
+
+(defdescribe
+  result-request-size-is-measured-before-decoding
+  (it "uses the same byte limit for HTTP requests and SDK frames"
+      (with-registration
+        (fn [sid _ entries]
+          (let [result (future ((invoke-fn entries)))
+                id (:id (await-call sid))
+                limit (get-in (contract/schema-document "gateway")
+                              ["$defs" "client_call_result" "x-vis-max-bytes"])
+                numbers (str "[" (str/join "," (repeat 160000 "1e-06")) "]")
+                text (str "{\"status\":\"success\",\"result\":" numbers "}")
+                exact (str text (apply str (repeat (- limit (count text)) " ")))
+                route "/v1/sessions/:sid/client-calls/:call_id/result"
+                handler (get views/handlers [:post route])
+                dispatch (fn [request]
+                           (handler (assoc request :path-params {:sid sid :call_id id})))
+                request (fn [body]
+                          (dispatch {:headers {"x-vis-client-id" "owner"}
+                                     :body (ByteArrayInputStream.
+                                             (.getBytes ^String body StandardCharsets/UTF_8))}))]
+            (expect (> (count (wire/json-str (wire/parse-json exact))) limit))
+            (with-redefs [instance/live-client? (constantly true)
+                          state/soul (constantly true)]
+              (expect (= 413 (:status (request (str exact " ")))))
+              (expect (= 200 (:status (request exact))))
+              (doseq [[body status] [[exact 200] [(str exact " ") 413]]]
+                (expect (= status (:status (stdio/dispatch
+                                            dispatch
+                                            {"method" "POST"
+                                             "route" (str "/v1/sessions/" sid "/client-calls/" id "/result")
+                                             "headers" {"x-vis-client-id" "owner"}
+                                             "body_json" body}))))))
+            (expect (= 160000 (count (:result (deref result 5000 ::timeout))))))))))
 
 (defdescribe
   idle-owner-replaces-only-the-static-prompt

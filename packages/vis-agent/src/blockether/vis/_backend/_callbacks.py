@@ -5,14 +5,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
-import json
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, cast
 
 from blockether.vis import _binding, _contracts, _records
 from blockether.vis._declare import Extension, _CompiledExtension
-from blockether.vis._wire import JSONValue
+from blockether.vis._wire import JSONValue, compact_json_bytes
 from blockether.vis.errors import ProtocolError
 
 if TYPE_CHECKING:
@@ -21,16 +20,6 @@ if TYPE_CHECKING:
 _MAX_BYTES = _contracts.definition("gateway", "client_call_result")["x-vis-max-bytes"]
 _MAX_CALLS = 4096
 _MAX_RECEIPT_BYTES = 16 * 1024 * 1024
-
-
-def _json_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        allow_nan=False,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
 
 
 def _failure(error: BaseException) -> dict[str, JSONValue]:
@@ -205,7 +194,7 @@ class ClientExtensions:
             raise ValueError(
                 f"client extensions are limited to {most} extensions and 256 symbols"
             )
-        _json_bytes({"extensions": self.manifest})
+        compact_json_bytes({"extensions": self.manifest})
 
     def _check_thread(self) -> None:
         if threading.get_ident() != self._thread:
@@ -226,7 +215,7 @@ class ClientExtensions:
             or not all(isinstance(key, str) for key in call["kwargs"])
         ):
             raise ProtocolError("invalid client extension call")
-        fingerprint = hashlib.sha256(_json_bytes(call)).digest()
+        fingerprint = hashlib.sha256(compact_json_bytes(call)).digest()
         previous = self._completed.get(call["id"])
         if previous is not None:
             if previous[0] != fingerprint:
@@ -256,15 +245,32 @@ class ClientExtensions:
             if attachments:
                 result["attachments"] = list(attachments)
         try:
-            size = len(_json_bytes(result))
+            size = len(compact_json_bytes(result))
             if size > _MAX_BYTES:
                 raise ValueError(f"Callback result exceeds {_MAX_BYTES} bytes")
         except (TypeError, ValueError) as error:
             result = _failure(error)
-            size = len(_json_bytes(result))
+            size = len(compact_json_bytes(result))
         self._completed[call["id"]] = (fingerprint, result)
         self._receipt_bytes += size
         return result
+
+    def _replace_oversized_receipt(self, ident: str) -> dict[str, JSONValue]:
+        """Settle a call when an older gateway refuses its result size."""
+        receipt: dict[str, JSONValue] = {
+            "status": "failure",
+            "error": {
+                "type": "client_call_result_limit",
+                "message": "The gateway refused the callback result size.",
+            },
+        }
+        if ident in self._completed:
+            fingerprint, previous = self._completed[ident]
+            self._completed[ident] = (fingerprint, receipt)
+            self._receipt_bytes += len(compact_json_bytes(receipt)) - len(
+                compact_json_bytes(previous)
+            )
+        return receipt
 
     async def adispatch(self, call: ClientCallsCallsItem) -> dict[str, JSONValue]:
         """Invoke a callback in the current async binding, at most once."""

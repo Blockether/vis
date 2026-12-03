@@ -56,7 +56,9 @@
 
       (if (or (nil? operation) (= :sse (:response operation)))
         {:status 400 :headers {} :content ""}
-        (let [body-json (when (and (= :post method) (= "/v1/events" uri)) (get frame "body_json"))
+        (let [body-json (when (or (and (= :post method) (= "/v1/events" uri))
+                                 (= :client_call_result (:request-schema operation)))
+                          (get frame "body_json"))
               json? (or (contains? frame "body") (string? body-json))
               ^String text
               (cond (string? body-json) body-json

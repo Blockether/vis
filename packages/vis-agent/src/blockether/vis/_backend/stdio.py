@@ -104,7 +104,7 @@ class StdioBackend(RouteBackend):
         content: bytes | None = None,
         timeout: float | None = None,
     ) -> Response:
-        target, _ = resolve(method, route, path, query, body, content)
+        target, operation = resolve(method, route, path, query, body, content)
         with self._engine._open(
             method,
             target.partition("?")[0],
@@ -112,6 +112,7 @@ class StdioBackend(RouteBackend):
             body=body,
             content=content,
             timeout=timeout,
+            compact=operation.get("request_schema") == "client_call_result",
         ) as raw:
             return Response(raw.status, raw.read(), dict(raw.headers))
 
@@ -159,9 +160,16 @@ class StdioBackend(RouteBackend):
         )
         if body is not None:
             body = to_wire(body)
-        target, _ = resolve(method, route, options.get("path"), query, body, content)
+        target, operation = resolve(
+            method, route, options.get("path"), query, body, content
+        )
         frame = self._engine._frame(
-            method, target.partition("?")[0], query, body, content
+            method,
+            target.partition("?")[0],
+            query,
+            body,
+            content,
+            compact=operation.get("request_schema") == "client_call_result",
         )
         timeout = options.get("timeout")
         try:

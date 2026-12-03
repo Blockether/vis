@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from importlib import import_module
@@ -111,3 +112,14 @@ def to_wire(value: object) -> object:
     if isinstance(value, (tuple, list)):
         return [to_wire(v) for v in value]
     return value
+
+
+def compact_json_bytes(value: object) -> bytes:
+    """Encode a JSON request without escapes for UTF-8 text or extra spaces."""
+    return json.dumps(
+        to_wire(value),
+        allow_nan=False,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")

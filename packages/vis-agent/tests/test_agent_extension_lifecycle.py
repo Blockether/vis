@@ -25,10 +25,12 @@ def gateway():
         "manifests": {},
         "pending": {},
         "results": {},
+        "result_bytes": {},
         "activity": {},
         "values": {},
         "reject": False,
         "reject_results": False,
+        "reject_large_once": False,
         "busy": 0,
     }
 
@@ -69,8 +71,17 @@ def gateway():
             if suffix[2] == "activity":
                 state["activity"].setdefault(sid, []).append(json.loads(body))
             if suffix[2] == "result":
+                if state["reject_large_once"]:
+                    state["reject_large_once"] = False
+                    return 413, {
+                        "error": {
+                            "type": "client_call_result_limit",
+                            "message": "Too large",
+                        }
+                    }
                 if state["reject_results"]:
                     return 503, {"error": {"type": "unavailable", "message": "Retry"}}
+                state["result_bytes"].setdefault(sid, []).append(body)
                 state["results"].setdefault(sid, []).append(json.loads(body))
                 state["pending"][sid] = []
             return 200, {"is_accepted": True}
@@ -149,6 +160,80 @@ def test_callback_result_limit_counts_utf8_bytes_not_escaped_text(gateway):
         queue(state, sid)
         agent.send("Remember Ada").wait(timeout=1)
         assert state["results"][sid] == [{"status": "success", "result": text}]
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_callback_result_posts_the_same_bytes_checked_at_the_limit(
+    gateway, extra, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from blockether.vis import _contracts
+    from blockether.vis._backend._process import _Reply
+    from blockether.vis._backend.stdio import StdioBackend
+
+    client, state, _ = gateway
+    limit = _contracts.definition("gateway", "client_call_result")["x-vis-max-bytes"]
+    # Python and the JVM spell these floats differently. The HTTP entity and
+    # stdio frame must preserve the spelling the SDK checked.
+    raw = b'{"result":{"numbers":[' + b"1e-06," * 159_999 + b'1e-06],"pad":"'
+    tail = b'"},"status":"success"}'
+    expected = raw + b"x" * (limit - len(raw) - len(tail) + extra) + tail
+    result = json.loads(expected)["result"]
+
+    def remember(value: str) -> dict[str, object]:
+        """Return a numeric callback result at the wire limit."""
+        return result
+
+    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+        sid = agent.session.id
+        queue(state, sid)
+        agent.send("Remember Ada").wait(timeout=1)
+        [actual] = state["result_bytes"][sid]
+        if extra:
+            assert json.loads(actual)["status"] == "failure"
+        else:
+            assert actual == expected
+            backend = StdioBackend(name="test")
+            engine = backend._engine
+            monkeypatch.setattr(engine, "_process", SimpleNamespace(stdin=object()))
+            monkeypatch.setattr(engine, "connect", lambda: None)
+            frames = []
+
+            def capture(data, deadline):
+                frames.append(json.loads(data))
+                return _Reply(200, b"{}", {})
+
+            monkeypatch.setattr(engine, "_exchange_frame", capture)
+            backend._exchange_raw(
+                "POST",
+                "/v1/sessions/:sid/client-calls/:call_id/result",
+                path={"sid": sid, "call_id": "id"},
+                body=json.loads(actual),
+            )
+            assert frames[0]["body_json"] == actual.decode("utf-8")
+
+
+def test_legacy_gateway_size_refusal_settles_without_running_callback_again(gateway):
+    client, state, _ = gateway
+    seen = []
+
+    def remember(value: str) -> str:
+        """Return the input once."""
+        seen.append(value)
+        return value
+
+    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+        sid = agent.session.id
+        state["reject_large_once"] = True
+        queue(state, sid)
+        assert agent.send("Remember Ada").wait(timeout=1)["status"] == "completed"
+        queue(state, sid)
+        agent.session.read()
+        assert seen == ["Ada"]
+        assert len(state["results"][sid]) == 2
+        assert state["results"][sid][0] == state["results"][sid][1]
+        assert state["results"][sid][0]["error"]["type"] == "client_call_result_limit"
 
 
 def test_callback_result_limit_does_not_apply_to_manifests_or_arguments(monkeypatch):
