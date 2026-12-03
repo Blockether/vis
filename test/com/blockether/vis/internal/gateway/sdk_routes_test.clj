@@ -147,6 +147,13 @@
                 [status shell] (start "printf sdk-test")
                 shell-path (str route "/" (get shell "id"))]
             (expect (= 200 status))
+            (let [[status {error "error"}] (call! app :post route "a"
+                                                  {"command" "true" "cwd" (str root "/not-found")})]
+              (expect (= 400 status))
+              (expect (= {"type" "bash-cwd-not-found"
+                          "message" "Bash cwd does not exist."
+                          "is_public" true}
+                         error)))
             (expect (= 404 (first (call! app :get shell-path "b" nil))))
             (expect (some #(= (get shell "id") (get % "id")) (get-in (call! app :get route "a" nil) [1 "bash"])))
             (expect (= "sdk-test" (get-in (call! app :get shell-path "a" nil "wait_ms=5000") [1 "out"])))

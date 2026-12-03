@@ -55,9 +55,11 @@
             (refuse! 400 :invalid-request))
           (f request caller body))
         (catch clojure.lang.ExceptionInfo e
-          (let [data (ex-data e)]
-            (http/error-response (or (::status data) 400) (or (::code data) :invalid-request)
-                                 (or (shell-argument-message (::code data)) "SDK request refused"))))
+          (let [{::keys [status code]} (ex-data e)
+                message (shell-argument-message code)]
+            (http/error-response (or status 400) (or code :invalid-request)
+                                 (or message "SDK request refused")
+                                 (when message {:is_public true}))))
         (catch IllegalArgumentException _
           (http/error-response 400 :invalid-request "SDK request refused")))
       (http/error-response 403 :permission-denied "A live named SDK client lease is required")))))

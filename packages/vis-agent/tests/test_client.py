@@ -405,24 +405,31 @@ def test_a_remote_event_stream_is_compressed_and_gives_each_event_when_written()
         assert "gzip" in stream[2]["Accept-Encoding"]
 
 
-@pytest.mark.parametrize("field, shown", [("env", True), ("off-schema secret", False)])
-def test_manifest_error_only_displays_schema_owned_fields(field, shown):
+@pytest.mark.parametrize(
+    "marker, message, shown",
+    [
+        (True, "Invalid client extension field: env.", True),
+        (None, "private gateway details", False),
+        (1, "private gateway details", False),
+        (True, "the caller token is private-token", False),
+        (True, "with a control character\x1b", False),
+    ],
+)
+def test_gateway_error_only_displays_public_text(marker, message, shown):
     from blockether.vis._backend._transport import _gateway_error
 
     content = json.dumps(
         {
             "error": {
                 "type": "invalid_client_extension",
-                "manifest_field": field,
-                "message": "private gateway details",
+                "is_public": marker,
+                "message": message,
             }
         }
     ).encode()
-    error = _gateway_error(400, content)
+    error = _gateway_error(400, content, token="private-token")
     assert error.code == "invalid_client_extension"
-    assert (f"field: {field}" in str(error)) == shown
-    assert "private gateway details" not in str(error)
-    assert "off-schema secret" not in str(error)
+    assert (message in str(error)) == shown
 
 
 def test_a_compressed_error_answer_keeps_its_type():

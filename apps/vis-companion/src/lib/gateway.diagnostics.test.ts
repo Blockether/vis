@@ -146,14 +146,16 @@ describe('gateway request diagnostics', () => {
       'fetch',
       vi.fn(
         async () =>
-          new Response('{"error":{"type":"unavailable","message":"the gateway is unavailable"}}', {
+          new Response('{"error":{"type":"unavailable","message":"The gateway is unavailable.","is_public":true}}', {
             status: 503,
             headers: { 'Content-Type': 'application/json' },
           }),
       ),
     );
 
-    await expect(new GatewayClient(conn).status()).rejects.toBeInstanceOf(GatewayError);
+    await expect(new GatewayClient(conn).status()).rejects.toMatchObject({
+      message: 'The gateway is unavailable.',
+    } satisfies Partial<GatewayError>);
     expect(finishRequestDiagnostic).toHaveBeenCalledWith('error', {
       status: 503,
       outcome: 'http_error',

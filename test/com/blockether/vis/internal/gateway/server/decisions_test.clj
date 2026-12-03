@@ -14,7 +14,7 @@
       ;; #295: carry the encoder budget across the real gateway error envelope.
       (with-redefs [decisions/infer! (fn [_]
                                        (throw (ex-info
-                                                "Input exceeds the model limit. Shorten the state."
+                                                "This exception has private input."
                                                 {:type :decisions/input-too-long
                                                  :input-tokens 780
                                                  :max-input-tokens 512
@@ -25,7 +25,8 @@
 
           (expect (= 400 (:status response)))
           (expect (= {"error" {"type" "input-too-long"
-                               "message" "Input exceeds the model limit. Shorten the state."
+                               "message" (decisions/input-limit-message 780 512)
+                               "is_public" true
                                "input_tokens" 780
                                "max_input_tokens" 512}}
                      body))

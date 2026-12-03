@@ -12970,6 +12970,10 @@
             "message": {
               "type": "string"
             },
+            "is_public": {
+              "const": true,
+              "description": "The gateway sets this only when message contains no private inputs or diagnostics. If it is absent, clients can show the status and type instead."
+            },
             "manifest_field": {
               "description": "A known client extension declaration field that failed validation. Unknown field names and values are not included.",
               "enum": [

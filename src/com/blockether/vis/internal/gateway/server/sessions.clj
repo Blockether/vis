@@ -277,12 +277,9 @@
                      (catch clojure.lang.ExceptionInfo e
                        (let [{:keys [status type code runtime-id manifest-field] :as data} (ex-data e)]
                          (if status
-                           (http/error-response status
-                                                (or code type :invalid-request)
-                                                (ex-message e)
-                                                (cond-> {}
-                                                  (contains? data :runtime-id) (assoc :runtime_id runtime-id)
-                                                  manifest-field (assoc :manifest_field manifest-field)))
+                           (http/client-extension-error-response
+                             status (or code type :invalid-request) (ex-message e) manifest-field
+                             (when (contains? data :runtime-id) {:runtime_id runtime-id}))
                            (throw e))))))))
 
 (defn- sessions-etag

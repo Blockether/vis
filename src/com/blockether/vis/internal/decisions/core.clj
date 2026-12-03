@@ -286,6 +286,13 @@
         value (if (some #(str/ends-with? value %) ["." "!" "?"]) value (str value "."))]
     (into [] (mapcat encode) (gliner-words value))))
 
+(defn input-limit-message
+  "Render the token-limit error from counts only. No rejected input goes into it."
+  [input-tokens max-input-tokens]
+  (str "Decision input has " input-tokens " tokens. The limit for one question is "
+       max-input-tokens ". Shorten the state, question instructions or criteria. "
+       "Vis does not truncate the input."))
+
 (defn- gliner-sequence-item
   "Preserve upstream structural label positions, including labels containing marker text."
   [encode config state-ids item]
@@ -333,10 +340,7 @@
           (long (get config "max_position_embeddings"))]
 
       (when (> input-tokens max-input-tokens)
-        (throw (ex-info (str "GLiNER decision input has " input-tokens
-                             " tokens; the per-question limit is " max-input-tokens
-                             ". Shorten the state, question instructions or criteria. "
-                             "Input is not truncated.")
+        (throw (ex-info (input-limit-message input-tokens max-input-tokens)
                         {:type :decisions/input-too-long
                          :input-tokens input-tokens
                          :max-input-tokens max-input-tokens}))))
@@ -510,14 +514,10 @@
 
 (defn- check-input-length!
   "Refuse a question longer than the model limit; the input is never truncated."
-  [family input-tokens config]
+  [input-tokens config]
   (let [max-input-tokens (long (get config "max_input_tokens"))]
     (when (> (long input-tokens) max-input-tokens)
-      (throw (ex-info (str family
-                           " input has " input-tokens
-                           " tokens; the per-question limit is " max-input-tokens
-                           ". Shorten the state, question instructions or criteria. "
-                           "Input is not truncated.")
+      (throw (ex-info (input-limit-message input-tokens max-input-tokens)
                       {:type :decisions/input-too-long
                        :input-tokens input-tokens
                        :max-input-tokens max-input-tokens})))))
@@ -552,7 +552,7 @@
         ids
         (into ids (encode decision2-suffix))]
 
-    (check-input-length! "Decision 2.0" (count ids) config)
+    (check-input-length! (count ids) config)
     (assoc item
       :options options
       :ids ids
@@ -660,7 +660,7 @@
         ids
         (raw-token-ids tokenizer (d3-prompt (get config "codes") state item options))]
 
-    (check-input-length! "D3" (count ids) config)
+    (check-input-length! (count ids) config)
     (assoc item
       :options options
       :ids ids)))

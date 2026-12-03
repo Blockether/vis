@@ -266,11 +266,13 @@
                          nil)]
 
             (cond (= :decisions/input-too-long type)
-                  (http/error-response 400
-                                       input-limit-code
-                                       (.getMessage e)
-                                       :input-tokens (:input-tokens (ex-data e))
-                                       :max-input-tokens (:max-input-tokens (ex-data e)))
+                  (let [{:keys [input-tokens max-input-tokens]} (ex-data e)]
+                    (http/error-response 400
+                                         input-limit-code
+                                         (decisions/input-limit-message input-tokens max-input-tokens)
+                                         :is_public true
+                                         :input-tokens input-tokens
+                                         :max-input-tokens max-input-tokens))
                   status
                   (http/error-response status :decisions/error (.getMessage e) :reason (name type))
                   :else (throw e))))))))

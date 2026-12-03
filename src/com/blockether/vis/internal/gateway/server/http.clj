@@ -48,6 +48,14 @@
   [status type message & {:as extra}]
   (json-response status (gateway-contract/error-body type message extra)))
 
+(defn client-extension-error-response
+  "Show the failed declaration field, not the contents of the declaration."
+  [status code message field extra]
+  (if (and (= code :invalid_client_extension) field)
+    (error-response status code (str "Invalid client extension field: " field ".")
+                    (assoc extra :is_public true :manifest_field field))
+    (error-response status code message extra)))
+
 (defn session-404
   [sid-str]
   (error-response 404 :session-not-found "unknown session" :session_id (str sid-str)))

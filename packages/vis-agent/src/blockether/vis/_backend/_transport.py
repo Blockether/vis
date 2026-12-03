@@ -15,12 +15,9 @@ from blockether.vis._backend._transport_types import ViewJournalEvent
 from blockether.vis._contracts import definition, schema, validate
 from blockether.vis._wire import JSONValue
 from blockether.vis.activity import ActivityProjection
-from blockether.vis.errors import (
-    _DECISION_INPUT_LIMIT_CODE,
-    GatewayError,
-    ProtocolError,
-)
+from blockether.vis.errors import GatewayError, ProtocolError
 
+_DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")["const"]
 _PROTOCOL = definition("gateway", "handshake")["properties"]["protocol"]["const"]
 _MIN_GATEWAY = definition("gateway", "handshake")["properties"]["min_gateway"]["const"]
 _ROUTES = schema("gateway")["x-vis-routes"]
@@ -71,10 +68,10 @@ class SessionOptions(TypedDict):
 def _gateway_error(
     status: int, content: bytes, token: str | None = None
 ) -> GatewayError:
-    """Decode the shared error envelope without exposing its message or credentials."""
+    """Decode the error envelope without exposing private text or credentials."""
     code = "http_error"
     counts = {}
-    manifest_field = None
+    public_message = None
     try:
         body = json.loads(content)
         error = body.get("error")
@@ -82,10 +79,6 @@ def _gateway_error(
             code = error["type"]
             if token and token in code:
                 code = "http_error"
-            if code == "invalid_client_extension" and status == 400:
-                field = error.get("manifest_field")
-                if isinstance(field, str) and not (token and token in field):
-                    manifest_field = field
             if code == _DECISION_INPUT_LIMIT_CODE:
                 validate("gateway", "decision_input_limit_error", error)
                 counts = {
@@ -93,6 +86,14 @@ def _gateway_error(
                     for key in ("input_tokens", "max_input_tokens")
                     if key in error and not (token and token in str(int(error[key])))
                 }
+            message = error.get("message")
+            if (
+                error.get("is_public") is True
+                and isinstance(message, str)
+                and message.isprintable()
+                and not (token and token in message)
+            ):
+                public_message = message
         elif body.get("is_accepted") is False:
             # A refused view action answers its outcome. Its reason is a closed token.
             reason = body.get("reason")
@@ -101,7 +102,7 @@ def _gateway_error(
                     code = reason
     except (ValueError, AttributeError):
         pass
-    return GatewayError(status, code, manifest_field=manifest_field, **counts)
+    return GatewayError(status, code, public_message=public_message, **counts)
 
 
 def _duration(value: float) -> float:

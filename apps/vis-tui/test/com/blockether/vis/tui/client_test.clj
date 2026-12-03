@@ -947,9 +947,11 @@
       (with-redefs [client/request!
                     (fn [method path _opts]
                       (expect (= [:post "/v1/voice/model?engine=parakeet"] [method path]))
-                      {:status 501
-                       :body (str "{\"error\":{\"type\":\"engine-unavailable\","
-                                  "\"message\":\"no transcription engine is registered\"}}")})]
+                      (let [body {"error" {"type" "engine-unavailable"
+                                           "message" "no transcription engine is registered"
+                                           "is_public" true}}]
+                        (expect (document/valid-json? "gateway" "error_response" body))
+                        {:status 501 :body (wire/json-str body)}))]
         (let [failure (try (client/prepare-speech-model! :transcribe {:engine-id "parakeet"})
                            nil
                            (catch clojure.lang.ExceptionInfo e e))]
