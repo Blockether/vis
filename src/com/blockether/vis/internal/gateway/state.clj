@@ -4046,10 +4046,16 @@
       (assoc turn :duration-ms (- (long end) (long start)))
       turn)))
 
+(defn- append-json-member
+  "Add a fixed field and an already encoded value to a canonical JSON object."
+  [^String object field ^String value]
+  (str (subs object 0 (dec (.length object))) (when (> (.length object) 2) ",")
+       "\"" field "\":" value "}"))
+
 (defn- transcript-turn
   "Hydrate one persisted turn in the canonical remote-channel shape and attach
    the canonical TUI/CLI bubble-footer strings."
-  [db att-by-soul turn & [iteration-limit]]
+  [db att-by-soul turn & [iteration-limit encode-page?]]
   (let [all-iterations
         (try (vec (turn-iterations db turn))
              (catch Throwable t
@@ -4070,8 +4076,8 @@
                          ["gateway: turn-iteration hydration failed" (:id turn) (ex-message t)])
                []))
 
-        iteration-rows
-        (if iteration-limit
+        sized-rows
+        (when iteration-limit
           ;; A single tool result can exceed a megabyte. Keep a contiguous suffix
           ;; within 128 KiB; older details remain available through the turn trace.
           (loop [remaining
@@ -4084,15 +4090,18 @@
                  0]
 
             (if-let [row (first remaining)]
-              (let [size (alength (.getBytes ^String (wire/json-str row)
-                                             java.nio.charset.StandardCharsets/UTF_8))
+              (let [canonical (wire/canonical row)
+                    json (wire/canonical-json-str canonical)
+                    size (alength (.getBytes json java.nio.charset.StandardCharsets/UTF_8))
                     total (+ (long bytes) (long size))]
 
                 (if (> total (* 128 1024))
                   (vec rows)
-                  (recur (next remaining) (conj rows row) total)))
-              (vec rows)))
-          window-rows)
+                  (recur (next remaining) (conj rows [row canonical json]) total)))
+              (vec rows))))
+
+        iteration-rows
+        (if iteration-limit (mapv first sized-rows) window-rows)
 
         iteration-offset
         (- (count all-iterations) (count iteration-rows))
@@ -4116,15 +4125,14 @@
                (catch Throwable _ {}))
           {})
 
-        iterations
+        descriptors
         (mapv (fn [it]
-                (if-let [rows (seq (get atts-by-iter (str (:id it))))]
-                  (assoc it :attachments (attachment-descriptors (:id it) rows))
-                  it))
+                (when-let [rows (seq (get atts-by-iter (str (:id it))))]
+                  (attachment-descriptors (:id it) rows)))
               iteration-rows)
 
         last-it
-        (last iterations)
+        (peek iteration-rows)
 
         tokens-per-second
         (persisted-tokens-per-second all-iterations)
@@ -4206,27 +4214,41 @@
         fallback-note
         (when-not in-flight? (fmt/meta-fallback-note meta-source))]
 
-    (cond-> (-> turn
-                (dissoc :id :user-request)
-                (assoc :turn-id (str (:id turn))
-                       :request (or (council-text (:council turn)) (:user-request turn))
-                       :iterations iterations))
-      (some? iteration-limit)
-      (assoc :iterations-offset
-        iteration-offset :iterations-total
-        (count all-iterations))
+    (let [row
+          (cond-> (-> turn
+                      (dissoc :id :user-request)
+                      (assoc :turn-id (str (:id turn))
+                             :request (or (council-text (:council turn)) (:user-request turn))))
+            (some? iteration-limit)
+            (assoc :iterations-offset iteration-offset :iterations-total (count all-iterations))
 
-      (seq (get att-by-soul (str (:id turn))))
-      (assoc :attachments (get att-by-soul (str (:id turn))))
+            (seq (get att-by-soul (str (:id turn))))
+            (assoc :attachments (get att-by-soul (str (:id turn))))
 
-      meta-summary
-      (assoc :meta-summary meta-summary)
+            meta-summary
+            (assoc :meta-summary meta-summary)
 
-      fallback-note
-      (assoc :meta-fallback-note fallback-note)
+            fallback-note
+            (assoc :meta-fallback-note fallback-note)
 
-      tokens-per-second
-      (assoc :tokens-per-second tokens-per-second))))
+            tokens-per-second
+            (assoc :tokens-per-second tokens-per-second))]
+
+      (if encode-page?
+        [row
+         (mapv (fn [[_ canonical json] attachments]
+                 (if attachments
+                   (let [atts (wire/canonical attachments)
+                         row (assoc canonical "attachments" atts)]
+                     [row (if (contains? canonical "attachments")
+                            (wire/canonical-json-str row)
+                            (append-json-member json "attachments" (wire/canonical-json-str atts)))])
+                   [canonical json]))
+               sized-rows descriptors)]
+        (assoc row :iterations
+          (mapv (fn [it attachments]
+                  (cond-> it attachments (assoc :attachments attachments)))
+                iteration-rows descriptors))))))
 
 (defn- turn-agent-decorator
   "Put the team rows of each turn of `rows` (canonical transcript turns) into that turn as
@@ -4352,11 +4374,21 @@
 
     (if (neg? i)
       [(vec rows) 0]
-      (let [row
-            (decorate (wire/canonical (hydrate (nth window i))))
+      (let [[turn encoded-iterations]
+            (let [hydrated (hydrate (nth window i))]
+              (if (vector? hydrated) hydrated [hydrated nil]))
+
+            canonical
+            (decorate (wire/canonical turn))
+
+            row
+            (if encoded-iterations (assoc canonical "iterations" (mapv first encoded-iterations)) canonical)
 
             json
-            (wire/canonical-json-str row)
+            (if encoded-iterations
+              (append-json-member (wire/canonical-json-str canonical)
+                                  "iterations" (str "[" (str/join "," (map second encoded-iterations)) "]"))
+              (wire/canonical-json-str row))
 
             bytes'
             (+ (long bytes)
@@ -4422,7 +4454,7 @@
 
           hydrate
           (if iteration-limit
-            #(transcript-turn db att-by-soul % iteration-limit)
+            #(transcript-turn db att-by-soul % iteration-limit (some? limit))
             #(transcript-turn db att-by-soul %))
 
           [page dropped]

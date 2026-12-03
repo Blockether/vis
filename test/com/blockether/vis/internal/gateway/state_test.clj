@@ -1681,6 +1681,40 @@
         (fn []
           (expect (= [] (state/session-artifacts (java.util.UUID/randomUUID))))))))
 
+(defdescribe transcript-page-encoding-test
+  (it "encodes each retained step once and carries its exact enriched JSON bytes"
+      (let [turn {:id "t1" :user-request "Question" :status "done"}
+            iterations [{:id "i1" :position 1 :assistant-prose "Zażółć 😀"}
+                        {:id "i2" :position 2 :assistant-prose "Quote: \"\n"}]
+            encode wire/write-canonical-json!
+            encoded (atom [])
+            count-steps (fn [value]
+                          (->> (tree-seq coll? seq value)
+                               (keep #(when (map? %) (get % "id")))
+                               (filter #{"i1" "i2"})))
+            page (with-redefs [lp/db-info (constantly ::db)
+                               persistance/db-session-turn-window (turn-window [turn])
+                               persistance/db-read-session-turns (rows-by-id [turn])
+                               persistance/db-list-turns-attachments (constantly {})
+                               persistance/db-list-session-turn-iterations (constantly iterations)
+                               persistance/db-list-iterations-attachments-meta
+                               (constantly {"i1" [{:kind "image" :filename "chart.png" :media-type "image/png"
+                                                  :audience "both" :position 0 :size 9}]})
+                               wire/write-canonical-json! (fn [out value]
+                                                            (swap! encoded into (count-steps value))
+                                                            (encode out value))]
+                   (with-redefs-fn {#'state/TRANSCRIPT_PAGE_MAX_BYTES (delay 1)}
+                     #(state/transcript-page "s1" {:limit 1 :iteration-limit 8 :retain-json? true})))
+            row (first (:turns page))
+            json (first (:turns-json page))
+            before (wire/canonical-json-str row)
+            utf8-size (fn [^String text] (alength (.getBytes text java.nio.charset.StandardCharsets/UTF_8)))]
+        (expect (= {"i1" 1 "i2" 1} (frequencies @encoded)))
+        (expect (= "chart.png" (get-in row ["iterations" 0 "attachments" 0 "filename"])))
+        (expect (= row (wire/parse-json json)))
+        (expect (= (utf8-size before) (utf8-size json)))
+        (expect (= 0 (:offset page)) "The turn crossing the byte limit is kept"))))
+
 (defdescribe
   transcript-iteration-window-test
   (it
