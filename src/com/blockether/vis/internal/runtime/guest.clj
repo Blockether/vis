@@ -288,10 +288,12 @@
 
 (defn- attach-source
   [{:keys [environment] :as ctx} source & [opts]]
-  (let [{:strs [path data] :as source} (cond (bytes? source) {"data" source}
-                                              (string? source) {"path" source}
-                                              :else source)
-        opts (options opts)]
+  (let [opts (attach/validate-attach-options opts (some? source))
+        source (or source (get opts "source"))
+        opts (dissoc opts "source")
+        {:strs [path data] :as source} (cond (bytes? source) {"data" source}
+                                            (string? source) {"path" source}
+                                            :else source)]
     (cond (or path (bytes? data))
           (extension/with-context
             {:env environment}

@@ -1156,6 +1156,23 @@
         (expect (re-find #"NOSOURCE True" (str (:stdout out))))
         (expect (empty? (:attachments out))))))
 
+(defdescribe gateway-attachment-options-test
+  (it "returns caller errors from the Python bridge before any file read"
+      (let [out (block (ctx-with-root (temp-root))
+                  (str "for opts in ({'nonsense': 1}, {'label': []}, {'audience': 'invalid'}):\n"
+                       "    reply = __vis_attach_page__({'path': 'missing.txt', 'options': opts})\n"
+                       "    print(reply)\n"))
+            lines (mapv charred/read-json (str/split-lines (:stdout out)))]
+        (expect (nil? (:error out)))
+        (expect (= [{"kind" "TypeError"
+                     "message" (str "attach: no keyword 'nonsense'. Keywords: "
+                                    "source, filename, kind, media_type, label, audience.")}
+                    {"kind" "TypeError" "message" "attach: label must be a string."}
+                    {"kind" "ValueError" "argument" "audience"
+                     "message" "attach: audience must be 'both', 'user' or 'model', got 'invalid'"}]
+                   (mapv #(get % "error") lines)))
+        (expect (empty? (:attachments out))))))
+
 (defdescribe
   attach-pages-are-canonical-test
   "A prebound global's page is the whole contract its caller reads, so it wears

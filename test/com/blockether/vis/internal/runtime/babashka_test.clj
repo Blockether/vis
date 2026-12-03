@@ -573,6 +573,22 @@
 (defdescribe babashka-artifacts
   (around-each [f] (with-worker-deadline f))
   (when-let [archive (package-file)]
+    (it "refuses unknown and mistyped attachment options before opening a file"
+      (with-jailed-artifact-session archive
+        (fn [dir env]
+          (spit (io/file dir "rows.txt") "Rows\n")
+          (let [result (guest/run-block! env
+                         "(doseq [opts [{:nonsense 1} {:filename 9} {:audience 9}]]
+                            (try (vis/attach \"rows.txt\" opts)
+                                 (catch Exception e (println (ex-message e)))))"
+                         nil)
+                stdout (:stdout result)]
+            (expect (nil? (:error result)) (pr-str result))
+            (expect (str/includes? stdout
+                      "attach: no keyword 'nonsense'. Keywords: source, filename, kind, media_type, label, audience."))
+            (expect (str/includes? stdout "attach: filename must be a string."))
+            (expect (str/includes? stdout "attach: audience must be 'both', 'user' or 'model', got 9"))
+            (expect (empty? (:attachments result)))))))
     (it "stores, renders, reads and shows an image through the session attachment store"
       (with-jailed-artifact-session archive
         (fn [dir env]

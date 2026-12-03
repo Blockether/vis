@@ -20,6 +20,7 @@
    Registered unconditionally as a foundation shim, alongside `ls`: its
    `:ext/sandbox-shims` entry autoloads `attach` into every sandbox."
   (:require [com.blockether.imaging :as imaging]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.storage :as storage]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
@@ -564,23 +565,68 @@
                  (fn [row data]
                    (guest-render/attachment-reply (guest-row row) data opts)))))
 
+(def ^:private attach-keywords ["source" "filename" "kind" "media_type" "label" "audience"])
+
+(def ^:private attach-aliases
+  {"name" "filename" "file_name" "filename" "fname" "filename"
+   "path" "source" "file" "source" "src" "source"
+   "title" "label" "caption" "label" "description" "label" "alt" "label"
+   "mime" "media_type" "mime_type" "media_type" "content_type" "media_type"
+   "type" "kind"})
+
+(defn- audience-value
+  [raw]
+  (let [audience (if (nil? raw) "both" (some-> (when (string? raw) raw) str/trim str/lower-case))]
+    (when-not (#{"both" "user" "model"} audience)
+      (let [shown (cond (and (string? raw) (not (str/includes? raw "'")))
+                        (let [quoted (pr-str raw)]
+                          (str "'" (str/replace (subs quoted 1 (dec (count quoted))) "\\\"" "\"") "'"))
+                        (true? raw) "True"
+                        (false? raw) "False"
+                        :else (wire/json-str raw))]
+        (throw (ex-info (str "attach: audience must be 'both', 'user' or 'model', got " shown)
+                        {:file/error-type "ValueError" :attachment/argument "audience"}))))
+    audience))
+
+(defn validate-attach-options
+  "Check caller options before reading the source. Fold aliases at the gateway."
+  [opts source-given?]
+  (when-not (or (nil? opts) (map? opts))
+    (access/fail! "TypeError" "attach: options must be a map."))
+  (let [opts (update-keys (or opts {}) #(if (string? %) (str/replace % "-" "_") %))
+        canonical (select-keys opts attach-keywords)
+        _ (when (and source-given? (some? (get canonical "source")))
+            (access/fail! "TypeError" "attach: source named twice - pass one."))
+        resolved (reduce (fn [given [spelled value]]
+                           (if-let [k (get attach-aliases spelled)]
+                             (do (when (or (some? (get given k)) (and (= k "source") source-given?))
+                                   (access/fail! "TypeError"
+                                                 (str "attach: " k " named twice, as '" spelled "' and as '" k
+                                                      "' - pass one.")))
+                                 (assoc given k value))
+                             (access/fail! "TypeError"
+                                           (str "attach: no keyword '" spelled "'. Keywords: "
+                                                (str/join ", " attach-keywords) "."))))
+                         canonical
+                         (sort-by (comp str key) (apply dissoc opts attach-keywords)))]
+    (doseq [k ["filename" "kind" "media_type" "label"]
+            :let [v (get resolved k)]
+            :when (and (some? v) (not (string? v)))]
+      (access/fail! "TypeError" (str "attach: " k " must be a string.")))
+    (cond-> resolved
+      (contains? resolved "audience") (update "audience" audience-value))))
+
 (defn- source-options
   [opts filename]
   (let [filename
         (or (blank->nil (get opts "filename")) (blank->nil filename) "artifact")
 
-        raw
-        (get opts "audience")
-
         audience
-        (str/lower-case (str/trim (str (if (nil? raw) "both" raw))))
+        (get opts "audience" "both")
 
         label
         (not-empty (str/trim (str/replace (str (get opts "label")) #"(?U)\s+" " ")))]
 
-    (when-not (#{"both" "user" "model"} audience)
-      (throw (ex-info (str "attach: audience must be 'both', 'user' or 'model', got " (pr-str raw))
-                      {:file/error-type "ValueError" :attachment/argument "audience"})))
     (assoc opts
       "filename" filename
       "audience" audience
@@ -658,6 +704,21 @@
                                                     base64))))
           :else (throw (ex-info "attach: give a file path or bytes."
                                 {:file/error-type "TypeError"})))))
+
+(defn- attach-page
+  [request]
+  (let [source (select-keys request ["path" "data" "base64"])
+        nested? (contains? request "options")
+        raw (get request "options")
+        flat (dissoc request "path" "data" "base64" "options")
+        _ (when (and (some? raw) (not (map? raw)))
+            (access/fail! "TypeError" "attach: options must be a map."))
+        opts (validate-attach-options (if nested? (merge (dissoc flat "filename") raw) flat)
+                                      (boolean (some some? (vals source))))
+        source (cond-> source
+                 (some? (get opts "source")) (assoc "path" (get opts "source"))
+                 nested? (assoc "filename" (get request "filename")))]
+    (attach-source source (dissoc opts "source"))))
 
 (defn- attachment-version
   [caller version]
@@ -759,7 +820,7 @@
                     :mutation
                     (fn [opts]
                       (json/write-json-str
-                        (try (attach-source opts opts)
+                        (try (attach-page opts)
                              (catch clojure.lang.ExceptionInfo e
                                (if-let [kind (:file/error-type (ex-data e))]
                                  {"error" (cond-> {"kind" kind "message" (ex-message e)}
