@@ -135,7 +135,7 @@
 
       (expect (= 1 (count (:rows projection))))
       (expect (= "Done" (get-in head [:presentation "summary"])))
-      (expect (= ["Early status" "\"Original result\""] (mapv #(get % "text") earlier)))
+      (expect (= ["Early status" "Original result"] (mapv #(get % "text") earlier)))
       (expect (= 2 (count (:children head))))
       (expect (= (get-in head [:children 0 :id])
                  (:id (first (contract/operation-groups (:rows projection))))))
