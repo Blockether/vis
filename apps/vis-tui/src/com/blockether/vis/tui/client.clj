@@ -1822,6 +1822,7 @@
             (when (<= 1 (count text) 24) text)))]
     (when (and label (or value short-note))
       {:text (str label " " (str/join " · " (remove nil? [value short-note])))
+       :has-number? (and (not is_unlimited) (or (number? remaining) (number? used)))
        :resets-at-ms (get-in row ["window" "resets_at_ms"])})))
 
 (defn- provider-footer-cells<-wire

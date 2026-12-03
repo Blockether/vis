@@ -112,17 +112,33 @@
                                                   {"id" "completions" "label" "Completions" "is_unlimited" true}
                                                   {"id" "codex-5h" "label" "Codex 5h quota (%)"
                                                    "kind" "rate" "limit" 100 "remaining" 45}]}})
-            db {:provider-limits {:provider-id :openai-codex :report report}}]
-        (expect (= "Chat unlimited / Completions unlimited / Codex 5h quota (%) 45% left"
-                   (#'footer/generic-limits-footer-text db :openai-codex 0)))))
+            db {:session-model-pref {:provider "openai-codex"}
+                :provider-limits {:provider-id :openai-codex :report report}}]
+        (doseq [cols [60 100]]
+          (let [frame (cap/capture! {:cols cols
+                                     :rows 3
+                                     :paint! (fn [{:keys [g]}]
+                                               (footer/draw-footer! g db 0 cols 0))})
+                text (cap/frame-text frame)]
+            (expect (nil? (:error frame)))
+            (expect (str/includes? text "Codex 5h quota (%) 45% left"))
+            (when (= 100 cols)
+              (expect (re-find #"Limits: Chat unlimited +/ +Completions unlimited +/ +Codex 5h"
+                               text)))))))
   (it "shows legacy unlimited rows and short notes without a quota number"
       (let [decode @#'vis/provider-limits<-wire
             report (decode {"status" "ok"
                             "dynamic" {"limits" [{"label" "Chat" "is_unlimited" true}
                                                   {"label" "Weekly" "note" "Ready after reset"}]}})
-            db {:provider-limits {:provider-id :openai-codex :report report}}]
-        (expect (= "Chat unlimited / Weekly Ready after reset"
-                   (#'footer/generic-limits-footer-text db :openai-codex 0)))))
+            db {:session-model-pref {:provider "openai-codex"}
+                :provider-limits {:provider-id :openai-codex :report report}}
+            frame (cap/capture! {:cols 80
+                                 :rows 3
+                                 :paint! (fn [{:keys [g]}]
+                                           (footer/draw-footer! g db 0 80 0))})]
+        (expect (nil? (:error frame)))
+        (expect (re-find #"Limits: Chat unlimited +/ +Weekly Ready after reset"
+                         (cap/frame-text frame)))))
   (it
     "shows Codex dynamic quota windows in the limits row"
     (let [build-limits-segments
@@ -251,8 +267,7 @@
                   0
                   [{:text "Codex 5h" :group-label "Codex" :grouped-text "5h"}
                    {:text "Codex 7d" :group-label "Codex" :grouped-text "7d"}
-                   {:text "Premium 0"}]
-                   false))))
+                   {:text "Premium 0"}]))))
   (it "renders the gateway :git fact even when the top-level root was lost"
       ;; A stale tab snapshot can null the denormalized `:workspace/root`, but the
       ;; git fact still rides on the session's `:workspace` record — the footer

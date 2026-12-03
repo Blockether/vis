@@ -431,15 +431,13 @@
       (when (and label (every? #(= label (:group-label %)) cells)) label))))
 
 (defn- format-generic-limit-rows
-  "Fit the cells and one reset stamp in the footer. Keep legacy rows in wire order."
-  [now-ms rows is-legacy?]
+  "Fit the gateway's compact cells and one reset stamp in the footer."
+  [now-ms rows]
   (let [grouped
         (take 3 rows)
 
         cells
-        (cond is-legacy? rows
-              (shared-quota-label grouped) grouped
-              :else (take 2 rows))
+        (if (shared-quota-label grouped) grouped (take 2 rows))
 
         group-label
         (shared-quota-label cells)
@@ -471,12 +469,10 @@
   (let [report
         (report-for-current-provider db provider)
 
-        {:keys [footer-cells legacy-footer-cells]}
-        (:dynamic report)]
+        cells
+        (get-in report [:dynamic :footer-cells])]
 
-    (cond (seq footer-cells) (format-generic-limit-rows now-ms footer-cells false)
-          (seq legacy-footer-cells) (format-generic-limit-rows now-ms legacy-footer-cells true)
-          :else (limits-status-text db provider))))
+    (if (seq cells) (format-generic-limit-rows now-ms cells) (limits-status-text db provider))))
 
 ;;; ── Segment list ───────────────────────────────────────────────────────────
 (comment
@@ -650,6 +646,22 @@
                             (max 0 (- (long now-ms) (long (get goal "updated_at"))))
                             0))))
 
+(defn- legacy-limit-segments
+  "Keep the report order. Drop optional rows whole before clipping a quota number."
+  [now-ms cells]
+  (let [has-quota? (some :has-number? cells)
+        reset (first (keep-indexed (fn [index cell]
+                                     (when-let [stamp (limit-reset-text now-ms cell)]
+                                       [index stamp]))
+                                   cells))]
+    (into [{:text "Limits:" :fg t/footer-fg :region :left :priority 1 :join-right? true}]
+          (map-indexed (fn [index {:keys [text has-number?]}]
+                         {:text (str text (when (= index (first reset)) (str " " (second reset))))
+                          :fg t/footer-fg
+                          :region :left
+                          :priority (if (or has-number? (and (not has-quota?) (zero? index))) 1 2)}))
+          cells)))
+
 (defn- build-limits-segments
   "Cached quota information and the goal state are plain text. The
    agent dock above the prompt shows the team, so the footer does not repeat it."
@@ -657,14 +669,19 @@
   (let [provider
         (session-effective-provider db)
 
-        text
-        (when provider (generic-limits-footer-text db provider now-ms))]
+        legacy-cells
+        (get-in (report-for-current-provider db provider) [:dynamic :legacy-footer-cells])
 
-    (into (cond-> [{:text
-                    (if text (str "Limits: " (str/replace text #"^limits: " "") " ") "Limits ")
-                    :fg t/footer-fg
-                    :region :left
-                    :priority 1}]
+        limit-segs
+        (if (seq legacy-cells)
+          (legacy-limit-segments now-ms legacy-cells)
+          (let [text (when provider (generic-limits-footer-text db provider now-ms))]
+            [{:text (if text (str "Limits: " (str/replace text #"^limits: " "") " ") "Limits ")
+              :fg t/footer-fg
+              :region :left
+              :priority 1}]))]
+
+    (into (cond-> limit-segs
             (app-surfaces/apps-marker db)
             (conj {:text (app-surfaces/apps-marker db)
                    :fg t/footer-fg-muted
@@ -786,13 +803,17 @@
 
 (defn- region-spans [segments region] (filterv #(= region (:region %)) segments))
 
-(defn- separator-before [span separator] (if (:join-left? span) " " separator))
+(defn- separator-before
+  [spans ^long index span separator]
+  (cond (zero? index) ""
+        (or (:join-left? span) (:join-right? (nth spans (dec index)))) " "
+        :else separator))
 
 (defn- spans-width
   [spans separator]
   (reduce (fn [w [i span]]
             (+ (long w)
-               (if (zero? (long i)) 0 (p/display-width (separator-before span separator)))
+               (p/display-width (separator-before spans (long i) span separator))
                (p/display-width (:text span))))
           0
           (map-indexed vector spans)))
@@ -912,7 +933,7 @@
                       c
                       (do (p/clear-styles! g)
                           (p/set-colors! g t/footer-fg-muted t/terminal-bg)
-                          (let [separator (separator-before s separator)]
+                          (let [separator (separator-before spans (long i) s separator)]
                             (p/put-str! g c row separator)
                             (+ (long c) (p/display-width separator)))))]
               (if (:kind s)
