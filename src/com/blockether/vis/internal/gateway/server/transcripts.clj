@@ -169,6 +169,9 @@
     :activity/revision-conflict
     (http/error-response 409 "activity_changed" (ex-message error))
 
+    :activity/invalid-projection
+    (http/error-response 500 "invalid_activity_projection" (ex-message error))
+
     (throw error)))
 
 (defn- activity-page-handler
@@ -179,42 +182,57 @@
       (http/error-response 404 "activity_not_found" "Activity history not found in this session"))
     (catch clojure.lang.ExceptionInfo error (activity-error-response error))))
 
+(defn- export-projection [page aid after]
+  (when-let [{:keys [history] :as projection} (activity-contract/from-wire (wire/->wire page))]
+    (let [{:keys [id next-after]} history]
+      (when (and (= aid id) (= after (:after history)) (or (nil? next-after) (> next-after after)))
+        projection))))
+
+(defn- abort-activity-export!
+  [^OutputStream output message]
+  ;; Clients reject a marked stream even if an adapter closes it without an error.
+  (.write output (util/utf8 "\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n"))
+  (throw (java.io.IOException. ^String message)))
+
+(defn- write-activity-export!
+  [^OutputStream output sid aid revision projection]
+  (loop [current projection
+         first? true]
+    (let [text (activity-contract/copy-text current)
+          chunk (if first? text (subs text (count "ACTIVITY")))]
+      (.write output (util/utf8 chunk)))
+    (.flush output)
+    (when-let [after (get-in current [:history :next-after])]
+      (let [page (try (persistance/db-activity-page (lp/db-info) sid aid {:after after})
+                      (catch Exception _
+                        (abort-activity-export! output "Activity history could not be read")))]
+        (when-not (= revision (get-in page [:history :revision]))
+          (abort-activity-export! output "Activity changed during export"))
+        (recur (or (export-projection page aid after)
+                   (abort-activity-export! output "Activity history could not be read"))
+               false)))))
+
 (defn- activity-export-handler
   "Stream complete redacted history one page at a time. Never mix revisions or build
    the full export in gateway memory; an interrupted export must be retried."
   [request]
-  (try (let [{:keys [sid aid page]} (activity-page-request request true)]
-         (if page
-           {:status 200
-            :headers {"Content-Type" "text/plain; charset=utf-8"
-                      "Content-Disposition" (str "attachment; filename=\"activity-" aid ".txt\"")
-                      "X-Vis-Activity-Revision" (str (get-in page [:history :revision]))}
-            :body
-            (reify
-              ring-protocols/StreamableResponseBody
-                (write-body-to-stream [_ _ output]
-                  (let [revision (get-in page [:history :revision])]
-                    (loop [current page
-                           first? true]
-
-                      (when-not (= revision (get-in current [:history :revision]))
-                        (.write ^OutputStream output
-                                (util/utf8
-                                  "\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n"))
-                        (throw (java.io.IOException. "Activity changed during export")))
-                      (let [text (activity-contract/copy-text (activity-contract/from-wire
-                                                                (wire/->wire current)))
-                            ^String chunk (if first? text (subs text (count "ACTIVITY")))]
-
-                        (.write ^OutputStream output (util/utf8 chunk)))
-                      (.flush ^OutputStream output)
-                      (when-let [after (get-in current [:history :next-after])]
-                        (recur (persistance/db-activity-page (lp/db-info) sid aid {:after after})
-                               false))))))}
-           (http/error-response 404
-                                "activity_not_found"
-                                "Activity history not found in this session")))
-       (catch clojure.lang.ExceptionInfo error (activity-error-response error))))
+  (try
+    (let [{:keys [sid aid page]} (activity-page-request request true)]
+      (if page
+        (let [projection (or (export-projection page aid 0)
+                             (throw (ex-info "Activity history could not be read"
+                                             {:type :activity/invalid-projection})))
+              revision (get-in projection [:history :revision])]
+          {:status 200
+           :headers {"Content-Type" "text/plain; charset=utf-8"
+                     "Content-Disposition" (str "attachment; filename=\"activity-" aid ".txt\"")
+                     "X-Vis-Activity-Revision" (str revision)}
+           :body (reify
+                   ring-protocols/StreamableResponseBody
+                     (write-body-to-stream [_ _ output]
+                       (write-activity-export! output sid aid revision projection)))})
+        (http/error-response 404 "activity_not_found" "Activity history not found in this session")))
+    (catch clojure.lang.ExceptionInfo error (activity-error-response error))))
 
 (def handlers
   "Handlers for this namespace's routes, keyed by the gateway contract's `[method path]`."

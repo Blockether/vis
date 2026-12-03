@@ -21,6 +21,50 @@
       (fn []
         (try (f sid registry) (finally (#'state/drop-session! sid)))))))
 
+(defdescribe
+  activity-replay-fallback-test
+  (it
+    "stamps old journal and replay rows and replaces a running headline"
+    (with-replay
+      (fn [sid registry]
+        (let [row
+              {:id "read-1" :operation "cat" :summary "source" :state "running"}
+
+              receipt
+              (fn [r]
+                {:state (:state r) :rows [r]})
+
+              headline
+              (fn [frame]
+                (get-in frame ["activity" "rows" 0 "fallback" "headline"]))]
+
+          (binding [store/*inline-max-bytes* 0]
+            (expect (= "Reading"
+                       (headline (state/append-event! sid
+                                                      "block.activity"
+                                                      {:form-index 0 :activity (receipt row)}))))
+            (let [descriptor (first (get-in @registry [sid :events]))
+                  file (::store/file descriptor)
+                  legacy
+                  (update-in (store/read-event descriptor) ["activity" "rows" 0] dissoc "fallback")]
+
+              (with-open [out (java.io.FileOutputStream. ^String file)]
+                (.write out ^bytes (storage-codec/encode legacy)))
+              (expect (= "Reading" (headline (first (state/events-since sid 0)))))
+              (let [{:keys [descriptors]} (state/subscribe-replay! sid
+                                                                   "activity" (fn [_])
+                                                                   0 :full)]
+                (expect (= "Reading"
+                           (headline (first (:events (state/read-replay-page! sid descriptors)))))))
+              (state/ingest-mirrored-event! sid
+                                            true
+                                            (-> legacy
+                                                (assoc-in ["activity" "state"] "failed")
+                                                (assoc-in ["activity" "rows" 0 "state"] "failed")
+                                                (assoc-in ["activity" "rows" 0 "fallback"]
+                                                          {"headline" "Reading"})))
+              (expect (= "Read failed" (headline (last (state/events-since sid 0))))))))))))
+
 (defdescribe reads-disk-and-deletes-rotated-files-test
              (it "reads disk and deletes rotated files"
                  (with-replay

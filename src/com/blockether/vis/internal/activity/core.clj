@@ -459,6 +459,60 @@
     (or (presenter/shell-receipt-presentation [row]) presentation)
     presentation))
 
+(defn stamp-fallbacks
+  "Refresh display text on a projected receipt, including rows from older stores."
+  [projection]
+  (let [wire?
+        (contains? projection "rows")
+
+        k
+        (if wire? name identity)]
+
+    (letfn
+      [(stamp [row]
+         (let [fallback
+               (k :fallback)
+
+               children
+               (k :children)]
+
+           (cond-> (if (get row (k :presentation))
+                     (dissoc row fallback)
+                     (let [[operation owner state summary]
+                           (map #(get row (k %)) [:operation :presenter :state :summary])
+
+                           text
+                           (presenter/fallback (enum-name operation)
+                                               (enum-name owner)
+                                               (enum-name state)
+                                               summary)]
+
+                       (assoc row fallback (if wire? (wire/->wire text) text))))
+             (seq (get row children))
+             (update children #(mapv stamp %)))))]
+      (update projection (k :rows) #(mapv stamp %)))))
+
+(defn settle-inline
+  "Close an old inline receipt left running when its stored form ended."
+  [{:keys [counts history] :as projection} outcome]
+  (let [running (long (or (:running counts) 0))]
+    (if (or history (zero? running))
+      projection
+      (letfn [(settle [row]
+                (cond-> row
+                  (= "running" (enum-name (:state row)))
+                  (assoc :state (name outcome))
+
+                  (seq (:children row))
+                  (update :children #(mapv settle %))))]
+        (-> projection
+            (assoc :state (name outcome))
+            (update :counts
+                    #(-> %
+                         (assoc :running 0)
+                         (update outcome (fnil + 0) running)))
+            (update :rows #(mapv settle %)))))))
+
 (defn- presentation-row
   [{:keys [id sequence operation presenter classification state summary group-token argument-key
            read-key handle-id resources duration-ms result-summary error-summary evidence children
@@ -478,10 +532,6 @@
 
     (:presentation row)
     (assoc :presentation (current-presentation row))
-
-    (nil? (:presentation row))
-    (assoc :fallback
-      (presenter/fallback (enum-name operation) (enum-name presenter) (enum-name state) summary))
 
     argument-key
     (assoc :argument-key argument-key)
@@ -524,6 +574,6 @@
    placeholder instead of the picture the human watched."
   [state]
   (let [state (snapshot state)]
-    {:state (enum-name (:state state))
-     :counts (:counts state)
-     :rows (mapv presentation-row (:rows state))}))
+    (stamp-fallbacks {:state (enum-name (:state state))
+                      :counts (:counts state)
+                      :rows (mapv presentation-row (:rows state))})))

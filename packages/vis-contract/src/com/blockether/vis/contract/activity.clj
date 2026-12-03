@@ -76,6 +76,11 @@
                      true))
                  blocks))))
 
+(defn fallback-object?
+  "True when text can be sent as the fallback object."
+  [text]
+  (document/valid-json? "activity" "fallback/properties/object" text))
+
 (defn valid-presentation?
   "Admit complete content and non-nested sections with brief headlines and summaries."
   [value]

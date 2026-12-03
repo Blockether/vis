@@ -2,7 +2,7 @@
 // #212: removing the toolbar must not lose independently retained histories.
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { renderSessionScreen } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 import {
   groupedActivityHistoryPage,
   GROUPED_ACTIVITY_HISTORY_IDS as ids,
@@ -73,5 +73,43 @@ it.each([false, true])('loads grouped history without bulk controls (failure: %s
     fireEvent.click(await screen.findByRole('button', { name: /Read ×7/ }));
     expect(await screen.findByText('review-3-3.clj')).toBeVisible();
     expect(screen.getByText('review-1-1.clj')).toBeVisible();
+  }
+});
+
+it('copies a partial receipt through the session gateway export', async () => {
+  const activity = groupedActivityHistoryPage(ids[2]);
+  const text = 'ACTIVITY\n\nRetained activity from the gateway';
+  const activityExport = vi.fn().mockResolvedValue({ text: async () => text });
+  const activityPage = vi.fn();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  try {
+    renderSessionScreen({
+      session: sessionFixture({ id: 'copy-session' }),
+      client: {
+        activityExport,
+        activityPage,
+        cachedRunningTurn: () => ({
+          turn: {
+            id: 'copy-turn', request: 'Inspect activity', answer: '', status: 'running',
+            startedAt: Date.now(),
+            iterations: [{
+              id: 'copy-iteration', position: 1,
+              forms: [{ block_id: 0, source: 'inspect_run()', activity }],
+            }],
+          },
+          seq: 42,
+        }),
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy activity' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(text));
+    expect(activityExport).toHaveBeenCalledExactlyOnceWith(
+      'copy-session', activity.history!.id, expect.any(AbortSignal), activity.history!.revision,
+    );
+    expect(activityPage).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

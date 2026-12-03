@@ -9420,6 +9420,27 @@
 
 (defdescribe
   transcript-iteration-wire-test
+  (it "stamps old inline receipts and replaces a stale headline when their form ends"
+      (let [iteration
+            {:forms [{:success? true
+                      :activity {:state "succeeded"
+                                 :rows [{:operation "grep" :summary "source" :state "succeeded"}]}}
+                     {:error {:message "Cannot read source"}
+                      :activity {:state "running"
+                                 :counts {:running 1 :failed 0}
+                                 :rows [{:operation "cat"
+                                         :summary "source"
+                                         :state "running"
+                                         :fallback {:headline "Reading"}}]}}]}
+
+            [done failed]
+            (map :activity (:forms (#'state/with-display-iteration iteration)))]
+
+        (expect (= {:headline "Searched" :object "source"} (get-in done [:rows 0 :fallback])))
+        (expect (= "failed" (get-in failed [:rows 0 :state])))
+        (expect (= {:running 0 :failed 1} (:counts failed)))
+        (expect (= {:headline "Read failed" :object "source"}
+                   (get-in failed [:rows 0 :fallback])))))
   (it "keeps typed history and removes provider prose, including an empty presentation"
       (doseq [blocks [[]
                       [{"id" "answer-1" "type" "conversation" "phase" "answer" "text" "Ready."}]]]

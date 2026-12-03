@@ -1418,32 +1418,42 @@ function operationCount(activity: ActivityProjection): number {
   );
 }
 
+type LoadedActivity = { receipt: ActivityProjection; sameRevision: boolean };
+
 /** One source, read whole: the band holds every retained operation, never a page of them. */
 function ActivityHistoryThread({
   activities,
   historyKey,
   isOpen,
+  loaded,
+  setLoaded,
 }: {
   activities: ActivityProjection[];
   historyKey: string;
   isOpen: boolean;
+  loaded: Array<LoadedActivity | undefined>;
+  setLoaded: React.Dispatch<React.SetStateAction<Array<LoadedActivity | undefined>>>;
 }) {
   const source = useContext(ActivityHistoryContext);
-  const [loaded, setLoaded] = useState<Array<ActivityProjection | undefined>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  // A retained history only ever grows, so a live revision re-reads the tail rather than
-  // blanking the operations already on screen; another source does invalidate them (#233).
-  const sourceKey = activities.map((activity) => activity.history?.id ?? 'inline').join(':');
-  const [seenSourceKey, setSeenSourceKey] = useState(sourceKey);
-  if (seenSourceKey !== sourceKey) {
-    setSeenSourceKey(sourceKey);
-    setLoaded([]);
-    setBusy(false);
-    setError('');
-  }
-  const pages = activities.map((activity, index) => loaded[index] ?? activity);
+  const pages = activities.map((activity, index) => {
+    const cached = loaded[index]?.receipt;
+    if (!cached || (activity.history?.after === 0 && activity.history.next_after === null)) {
+      return activity;
+    }
+    const revision = activity.history?.revision ?? 0;
+    if ((cached.history?.revision ?? 0) > revision) return cached;
+    // Keep the loaded tail, but show updated rows from the new receipt immediately.
+    const latest = new Map(activity.rows.map((row) => [row.id, row]));
+    const rows = cached.rows.map((row) => {
+      const current = latest.get(row.id);
+      latest.delete(row.id);
+      return current ?? row;
+    });
+    return { ...activity, rows: [...rows, ...latest.values()], history: cached.history };
+  });
   const page = mergeActivity(pages);
   // What the source still holds back, and what this screen is still short of.
   const incomplete = activities.some(
@@ -1458,6 +1468,7 @@ function ActivityHistoryThread({
     let rows: ActivityProjection['rows'] = start.after === 0 ? activities[index].rows : [];
     let after = start.after === 0 ? start.next_after : 0;
     let history = start;
+    let sameRevision = true;
     while (after !== null) {
       const result = await source.load(start.id, after, '', signal);
       if (signal.aborted) return;
@@ -1470,6 +1481,7 @@ function ActivityHistoryThread({
         throw new Error('Activity changed. Reload operations to view its latest history.');
       }
       rows = [...rows, ...result.rows];
+      sameRevision = sameRevision && next.revision === start.revision;
       history = next;
       after = next.next_after;
     }
@@ -1477,7 +1489,7 @@ function ActivityHistoryThread({
     const complete = { ...activities[index], rows, history: { ...history, after: 0 } };
     setLoaded((current) => {
       const merged = [...current];
-      merged[index] = complete;
+      merged[index] = { receipt: complete, sameRevision };
       return merged;
     });
   };
@@ -1538,6 +1550,19 @@ export function ActivityPanel({
   const [copyError, setCopyError] = useState('');
   const source = useContext(ActivityHistoryContext);
   const activities = Array.isArray(input) ? input : input ? [input] : [];
+  const [loaded, setLoaded] = useState<Array<LoadedActivity | undefined>>([]);
+  const sourceKey = activities.map((activity) => activity.history?.id ?? 'inline').join(':');
+  const [seenSourceKey, setSeenSourceKey] = useState(sourceKey);
+  if (seenSourceKey !== sourceKey) {
+    setSeenSourceKey(sourceKey);
+    setLoaded([]);
+  }
+  const copyReceipts = activities.map((activity, index) => {
+    const cached = loaded[index];
+    const history = cached?.receipt.history;
+    return cached?.sameRevision && history && history.id === activity.history?.id &&
+      history.revision === activity.history.revision ? cached.receipt : activity;
+  });
   const activity = mergeActivity(activities);
   const total = activities.reduce((sum, activity) => sum + operationCount(activity), 0);
   const hasHistory = activities.some((activity) => activity.history);
@@ -1581,7 +1606,7 @@ export function ActivityPanel({
           key={historyKey}
           value={
             hasHistory
-              ? (signal) => activityHistoryCopyText(activities, source?.exportText, signal)
+              ? (signal) => activityHistoryCopyText(copyReceipts, source?.exportText, signal)
               : activityCopyText(activity)
           }
           label="Copy activity"
@@ -1597,7 +1622,14 @@ export function ActivityPanel({
       )}
       <div hidden={!open}>
         {hasHistory ? (
-          <ActivityHistoryThread historyKey={historyKey} activities={activities} isOpen={open} />
+          <ActivityHistoryThread
+            key={sourceKey}
+            historyKey={historyKey}
+            activities={activities}
+            isOpen={open}
+            loaded={loaded}
+            setLoaded={setLoaded}
+          />
         ) : (
           <ActivityThread activity={activity} />
         )}

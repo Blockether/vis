@@ -49,6 +49,58 @@
 
 (defn- handler [symbol] (ns-resolve 'com.blockether.vis.internal.gateway.server.transcripts symbol))
 
+(defdescribe export-projection-validation-test
+  (it "keeps a write whose summary contains only a non-breaking space"
+      (let [store (h/store)
+            sid (h/store-session! store {})
+            aid (str (random-uuid))
+            ctx (event/context)
+            invocation (event/invocation ctx nil)
+            details {:operation :write :label "\u00a0"}
+            request {:path-params {:sid (str sid) :aid aid}}]
+        (db/db-activity-apply! store sid aid (event/start-event ctx invocation details))
+        (db/db-activity-apply! store sid aid (event/terminal-event ctx invocation
+                                               (assoc details :outcome :succeeded
+                                                      :started-at-ms (System/currentTimeMillis))))
+        (with-redefs [lp/db-info (constantly store)]
+          (let [page ((handler 'activity-page-handler) request)
+                row (-> page :body wire/parse-json contract/from-wire :rows first)
+                export ((handler 'activity-export-handler) request)]
+            (expect (= "\u00a0" (:summary row)))
+            (expect (= {:headline "Wrote"} (:fallback row)))
+            (expect (= 200 (:status export)))
+            (with-open [out (ByteArrayOutputStream.)]
+              (ring-protocols/write-body-to-stream (:body export) export out)
+              (expect (str/includes? (.toString out "UTF-8") "write [succeeded]")))))))
+  (it "returns an error when the first export page is invalid"
+      (with-redefs [lp/db-info (constantly nil)
+                    db/db-activity-page (constantly {:rows [{:operation "write"}]})]
+        (let [export ((handler 'activity-export-handler)
+                      {:path-params {:sid (str (random-uuid)) :aid (str (random-uuid))}})]
+          (expect (= 500 (:status export)))
+          (expect (= "invalid_activity_projection"
+                     (get-in (wire/parse-json (:body export)) ["error" "type"]))))))
+  (it "marks and aborts the export when a later page is invalid at the same revision"
+      (let [store (h/store)
+            sid (h/store-session! store {})
+            aid (str (random-uuid))
+            ctx (event/context)]
+        (doseq [n (range 33)] (add-operation! store sid aid ctx n))
+        (let [read-page db/db-activity-page]
+          (with-redefs [lp/db-info (constantly store)
+                        db/db-activity-page (fn [store sid aid opts]
+                                              (cond-> (read-page store sid aid opts)
+                                                (:after opts) (assoc :rows [{}])))]
+            (let [export ((handler 'activity-export-handler)
+                          {:path-params {:sid (str sid) :aid aid}})]
+              (expect (= 200 (:status export)))
+              (with-open [out (ByteArrayOutputStream.)]
+                (expect (= "Activity history could not be read"
+                           (try (ring-protocols/write-body-to-stream (:body export) export out)
+                                nil
+                                (catch IOException error (ex-message error)))))
+                (expect (str/includes? (.toString out "UTF-8") "INCOMPLETE EXPORT")))))))))
+
 (defdescribe
   activity-history-routes-test
   ;; Regression #212: an embedded page is not a complete copy of a large history.

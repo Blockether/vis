@@ -448,20 +448,18 @@ describe('complete Activity presentation content', () => {
 });
 
 describe('complete retained Activity copy', () => {
-  it('joins complete and partial exports and inline text in form order', async () => {
+  it('joins cached and inline text with partial exports in form order', async () => {
     const complete = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[0]);
     const inline = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[1]);
     delete inline.history;
     const tail = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[2], 2);
     const exportText = vi.fn()
-      .mockResolvedValueOnce('ACTIVITY\n\nFirst export')
       .mockResolvedValueOnce('ACTIVITY\n\nLast export');
     const signal = new AbortController().signal;
     expect(await activityHistoryCopyText([complete, inline, tail], exportText, signal)).toBe(
-      'ACTIVITY\n\nFirst export' + activityCopyText(inline).slice('ACTIVITY'.length) + '\n\nLast export',
+      activityCopyText(complete) + activityCopyText(inline).slice('ACTIVITY'.length) + '\n\nLast export',
     );
     expect(exportText.mock.calls).toEqual([
-      [complete.history!.id, complete.history!.revision, signal],
       [tail.history!.id, tail.history!.revision, signal],
     ]);
   });
@@ -478,7 +476,7 @@ describe('complete retained Activity copy', () => {
       .mockResolvedValueOnce('ACTIVITY\n\nFirst export')
       .mockRejectedValueOnce(new Error('Activity changed.'));
     await expect(activityHistoryCopyText(
-      GROUPED_ACTIVITY_HISTORY_IDS.slice(0, 2).map((id) => groupedActivityHistoryPage(id)),
+      GROUPED_ACTIVITY_HISTORY_IDS.slice(0, 2).map((id) => groupedActivityHistoryPage(id, 2)),
       exportText,
       new AbortController().signal,
     )).rejects.toThrow('Activity changed.');
@@ -500,6 +498,7 @@ describe('settling a snapshot its form outlived', () => {
     signal: 'verification',
     state,
     summary: id,
+    fallback: { headline: state === 'running' ? 'Running tests' : 'Ran tests' },
     resources: [],
     evidence: [],
     ...(children ? { children } : {}),
@@ -525,6 +524,9 @@ describe('settling a snapshot its form outlived', () => {
     });
     expect(settled.rows.map((each) => each.state)).toEqual(['succeeded', outcome]);
     expect(settled.rows[1].children?.[0].state).toBe(outcome);
+    expect(settled.rows[0].fallback?.headline).toBe('Ran tests');
+    expect(settled.rows[1].fallback).toBeUndefined();
+    expect(settled.rows[1].children?.[0].fallback).toBeUndefined();
     // The wire snapshot stays untouched.
     expect(snapshot.counts.running).toBe(2);
     expect(snapshot.rows[1].state).toBe('running');

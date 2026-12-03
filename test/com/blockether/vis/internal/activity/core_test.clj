@@ -80,7 +80,7 @@
         (expect (= {:headline "Patching" :object "src/main.clj"} (:fallback start)))
         (expect (= {:headline "Patch refused" :object (:summary failure)} (:fallback failure)))
         (expect (= {:headline "Wrote" :object "notes.txt"} (:fallback done)))
-        (expect (= "Copying" (get-in stopped [:fallback :headline])))))
+        (expect (= "Cancelled" (get-in stopped [:fallback :headline])))))
   (it "uses the raw name for an extension and does not repeat it as the object"
       (let [ctx
             (event/context)

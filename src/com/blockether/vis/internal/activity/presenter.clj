@@ -49,18 +49,11 @@
           (subs text (count "running: "))
           text)]
 
-    (cond-> {:headline (if verbs
-                         (nth verbs
-                              (case state
-                                "failed"
-                                2
-
-                                "succeeded"
-                                1
-
-                                0))
-                         operation)}
-      (and (not (str/blank? object)) (not= op (str/lower-case object)))
+    (cond-> {:headline (cond
+                         (= "cancelled" state) "Cancelled"
+                         verbs (nth verbs (case state "failed" 2 "succeeded" 1 0))
+                         :else operation)}
+      (and (not= op (str/lower-case object)) (contract/fallback-object? object))
       (assoc :object object))))
 
 (defn row-summary

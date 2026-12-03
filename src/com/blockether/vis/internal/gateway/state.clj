@@ -20,6 +20,7 @@
     [com.blockether.vis.internal.config.scoped :as scoped]
     [com.blockether.vis.contract.gateway :as gateway-contract]
     [com.blockether.vis.contract.voice :as voice-contract]
+    [com.blockether.vis.internal.activity.core :as activity]
     [com.blockether.vis.internal.attachment.storage :as attachment-storage]
     [com.blockether.vis.internal.attachment.core :as attachments]
     [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -1086,9 +1087,19 @@
                   {:type ::replay-unavailable :floor (:next-seq entry 0)}
                   e)))
 
+(defn- with-activity-fallbacks
+  [event]
+  (if (and (= "block.activity" (get event "type")) (map? (get event "activity")))
+    (update event "activity" activity/stamp-fallbacks)
+    event))
+
+(defn- read-activity-event
+  [descriptor]
+  (with-activity-fallbacks (event-store/read-event descriptor)))
+
 (defn- read-replay-descriptors!
   [sid entry descriptors]
-  (try (mapv event-store/read-event descriptors)
+  (try (mapv read-activity-event descriptors)
        (catch Exception e (drop-replay! sid entry e))))
 
 (defn- read-replay!
@@ -1115,7 +1126,7 @@
   (try (mapv (fn [descriptor]
                (if (> (frame-bytes descriptor) (long *replay-page-bytes*))
                  (gateway-contract/elided-event descriptor "replay_unavailable")
-                 (event-store/read-event descriptor)))
+                 (read-activity-event descriptor)))
              page)
        (catch Exception e
          (drop-replay! sid entry e))))
@@ -1306,11 +1317,12 @@
                    (journal/next-seq! sid (:next-seq before 0))
 
                    event
-                   (gateway-contract/stamp-session-event canonical-payload
-                                                         (str sid)
-                                                         n
-                                                         (util/now-ms)
-                                                         (wire/->wire type))
+                   (with-activity-fallbacks
+                     (gateway-contract/stamp-session-event canonical-payload
+                                                           (str sid)
+                                                           n
+                                                           (util/now-ms)
+                                                           (wire/->wire type)))
 
                    descriptor
                    (when (or store? (materialized-transient? event))
@@ -1388,7 +1400,7 @@
         (let [type (get event "type")
               tid (get event "turn_id")
               n (journal/next-seq! sid (:next-seq before 0))
-              ev (assoc event "seq" n)
+              ev (with-activity-fallbacks (assoc event "seq" n))
               terminal? (contains? #{"turn.completed" "turn.failed" "turn.cancelled"} type)
               descriptor (when (or store? (materialized-transient? ev))
                            (event-store/write-event! ev))
@@ -3175,6 +3187,23 @@
          (filterv #(= "queued" (:status %)))
          wire/canonical)))
 
+(defn- with-display-form
+  [{:keys [error timeout?] :as row}]
+  (cond-> (form/with-display row)
+    (:activity row)
+    (update :activity
+            (fn [receipt]
+              (let [outcome (if (and error
+                                     (not timeout?)
+                                     (not (contains? #{:vis/interrupted "vis/interrupted"
+                                                       ":vis/interrupted"}
+                                                     (:type error)))
+                                     (not= "java.lang.InterruptedException"
+                                           (or (:message error) error)))
+                              :failed
+                              :cancelled)]
+                (activity/stamp-fallbacks (activity/settle-inline receipt outcome)))))))
+
 (defn- with-display-iteration
   "Attach channel display projections absent from the durable store, and leave out
    request health: per-request token provenance no channel renders, which every
@@ -3187,7 +3216,7 @@
     (dissoc :assistant-prose)
 
     (seq (:forms iteration))
-    (update :forms #(mapv form/with-display %))
+    (update :forms #(mapv with-display-form %))
 
     (map? (:error iteration))
     (update :error assoc

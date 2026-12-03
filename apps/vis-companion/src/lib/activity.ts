@@ -556,11 +556,13 @@ export function settleActivity(
 ): ActivityProjection {
   const running = activity.counts.running;
   if (running === 0) return activity;
-  const settleRow = (row: ActivityRow): ActivityRow => ({
-    ...row,
-    ...(row.state === 'running' ? { state: outcome } : {}),
-    ...(row.children ? { children: row.children.map(settleRow) } : {}),
-  });
+  const settleRow = (row: ActivityRow): ActivityRow => {
+    const next = { ...row, ...(row.children ? { children: row.children.map(settleRow) } : {}) };
+    if (row.state !== 'running') return next;
+    // This local repair has no terminal receipt. Do not present an old running headline.
+    delete next.fallback;
+    return { ...next, state: outcome };
+  };
   return {
     ...activity,
     state: outcome,
@@ -694,10 +696,11 @@ export async function activityHistoryCopyText(
   const append = async (activity: ActivityProjection) => {
     signal.throwIfAborted();
     const history = activity.history;
-    if (history && !exportText && (history.after > 0 || history.next_after !== null)) {
+    const missing = history && (history.after > 0 || history.next_after !== null);
+    if (missing && !exportText) {
       throw new Error('Reconnect to copy the complete activity history.');
     }
-    const text = history && exportText
+    const text = missing && exportText
       ? await exportText(history.id, history.revision, signal)
       : activityCopyText(activity);
     // Each export includes its own header. Keep one header for the whole band.

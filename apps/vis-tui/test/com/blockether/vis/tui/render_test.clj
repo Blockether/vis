@@ -4646,6 +4646,7 @@
                                          :operation "grep"
                                          :signal "observation"
                                          :summary "source"
+                                         :fallback {:headline "Searched" :object "source"}
                                          :state "succeeded"}]}}]})
 
           render-text
@@ -4664,12 +4665,11 @@
           expanded
           (render-text {:vis.channel-tui/expand-all-details? true})]
 
-      (expect (not (str/includes? collapsed "grep source")))
+      (expect (not (str/includes? collapsed "Searched source")))
       (expect (not (str/includes? collapsed "answer = search()")))
       (expect (not (str/includes? collapsed "PYTHON")))
       (expect (not (str/includes? collapsed "one match")))
-      (expect (str/includes? expanded "grep source"))
-      (expect (not (str/includes? expanded "Searched source")))
+      (expect (str/includes? expanded "Searched source"))
       (expect (str/includes? expanded "answer = search()"))
       (expect (not (str/includes? expanded "PYTHON")))
       (expect (str/includes? expanded "RESULT")))))

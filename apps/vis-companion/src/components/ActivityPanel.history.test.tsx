@@ -57,6 +57,57 @@ it('copies all retained operations while collapsed, then opens the whole history
   expect(screen.getByText('Operation 1')).toBeVisible();
 });
 
+it('copies a loaded receipt without the network after it reaches the tail', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const load = vi.fn(async (_id: string, after: number) => page(after));
+  const exportText = vi.fn().mockRejectedValue(new Error('Offline'));
+  render(
+    <ActivityHistoryContext.Provider value={{ load, exportText }}>
+      <ActivityPanel activity={page()} />
+    </ActivityHistoryContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  expect(await screen.findByText('Operation 160')).toBeVisible();
+  const reads = load.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
+  await screen.findByRole('button', { name: 'Copied' });
+  expect(writeText.mock.calls[0][0]).toContain('Operation 1');
+  expect(writeText.mock.calls[0][0]).toContain('Operation 160');
+  expect(load).toHaveBeenCalledTimes(reads);
+  expect(exportText).not.toHaveBeenCalled();
+});
+
+it('replaces a cached running headline with the latest gateway headline', async () => {
+  const running = groupPage(ids[2]);
+  running.state = 'running';
+  running.counts = { running: 1, succeeded: 1, failed: 0, cancelled: 0 };
+  running.rows[0].state = 'running';
+  running.rows[0].fallback = { headline: 'Reading', object: 'canonical.clj' };
+  const load = vi.fn(async (_id: string, after: number) => groupPage(ids[2], after));
+  const source = { load };
+  const paint = (activity: typeof running) => (
+    <ActivityHistoryContext.Provider value={source}>
+      <ActivityPanel activity={activity} />
+    </ActivityHistoryContext.Provider>
+  );
+  const view = render(paint(running));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Read ×3/ }));
+  expect(await screen.findByText('review-3-3.clj')).toBeVisible();
+  expect(screen.getByText('Reading')).toBeVisible();
+  load.mockImplementation(() => new Promise(() => {}));
+  const failed = structuredClone(running);
+  failed.state = 'failed';
+  failed.counts = { running: 0, succeeded: 1, failed: 1, cancelled: 0 };
+  failed.history!.revision++;
+  failed.rows[0].state = 'failed';
+  failed.rows[0].fallback = { headline: 'Read failed', object: 'canonical.clj' };
+  view.rerender(paint(failed));
+  expect(screen.getByText('Read failed')).toBeVisible();
+  expect(screen.queryByText('Reading')).toBeNull();
+});
+
 it('keeps offline Copy available and explains how to retry incomplete history', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
