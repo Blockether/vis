@@ -3637,6 +3637,7 @@ class TurnAttachmentLink(TypedDict):
 class TurnTrace(TypedDict):
     iterations: list[dict[str, JSONValue]] | None
     prefix_revision: NotRequired[str]
+    trace_revision: NotRequired[str]
 
 
 class SessionUsageUsageExtensions(TypedDict):

@@ -4571,12 +4571,13 @@
   (try (when-let [turn-id (some-> tid str parse-uuid)]
          (let [db (lp/db-info)
                iterations (vec (persistance/db-list-session-turn-iterations db turn-id))
-               prefix? (and before (<= 1 (long before) (count iterations))
-                            (= revision (trace-revision iterations)))]
+               current (when revision (trace-revision iterations))
+               prefix? (and before (<= 1 (long before) (count iterations)) (= revision current))]
            (cond-> {:iterations (hydrated-turn-trace db (if prefix?
                                                           (subvec iterations 0 before)
                                                           iterations))}
-             prefix? (assoc :prefix-revision revision))))
+             prefix? (assoc :prefix-revision current)
+             (and current (not prefix?)) (assoc :trace-revision current))))
        (catch Throwable t
          (tel/log! :warn ["gateway: turn-trace hydration failed" tid (ex-message t)])
          nil)))

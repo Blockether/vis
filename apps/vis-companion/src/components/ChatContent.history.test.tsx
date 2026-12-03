@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage, AttachmentRail, earlierStepsPendingInView } from './ChatContent';
-import type { GatewayClient } from '../lib/gateway';
+import { GatewayClient } from '../lib/gateway';
 import { setStepsSummarized } from '../lib/transcript-display';
 import type { TranscriptIteration, TranscriptTurn } from '../lib/types';
 
@@ -72,6 +72,41 @@ describe('a windowed turn trace', () => {
     expect(screen.getByText('Newer streamed progress')).toBeVisible();
     expect(screen.queryByText('Latest progress')).toBeNull();
     expect(view.container.querySelector('[data-anchor="skip"]')).toBeNull();
+  });
+
+  it('keeps visible steps and offers a retry when the gateway cannot read the trace', async () => {
+    const near = stubNearness();
+    const fetchTrace = vi.fn()
+      .mockImplementationOnce(async () => Response.json({ iterations: null }))
+      .mockImplementationOnce(async () => Response.json({ iterations: [earliest, newest] }));
+    vi.stubGlobal('fetch', fetchTrace);
+    const client = new GatewayClient({ url: 'http://trace-failure.example.com' });
+    render(<AssistantMessage turn={{ ...turn, trace_revision: 'a' }} client={client} sid="s1" />);
+    near(true);
+    const retry = await screen.findByRole('button', { name: 'Try loading earlier steps again' });
+    expect(screen.getByText('Latest progress')).toBeVisible();
+    fireEvent.click(retry);
+    expect(await screen.findByText('Earlier progress')).toBeVisible();
+    expect(fetchTrace).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the fetched replacement on a transcript refresh of that revision', async () => {
+    const near = stubNearness();
+    const replacement = { ...newest, id: 'ir2', assistant_prose: 'Replacement suffix' };
+    const full = [earliest, replacement];
+    const fetchTrace = vi.fn(async () => Response.json({ iterations: full, trace_revision: 'b' }));
+    vi.stubGlobal('fetch', fetchTrace);
+    const client = new GatewayClient({ url: 'http://trace-refresh.example.com' });
+    const previous = { ...turn, trace_revision: 'a', iterations_offset: 1, iterations_total: 2 };
+    const view = render(<AssistantMessage turn={previous} client={client} sid="s1" />);
+    near(true);
+    expect(await screen.findByText('Earlier progress')).toBeVisible();
+    view.rerender(<AssistantMessage turn={{ ...previous, trace_revision: 'b', iterations: [replacement] }}
+      client={client} sid="s1" />);
+    expect(screen.getByText('Earlier progress')).toBeVisible();
+    expect(screen.getByText('Replacement suffix')).toBeVisible();
+    near(true);
+    expect(fetchTrace).toHaveBeenCalledOnce();
   });
 
   it('can open an earlier trace without an intersection observer', async () => {

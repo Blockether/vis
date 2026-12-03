@@ -101,10 +101,18 @@
                 (persistance/db-retry-session-turn! store tid {:status :running})
                 (dotimes [_ 3]
                   (h/store-iteration! store {:session-turn-id tid :code "pass" :assistant-prose "Replacement"}))
-                (let [replacement (:body (call handler :get trace-url))]
+                (persistance/db-update-session-turn! store tid {:status :success})
+                (let [new-page (:body (call handler :get (str base "/transcript?limit=1&iteration_limit=2")))
+                      replacement (read-prefix revision)
+                      full-replacement (:body (call handler :get trace-url))]
+                  (expect (document/valid-json? "gateway" "turn_trace" replacement))
                   (expect (= 3 (count (get replacement "iterations"))))
-                  (expect (not= full replacement))
-                  (expect (= replacement (read-prefix revision)))))))
+                  (expect (not= full full-replacement))
+                  (expect (= full-replacement (dissoc replacement "trace_revision")))
+                  (expect (seq (get replacement "trace_revision")))
+                  (expect (= (get-in new-page ["turns" 0 "trace_revision"])
+                             (get replacement "trace_revision")))
+                  (expect (not= revision (get replacement "trace_revision")))))))
           (finally (sqlite/db-close! store))))))
 
 (defdescribe session-inspect-response

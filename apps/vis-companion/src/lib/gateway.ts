@@ -6944,19 +6944,21 @@ export class GatewayClient {
     const revision = turn?.trace_revision;
     const before = turn?.iterations_offset;
     const query = revision && before ? `?before=${before}&trace_revision=${encodeURIComponent(revision)}` : '';
-    const response = await this.request<{ iterations?: TranscriptIteration[]; prefix_revision?: string }>(
+    const response = await this.request<{
+      iterations: TranscriptIteration[] | null; prefix_revision?: string; trace_revision?: string;
+    }>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/trace${query}`,
       undefined,
       signal,
     );
+    if (!Array.isArray(response.iterations)) throw new Error('Could not load turn steps.');
     const prefix = !!query && response.prefix_revision === revision;
-    const iterations = Array.isArray(response.iterations) ? response.iterations : [];
-    const rows = prefix ? iterations.concat(turn?.iterations ?? []) : iterations;
-    if (this.isSessionDeleted(sid) || (revision && !prefix)) return rows;
+    const rows = prefix ? response.iterations.concat(turn?.iterations ?? []) : response.iterations;
+    if (signal?.aborted || this.isSessionDeleted(sid)) return rows;
     const key = `${sid}\u0000${tid}`;
     this.turnTraces.delete(key);
-    this.turnTraces.set(key, { rows, revision });
+    this.turnTraces.set(key, { rows, revision: prefix ? revision : response.trace_revision });
     while (this.turnTraces.size > TURN_TRACE_CACHE_LIMIT) {
       const oldest = this.turnTraces.keys().next();
       if (oldest.done) break;

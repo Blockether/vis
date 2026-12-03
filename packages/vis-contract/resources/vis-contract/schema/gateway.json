@@ -15522,6 +15522,10 @@
         "prefix_revision": {
           "type": "string",
           "description": "Present only when iterations contains the requested prefix, for the matching trace_revision. An old gateway returns the full trace without this field."
+        },
+        "trace_revision": {
+          "type": "string",
+          "description": "Revision of the full trace returned instead of the requested prefix. Use it to keep these steps when a transcript window confirms the same revision."
         }
       },
       "required": [
