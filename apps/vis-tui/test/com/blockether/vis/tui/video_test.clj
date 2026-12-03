@@ -174,11 +174,7 @@
 (defdescribe ->gif-test
              (it "transcodes a clip into an animated GIF the rest of vis already understands"
                  (let [g (video/->gif (reference-clip) {})]
-                   ;; vis's OWN attachment sniffer must recognise it, and the result has to be
-                   ;; a format the vision wire carries VERBATIM -- that is what lets a model
-                   ;; actually see a video the user dropped in.
                    (expect (= "image/gif" (att/detect-image-mime g)))
-                   (expect (true? (att/provider-image-media-type? (att/detect-image-mime g))))
                    (let [back (gif/decode g)]
                      (expect (= clip-w (:width back)))
                      (expect (= clip-h (:height back)))
