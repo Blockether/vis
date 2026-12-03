@@ -26,6 +26,7 @@
     [com.blockether.vis.internal.bus :as bus]
     [com.blockether.vis.internal.gateway.wiring :as wiring]
     [com.blockether.vis.internal.docs.core :as docs]
+    [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
     [com.blockether.vis.internal.extension.core :as extension]
     [com.blockether.vis.internal.extension.client :as client-extensions]
     [com.blockether.vis.internal.gateway.discovery :as discovery]
@@ -2854,6 +2855,10 @@
      ;; process; once it exits the children reparent to init and leak.
      (try (binding [resources/*stop-reason* :session-close] (resources/shutdown!))
           (catch Throwable _ nil))
+     ;; Babashka package workers live only in this process, like the resources above.
+     (try (babashka-packages/close!)
+          (catch Throwable t
+            (tel/log! :warn ["gateway: Babashka extension shutdown failed" (ex-message t)])))
      (try (discovery/deregister-self! db) (catch Throwable _ nil))
      (reset! instance/server-state nil)
      (reset! live-app nil)

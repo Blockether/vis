@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.sandbox.scoped-policy :as scoped-policy]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.prompt :as prompt]
+            [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
             [com.blockether.vis.internal.extension.client :as client-extensions]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.manifest :as manifest]
@@ -342,6 +343,11 @@
   (let [ext-name (:ext/name ext)]
     (conj (filterv #(not= ext-name (:ext/name %)) exts) ext)))
 
+(defn- python-extension-row?
+  "True for a row that a Python extension catalog supplies."
+  [ext]
+  (contains? ext :ext/source-scope))
+
 (defn install-extension!
   "Register a validated extension into `environment` (per-env registration,
    distinct from the global-registry `register-extension!` defined earlier
@@ -401,7 +407,8 @@
                #(when-let [sid (:session-id environment)] (env/forget-session-defs! sid))]
               [:file-grant
                #(process-jail/release-grants! (:session-id environment)
-                                              (:grant-owner environment))]]]
+                                              (:grant-owner environment))]
+              [:babashka-extensions #(babashka-packages/stop! environment)]]]
        (try (run!)
             (catch Throwable t
               (tel/log! :warn
@@ -602,7 +609,8 @@
             ;; the same catalog below so a concurrent reload cannot change the check.
             catalog (when client-registration
                       (manifest/initialize!)
-                      (python-extensions/ensure-python-extensions-loaded!)
+                      (when (= runtime-id runtime/python-id)
+                        (python-extensions/ensure-python-extensions-loaded!))
                       (let [{:keys [owner payload live?]} client-registration
                             catalog (extension/registered-extensions)
                             sid (java.util.UUID/randomUUID)]
@@ -908,6 +916,11 @@
                          :session/scratch-warning-cache (when scratch (atom {}))
                          :session/scratch-release! (:release! @scratch-lease)
                          :grant-owner grant-owner
+                         ;; Owner of the Babashka package workers of this environment. A
+                         ;; rebuild of the same session gets a new owner, so disposing the old
+                         ;; environment never stops the workers of the new one.
+                         :babashka/scope (when-not (= runtime-id runtime/python-id)
+                                           [session-id environment-id])
                          :session/state-id session-state-id
                          :channel resolved-channel
                          ;; Immutable canonical security policy plus its live workspace overlay.
@@ -1062,8 +1075,18 @@
         ;; A deferred env installs only the global catalog: its first turn rebuilds it
         ;; with the project catalog that is prepared meanwhile (#508).
         (extension/with-context {:env env}
-                                (if catalog
+                                (cond
+                                  ;; A Babashka session has no Python rows. The other runtime
+                                  ;; can be absent, so it loads only its own packages.
+                                  (not= runtime-id runtime/python-id)
+                                  (do (doseq [ext (or catalog (extension/registered-extensions))
+                                              :when (not (python-extension-row? ext))]
+                                        (install-extension! env ext))
+                                      (doseq [ext (babashka-packages/session-extensions env)]
+                                        (install-extension! env ext)))
+                                  catalog
                                   (doseq [ext catalog] (install-extension! env ext))
+                                  :else
                                   (do (python-extensions/ensure-python-extensions-loaded!
                                         (when defer-project-extensions? {:global-only? true}))
                                       (extension/register-extensions! env install-extension!))))
@@ -2014,11 +2037,6 @@
 ;; rows called into the registration that replaced theirs (#415). Same propagation
 ;; pattern as `refresh-cached-routers!`.
 
-(defn- python-extension-row?
-  "True for a row that a Python extension catalog supplies."
-  [ext]
-  (contains? ext :ext/source-scope))
-
 (defn- project-extension-row?
   "True for a row that a project's Python extension catalog supplies."
   [ext]
@@ -2065,7 +2083,8 @@
       (let [global (extension/registered-extensions nil)]
         (doseq [[k {:keys [environment]}] @cache
                 :let [rows (:extensions environment)]
-                :when rows]
+                ;; A Babashka session never gets Python rows.
+                :when (and rows (= runtime/python-id (:runtime-id environment)))]
 
           (try (when (or (nil? changed-root)
                          (= changed-root
@@ -2354,15 +2373,27 @@
               workspace/*config-sources*
               sources]
 
-      (let [deferred?
-            (and (not id)
+      (let [python?
+            (= runtime/python-id
+               (or (if id
+                     (:runtime-id (persistance/db-get-session
+                                    db-info
+                                    (persistance/db-resolve-session-id db-info id)))
+                     runtime-id)
+                   runtime/python-id))
+
+            ;; Only a Python session prepares Python packages. Python can be absent
+            ;; from a gateway that runs Babashka sessions.
+            deferred?
+            (and python?
+                 (not id)
                  (nil? extensions)
                  (nil? tools)
                  (nil? client-registration)
                  (not (python-extensions/project-ready? (workspace/cwd))))
 
             _
-            (when-not deferred? (python-extensions/prepare-project! (workspace/cwd)))
+            (when (and python? (not deferred?)) (python-extensions/prepare-project! (workspace/cwd)))
 
             turned-off
             (when-not id (check-extension-selection! extensions))
