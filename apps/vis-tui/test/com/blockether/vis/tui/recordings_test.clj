@@ -79,8 +79,10 @@
             (expect (empty? @reads))
             (expect (= "look" (:text message)))
             (expect (not (re-find #"vis-image" (:text message))))
-            (expect (re-find #"vis-image" (:text (chat/load-visible-images "sid" message))))
-            (expect (re-find #"vis-image" (:text (chat/load-visible-images "sid" message))))
+            (dotimes [_ 2]
+              (let [loaded (chat/load-visible-images "sid" message)]
+                (try (expect (re-find #"vis-image" (:text loaded)))
+                     (finally (timg/delete-view-attachments! (keys (:history-media-paths loaded)))))))
             (expect (= [["sid" "t1" "image-1"]] @reads)))))))
 
 (defdescribe recording-without-inline-bytes-test

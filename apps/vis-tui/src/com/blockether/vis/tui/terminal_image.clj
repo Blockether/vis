@@ -741,10 +741,10 @@
                  (str (or (not-empty (str (get att "id"))) (str (java.util.UUID/randomUUID)))
                       (or (TerminalImage/extensionForMime (str (get att "media_type"))) ".png"))))
 
-(defn materialized?
-  "True when the attachment cache holds the file of persisted picture or clip `att`."
+(defn cached-attachment-path
+  "The path of the shared cache entry for a history picture."
   [att]
-  (.isFile (attachment-cache-file att)))
+  (.getAbsolutePath (attachment-cache-file att)))
 
 (def ^:private attachment-cache-max-bytes (* 128 1024 1024))
 (def ^:private attachment-cache-max-files 1024)
@@ -793,35 +793,60 @@
   [att load!]
   (cache-media! (attachment-cache-file att) load!))
 
+(defn view-attachment!
+  "Keep one picture file for the viewport, even if its cache entry is evicted.
+   The caller deletes this file when the picture leaves the viewport."
+  ^File [att load!]
+  (let [bytes (delay (load!))
+        ^File cached (cache-attachment! att #(deref bytes))]
+    (when (or cached @bytes)
+      (let [stage (File/createTempFile "vis-history-" (or (TerminalImage/extensionForMime (str (get att "media_type"))) ".png"))
+            target (.toPath stage)
+            ready? (volatile! false)]
+        (try
+          (when cached
+            (let [source (.toPath cached)]
+              (vreset! ready?
+                       (or (try (Files/delete target)
+                                (Files/createLink target source)
+                                true
+                                (catch java.io.IOException _ false)
+                                (catch UnsupportedOperationException _ false))
+                           (try (Files/copy source target ^"[Ljava.nio.file.CopyOption;"
+                                            (into-array java.nio.file.CopyOption [StandardCopyOption/REPLACE_EXISTING]))
+                                true
+                                (catch java.io.IOException _ false))))))
+          (when-not @ready?
+            (when-let [^bytes body @bytes]
+              (Files/write target body ^"[Ljava.nio.file.OpenOption;" (make-array java.nio.file.OpenOption 0))
+              (vreset! ready? true)))
+          (when @ready? stage)
+          (finally (when-not @ready? (Files/deleteIfExists target))))))))
+
+(defn delete-view-attachments!
+  "Release the temporary paths the viewport no longer needs."
+  [paths]
+  (doseq [path paths] (.delete (File. ^String path))))
+
 (defn materialize-attachment
-  "Build a fence descriptor from a cached image or inline attachment bytes."
-  [att]
-  (try (let [media
-             (str (get att "media_type"))
-
-             b64
-             (str (get att "base64"))
-
-             f
-             (attachment-cache-file att)]
-
-         (when (and (or (str/starts-with? media "image/") (video-mime? media))
-                    (cache-media! f #(when-not (str/blank? b64)
-                                      (.decode (java.util.Base64/getDecoder) b64))))
-           (let [path
-                 (.getAbsolutePath f)
-
-                 size
-                 (.length f)
-
-                 {:keys [w h]}
-                 (or (probe-dimensions path media) {})]
-
-             {:path path
-              :mime media
-              :filename (or (not-empty (str (get att "filename"))) "image")
-              :size size
-              :size-label (fmt/format-bytes size)
-              :width w
-              :height h})))
-       (catch Throwable _ nil)))
+  "Build a fence descriptor from a viewport file, a cached image or inline bytes."
+  ([att]
+   (try (let [media (str (get att "media_type"))]
+          (when (or (str/starts-with? media "image/") (video-mime? media))
+            (when-let [file (cache-attachment!
+                             att #(when-let [b64 (not-empty (get att "base64"))]
+                                    (.decode (Base64/getDecoder) ^String b64)))]
+              (materialize-attachment att file))))
+        (catch Throwable _ nil)))
+  ([att ^File file]
+   (let [path (.getAbsolutePath file)
+         media (str (get att "media_type"))
+         size (.length file)
+         {:keys [w h]} (or (probe-dimensions path media) {})]
+     {:path path
+      :mime media
+      :filename (or (not-empty (str (get att "filename"))) "image")
+      :size size
+      :size-label (fmt/format-bytes size)
+      :width w
+      :height h})))

@@ -3887,10 +3887,17 @@
         :else (open-image-externally! (:path (nth (:images hit) (:index hit 0) nil)))))
 
 (defn- session-images
-  "Every picture in `messages`, oldest first, once for each file path."
+  "Every available picture in `messages`, oldest first, once for each file path."
   [messages]
-  (let [texts (filter #(and (string? %) (str/includes? % "````vis-image"))
-                      (tree-seq coll? seq messages))]
+  (let [images (for [message messages
+                     text (if (:history-media message) [(:text message)] (tree-seq coll? seq message))
+                     {:keys [path] :as image} (render/markdown-images text)
+                     :let [cached (get (:history-media-paths message) path)
+                           path (cond (nil? cached) path
+                                      (.isFile (java.io.File. ^String path)) path
+                                      (.isFile (java.io.File. ^String cached)) cached)]
+                     :when path]
+                 (assoc image :path path))]
     (:images (reduce (fn [{:keys [seen] :as acc} image]
                        (if (contains? seen (:path image))
                          acc
@@ -3898,7 +3905,7 @@
                              (update :seen conj (:path image))
                              (update :images conj image))))
                      {:seen #{} :images []}
-                     (mapcat render/markdown-images texts)))))
+                     images))))
 
 (defn- open-session-images!
   "C-x a v: the image viewer over every picture in the session, at the newest one. A terminal
@@ -6284,34 +6291,57 @@
         input-only? :input
         :else :full))
 
-(defonce ^:private history-media-load* (atom nil))
+(defonce ^:private history-media-viewport* (atom {:files {}}))
 
-(defn- cancel-other-history-media!
-  [sid]
-  (when-let [{old-sid :sid :keys [token] :as load} @history-media-load*]
-    (when (and (not= sid old-sid) (compare-and-set! history-media-load* load nil))
-      (vis/cancel! token))))
+(defn- retain-visible-history-media!
+  [sid visible-ids]
+  (let [[before after]
+        (swap-vals! history-media-viewport*
+                    (fn [{:keys [load] :as viewport}]
+                      (cond
+                        (not= sid (:sid viewport)) {:sid sid :files {}}
+                        (nil? visible-ids) viewport
+                        :else (cond-> (update viewport :files select-keys visible-ids)
+                                (not (contains? visible-ids (:turn-id load))) (dissoc :load)))))]
+    (when-let [{:keys [token]} (when-not (= (:load after) (:load before)) (:load before))]
+      (vis/cancel! token))
+    (doseq [[tid files] (:files before) :when (not (contains? (:files after) tid))]
+      (timg/delete-view-attachments! files))
+    after))
+
+(defn- read-visible-history-media!
+  [sid {:keys [turn-id token] :as load} message]
+  (let [loaded (volatile! nil)]
+    (try
+      (vreset! loaded (chat/load-visible-images sid message #(cancellation/cancelled? token)))
+      (finally
+        (let [paths (keys (:history-media-paths @loaded))
+              [before _] (swap-vals! history-media-viewport*
+                                     (fn [viewport]
+                                       (if (= load (:load viewport))
+                                         (-> viewport (dissoc :load) (assoc-in [:files turn-id] paths))
+                                         viewport)))]
+          (if (= load (:load before))
+            (if (and @loaded (not= message @loaded))
+              (state/dispatch [:history-media-loaded sid message @loaded])
+              (state/dispatch [:bump-render-version]))
+            (timg/delete-view-attachments! paths)))))))
 
 (defn- load-visible-history-media!
   [sid messages visible]
-  (cancel-other-history-media! sid)
-  (when (and sid (nil? @history-media-load*))
-    (when-let [message (some (fn [{:keys [idx]}]
-                              (let [message (get messages idx)]
-                                (when (:history-media message) message)))
-                            (some-> visible rseq))]
-      (let [token (vis/cancellation-token)
-            load {:sid sid :token token}]
-        (when (compare-and-set! history-media-load* nil load)
-          (vis/cancellation-set-future!
-            token
-            (vis/worker-future "tui-history-media"
-              (fn []
-                (let [current? (volatile! false)
-                      loaded (try (chat/load-visible-images sid message #(cancellation/cancelled? token))
-                                  (finally (vreset! current? (compare-and-set! history-media-load* load nil))))]
-                  (when (and @current? loaded)
-                    (state/dispatch [:history-media-loaded sid message loaded])))))))))))
+  (let [candidates (when visible
+                     (into [] (keep (fn [{:keys [idx]}]
+                                      (let [message (get messages idx)]
+                                        (when (:history-media message) message))))
+                           (rseq visible)))
+        viewport (retain-visible-history-media! sid (when visible (into #{} (map :session-turn-id) candidates)))]
+    (when (and sid (nil? (:load viewport)))
+      (when-let [message (some #(when-not (contains? (:files viewport) (:session-turn-id %)) %) candidates)]
+        (let [token (vis/cancellation-token)
+              load {:turn-id (:session-turn-id message) :token token}]
+          (when (compare-and-set! history-media-viewport* viewport (assoc viewport :load load))
+            (vis/cancellation-set-future!
+              token (vis/worker-future "tui-history-media" #(read-visible-history-media! sid load message)))))))))
 
 (defn- paint-frame!
   "Run and measure EVERY repaint path, including input-only and header-only.
@@ -6423,7 +6453,7 @@
                      db)
     (record-frame! path-name total-ms db)
     (load-visible-history-media! (get-in db [:session :id]) (:messages db)
-                                 (when (second result) (:visible (first result))))
+                                 (when (second result) (or (:visible (first result)) [])))
     result))
 
 (defn- park-wait-ms
@@ -12702,7 +12732,7 @@
              (virtual/stop-rewarm!)
              (when-let [t @render-thread]
                (try (.join ^Thread t 500) (catch Throwable _ nil)))
-             (cancel-other-history-media! nil)
+             (retain-visible-history-media! nil #{})
              (when-let [task @gateway-slash-load]
                (try (future-cancel task) (catch Throwable _ nil)))
              (when-let [t @provider-limits-thread]

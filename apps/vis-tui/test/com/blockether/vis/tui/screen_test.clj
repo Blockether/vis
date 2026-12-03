@@ -5365,7 +5365,7 @@ therapy line 2"
       (let [visible [{:idx 0}]
             image (fn [id] {"id" id "source" "user" "media_type" "image/png"})
             message (fn [tid & ids]
-                      {:session-turn-id tid :history-media {:request "look" :attachments (mapv image ids)}})
+                      {:session-turn-id tid :text "offline" :history-media {:request "look" :attachments (mapv image ids)}})
             before (message "old-turn" "first" "second")
             after (message "new-turn" "third")
             workers (atom [])
@@ -5373,9 +5373,8 @@ therapy line 2"
             updates (atom [])]
         (with-redefs [vis/worker-future (fn [_ f] (swap! workers conj f) nil)
                       state/dispatch #(swap! updates conj %)
-                      timg/materialized? (constantly false)
                       timg/materialize-attachment (constantly nil)
-                      timg/cache-attachment! (fn [_ load!] (load!))
+                      timg/view-attachment! (fn [_ load!] (load!) nil)
                       vis/turn-attachment-bytes
                       (fn [sid _ aid]
                         (swap! reads conj [sid aid])
@@ -5386,4 +5385,50 @@ therapy line 2"
           (#'screen/load-visible-history-media! "old" [before] visible)
           ((first @workers))
           (expect (= [["old" "first"] ["new" "third"]] @reads))
-          (expect (= ["new"] (mapv second (filter #(= :history-media-loaded (first %)) @updates))))))))
+          (expect (= ["new"] (mapv second (filter #(= :history-media-loaded (first %)) @updates))))
+          (#'screen/load-visible-history-media! nil [] [])))))
+
+(defdescribe evicted-history-media-test
+  (it "reads an evicted picture again when its message returns to the viewport"
+      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                          "vis-history-cache" (make-array java.nio.file.attribute.FileAttribute 0)))
+            image (fn [id] {"id" id "source" "user" "media_type" "image/png" "filename" (str id ".png")})
+            turn (fn [id & ids] {"turn_id" id "status" "completed" "request" "look" "attachments" (mapv image ids)})
+            png (.decode (java.util.Base64/getDecoder)
+                         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            reads (atom [])
+            messages (atom [])
+            show! (fn [idx] (#'screen/load-visible-history-media! "sid" @messages [{:idx idx}]))
+            paths (fn [idx] (mapv :path (render/markdown-images (:text (get @messages idx)))))]
+        (try
+          (with-redefs-fn {#'timg/attachment-cache-dir (constantly dir)
+                           #'timg/attachment-cache-max-bytes (alength png)
+                           #'vis/worker-future (fn [_ f] (f) nil)
+                           #'state/dispatch (fn [[event _ before after]]
+                                              (when (= :history-media-loaded event)
+                                                (swap! messages #(mapv (fn [m] (if (= m before) after m)) %))))
+                           #'vis/turn-attachment-bytes (fn [_ _ aid] (swap! reads conj aid) png)
+                           #'vis/gateway-transcript-page (fn [_ _]
+                                                          {"turns" [(turn "t1" "a") (turn "t2" "b") (turn "t3" "c" "d")]})}
+            (fn []
+              (reset! messages (:messages (chat/history-page "sid" {:limit 10})))
+              (show! 0)
+              (expect (= 1 (count (paths 0))))
+              (show! 2)
+              (expect (not (.isFile (io/file dir "a.png"))))
+              (show! 0)
+              (expect (= ["a" "b" "a"] @reads))
+              (expect (every? #(.isFile (io/file %)) (paths 0)))
+              (show! 4)
+              (expect (= ["a" "b" "a" "c" "d"] @reads))
+              (expect (= 2 (count (paths 4))))
+              (expect (every? #(.isFile (io/file %)) (paths 4)))
+              (expect (not (.isFile (io/file dir "c.png"))))
+              (show! 4)
+              (expect (= ["a" "b" "a" "c" "d"] @reads))
+              (#'screen/load-visible-history-media! "sid" @messages [])
+              (expect (not-any? #(.isFile (io/file %)) (paths 4)))
+              (expect (= ["d.png"] (mapv :name (#'screen/session-images @messages))))))
+          (finally
+            (#'screen/load-visible-history-media! nil [] [])
+            (doseq [f (reverse (file-seq dir))] (io/delete-file f true)))))))

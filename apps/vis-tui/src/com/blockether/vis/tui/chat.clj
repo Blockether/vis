@@ -632,7 +632,7 @@
         (do (.append out ^String (attach/text->inline-chips (subs s pos))) (str out))))))
 
 (defn- attachment-image-fence
-  "Build a fence that points to a durable attachment cache file."
+  "Build a fence that points to a local picture file."
   [n {:keys [path mime filename width height size-label]}]
   (str "\n````vis-image\n"
        "[Image #"
@@ -736,32 +736,22 @@
 (defn- user-request-with-images
   "Re-render a persisted turn's user attachments from DB-owned descriptors.
 
-   Stills and clips become durable `vis-image` fences, recordings with recognized
+   Stills and clips become `vis-image` fences, recordings with recognized
    speech become `vis-transcript` fences, and every remaining document or recording
    keeps a visible filename chip. Whatever prose survives goes through
    `attach/text->inline-chips`; this is display-only and never re-sends a path."
-  [user-request attachments]
-  (let [descs
-        (->> attachments
-             (filter #(= "user" (str (get % "source"))))
-             (keep timg/materialize-attachment)
-             vec)
-
-        transcripts
-        (attachment-transcripts attachments)
-
-        file-chips
-        (attachment-file-chips attachments)]
-
-    (if (and (empty? descs) (empty? transcripts) (str/blank? file-chips))
-      (chip-image-paths user-request)
-      (str (str/trimr (chip-image-paths (strip-image-fences user-request)))
-           (str/join ""
-                     (map-indexed (fn [i d]
-                                    (attachment-image-fence (inc (long i)) d))
-                                  descs))
-           file-chips
-           (attachment-words-markdown transcripts)))))
+  ([user-request attachments]
+   (user-request-with-images user-request attachments timg/materialize-attachment))
+  ([user-request attachments materialize!]
+   (let [descs (into [] (comp (filter #(= "user" (get % "source"))) (keep materialize!)) attachments)
+         transcripts (attachment-transcripts attachments)
+         file-chips (attachment-file-chips attachments)]
+     (if (and (empty? descs) (empty? transcripts) (str/blank? file-chips))
+       (chip-image-paths user-request)
+       (str (str/trimr (chip-image-paths (strip-image-fences user-request)))
+            (str/join "" (map-indexed #(attachment-image-fence (inc (long %1)) %2) descs))
+            file-chips
+            (attachment-words-markdown transcripts))))))
 
 (defn user-request-with-staged-attachments
   "Add composer attachments to the optimistic user message before the gateway reply.
@@ -796,14 +786,13 @@
                                   visuals))
            files))))
 
-(defn- pending-image?
+(defn- remote-image?
   [att]
   (let [media (str (get att "media_type"))]
     (and (= "user" (get att "source"))
          (not-empty (get att "id"))
          (not (get att "base64"))
-         (or (str/starts-with? media "image/") (timg/video-mime? media))
-         (not (timg/materialized? att)))))
+         (or (str/starts-with? media "image/") (timg/video-mime? media)))))
 
 (defn- turns->messages
   "Wire transcript turns (oldest-first) -> the TUI's flat message vector.
@@ -851,7 +840,7 @@
                                  (seq turn-recordings)
                                  (assoc :recordings turn-recordings))
                   user-message (cond-> user-message
-                                 (some pending-image? (get q "attachments"))
+                                 (some remote-image? (get q "attachments"))
                                  (assoc :history-media {:request (or (get q "request") "")
                                                         :attachments (get q "attachments")}))
                   ;; `:prior-outcome :cancelled` is how the
@@ -1006,17 +995,35 @@
          [])))
 
 (defn load-visible-images
-  "Load just the named images of one visible message. Keep the offline text on failure."
+  "Render one visible message. Keep its descriptors and give the caller the viewport paths to release."
   ([sid message] (load-visible-images sid message (constantly false)))
   ([sid {:keys [session-turn-id history-media] :as message} cancelled?]
-   (let [{:keys [request attachments]} history-media]
-     (doseq [att attachments :while (not (cancelled?)) :when (pending-image? att)]
-       (try (timg/cache-attachment! att #(when-not (cancelled?)
-                                          (let [bytes (vis/turn-attachment-bytes sid session-turn-id (get att "id"))]
-                                            (when-not (cancelled?) bytes))))
-            (catch Exception _ nil)))
-     (when-not (cancelled?)
-       (assoc (dissoc message :history-media) :text (user-request-with-images request attachments))))))
+   (let [{:keys [request attachments]} history-media
+         files (volatile! {})
+         picture! (fn [att]
+                    (when-not (cancelled?)
+                      (if (remote-image? att)
+                        (try (when-let [^java.io.File file
+                                        (timg/view-attachment! att
+                                          #(when-not (cancelled?)
+                                             (let [bytes (vis/turn-attachment-bytes sid session-turn-id (get att "id"))]
+                                               (when-not (cancelled?) bytes))))]
+                               (vswap! files assoc (.getAbsolutePath file) (timg/cached-attachment-path att))
+                               (timg/materialize-attachment att file))
+                             (catch Exception _ nil))
+                        (timg/materialize-attachment att))))
+         loaded? (volatile! false)]
+     (try
+       (let [text (user-request-with-images request attachments picture!)
+             stored-words (attachment-words-markdown (attachment-transcripts attachments))
+             words (:attachment-words message stored-words)
+             text (if (and (not= stored-words words) (str/ends-with? text stored-words))
+                    (str (str/trimr (subs text 0 (- (count text) (count stored-words)))) words)
+                    text)]
+         (when-not (cancelled?)
+           (vreset! loaded? true)
+           (assoc message :text text :history-media-paths @files)))
+       (finally (when-not @loaded? (timg/delete-view-attachments! (keys @files))))))))
 
 (def ^:const resume-tail-turns "Maximum turns in the first transcript window." 10)
 
