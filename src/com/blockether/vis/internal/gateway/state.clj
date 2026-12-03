@@ -4212,43 +4212,43 @@
         (when-not in-flight? (fmt/meta-summary-line meta-source))
 
         fallback-note
-        (when-not in-flight? (fmt/meta-fallback-note meta-source))]
+        (when-not in-flight? (fmt/meta-fallback-note meta-source))
 
-    (let [row
-          (cond-> (-> turn
-                      (dissoc :id :user-request)
-                      (assoc :turn-id (str (:id turn))
-                             :request (or (council-text (:council turn)) (:user-request turn))))
-            (some? iteration-limit)
-            (assoc :iterations-offset iteration-offset :iterations-total (count all-iterations))
+        row
+        (cond-> (-> turn
+                    (dissoc :id :user-request)
+                    (assoc :turn-id (str (:id turn))
+                           :request (or (council-text (:council turn)) (:user-request turn))))
+          (some? iteration-limit)
+          (assoc :iterations-offset iteration-offset :iterations-total (count all-iterations))
 
-            (seq (get att-by-soul (str (:id turn))))
-            (assoc :attachments (get att-by-soul (str (:id turn))))
+          (seq (get att-by-soul (str (:id turn))))
+          (assoc :attachments (get att-by-soul (str (:id turn))))
 
-            meta-summary
-            (assoc :meta-summary meta-summary)
+          meta-summary
+          (assoc :meta-summary meta-summary)
 
-            fallback-note
-            (assoc :meta-fallback-note fallback-note)
+          fallback-note
+          (assoc :meta-fallback-note fallback-note)
 
-            tokens-per-second
-            (assoc :tokens-per-second tokens-per-second))]
+          tokens-per-second
+          (assoc :tokens-per-second tokens-per-second))]
 
-      (if encode-page?
-        [row
-         (mapv (fn [[_ canonical json] attachments]
-                 (if attachments
-                   (let [atts (wire/canonical attachments)
-                         row (assoc canonical "attachments" atts)]
-                     [row (if (contains? canonical "attachments")
-                            (wire/canonical-json-str row)
-                            (append-json-member json "attachments" (wire/canonical-json-str atts)))])
-                   [canonical json]))
-               sized-rows descriptors)]
-        (assoc row :iterations
-          (mapv (fn [it attachments]
-                  (cond-> it attachments (assoc :attachments attachments)))
-                iteration-rows descriptors))))))
+    (if encode-page?
+      [row
+       (mapv (fn [[_ canonical json] attachments]
+               (if attachments
+                 (let [atts (wire/canonical attachments)
+                       row (assoc canonical "attachments" atts)]
+                   [row (if (contains? canonical "attachments")
+                          (wire/canonical-json-str row)
+                          (append-json-member json "attachments" (wire/canonical-json-str atts)))])
+                 [canonical json]))
+             sized-rows descriptors)]
+      (assoc row :iterations
+        (mapv (fn [it attachments]
+                (cond-> it attachments (assoc :attachments attachments)))
+              iteration-rows descriptors)))))
 
 (defn- turn-agent-decorator
   "Put the team rows of each turn of `rows` (canonical transcript turns) into that turn as
