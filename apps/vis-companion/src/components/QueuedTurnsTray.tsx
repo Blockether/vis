@@ -5,7 +5,7 @@ import { isCommandRequest } from '../lib/gateway';
 import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { MOTION_KEY, useListMotion } from '../lib/list-motion';
-import { ChevronIcon, PencilIcon, TrashIcon } from './icons';
+import { ChevronIcon, PencilIcon, SendIcon, TrashIcon } from './icons';
 import { Button, IconButton, MetaButton } from './ui';
 
 type QueuedTurnsTrayProps = {
@@ -174,7 +174,7 @@ export function QueuedTurnsTray({
                     )}
                     {/* No row number: a person can move the rows, so the place is the order. */}
                     <div className="flex min-w-0 flex-1 items-baseline gap-2 font-mono">
-                      <span className="min-w-0 flex-1 truncate px-1 text-ui text-dialog-foreground">
+                      <span className="min-w-0 flex-1 truncate text-ui text-dialog-foreground">
                         {item.preview ||
                           item.attachments.map((attachment) => attachment.filename).join(', ') ||
                           '(empty)'}
@@ -201,17 +201,14 @@ export function QueuedTurnsTray({
                       </IconButton>
                       {/* A command row has no Send now button; the trash stays at the row end. */}
                       {sendNow && (
-                        <Button
-                          aria-label={
+                        <IconButton
+                          label={
                             isMarked
                               ? `Unsend queued message ${index + 1}`
                               : `Send queued message ${index + 1} now`
                           }
                           title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
-                          // A marked row shows the accent fill and the label of the undo.
                           variant={isMarked ? 'primary' : 'secondary'}
-                          density="inline"
-                          className="shrink-0"
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
@@ -222,8 +219,8 @@ export function QueuedTurnsTray({
                               .finally(() => markBusy(item.turnId, false));
                           }}
                         >
-                          {isMarked ? 'Unsend' : 'Send'}
-                        </Button>
+                          <SendIcon className="size-3.5" />
+                        </IconButton>
                       )}
                       <IconButton
                         label={`Remove queued message ${index + 1}`}
