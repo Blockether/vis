@@ -14,7 +14,7 @@ Engine paths start at `src/com/blockether/vis/internal`. Java paths start at
 | Download, stage, move and check the cold library file | `python/runtime.clj:85–135,150–167` |
 | Check the cached library file and require a process-lifetime claim before return | `python/runtime.clj:174–188`; `paths.clj:489–510` |
 | Keep the current pin and latest version. Judge and delete an eligible tree under the same store lock. | `foundation/housekeeping.clj:350–370,403–411,695–717` |
-| Bind one standalone jail provider in the process. Verify resource bytes, ABI and advertised fields. | `resources/vis-jail/release.edn`; `JailProvider.java:60–105,108–134,149–157`; `Jail.java:65–92` |
+| Bind one standalone jail provider in the process. Verify resource bytes, ABI and advertised fields. | `resources/vis-jail/release.json`; `JailProvider.java:60–105,108–134,149–157`; `Jail.java:65–92` |
 | Start a managed process through that provider, not through the interpreter library | `sandbox/jail.clj:711–743`; `Jail.java:179–215` |
 
 The earlier `ReturnHasLibrary` witness required the sweep to delete a selected

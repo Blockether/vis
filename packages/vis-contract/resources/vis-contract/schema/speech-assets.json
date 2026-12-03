@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/speech-assets.json",
+  "title": "Vis speech asset manifest",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/asset"
+  },
+  "minItems": 1,
+  "$defs": {
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "install-dir",
+        "license",
+        "attribution",
+        "source-url",
+        "is-commercial-ok",
+        "is-redistributed",
+        "requires",
+        "sources"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "install-dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attribution": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source-url": {
+          "type": "string",
+          "minLength": 1,
+          "format": "uri"
+        },
+        "is-commercial-ok": {
+          "type": "boolean"
+        },
+        "is-redistributed": {
+          "type": "boolean"
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/archive"
+              },
+              {
+                "$ref": "#/$defs/files"
+              }
+            ]
+          },
+          "minItems": 1
+        },
+        "engine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "voice": {
+          "$ref": "#/$defs/voice"
+        },
+        "voices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/voice"
+          },
+          "minItems": 1
+        },
+        "is-opt-in": {
+          "type": "boolean"
+        },
+        "needs-espeak-ng": {
+          "type": "boolean"
+        },
+        "notice": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "voice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "language",
+        "gender"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gender": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clip": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clip-text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is-opt-in": {
+          "type": "boolean"
+        }
+      }
+    },
+    "archive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "kind",
+        "url",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "host": {
+          "enum": [
+            "hf",
+            "pack",
+            "upstream"
+          ]
+        },
+        "is-token-required": {
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "archive"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "format": "uri"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "kind",
+        "files"
+      ],
+      "properties": {
+        "host": {
+          "enum": [
+            "hf",
+            "pack",
+            "upstream"
+          ]
+        },
+        "is-token-required": {
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "files"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "url",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "format": "uri"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

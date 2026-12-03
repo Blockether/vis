@@ -115,5 +115,5 @@ cat <<EOF
     sha256  $(digest_of "$pack")
 
 Upload it, then move those two numbers into the pocket-voice-clips entry of
-resources/vis-models/manifest.edn.
+resources/vis-models/manifest.json.
 EOF

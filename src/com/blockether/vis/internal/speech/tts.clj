@@ -71,7 +71,7 @@
       (some (fn [entry]
               (let [dir (str (io/file (assets/install-dir entry) "espeak-ng-data"))]
                 (when (espeak-data-dir? dir) dir)))
-            (assets/for-engine :piper))
+            (assets/for-engine "piper"))
       (first (filter espeak-data-dir? espeak-data-candidates))))
 
 (defn espeak-install-hint
@@ -106,7 +106,7 @@
 (defn piper-assets
   "Every Piper voice in the manifest, in manifest order. The FIRST is the default."
   []
-  (assets/for-engine :piper))
+  (assets/for-engine "piper"))
 
 (defn pocket-asset [] (assets/entry pocket-asset-id))
 

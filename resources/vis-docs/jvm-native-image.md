@@ -39,8 +39,8 @@ Python tools, read [Extending Vis](extending.md).
 2. Register the tool bindings through `com.blockether.vis.internal.extension.core`. A Clojure
    binding can call your Java API. Give each exported tool an explicit input and output contract,
    and an Activity presentation that a person can read.
-3. For a module initializer, add its qualified registration symbol to the ordered
-   `:initialization` vector of `resources/META-INF/vis/manifest.edn`, after its dependencies.
+3. For a module initializer, add its qualified name as a string to `initialization` in
+   `resources/META-INF/vis/manifest.json`, after its dependencies.
 4. Add tests under `test/` for registration and for real calls, failure cases included. Run them
    with `clojure -M:test --namespace your.test-ns`. Test the same calls under `test-native/` for
    the compiled engine.

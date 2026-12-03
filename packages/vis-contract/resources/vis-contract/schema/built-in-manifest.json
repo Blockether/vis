@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/built-in-manifest.json",
+  "title": "Vis built-in module manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "initialization"
+  ],
+  "properties": {
+    "initialization": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/registration_name"
+          },
+          {
+            "$ref": "#/$defs/module"
+          }
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "registration_name": {
+      "type": "string",
+      "pattern": "^[^/\\s:]+/[^/\\s:]+$"
+    },
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "register"
+      ],
+      "properties": {
+        "register": {
+          "$ref": "#/$defs/registration_name"
+        },
+        "apropos": {
+          "type": "string",
+          "pattern": "^(?!(?:.*\\/)?\\.{1,2}(?:\\/|$))(?:[^/\\\\]+/)*[^/\\\\]+\\.json$"
+        }
+      }
+    }
+  }
+}

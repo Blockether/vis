@@ -6,7 +6,7 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 - `apps/vis-tui/` is a separate project: gateway over HTTP, never the engine.
 - `packages/vis-contract/` schemas own shared wire keys, vocabulary and bounds. No paired catalogs.
 - Owners: `extension/core.clj` tool descriptions, params and wire keys; `config/` merged configuration;
-  `resources/vis-docs/site.edn` doc titles and navigation.
+  `resources/vis-docs/site.json` doc titles and navigation.
 - `sandbox/` is host policy, `python/` host execution. Guest runtime code is in `~/vis-python-runtime`.
   Host shims are flat in `resources/vis-host-python/`.
 - The engine runs `packages/vis-agent/src/blockether/vis/extension.py`. Nothing mirrors it.

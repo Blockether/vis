@@ -18,7 +18,7 @@ ARG VIS_COMMIT=7404a87020398d1c5ee2c70b5eabf647adbf2a30
 ARG VIS_AGENT_SHA256=b60ee0eed36c77ea7ae34901ca2f0d9eaeec09f38ac734152564b8e362bfc9f3
 ARG VIS_WEB_SHA256=9fb0b6757f645d7236fa07f61b4b1effefb579a7183d10800c5880f8933c3e0a
 # The speech-to-text model of Vis web: NVIDIA Parakeet TDT 0.6B v3 (CC BY 4.0), from the
-# Vis asset pack. resources/vis-models/manifest.edn of Vis has the address and the hash.
+# Vis asset pack. resources/vis-models/manifest.json of Vis has the address and the hash.
 ARG PARAKEET_URL=https://github.com/Blockether/vis/releases/download/assets-pack/parakeet-asr-onnx.tar.bz2
 ARG PARAKEET_SHA256=5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf
 # git serves the repository functions and fetches the extensions. clang builds native

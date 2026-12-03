@@ -16,14 +16,14 @@
 
 (def ^:const manifest-path
   "The speech manifest; decisions live in the adjacent decisions.json."
-  "resources/vis-models/manifest.edn")
+  "resources/vis-models/manifest.json")
 
 (def ^:const regenerate-command
   "How a human puts the render back in the tree after editing the manifest."
   "vis-agent speech models licenses --markdown > THIRD_PARTY_MODELS.md")
 
 (def ^:private host-labels
-  {:pack "the Vis assets release" :hf "Hugging Face" :upstream "the publisher"})
+  {"pack" "the Vis assets release" "hf" "Hugging Face" "upstream" "the publisher"})
 
 (defn- megabytes
   "Rounded megabytes, because an exact byte count is the manifest's job."
@@ -42,7 +42,7 @@
         (:files source)
 
         host
-        (get host-labels (:host source) (name (:host source)))
+        (get host-labels (:host source) (:host source))
 
         size
         (source-bytes source)

@@ -108,7 +108,7 @@
       ;; publishes `attach` and friends) or names of its own source (`:shim/globals`,
       ;; how `mcp` publishes its handle) — declaring NONE makes it unreachable. WHAT each name does is
       ;; documented in the shim's own Python `__doc__`, harvested into the resource
-      ;; that pack's own manifest entry names (`META-INF/vis/apropos/shim-<pack>.edn`).
+      ;; that pack's own manifest entry names (`META-INF/vis/apropos/shim-<pack>.json`).
       (doseq [{:shim/keys [name imports globals bindings]} (registered-shims)]
         (expect (not (str/blank? name)))
         (expect (or (seq imports) (seq globals) (some? bindings))

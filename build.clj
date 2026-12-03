@@ -19,7 +19,7 @@
      clojure -T:build deploy  :package vis-contract
 
    The `:package` selector matches `:lib` short name (after the slash)."
-  (:require [clojure.edn :as edn]
+  (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.build.api :as b]
@@ -285,13 +285,14 @@
       (throw (ex-info "No jail prebuild for this host." {:os os :arch arch})))
     token))
 
-(def ^:private jail-lock-file (io/file "resources/vis-jail/release.edn"))
+(def ^:private jail-lock-file (io/file "resources/vis-jail/release.json"))
 
-(defn- jail-lock []
-  (let [{:keys [commit] :as lock} (edn/read-string (slurp jail-lock-file))]
+(defn- jail-lock
+  []
+  (let [{:strs [commit tag sha256]} (json/read-json (slurp jail-lock-file :encoding "UTF-8"))]
     (when-not (and (string? commit) (re-matches #"[0-9a-f]{40}" commit))
       (throw (ex-info "No source commit is pinned for vis-jail." {})))
-    lock))
+    {:commit commit :tag tag :sha256 sha256}))
 
 (defn- jail-prebuild-dir [platform]
   (io/file jail-classes "vis-jail" "prebuilds" platform))

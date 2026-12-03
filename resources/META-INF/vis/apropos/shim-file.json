@@ -1,0 +1,13 @@
+[
+  {
+    "name": "edit",
+    "kind": "function",
+    "text": "edit(path, old, new) or edit(path, [(old, new), ...]) edits a UTF-8 file.\n\nEach old must occur once in the original and must not overlap another old.\nOn a match error, nothing is written. Returns a bounded preview of changed\nlines. The file must exist; use Path.write_text to create a file.",
+    "call": "edit(path, old, new=None)"
+  },
+  {
+    "name": "show",
+    "kind": "function",
+    "text": "show(path, start=1, end=None, *, limit=250) reads an inclusive 1-based range.\n\nReturns a path and range header, then numbered UTF-8 lines. Without end,\nread up to limit lines per page; next(page, None) continues, page.all()\nreads the rest. An explicit end selects the whole range without paging.",
+    "call": "show(path, start=1, end=None, *, limit=250)"
+  }]

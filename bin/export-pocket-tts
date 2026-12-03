@@ -315,8 +315,8 @@ Done.
   sha256 ${digest}
   bytes  ${bytes}
 
-Paste into resources/vis-models/manifest.edn:
+Paste into resources/vis-models/manifest.json:
 
-   :sha256 "${digest}"
-   :bytes ${bytes}
+   "sha256": "${digest}",
+   "bytes": ${bytes}
 EOF

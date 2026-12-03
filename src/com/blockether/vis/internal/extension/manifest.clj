@@ -1,9 +1,9 @@
 (ns com.blockether.vis.internal.extension.manifest
   "The ordered registration list for Vis' built-in modules, not a user extension loader.
 
-   `META-INF/vis/manifest.edn` has one key, `:initialization`. Each entry is a
-   qualified registration symbol, or `{:register qualified.ns/register!
-   :apropos \"META-INF/vis/apropos/docs.edn\"}` when the module owns static docs.
+   `META-INF/vis/manifest.json` has one key, `initialization`. Each entry is a
+   qualified registration name, or an object with `register` and `apropos` when
+   the module owns static docs.
    Keeping documents beside their owner preserves discovery order.
 
    Every built-in is required. Registration runs once in dependency order; a failure
@@ -12,22 +12,20 @@
    files, loaded separately by `internal.python.extensions`.
 
    Nothing scans the classpath and there is no alternate manifest format."
-  (:require [clojure.edn :as edn]
+  (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.util :as util]))
 
-(def manifest-resource "META-INF/vis/manifest.edn")
+(def manifest-resource "META-INF/vis/manifest.json")
 
-(defn- qualified-var-symbol?
-  [x]
-  (and (symbol? x) (not (str/blank? (namespace x))) (not (str/blank? (name x)))))
+(defn- qualified-var-name? [x] (and (string? x) (boolean (re-matches #"[^/\s:]+/[^/\s:]+" x))))
 
 (defn- resource-path?
   [x]
   (and (util/non-blank-string? x)
        (not (str/starts-with? x "/"))
-       (not (str/ends-with? x "/"))
+       (str/ends-with? x ".json")
        (not (str/includes? x "\\"))
        (not-any? #{"" "." ".."} (str/split x #"/"))))
 
@@ -35,7 +33,7 @@
   [x]
   (and (map? x)
        (every? #{:register :apropos} (keys x))
-       (qualified-var-symbol? (:register x))
+       (qualified-var-name? (:register x))
        (or (not (contains? x :apropos)) (resource-path? (:apropos x)))))
 
 (defn manifest?
@@ -45,27 +43,22 @@
        (vector? (:initialization x))
        (seq (:initialization x))
        (= (count (:initialization x)) (count (set (:initialization x))))
-       (every? #(or (qualified-var-symbol? %) (entry? %)) (:initialization x))))
+       (every? #(or (qualified-var-name? %) (entry? %)) (:initialization x))))
 
-(defn- read-edn
-  "Read manifest EDN `text`, refusing tagged literals - the one reader."
+(defn- read-json
   [source text]
-  (try (edn/read-string {:readers {}
-                         :default (fn [tag value]
-                                    (throw (ex-info "Tagged literal is not allowed"
-                                                    {:tag tag :value value})))}
-                        text)
-       (catch Throwable t
-         (throw (ex-info (str "Invalid EDN in distribution resource " (pr-str source))
-                         {:type :manifest/invalid-edn :resource source}
-                         t)))))
+  (try (json/read-json text :key-fn keyword)
+       (catch Exception e
+         (throw (ex-info (str "Invalid JSON in distribution resource " (pr-str source))
+                         {:type :manifest/invalid-json :resource source}
+                         e)))))
 
 (defn- read-resource
   [path]
   (let [url (or (io/resource path)
                 (throw (ex-info (str "Missing distribution resource " (pr-str path))
                                 {:type :manifest/missing-resource :resource path})))]
-    (read-edn path (slurp url))))
+    (read-json path (slurp url :encoding "UTF-8"))))
 
 (defn- validated
   [source m]
@@ -74,7 +67,9 @@
     (throw (ex-info "Invalid distribution manifest"
                     {:type :manifest/invalid :resource source :explain {:valid false :value m}}))))
 
-(defn- normalized-entries [m] (mapv #(if (map? %) % {:register %}) (:initialization m)))
+(defn- normalized-entries
+  [m]
+  (mapv #(if (map? %) (update % :register symbol) {:register (symbol %)}) (:initialization m)))
 
 (defonce ^:private parsed-manifest
   (delay (validated manifest-resource (read-resource manifest-resource))))
@@ -88,9 +83,9 @@
   (normalized-entries (read-manifest)))
 
 (defn parse
-  "Validate manifest EDN `text`, named by `source`, and answer its normalized entries."
+  "Validate manifest JSON `text`, named by `source`, and answer its normalized entries."
   [source text]
-  (normalized-entries (validated source (read-edn source text))))
+  (normalized-entries (validated source (read-json source text))))
 
 (defn initializers
   "The qualified symbol of every initializer, in manifest order."
@@ -105,7 +100,7 @@
   (into [] (keep :apropos) (entries)))
 
 (defn read-apropos-resources
-  "Read every declared apropos EDN value in manifest order."
+  "Read every declared apropos JSON value in manifest order."
   []
   (mapv read-resource (apropos-resource-paths)))
 

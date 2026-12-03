@@ -62,7 +62,7 @@ Do not write these:
 
 ## Manual structure
 
-Keep the modules of `resources/vis-docs/site.edn` in this order:
+Keep the modules of `resources/vis-docs/site.json` in this order:
 
 1. **Get started**: Overview, Quickstart, and Rationale.
 2. **Guides**: four groups that the sidebar shows as collapsed lists.
@@ -79,7 +79,7 @@ Keep the modules of `resources/vis-docs/site.edn` in this order:
 - Name gateway routes only in HTTP blocks and on the `http-api` page.
 - If a feature has an `X-api` page, put its SDK calls and gateway routes there, not on the concept page.
 - Link the `X-api` page from the concept page's `When to use` and `See also`.
-- Inside a group, give a page a sidebar `:label` without the group name, for example `Sessions` under **Feature APIs**. Keep the full name in `:title`.
+- Inside a group, give a page a sidebar `label` without the group name, for example `Sessions` under **Feature APIs**. Keep the full name in `title`.
 - On the public site, show the Extension Center link at the end of the **Guides** module.
 - In the README, link to the manual and Curated Terminal Benchmark. Keep the manual contents on the documentation site.
 - `docs-modules-test` and `packages/vis-agent/tests/test_api_guides.py` check these rules.

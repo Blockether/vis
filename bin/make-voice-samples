@@ -191,7 +191,7 @@ cat <<EOF
     sha256  $(digest_of "$pack")
 
 Upload it beside the models it previews, then move those two numbers into the
-\`voice-samples\` entry of resources/vis-models/manifest.edn:
+\`voice-samples\` entry of resources/vis-models/manifest.json:
 
     gh release upload assets-pack ${pack}
 EOF

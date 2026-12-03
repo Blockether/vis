@@ -2,24 +2,23 @@
   "Where a speech asset comes from, what it is licensed under, and how it lands on
    disk.
 
-   `resources/vis-models/manifest.edn` is the only answer to \"may we ship
-   this\": every model and data directory Vis installs has an entry there with an
-   SPDX id, an attribution line and `:is-commercial-ok true`. An artifact that is
-   not in the manifest cannot be downloaded, because nothing else carries a URL.
+   `resources/vis-models/manifest.json` lists the models and data Vis can install.
+   Each entry gives the license, attribution, and permission for commercial use.
+   Vis does not download speech assets that the manifest does not list.
 
    Each entry lists its sources in preference order and every source delivers the
    SAME bytes, so one `:sha256` verifies them all:
 
-     :hf        Hugging Face. SKIPPED unless a token is configured, tried FIRST
+     hf        Hugging Face. SKIPPED unless a token is configured, tried FIRST
                 when one is. A token is never required — it only changes WHERE
                 the same bytes come from.
-      :pack      the shared Vis assets-pack release, the default, so a first run
+     pack      the shared Vis assets-pack release, the default, so a first run
                 needs no account anywhere.
-     :upstream  the project that published the artifact, last, as a fallback.
+     upstream  the project that published the artifact, last, as a fallback.
 
    Sources are tried in that order and the first that installs cleanly wins, so
    an asset host being down is a slower install rather than a dead feature."
-  (:require [clojure.edn :as edn]
+  (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.config.core :as config]
@@ -31,7 +30,7 @@
 ;; site) — keep this ns reflection-free at compile time.
 (set! *warn-on-reflection* true)
 
-(def ^:const manifest-resource "vis-models/manifest.edn")
+(def ^:const manifest-resource "vis-models/manifest.json")
 
 (def ^:const transcribe-model-id
   "Manifest id of the local transcription model. Named in the CATALOG's own
@@ -51,7 +50,7 @@
            (when-not resource
              (throw (ex-info "Speech asset manifest is missing from the classpath"
                              {:type :speech-assets/manifest-missing :resource manifest-resource})))
-           (vec (edn/read-string (slurp resource))))))
+           (json/read-json (slurp resource :encoding "UTF-8") :key-fn keyword))))
 
 (defn manifest "Every asset entry, in manifest order." [] @manifest*)
 
@@ -168,10 +167,10 @@
   [entry source staging report]
   (files/delete-dir! (io/file staging))
   (case (:kind source)
-    :archive
+    "archive"
     (fetch-archive! source staging report)
 
-    :files
+    "files"
     (fetch-files! source staging report)
 
     (throw (ex-info

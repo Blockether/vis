@@ -8,7 +8,7 @@ a macOS child before the owner mark is visible and the parent check passes.
 
 Engine paths start at `src/com/blockether/vis/internal`. Java paths start at
 `src/java/com/blockether/vis/jail`. The native source references below are for `vis-jail` at `585b202`,
-as pinned in `resources/vis-jail/release.edn`. The enumeration config also
+as pinned in `resources/vis-jail/release.json`. The enumeration config also
 models the proposed native error return.
 
 | Model step | Code |

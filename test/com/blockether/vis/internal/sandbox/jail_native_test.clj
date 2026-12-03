@@ -36,8 +36,10 @@
           program
           `(do (load-file "build.clj")
                (let [var# (fn [name#] (ns-resolve (symbol "build") (symbol name#)))
+                     lock# ((var# "jail-lock"))
                      stage# (var# "jail-prebuild")
                      compiled# (atom 0)]
+                 (println "Pinned release:" (:tag lock#) (count (:sha256 lock#)))
                  (with-redefs-fn
                    {(var# "jail-classes") ~(str staged)
                     (var# "jail-platform") (constantly "darwin-arm64")
@@ -53,6 +55,7 @@
                             (println (ex-message e#))))))))
           {:keys [exit out err]} (shell/sh "clojure" "-M:build" "-e" (pr-str program))]
       (expect (zero? exit) (str out err))
+      (expect (str/includes? out "Pinned release: v"))
       (expect (str/includes? out "Compile count: 2"))
       (expect (str/includes? out "Jail release archive failed SHA-256 verification."))
       (expect (= "Pinned library" (slurp (io/file staged "vis-jail/prebuilds/darwin-arm64/libvisjail.dylib")))))))

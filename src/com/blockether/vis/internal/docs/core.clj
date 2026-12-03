@@ -1,32 +1,32 @@
 (ns com.blockether.vis.internal.docs.core
   "Embedded documentation from the explicit records listed by
-   `META-INF/vis/manifest.edn`.
+   `META-INF/vis/manifest.json`.
 
    Each documentation record names one exact Markdown resource; no classpath
    enumeration or alternate docs manifest exists. The same records feed the live
    docs site and the sandbox `doc`/`apropos` surface, and how a page is TITLED,
-   grouped and ordered — everything only this site reads — is `vis-docs/site.edn`.
+   grouped and ordered — everything only this site reads — is `vis-docs/site.json`.
    THE PAGE CONTRACT — one canonical shape for every page, enforced by
    `docs-test/docs-page-canon-test`:
 
-     * The `:title` in `vis-docs/site.edn` IS the page's `# H1`, spelled
+     * The `title` in `vis-docs/site.json` IS the page's `# H1`, spelled
        identically, on the FIRST line of the file: the browser tab and the page
        itself must never disagree about a page's name. The sidebar shows the same
-       title, or a shorter `:label` inside a group whose name says the rest
+       title, or a shorter `label` inside a group whose name says the rest
        (`Python SDK` under `Build on Vis`, `Sessions` under `Feature APIs`). `index.md` is
        the ONE exception — its title is rendered from the site navigation, so it
        carries no `#` at all.
      * Under the H1 comes a LEAD paragraph, before the first `##`: what this page
        covers, so a reader who stops there still knows what they found.
-     * The `:nav` of `vis-docs/site.edn` is the reading order: `Get started`,
-       `Guides`, `Reference`, and `Contributing`. Only `Get started` has `:intro?`. `Guides` has
+     * The `nav` of `vis-docs/site.json` is the reading order: `Get started`,
+       `Guides`, `Reference`, and `Contributing`. Only `Get started` has `is-intro`. `Guides` has
        the groups `Use Vis`, `Run Vis`, `Customize Vis`, and `Build on Vis`.
        Extension guides and SDK basics belong to `Build on Vis`. A feature page `X`
        that a program can drive has one page `X-api` in the `Feature APIs` group
        of `Reference`, and `X` links it. Shared client workflows have one owner
        page. The sidebar shows a named group as a collapsed list that opens on
        the current page. On the public site, the Extension Center link ends the
-       module that `:extension-center` names.
+       module that `extension-center` names.
      * A page outside the intro module documents a feature, so its FIRST `##` is
        `When to use`: two or more problems a reader brings, each tied to the part
        of the page that solves it, and the page to read instead when a
@@ -44,7 +44,7 @@
      * The last `##` of every page is `See also` — two or more sibling pages, each
        with the reason to follow it. That web is what keeps ONE topic in ONE page:
        a topic explained twice is a cross-link somebody never wrote.
-     * Every page carries a `:blurb` in `vis-docs/site.edn`, the one sentence the
+     * Every page carries a `blurb` in `vis-docs/site.json`, the one sentence the
        sidebar and the index cards show.
      * NO WALL OF TEXT: one paragraph — or one list item with its continuation
        lines — stays under 800 characters. Past that the reader is handed a
@@ -65,7 +65,6 @@
    Markdown → HTML uses commonmark-java. Static and live pages share a
    responsive layout with navigation, article content and a table of contents."
   (:require [charred.api :as json]
-            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.openapi :as openapi]
@@ -150,15 +149,12 @@
 
 (def ^:private site-resource
   "The docs site navigation and metadata. Not a searchable document."
-  "vis-docs/site.edn")
+  "vis-docs/site.json")
 
 (defn- site-file
-  "`{:site {...} :nav [{:section _ :intro? _ :pages [{:page :title :blurb} ...]} ...]}`, read
-   from `site-resource` and checked. A module with groups has `:groups [{:group _ :pages [...]}]`
-   instead of `:pages`. A group without `:group` lists its pages without a heading. A page can
-   add a shorter sidebar `:label`. The nav VECTOR is the
-   order — a page's place in the manual is where it stands here, so there is no order number to
-   keep in step."
+  "Read the site details and navigation from `site-resource`. The `nav` array sets the page order.
+   A module has either `pages` or `groups`. A group without a `group` name has no heading.
+   A page can add a shorter sidebar `label`."
   []
   (let [url
         (or (io/resource site-resource)
@@ -166,11 +162,7 @@
                             {:type ::missing-site :resource site-resource})))
 
         parsed
-        (edn/read-string
-          {:default (fn [tag _]
-                      (throw (ex-info "Tagged literal in the docs site resource"
-                                      {:type ::tagged-literal :resource site-resource :tag tag})))}
-          (slurp url))]
+        (json/read-json (slurp url :encoding "UTF-8") :key-fn keyword)]
 
     (when-not (and (map? parsed)
                    (map? (:site parsed))
@@ -200,7 +192,7 @@
         pages
         (into
           []
-          (for [{:keys [section intro? groups] :as module}
+          (for [{:keys [section is-intro groups] :as module}
                 nav
 
                 {:keys [group] group-pages :pages}
@@ -225,7 +217,7 @@
                :label label
                :section section
                :group group
-               :intro? (boolean intro?)
+               :intro? (boolean is-intro)
                :blurb blurb
                :md md
                :html html

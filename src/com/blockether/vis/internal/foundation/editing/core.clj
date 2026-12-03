@@ -9,7 +9,7 @@
    consult extension-owned `:fs/access` gates."
   (:require [babashka.fs :as fs]
             [com.blockether.vis.internal.activity.presenter :as presenter]
-            [clojure.edn :as edn]
+            [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.fff :as fff]
@@ -2350,16 +2350,13 @@
 (defn- parse-stringish-vector
   "Tolerate a value that arrives as a STRINGIFIED list literal — e.g.
    `\"[\\\"a\\\", \\\"b\\\"]\"` — a common JSON/LLM mistake where a real array
-   gets quoted into one string. When `raw` is a string whose trimmed form is
-   bracketed like a JSON/EDN array, parse it (commas are EDN whitespace); if
-   every element reads as a string, return the parsed vector. A plain glob
-   string, an already-real vector, or unparseable junk is returned unchanged
-   for the normal scalar-tolerant path."
+   gets quoted into one string. Parse a JSON array of strings and return its
+   elements. Leave a plain glob, a vector, or invalid JSON unchanged."
   [raw]
   (if (and (string? raw)
            (let [t (str/trim raw)]
              (and (str/starts-with? t "[") (str/ends-with? t "]"))))
-    (let [parsed (try (edn/read-string (str/trim raw)) (catch Exception _ ::fail))]
+    (let [parsed (try (json/read-json (str/trim raw)) (catch Exception _ ::fail))]
       (if (and (vector? parsed) (seq parsed) (every? string? parsed)) parsed raw))
     raw))
 

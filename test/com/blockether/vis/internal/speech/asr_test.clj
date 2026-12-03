@@ -204,7 +204,7 @@
                              {:id "parakeet-test"
                               :requires ["encoder.int8.onnx" "decoder.int8.onnx" "joiner.int8.onnx"
                                          "tokens.txt"]
-                              :sources [{:host :test :kind :archive :url (str (.toURI archive))}]})]
+                              :sources [{:host "test" :kind "archive" :url (str (.toURI archive))}]})]
                (#'asr/install-model!
                 target
                 (fn [update]

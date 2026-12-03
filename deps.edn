@@ -89,7 +89,8 @@
                           org.clojure/clojure {:mvn/version "1.12.6"}}}
   :build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.14"}
                  org.apache.commons/commons-compress {:mvn/version "1.28.0"}
-                 slipset/deps-deploy {:mvn/version "0.2.5"}}
+                 slipset/deps-deploy {:mvn/version "0.2.5"}
+                 com.cnuernber/charred {:mvn/version "1.042"}}
           ;; Silences the provider banner slf4j-nop prints on every build JVM start.
           :jvm-opts ["-Dslf4j.internal.verbosity=WARN"]
           :ns-default build}

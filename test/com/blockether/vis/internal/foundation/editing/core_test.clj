@@ -599,11 +599,13 @@
   (let [escape-paths ["../escape.txt" "../../etc/passwd" "/etc/passwd" "target/../../escape.txt"]]
     (it "a READ path outside cwd is refused at the same gate"
         ;; Defense in depth: even reads can't leak through path traversal.
-        ;; A checkout under `$TMPDIR` puts `../escape.txt` in an always-reachable temp root.
+        ;; A checkout under a temp root or the Vis state directory gives the test's
+        ;; escape paths another allowed root. Test against the checkout alone.
         (let [safe-path (private-fn "safe-path")
               roots (into [] (remove test-temp/holds-checkout?) @@#'workspace/temp-roots)]
 
-          (with-redefs-fn {#'workspace/temp-roots (delay roots)}
+          (with-redefs-fn {#'workspace/temp-roots (delay roots)
+                           #'paths/vis-home (constantly (System/getProperty "user.dir"))}
             #(doseq [p escape-paths] (let [err (try (safe-path p)
                                                     nil
                                                     (catch clojure.lang.ExceptionInfo e e))]
@@ -2293,7 +2295,7 @@
    for every string-list field (query / include / paths) — while leaving a
    PLAIN glob string and an already-real vector untouched."
   (let [coerce-rg (private-fn "coerce-rg-spec")]
-    (it "include as a stringified JSON/EDN array parses back to the real vector"
+    (it "include as a stringified JSON array parses back to the real vector"
         (expect (= ["**/oauth.clj" "**/prov.clj"]
                    (:include (coerce-rg {"query" ["x"]
                                          "include" "[\"**/oauth.clj\", \"**/prov.clj\"]"})))))
@@ -2302,6 +2304,9 @@
     (it "paths as a stringified array parses back to the real vector"
         (expect (= ["src" "test"]
                    (:paths (coerce-rg {"query" ["x"] "paths" "[\"src\", \"test\"]"})))))
+    (it "does not parse an EDN-only vector"
+        (expect (= ["[\"a\" \"b\"]"]
+                   (:include (coerce-rg {"query" ["x"] "include" "[\"a\" \"b\"]"})))))
     (it "a bracketed string of NON-strings is left alone (falls to scalar path)"
         ;; `\"[1, 2]\"` parses to non-string elements → not a string vector, so the
         ;; scalar-tolerant path wraps the raw string and it stays one glob.

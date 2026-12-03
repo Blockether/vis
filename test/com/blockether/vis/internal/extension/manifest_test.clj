@@ -1,13 +1,14 @@
 (ns com.blockether.vis.internal.extension.manifest-test
   "The distribution has one closed manifest and no ambient discovery format."
-  (:require [clojure.java.io :as io]
+  (:require [charred.api :as json]
+            [clojure.java.io :as io]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [lazytest.core :refer [defdescribe expect it throws?]]))
 
 (defn- parsed
-  "Parse manifest EDN written for a test, through the ONE parser."
-  [text]
-  (manifest/parse "test-manifest.edn" text))
+  "Write and parse a test manifest through the distribution parser."
+  [value]
+  (manifest/parse "test-manifest.json" (json/write-json-str value)))
 
 (defn- refused? [text] (throws? clojure.lang.ExceptionInfo #(parsed text)))
 
@@ -37,36 +38,34 @@
 
 (defdescribe
   entry-shape-test
-  (it "accepts a bare symbol and a declared entry, and normalizes both to maps"
+  (it "accepts a name and a declared entry, and normalizes both to maps"
       (expect (= [{:register 'example.alpha/register!}
-                  {:register 'example.beta/register! :apropos "META-INF/vis/apropos/docs.edn"}]
-                 (parsed (str "{:initialization "
-                              "[example.alpha/register! {:register example.beta/register! "
-                              ":apropos \"META-INF/vis/apropos/docs.edn\"}]}")))))
-  (it "refuses a manifest that carries anything but the initialization vector"
-      ;; Regression: the resource list used to be a second top-level key, so every
-      ;; pack's documents were declared far from the pack that registers them, and
-      ;; a `:version` number nobody ever read used to be required beside it.
-      (expect (refused? "{:initialization [a.b/c!] :apropos [\"x.edn\"]}"))
-      (expect (refused? "{}"))
-      (expect (refused? "{:version 1 :initialization [a.b/c!]}")))
-  (it "refuses an empty, duplicated or unqualified initialization"
-      (expect (refused? "{:initialization []}"))
-      (expect (refused? "{:initialization [a.b/c! a.b/c!]}"))
-      (expect (refused? "{:initialization [register!]}"))
-      (expect (refused? "{:initialization #{a.b/c!}}")))
+                  {:register 'example.beta/register! :apropos "META-INF/vis/apropos/docs.json"}]
+                 (parsed {:initialization ["example.alpha/register!"
+                                           {:register "example.beta/register!"
+                                            :apropos "META-INF/vis/apropos/docs.json"}]}))))
+  (it "refuses a manifest that carries anything but the initialization array"
+      (expect (refused? {:initialization ["a.b/c!"] :apropos ["x.json"]}))
+      (expect (refused? {}))
+      (expect (refused? {:version 1 :initialization ["a.b/c!"]})))
+  (it "refuses an empty, duplicated, unqualified, or non-array initialization"
+      (expect (refused? {:initialization []}))
+      (expect (refused? {:initialization ["a.b/c!" "a.b/c!"]}))
+      (expect (refused? {:initialization ["register!"]}))
+      (expect (refused? {:initialization "a.b/c!"})))
   (it "refuses an entry with an unknown key or a resource that is not a path"
-      (expect (refused? "{:initialization [{:register a.b/c! :extra 1}]}"))
-      (expect (refused? "{:initialization [{:apropos \"x.edn\"}]}"))
-      (expect (refused? "{:initialization [{:register a.b/c! :apropos \"/x.edn\"}]}"))
-      (expect (refused? "{:initialization [{:register a.b/c! :apropos \"\"}]}")))
+      (expect (refused? {:initialization [{:register "a.b/c!" :extra 1}]}))
+      (expect (refused? {:initialization [{:apropos "x.json"}]}))
+      (expect (refused? {:initialization [{:register "a.b/c!" :apropos "/x.json"}]}))
+      (expect (refused? {:initialization [{:register "a.b/c!" :apropos ""}]})))
   (it "refuses optional built-ins: the distribution always ships the whole engine"
-      (expect (refused? "{:initialization [{:register a.b/c! :is-optional true}]}"))
-      (expect (refused? "{:initialization [{:register a.b/c! :because \"why\"}]}"))
-      (expect (refused? (str "{:initialization "
-                             "[{:register a.b/c! :is-optional true :because \"absent\"}]}"))))
-  (it "refuses a tagged literal anywhere in the manifest"
-      (expect (refused? "{:initialization [#inst \"2020-01-01\"]}"))))
+      (expect (refused? {:initialization [{:register "a.b/c!" :is-optional true}]}))
+      (expect (refused? {:initialization [{:register "a.b/c!" :because "why"}]}))
+      (expect (refused? {:initialization
+                         [{:register "a.b/c!" :is-optional true :because "absent"}]})))
+  (it "refuses non-JSON input"
+      (expect (throws? clojure.lang.ExceptionInfo
+                       #(manifest/parse "test-manifest.json" "{:initialization [a.b/c!]}")))))
 
 (defdescribe
   initialization-test

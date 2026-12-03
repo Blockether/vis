@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/apropos-resource.json",
+  "title": "Vis static documentation records",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/record"
+  },
+  "$defs": {
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "function",
+            "class",
+            "module",
+            "tool",
+            "doc",
+            "skill",
+            "prompt",
+            "local"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1
+        },
+        "call": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "resource"
+          ]
+        }
+      ],
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "doc"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "resource"
+        ]
+      }
+    }
+  }
+}

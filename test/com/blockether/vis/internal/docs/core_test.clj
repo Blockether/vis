@@ -445,7 +445,7 @@
         (say "the fence on line " line
              " declares " (if (str/blank? lang) "no language" (pr-str lang))))
       (map say (prose/breaks md))
-      (when (str/blank? (str blurb)) [(say "has no `:blurb` in vis-docs/site.edn")])
+      (when (str/blank? (str blurb)) [(say "has no `:blurb` in vis-docs/site.json")])
       (for [[_ target frag]
             (re-seq #"\]\((?!https?:|/|#)([A-Za-z0-9._-]+\.md)(#[A-Za-z0-9._-]+)?\)" md)
 

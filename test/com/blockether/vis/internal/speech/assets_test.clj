@@ -57,12 +57,12 @@
   (it "uses the shared assets-pack release for every mirrored speech artifact"
       (let [pack-sources (for [entry (assets/manifest)
                                source (:sources entry)
-                               :when (= :pack (:host source))]
+                               :when (= "pack" (:host source))]
 
                            source)]
         (expect (seq pack-sources))
         (doseq [source pack-sources
-                url (if (= :files (:kind source)) (mapv :url (:files source)) [(:url source)])]
+                url (if (= "files" (:kind source)) (mapv :url (:files source)) [(:url source)])]
 
           (expect (str/starts-with?
                     url
@@ -81,9 +81,9 @@
         (expect (seq (:source-url entry)))
         (expect (seq (:sources entry)))
         (doseq [source (:sources entry)]
-          (expect (keyword? (:host source)))
-          (expect (contains? #{:archive :files} (:kind source)))
-          (if (= :archive (:kind source))
+          (expect (string? (:host source)))
+          (expect (contains? #{"archive" "files"} (:kind source)))
+          (if (= "archive" (:kind source))
             (do (expect (str/starts-with? (:url source) "https://"))
                 (expect (re-matches sha256-pattern (:sha256 source)))
                 (expect (pos? (long (:bytes source)))))
@@ -96,7 +96,7 @@
       ;; The pack is Vis' own release: hosting an artifact there is a claim that
       ;; we may host it. Anything short of that is opt-in and says why.
       (doseq [entry (assets/manifest)]
-        (let [is-mirrored (boolean (some #(= :pack (:host %)) (:sources entry)))]
+        (let [is-mirrored (boolean (some #(= "pack" (:host %)) (:sources entry)))]
           (expect (= is-mirrored (boolean (:is-redistributed entry))))
           (when is-mirrored (expect (true? (:is-commercial-ok entry))))
           (when-not (:is-commercial-ok entry)
@@ -124,14 +124,14 @@
       (expect (= "pocket-tts-int8" (:id (assets/entry "pocket-tts-int8"))))
       (expect (= ["piper-en_US-kristin-medium" "piper-en_GB-cori-high" "piper-en_US-john-medium"
                   "piper-en_US-ljspeech-high" "piper-en_US-ryan-high"]
-                 (mapv :id (assets/for-engine :piper))))
-      (expect (= ["pocket-tts-int8"] (mapv :id (assets/for-engine :pocket-tts))))
-      (expect (= ["vibevoice-realtime-0.5b-int8"] (mapv :id (assets/for-engine :vibevoice-tts))))
+                 (mapv :id (assets/for-engine "piper"))))
+      (expect (= ["pocket-tts-int8"] (mapv :id (assets/for-engine "pocket-tts"))))
+      (expect (= ["vibevoice-realtime-0.5b-int8"] (mapv :id (assets/for-engine "vibevoice-tts"))))
       (expect (= ["qwen3-tts-12hz-1.7b-customvoice-int4" "qwen3-tts-12hz-1.7b-base-int4"
                   "qwen3-tts-12hz-1.7b-base-vis-export"]
-                 (mapv :id (assets/for-engine :qwen-tts))))
+                 (mapv :id (assets/for-engine "qwen-tts"))))
       (expect (= ["vibevoice-asr-streaming-1.5b-int8"]
-                 (mapv :id (assets/for-engine :vibevoice-asr))))
+                 (mapv :id (assets/for-engine "vibevoice-asr"))))
       (let [data (ex-data-of #(assets/entry "no-such-model"))]
         (expect (= :speech-assets/unknown-asset (:type data)))
         (expect (contains? (set (:known data)) "parakeet-tdt-0.6b-v3-int8"))))
@@ -143,14 +143,14 @@
         (expect (true? (get-in entry [:voice :is-opt-in])))
         (expect (= "CC-BY-NC-SA-4.0" (:license entry)))
         (expect (false? (:is-commercial-ok entry)))
-        (expect (not-any? #(= :pack (:host %)) (:sources entry)))))
+        (expect (not-any? #(= "pack" (:host %)) (:sources entry)))))
   (it "spells the same voice and the same quality level in every part of an entry"
       ;; An entry names <lang>-<speaker>-<level> five times over: its id, its
       ;; install directory, the file it requires, its source URL and every
       ;; download URL. Lifting a voice from medium to high by editing four of
       ;; the five installs the wrong weights under the right name, and the
       ;; sha256 that would catch it is itself one of the things being edited.
-      (doseq [entry (assets/for-engine :piper)]
+      (doseq [entry (assets/for-engine "piper")]
         (let [voice (str/replace (:id entry) #"^piper-" "")
               [lang speaker level] (str/split voice #"-")]
 
@@ -162,7 +162,7 @@
           (expect (str/ends-with? (:source-url entry)
                                   (str/join "/" [(subs lang 0 2) lang speaker level])))
           (doseq [source (:sources entry)
-                  url (if (= :files (:kind source)) (mapv :url (:files source)) [(:url source)])]
+                  url (if (= "files" (:kind source)) (mapv :url (:files source)) [(:url source)])]
 
             (expect (str/includes? url voice)))))))
 
@@ -178,7 +178,7 @@
             entry
             {:id "test-asset"
              :requires ["model.onnx" "tokens.txt"]
-             :sources [{:host :test :kind :archive :url (str (.toURI archive))}]}
+             :sources [{:host "test" :kind "archive" :url (str (.toURI archive))}]}
 
             seen
             (atom [])]
@@ -202,15 +202,15 @@
             entry
             {:id "test-asset"
              :requires ["model.onnx"]
-             :sources [{:host :first :kind :archive :url gone}
-                       {:host :second :kind :archive :url gone}]}
+             :sources [{:host "first" :kind "archive" :url gone}
+                       {:host "second" :kind "archive" :url gone}]}
 
             data
             (ex-data-of #(assets/install! entry dir nil))]
 
         (expect (= :speech-assets/install-failed (:type data)))
-        (expect (= [:first :second] (:tried data)))
-        (expect (= [:first :second] (mapv :host (:failures data))))
+        (expect (= ["first" "second"] (:tried data)))
+        (expect (= ["first" "second"] (mapv :host (:failures data))))
         ;; Release run 38545790875 failed with only "from any source"; name each cause.
         (expect (re-find #"from any source: first: .+; second: .+"
                          (try (assets/install! entry dir nil)
@@ -225,7 +225,7 @@
             entry
             {:id "test-asset"
              :requires ["model.onnx"]
-             :sources [{:host :first :kind :carrier-pigeon :url "https://example.com/x.tar.bz2"}]}
+             :sources [{:host "first" :kind "carrier-pigeon" :url "https://example.com/x.tar.bz2"}]}
 
             data
             (ex-data-of #(assets/install! entry dir nil))]
@@ -249,29 +249,30 @@
       (with-redefs [assets/installed? (constantly true)]
         (expect (str/ends-with? (assets/ensure! (assets/entry "pocket-tts-int8"))
                                 "sherpa-onnx-pocket-tts-int8"))))
-  (it "mirrors nothing it may not host, and hosts nothing it did not make"
-      ;; The pack is a release of ASSETS WE OWN: our own exports and the
-      ;; models we may mirror outright. Each Piper voice and its GPL phoneme
-      ;; tables come together from that voice's publisher, never from our pack.
-      (doseq [entry (assets/manifest)]
-        (let [pack (filter #(= :pack (:host %)) (:sources entry))]
-          (when (seq pack)
-            (expect (true? (:is-redistributed entry)) (:id entry))
-            (expect (true? (:is-commercial-ok entry)) (:id entry))
-            (expect (nil? (:voice entry)) (:id entry))
-            (doseq [source pack
-                    url (if (= :files (:kind source)) (mapv :url (:files source)) [(:url source)])]
+  (it
+    "mirrors nothing it may not host, and hosts nothing it did not make"
+    ;; The pack is a release of ASSETS WE OWN: our own exports and the
+    ;; models we may mirror outright. Each Piper voice and its GPL phoneme
+    ;; tables come together from that voice's publisher, never from our pack.
+    (doseq [entry (assets/manifest)]
+      (let [pack (filter #(= "pack" (:host %)) (:sources entry))]
+        (when (seq pack)
+          (expect (true? (:is-redistributed entry)) (:id entry))
+          (expect (true? (:is-commercial-ok entry)) (:id entry))
+          (expect (nil? (:voice entry)) (:id entry))
+          (doseq [source pack
+                  url (if (= "files" (:kind source)) (mapv :url (:files source)) [(:url source)])]
 
-              (expect (str/starts-with? url "https://github.com/Blockether/vis/releases/download/")
-                      (:id entry))))
-          (when-not (:is-redistributed entry) (expect (empty? pack) (:id entry)))))
-      (expect (empty? (filter #(= "espeak-ng-data" (:id %)) (assets/manifest)))))
+            (expect (str/starts-with? url "https://github.com/Blockether/vis/releases/download/")
+                    (:id entry))))
+        (when-not (:is-redistributed entry) (expect (empty? pack) (:id entry)))))
+    (expect (empty? (filter #(= "espeak-ng-data" (:id %)) (assets/manifest)))))
   (it "requires every reference clip it says it ships"
       ;; A bundle that promises a voice it does not carry is worse than one
       ;; with no voice at all: the install reports itself ready and the
       ;; first synthesis is what discovers the clip was never there.
       (doseq [entry
-              (remove #(#{:vibevoice-tts :qwen-tts} (:engine %)) (assets/manifest))
+              (remove #(#{"vibevoice-tts" "qwen-tts"} (:engine %)) (assets/manifest))
 
               voice
               (:voices entry)]

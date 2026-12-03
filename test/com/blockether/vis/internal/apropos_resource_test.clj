@@ -10,7 +10,6 @@
      (require (quote com.blockether.vis.internal.apropos-resource-test) :reload)
      (com.blockether.vis.internal.apropos-resource-test/regenerate!)"
   (:require [charred.api :as json]
-            [clojure.edn :as edn]
             [clojure.string :as str]
             [com.blockether.vis.internal.python.env :as ep]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -254,14 +253,14 @@ def __vis_harvest__(modules, names):
   [harvest shims]
   (into (sorted-map) (select-keys harvest (shim-names shims))))
 
-(defn- stored-entries [path] (edn/read-string (slurp (resource-file path))))
+(defn- stored-entries
+  [path]
+  (json/read-json (slurp (resource-file path) :encoding "UTF-8") :key-fn keyword))
 
-(defn- edn-text
+(defn- json-text
   [entries]
-  (str ";; GENERATED from sandbox Python docstrings; regenerate with apropos-resource-test.\n"
-       "[\n"
-       (str/join "\n" (map #(str " " (pr-str %)) entries))
-       "]\n"))
+  (str (json/write-json-str entries :indent-str "  " :escape-slash false :escape-unicode false)
+       "\n"))
 
 (defn regenerate!
   "Re-harvest and rewrite one apropos resource per shim pack. Returns
@@ -272,7 +271,8 @@ def __vis_harvest__(modules, names):
           (for [{:keys [apropos shims]} (shim-entries)
                 :let [entries (apropos-entries (pack-harvest harvest shims))]]
 
-            (do (spit (resource-file apropos) (edn-text entries)) [apropos (count entries)])))))
+            (do (spit (resource-file apropos) (json-text entries) :encoding "UTF-8")
+                [apropos (count entries)])))))
 
 (defdescribe
   apropos-resource-test
