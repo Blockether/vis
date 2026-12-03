@@ -677,6 +677,7 @@ export function SettingField(props: FieldProps) {
     return (
       <Input
         type="number"
+        required
         aria-label={setting.label}
         disabled={disabled}
         min={schema.minimum}
@@ -684,15 +685,10 @@ export function SettingField(props: FieldProps) {
         step={schema.type === 'integer' ? 1 : 'any'}
         value={props.raw ?? String(value)}
         onChange={(event) => {
-          const text = event.target.value;
-          const number = Number(text);
-          const error = !text.trim() || !Number.isFinite(number) ? 'Enter a number.'
-            : schema.type === 'integer' && !Number.isInteger(number) ? 'Enter a whole number.'
-            : schema.minimum !== undefined && number < schema.minimum ? `Use at least ${schema.minimum}.`
-            : schema.maximum !== undefined && number > schema.maximum ? `Use at most ${schema.maximum}.`
-            : undefined;
-          props.onRawChange(text, error);
-          if (!error) onChange(number, true);
+          const { value, valueAsNumber, validationMessage } = event.currentTarget;
+          const parsed = Number.isFinite(valueAsNumber);
+          props.onRawChange(value, parsed ? undefined : validationMessage);
+          if (parsed) onChange(valueAsNumber, true);
         }}
       />
     );

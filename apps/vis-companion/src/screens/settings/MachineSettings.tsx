@@ -399,6 +399,7 @@ export function ValueSetting({
   return (
     <form
       className="flex min-w-0 flex-col gap-2 px-3 py-2 sm:px-4"
+      noValidate={toggle.type === 'number'}
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && !disabled && changed && error === undefined) void onSave(draft);

@@ -180,7 +180,7 @@ it('adds a workspace root from a folder chosen on the machine', async () => {
     ]),
   );
 });
-it('limits numbers by the setting schema and keeps invalid text local', () => {
+it('uses schema attributes but lets the gateway validate a parsed number', () => {
   const { onChange, onRawChange } = renderField(
     {
       id: 'inbound_port',
@@ -191,23 +191,18 @@ it('limits numbers by the setting schema and keeps invalid text local', () => {
     },
     8080,
   );
-  const input = screen.getByRole('spinbutton', { name: 'Inbound port' });
+  const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Inbound port' });
   expect(input.getAttribute('min')).toBe('1');
   expect(input.getAttribute('max')).toBe('65535');
   expect(input.getAttribute('step')).toBe('1');
-  for (const [text, error] of [
-    ['0', 'Use at least 1.'],
-    ['65536', 'Use at most 65535.'],
-    ['1.5', 'Enter a whole number.'],
-    ['', 'Enter a number.'],
-  ]) {
-    fireEvent.change(input, { target: { value: text } });
-    expect(onRawChange).toHaveBeenLastCalledWith(text, error);
+  for (const value of ['0', '65536', '1.5', '8443']) {
+    fireEvent.change(input, { target: { value } });
+    expect(onRawChange).toHaveBeenLastCalledWith(value, undefined);
+    expect(onChange).toHaveBeenLastCalledWith(Number(value), true);
   }
-  expect(onChange).not.toHaveBeenCalled();
-  fireEvent.change(input, { target: { value: '8443' } });
-  expect(onRawChange).toHaveBeenLastCalledWith('8443', undefined);
-  expect(onChange).toHaveBeenCalledExactlyOnceWith(8443, true);
+  fireEvent.change(input, { target: { value: '' } });
+  expect(onRawChange).toHaveBeenLastCalledWith('', expect.stringMatching(/\S/));
+  expect(onChange).toHaveBeenCalledTimes(4);
 });
 
 it('edits filesystem paths without changing the other access lists', () => {
