@@ -911,6 +911,82 @@
                    (str "example = \"fold_session('-t1/i1', 'unused')\"\n"
                         "print('folded through t1/i1')\nfold_session('t1/i2', 'live')"))))))
 
+(defn- context-delta-scenario
+  "Run TURNS, each a vector of step codes (nil answers), on one environment. The
+   `council` state changes while the first step runs. Answers each request's text."
+  [turns]
+  (let [router
+        (svar/make-router [{:id :lmstudio
+                            :base-url "http://127.0.0.1:1234/v1"
+                            :api-key "test"
+                            :models [{:name "model" :input-limit 1000000}]}])
+
+        environment
+        (loop-env/create-environment router {:db :memory})
+
+        requests
+        (atom [])
+
+        steps
+        (atom (vec (apply concat turns)))]
+
+    (try
+      (with-redefs [svar/session-capability
+                    (constantly nil)
+
+                    svar/ask-code!
+                    (fn [_ opts]
+                      (let [idx (count @requests)
+                            code (nth @steps idx)]
+                        (swap! requests conj
+                          (str/join "\n" (filter string? (tree-seq coll? seq (:messages opts)))))
+                        (when (zero? idx)
+                          (swap! (:ctx-atom environment) assoc "session_council"
+                            {"probe" "fold-delta-probe"}))
+                        (merge {:api-usage {:input-tokens 1000 :output-tokens 1}
+                                :routed/provider-id :lmstudio
+                                :routed/model "model"
+                                :tokens {}}
+                               (if code
+                                 {:stop-reason :tool-calls
+                                  :tool-calls [{:id (str "call-" idx) :name "py3" :input {:code code}}]}
+                                 {:stop-reason :end :tool-calls [] :content "done"}))))]
+
+        (doseq [i (range (count turns))]
+          (let [request (str "turn " (inc i))
+                tid (persistance/db-store-session-turn! (:db-info environment)
+                                                        {:parent-session-id (:session-id environment)
+                                                         :user-request request})]
+            (iteration/iteration-loop environment request {:session-turn-id tid})
+            (persistance/db-update-session-turn! (:db-info environment) tid {:status :done}))))
+      @requests
+      (finally (loop-env/dispose-environment! environment)))))
+
+(defdescribe
+  fold-context-delta-test
+  ;; A step delta `session[...] = …` rode only on its step. A rebuilt request dropped
+  ;; it and the next delta diffed against the last emitted state, so the model kept the
+  ;; old value of the key.
+  (it "restates the session state after a fold removes the step that carried a change"
+      (let [[first-request second-request last-request]
+            (context-delta-scenario [["print('changed')" "fold_session('-t1/i1', 'changed')" nil]])]
+        (expect (not (str/includes? first-request "fold-delta-probe")))
+        (expect (str/includes? second-request "fold-delta-probe"))
+        (expect (str/includes? last-request "folded t1/i1"))
+        (expect (str/includes? last-request "fold-delta-probe"))))
+  (it "restates the session state when a turn starts without the earlier request"
+      (let [requests
+            (context-delta-scenario [["print('changed')" nil] [nil]])
+
+            turn-2
+            (last requests)]
+
+        (expect (= 3 (count requests)))
+        (expect (str/includes? (second requests) "fold-delta-probe"))
+        (expect (str/includes? turn-2 "session[\"council\"][\"probe\"] = \"fold-delta-probe\""))
+        ;; Only the change from the frozen block, not the whole state again.
+        (expect (not (str/includes? turn-2 "session[\"workspace\"] =")))))
+
 (defn- fold-durability-scenario
   "Resume an acknowledged fold after a terminal path that never saves the live context."
   [finish!]
@@ -14874,4 +14950,4 @@
           (expect (= :svar.llm/refusal (:type error)))
           (expect (= details (:stop-details error)))
           (expect (= "claude-fable-5-2" (:model error)))
-          (expect (= :anthropic (:provider-id error))))))))
+          (expect (= :anthropic (:provider-id error)))))))))

@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Activity: each row of a command is in the Bash group in the TUI, in Companion and in the SDK. Before, a log read or an input in a later block made a row outside the group.
 - Activity: a Bash row gets its mark when `wait(handle, timeout=seconds)` reads the end of the command. Before, the row stayed at `started`. A Bash row that an earlier version stored shows the mark in place of `exit N`. In the TUI, the command of a Bash row has the same ink and the same marks as in Companion.
+- Context: after a fold, and at the start of a turn that cannot use the earlier request, the model gets each `session` value again. Before, the model could keep an old value, such as the memory count or the iteration budget of a subagent, because the step that sent the change was removed from the request.
 - Sandbox: a blocking `concurrent.futures.wait` on a Task, such as a Council child, now stops the time limit of the block. Before, Vis stopped the block at its time limit while the Task still ran.
 
 ## [v0.8.14] - 2026-12-02

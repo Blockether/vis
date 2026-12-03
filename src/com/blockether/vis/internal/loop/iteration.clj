@@ -2447,11 +2447,17 @@
         standing-ctx-atom
         (:standing-ctx-atom environment)
 
+        ;; A block rendered now is current: no earlier delta can be missing from it.
+        fresh-block?
+        (boolean (and standing-ctx-atom (nil? @standing-ctx-atom)))
+
         _
-        (when (and standing-ctx-atom (nil? @standing-ctx-atom))
-          (reset! standing-ctx-atom
-            {:block (ctx-loop/render-block! environment ctx-renderer/render-ctx-static)
-             :baseline (ctx-loop/render-block! environment ctx-renderer/ctx-static-map)}))
+        (when fresh-block?
+          (let [baseline (ctx-loop/render-block! environment ctx-renderer/ctx-static-map)]
+            (reset! standing-ctx-atom
+              {:block (ctx-loop/render-block! environment ctx-renderer/render-ctx-static)
+               :baseline baseline
+               :block-map baseline})))
 
         static-context-str
         (or (:block (some-> standing-ctx-atom
@@ -2601,6 +2607,10 @@
 
         ;; One snapshot gives the boundary and the baseline after it, so the app
         ;; notes that the boundary shows never come back as an iteration delta.
+        ;; Every key that the model can hold: the last emitted map and the frozen block.
+        old-context-keys
+        (keys @last-context-atom)
+
         turn-boundary
         (ctx-loop/render-block! environment #(ctx-renderer/turn-boundary % @last-context-atom))
 
@@ -2626,13 +2636,17 @@
 
         ;; This turn's request opens its part of the trailer. An exact carried
         ;; prefix appends the same messages after the prior request instead.
+        turn-messages
+        (fn [turn-context]
+          (prompt/assemble-initial-messages {:initial-user-content user-request
+                                             :turn-context turn-context
+                                             :user-images (:attached user-attachments)
+                                             :skipped-images (:skipped user-attachments)
+                                             :vision? initial-target-vision?
+                                             :image-descriptions initial-image-descriptions}))
+
         current-turn-messages
-        (prompt/assemble-initial-messages {:initial-user-content user-request
-                                           :turn-context turn-context
-                                           :user-images (:attached user-attachments)
-                                           :skipped-images (:skipped user-attachments)
-                                           :vision? initial-target-vision?
-                                           :image-descriptions initial-image-descriptions})
+        (turn-messages turn-context)
 
         ;; The canonical base is the stable system prefix alone: the trailer
         ;; carries the conversation, earlier turns included. A large fold rebases
@@ -2677,6 +2691,24 @@
                                                   summaries-at-turn-start
                                                   stable-prompt-messages
                                                   current-turn-messages)
+
+        ;; A miss replays earlier turns from the store, without their step deltas, so the
+        ;; boundary restates the whole state that they carried.
+        restated-boundary
+        (when (and turn-boundary (nil? resumed-message-base) (not fresh-block?))
+          (ctx-loop/render-block! environment
+                                  #(ctx-renderer/restated-turn-boundary %
+                                                                        (:block-map
+                                                                         @standing-ctx-atom)
+                                                                        old-context-keys)))
+
+        current-turn-messages
+        (if restated-boundary
+          (do (reset! last-context-atom (:baseline restated-boundary))
+              (some-> standing-ctx-atom
+                      (swap! assoc :baseline (:baseline restated-boundary)))
+              (turn-messages (:text restated-boundary)))
+          current-turn-messages)
 
         message-base-atom
         (atom
@@ -4140,14 +4172,22 @@
                                                                 ctx-renderer/ctx-delta-map))
                         prev @last-context-atom
                         rebase? (true? (:pending? (some-> (:session-rebase-atom environment)
-                                                          deref)))]
+                                                          deref)))
+                        ;; A new fold rewrites the next request without the deltas of the
+                        ;; folded steps and of prior turns, so restate the whole state.
+                        folded? (not= (transcript/current-session-summaries environment)
+                                      (:summaries @message-base-atom))
 
-                    (when (and cur (or rebase? (not= cur prev)))
+                        old-keys (distinct (concat (keys prev)
+                                                   (keys (:block-map (some-> standing-ctx-atom
+                                                                             deref)))))]
+
+                    (when (and cur (or rebase? folded? (not= cur prev)))
                       (reset! last-context-atom cur)
                       (if rebase?
                         ;; The fold already forces a canonical rewrite. Carry the
-                        ;; rebased block in its system prefix, not as a full delta,
-                        ;; so the next turn starts from the same cached prefix.
+                        ;; rebased block in its system prefix, so the next turn
+                        ;; starts from the same cached prefix.
                         (do (compaction/rebase-session-context! standing-ctx-atom
                                                                 (:session-rebase-atom environment)
                                                                 cur
@@ -4157,7 +4197,9 @@
                                                        (transcript/current-session-summaries
                                                          environment)
                                                        :resumed? false})
-                            nil)
+                            ;; Steps that stay in the request can hold older values
+                            ;; after the new block, so the delta states the current ones.
+                            (ctx-renderer/restate-ctx old-keys cur))
                         (do
                           ;; carry the baseline ACROSS turns so the next turn
                           ;; diffs against the last-emitted state, not a re-render.
@@ -4165,7 +4207,9 @@
                                   (swap! assoc :baseline cur))
                           ;; structural Python delta (session[…] = … / del),
                           ;; not the whole <context> block — append-only.
-                          (ctx-renderer/render-ctx-delta prev cur)))))
+                          (if folded?
+                            (ctx-renderer/restate-ctx old-keys cur)
+                            (ctx-renderer/render-ctx-delta prev cur))))))
                   ;; The immediately preceding provider call consumed any
                   ;; reinspection image. Clear old queues before carrying
                   ;; history forward: reinspection is exactly one request.

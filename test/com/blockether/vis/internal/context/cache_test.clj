@@ -181,6 +181,14 @@
                                                                            (range 40)))))]
         (expect (= 1 (count (str/split-lines delta))))
         (expect (str/starts-with? delta "session[\"env\"][\"tools\"] = [\"tool-0\", \"tool-1\""))))
+  ;; After a rebuilt request the model can hold any value of an old key, also an unchanged one.
+  (it "restates each current key in full and deletes each old key that is gone"
+      (expect (= (str "session[\"env\"] = {\"os\": \"linux\"}\n"
+                      "del session[\"apps\"]\n"
+                      "session[\"routing\"] = {\"model\": \"m\"}")
+                 (cr/restate-ctx ["env" "apps"]
+                                 (array-map "env" (array-map "os" "linux")
+                                            "routing" (array-map "model" "m"))))))
   (it "projects the immutable security snapshot as standing session access"
       (let [access
             {"generation" "sha256:abc"

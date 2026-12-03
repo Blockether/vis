@@ -30,7 +30,9 @@
    (when (and cur
               (true? (:pending? (some-> session-rebase-atom deref))))
      (reset! session-rebase-atom {:reclaimed-tokens 0 :pending? false})
-     (reset! standing-ctx-atom {:block (ctx-renderer/render-ctx-map cur babashka?) :baseline cur}))))
+     (reset! standing-ctx-atom {:block (ctx-renderer/render-ctx-map cur babashka?)
+                                :baseline cur
+                                :block-map cur}))))
 
 (defn durable-context-snapshot
   "Normalize both in-turn checkpoints and terminal context snapshots for resume."

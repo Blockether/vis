@@ -340,6 +340,27 @@
   (let [ops (ctx-delta-ops [] prev cur)]
     (when (seq ops) (str/join "\n" ops))))
 
+(defn restate-ctx
+  "The whole current ctx as top-level assignments, and a `del` for each of `old-keys`
+   that is gone. A canonical rewrite drops earlier step deltas, so the model can no
+   longer see which values it holds; a later assignment wins over each older line.
+   `old-keys` are the keys of the last emitted map and of the frozen block."
+  [old-keys cur]
+  (render-ctx-delta (zipmap old-keys (repeat ::unknown)) cur))
+
+(defn restated-turn-boundary
+  "The turn boundary after a canonical rebuild, as `turn-boundary` gives it. Earlier
+   turns come back without their deltas, so the model holds only the frozen block:
+   the boundary gives the turn and each change from `block-map` to the current ctx.
+   Without `block-map` it restates the whole ctx over `old-keys`."
+  [{:keys [ctx warnings] :as block} block-map old-keys]
+  (let [cur (ctx-delta-map block)]
+    {:text (str "session[\"turn\"] = "
+                (env/ctx->python-line (get (eng/session-view ctx warnings) "session_turn"))
+                (some->> (if block-map (render-ctx-delta block-map cur) (restate-ctx old-keys cur))
+                         (str "\n")))
+     :baseline cur}))
+
 (defonce ^:private op-index-fold-cache
   ;; Memo of op-keyword-index snapshots folded to Python call names:
   ;; `{<index-snapshot> {py-name v}}`. Registration happens at boot /
