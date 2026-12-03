@@ -625,3 +625,27 @@
                            (swap! cache assoc sid successor))}
           #(#'loop-env/evict-if-idle! sid 0 :memory-pressure str))
         (expect (identical? successor (get @cache sid))))))
+
+(defdescribe
+  app-reconnect-retired-test
+  (it "runs the reload hook of an app in a fresh sandbox after its worker retired"
+      (let [sid "retired-app-session"
+            k (loop-env/cache-key sid)
+            cache @#'loop-env/cache
+            app {:session-id sid :extension "vis-review" :key "review-1" :hook ":reopen"}
+            calls (atom [])]
+        (swap! cache assoc k {:environment {:python-context-retired-atom (atom true)}})
+        (try (with-redefs-fn
+               {#'env/python-context-if-built (constantly "vis_sandbox_1")
+                #'extension/run-app-hook
+                (fn [environment _ _]
+                  (if (env/retired-context-error environment)
+                    (throw (ex-info "Python environment is disposed or retired" {}))
+                    (swap! calls conj :hook)))
+                #'loop-env/with-turn-lock
+                (fn [_ f _] (swap! calls conj :turn-lock) (f {}))}
+               (fn []
+                 (expect (nil? (#'loop-env/reconnect-app! app)))
+                 (#'loop-env/connect-app! app)
+                 (expect (= [:turn-lock :hook] @calls))))
+             (finally (swap! cache dissoc k))))))

@@ -2114,14 +2114,16 @@
 (defn- reconnect-app!
   "Run the `reload` hook of disconnected `app` in its extension, in the session of the
    app. The hook opens the app again. A session without a live sandbox is not asked,
-   because its first step loads the extension. Answers true when the hook ran."
+   because its first step loads the extension. A retired sandbox is not live: its
+   worker stopped to discard the changes of a block. Answers true when the hook ran."
   [{:keys [session-id extension] :as app}]
   (if (nil? session-id)
     ;; A global app runs in its extension outside each session.
     (extension/run-app-hook nil extension app)
     (when-let [environment (:environment (get @cache (cache-key session-id)))]
       (when-let [context (env/python-context-if-built environment)]
-        (when-not (env/python-context-disposed? context)
+        (when-not (or (env/python-context-disposed? context)
+                      (env/retired-context-error environment))
           (extension/run-app-hook environment extension app))))))
 
 (defn- reconnect-app-soon!
