@@ -319,8 +319,24 @@
             paths))))
 
 (defn- shell-answer [capability]
-  (assoc (shell/sdk-task-op capability "snapshot" nil)
-    "id" (:task-id capability) "name" (:id capability) "session_id" (str (:session capability))))
+  (let [snapshot (try (shell/sdk-task-op capability "snapshot" nil)
+                      (catch clojure.lang.ExceptionInfo e
+                        ;; A sweep can remove the Task while the caller waits for it.
+                        (if (= :bash-not-found (:sdk-error (ex-data e)))
+                          (refuse! 404 :bash-not-found)
+                          (throw e))))]
+    (assoc snapshot
+      "id" (:task-id capability) "name" (:id capability) "session_id" (str (:session capability)))))
+
+(defn- await-shell!
+  "Wait up to `ms` for the shell Task to end. An interrupt cancels only the wait: a
+   host call that the Python worker releases interrupts the thread that serves it.
+   Keep the interrupt for the caller and answer the current state."
+  [sid capability ms]
+  (when (pos? (long ms))
+    (try (task/await! sid (:task-id capability) {:timeout-ms ms :observation? true})
+         (catch InterruptedException _
+           (.interrupt (Thread/currentThread))))))
 
 (defn- shell-handler [op schema]
   (with-caller schema
@@ -351,9 +367,7 @@
                        (refuse! 400 :bash-start-failed)))
             :list {:bash (into [] (comp (keep #(shell-capability sid caller (:id %)))
                                           (map shell-answer)) (task/tasks sid))}
-            :read (do (let [ms (wait-ms request)]
-                        (when (pos? ms)
-                          (task/await! sid (:task-id cap) {:timeout-ms ms :observation? true})))
+            :read (do (await-shell! sid cap (wait-ms request))
                       (shell-answer cap))
             :logs (let [options (reduce (fn [opts [query-key name]]
                                           (if (contains? (:query-params request) query-key)

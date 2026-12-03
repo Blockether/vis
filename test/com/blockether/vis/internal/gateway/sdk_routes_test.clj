@@ -15,6 +15,7 @@
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.persistance.sqlite.core :as ps]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as helpers]
+            [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.paths :as paths]
             [lazytest.core :refer [defdescribe expect it]]
             [reitit.core :as reitit]
@@ -545,3 +546,35 @@
                                 :base64 (.encodeToString (Base64/getEncoder) bytes)}]
                              (mapv #(select-keys % [:filename :media-type :kind :base64]) @artifacts))))
                 (finally (client/detach! sid)))))))))
+
+(defdescribe sdk-shell-wait-end
+  (it "answers the current state when the host call that waits is interrupted"
+      (with-gateway
+        (fn [app base root]
+          (let [route (str base "/bash")
+                [_ shell] (call! app :post route "a" {"command" "sleep 10" "cwd" root})
+                path (str route "/" (get shell "id"))
+                waiter (promise)
+                read (future (deliver waiter (Thread/currentThread))
+                             (let [response (app (request :get path "a" nil "wait_ms=10000"))]
+                               [(:status response) (wire/parse-json (:body response)) (Thread/interrupted)]))]
+            (try
+              (Thread/sleep 300)
+              (.interrupt ^Thread @waiter)
+              (let [[status body interrupted?] (deref read 5000 nil)]
+                (expect (= 200 status) (pr-str body))
+                (expect (= "running" (get body "status")))
+                (expect (true? interrupted?)))
+              (finally (call! app :post (str path "/stop") "a" {})))))))
+  (it "answers not found when a sweep removes the Task during the wait"
+      (with-gateway
+        (fn [app base root]
+          (let [route (str base "/bash")
+                sid (last (str/split base #"/"))
+                [_ shell] (call! app :post route "a" {"command" "sleep 10" "cwd" root})
+                read (future (call! app :get (str route "/" (get shell "id")) "a" nil "wait_ms=10000"))]
+            (Thread/sleep 300)
+            (task/sweep! (parse-uuid sid) :worker-death)
+            (let [[status body] (deref read 5000 nil)]
+              (expect (= 404 status) (pr-str body))
+              (expect (= "bash-not-found" (get-in body ["error" "type"])))))))))

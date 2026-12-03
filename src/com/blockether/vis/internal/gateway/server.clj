@@ -45,6 +45,7 @@
     [com.blockether.vis.internal.automation.core :as automation]
     [com.blockether.vis.internal.automation.runner :as automation-runner]
     [com.blockether.vis.internal.loop :as lp]
+    [com.blockether.vis.internal.loop.errors :as loop-errors]
     [com.blockether.vis.internal.gateway.server.decisions :as decisions-api]
     [com.blockether.vis.internal.gateway.server.devices :as devices-api]
     [com.blockether.vis.internal.gateway.server.fs :as fs-api]
@@ -1712,7 +1713,12 @@
   (fn [request]
     (try (handler request)
          (catch Throwable t
-           (tel/log! :error ["gateway: unhandled request error" (:uri request) (ex-message t)])
+           ;; A native image gives a NullPointerException no message: log the class,
+           ;; the cause chain and a bounded stack, or the next one is not diagnosable.
+           (tel/log! {:level :error :id ::unhandled-request
+                      :data (assoc (loop-errors/format-exception-short t)
+                              :method (:request-method request) :uri (:uri request))}
+                     ["gateway: unhandled request error" (:uri request) (.getName (class t)) (ex-message t)])
            ;; "No AI provider is usable" keeps its TYPE on the wire. Flattened into
            ;; :engine-error no caller could tell the most likely first-run state
            ;; from a real crash, so `vis-agent tui` printed a stack trace instead

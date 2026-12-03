@@ -2545,7 +2545,8 @@
   [env opts]
   (or (task/shell-snapshot (:session-id env) (get opts "task_id") (get opts "token")
                            (env-origin env) (str (get opts "id")))
-      (throw (ex-info "This bash handle has no process generation." {:id (get opts "id")}))))
+      (throw (ex-info "This bash handle has no process generation."
+                      {:id (get opts "id") :sdk-error :bash-not-found}))))
 
 (defn sdk-task-op
   "Drive the exact process that the SDK installation admitted."
