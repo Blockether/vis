@@ -2868,12 +2868,9 @@ it('reads the views and the apps of a session with one summary request', async (
   vi.stubGlobal('fetch', fetchMock);
   const { GatewayClient } = await import('./gateway');
   const client = new GatewayClient(conn);
-  const [views, apps] = await Promise.all([client.liveViews('s1'), client.appViews('s1')]);
+  const views = await client.liveViews('s1');
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(new URL(String(fetchMock.mock.calls[0]![0])).searchParams.get('summary')).toBe('true');
   expect(views.map((view) => view.id)).toEqual(['app-1', 'run-1']);
-  expect(apps).toEqual([expect.objectContaining({ id: 'app-1', nodes: [], is_summary: true })]);
-  // A later read asks again: it can follow an event that the first read missed.
-  await client.appViews('s1');
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(views[0]).toEqual(expect.objectContaining({ id: 'app-1', nodes: [], is_summary: true }));
 });

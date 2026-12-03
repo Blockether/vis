@@ -74,7 +74,7 @@ function harness() {
     reads, posts,
     prompt: (sid = leader) => <HumanInputPrompt client={client} subscriptions={subscriptions} sid={sid} />,
     emit: (...events: SseEvent[]) => act(async () => { for (const event of events) deliver(event); }),
-    reconnect: () => act(async () => deliver({ type: 'subscription.ready', session_id: leader, is_live: false })),
+    reconnect: () => act(async () => deliver({ type: 'subscription.ready', session_id: leader, is_live: false, cursor: 0 })),
   };
 }
 
@@ -85,6 +85,8 @@ it('keeps three child forms in order when a list read overlaps open and close ev
   const h = harness();
   const [one, two, three, four] = [1, 2, 3, 4].map(question);
   render(h.prompt());
+  expect(h.reads).toHaveLength(0);
+  await h.reconnect();
   expect(h.reads).toHaveLength(1);
   await h.emit(open(one), open(two), open(three), close(two), open(four));
   await act(async () => h.reads[0].resolve({ requests: [one, two] }));
@@ -120,9 +122,13 @@ it('does not resurrect a form when an older list response finishes after a recon
   const h = harness();
   render(h.prompt());
   await h.reconnect();
+  await h.reconnect();
+  await h.reconnect();
+  expect(h.reads).toHaveLength(1);
+  await act(async () => h.reads[0].resolve({ requests: [question(1)] }));
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(h.reads).toHaveLength(2);
   await act(async () => h.reads[1].resolve({ requests: [] }));
-  await act(async () => h.reads[0].resolve({ requests: [question(1)] }));
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -139,6 +145,7 @@ it('keeps a child question through terminal frames and restores it without secre
     ],
   };
   const view = render(h.prompt());
+  await h.reconnect();
   await act(async () => h.reads[0].resolve({ requests: [] }));
   await h.emit({ ...open(row), view: request });
   const password = () => screen.getByLabelText('Work password');
@@ -173,6 +180,7 @@ it('answers the oldest question first when the stream delivers it after a newer 
   const older = question(1);
   const newer = question(2);
   render(h.prompt());
+  await h.reconnect();
   await h.emit(open(older));
   await act(async () => h.reads[0].resolve({ requests: [newer] }));
   expectQuestion(1);

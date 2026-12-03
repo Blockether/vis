@@ -323,7 +323,7 @@ export class SessionSubscriptionHub {
   subscribeSession(
     sid: string,
     listener: SessionListener,
-    { replay = true, from }: { replay?: boolean; from?: number } = {},
+    { replay = true, from, onAwaitReady }: { replay?: boolean; from?: number; onAwaitReady?: () => void } = {},
   ): () => void {
     if (this.deleted.has(sid)) {
       listener({ type: 'session.deleted', session_id: sid });
@@ -335,6 +335,7 @@ export class SessionSubscriptionHub {
       this.sessionListeners.set(sid, listeners);
     }
     listeners.add(listener);
+    if (!this.coveredFrom.has(sid)) onAwaitReady?.();
     this.watchSessions([sid]);
 
     // Check the gap first. A replay drops the buffer, which starts after the gap,

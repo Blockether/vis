@@ -6723,58 +6723,16 @@ export class GatewayClient {
    * snapshot the TUI pane restores from, already materialized by the engine.
    */
   async liveViews(sid: string, signal?: AbortSignal): Promise<LiveView[]> {
-    const read = this.liveList(sid);
-    return signal ? raceAbort(read, signal) : read;
-  }
-
-  /**
-   * The list reads of one tick, by session. The hooks of one screen ask for the
-   * views and for the apps of a session at the same time: they share one request.
-   */
-  private readonly liveLists = new Map<string, Promise<LiveView[]>>();
-
-  /**
-   * Every live view of a session, each app as its list entry: `summary=true`
-   * leaves out the body of an app, and an older gateway that sends it is cut here.
-   */
-  private liveList(sid: string): Promise<LiveView[]> {
-    const held = this.liveLists.get(sid);
-    if (held) return held;
-    const read = this.request<{ views: unknown[] }>(
-      'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/views/live?summary=true`,
-    ).then((response) => liveViewsFromWire(response.views).map(appSummary));
-    this.liveLists.set(sid, read);
-    // Only the callers of this tick share the read. A later caller asks after an
-    // event that this read can miss, so it reads again.
-    queueMicrotask(() => this.liveLists.delete(sid));
-    return read;
-  }
-
-  /**
-   * The app attachments of this session, oldest first. An archived app is left
-   * out unless `archived` asks for it.
-   */
-  async appViews(sid: string, archived = false, signal?: AbortSignal): Promise<LiveView[]> {
-    if (!archived) {
-      const read = this.liveList(sid);
-      const views = await (signal ? raceAbort(read, signal) : read);
-      return views.filter((view) => view.placement === 'attachment');
-    }
     const response = await this.request<{ views: unknown[] }>(
       'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/views/live?placement=attachment&archived=true&summary=true`,
+      `/v1/sessions/${encodeURIComponent(sid)}/views/live?summary=true`,
       undefined,
       signal,
     );
     return liveViewsFromWire(response.views).map(appSummary);
   }
 
-  /**
-   * The view at `path`. With `held`, the read asks only for the frames after
-   * `held.seq` (view.json `view_delta`) and folds them into `held`. A gateway that
-   * does not hold these frames, and an older gateway, answer the whole view.
-   */
+  /** Apply changes since the held sequence, or use the replacement picture. */
   private async readView(path: string, signal?: AbortSignal, held?: LiveView | null): Promise<LiveView | null> {
     if (held && !held.is_summary) {
       const response = await this.request<{ view?: unknown; patches?: unknown }>(

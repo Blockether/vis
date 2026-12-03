@@ -105,12 +105,12 @@ const review = {
 };
 
 it('toggles the session review with the primary-modifier key', async () => {
-  const appViews = vi.fn(async () => [review]);
+  const liveViews = vi.fn(async () => [review]);
   renderSessionScreen({
-    client: { appViews, liveView: async () => review },
+    client: { liveViews, liveView: async () => review },
     subscriptions: { subscribeConnection: connected },
   });
-  await waitFor(() => expect(appViews).toHaveBeenCalled());
+  await waitFor(() => expect(liveViews).toHaveBeenCalled());
   await act(async () => {});
   fireEvent.keyDown(document.body, { key: 'd', ctrlKey: true });
   expect(await screen.findByRole('button', { name: 'Split' })).toBeInTheDocument();
@@ -121,7 +121,7 @@ it('toggles the session review with the primary-modifier key', async () => {
 // User report: the session menu lists each app by its name, with no dialog between.
 it('opens a session app from the session menu', async () => {
   renderSessionScreen({
-    client: { appViews: async () => [review], liveView: async () => review },
+    client: { liveViews: async () => [review], liveView: async () => review },
     subscriptions: { subscribeConnection: connected },
   });
   fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));
@@ -133,12 +133,12 @@ it('opens a session app from the session menu', async () => {
 it('does not open a disconnected session app', async () => {
   const lost = { ...review, id: 'lost-review', is_disconnected: true };
   const liveView = vi.fn(async (..._args: unknown[]) => lost);
-  const appViews = vi.fn(async () => [lost]);
+  const liveViews = vi.fn(async () => [lost]);
   renderSessionScreen({
-    client: { appViews, liveView },
+    client: { liveViews, liveView },
     subscriptions: { subscribeConnection: connected },
   });
-  await waitFor(() => expect(appViews).toHaveBeenCalled());
+  await waitFor(() => expect(liveViews).toHaveBeenCalled());
   await act(async () => {});
   fireEvent.keyDown(document.body, { key: 'd', ctrlKey: true });
   fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));
@@ -156,7 +156,7 @@ it('does not open a disconnected session app', async () => {
 it('closes a restored session app when the first list read says it is disconnected', async () => {
   const kept = { ...review, id: 'restored-review' };
   const shown = renderSessionScreen({
-    client: { appViews: async () => [kept], liveView: async () => kept },
+    client: { liveViews: async () => [kept], liveView: async () => kept },
     subscriptions: { subscribeConnection: connected },
   });
   fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));
@@ -164,11 +164,11 @@ it('closes a restored session app when the first list read says it is disconnect
   expect(await screen.findByRole('button', { name: 'Split' })).toBeInTheDocument();
   shown.unmount();
   const lost = { ...kept, is_disconnected: true };
-  const appViews = vi.fn(async () => [lost]);
+  const liveViews = vi.fn(async () => [lost]);
   renderSessionScreen({
-    client: { appViews, liveView: async () => lost },
+    client: { liveViews, liveView: async () => lost },
     subscriptions: { subscribeConnection: connected },
   });
-  await waitFor(() => expect(appViews).toHaveBeenCalled());
+  await waitFor(() => expect(liveViews).toHaveBeenCalled());
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Split' })).toBeNull());
 });

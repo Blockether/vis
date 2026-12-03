@@ -23,7 +23,7 @@ import { onSettingChange, type GatewayClient } from '../lib/gateway';
 import { appFrameStep, appSurfaces, isAppSurfaceSetting, pressReveal, shownAppFrame, type AppReveal } from '../lib/app-surfaces';
 import { foldGlobalAppView, globalAppStateWord } from '../lib/global-apps';
 import type { HumanInputValue } from '../lib/human-input';
-import { appSummary, liveViewFromWire, nestedLiveNodes, type LiveShortcut, type LiveView as LiveViewModel, type LiveNode } from '../lib/live-view';
+import { nestedLiveNodes, type LiveShortcut, type LiveView as LiveViewModel, type LiveNode } from '../lib/live-view';
 import {
   ariaShortcut,
   isAppKeyTarget,
@@ -35,7 +35,7 @@ import {
 import { SessionEventsContext } from '../lib/session-events';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { IterationAttachment, SseEvent } from '../lib/types';
-import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, VIEW_PATCH_EVENT, type ViewAction } from '../lib/view';
+import { VIEW_PATCH_EVENT, type ViewAction } from '../lib/view';
 import { ActionStatus, type AppNodeActions } from './AppNodes';
 import { ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState } from '../lib/review-memory';
 import { LiveViewPanel, RunDialog } from './LiveView';
@@ -924,104 +924,3 @@ export function AppsListDialog({
   );
 }
 
-/**
- * The apps of a session, newest last. Keep the last read while the list refreshes.
- *
- * The list follows the session stream: a new app joins it, a patch or a close
- * changes its row, and a missed patch or a reconnect reads the list again.
- */
-export function useSessionApps(
-  client: GatewayClient,
-  sid: string,
-  /** Hears the list after each read from the gateway. */
-  onRead?: (apps: readonly LiveViewModel[]) => void,
-): LiveViewModel[] {
-  const hub = useContext(SessionEventsContext);
-  const onReadRef = useRef(onRead);
-  useEffect(() => {
-    onReadRef.current = onRead;
-  }, [onRead]);
-  const [apps, setAppsState] = useVisitState<LiveViewModel[]>(
-    client.base ? JSON.stringify([client.base, sid, 'acknowledged-apps']) : null,
-    [],
-  );
-  const held = useRef<LiveViewModel[]>(apps);
-  const [generation, setGeneration] = useState(0);
-  const setApps = useCallback((next: LiveViewModel[]) => {
-    if (next.length === held.current.length && next.every((view, at) => view === held.current[at])) return;
-    held.current = next;
-    setAppsState(next);
-  }, [setAppsState]);
-  useEffect(() => {
-    const controller = new AbortController();
-    client
-      .appViews(sid, false, controller.signal)
-      .then((views) => {
-        if (controller.signal.aborted) return;
-        // A slow list never undoes a patch that arrived while it was read.
-        const now = held.current;
-        setApps(views.map((read) => newerAppView(now.find((one) => one.id === read.id) ?? null, read)));
-        onReadRef.current?.(held.current);
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) console.warn('app attachments: list failed', sid, error);
-      });
-    return () => controller.abort();
-  }, [client, sid, generation, setApps]);
-
-  useEffect(
-    () =>
-      onSettingChange(client.base, (updated) => {
-        if (isAppSurfaceSetting(updated.id)) setGeneration((one) => one + 1);
-      }),
-    [client],
-  );
-
-  useEffect(() => {
-    if (!hub) return;
-    const reread = () => setGeneration((one) => one + 1);
-    const offEvents = hub.subscribeSession(
-      sid,
-      (event) => {
-        const now = held.current;
-        if (event.type === VIEW_OPEN_EVENT) {
-          const read = liveViewFromWire(event.view);
-          if (!read || read.placement !== 'attachment') return;
-          // The list keeps only the entry of an app. The opened app reads its own body.
-          const opened = appSummary(read);
-          const at = now.findIndex((one) => one.id === opened.id);
-          if (at < 0) {
-            setApps([...now, opened]);
-            return;
-          }
-          const next = now.slice();
-          next[at] = newerAppView(now[at], opened);
-          setApps(next);
-          return;
-        }
-        if (event.type !== VIEW_PATCH_EVENT && event.type !== VIEW_CLOSE_EVENT) return;
-        let isReread = false;
-        let changed = false;
-        const next = now.map((app) => {
-          const folded = foldAppEvent(app, event);
-          if (folded.isReread) isReread = true;
-          if (folded.view !== app) changed = true;
-          return folded.view;
-        });
-        if (changed) setApps(next);
-        if (isReread) reread();
-      },
-      { replay: false },
-    );
-    let wasConnected: boolean | null = null;
-    const offConnection = hub.subscribeConnection((connected) => {
-      if (connected && wasConnected === false) reread();
-      wasConnected = connected;
-    });
-    return () => {
-      offEvents();
-      offConnection();
-    };
-  }, [hub, sid, setApps]);
-  return apps;
-}

@@ -26,6 +26,7 @@ import { Capacitor } from '@capacitor/core';
 import { Markdown } from './ChatContent';
 import { hasSystemPasteMenu, hideSystemPasteMenu, moveSystemPasteMenu, showSystemPasteMenu } from '../lib/paste-menu';
 import { GatewayError, type GatewayClient } from '../lib/gateway';
+import { watchViewSnapshot } from '../lib/view-snapshot';
 import type { SseEvent } from '../lib/types';
 import { isViewContainerType, type ViewAction } from '../lib/view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
@@ -106,38 +107,27 @@ export function HumanInputPrompt(props: InputPromptProps) {
 function HumanInputQueue({ client, subscriptions, sid, sessionKey }: InputPromptProps & { sessionKey: string }) {
   const [pending, setPending] = useState<HumanInputRequest[]>([]);
   const [isLoaded, setLoaded] = useState(false);
-  const read = useRef<{ controller: AbortController; events: SseEvent[] } | null>(null);
+  const note = useRef<(event: SseEvent) => void>(() => undefined);
 
   const apply = useCallback((event: SseEvent) => {
-    read.current?.events.push(event);
+    note.current(event);
     setPending((current) => applyInputViewEvent(current, event));
   }, []);
 
   useEffect(() => {
-    const reload = () => {
-      read.current?.controller.abort();
-      const current = { controller: new AbortController(), events: [] as SseEvent[] };
-      read.current = current;
-      client.inputViews(sid, current.controller.signal)
-        .then((requests) => {
-          if (read.current !== current) return;
-          setPending(current.events.reduce(applyInputViewEvent, requests));
-          setLoaded(true);
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (read.current === current) read.current = null;
-        });
-    };
-    const stop = subscriptions.subscribeSession(sid, (event) => {
-      if (event.type === 'subscription.ready' || event.type === 'event.elided') reload();
-      else if (isInputViewEvent(event)) apply(event);
-    }, { replay: false });
-    if (!read.current) reload();
+    const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.inputViews(sid, signal),
+      apply: applyInputViewEvent, receive: (event) => {
+        if (event.type === 'event.elided') snapshot.reload();
+        else if (isInputViewEvent(event)) apply(event);
+      }, publish: (requests) => {
+        setPending(requests);
+        setLoaded(true);
+      },
+    });
+    note.current = snapshot.note;
     return () => {
-      stop();
-      read.current?.controller.abort();
-      read.current = null;
+      snapshot.stop();
+      note.current = () => undefined;
     };
   }, [apply, client, sid, subscriptions]);
 

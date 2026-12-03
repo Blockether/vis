@@ -72,7 +72,7 @@ import { ZenPictures } from '../components/ZenPictures';
 import { setZenMode, useZenMode } from '../lib/transcript-display';
 import { useCommands } from '../lib/commands';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../lib/live-voice-owner';
-import { AppRevealContext, SessionAppsReadContext, SessionAppViewsContext, useSessionApps } from '../components/AppAttachment';
+import { AppRevealContext, SessionAppsReadContext, SessionAppViewsContext } from '../components/AppAttachment';
 import { SessionAppSlot } from '../components/SessionAppSlot';
 import { useVisitState } from '../lib/review-memory';
 import { APP_REVEAL_WAIT_MS, pickedSessionApp, revealedApp, sessionApps, type AppReveal } from '../lib/app-surfaces';
@@ -84,7 +84,7 @@ import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
 import { BackgroundTasks } from '../components/BackgroundTasks';
 import { QueuedTurnsTray } from '../components/QueuedTurnsTray';
-import { useLiveViews } from '../components/LiveView';
+import { useSessionViews } from '../lib/session-views';
 import { LivePanel, ResizablePanel } from '../components/LivePanel';
 import { useMediaMatch } from '../lib/fit-rows';
 import { livePlacement, type LiveView } from '../lib/live-view';
@@ -2740,7 +2740,7 @@ export function SessionScreen({
     },
     [loadTranscript],
   );
-  const sessionLiveViews = useLiveViews(client, subscriptions, sid, revealFiledLiveRecord);
+  const { sessionLiveViews, sessionAppViews, isAppsRead } = useSessionViews(client, sid, subscriptions, revealFiledLiveRecord);
   // Comments that were sent or removed stay hidden until the gateway's list shows the change.
   const [hiddenComments, setHiddenComments] = useState<{
     views: readonly LiveView[];
@@ -5638,9 +5638,6 @@ export function SessionScreen({
   const [backgroundPanel, setBackgroundPanel] = useState<{ id: string; press: number }>();
   // The session apps of the header menu. The list follows settings, so a saved app
   // setting moves an opened app or takes it out.
-  const [isAppsRead, setAppsRead] = useState(false);
-  const onAppsRead = useCallback(() => setAppsRead(true), []);
-  const sessionAppViews = useSessionApps(client, sid, onAppsRead);
   const listedApps = useMemo(() => sessionApps(sessionAppViews), [sessionAppViews]);
   const [appsAsked, setAppsAsked] = useState(0);
   const [pickedAppId, setPickedAppId] = useVisitState<string | null>(JSON.stringify([client.base, sid, 'picked-app']), null);

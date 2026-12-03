@@ -2,6 +2,7 @@
 // Issue #421: an app attachment opens one surface that reads the host state,
 // follows the session stream and saves through the view actions.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useCallback, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GatewayClient } from '../lib/gateway';
@@ -16,8 +17,8 @@ import {
   AppSurface,
   AppsListDialog,
   SessionAppViewsContext,
-  useSessionApps,
 } from './AppAttachment';
+import { useLiveViews, useSessionAppList } from '../lib/session-views';
 import { StoryAppHost, TODO, type StoryApp } from '../dev/story-apps';
 import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT } from '../lib/view';
 
@@ -413,21 +414,17 @@ describe('AppSurface controls and keys', () => {
   });
 });
 
-function AppNames({ client }: { client: GatewayClient }) {
-  const apps = useSessionApps(client, 's1');
+function AppNames({ client, hub }: { client: GatewayClient; hub: SessionSubscriptionHub }) {
+  const apps = useLiveViews(client, hub, 's1').filter((view) => view.placement === 'attachment');
   return <p data-testid="apps">{apps.map((one) => `${one.title}:${one.is_closed ? 'closed' : 'open'}`).join(',')}</p>;
 }
 
-describe('useSessionApps', () => {
+describe('session app list', () => {
   it('adds an opened app, follows a close and reads the list again after a reconnect', async () => {
-    const { hub, emit, connect } = fakeHub();
-    const appViews = vi.fn(async () => [game(3)]);
-    const client = { appViews } as unknown as GatewayClient;
-    render(
-      <SessionEventsContext.Provider value={hub}>
-        <AppNames client={client} />
-      </SessionEventsContext.Provider>,
-    );
+    const { hub, emit } = fakeHub();
+    const liveViews = vi.fn(async () => [game(3)]);
+    const client = { liveViews } as unknown as GatewayClient;
+    render(<AppNames client={client} hub={hub} />);
     await waitFor(() => expect(screen.getByTestId('apps').textContent).toBe('Counter:open'));
     act(() =>
       emit({
@@ -449,9 +446,8 @@ describe('useSessionApps', () => {
     expect(screen.getByTestId('apps').textContent).toBe('Counter:open,Board:open');
     act(() => emit({ type: VIEW_CLOSE_EVENT, kind: 'live', view_id: 'app-2' }));
     expect(screen.getByTestId('apps').textContent).toBe('Counter:open,Board:closed');
-    act(() => connect(false));
-    act(() => connect(true));
-    await waitFor(() => expect(appViews.mock.calls.length).toBeGreaterThanOrEqual(2));
+    act(() => emit({ type: 'subscription.ready', session_id: 's1' }));
+    await waitFor(() => expect(liveViews).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -985,12 +981,16 @@ describe('review return paint', () => {
 
 // User report: a returning review must not wait for the app list to load twice.
 it('keeps the session app available while its returning list read waits', async () => {
+  const { hub } = fakeHub();
   const client = {
     base: 'http://review-list-return',
-    appViews: vi.fn().mockResolvedValueOnce([view(3)]).mockImplementationOnce(() => new Promise(() => {})),
+    liveViews: vi.fn().mockResolvedValueOnce([view(3)]).mockImplementationOnce(() => new Promise(() => {})),
   } as unknown as GatewayClient;
   function Apps() {
-    const apps = useSessionApps(client, 'review-list-session');
+    const [loaded, setLoaded] = useState(false);
+    const onRead = useCallback(() => setLoaded(true), []);
+    const views = useLiveViews(client, hub, 'review-list-session', undefined, onRead);
+    const apps = useSessionAppList(client, 'review-list-session', views, loaded);
     return <AppsListDialog title="Apps" empty="No app." within="session" apps={apps} onPick={() => undefined} onClose={() => undefined} />;
   }
   const first = render(<Apps />);

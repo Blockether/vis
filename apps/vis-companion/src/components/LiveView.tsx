@@ -63,23 +63,16 @@ import { BAR_INK, MARK_INK, TONE_WORD } from '../lib/view-ink';
 import { LineMark, ToneMark } from './ViewTone';
 export { ToneMark } from './ViewTone';
 import type { GatewayClient } from '../lib/gateway';
-import type { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { SseEvent } from '../lib/types';
 import {
-  VIEW_CLOSE_EVENT,
-  VIEW_OPEN_EVENT,
-  VIEW_PATCH_EVENT,
   type ViewAction,
   type ViewButtonVariant,
 } from '../lib/view';
 import {
-  applyLiveViewEvent,
   chartFraction,
   chartScale,
   LIVE_NOTE_CHARS,
   isLiveInputNode,
   isLiveSecretInput,
-  isLiveViewEvent,
   liveInputNodes,
   liveFraction,
   livePercent,
@@ -2688,159 +2681,6 @@ export function RunDialog({
       </DialogFrame>
     </Modal>
   );
-}
-
-/**
- * Every live view this session is showing, kept current.
- *
- * The snapshot is read on mount and on every reconnect, and the three events
- * fold into it as they arrive — the same two doors the parked-form dialog uses,
- * for the same reason: a phone woken by a push never saw the frames that opened
- * the view it is about to paint.
- *
- * A snapshot describes the moment the gateway answered, so the events that arrive
- * while it is in flight are folded OVER it, never a reason to drop it. A running
- * watch patches every few seconds, and a dropped snapshot left the panel empty
- * until the next view opened. A patch that names a view this panel never mounted
- * means its open was missed, so it reads the snapshot again.
- *
- * A HOOK rather than the panel's own state, because an open view is not only a
- * panel: the running row above the transcript stops saying "Vis is thinking"
- * and names what is on screen instead, and both must read one list.
- */
-/** Waits between rereads of a closed view's record: reads at 0, 0.25, 1, 3 and 8 s. */
-const RECORD_REREAD_MS = [250, 750, 2_000, 5_000];
-
-export function useLiveViews(
-  client: GatewayClient,
-  subscriptions: SessionSubscriptionHub,
-  sid: string,
-  /** Read the record of a closed view; answer true once the transcript shows it. */
-  onRecordFiled?: (viewId: string) => boolean | void | Promise<boolean | void>,
-): LiveViewModel[] {
-  const [views, setViews] = useState<LiveViewModel[]>([]);
-  const reloadRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    // The live events since the oldest snapshot read still in flight, in order.
-    let journal: SseEvent[] | null = null;
-    let inFlight = 0;
-    let requested = 0;
-    let applied = 0;
-    const mounted = new Set<string>();
-    const reload = () => {
-      requested += 1;
-      const request = requested;
-      journal = journal ?? [];
-      const from = journal.length;
-      inFlight += 1;
-      client
-        .liveViews(sid, controller.signal)
-        .then((open) => {
-          if (cancelled || request < applied) return;
-          applied = request;
-          const settled = (journal ?? []).slice(from).reduce(applyLiveViewEvent, open);
-          for (const view of settled) mounted.add(view.id);
-          setViews(settled);
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          inFlight -= 1;
-          if (inFlight === 0) journal = null;
-        });
-    };
-    reloadRef.current = reload;
-    reload();
-    const stopConnection = subscriptions.subscribeConnection((connected) => {
-      if (connected) reload();
-    });
-    const recordRefreshTimers: ReturnType<typeof setTimeout>[] = [];
-    let patchTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingPatches: SseEvent[] = [];
-    const flushPatches = () => {
-      if (patchTimer !== null) clearTimeout(patchTimer);
-      patchTimer = null;
-      if (pendingPatches.length === 0) return;
-      const batch = pendingPatches;
-      pendingPatches = [];
-      // Activity is informative, not input-critical. Let elapsed clocks, touch and
-      // streamed prose interrupt this render instead of waiting behind a large table.
-      startTransition(() => {
-        setViews((current) => batch.reduce(applyLiveViewEvent, current));
-      });
-    };
-    const revealRecord = (viewId: string) => {
-      // A close on the gateway thread files into the running block's collector
-      // immediately, but that collector reaches the persisted iteration only when
-      // the block returns. The close frame can therefore beat one transcript read.
-      // Re-read across that short handoff so the settled picture gives way to
-      // the durable transcript record without a manual refresh, and stop at the
-      // first read that shows it: each read is a whole transcript page.
-      let step = 0;
-      const attempt = async () => {
-        const shown = await onRecordFiled?.(viewId);
-        if (cancelled || shown === true || step >= RECORD_REREAD_MS.length) return;
-        const delay = RECORD_REREAD_MS[step];
-        step += 1;
-        recordRefreshTimers.push(setTimeout(() => void attempt(), delay));
-      };
-      void attempt();
-    };
-    const stopEvents = subscriptions.subscribeSession(sid, (event) => {
-      if (event.type === 'event.elided') {
-        const type = event.event_type;
-        if (type === 'replay' || type === 'view.open' || type === 'view.patch' || type === 'view.close') {
-          flushPatches();
-          reload();
-          if (type === 'view.close' && typeof event.view_id === 'string') revealRecord(event.view_id);
-        }
-        return;
-      }
-      if (!isLiveViewEvent(event)) return;
-      const viewId = typeof event.view_id === 'string' ? event.view_id : '';
-      if (event.type === VIEW_OPEN_EVENT) {
-        const opened = event.view as { id?: unknown } | null | undefined;
-        if (typeof opened?.id === 'string') mounted.add(opened.id);
-      } else if (event.type === VIEW_PATCH_EVENT && viewId && !mounted.has(viewId) && inFlight === 0) {
-        reload();
-      }
-      journal?.push(event);
-      if (event.type === VIEW_PATCH_EVENT) {
-        pendingPatches.push(event);
-        // Activity can emit much faster than WKWebView can paint. Fold a burst in
-        // memory and give React one picture, leaving the clock and touch handling
-        // enough main-thread time to move independently.
-        if (patchTimer === null) patchTimer = setTimeout(flushPatches, 80);
-        return;
-      }
-      flushPatches();
-      setViews((current) => applyLiveViewEvent(current, event));
-      if (event.type === VIEW_CLOSE_EVENT) revealRecord(viewId);
-    });
-    return () => {
-      cancelled = true;
-      reloadRef.current = null;
-      controller.abort();
-      stopConnection();
-      stopEvents();
-      if (patchTimer !== null) clearTimeout(patchTimer);
-      pendingPatches = [];
-      for (const timer of recordRefreshTimers) clearTimeout(timer);
-    };
-  }, [client, sid, subscriptions, onRecordFiled]);
-
-  // A patch frame that skipped a seq means frames were LOST — the coalescing
-  // window states the range it stands for precisely so this is knowable. The
-  // picture is behind, so it is RE-READ rather than patched further: a table
-  // quietly missing a row is the failure this whole numbering exists to catch.
-  const isStale = views.some((view) => view.is_stale === true);
-  useEffect(() => {
-    if (isStale) reloadRef.current?.();
-  }, [isStale]);
-
-  return views;
 }
 
 /** Open views as one-line runs, or in the session's dialog when `onClose` is given. */
