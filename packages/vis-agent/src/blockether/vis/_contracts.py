@@ -129,7 +129,7 @@ def lanes_error(lanes: Any) -> str | None:
 def checked_lanes(lanes: Any) -> list[dict[str, Any]]:
     """Return timeline lanes with their defaults filled; refuse invalid lanes.
 
-    Every host and builder calls this one check, so they refuse the same lanes.
+    Used by the test recorder when it materializes a timeline.
     """
     if not isinstance(lanes, (list, tuple)) or not all(
         isinstance(lane, dict) for lane in lanes

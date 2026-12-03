@@ -299,13 +299,10 @@ def prepend_nodes(
         return
     values = list(values)
     for index, node in enumerate(values):
-        if (
-            isinstance(node, dict)
-            and node.get("id") is None
-            and node.get("name") is not None
-            and (node.get("type") or "plaintext") in _contracts.input_types()
-        ):
-            values[index] = dict(node, id=node["name"])
+        if isinstance(node, dict) and "id" not in node:
+            filled = _contracts.fill_live_node(node)
+            if "id" in filled:
+                values[index] = dict(node, id=filled["id"])
     if not all(isinstance(node, dict) and node.get("id") for node in values):
         raise ValueError(_field_fault(shape, "header"))
     request[nodes] = values + request[nodes]

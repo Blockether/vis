@@ -1104,14 +1104,14 @@ def _fixture_timeline():
     return next(node for node in nodes if node["type"] == "timeline")
 
 
-def test_timeline_builder_makes_a_contract_node_and_refuses_bad_lanes():
-    from blockether.vis._contracts import problems
-
-    node = vis.ui.timeline(
-        "jobs", lanes=[{"id": "a", "label": "A", "start": 5}], label="Jobs"
-    )
-    assert problems("view", "component", node) == []
-    assert node["lanes"] == [{"id": "a", "label": "A", "tone": "idle", "start": 5}]
+def test_timeline_host_fills_defaults_and_checks_the_lanes():
+    lane = {"id": "a", "label": "A", "start": 5}
+    node = vis.ui.timeline("jobs", lanes=[lane], label="Jobs")
+    assert node["lanes"] == [lane]
+    with vis.View.open("Jobs", node) as view:
+        kept = view.state()["nodes"][0]
+        _contracts.validate("view", "component", kept)
+        assert kept["lanes"] == [dict(lane, tone="idle")]
     for lanes, reason in (
         ([{"id": "a", "label": "A", "start": 9, "end": 3}], "ends before it starts"),
         (
@@ -1123,11 +1123,13 @@ def test_timeline_builder_makes_a_contract_node_and_refuses_bad_lanes():
         ),
         ([{"id": "a", "label": "A", "start": 1.5}], "expected integer, got number"),
         ([{"id": "a", "label": "A", "start": True}], "expected integer, got boolean"),
-        ([{"id": "a", "start": 1}], "label is missing"),
-        ("a", "list of maps"),
+        ([{"id": "a", "start": 1}], 'missing required property "label"'),
+        (["a"], "string"),
     ):
-        with pytest.raises(ValueError, match=reason):
-            vis.ui.timeline("jobs", lanes=lanes)
+        node = vis.ui.timeline("jobs", lanes=lanes)
+        with pytest.raises(AssertionError, match=reason):
+            with vis.View.open("Jobs", node):
+                pass
 
 
 @pytest.mark.parametrize("host_kind", ["outside", "recorder"])
@@ -1176,7 +1178,7 @@ def test_timeline_hosts_refuse_what_the_engine_refuses(monkeypatch, host_kind):
         "Jobs", *[vis.ui.timeline("jobs", lanes=[])], flush_ms=0
     ) as view:
         jobs = view["jobs"]
-        with pytest.raises(ValueError, match="ends before it starts"):
+        with pytest.raises(RuntimeError, match="ends before it starts"):
             jobs.set("a", "A", 9, end=3)
         for op in (
             {"lanes": [late]},
@@ -1189,7 +1191,7 @@ def test_timeline_hosts_refuse_what_the_engine_refuses(monkeypatch, host_kind):
             jobs._op("set", lanes=[late])
             view.flush()
     # An opened view shows the node as an error card; the recorder fails on it.
-    bad = [{"id": "j", "type": "timeline", "lanes": [late]}]
+    bad = [vis.ui.timeline("j", lanes=[late])]
     if host_kind == "recorder":
         with pytest.raises(AssertionError, match="ends before it starts"):
             vis.View.open("Jobs", *bad, flush_ms=0)

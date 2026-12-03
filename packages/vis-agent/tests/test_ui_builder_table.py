@@ -20,7 +20,7 @@ ITEMS = {
     "vis.ui.board": {"id": "todo", "title": "To do"},
     "vis.ui.canvas": {"id": "card", "title": "Card"},
     "vis.ui.table": {"id": "column", "label": "Column"},
-    "vis.ui.timeline": {"id": "lane", "label": "Lane", "start": 0},
+    "vis.ui.timeline": {"id": "lane", "label": "Lane", "start": 0, "tone": "ok"},
     "vis.ui.select": "one",
     "vis.ui.toggle": {"value": "one", "label": "One"},
 }

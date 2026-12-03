@@ -1187,8 +1187,14 @@ def _ui_timeline(
     For each lane, give a dict such as `{'id': 'a', 'label': 'Task A', 'tone':
     'ok', 'start': ms}`, where `ms` is the start time.
     """
-    lanes = _vis.ui._checked_timeline_lanes(node_id, lanes)
-    return _vis.ui._live_node("timeline", node_id, dict(spec, lanes=lanes))
+    return _vis.ui._live_node(
+        "timeline",
+        node_id,
+        dict(
+            spec,
+            lanes=None if lanes is None else list(lanes),
+        ),
+    )
 
 
 def _ui_toggle(

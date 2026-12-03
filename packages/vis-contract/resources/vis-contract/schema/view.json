@@ -1907,10 +1907,9 @@
               "fields": [{"field": "lanes", "coerce": "vector", "item_defaults": "lane"}],
               "options": true,
               "python_call": {
-                "positional": [["node_id", "any", {"field": "id"}], ["lanes", "sequence:json-map?", null, {"coerce": "as-given"}]],
+                "positional": [["node_id", "any", {"field": "id"}], ["lanes", "sequence:json-map?", null, {"coerce": "vector"}]],
                 "options": [["spec", "json-input"]]
               },
-              "checks": ["timeline-lanes"],
               "doc": "Show parallel work as bars on one time scale, like a Gantt chart. Each lane has an `id`, `label`, `tone`, and `start`. `detail` and `end` are optional. Times are integer epoch milliseconds. A lane without `end` still runs, and surfaces draw it up to the current time. Lane IDs are unique. A lane must not end before it starts."
             }
           ],

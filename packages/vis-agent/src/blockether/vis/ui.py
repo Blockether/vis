@@ -421,19 +421,6 @@ def _checked_toggle_options(
     return choices
 
 
-def _checked_timeline_lanes(
-    node_id: object, lanes: Sequence[Mapping[str, JSONValue]] | None
-) -> Sequence[Mapping[str, JSONValue]] | None:
-    from blockether.vis import _contracts
-
-    if lanes is None:
-        return None
-    try:
-        return _contracts.checked_lanes(lanes)
-    except ValueError as error:
-        raise ValueError(f"timeline {node_id}: {error}") from None
-
-
 def _check_table_columns(
     node_id: object, columns: Sequence[dict[str, JSONValue]] | None
 ) -> None:
@@ -922,8 +909,6 @@ class Timeline(Node):
         A lane without ``end`` still runs. The new lane replaces the old one, so give
         ``start`` again when you finish a lane with ``end``.
         """
-        from blockether.vis import _contracts
-
         lane = _live_item(
             lane_id,
             {
@@ -934,9 +919,6 @@ class Timeline(Node):
                 "end": end,
             },
         )
-        complaint = _contracts.lanes_error([lane])
-        if complaint:
-            raise ValueError(f"timeline {self.node_id}: {complaint}")
         return self._op("append", lanes=[lane])
 
     def clear(self) -> _vis.View:
