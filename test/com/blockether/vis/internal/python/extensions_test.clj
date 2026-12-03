@@ -1989,7 +1989,7 @@
                 store
                 {:parent-session-id sid :user-request "Fix the typo." :status :running})
 
-              data
+              envelope
               ;; The `introspection` toggle gates only the model's tools. Extensions
               ;; read sessions also when it is OFF.
               (binding [toggles/*overrides*
@@ -1999,8 +1999,12 @@
                         {:session-id sid :db-info store}]
 
                 (expect (false? (toggles/enabled? "introspection")))
-                (read-door nil))]
+                (read-door nil))
 
+              data
+              (get envelope "value")]
+
+          (expect (string? (get envelope "__vis_display__")))
           (expect (= (str sid) (get-in data ["session" "id"])))
           (expect (= [[1 "Fix the typo."]]
                      (mapv (juxt #(get % "position") #(get % "request_preview"))

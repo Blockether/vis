@@ -194,15 +194,6 @@ def __vis_typed__(call):
     return typed
 
 
-def __vis_tool_route__(call_tool):
-    """Route handles and pages without binding names in the extension module."""
-
-    def route(tool, spec):
-        return call_tool(tool, [spec], {})
-
-    return route
-
-
 # The Python runtime also has internal functions that use the host prefix.
 # Only the doors declared by Vis belong to the extension host interface.
 _vis_host = _vis_types.SimpleNamespace(
@@ -212,7 +203,6 @@ _vis_host = _vis_types.SimpleNamespace(
     }
 )
 _vis_host.call_tool = __vis_typed__(_vis_host.call_tool)
-__VisGrep__.__vis_page_route__ = __vis_tool_route__(_vis_host.call_tool)  # noqa: F821
 __vis_page_call__ = _vis_host.page_call
 
 

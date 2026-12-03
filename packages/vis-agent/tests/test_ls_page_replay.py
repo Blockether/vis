@@ -1,5 +1,6 @@
 """Check that a Python listing page delegates page count validation."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ def test_listing_window_passes_an_unchanged_replay_to_the_host(count, monkeypatc
     shim = Path(__file__).parents[3] / "resources/vis-host-python/ls.py"
     if not shim.is_file():
         pytest.skip("The host shim is not in this checkout.")
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
     monkeypatch.syspath_prepend(str(shim.parent))
     from vis_results import install
 
