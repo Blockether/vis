@@ -48,6 +48,19 @@
    :workers (Executors/newCachedThreadPool (util/daemon-thread-factory "vis-python-worker"))
    :writes (write-executor)})
 
+(defn lifecycle-stop-reply
+  "The reply that a pending call gets when Vis stops its worker on purpose, such as a
+   retirement after a failed block or a disposal. The keyword key cannot come from
+   the JSON wire, so a guest cannot send it."
+  [message]
+  {"error" message ::lifecycle-stop true})
+
+(defn lifecycle-stop?
+  "True when `t` or one of its causes is a call that Vis ended because it stopped the
+   worker on purpose (see [[lifecycle-stop-reply]]), not a failure of the call."
+  [t]
+  (boolean (some #(::lifecycle-stop (ex-data %)) (take-while some? (iterate ex-cause t)))))
+
 (defn send-line!
   "Write one message on the peer's write thread and wait until it is written.
    The single thread keeps each line whole. An interrupt does not stop the wait:
@@ -167,7 +180,9 @@
                           :timeout-ms timeout-ms})))
        (if (contains? reply "error")
          (throw (ex-info (str (get reply "error"))
-                         {:type :vis/python-worker :op (get message "op")}))
+                         (cond-> {:type :vis/python-worker :op (get message "op")}
+                           (::lifecycle-stop reply)
+                           (assoc ::lifecycle-stop true))))
          (get reply "value"))))))
 
 (defn- submit-host-call!

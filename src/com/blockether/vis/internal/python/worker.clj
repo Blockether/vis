@@ -984,7 +984,9 @@
   ;; Lifecycle cancellation is explicit, not an authorization or crash error.
   (let [[pending _] (reset-vals! (:pending (:peer state)) {})]
     (doseq [[_ waiting] pending]
-      (deliver waiting {"error" "Python worker stopped by session lifecycle cancellation"})))
+      (deliver waiting
+               (child/lifecycle-stop-reply
+                 "Python worker stopped by session lifecycle cancellation"))))
   (let [^Process process
         (:process state)
 

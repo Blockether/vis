@@ -48,6 +48,7 @@
     [com.blockether.vis.internal.util :as util]
     [com.blockether.vis.internal.python.runtime :as python-runtime]
     [com.blockether.vis.internal.python.worker :as worker]
+    [com.blockether.vis.internal.python.worker-peer :as worker-peer]
     [com.blockether.vis-python-runtime :as runtime]
     [com.blockether.vis.internal.loop.environment :as loop-env]
     [com.blockether.vis.internal.loop.python-exec :as python-exec]
@@ -66,6 +67,8 @@
   (:import [com.sun.net.httpserver HttpServer HttpHandler HttpExchange]
            [java.io ByteArrayOutputStream]
            [java.net InetSocketAddress]
+           [java.nio.channels ServerSocketChannel SocketChannel]
+           [java.util.concurrent ExecutionException]
            [java.nio.charset StandardCharsets]
            [java.util.zip ZipEntry ZipOutputStream]
            [java.lang ProcessHandle]
@@ -4176,6 +4179,54 @@ ext.hook(when='before', op=['fs', 'patch'])(_guard)
                        ["/x/ok.txt" "data"]
                        (fn [_]
                          :ran)))))))))
+
+(defn- lifecycle-stopped-call
+  "The error of a pending worker call when Vis stops its worker on purpose, as the
+   retirement after a failed block does."
+  []
+  (with-open [server (doto (ServerSocketChannel/open)
+                       (.bind (InetSocketAddress. "127.0.0.1" 0)))
+              client (SocketChannel/open (.getLocalAddress server))
+              _accepted (.accept server)]
+    (let [peer (worker-peer/peer-over client)
+          process (.start (ProcessBuilder. ^java.util.List ["sleep" "30"]))
+          call (future (worker-peer/request! peer {"op" "call"}))]
+      (loop [attempts 200]
+        (when (and (pos? attempts) (empty? @(:pending peer)))
+          (Thread/sleep 10)
+          (recur (dec attempts))))
+      (#'worker/stop-state! {:peer peer :process process})
+      (try (deref call 10000 nil)
+           nil
+           (catch ExecutionException e (ex-cause e))))))
+
+(defdescribe planned-stop-log-level-test
+  (it "logs a callback that a planned worker stop cut off at debug level, a fault as a warning"
+      (let [stopped
+            (lifecycle-stopped-call)
+
+            hook
+            (#'pyx/after-adapter "vis-review" nil nil false)
+
+            ctx-fn
+            (#'pyx/ctx-adapter "vis-optmem" nil nil)
+
+            level
+            (fn [f error]
+              (:level (tel/with-min-level :trace
+                        (tel/with-signal
+                          (with-redefs-fn {#'pyx/call-py-ext (fn [& _] (throw error))} f)))))
+
+            run-hook
+            #(hook {} :py3 [] (extension/success {:result nil}))
+
+            fault
+            (ex-info "boom" {:type :vis/python-worker})]
+        (expect (= "Python worker stopped by session lifecycle cancellation" (ex-message stopped)))
+        (expect (= :debug (level run-hook stopped)))
+        (expect (= :debug (level #(ctx-fn {}) stopped)))
+        (expect (= :warn (level run-hook fault)))
+        (expect (= :warn (level #(ctx-fn {}) fault))))))
 
 (defdescribe op-hook-diagnostics-test
   (it "names the exception in the problem log when a hook fails without a message"

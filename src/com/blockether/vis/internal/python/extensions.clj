@@ -73,6 +73,7 @@
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.python.worker :as pyext]
+            [com.blockether.vis.internal.python.worker-peer :as worker-peer]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.python.readiness :as readiness]
             [taoensso.telemere :as tel])
@@ -2586,6 +2587,23 @@
              {:level :warn :id ::prompt-failed :data {:extension ext-name :error (ex-message t)}})
            nil))))
 
+(defn- planned-stop?
+  "True when `t` only says that Vis stopped the worker or retired the context of a
+   call on purpose: for example, a failed block retires the session worker to discard
+   its changes. The next call runs in a new worker, so this is not a fault."
+  [t]
+  (or (worker-peer/lifecycle-stop? t)
+      (boolean (some #(#{::context-retired ::env/context-retired} (:type (ex-data %)))
+                     (take-while some? (iterate ex-cause t))))))
+
+(defn- log-callback-failure!
+  "Log the failure `t` of an extension callback with `id` and `data`. A planned stop
+   (see [[planned-stop?]]) is logged at debug level, every other failure as a warning."
+  [id data t]
+  (tel/log! {:level (if (planned-stop? t) :debug :warn)
+             :id id
+             :data (assoc data :error (extension/callback-error t))}))
+
 (defn- ctx-adapter
   "`:ext/ctx-fn` for a Python `vis.Extension(ctx=...)` callable. Runs per turn
    during ctx render: hands the Python fn the `slim-env` dict and folds the
@@ -2599,10 +2617,7 @@
     (try (let [r (call-py-ext ext-name env ctx pyfn [(slim-env env ctx)])]
            (if (map? r) (plainify r) {}))
          (catch Throwable t
-           (tel/log!
-             {:level :warn
-              :id ::ctx-failed
-              :data {:extension ext-name :error (extension/callback-error t)}})
+           (log-callback-failure! ::ctx-failed {:extension ext-name} t)
            {}))))
 
 (defn- py-result->slash
@@ -2806,9 +2821,7 @@
           res
           (try (call-py-ext ext-name env ctx pyfn [payload])
                (catch Throwable t
-                 (tel/log! {:level :warn
-                            :id ::op-hook-failed
-                            :data {:extension ext-name :op op-kw :error (extension/callback-error t)}})
+                 (log-callback-failure! ::op-hook-failed {:extension ext-name :op op-kw} t)
                  nil))]
 
       (cond (and (map? res) (= "block" (get res "marker")))
@@ -2891,10 +2904,9 @@
                                    (op-hook-payload op-kw args))]
                        (call-py-ext ext-name env ctx pyfn [(merge event coordinates)])))
                    (catch Throwable t
-                     (tel/log! {:level :warn
-                                :id ::op-hook-failed
-                                :data {:extension ext-name :op op-kw :async? true
-                                       :error (extension/callback-error t)}}))))
+                     (log-callback-failure! ::op-hook-failed
+                                            {:extension ext-name :op op-kw :async? true}
+                                            t))))
         dropped? (locking op-hook-workers
                    (when (and (contains? @live-contexts ctx)
                               (not (context-retired? ctx)))
@@ -2933,9 +2945,7 @@
                        [(merge (op-hook-payload op-kw args (:result result))
                                (op-hook-coordinates env extension/*op-hook-context*))])
            (catch Throwable t
-             (tel/log! {:level :warn
-                        :id ::op-hook-failed
-                        :data {:extension ext-name :op op-kw :error (extension/callback-error t)}}))))
+             (log-callback-failure! ::op-hook-failed {:extension ext-name :op op-kw} t))))
     result))
 
 (defn- network-filter-adapter
