@@ -175,7 +175,9 @@ def test_application_bridge_rejects_host_only_settings_at_the_gateway(gateway):
     ],
 )
 def test_external_setting_needs_both_callbacks(options):
-    with pytest.raises((TypeError, ValueError), match="read and write"):
+    with pytest.raises(
+        (TypeError, ValueError), match="read and write|dependentRequired"
+    ):
         declaration(
             id="external_test",
             label="External",

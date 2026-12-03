@@ -637,6 +637,24 @@
                          (:error failure))))
              (finally (binding [workspace/*workspace-root* root]
                         (pyx/reload-python-extensions! {:dirs [] :project-root root}))))))
+  (it "refuses a setting with non-text choices or one storage callback"
+      (let [dir (temp-dir)
+            root (.getCanonicalPath ^java.io.File dir)
+            catalog {:dirs [(str root "/.vis/extensions")] :project-root root}]
+        (try (binding [workspace/*workspace-root* root]
+               (doseq [[args reason]
+                       [["type='enum', choices=['fast', 1], default='fast'" "choices.1"]
+                        ["default=False, scopes=['project'], read=lambda root: None" "dependentRequired"]
+                        ["default=False, scopes=['project'], write=lambda root, value: None" "dependentRequired"]]]
+                 (write-ext! dir ".vis/extensions/setting.py"
+                             (str "from blockether import vis\n"
+                                  "ext = vis.Extension(name='setting', description='Setting fixture')\n"
+                                  "ext.setting('invalid_storage', label='Storage', " args ")\n"))
+                 (pyx/reload-python-extensions! catalog)
+                 (let [[failure] (pyx/load-failures root)]
+                   (expect (str/includes? (str (:error failure)) reason) (:error failure)))))
+             (finally (binding [workspace/*workspace-root* root]
+                        (pyx/reload-python-extensions! {:dirs [] :project-root root}))))))
   (it "reads the session value of a project extension's setting"
       ;; #326: `Setting.value()` returned the declared default for every setting of a
       ;; project extension, because the host looked only in the global registry.

@@ -38,6 +38,19 @@
       "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
       "description": "The value of a string setting: one line without control characters."
     },
+    "setting_storage_callbacks": {
+      "description": "Presence of external setting callbacks. Both callbacks are required when a declaration has external storage.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "read": {"const": true},
+        "write": {"const": true}
+      },
+      "dependentRequired": {
+        "read": ["write"],
+        "write": ["read"]
+      }
+    },
     "contribution": {
       "type": "object",
       "additionalProperties": true,
@@ -101,7 +114,7 @@
         },
         "choices": {
           "type": "array",
-          "items": {},
+          "items": {"type": "string"},
           "minItems": 1
         },
         "channels": {

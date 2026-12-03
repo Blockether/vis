@@ -290,18 +290,13 @@ class _SettingDeclaration(Generic[_SettingValue]):
             object.__setattr__(self, name, tuple(value))
         if self.on_change is not None and not callable(self.on_change):
             raise TypeError("Setting on_change must be callable")
-        if (self.read is None) != (self.write is None):
-            raise ValueError("Setting read and write must be declared together")
-        if self.read is not None and not (callable(self.read) and callable(self.write)):
+        if any(
+            callback is not None and not callable(callback)
+            for callback in (self.read, self.write)
+        ):
             raise TypeError("Setting read and write must be callable")
         if inspect.iscoroutinefunction(self.read):
             raise TypeError("Setting read must not be async: value() calls it")
-        if self.type == "enum" and not all(
-            isinstance(choice, str) for choice in self.choices
-        ):
-            raise ValueError(
-                "A choice setting requires a default from its string choices"
-            )
 
     def _spec(self) -> dict[str, object]:
         spec = {
@@ -322,6 +317,7 @@ class _SettingDeclaration(Generic[_SettingValue]):
             spec["on_change"] = self.on_change
         if self.read is not None:
             spec["read"] = self.read
+        if self.write is not None:
             spec["write"] = self.write
         if self.is_secret:
             spec["is_secret"] = True
@@ -911,8 +907,17 @@ def _validate_setting(setting: Any) -> Any:
     declaration = replace(setting)
     declaration._prepare()
     spec = declaration._spec()
-    for callback in ("on_change", "read", "write"):
-        spec.pop(callback, None)
+    spec.pop("on_change", None)
+    # Python keeps the functions. The host checks only which callbacks are present.
+    storage = {
+        callback: True
+        for callback in ("read", "write")
+        if spec.pop(callback, None) is not None
+    }
+    if storage and (
+        problems := _contracts.problems("toggle", "setting_storage_callbacks", storage)
+    ):
+        raise ValueError(f"Invalid setting {declaration.id}: {' '.join(problems)}")
     binding = _binding.current.get()
     host_validate = (
         getattr(binding.backend, "setting_declaration", None) if binding else None
