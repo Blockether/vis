@@ -265,12 +265,15 @@
    "setting_value" "A setting value has the type of its setting."
    "settings.lineage[]" "Each configuration layer adds its own fields."
    "speech_voice.voice" "Each speech engine declares its own voice fields."
-   "transcript.turns[].iterations[]" "The iteration row comes from the store. It is not mapped yet."
    "turn.content[]"
    "The content blocks have one shape for each block type. They are not mapped yet."
    "turn_attachments.attachments[]" "Each attachment kind adds its own fields."
-   "turn_trace.iterations[]" "The trace row comes from the store. It is not mapped yet."
    "view_requests.requests[]" "An extension declares the request fields."})
+
+(def ^:private optional-answers
+  "The places that list fields but do not require them."
+  {"transcript_form" "Saved blocks can lack display fields."
+   "transcript_iteration" "Saved iterations can lack a list of blocks."})
 
 (def ^:private shape-keys
   "Keys that give a schema a shape other than an object with listed fields."
@@ -368,10 +371,9 @@
             places
             (answer-loose-places defs)]
 
-        (expect (= (set (keys open-answers)) (set (map second places)))
-                (pr-str (sort (map second places))))
-        (expect (empty? (filter (comp #{:optional} first) places))
-                (pr-str (filter (comp #{:optional} first) places)))))
+        (doseq [[kind allowed] [[:open open-answers] [:optional optional-answers]]]
+          (let [actual (into #{} (comp (filter (comp #{kind} first)) (map second)) places)]
+            (expect (= (set (keys allowed)) actual) (pr-str (sort actual)))))))
   (it "treats an empty field list and an all-optional object as loose"
       (let [defs
             {"empty" {"type" "object" "properties" {}}
