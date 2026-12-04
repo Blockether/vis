@@ -1,4 +1,4 @@
-{:total 8133
+{:total 8104
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -136,16 +136,7 @@
   "apps/vis-companion-relay/README.md" 1
   "apps/vis-companion-relay/package-lock.json" 1
   "apps/vis-companion/CHANGELOG.md" 19
-  "apps/vis-companion/native/ios/VisShortcutsIntents.swift" 2
-  "apps/vis-companion/native/shortcuts/Sources/VisShortcutsCore/VisJSON.swift" 10
-  "apps/vis-companion/native/shortcuts/Sources/VisShortcutsCore/VisShortcutsActions.swift" 1
-  "apps/vis-companion/native/shortcuts/Sources/VisShortcutsCore/VisStructuredOutput.swift" 5
-  "apps/vis-companion/native/shortcuts/Tests/VisShortcutsCoreTests/LiveGatewayTests.swift" 2
-  "apps/vis-companion/native/shortcuts/Tests/VisShortcutsCoreTests/StructuredOutputParityTests.swift" 3
-  "apps/vis-companion/native/shortcuts/Tests/VisShortcutsCoreTests/VisClientTests.swift" 3
-  "apps/vis-companion/native/shortcuts/Tests/VisShortcutsCoreTests/VisShortcutsActionsTests.swift" 2
   "apps/vis-companion/native/shortcuts/scripts/sdk_parity.py" 2
-  "apps/vis-companion/scripts/ios-prepare.mjs" 1
   "apps/vis-companion/scripts/session-bundle.test.mjs" 1
   "apps/vis-companion/src/components/ActivityPanel.stories.tsx" 2
   "apps/vis-companion/src/components/ActivityPanel.test.tsx" 2
