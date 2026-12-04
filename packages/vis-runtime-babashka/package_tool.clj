@@ -3,7 +3,8 @@
             [cheshire.core :as json]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [extension-bindings :as bindings])
   (:import [java.io File PushbackReader]
            [java.lang ProcessHandle]
            [java.nio.file CopyOption Files FileVisitOption LinkOption]
@@ -236,13 +237,22 @@
       {:prepared prepared
        :artifacts (into ["classpath.json"] (map :path) (filter #(= "out_dir" (:root %)) classpath))})))
 
+(defn- inspect-package
+  [request]
+  (let [declaration (get request "declaration")]
+    (when-not (map? declaration)
+      (fail! "invalid-request" "Give the validated extension declaration."))
+    {:problems (bindings/inspect (str (directory! request "root"))
+                                 (get request "implementation") declaration)}))
+
 (defn- reply
   [operation]
   (try
     (let [run (case operation
+                "inspect" inspect-package
                 "files" package-files
                 "prepare" prepare-package!
-                (fail! "unsupported-operation" "Use the files or prepare operation."))
+                (fail! "unsupported-operation" "Use the inspect, files or prepare operation."))
           request (try (let [[request :as values] (take 2 (json/parsed-seq *in*))]
                          (when (= 1 (count values)) request))
                        (catch Exception _ nil))]

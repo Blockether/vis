@@ -19,8 +19,8 @@
       "${runtime_dir}/bb",
       "--config",
       "${runtime_dir}/bb.edn",
-      "${runtime_dir}/package_tool.clj",
-      "worker"
+      "${runtime_dir}/extension_worker.clj",
+      "${control_socket}"
     ]
   },
   "platforms": {
@@ -36,8 +36,8 @@
           "${runtime_dir}/bb.exe",
           "--config",
           "${runtime_dir}/bb.edn",
-          "${runtime_dir}/package_tool.clj",
-          "worker"
+          "${runtime_dir}/extension_worker.clj",
+          "${control_socket}"
         ]
       }
     }

@@ -129,6 +129,21 @@
   (it "rejects an implementation object"
       (let [request {:root (str (fixture! *root* "{}")) :implementation {}}]
         (expect (= "invalid-request" (get-in (tool! "files" request) [:error :code])))))
-  (it "rejects more than one object and operations not implemented yet"
+  (it "rejects more than one object and unknown operations"
       (expect (= "invalid-request" (get-in (tool! "files" "{} {}") [:error :code])))
-      (expect (= "unsupported-operation" (get-in (tool! "inspect" {}) [:error :code])))))
+      (expect (= "unsupported-operation" (get-in (tool! "unknown" {}) [:error :code])))))
+
+(defdescribe inspect-operation
+  (it "checks the names of private handlers without running the entry"
+      (fixture! *root* "{}")
+      (spit (fs/file *root* "babashka/extension.bb")
+            "(ns fixture.core) (defn- greet-user [name] name) (throw (Exception. \"Do not run.\"))")
+      (let [request {:root (str *root*) :implementation "babashka/extension.bb#fixture.core"
+                     :declaration {:tools [{:id "greet_user"}]}}]
+        (expect (= {:ok true :problems []} (tool! "inspect" request)))
+        (expect (= {:ok true :problems ["Missing declared handler missing."]}
+                   (tool! "inspect" (assoc request :declaration {:tools [{:id "missing"}]}))))))
+  (it "requires the validated declaration"
+      (expect (= "invalid-request" (get-in (tool! "inspect" {:root (str *root*)
+                                                             :implementation implementation})
+                                           [:error :code])))))
