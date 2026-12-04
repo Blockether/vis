@@ -24,7 +24,7 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.util :as util])
-  (:import (java.io BufferedReader File InputStream InputStreamReader)
+  (:import (java.io BufferedInputStream BufferedReader File InputStream InputStreamReader)
            (java.lang ProcessBuilder$Redirect)
            (java.net InetAddress NetworkInterface URI URLEncoder)
            (java.nio.charset StandardCharsets)
@@ -205,7 +205,13 @@
   (or (:base-url entry)
       (str "http://" (util/url-host (or host DEFAULT_HOST)) ":" (or port DEFAULT_PORT))))
 
-(defn- gw-send!
+(def ^:private startup-max-wait-ms
+  "Longest wait for a managed gateway that is still starting. A cold JVM start
+   compiles the engine from source and a first start may prepare extensions, so a
+   slow machine can need minutes; a daemon that exits ends the wait at once."
+  600000)
+
+(defn- send-http!
   "Perform a babashka.http-client request against gateway `entry`. `method` is a
    verb string (\"GET\"/\"POST\"/\"PATCH\"/\"DELETE\"/…); `opts` may carry `:body`
    (serialized to JSON unless `:raw-body?` is true) and `:as` ∈
@@ -267,6 +273,48 @@
         (assoc-in [:headers "Content-Type"] "application/json")))))
 
 (defn- parse-json-body [^String body] (or (wire/parse-json body) {}))
+
+(defn- await-store-ready!
+  [entry timeout-ms]
+  (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS
+                                               (min (long startup-max-wait-ms) (long timeout-ms))))]
+    (loop []
+      (let [remaining (.toMillis TimeUnit/NANOSECONDS (- deadline (System/nanoTime)))]
+        (when (pos? remaining)
+          (let [{:keys [status]} (send-http! entry "GET" "/readyz"
+                                             {:timeout-ms (min remaining (long health-probe-timeout-ms))})]
+            (cond
+              (= 200 status) true
+              (= 503 status) (do (Thread/sleep (min remaining 100)) (recur))
+              :else false)))))))
+
+(defn- start-error-body
+  "Read the short startup error without consuming an unrelated streaming response."
+  [body]
+  (cond
+    (instance? BufferedInputStream body)
+    (let [^BufferedInputStream in body]
+      (.mark in 1024)
+      (let [prefix (.readNBytes in 1024)]
+        (.reset in)
+        (String. prefix StandardCharsets/UTF_8)))
+    (bytes? body) (String. ^bytes body StandardCharsets/UTF_8)
+    :else body))
+
+(defn- gw-send!
+  [entry method path {:keys [raw-body? timeout-ms] request-body :body :as opts}]
+  (let [{:keys [status body] :as response} (send-http! entry method path opts)]
+    (if (and (= 503 status) (not= "/readyz" path)
+             (not (and raw-body? (instance? InputStream request-body))))
+      (let [stream? (instance? InputStream body)
+            body (if stream? (BufferedInputStream. ^InputStream body) body)]
+        (if (and (= "store-starting" (get-in (wire/parse-json (start-error-body body)) ["error" "type"]))
+                 (await-store-ready! entry (or timeout-ms startup-max-wait-ms)))
+          ;; The server refused the first request before dispatching it.
+          (do (when stream? (.close ^InputStream body))
+              (send-http! entry method path opts))
+          (assoc response :body body)))
+      response)))
 
 (defn- note-handshake!
   "Record the daemon's advertised version contract from a `/healthz` body — the
@@ -462,12 +510,6 @@
 (def ^:private spinner-frames ["⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏"])
 
 (defn- interactive-tty? [] (some? (System/console)))
-
-(def ^:private startup-max-wait-ms
-  "Longest wait for a managed gateway that is still starting. A cold JVM start
-   compiles the engine from source and a first start may prepare extensions, so a
-   slow machine can need minutes; a daemon that exits ends the wait at once."
-  600000)
 
 (def ^:private slow-start-note-ms
   "Elapsed wait after which the progress display names the starting daemon's boot log."
@@ -1270,9 +1312,11 @@
 
    `method` may be a keyword or string. `opts` accepts `:body`, `:as`,
    `:timeout-ms`, additional `:headers`, and `:raw-body?`. A body is JSON-encoded
-   by default; `:raw-body? true` sends an InputStream or byte array unchanged for
-   binary gateway routes. Gateway-owned authentication and protocol headers cannot
-   be overridden. The raw non-throwing response map is returned."
+   by default; `:raw-body? true` sends a file, byte array or InputStream for binary
+   routes. When the store is starting, wait for readiness before one retry. An
+   InputStream cannot be sent again; use a file or byte array if it must retry.
+   Gateway-owned authentication and protocol headers cannot be overridden. Return
+   the raw non-throwing response map."
   ([method path] (request! method path {}))
   ([method path opts]
    (when-not (and (string? path) (str/starts-with? path "/"))
@@ -2954,19 +2998,20 @@
         (speech-query engine-id nil)
 
         path
-        (str (speech-path sid :transcribe) query)]
+        (str (speech-path sid :transcribe) query)
 
-    (with-open [in (io/input-stream (io/file (str audio-path)))]
-      (let [job (parsed-response! (request! :post
-                                            path
-                                            {:body in
-                                             :raw-body? true
-                                             :headers {"Content-Type" "audio/wav"}
-                                             :timeout-ms 120000}))
-            job-id (get job "id")]
+        job
+        (parsed-response! (request! :post
+                                   path
+                                   {:body (io/file (str audio-path))
+                                    :raw-body? true
+                                    :headers {"Content-Type" "audio/wav"}
+                                    :timeout-ms 120000}))
 
-        (try (get (await-speech-job! sid :transcribe job-id on-progress) "text")
-             (finally (request! :delete (speech-job-path sid :transcribe job-id ""))))))))
+        job-id
+        (get job "id")]
+    (try (get (await-speech-job! sid :transcribe job-id on-progress) "text")
+         (finally (request! :delete (speech-job-path sid :transcribe job-id ""))))))
 
 (defn- write-temp-audio!
   ^File [body]

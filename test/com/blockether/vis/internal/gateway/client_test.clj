@@ -410,6 +410,66 @@
                          {:body {:hello "world"} :timeout-ms 1200}]]
                        @calls)))))))
 
+(defdescribe request-waits-for-the-store
+  (it "waits for readiness and repeats only the request refused by the starting store"
+      (let [calls (atom [])
+            target "/v1/debug"
+            refused {:status 503 :body (wire/json-str (gateway-contract/error-body :store-starting "Starting" nil))}
+            busy {:status 503 :body (wire/json-str (gateway-contract/error-body :overloaded "Busy" nil))}
+            ready? (atom false)
+            success {:status 201 :body "{}"}
+            opts {:body {:name "one"}}]
+        (with-redefs-fn {(rv 'ensure-gateway!) (constantly fake-entry)
+                         (rv 'ensure-client!) (constantly "lease")
+                         #'http/request (fn [{:keys [uri method body]}]
+                                          (let [path (.getPath (java.net.URI. uri))]
+                                            (swap! calls conj [method path body])
+                                            (case path
+                                              "/readyz" (if (compare-and-set! ready? false true)
+                                                          {:status 503 :body "{}"}
+                                                          {:status 200 :body "{}"})
+                                              "/v1/debug" (if @ready? success refused)
+                                              "/v1/busy" busy)))}
+          (fn []
+            (expect (= success (client/request! :post target opts)))
+            (expect (= busy (client/request! :post "/v1/busy" opts)))
+            (let [body (wire/json-str (:body opts))]
+              (expect (= [[:post target body] [:get "/readyz" nil] [:get "/readyz" nil]
+                          [:post target body] [:post "/v1/busy" body]]
+                         @calls)))))))
+  (it "returns the startup refusal when the wait budget is spent"
+      (let [refused {:status 503 :body (wire/json-str (gateway-contract/error-body :store-starting "Starting" nil))}
+            paths (atom [])]
+        (with-redefs-fn {(rv 'ensure-gateway!) (constantly fake-entry)
+                         (rv 'ensure-client!) (constantly "lease")
+                         (rv 'startup-max-wait-ms) 0
+                         #'http/request (fn [{:keys [uri]}]
+                                          (swap! paths conj (.getPath (java.net.URI. uri)))
+                                          refused)}
+          (fn []
+            (expect (= refused (client/request! :get "/v1/debug")))
+            (expect (= ["/v1/debug"] @paths))))))
+  (it "reopens a streaming response after a startup refusal"
+      (let [error (wire/json-str (gateway-contract/error-body :store-starting "Starting" nil))
+            refused-closed? (atom false)
+            refused (proxy [ByteArrayInputStream] [(.getBytes ^String error StandardCharsets/UTF_8)]
+                      (close [] (reset! refused-closed? true)))
+            opened (ByteArrayInputStream. (byte-array [1 2 3]))
+            ready? (atom false)]
+        (with-redefs-fn {(rv 'ensure-gateway!) (constantly fake-entry)
+                         (rv 'ensure-client!) (constantly "lease")
+                         #'http/request (fn [{:keys [uri]}]
+                                          (if (= "/readyz" (.getPath (java.net.URI. uri)))
+                                            (do (reset! ready? true) {:status 200 :body "{}"})
+                                            (if @ready?
+                                              {:status 200 :body opened}
+                                              {:status 503 :body refused})))}
+          (fn []
+            (let [response (client/request! :get "/v1/events" {:as :stream})]
+              (expect (= 200 (:status response)))
+              (expect (identical? opened (:body response)))
+              (expect @refused-closed?)))))))
+
 (defdescribe binary-request-body-is-not-json-encoded
              (it "binary request body is not json encoded"
                  (let [payload

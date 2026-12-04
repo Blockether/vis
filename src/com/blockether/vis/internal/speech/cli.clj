@@ -202,11 +202,10 @@
 
 (defn- raw-upload!
   [path file]
-  (with-open [in (io/input-stream (audio-file! file))]
-    (response-json!
-      :post
-      path
-      {:body in :raw-body? true :headers {"Content-Type" "audio/wav"} :timeout-ms 120000})))
+  (response-json!
+    :post
+    path
+    {:body (audio-file! file) :raw-body? true :headers {"Content-Type" "audio/wav"} :timeout-ms 120000}))
 
 (defn- voice-import-command
   [parsed residual]
