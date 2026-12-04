@@ -1950,6 +1950,20 @@
           (keyword (str/replace text #"[^A-Za-z0-9_*.]" "_"))
           (keyword op)))))
 
+(defn- op-hook-entry
+  [{:keys [op phase owner] hook-fn :fn descriptor? ::descriptor? :or {phase :after}}]
+  (assert (#{:before :around :after :gate} phase)
+          "op hook :phase must be :before, :around, :after, or :gate")
+  (assert (ifn? hook-fn) "op hook :fn must be a function")
+  [(hook-op op) (cond-> {:phase (if (gate-op op) :gate phase) :owner owner :fn hook-fn}
+                  descriptor? (assoc ::descriptor? true))])
+
+(defn- add-op-hook
+  [registered [op {:keys [owner phase] :as hook}]]
+  (update registered op
+    (fn [hooks]
+      (conj (vec (remove #(and owner (= owner (:owner %)) (= phase (:phase %))) hooks)) hook))))
+
 (defn register-op-hook!
   "Register a cross-cutting hook on operation `:op` (its op-keyword, e.g.
    :patch). `:phase` is :after (default — sees & may rewrite the result
@@ -1964,39 +1978,27 @@
    nil | reason). `:owner` (an ext keyword) makes the registration idempotent
    across `:reload`s — re-registering the same owner+phase for an op REPLACES the
    prior one. Returns the op-keyword."
-  [{:keys [op phase owner] hook-fn :fn descriptor? ::descriptor? :or {phase :after}}]
-  (assert (#{:before :around :after :gate} phase)
-          "op hook :phase must be :before, :around, :after, or :gate")
-  (assert (ifn? hook-fn) "op hook :fn must be a function")
-  (let [gate-kw
-        (gate-op op)
+  [hook]
+  (let [[op :as entry] (op-hook-entry hook)]
+    (swap! op-hooks add-op-hook entry)
+    op))
 
-        op-kw
-        (hook-op op)
-
-        phase
-        (if gate-kw :gate phase)]
-
-    (swap! op-hooks update
-      op-kw
-      (fn [hooks]
-        (conj (vec (remove #(and owner (= owner (:owner %)) (= phase (:phase %))) hooks))
-              (cond-> {:phase phase :owner owner :fn hook-fn}
-                descriptor?
-                (assoc ::descriptor? true)))))
-    op-kw))
+(defn- remove-op-hooks
+  [registered remove?]
+  (reduce-kv (fn [acc op hooks]
+               (let [kept (into [] (remove remove?) hooks)]
+                 (cond (= (count kept) (count hooks)) acc
+                       (seq kept) (assoc acc op kept)
+                       :else (dissoc acc op))))
+             registered
+             registered))
 
 (defn unregister-op-hooks-for-owner!
   "Remove EVERY op-hook registered by `owner` (all ops + phases). Driven by
    `deregister-extension!` so an extension's hooks die with it; also callable
    directly to dynamically tear an extension's hooks down."
   [owner]
-  (swap! op-hooks (fn [m]
-                    (reduce-kv (fn [acc op hooks]
-                                 (let [kept (vec (remove #(= owner (:owner %)) hooks))]
-                                   (if (seq kept) (assoc acc op kept) acc)))
-                               {}
-                               m)))
+  (swap! op-hooks remove-op-hooks #(= owner (:owner %)))
   owner)
 
 (defn- ext-op-hook-owner
@@ -2006,14 +2008,14 @@
   (keyword "ext" (str (:ext/name ext))))
 
 (defn- install-op-hooks!
-  "Register an extension's declarative `:ext/op-hooks` under its derived owner —
-   idempotent on reload (replaces same owner+phase per op)."
+  "Replace all declared hooks of `ext` in one registry update."
   [ext]
-  (let [owner (ext-op-hook-owner ext)]
-    (doseq [h (:ext/op-hooks ext)]
-      (register-op-hook! (assoc h
-                           :owner owner
-                           ::descriptor? true)))))
+  (let [owner (ext-op-hook-owner ext)
+        entries (mapv #(op-hook-entry (assoc % :owner owner ::descriptor? true)) (:ext/op-hooks ext))]
+    (swap! op-hooks (fn [registered]
+                      (reduce add-op-hook
+                              (remove-op-hooks registered #(and (::descriptor? %) (= owner (:owner %))))
+                              entries)))))
 
 (defn- install-egress-filters!
   "Register an extension's declarative `:ext/network-filters` into the egress

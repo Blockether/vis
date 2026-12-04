@@ -934,6 +934,48 @@
              (extension/deregister-extension! "test.ophooks-ext")
              (expect (nil? (get (deref @#'extension/op-hooks) :ophtest-decl)))
              (finally (extension/deregister-extension! "test.ophooks-ext"))))
+    (it "drops a global hook when the replacement declares none"
+        (let [ext {:ext/name "test.empty-hook-replacement" :ext/description "Hook replacement"}
+              op ::empty-hook-replacement
+              hook {:op op :phase :after :fn (fn [_ _ _ r] (assoc r :result :old-hook))}
+              call #(:result (extension/invoke-operation op {} (fn [] (extension/success {:result :base})) []))]
+          (try
+            (extension/register-extension! (assoc ext :ext/op-hooks [hook]))
+            (expect (= :old-hook (call)))
+            (extension/register-op-hook! {:op op :owner :test.external-hook
+                                          :phase :before :fn (fn [_ _ args] args)})
+            (extension/register-extension! (assoc ext :ext/op-hooks []))
+            (expect (= :base (call)))
+            (expect (= [:test.external-hook] (mapv :owner (get @@#'extension/op-hooks op))))
+            (finally
+              (extension/unregister-op-hooks-for-owner! :test.external-hook)
+              (extension/deregister-extension! (:ext/name ext))))))
+    (it "uses only the current global hooks in registered patterns and in catalog revisions"
+        (let [ext {:ext/name "test.hook-replacement" :ext/description "Hook replacement"}
+              entry {:ext.symbol/symbol 'replacement.test
+                     :ext.symbol/tag :observation
+                     :ext.symbol/fn #(extension/success {:result [:base]})}
+              tool {:ext/name "test.replacement-tool"}
+              exact {:op :replacement.test :fn (fn [_ _ _ r] (update r :result conj :exact))}
+              pattern {:op :replacement.* :fn (fn [_ _ _ r] (update r :result conj :pattern))}
+              other {:op :*.test :fn (fn [_ _ _ r] (update r :result conj :other))}
+              catalog (atom [])
+              refresh! #(reset! catalog (extension/registered-extensions nil))
+              call (fn [env] (extension/invoke-symbol-wrapper tool entry [] env))
+              check! (fn [expected]
+                       (refresh!)
+                       (expect (= expected (call {})))
+                       (expect (= expected (call {:extensions catalog}))))]
+          (try
+            (extension/register-extension! (assoc ext :ext/op-hooks [exact pattern]))
+            (check! [:base :exact :pattern])
+            (extension/register-extension! (assoc ext :ext/op-hooks [pattern]))
+            (check! [:base :pattern])
+            (extension/register-extension! (assoc ext :ext/op-hooks [other]))
+            (check! [:base :other])
+            (extension/deregister-extension! (:ext/name ext))
+            (check! [:base])
+            (finally (extension/deregister-extension! (:ext/name ext))))))
     (it "unregister-op-hooks-for-owner! dynamically tears down ALL of an owner's hooks"
         (extension/register-op-hook! {:op :ophtest-o1
                                       :owner :ext/zz
