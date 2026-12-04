@@ -1,0 +1,21 @@
+{
+  "descriptor_version": 1,
+  "id": "runtime-echo",
+  "version": "1.0.0",
+  "display_name": "Echo runtime",
+  "language": "Echo",
+  "protocol_version": 1,
+  "roles": ["session"],
+  "commands": {
+    "session": ["jre/bin/java", "-cp", "${runtime_dir}", "EchoWorker", "${control_socket}"]
+  },
+  "sandbox": {
+    "boot_read": ["."],
+    "network": {"session": "none"}
+  },
+  "session": {
+    "tool": {"name": "echo_block", "source_parameter": "source", "description": "tool.txt"},
+    "state": {"ephemeral": "Echo does not save worker state."},
+    "prompts": {"core": "core.txt", "capabilities": "capabilities.txt"}
+  }
+}

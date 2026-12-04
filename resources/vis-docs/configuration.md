@@ -71,7 +71,8 @@ vis-agent --runtime babashka tui
 vis-agent --runtime python -p "Run the tests"
 ```
 
-Existing sessions keep the runtime they started with.
+Existing sessions keep the runtime they started with. To add your own, read
+[Write a runtime](write-runtime.md).
 
 ## Coding-agent name
 

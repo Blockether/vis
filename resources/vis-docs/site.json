@@ -127,6 +127,11 @@
           "group": "Build on Vis",
           "pages": [
             {
+              "blurb": "Install a runtime package and read the messages that a session worker sends and receives.",
+              "page": "write-runtime",
+              "title": "Write a runtime"
+            },
+            {
               "blurb": "Write a Python tool in one file, load it into Vis, call it in a session, and check an edit.",
               "page": "extending",
               "title": "Extending Vis"

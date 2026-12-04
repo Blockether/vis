@@ -6,18 +6,22 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.event-check :as event-check]
             [com.blockether.vis.internal.gateway.server :as server]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.loop :as loop]
+            [com.blockether.vis.internal.loop.compaction :as compaction]
             [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as persistence]
             [com.blockether.vis.internal.persistance.sqlite.core :as sqlite]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.process :as process]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
+            [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]
             [reitit.ring :as ring]
@@ -119,99 +123,276 @@
                  (response! 200 "session_block" (call handler :post (str uri "/run") {:code "get"}))
                  "result")))))
 
+(defn- with-runtime-package!
+  [descriptor install! run]
+  (let [home
+        (fs/create-temp-dir {:prefix "vis-runtime-gateway-"})
+
+        root
+        (str (fs/create-dir (fs/path home "workspace")))
+
+        store
+        (sqlite/db-open! (str (fs/path home "test.db")))
+
+        {:strs [id version language]}
+        descriptor
+
+        tool-name
+        (get-in descriptor ["session" "tool" "name"])
+
+        router
+        (svar/make-router [{:id :lmstudio
+                            :api-key "test"
+                            :base-url "http://127.0.0.1:1234/v1"
+                            :models [{:name "fixture"}]}])
+
+        sessions
+        (atom [])]
+
+    (try
+      (install! (io/file (str home) "runtimes" id version))
+      (wiring/install!)
+      (with-redefs-fn {#'paths/vis-home (constantly (str home))
+                       #'config/resolve-db-spec (constantly {:backend :sqlite
+                                                             :datasource (:datasource store)})
+                       #'persistence/db-shared-connection! (constantly store)
+                       #'loop-router/get-router (constantly router)
+                       #'activation/*boot-view* (atom nil)
+                       #'runtime/*adapters* (atom {})
+                       #'packages/*registry* (atom {})}
+        (fn []
+          (#'activation/load-boot-catalog!)
+          (let [handler
+                (ring/ring-handler (#'server/router "token" []))
+
+                listing
+                (get (response! 200 "runtime_list" (call handler :get "/v1/runtimes")) "runtimes")
+
+                create!
+                (fn [body]
+                  (let [row (response! 201
+                                       "session_created"
+                                       (call handler :post "/v1/sessions" (assoc body :root root)))]
+                    (swap! sessions conj (get row "id"))
+                    (expect (= id (get row "runtime_id")))
+                    row))]
+
+            (expect (some #(= [id language tool-name] (mapv % ["id" "language" "tool_name"]))
+                          listing))
+            (run handler root create!))))
+      (finally (doseq [sid @sessions]
+                 (loop/close! sid))
+               (sqlite/db-close! store)
+               (fs/delete-tree home)))))
+
 (defdescribe
   user-runtime-package
   (it
     "starts and resumes sessions with a runtime installed in the package store"
     (when-not (fs/windows?)
-      (let [home
-            (fs/create-temp-dir {:prefix "vis-runtime-gateway-"})
+      (with-runtime-package!
+        toy/descriptor
+        toy/install!
+        (fn [handler root create!]
+          (let [id
+                (get toy/descriptor "id")
 
-            root
-            (str (fs/create-dir (fs/path home "workspace")))
+                {:strs [name source_parameter]}
+                (get-in toy/descriptor ["session" "tool"])
 
-            db-path
-            (str (fs/path home "test.db"))
+                create-and-run!
+                #(run-session! handler (create! %) name source_parameter)]
 
-            store
-            (sqlite/db-open! db-path)
+            (spit (io/file root "vis.yml") "runtime: not-installed\n")
+            (create-and-run! {:runtime_id id})
+            (spit (io/file root "vis.yml") (str "runtime: " id "\n"))
+            (create-and-run! {})
+            (let [error (get (response! 400
+                                        "error_response"
+                                        (call handler
+                                              :post
+                                              "/v1/sessions"
+                                              {:runtime_id "not-installed" :root root}))
+                             "error")]
+              (expect (= ["unknown-runtime" "not-installed"] (mapv error ["type" "runtime_id"])))
+              (expect (str/includes? (get error "message") "GET /v1/runtimes")))
+            (let [error
+                  (get (response!
+                         400
+                         "error_response"
+                         (call handler :post "/v1/sessions" {:runtime_id "Not_Valid" :root root}))
+                       "error")]
+              (expect (str/includes? (get error "message") "Start with a letter.")))))))))
 
-            package
-            toy/descriptor
+(def ^:private echo-package (io/file "examples/runtime-echo"))
 
-            id
-            (get package "id")
+(defn- install-echo!
+  [dir]
+  (fs/copy-tree echo-package dir)
+  (#'toy/jdk-tool! "jlink" ["--add-modules" "java.base" "--output" (str (io/file dir "jre"))])
+  (#'toy/jdk-tool! "javac" ["-d" (str dir) (str (io/file dir "EchoWorker.java"))]))
 
-            tool-name
-            (get-in package ["session" "tool" "name"])
+(defn- echo-turn!
+  [handler uri]
+  (let [source
+        "tool echo_text Hello, Vis!"
 
-            source-parameter
-            (get-in package ["session" "tool" "source_parameter"])
+        sid
+        (last (str/split uri #"/"))
 
-            router
-            (svar/make-router [{:id :lmstudio
-                                :api-key "test"
-                                :base-url "http://127.0.0.1:1234/v1"
-                                :models [{:name "fixture"}]}])
+        requests
+        (atom [])]
 
-            sessions
-            (atom [])]
+    (with-redefs [svar/ask-code!
+                  (fn [_ opts]
+                    (if (= 1 (count (swap! requests conj opts)))
+                      {:stop-reason :tool-calls
+                       :tool-calls [{:id "echo-call" :name "echo_block" :input {"source" source}}]}
+                      {:stop-reason :end :content "Done"}))]
+      (let [tid (get (response!
+                       202
+                       "turn"
+                       (call handler :post (str uri "/turns") {:request "Echo with a tool."}))
+                     "turn_id")]
+        (expect (= "turn.completed" (get (await-terminal! sid tid) "type")))
+        (expect (= ["echo_block"] (mapv :name (:tools (first @requests)))))
+        (let [transcript (response! 200 "transcript" (call handler :get (str uri "/transcript")))
+              form (get-in transcript ["turns" 0 "iterations" 0 "forms" 0])]
 
-        (try (toy/install! (io/file (str home) "runtimes" id (get package "version")))
-             (wiring/install!)
-             (with-redefs-fn {#'paths/vis-home (constantly (str home))
-                              #'config/resolve-db-spec
-                              (constantly {:backend :sqlite :datasource (:datasource store)})
-                              #'persistence/db-shared-connection! (constantly store)
-                              #'loop-router/get-router (constantly router)
-                              #'activation/*boot-view* (atom nil)
-                              #'runtime/*adapters* (atom {})
-                              #'packages/*registry* (atom {})}
-               (fn []
-                 (#'activation/load-boot-catalog!)
-                 (let [handler
-                       (ring/ring-handler (#'server/router "token" []))
+          (expect (= [source "Hello, Vis!" "echo_block"] (mapv form ["src" "stdout" "tool_name"]))
+                  (pr-str form)))))))
 
-                       catalog
-                       (get (response! 200 "runtime_list" (call handler :get "/v1/runtimes"))
-                            "runtimes")
+(defn- run-echo-example!
+  [handler create-uri!]
+  (let [calls (atom [])]
+    (with-redefs [extension/builtin-sandbox-bindings (constantly {'echo_text
+                                                                  (fn [text]
+                                                                    (swap! calls conj text)
+                                                                    (str "Host: " text))})
+                  compaction/compaction-verbs (constantly {})]
 
-                       create!
-                       (fn [body]
-                         (let [row (response!
-                                     201
-                                     "session_created"
-                                     (call handler :post "/v1/sessions" (assoc body :root root)))]
-                           (swap! sessions conj (get row "id"))
-                           (expect (= id (get row "runtime_id")))
-                           (run-session! handler row tool-name source-parameter)))]
+      (let [uri (create-uri! {:runtime_id "runtime-echo"})]
+        (echo-turn! handler uri)
+        (expect (= ["Hello, Vis!"] @calls))
+        (expect (= 204 (:status (call handler :post (str uri "/release")))))))))
 
-                   (expect (some #(= [id (get package "language") tool-name]
-                                     (mapv % ["id" "language" "tool_name"]))
-                                 catalog))
-                   (spit (io/file root "vis.yml") "runtime: not-installed\n")
-                   (create! {:runtime_id id})
-                   (spit (io/file root "vis.yml") (str "runtime: " id "\n"))
-                   (create! {})
-                   (let [error (get (response! 400
-                                               "error_response"
-                                               (call handler
-                                                     :post
-                                                     "/v1/sessions"
-                                                     {:runtime_id "not-installed" :root root}))
-                                    "error")]
-                     (expect (= ["unknown-runtime" "not-installed"]
-                                (mapv error ["type" "runtime_id"])))
-                     (expect (str/includes? (get error "message") "GET /v1/runtimes")))
-                   (let [error (get (response! 400
-                                               "error_response"
-                                               (call handler
-                                                     :post
-                                                     "/v1/sessions"
-                                                     {:runtime_id "Not_Valid" :root root}))
-                                    "error")]
-                     (expect (str/includes? (get error "message") "Start with a letter."))))))
-             (finally (doseq [sid @sessions]
-                        (loop/close! sid))
-                      (sqlite/db-close! store)
-                      (fs/delete-tree home)))))))
+(defn- cancel-echo!
+  []
+  (let [adapter
+        (runtime/adapter {:runtime-id "runtime-echo"})
+
+        context
+        (runtime/start! adapter {})
+
+        environment
+        {:runtime/guest (atom context)}
+
+        waiting
+        (promise)
+
+        worker
+        (cancellation/worker-future "echo-example-cancel"
+                                    #(runtime/eval-block! adapter
+                                                          environment
+                                                          "wait"
+                                                          {:runtime/context context
+                                                           :timeout-ms 300000
+                                                           :output-fn (fn [_]
+                                                                        (deliver waiting true))}))]
+
+    (try (expect (true? (deref waiting 5000 false)))
+         (runtime/cancel! adapter context false)
+         (expect (= :vis/interrupted (get-in (deref worker 5000 nil) [:error :type])))
+         (finally (runtime/close! adapter environment)))))
+
+(defn- worker-frames
+  [frames source]
+  (let [socket (some (fn [[socket frame]]
+                       (when (= source (get frame "source")) socket))
+                     frames)]
+    (into []
+          (keep (fn [[owner frame]]
+                  (when (identical? owner socket) frame)))
+          frames)))
+
+(defn- fixed-block-id
+  [frames fixed-id]
+  (mapv (fn [frame]
+          (cond-> frame
+            (contains? frame "block")
+            (assoc "block" fixed-id)
+
+            (contains? frame "call")
+            (assoc "call" fixed-id)))
+        frames))
+
+(defn- documented-frames
+  []
+  (into []
+        (map (fn [[_ lines]]
+               (mapv wire/parse-json (str/split-lines lines))))
+        (re-seq #"(?ms)^```json\n(.+?)^```$" (slurp "resources/vis-docs/write-runtime.md"))))
+
+(defdescribe
+  documented-runtime-package
+  (it "validates the example descriptor against the package contract"
+      (expect (document/valid? "runtime-package"
+                               (wire/parse-json (slurp (io/file echo-package
+                                                                "vis-runtime.json"))))))
+  (it
+    "runs the documented worker through gateway routes and checks the frames in the manual"
+    (when-not (fs/windows?)
+      (let [descriptor
+            (wire/parse-json (slurp (io/file echo-package "vis-runtime.json")))
+
+            frames
+            (atom [])
+
+            sends
+            @#'process/send!
+
+            reads
+            @#'process/read-frame!]
+
+        (with-redefs-fn {#'process/send! (fn [context definition frame]
+                                           (sends context definition frame)
+                                           ;; Launch sends hello after the worker's input stream is open.
+                                           (swap! frames conj [(:in context) frame]))
+                         #'process/read-frame! (fn [in]
+                                                 (let [frame (reads in)]
+                                                   (swap! frames conj [in frame])
+                                                   frame))}
+          (fn []
+            (with-runtime-package!
+              descriptor
+              install-echo!
+              (fn [handler root create!]
+                (let [create-uri! #(str "/v1/sessions/" (get (create! %) "id"))]
+                  (run-echo-example! handler create-uri!)
+                  (spit (io/file root "vis.yml") "runtime: runtime-echo\n")
+                  (let [uri (create-uri! {})
+                        answer (response!
+                                 200
+                                 "session_block"
+                                 (call handler :post (str uri "/run") {:code "Hello, Vis!"}))]
+
+                    (expect (= {"result" "Hello, Vis!" "is_error" false} answer)))
+                  (cancel-echo!))))))
+        (let [run
+              (worker-frames @frames "tool echo_text Hello, Vis!")
+
+              cancelled
+              (worker-frames @frames "wait")
+
+              evaluation
+              (drop-while #(not= "eval" (get % "op")) run)
+
+              stop
+              (last run)
+
+              cancel
+              (drop-while #(not= "eval" (get % "op")) cancelled)]
+
+          (expect (= (documented-frames)
+                     [(vec (take 4 run)) (fixed-block-id (butlast evaluation) "block-1")
+                      (into [stop] (fixed-block-id cancel "block-2"))])))))))

@@ -1,0 +1,1 @@
+Send plain text to copy it. Use `tool NAME TEXT` to call a bound tool with one string.
