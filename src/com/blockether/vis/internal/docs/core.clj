@@ -228,16 +228,26 @@
                       {:type ::unnavigated-page :pages (vec unreachable)})))
     {:site site :pages pages}))
 
-(defonce ^:private rendered (delay (collect*)))
+(defonce ^:private rendered
+  ;; `{:revision <corpus revision> :site <collect*>}`. A distribution's documents cannot
+  ;; change under a running process, so the site is rendered ONCE — and rendered again
+  ;; only when the corpus says it read its sources again, which is what `/reload` asks
+  ;; for. One atom read per page, no freshness check.
+  (atom nil))
 
 (defn collect
   "The whole site: every documentation record the corpus read, rendered to HTML
    with anchors and a table of contents, pages in manifest order within their
-   sections. Rendered ONCE — the records are read at load and a distribution's
-   documents cannot change under a running process, so there is nothing to
-   invalidate and no freshness check to pay for."
+   sections. Rendered once per corpus revision: a page edited and re-read by
+   `/reload` shows on the next request instead of at the next restart."
   []
-  @rendered)
+  (let [revision (doc-corpus/revision)
+        cached @rendered]
+    (if (and cached (= revision (:revision cached)))
+      (:site cached)
+      (let [site (collect*)]
+        (reset! rendered {:revision revision :site site})
+        site))))
 
 ;; theme (VIS palette) — enterprise docs layout
 
@@ -419,9 +429,16 @@
 
 (def ^:private search-json
   "The whole manual as one JSON document per serving `mode` — only the result
-   hrefs differ. Memoized: the corpus cannot change under a running process."
-  (memoize (fn [mode]
-             (json/write-json-str {"pages" (search-entries @rendered mode)}))))
+   hrefs differ. Kept per corpus revision in ONE entry: the corpus cannot change under
+   a running process, so each mode is rendered once until `/reload` re-reads it."
+  (let [memo (atom {})]
+    (fn [mode]
+      (let [revision (doc-corpus/revision)
+            k [revision mode]]
+        (or (get @memo k)
+            (let [body (json/write-json-str {"pages" (search-entries (collect) mode)})]
+              (reset! memo {k body})
+              body))))))
 
 (def ^:private prism-js (delay (slurp (io/resource "vis-transcript/prism.min.js"))))
 

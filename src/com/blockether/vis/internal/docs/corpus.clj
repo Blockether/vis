@@ -19,6 +19,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [com.blockether.vis.internal.extension.manifest :as manifest]
+            [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel]))
 
 (set! *warn-on-reflection* true)
@@ -195,6 +196,14 @@
   ;; instead of once, far away, at load.
   (atom nil))
 
+(defonce ^:private skill-cache
+  ;; `{:skills <what discovery gave> :entries <the entries built from it>}`. Discovery
+  ;; already memoizes the PARSE; this memoizes the string building, which is the other
+  ;; half of a corpus read: a body larger than the file it came from was built again on
+  ;; every `apropos`. Keyed by the discovered value itself — discovery hands back the
+  ;; same maps until a `SKILL.md` changes, and two equal sets build equal entries.
+  (atom nil))
+
 (defn- manifest-records
   "Every static record the manifest names, in manifest order and already whole:
    checked against `:vis.doc/record` and carrying its `:text`.
@@ -213,24 +222,31 @@
                                         (manifest/apropos-resource-paths)
                                         (manifest/read-apropos-resources))))))
 
+(defonce ^:private invalidation
+  ;; How many times the corpus was told that its sources changed. `pages` of the docs
+  ;; site and every derived cache read this instead of a `generation` of their own.
+  (atom 0))
+
 (defn forget-records!
   "Drop the cached read so the next ask reaches for the resources again — what
    `/reload` calls. In a binary the resources are frozen and this costs one re-read;
-   in a development JVM it is what makes an edited page visible without a restart."
+   in a development JVM it is what makes an edited page visible without a restart.
+   Every derived cache is dropped too, so no answer outlives the read it came from."
   []
   (reset! cached-records nil)
+  (reset! skill-cache nil)
+  (swap! invalidation inc)
   nil)
 
-(defn- skill-entries
-  "Every discovered skill as an entry carrying its WHOLE `SKILL.md` body. The
-   frontmatter `description` is restored as the document's first line — that is
-   the file's own summary, not a second one — and the body follows verbatim, so
-   `doc(name)` answers the same string `apropos` searched.
-
-   A skill is PROSE, exactly like a documentation page: it carries no `call`,
-   because there is no verb to invoke — reading it IS using it, and this reads
-   the discovery cache, so search has no effect on the session."
+(defn revision
+  "How many times the corpus was told to read its sources again. A reader that keeps
+   a rendering of the corpus — the docs site — keys that rendering on this, so
+   `/reload` reaches the site as well as `doc`."
   []
+  @invalidation)
+
+(defn- skill-entries*
+  [skills]
   (into []
         (keep
           (fn [{:keys [name description body package dir resources]}]
@@ -253,7 +269,29 @@
                                         "\n"))
                                  "\n"))
                           body)})))
-        (discovery/skills)))
+        skills))
+
+(defn- skill-entries
+  "Every discovered skill as an entry carrying its WHOLE `SKILL.md` body. The
+   frontmatter `description` is restored as the document's first line — that is
+   the file's own summary, not a second one — and the body follows verbatim, so
+   `doc(name)` answers the same string `apropos` searched.
+
+   A skill is PROSE, exactly like a documentation page: it carries no `call`,
+   because there is no verb to invoke — reading it IS using it, and this reads
+   the discovery cache, so search has no effect on the session.
+
+   Built ONCE per discovered set: the parse is already cached, so the only work left
+   here is joining every body into its entry text, which `skill-entries*` drops when
+   discovery answers the same value again."
+  []
+  (let [skills (discovery/skills)
+        cached @skill-cache]
+    (if (and cached (= skills (:skills cached)))
+      (:entries cached)
+      (let [entries (skill-entries* skills)]
+        (reset! skill-cache {:skills skills :entries entries})
+        entries))))
 
 (register-source! :manifest-apropos #'manifest-records)
 
@@ -365,7 +403,7 @@
                         str/trim))
         (rest (str/split (str/join "\n" lines) #"(?m)^[ \t]*[-*+][ \t]+"))))
 
-(defn outline
+(defn- outline-of
   "The phrases an entry is found by besides its name. A documentation page or
    skill: its opening paragraph, every heading outside fenced code — the title
    included — and the bold problem statements its `When to use` section lists. A
@@ -373,8 +411,7 @@
   [{:keys [kind text]}]
   (if-not (contains? outlined-kinds (str kind))
     (into [] (remove str/blank?) [(body-text text)])
-    (loop [lines
-           (str/split-lines (str text))
+    (loop [lines (str/split-lines (str text))
 
            fenced?
            false
@@ -412,6 +449,25 @@
                            (some-> when-to-use
                                    (conj line))
                            phrases))))))
+
+(def ^:private outline-memo
+  ;; An entry's outline is a pure answer of its `:kind` and its `:text`, and `search`
+  ;; asks for it for EVERY entry its name did not match. That was 23 ms of the 27 ms an
+  ;; `apropos` cost over the 820 KB corpus: a line split and two regular expressions
+  ;; per line of every whole page and skill, again on each call. Kept per entry text,
+  ;; bounded by a retained-character budget, so a corpus that a `/reload` drops is
+  ;; forgotten by eviction rather than by a second bookkeeping path.
+  (util/bounded-memoize outline-of
+                        512
+                        6000000
+                        (fn [args _] (util/string-chars (:text (first args))))
+                        (fn [args] [(:kind (first args)) (:text (first args))])))
+
+(defn outline
+  "The phrases an entry is found by besides its name, as [[outline-of]] reads them
+   once per `:kind` and `:text`."
+  [entry]
+  (outline-memo entry))
 
 (defn- name-forms
   "An entry's name as written and, when it is hyphenated, read as words: a search

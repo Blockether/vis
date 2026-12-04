@@ -4,6 +4,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.docs.core :as docs]
+            [com.blockether.vis.internal.docs.corpus :as doc-corpus]
             [com.blockether.vis.test-prose :as prose]
             [lazytest.core :refer [defdescribe expect it]]))
 
@@ -298,7 +299,17 @@
    page, so serving `/docs` and asking `apropos` a question both paid ~8 ms of
    markdown rendering that nothing had invalidated."
   (it "renders the site once and answers the same value"
-      (expect (identical? (docs/collect) (docs/collect)))))
+      (expect (identical? (docs/collect) (docs/collect))))
+  (it "renders again once the corpus reads its sources again"
+      ;; `/reload` forgets the corpus, so a page edited in a development JVM has to
+      ;; reach the site too — otherwise the site served the old render until a restart.
+      (let [before (docs/collect)]
+        (try
+          (doc-corpus/forget-records!)
+          (let [after (docs/collect)]
+            (expect (not (identical? before after)))
+            (expect (= (mapv :slug (:pages before)) (mapv :slug (:pages after)))))
+          (finally (doc-corpus/forget-records!))))))
 
 ;;; ── The page contract ───────────────────────────────────────────────────────
 ;; Every rule below is one the RENDERER already assumes (see the `docs` ns

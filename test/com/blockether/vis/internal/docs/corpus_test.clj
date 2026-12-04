@@ -135,6 +135,31 @@ Whole skill body."}
                  (dc/outline {:name "reviews" :kind "doc" :text reviews-page})))))
 
 (defdescribe
+  outline-memo-test
+  "The outline of an entry is a pure answer of its `:kind` and its `:text`, and it
+   was recomputed for every entry a search's names did not match — 25 ms of a 27 ms
+   `apropos` over the 820 KB corpus. It is now read once per entry body."
+  (it "reads one body's outline once, however many searches ask for it"
+      (let [calls (atom 0)
+            body-text dc/body-text
+            entry {:name "memo-probe" :kind "tool" :text "A probe that no other test uses."}]
+        (with-redefs-fn {#'dc/body-text (fn [text] (swap! calls inc) (body-text text))}
+          (fn []
+            ;; A fresh corpus object per call, as `entries` builds one, so nothing but
+            ;; the outline cache itself can answer the second ask.
+            (expect (= (dc/outline entry) (dc/outline entry)))
+            (expect (= 1 @calls))))))
+  (it "reads a body again when the body changes"
+      (let [calls (atom 0)
+            body-text dc/body-text
+            entry {:name "memo-probe" :kind "tool" :text "First body."}]
+        (with-redefs-fn {#'dc/body-text (fn [text] (swap! calls inc) (body-text text))}
+          (fn []
+            (dc/outline entry)
+            (expect (= ["Second body."] (dc/outline (assoc entry :text "Second body."))))
+            (expect (= 2 @calls)))))))
+
+(defdescribe
   miss-text-test
   "A miss names the handles whose name or outline contains the target, so a near
    miss costs one more `doc` call instead of a search."
@@ -178,6 +203,50 @@ Whole skill body."}
                  ["remote" "gateway-service"] ["keybindings" "keyboard-shortcuts"]
                  ["new line" "keyboard-shortcuts"] ["fork" "sessions"]]]
           (expect (some #{page} (map :name (dc/search es words))) (str words " -> " page))))))
+
+(defdescribe
+  skill-entries-memo-test
+  "A skill's entry text is its whole `SKILL.md` body, joined on every corpus read:
+   another 19 ms of the 27 ms an `apropos` cost. The parse is already cached by
+   discovery, so this keeps the string building to one per discovered set."
+  (it "builds the entries once while discovery answers the same skills"
+      (let [skills (atom [{:name "memo-skill" :description "One." :body "Body one."}])
+            builds (atom 0)
+            build (deref #'dc/skill-entries*)]
+        (with-redefs-fn {#'dc/skill-entries* (fn [given] (swap! builds inc) (build given))
+                         #'discovery/skills (fn [] @skills)}
+          (fn []
+            (let [first-read (#'dc/skill-entries)]
+              (expect (identical? first-read (#'dc/skill-entries)))
+              (expect (= 1 @builds))
+              (expect (str/ends-with? (:text (first first-read)) "Body one."))
+              ;; A skill that changes is a different discovered value, so it is built.
+              (reset! skills [{:name "memo-skill" :description "Two." :body "Body two."}])
+              (let [second-read (#'dc/skill-entries)]
+                (expect (not (identical? first-read second-read)))
+                (expect (= 2 @builds))
+                (expect (str/ends-with? (:text (first second-read)) "Body two."))))))))
+  (it "builds again after the corpus is told to forget its sources"
+      (let [skills (atom [{:name "memo-skill" :description "One." :body "Body one."}])
+            builds (atom 0)
+            build (deref #'dc/skill-entries*)]
+        (with-redefs-fn {#'dc/skill-entries* (fn [given] (swap! builds inc) (build given))
+                         #'discovery/skills (fn [] @skills)}
+          (fn []
+            (#'dc/skill-entries)
+            (#'dc/skill-entries)
+            (dc/forget-records!)
+            (#'dc/skill-entries)
+            (expect (= 2 @builds)))))))
+
+(defdescribe
+  revision-test
+  "`revision` is the freshness token the docs site keys its one render on."
+  (it "moves only when the corpus is told that its sources changed"
+      (let [before (dc/revision)]
+        (expect (= before (dc/revision)))
+        (dc/forget-records!)
+        (expect (= (inc before) (dc/revision))))))
 
 (defdescribe index-text-test
              "`doc()` is CURATED: a hand-ordered short list that names where the rest is."
