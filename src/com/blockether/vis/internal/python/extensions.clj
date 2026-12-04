@@ -1191,6 +1191,16 @@
   (some-> (or (:session-id extension/*current-environment*) (:session-id bound-session))
           str))
 
+(defn ^:no-doc extension-setting-home-root
+  "Capture the root of the registration for calls without a workspace."
+  [environment]
+  (or (workspace/normalize-root (:workspace/root environment)) (workspace/cwd-root)))
+
+(defn ^:no-doc extension-setting-root
+  "Use the live workspace when present, else the root of the registration."
+  [home-root]
+  (if workspace/*workspace-root* (workspace/cwd-root) home-root))
+
 (defn ^:no-doc resolve-extension-setting
   "Read a setting for the current extension and session. The fallback can be an
    external value that a Python storage callback read in the guest."
@@ -1286,9 +1296,7 @@
 
         ;; #380: the project that loaded this extension, for host calls without a binding.
         home-root
-        (or (some-> (:workspace/root bound-env)
-                    workspace/normalize-root)
-            (workspace/cwd-root))
+        (extension-setting-home-root bound-env)
 
         ;; #399: this extension's project inside the session root, "" for the root.
         project-path
@@ -1347,8 +1355,7 @@
 
         ;; #326: a project extension's setting is known only where its project runs.
         setting-root
-        (fn []
-          (if workspace/*workspace-root* (workspace/cwd-root) home-root))]
+        #(extension-setting-root home-root)]
 
     (put! g
           "__vis_host_contract_problems__"

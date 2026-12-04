@@ -19,6 +19,7 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.view.core :as view]
+            [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around-each defdescribe expect it]])
   (:import [java.io File]
            [java.nio.file Files]
@@ -241,6 +242,26 @@
                               (extension/with-context {:env env} (python id default))))
                    (expect (= expected (worker/invoke! entry env "greet" ["Ada"])))))
                (finally (toggles/set-project-toggles! root #{} [])))))
+    (it "uses the registration root when a call has no workspace"
+        (let [id "bb_registration_setting_fixture"
+              root (.getCanonicalPath ^File *package*)
+              default "declared"
+              setting {"id" id "label" "Registration setting" "type" "string"
+                       "default" default "scopes" ["project"]}]
+          (set-tool! #(assoc % "settings" [setting])
+                     (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                          " (defn greet [_] (vis/setting :" id "))"))
+          (let [entry (register!)
+                python (get (python-extensions/host-doors nil "vis-greeter" {})
+                            "__vis_host_setting__")]
+            (spit (io/file root "vis.yml") (str "toggles:\n  " id ": project\n"))
+            (toggles/set-project-toggles! root #{'vis-greeter}
+                                          [(assoc (wire/->engine setting) :type :string
+                                                  :owner 'vis-greeter)])
+            (try (with-redefs [workspace/cwd (constantly *package*)]
+                   (expect (= default (python id default)))
+                   (expect (= default (worker/invoke! entry {} "greet" ["Ada"]))))
+                 (finally (toggles/set-project-toggles! root #{} []))))))
     (it "reads only declared settings and env"
         (set-tool!
           #(-> %

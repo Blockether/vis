@@ -759,10 +759,11 @@
       "setting"
       (when-let [setting (some #(when (= payload (get % "id")) %) (get contract "settings"))]
         (extension/with-context {:ext (:spec entry)}
-          (python-extensions/resolve-extension-setting (workspace/cwd-root)
-                                                       (:ext/project-path (:spec entry))
-                                                       (get contract "name") environment
-                                                       payload (get setting "default"))))
+          (python-extensions/resolve-extension-setting
+            (python-extensions/extension-setting-root (:setting-home-root entry))
+            (:ext/project-path (:spec entry))
+            (get contract "name") environment
+            payload (get setting "default"))))
 
       "env"
       (when (some #{payload} (get contract "env")) (config/extension-env-value payload))
@@ -1000,8 +1001,11 @@
           key
           [scope name]
 
+          setting-home-root
+          (python-extensions/extension-setting-home-root environment)
+
           install
-          [root contract executable classpath]]
+          [root contract executable classpath setting-home-root]]
 
       (locking pool
         (when (nil? @pool)
@@ -1015,6 +1019,7 @@
                          :classpath classpath
                          :executable executable
                          :path-env path-env
+                         :setting-home-root setting-home-root
                          :state-dir (or state-dir (state-directory (or state-scope scope) name))
                          :worker (atom nil)
                          :closed? (atom false)
