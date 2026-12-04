@@ -743,6 +743,27 @@
                            (expect (not (contains? out :result)))
                            (expect (= 1 @depth))))))))
 
+(defdescribe file-path-work-test
+             (it "uses one canonical path per grep root and candidate"
+                 (let [calls (atom {})
+                       counted-file (fn [id path]
+                                      (let [file (fs/file path)]
+                                        (proxy [java.io.File] [path]
+                                          (getCanonicalFile []
+                                            (swap! calls update id (fnil inc 0))
+                                            (.getCanonicalFile file)))))
+                       root (temp-dir-path "grep-path-work")
+                       files (mapv #(write-temp! (str "grep-path-work/" % ".txt") "probe\n")
+                                   ["a" "b" "c"])]
+                   (with-redefs-fn {(private-var "resolve-search-roots")
+                                    (constantly {:roots [(counted-file :roots root)]})
+                                    (private-var "rg-fff-candidate-files")
+                                    (constantly (mapv #(counted-file :files %) files))}
+                     #(let [result ((private-fn "rg-search")
+                                    {"query" "probe" "include" ["*.txt"] "is_files_only" true})]
+                        (expect (= files (:files result)))
+                        (expect (= {:roots 1 :files 3} @calls)))))))
+
 (defdescribe
   vis-ls-test
   ;; `ls` is its OWN surface, never a hidden mode of `cat`: `ls` lists
@@ -2600,9 +2621,9 @@
               calls
               (atom 0)]
 
-          (with-redefs-fn {rel-path-var (fn [f]
+          (with-redefs-fn {rel-path-var (fn [& args]
                                           (swap! calls inc)
-                                          (orig f))}
+                                          (apply orig args))}
             #(grep {"query" ["alpha"] "paths" [path]}))
           ;; decorate-sort-undecorate: ≈ n key calls + a few for hit rendering.
           ;; keyfn-in-comparator was ~n·log2 n ≈ 210+ for n=40.
@@ -2619,11 +2640,11 @@
             (atom true)]
 
         (try (let [thrown (try (with-redefs-fn {rel-path-var
-                                                (fn [f]
+                                                (fn [& args]
                                                   ;; simulate cancel! landing mid-sweep
                                                   (when (compare-and-set! first-call true false)
                                                     (.interrupt (Thread/currentThread)))
-                                                  (orig f))}
+                                                  (apply orig args))}
                                  #(grep {"query" ["alpha"] "paths" [path]}))
                                nil
                                (catch InterruptedException e e))]
@@ -2673,7 +2694,7 @@
     (it "content scan aborts on interrupt instead of scanning to the end"
         (let [path (corpus! "rgscanintc")]
           (try (let [thrown (try (with-redefs-fn {(core-var "search-file-content")
-                                                  (interrupt-on-first-call (fn [_ _ _ _]
+                                                  (interrupt-on-first-call (fn [_ _ _ _ _]
                                                                              []))}
                                    #(grep {"query" ["alpha"] "paths" [path]}))
                                  nil
@@ -3825,7 +3846,7 @@
                                           (range 1 11))))
 
               hits
-              (search-file-content (fs/file rel) #(string/includes? % "ZZSTREAMZZ") 2 2)]
+              (search-file-content (fs/file rel) rel #(string/includes? % "ZZSTREAMZZ") 2 2)]
 
           ;; hits stay in LINE order even though a hit is held back until its
           ;; :after window fills, and a window clipped by BOF/EOF ships short
@@ -3839,7 +3860,7 @@
               (write-temp! "grepstream/plain.txt" "a\nZZPLAINZZ\nb\n")
 
               hits
-              (search-file-content (fs/file rel) #(string/includes? % "ZZPLAINZZ") 0 0)]
+              (search-file-content (fs/file rel) rel #(string/includes? % "ZZPLAINZZ") 0 0)]
 
           (expect (= 1 (count hits)))
           (expect (= 2 (:line (first hits))))
@@ -3849,6 +3870,7 @@
         (expect (= []
                    (search-file-content (fs/file (str (temp-dir-path "grepstream")
                                                       "/does-not-exist.txt"))
+                                         "does-not-exist.txt"
                                         (constantly true)
                                         0
                                         0))))))

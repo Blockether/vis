@@ -73,15 +73,11 @@
    default sweep hides). The root's OWN name is exempt — an explicit dot-root (`~/.vis`)
    is entered on purpose — mirroring the walk's `f == root` hidden-guard. Used only on the
    fff enumeration path, where fff surfaces dotfiles the manual walk skipped by descent."
-  [roots ^File f]
-  (let [fp (.toPath (.getCanonicalFile f))]
-    (boolean (some (fn [^File root]
-                     (let [rp (.toPath (.getCanonicalFile root))]
-                       (when (.startsWith fp rp)
-                         (some (fn [seg]
-                                 (str/starts-with? (str seg) "."))
-                               (iterator-seq (.iterator (.relativize rp fp)))))))
-                   roots))))
+  [roots ^Path file]
+  (some (fn [^Path root]
+          (when (.startsWith file root)
+            (some #(str/starts-with? (str %) ".") (.relativize root file))))
+        roots))
 
 (def ^:private rg-fff-grep-max-file-size
   "Largest file fff's native content grep will READ, in bytes.
@@ -426,38 +422,18 @@
          (catch clojure.lang.ExceptionInfo _ nil))
     f))
 
-(defn- canonical-path
-  "Canonical `java.nio.file.Path` for `x` — absolute, normalized, symlinks resolved.
-   The address a listing RENDERS (`rel-path`) and the ownership question it ASKS
-   (`workspace-dir?`) have to agree on every byte, so both read a path through this
-   one function."
-  ^java.nio.file.Path [x]
-  (.toPath (.getCanonicalFile (.toFile (.normalize (.toAbsolutePath (fs/path (str x))))))))
-
 (defn- rel-path
-  [^File f]
   ;; The address the model SEES round-trips through safe-path: a file under the
   ;; primary cwd renders RELATIVE. Outside the primary cwd, a path under home
   ;; renders as `~/…`, which safe-path expands again; anything else stays absolute.
-  (let [^java.nio.file.Path cwd-canon
-        (canonical-path (workspace/cwd))
-
-        ^java.nio.file.Path p
-        (if guest-access/*scoped-search?* (.toPath f) (.toPath (.getCanonicalFile f)))]
-
-    (if (.startsWith p cwd-canon)
-      (let [rel (paths/unixify (.relativize cwd-canon p))]
-        (if (str/blank? rel) "." rel))
-      (if guest-access/*scoped-search?* (str p) (paths/abbreviate-home (str p))))))
-
-(defn- workspace-dir?
-  "True when `f` lies inside the primary cwd.
-
-   Auxiliary filesystem roots are readable but do not own an index: a
-   depth-one `ls` of a mounted cache must not scan its whole tree."
-  [^File f]
-  (.startsWith ^java.nio.file.Path (canonical-path f)
-               ^java.nio.file.Path (canonical-path (workspace/cwd))))
+  ([^File f]
+   (rel-path (workspace/canonical-path (workspace/cwd))
+             (if guest-access/*scoped-search?* (.toPath f) (.toPath (.getCanonicalFile f)))))
+  ([^Path cwd-canon ^Path p]
+   (if (.startsWith p cwd-canon)
+     (let [rel (paths/unixify (.relativize cwd-canon p))]
+       (if (str/blank? rel) "." rel))
+     (if guest-access/*scoped-search?* (str p) (paths/abbreviate-home (str p))))))
 
 (defn- nearest-existing-dir
   "Climb `f` to its nearest ancestor that EXISTS as a directory AND still lies
@@ -780,16 +756,19 @@
   "True when `relative-path` has a hidden filesystem segment below `root`. This
    preserves `ls`'s `is_hidden` contract while fff owns every ignore decision."
   [^File root ^String relative-path]
-  (loop [^File parent
-         root
+  (if (= File/separator "/")
+    ;; Unix considers a name hidden when it starts with a dot.
+    (or (.startsWith relative-path ".") (.contains relative-path "/."))
+    (loop [^File parent
+           root
 
-         [part & more]
-         (str/split relative-path #"/")]
+           [part & more]
+           (str/split relative-path #"/")]
 
-    (if part
-      (let [^File child (io/file parent part)]
-        (or (.isHidden child) (recur child more)))
-      false)))
+      (if part
+        (let [^File child (io/file parent part)]
+          (or (.isHidden child) (recur child more)))
+        false))))
 
 (defn- path-segments
   "Segment count of a `/`-joined relative path. Counting separators keeps the depth
@@ -857,8 +836,7 @@
 
    Ordered by cost: `prefix` (a plain string compare) drops records outside the
    listed subtree, the depth bound is a separator count, and only survivors reach
-   `hidden-relative-path?` — the single filesystem touch. Cost therefore tracks the
-   rows RETURNED, not the size of the indexed tree."
+   `hidden-relative-path?`. Only Windows needs filesystem checks."
   [^File root ^String prefix ^long levels is-hidden?]
   (let [plen (count prefix)]
     (fn [{:keys [relative-path] :as item} directory?]
@@ -955,11 +933,17 @@
    native ignore rules only. `is_ignored` disables ignore rules and overlays.
    Results remain directories-first, alphabetical, and exhaustive at the requested depth."
   [^File d {:keys [depth is_hidden is_ignored] :or {depth 1 is_hidden false is_ignored false}}]
-  (let [^File root
+  (let [root
         (.getCanonicalFile d)
 
+        cwd-path
+        (workspace/canonical-path (workspace/cwd))
+
+        root-path
+        (.toPath root)
+
         base
-        (rel-path root)
+        (rel-path cwd-path root-path)
 
         target-rel
         (if (= "." base) "" base)
@@ -972,7 +956,8 @@
 
         items
         (cond (boolean is_ignored) (fff-ls-listing-items root levels is-hidden? false)
-              (not (workspace-dir? root)) (fff-ls-listing-items root levels is-hidden? true)
+              (not (.startsWith root-path cwd-path))
+              (fff-ls-listing-items root levels is-hidden? true)
               :else (or (fff-ls-workspace-items root target-rel levels is-hidden?)
                         (fff-ls-target-items root target-rel levels is-hidden?)))
 
@@ -2784,12 +2769,9 @@
    tool timeout. `:before` now comes from a bounded ring of the last
    `before-ctx` lines and `:after` is filled in by hits still awaiting it, so
    memory is O(context), not O(file), and `check-interrupt!` lands mid-file."
-  [^File f matches? before-ctx after-ctx]
+  [^File f path matches? before-ctx after-ctx]
   (try
-    (let [path
-          (rel-path f)
-
-          before-ctx
+    (let [before-ctx
           (long before-ctx)
 
           after-ctx
@@ -2893,8 +2875,8 @@
    `:end-of-results`. Hit/context `:text` is kept FULL (sliceable in Python via
    `r[...]`); only the wire VIEW is bounded by the 64KB per-observation clip."
   [spec]
-  (let [{:keys [needles paths include exclude is_hidden is_ignored is_regex limit offset before after
-                is_files_only]}
+  (let [{:keys [needles paths include exclude is_hidden is_ignored is_regex limit offset before
+                after is_files_only]}
         (coerce-rg-spec spec)
 
         before-ctx
@@ -2920,29 +2902,24 @@
         (mapv glob-matcher exclude)
 
         match-globs?
-        (fn [matchers ^File f]
-          (let [rel
-                (rel-path f)
+        (fn [matchers ^Path rel ^Path name]
+          (some (fn [^java.nio.file.PathMatcher m]
+                  (or (.matches m rel) (.matches m name)))
+                matchers))
 
-                name
-                (.getName f)
-
-                rel-path
-                (fs/path rel)
-
-                name-path
-                (fs/path name)]
-
-            (boolean (some (fn [^java.nio.file.PathMatcher m]
-                             (or (.matches m rel-path) (.matches m name-path)))
-                           matchers))))
-
-        ;; WHICH FILES the scan may read: `include` narrows, `exclude` subtracts,
-        ;; and exclude WINS — a file matching both globs is not searched.
+        ;; Exclude wins when the file matches both filters.
         scan-file?
-        (fn [^File f]
-          (and (or (empty? include-matchers) (match-globs? include-matchers f))
-               (not (and (seq exclude-matchers) (match-globs? exclude-matchers f)))))
+        (if (or (seq include-matchers) (seq exclude-matchers))
+          (fn [rel ^File f]
+            (let [relative
+                  (fs/path rel)
+
+                  name
+                  (fs/path (.getName f))]
+
+              (and (or (empty? include-matchers) (match-globs? include-matchers relative name))
+                   (not (match-globs? exclude-matchers relative name)))))
+          (constantly true))
 
         search-roots
         (resolve-search-roots paths)
@@ -2950,7 +2927,7 @@
         roots
         (->> (:roots search-roots)
              (sort-by (fn [^File f]
-                        [(count (iterator-seq (.iterator (.toPath f)))) (.getPath f)]))
+                        [(.getNameCount (.toPath f)) (.getPath f)]))
              (reduce (fn [acc ^File f]
                        (if (some (fn [^File parent]
                                    (.startsWith (.toPath f) (.toPath parent)))
@@ -2984,12 +2961,11 @@
         prefilter-timed-out?
         (boolean (:prefilter-timed-out? (meta raw-candidates)))
 
-        candidates
-        (->> raw-candidates
-             (keep admitted-search-file)
-             (filter scan-file?)
-             (remove (fn [^File f]
-                       (and (not is_hidden) (rg-hidden-below-root? roots f)))))
+        hidden-roots
+        (when-not is_hidden (mapv #(.toPath (.getCanonicalFile ^File %)) roots))
+
+        cwd-path
+        (workspace/canonical-path (workspace/cwd))
 
         ;; WALL-CLOCK budget for the scan below. Every other bound here is a COUNT,
         ;; which says nothing about time: before this, a pathological tree could run
@@ -3002,18 +2978,23 @@
           (>= (util/now-ms) (long deadline)))
 
         files
-        ;; DECORATE-SORT-UNDECORATE: `rel-path` canonicalizes paths (syscalls). Handing it
-        ;; to `sort-by` directly ran it INSIDE the comparator — O(n·log n) canonicalizations
-        ;; that pinned a core for minutes on big trees, and with no interrupt checkpoint in
-        ;; the sort the burn OUTLIVED cancellation (orphaned rg workers at 100% CPU until
-        ;; exit). Compute the key ONCE per file, polling `check-interrupt!` so Esc/timeout
-        ;; aborts, then sort the cheap precomputed string keys.
-        (->> candidates
-             (mapv (fn [^File f]
-                     (check-interrupt!)
-                     [(rel-path f) f]))
-             (sort-by first)
-             (mapv second))]
+        ;; Resolve and render each candidate once, before the sort. Reuse its
+        ;; display path for the glob filters, sort key, and result.
+        (->> raw-candidates
+             (into []
+                   (comp (keep admitted-search-file)
+                         (keep (fn [^File f]
+                                 (check-interrupt!)
+                                 (let [canonical (when (or hidden-roots
+                                                           (not guest-access/*scoped-search?*))
+                                                   (.toPath (.getCanonicalFile f)))]
+                                   (when-not (rg-hidden-below-root? hidden-roots canonical)
+                                     (let [rel (rel-path cwd-path
+                                                         (if guest-access/*scoped-search?*
+                                                           (.toPath f)
+                                                           canonical))]
+                                       (when (scan-file? rel f) [rel f]))))))))
+             (sort-by first))]
 
     (cond
       is_files_only (let [out
@@ -3042,7 +3023,7 @@
                       ;; candidate files to report TRUE breadth (`total_file_count`), bounded
                       ;; by `rg-breadth-probe-limit` so a hostile-needle full-tree scan (fff
                       ;; disabled) can't turn a truncated result into a whole-tree sweep.
-                      (doseq [^File f
+                      (doseq [[rel ^File f]
                               files
 
                               :while (and (not @breadth-capped?) (not @time-capped?))]
@@ -3063,9 +3044,8 @@
                             (when (pos? (long n))
                               (swap! total-files inc)
                               (when (> (long @total-files) (long offset))
-                                (let [rel (rel-path f)]
-                                  (swap! out conj rel)
-                                  (swap! counts assoc rel (long n)))
+                                (swap! out conj rel)
+                                (swap! counts assoc rel (long n))
                                 (when (>= (count @out) (long limit)) (reset! capped? true)))))))
                       {:files (vec @out)
                        :file-counts @counts
@@ -3105,7 +3085,7 @@
             time-capped?
             (atom false)]
 
-        (doseq [^File f
+        (doseq [[rel ^File f]
                 files
 
                 :while (and (not @breadth-capped?) (not @time-capped?))]
@@ -3121,7 +3101,7 @@
             (do (when (file-has-any-hit? f matches?) (swap! total-files inc))
                 (when (>= (long (swap! probed-extra inc)) (long rg-breadth-probe-limit))
                   (reset! breadth-capped? true)))
-            (let [hits (search-file-content f matches? before-ctx after-ctx)]
+            (let [hits (search-file-content f rel matches? before-ctx after-ctx)]
               (when (seq hits)
                 (swap! total-files inc)
                 ;; :text is kept FULL — it's the model's data, sliceable in Python

@@ -374,7 +374,7 @@
   "Exclude globs for every file under `canonical-root` this process holds OS locks
    on (`paths/held-file?`). Scanning, grepping or watching such a file opens it,
    and closing that descriptor releases the locks."
-  [^String canonical-root]
+  [^String canonical-root held-files]
   (let [root
         (paths/unixify canonical-root)
 
@@ -385,13 +385,13 @@
           (comp (map paths/unixify)
                 (filter #(str/starts-with? % prefix))
                 (map #(literal-glob (subs % (count prefix)))))
-          (sort (paths/held-files)))))
+          held-files)))
 
 (defn- unguarded?
   "True when the index under pool key `k` may still open a file this process has
    since started to hold locks on: its exclude globs predate that hold."
-  [[root _ overlay-key]]
-  (let [globs (held-globs root)]
+  [[root _ overlay-key] held-files]
+  (let [globs (held-globs root held-files)]
     (boolean (and (seq globs) (not (every? (set (second overlay-key)) globs))))))
 
 (defn- sweep!
@@ -414,9 +414,12 @@
                      (sort-by (fn [[_ e]]
                                 (.get ^java.util.concurrent.atomic.AtomicLong (:last-used e)))))
 
+                held-files
+                (when (seq available) (paths/held-files))
+
                 unguarded
                 (filterv (fn [[k _]]
-                           (unguarded? k))
+                           (unguarded? k held-files))
                   available)
 
                 unguarded-keys
@@ -778,7 +781,7 @@
   ([^File root respect-ignore-files? overlay] (lease root respect-ignore-files? overlay nil))
   ([^File root respect-ignore-files? overlay {:keys [content-indexing? resync?]}]
    (let [held
-         (held-globs (.getCanonicalPath root))
+         (held-globs (.getCanonicalPath root) (sort (paths/held-files)))
 
          overlay
          (cond-> overlay

@@ -17,7 +17,8 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as p]
             [com.blockether.vis.internal.util :as util])
-  (:import [java.io File]))
+  (:import [java.io File]
+           [java.nio.file Path]))
 
 ;; Dynamic cwd binding
 
@@ -211,7 +212,9 @@
    present. The confinement set the editing layer's `safe-path` checks the target
    against."
   []
-  (vec (distinct (cons (.getCanonicalPath (cwd)) (keep :root *filesystem-roots*)))))
+  (into []
+        (comp (keep identity) (distinct))
+        (cons (.getCanonicalPath (cwd)) (map :root *filesystem-roots*))))
 
 (defn no-search-roots
   "Canonical paths of bound filesystem roots flagged `search: false` in the
@@ -241,8 +244,12 @@
    always reach, independent of workspace roots. Read at each call: a Vis with
    its own `VIS_HOME` does not reach `~/.vis` (#520)."
   []
-  (try [(.toPath (.getCanonicalFile (java.io.File. (paths/vis-home))))]
-       (catch Throwable _ [])))
+  (try [(.toPath (.getCanonicalFile (java.io.File. (paths/vis-home))))] (catch Throwable _ [])))
+
+(defn canonical-path
+  "Resolve an absolute, normalized path. Propagate errors to the caller."
+  ^Path [x]
+  (.toPath (.getCanonicalFile (.toFile (.normalize (.toAbsolutePath (fs/path x)))))))
 
 (defn resolve-file-path
   "Resolve a host file path with the same canonical root and always-access rules as the file tools.
@@ -260,38 +267,29 @@
   (let [cwd
         (cwd)
 
-        canon
-        (fn ^java.nio.file.Path [x]
-          (.toPath (.getCanonicalFile (.toFile (.normalize (.toAbsolutePath (fs/path (str x))))))))
+        ;; Keep filesystem resolution fresh: a bound root can be a symlink.
+        canonical
+        (canonical-path (fs/path cwd (paths/expand-home (str p))))
 
-        ^java.nio.file.Path cwd-canon
-        (.toPath (.getCanonicalFile (.toFile (.normalize (.toAbsolutePath (fs/path cwd))))))
+        covered?
+        (fn [^Path root]
+          (.startsWith canonical root))
 
-        ;; relative → under cwd; absolute → as-is. Canonical throughout so
-        ;; symlinks (/tmp→/private/tmp) and `..` resolve before confinement.
-        ^java.nio.file.Path canonical
-        (.toPath (.getCanonicalFile (.toFile (.normalize
-                                               (.toAbsolutePath
-                                                 (fs/path cwd (paths/expand-home (str p))))))))
+        resolved?
+        (or (covered? (canonical-path cwd))
+            (some #(covered? (canonical-path (str %))) (keep :root *filesystem-roots*))
+            (some covered? @temp-roots)
+            (some covered? (vis-always-roots)))
 
-        ^java.nio.file.Path resolved
-        (or (when (.startsWith canonical cwd-canon) canonical)
-            (some (fn [root]
-                    (let [^java.nio.file.Path rp (canon root)]
-                      (when (.startsWith canonical rp) canonical)))
-                  (keep :root *filesystem-roots*))
-            ;; system temp dirs (/tmp, $TMPDIR) + the state directory of this Vis are ALWAYS
-            ;; reachable, independent of workspace roots — config and diagnostics work.
-            (some (fn [^java.nio.file.Path tr]
-                    (when (.startsWith canonical tr) canonical))
-                  (concat @temp-roots (vis-always-roots))))]
+        file
+        (.toFile canonical)]
 
-    (when-not resolved
+    (when-not resolved?
       (throw (ex-info (str "Path '" p "' escapes the allowed workspace roots")
                       {:type :workspace/path-escape :path (str p)})))
     ;; A live database (or claim) this process locks: one read from a file tool
     ;; would release its locks (see `paths/held-file?`).
-    (when (paths/held-file? (.toFile resolved))
+    (when (paths/held-file? file)
       (throw
         (ex-info
           (str
@@ -299,7 +297,7 @@
             p
             "' is a file this Vis process keeps locked while it runs; opening it here would release that lock")
           {:type :workspace/path-denied :path (str p) :reason :held-lock})))
-    (.toFile resolved)))
+    file))
 
 (defn- file-path ^String [f] (.getCanonicalPath (io/file f)))
 

@@ -850,6 +850,32 @@
                                 [:overlay :exclude-globs])))
              (finally (paths/release-held-files! ::lease) (fs/delete-tree dir))))))
 
+(defdescribe held-files-sweep-work-test
+             (it "reads the held-file set once per sweep of several indexes"
+                 (with-pool
+                   (fn [_ _]
+                     (let [reads
+                           (atom 0)
+
+                           root
+                           (fs/file (fs/create-temp-dir {:prefix "vis-held-work-"}))]
+
+                       (try (with-redefs-fn {#'index/start-idle-reaper! (constantly nil)
+                                             #'index/open! (fn [& _]
+                                                             (reify
+                                                               java.io.Closeable
+                                                                 (close [_])))}
+                              (fn []
+                                (doseq [glob ["first" "second" "third"]]
+                                  (index/with-index* (index/lease root true {:exclude-globs [glob]})
+                                                     identity))
+                                (with-redefs [paths/held-files (fn []
+                                                                 (swap! reads inc)
+                                                                 #{})]
+                                  (#'index/sweep! nil))
+                                (expect (= 1 @reads))))
+                            (finally (fs/delete-tree root))))))))
+
 (defdescribe
   index-built-before-a-hold-is-retired-test
   (it "index built before a hold is retired"

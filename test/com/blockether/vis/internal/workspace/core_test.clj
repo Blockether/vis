@@ -50,6 +50,56 @@
                          "VALUES (?,?,?,?,?)") st soul-id workspace-id 0 1])
     st))
 
+(defn- refusal-type
+  [path]
+  (try (ws/resolve-file-path path) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
+
+(defdescribe resolve-file-path-roots-test
+             (it "does not reuse permission after a root is removed or the cwd changes"
+                 (let [base
+                       (temp-dir "vis-resolve-roots")
+
+                       primary
+                       (doto (io/file base "primary") .mkdir)
+
+                       extra
+                       (doto (io/file base "extra") .mkdir)
+
+                       file
+                       (io/file extra "note.txt")]
+
+                   (try (with-redefs-fn {#'ws/temp-roots (delay [])}
+                          #(binding [ws/*workspace-root* (str primary) ws/*filesystem-roots*
+                                     [{:root (str extra)}]] (expect (= file
+                                                                       (ws/resolve-file-path file)))
+                             (binding [ws/*filesystem-roots* nil]
+                               (expect (= :workspace/path-escape (refusal-type file)))
+                               (binding [ws/*workspace-root* (str extra)]
+                                 (expect (= file (ws/resolve-file-path "note.txt")))))))
+                        (finally (delete-tree! base)))))
+             (it "refuses a previously admitted path when it becomes a symlink out"
+                 (let [base
+                       (temp-dir "vis-resolve-link")
+
+                       primary
+                       (doto (io/file base "primary") .mkdir)
+
+                       foreign
+                       (doto (io/file base "foreign") .mkdir)
+
+                       entry
+                       (.toPath (io/file primary "entry"))]
+
+                   (try (with-redefs-fn {#'ws/temp-roots (delay [])}
+                          #(binding [ws/*workspace-root* (str primary) ws/*filesystem-roots* nil]
+                             (expect (= (.toFile entry) (ws/resolve-file-path "entry")))
+                             (java.nio.file.Files/createSymbolicLink
+                               entry
+                               (.toPath foreign)
+                               (make-array java.nio.file.attribute.FileAttribute 0))
+                             (expect (= :workspace/path-escape (refusal-type "entry")))))
+                        (finally (java.nio.file.Files/deleteIfExists entry) (delete-tree! base))))))
+
 ;; #520: a Vis with its own VIS_HOME let its agent list `~/.vis` of the operator with `ls`.
 (defdescribe own-state-directory-test
              (it "lets the file tools reach the state directory of this Vis, not ~/.vis"
