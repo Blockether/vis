@@ -9,6 +9,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.implementation :as implementation]
+            [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.extensions :as python]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -466,7 +467,7 @@
                                             {:directory (.getPath destination) :trust true :save save
                                              :project (= scope :project) :revision commit
                                              :subdirectory (if repository folder "")})
-          "babashka" (do (Files/createDirectories (.toPath destination) attributes)
+          "babashka" (do (package-store/prepare-directory! destination)
                          (install-babashka! destination selected project repository folder commit
                                             {:plan plan :managed managed :expected expected}))))
       (finally (when temporary (delete-tree! temporary))))))

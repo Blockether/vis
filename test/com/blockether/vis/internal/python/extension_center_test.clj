@@ -393,6 +393,8 @@
                options {:directory (str directory) :trust true}
                result (pyx/install-package! (.getCanonicalPath source) options)
                current (.toPath (io/file directory "vis-greeter" "current"))]
+           (expect (= "# Installed packages and private installer state.\n/*/\n/.*\n"
+                      (slurp (io/file directory ".gitignore"))))
            (expect (Files/isSymbolicLink current))
            (expect (= (get result "version") (get (pyx/remove-package! "vis-greeter" options) "version")))
            (expect (not (Files/isSymbolicLink current)))

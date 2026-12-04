@@ -84,7 +84,11 @@
                 pointer (.toPath (io/file scope "current"))
                 executable (io/file root "bb")
                 prepare (atom [])
-                real-run @#'install/run-command!]
+                real-run @#'install/run-command!
+                ignore (io/file target ".gitignore")
+                expected-ignore "/local-data\n# Installed packages and private installer state.\n/*/\n/.*\n"]
+            (io/make-parents ignore)
+            (spit ignore "/local-data")
             ;; The fixture child checks its own PATH, the config argument, and the command.
             (let [script (str "#!/bin/sh\n"
                               "if command -v python >/dev/null || command -v python3 >/dev/null; then exit 90; fi\n"
@@ -110,6 +114,7 @@
                   (let [script (slurp executable)
                         first-install (install/install! (request source target))]
                     (expect (= "1.0.0" (get first-install "version")))
+                    (expect (= expected-ignore (slurp ignore)))
                     (expect (Files/isSymbolicLink pointer))
                     (expect (.isFile (io/file scope "current/babashka/src/vis_greeter/core.clj")))
                     (expect (not (.exists (io/file scope "current/extension.py"))))
@@ -123,6 +128,7 @@
                   (spit executable script)
                   (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
                   (expect (= [nil "1.0.0" "1.0.0"] @prepare))
+                  (expect (= expected-ignore (slurp ignore)))
                   (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))))
   (it "copies cache dependencies and keeps only absolute package paths in the classpath"
       (with-test-directory

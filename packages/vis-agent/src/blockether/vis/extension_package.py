@@ -870,6 +870,11 @@ def _managed(directory: Path, name: str) -> tuple[Path, _Receipt]:
 
 
 def _prepare_directory(directory: Path) -> None:
+    # The embedded installer uses the same store as the other gateway runtimes.
+    prepare = globals().get("_vis_prepare_package_directory")
+    if prepare is not None:
+        prepare(str(directory))
+        return
     directory.mkdir(parents=True, exist_ok=True)
     ignore = directory / ".gitignore"
     if ignore.is_symlink():

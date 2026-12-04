@@ -46,6 +46,7 @@
             [com.blockether.vis.internal.format :as fmt]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
@@ -3968,7 +3969,12 @@
   (let [ctx (if *package-worker*
               (build-context *package-worker* "extension-package")
               (build-context "extension-package"))]
-    (try (exec-in! ctx @package-python) ctx (catch Throwable t (discard-context! ctx) (throw t)))))
+    (try (exec-in! ctx @package-python)
+         (python-host/install-sync-tools! ctx
+                                         {"_vis_prepare_package_directory" package-store/prepare-directory!}
+                                         install-sync-tool-in!)
+         ctx
+         (catch Throwable t (discard-context! ctx) (throw t)))))
 
 (defn- package-call
   "Run `expression` in an `extension-package` context. Inside `with-package-context`,
