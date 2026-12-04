@@ -310,10 +310,25 @@
         "babashka": true
       }
     },
+    "setting-root": {
+      "payload": {"$ref": "#/$defs/setting_root_service/properties/payload"},
+      "result": {"$ref": "#/$defs/setting_root_service/properties/result"},
+      "runtime": {"python": false, "babashka": true}
+    },
+    "provider-auth-print": {
+      "payload": {"$ref": "#/$defs/provider_auth_print_service/properties/payload"},
+      "result": {"$ref": "#/$defs/provider_auth_print_service/properties/result"},
+      "runtime": {"python": false, "babashka": true}
+    },
+    "ui-media": {
+      "payload": {"$ref": "#/$defs/ui_media_service/properties/payload"},
+      "result": {"$ref": "#/$defs/ui_media_service/properties/result"},
+      "runtime": {"python": false, "babashka": true}
+    },
     "live": {
       "payload": {"$ref": "#/$defs/live_service/properties/payload"},
       "result": {"$ref": "#/$defs/live_service/properties/result"},
-      "runtime": {"python": {"operations": [], "doors": ["live"]}, "babashka": false}
+      "runtime": {"python": {"operations": [], "doors": ["live"]}, "babashka": true}
     },
     "log": {
       "payload": {"$ref": "#/$defs/log_service/properties/payload"},
@@ -446,7 +461,11 @@
       "oneOf": [
         {"properties": {"id": {"enum": ["activation", "context", "prompt"]}, "payload": {"$ref": "#/$defs/callback_environment"}}},
         {"properties": {"id": {"pattern": "^slash_commands/[^/\\s]+$"}, "payload": {"$ref": "#/$defs/slash_payload"}}},
-        {"properties": {"id": {"pattern": "^hooks/[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"}, "payload": {"$ref": "#/$defs/hook_payload"}}}
+        {"properties": {"id": {"pattern": "^hooks/[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"}, "payload": {"$ref": "#/$defs/hook_payload"}}},
+        {"properties": {"id": {"pattern": "^apps/[\\s\\S]+$"}}},
+        {"properties": {"id": {"pattern": "^(app_actions|automations|network_filters)/[^/\\s]+$"}}},
+        {"properties": {"id": {"pattern": "^providers/[\\s\\S]+/[a-z_]+$"}}},
+        {"properties": {"id": {"pattern": "^settings/[^/\\s]+/[a-z_]+$"}}}
       ]
     },
     "callback_environment": {
@@ -568,7 +587,12 @@
     },
     "setting_service": {
       "type": "object",
-      "properties": {"payload": {"$ref": "common.json#/$defs/non_blank_string"}, "result": {}},
+      "properties": {
+        "payload": {"anyOf": [{"$ref": "common.json#/$defs/non_blank_string"},
+                              {"type": "object", "additionalProperties": false, "required": ["id", "default"],
+                               "properties": {"id": {"$ref": "common.json#/$defs/non_blank_string"}, "default": {}}}]},
+        "result": {}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
@@ -1127,6 +1151,22 @@
       "properties": {"payload": {"type": "null"}, "result": {"type": "boolean"}},
       "additionalProperties": false,
       "required": ["payload", "result"]
+    },
+    "setting_root_service": {
+      "type": "object", "additionalProperties": false, "required": ["payload", "result"],
+      "properties": {"payload": {"type": "null"}, "result": {"type": "string"}}
+    },
+    "provider_auth_print_service": {
+      "type": "object", "additionalProperties": false, "required": ["payload", "result"],
+      "properties": {"payload": {"type": "string", "maxLength": 16384}, "result": {"type": "null"}}
+    },
+    "ui_media_service": {
+      "type": "object", "additionalProperties": false, "required": ["payload", "result"],
+      "properties": {
+        "payload": {"type": "array", "minItems": 2, "items": false,
+                    "prefixItems": [{"enum": ["picture", "media"]}, {"type": "object"}]},
+        "result": {"type": "object"}
+      }
     },
     "live_service": {
       "type": "object",

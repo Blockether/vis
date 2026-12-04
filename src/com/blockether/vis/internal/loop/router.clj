@@ -9,6 +9,7 @@
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.context.engine :as ctx-engine]
@@ -579,7 +580,10 @@
             ;; The first router precedes the first session environment, so waiting
             ;; for create-environment to load extensions is already too late.
             _
-            (python-extensions/ensure-python-extensions-loaded!)
+            (do (babashka-packages/sync-host-catalog! nil)
+                (when workspace/*workspace-root*
+                  (babashka-packages/sync-host-catalog! (workspace/cwd-root)))
+                (python-extensions/ensure-python-extensions-loaded!))
 
             cfg
             (or (config/load-config false) {})

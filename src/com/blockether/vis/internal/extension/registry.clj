@@ -250,10 +250,32 @@
 
 (defonce ^:private project-providers (atom {}))
 
+(defonce ^:private babashka-providers (atom {}))
+
+(defn set-babashka-providers!
+  "Replace the providers of one installed Babashka package scope."
+  [root extensions]
+  (swap! babashka-providers assoc
+    root
+    {:extension-names (into #{} (map :ext/name) extensions)
+     :providers (into {}
+                      (mapcat
+                        (fn [{:ext/keys [name providers]}]
+                          (map (fn [spec]
+                                 (let [p (provider spec)]
+                                   [(:provider/id p)
+                                    (vary-meta
+                                      p
+                                      assoc
+                                      :com.blockether.vis.internal.extension.core/provider-extension
+                                      name)]))
+                               providers)))
+                      extensions)}))
+
 (defn catalog-state
   "The global and project provider maps, for caches that compare them by identity."
   []
-  [@provider-registry @project-providers])
+  [@provider-registry @project-providers @babashka-providers])
 
 (defn set-project-providers!
   "Replace one project's providers and extension overrides. Providers from a shadowed
@@ -267,14 +289,27 @@
 
 (defn- effective-providers
   []
-  (let [{:keys [providers extension-names]} (get @project-providers (workspace/cwd-root))]
-    (merge (into {}
-                 (remove (fn [[_ spec]]
-                           (contains?
-                             extension-names
-                             (:com.blockether.vis.internal.extension.core/provider-extension
-                               (meta spec)))))
-                 @provider-registry)
+  (let [root
+        (workspace/cwd-root)
+
+        {:keys [providers extension-names]}
+        (get @project-providers root)
+
+        bb-local
+        (when (workspace/source-enabled? "project") (get @babashka-providers root))
+
+        replaced
+        (into (set extension-names) (:extension-names bb-local))
+
+        keep-global?
+        (fn [[_ spec]]
+          (not (contains? replaced
+                          (:com.blockether.vis.internal.extension.core/provider-extension
+                            (meta spec)))))]
+
+    (merge (into {} (filter keep-global?) (:providers (get @babashka-providers nil)))
+           (into {} (filter keep-global?) @provider-registry)
+           (:providers bb-local)
            providers)))
 
 (defn registered-providers [] (vec (vals (effective-providers))))
@@ -285,7 +320,10 @@
   (into (sorted-set)
         (keep (fn [[root {:keys [providers]}]]
                 (when (contains? providers id) root)))
-        @project-providers))
+        (merge-with (fn [python bb]
+                      (update python :providers #(merge (:providers bb) %)))
+                    @project-providers
+                    (dissoc @babashka-providers nil))))
 
 (def ^:dynamic *provider-root*
   "The project whose catalog a request without a workspace uses first, or nil. Machine
@@ -298,7 +336,9 @@
    Two projects can register one ID with different credentials, so this never
    chooses between them."
   [id]
-  (let [owners (into [] (keep #(get-in % [:providers id])) (vals @project-providers))]
+  (let [owners (mapv #(or (get-in @project-providers [% :providers id])
+                          (get-in @babashka-providers [% :providers id]))
+                     (provider-project-roots id))]
     (when (= 1 (count owners)) (first owners))))
 
 (defn provider-by-id
@@ -309,7 +349,8 @@
   (or (get (effective-providers) id)
       (when (nil? workspace/*workspace-root*)
         (or (when-let [root (workspace/normalize-root *provider-root*)]
-              (get-in @project-providers [root :providers id]))
+              (or (get-in @project-providers [root :providers id])
+                  (get-in @babashka-providers [root :providers id])))
             (project-only-provider id)))))
 
 (defonce command-registry

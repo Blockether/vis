@@ -2978,18 +2978,23 @@
    ;; The Sends on their way to a listener of this process.
    :delivering (atom #{})})
 
+(defn- owner-listener
+  [view-id]
+  (or (:listener *live-owner*)
+      (when-let [factory (:listener-factory *live-owner*)]
+        (factory view-id))))
+
 (defn- owner-hold
   "The callback fields of the current owner: its context, its listener, and the
    agent that runs the listener calls in order."
-  []
-  {:owner-context (:context *live-owner*)
-   :listener (:listener *live-owner*)
-   :listener-agent (when (:listener *live-owner*) (agent nil))
-   ;; Hook name -> the function that the code of the owner names for it. The entry
-   ;; keeps the hooks after it loses the owner, and the list of the session saves them.
-   :hooks (:hooks *live-owner*)
-   ;; An app that its owner opened or adopted in this process.
-   :is-held true})
+  [view-id]
+  (let [listener (owner-listener view-id)]
+    {:owner-context (:context *live-owner*)
+     :listener listener
+     :listener-agent (when listener (agent nil))
+     ;; Keep the hook names in the app record after it loses the owner.
+     :hooks (:hooks *live-owner*)
+     :is-held true}))
 
 (defn- app-stale?
   "True for open app `entry` of an extension or an SDK program that no owner of
@@ -3102,9 +3107,7 @@
                        :placement (name app/placement)
                        :nodes [{:id "opening"
                                 :type "paragraph"
-                                :text (if sid
-                                        "The app opens when the Python of the session starts."
-                                        "The app opens when its extension starts.")}]}
+                                :text "The app opens when its extension starts."}]}
                 sid
                 (assoc :session-id sid)
 
@@ -3404,13 +3407,13 @@
           validation? (when (some #(= :validate (:type %)) (:items @(:events entry))) "validation")
           (> (long (or (:public-cursor @(:events entry)) 0)) (long after)) "event"
           (> (long (:seq @(:view entry))) (long after-seq)) "changed")))
-
 (defn- notify-change-watches!
   "Publish ready watches once. Caller holds the view lock."
   [entry]
   (doseq [[id {:keys [after-seq after validation?] ^CompletableFuture result :result}] @(:change-watches entry)
           :let [ready (change-ready entry after-seq after validation?)]
           :when ready]
+
     (swap! (:change-watches entry) dissoc id)
     (.complete result ready)))
 
@@ -3432,9 +3435,10 @@
                       (reset! cell view)
                       (reset! (:compacted-bytes entry) bytes)))
                 [before after]
-                (swap-vals!
-                  pending
-                  #(cond-> % (contains? % (:id entry)) (update (:id entry) merge (owner-hold))))
+                (swap-vals! pending
+                            #(cond-> % (contains? % (:id entry)) (update (:id entry)
+                                                                         merge
+                                                                         (owner-hold (:id entry)))))
                 adopted (get after (:id entry))]
 
             ;; The next restart reads the hooks of this owner.
@@ -3500,6 +3504,9 @@
         cell
         (atom view)
 
+        listener
+        (when (and owned (not app?)) (owner-listener view-id))
+
         entry
         {:kind :live
          :id view-id
@@ -3528,15 +3535,15 @@
          :wall-hold (when-not (or owned app?) (rt/hold-blocking-wall!))
          :owned-key owned
          :owner-context (when owned (:context *live-owner*))
-         :listener (when owned (:listener *live-owner*))
+         :listener listener
          ;; Callbacks of one view run in order, one at a time.
-         :listener-agent (when (and owned (:listener *live-owner*)) (agent nil))}
+         :listener-agent (when listener (agent nil))}
 
         ;; An app also outlives every block, and its owner can hand it on.
         entry
         (cond-> entry
           app?
-          (merge (app-entry view file {}) (owner-hold))
+          (merge (app-entry view file {}) (owner-hold view-id))
 
           (and app?
                (some #(= :canvas (:type %))
@@ -4487,7 +4494,6 @@
                    :seq (:seq @cell) :is-open true}
                   :else (do (.wait ^Object cell (long left)) (recur)))))))
     {:events [] :cursor (long after) :is-open false})))
-
 (defn- watch-live!
   "Register one readiness observation. Check and subscribe under one view lock.
    The returned cancel function removes the watch, not the view."
@@ -4502,6 +4508,7 @@
     (if-let [entry (live-entry view-id)]
       (let [cell (:view entry)
             id (str (random-uuid))]
+
         (locking cell
           (if-let [ready (change-ready entry after-seq after validation?)]
             (.complete result ready)
@@ -4518,8 +4525,8 @@
                          true)))})
       (do (.complete result "closed")
           {:result result :on-ready! on-ready! :cancel! (constantly false)}))))
-
 (defonce ^:private wire-change-watches (atom {}))
+
 (def ^:private wire-watch-lease-ms 120000)
 
 (defn- expire-wire-watches!
@@ -4758,12 +4765,12 @@
                               (cond-> {:type :draft :node-id node-id}
                                 thread-id
                                 (assoc :thread-id thread-id)))
-
                             seq-now
                             (if op
                               (:seq (binding [*host-patch* true]
                                       (patch-with-event! view-id [op] event)))
                               (:seq view))]
+
                         (cond-> {:is-accepted true :node-id node-id :seq seq-now}
                           thread-id
                           (assoc :thread-id thread-id))))))))
@@ -5089,7 +5096,6 @@
       (let [node (view-node (:nodes @cell) node-id)
             reason (if node (board-refusal node normalized) "unknown_node")
             issues (:issues node)]
-
         (if reason
           (assoc base
             :is-accepted false
@@ -5099,6 +5105,7 @@
             :move
             (let [changed (moved-issues issues item-id column index)
                   event {:type :move :node-id node-id :item-id item-id :column column :index index}]
+
               (if (seq changed)
                 (patch-with-event! view-id [{:op :append :node-id node-id :issues changed}] event)
                 (push-live-event! entry event))
@@ -6076,7 +6083,6 @@
       ;; not have to tell those two apart by reading a message.
       (let [view-id (live-handle-id opts op)
             ids (declared-validators opts)]
-
         (if-let [entry (live-entry view-id)]
           (let [cell (:view entry)]
             (locking cell
@@ -6088,6 +6094,7 @@
                                       nodes)}
                               (get opts "patch"))
                       patched (patch-live! view-id (spec<-json patch))]
+
                   ;; Validators follow the node tree: a patch declares new ones.
                   (declare-validators! view-id ids (:nodes patched))
                   {:view-id view-id :is-open true :seq (:seq patched)})

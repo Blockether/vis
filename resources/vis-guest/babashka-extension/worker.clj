@@ -69,7 +69,7 @@
 (defn- load-declaration!
   [entry contract]
   (let [path
-        (.getCanonicalPath (java.io.File. entry))
+        (.getCanonicalPath (java.io.File. ^String entry))
 
         namespace
         (get-in contract ["implementations" "babashka" "ns"])
@@ -81,7 +81,12 @@
 
     (when-not (= contract realized)
       (throw (ex-info "The loaded declaration does not match the installed descriptor." {})))
-    {:tools handlers :callbacks callbacks}))
+    {:tools handlers
+     :callbacks callbacks
+     :setting-readers (into {}
+                            (keep (fn [{:strs [id read]}]
+                                    (when read [id (get callbacks (str "settings/" id "/read"))])))
+                            (get contract "settings"))}))
 
 (defn- call-tool!
   [tools host-call id args options]
@@ -130,7 +135,8 @@
                                                        {})))
                  :else (get reply "value")))))
      (dispatch! [{:strs [op namespace ids entry contract id args options version payload]}]
-       (try (binding [extension/*host-call* (when-not (= op "load") host-call)]
+       (try (binding [extension/*host-call* (when-not (= op "load") host-call)
+                      extension/*setting-readers* (:setting-readers @exports)]
               (send! {:value (case op
                                "load"
                                (do (reset! exports (if entry
@@ -159,6 +165,7 @@
               *in*
               (java.io.StringReader. "")]
 
+      (load-file (str (java.io.File. (.getParent (java.io.File. *file*)) "ui.clj")))
       (loop []
 
         (when-let [request (receive!)]

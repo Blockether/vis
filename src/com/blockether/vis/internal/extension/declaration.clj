@@ -24,6 +24,11 @@
                (str "The declaration does not match the extension schema: "
                     (document/explain-text explanation contract)))
              {}))
+  (doseq [[section key description] [["apps" "key" "app key"] ["apps" "placement" "app placement"]
+                                    ["app_actions" "id" "app action ID"]
+                                    ["automations" "key" "automation key"]
+                                    ["providers" "id" "provider ID"]]]
+    (check-unique! description (map #(get % key) (get contract section))))
   (check-unique! "hook ID" (map #(get % "id") (get contract "hooks")))
   (check-unique! "slash command name" (map #(get % "name") (get contract "slash_commands")))
   (doseq [{:strs [ops phase is_async]}

@@ -2636,8 +2636,9 @@
                       "workspace_root" workspace_root
                       "project_root" project_root)]))))
 
-(defn- ->automation-spec
-  [ext-name ctx spec]
+(defn ^:no-doc sdk-automation-spec
+  "Build an engine automation descriptor from SDK metadata and its run function."
+  [spec run]
   {:key (str (get spec "key"))
    :name (str (or (get spec "name") (get spec "key")))
    :doc (str (get spec "doc"))
@@ -2645,7 +2646,10 @@
    :session (if (= "persistent" (get spec "session")) "persistent" "temporary")
    :push (not (false? (get spec "push")))
    :enabled (not (false? (get spec "enabled")))
-   :run (automation-adapter ext-name ctx (get spec "run"))})
+   :run run})
+
+(defn- ->automation-spec [ext-name ctx spec]
+  (sdk-automation-spec spec (automation-adapter ext-name ctx (get spec "run"))))
 
 (defn- keybinding-adapter
   "`:run-fn` for one `vis.Keybinding(run=...)` entry. The gateway calls it inside the
@@ -2762,7 +2766,7 @@
              (log-callback-failure! ::op-hook-failed {:extension ext-name :op op-kw} t))))
     result))
 
-(defn- network-filter-adapter
+(defn ^:no-doc sdk-network-filter
   "Python `vis.NetworkFilter(fn)` -> a host egress network filter `(fn [ctx])`.
    Fires at BOTH phases: the callable receives the decrypted request
    `{'phase','method','host','path','headers'}` on the way out and the upstream
@@ -2770,7 +2774,7 @@
    (`'phase'` distinguishes them). Returning `vis.hook.block(reason)` DENIES (a denied
    response yields a 403 instead of the body), returning None allows it.
    FAIL-CLOSED: a hook error DENIES (a security filter must never fail open)."
-  [ext-name ctx pyfn]
+  [ext-name call]
   (fn [c]
     (let [pyctx
           (cond-> {"phase" (some-> (:phase c)
@@ -2787,7 +2791,7 @@
           (atom nil)
 
           res
-          (try (call-py-ext ext-name nil ctx pyfn [pyctx])
+          (try (call pyctx)
                (catch Throwable t
                  (let [e (extension/normalize-error t)]
                    (reset! err e)
@@ -2802,6 +2806,10 @@
           @err
           (assoc :error @err))
         {:allow? true}))))
+
+(defn- network-filter-adapter
+  [ext-name ctx pyfn]
+  (sdk-network-filter ext-name #(call-py-ext ext-name nil ctx pyfn [%])))
 
 ;; Registration dict -> extension spec
 
@@ -3026,9 +3034,9 @@
 
    A `credential?` callable that did not start gave no credential verdict. It throws
    `:provider/credential-unavailable`, so Vis does not start a sign-in for it (#445)."
-  [ext-name ctx pyfn fields credential?]
+  [ext-name call fields credential?]
   (fn [& args]
-    (try (decoded-result fields (plainify (call-py-ext ext-name nil ctx pyfn (vec args))))
+    (try (decoded-result fields (call (vec args)))
          (catch Throwable t
            (tel/log! {:level :warn
                       :id ::provider-fn-failed
@@ -3054,7 +3062,7 @@
    success-signal string to its keyword (so the silent-success path matches),
    passes `True`/`None` through, and leaves anything else as-is. A raised Python
    error propagates — the caller (TUI/CLI) frames it as an auth failure."
-  [ext-name ctx pyfn]
+  [call]
   (fn [print!]
     (let [printer
           (fn [line]
@@ -3062,7 +3070,7 @@
             nil)
 
           r
-          (call-py-ext ext-name nil ctx pyfn [printer])]
+          (call [printer])]
 
       (if (string? r) (get auth-success-results r r) r))))
 
@@ -3071,9 +3079,9 @@
    `() -> guidance lines` shown in the API-key dialog body. Result coerces to a
    vector of strings (a bare string becomes a one-line vector); anything else,
    or an error, yields nil so a broken prompt never blocks the dialog."
-  [ext-name ctx pyfn]
+  [ext-name call]
   (fn []
-    (try (let [r (call-py-ext ext-name nil ctx pyfn [])]
+    (try (let [r (call [])]
            (cond (sequential? r) (mapv str r)
                  (string? r) [r]
                  :else nil))
@@ -3143,13 +3151,9 @@
    each returned model goes through `->svar-model`. A non-sequential return or
    any error yields nil, which the loop's `enrich-provider-models` treats as 'no
    enrichment' — the router still builds on svar's conservative defaults."
-  [ext-name ctx pyfn]
+  [ext-name call]
   (fn [svar-provider router-opts]
-    (try (let [r (call-py-ext ext-name
-                              nil
-                              ctx
-                              pyfn
-                              [(callbacks/stringify-deep svar-provider) (callbacks/stringify-deep router-opts)])]
+    (try (let [r (call [(callbacks/stringify-deep svar-provider) (callbacks/stringify-deep router-opts)])]
            (when (sequential? r) (mapv ->svar-model r)))
          (catch Throwable t
            (tel/log! {:level :warn
@@ -3164,9 +3168,9 @@
    INTO Python as a plain string-keyed dict (`callbacks/stringify-deep`); the return is
    ignored (the contract is nil). Errors are logged and swallowed so a broken
    hook never blocks provider selection."
-  [ext-name ctx pyfn]
+  [ext-name call]
   (fn [event]
-    (try (call-py-ext ext-name nil ctx pyfn [(callbacks/stringify-deep event)])
+    (try (call [(callbacks/stringify-deep event)])
          (catch Throwable t
            (tel/log! {:level :warn
                       :id ::provider-fn-failed
@@ -3206,14 +3210,14 @@
                       (when-not (= ::tool-call-cycle (:type (ex-data e))) (throw e))))
      :write-fn #(call "write" %1 %2)}))
 
-(defn- ->provider-entry
-  "`spec` is a Python `vis.Provider(...)` dict — STRING keys. Each callable slot
-   is adapted with the field table its own host schema declares."
-  [ext-name ctx spec]
+(defn ^:no-doc sdk-provider-entry
+  "Adapt each declared provider slot through its host field table. `find-call`
+   resolves a slot to a function that takes ordered arguments, or nil."
+  [ext-name spec find-call]
   (let [adapt
         (fn [pk fields]
-          (let [v (get spec pk)]
-            (when (fn? v) (provider-fn-adapter ext-name ctx v fields (= "get_token_fn" pk)))))
+          (when-let [call (find-call pk)]
+            (provider-fn-adapter ext-name call fields (= "get_token_fn" pk))))
 
         preset
         (decode preset-fields (get spec "preset"))]
@@ -3246,20 +3250,27 @@
       (adapt "refresh_token_fn" token-fields)
       (assoc :provider/refresh-token-fn (adapt "refresh_token_fn" token-fields))
 
-      (fn? (get spec "auth_fn"))
-      (assoc :provider/auth-fn (auth-fn-adapter ext-name ctx (get spec "auth_fn")))
+      (find-call "auth_fn")
+      (assoc :provider/auth-fn (auth-fn-adapter (find-call "auth_fn")))
 
-      (fn? (get spec "auth_prompt_fn"))
+      (find-call "auth_prompt_fn")
       (assoc :provider/auth-prompt-fn
-        (auth-prompt-fn-adapter ext-name ctx (get spec "auth_prompt_fn")))
+        (auth-prompt-fn-adapter ext-name (find-call "auth_prompt_fn")))
 
-      (fn? (get spec "enrich_models_fn"))
+      (find-call "enrich_models_fn")
       (assoc :provider/enrich-models-fn
-        (enrich-models-fn-adapter ext-name ctx (get spec "enrich_models_fn")))
+        (enrich-models-fn-adapter ext-name (find-call "enrich_models_fn")))
 
-      (fn? (get spec "on_selected_fn"))
+      (find-call "on_selected_fn")
       (assoc :provider/on-selected-fn
-        (on-selected-fn-adapter ext-name ctx (get spec "on_selected_fn"))))))
+        (on-selected-fn-adapter ext-name (find-call "on_selected_fn"))))))
+
+(defn- ->provider-entry
+  [ext-name ctx spec]
+  (sdk-provider-entry ext-name spec (fn [slot]
+                                     (when-let [v (get spec slot)]
+                                       (when (fn? v)
+                                         #(plainify (call-py-ext ext-name nil ctx v %)))))))
 
 (declare close-context!)
 

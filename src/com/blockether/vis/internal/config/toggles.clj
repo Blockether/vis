@@ -42,6 +42,7 @@
        prior metadata; the live VALUE in `state` is left alone so a
        user override survives a reload."
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.toggle :as toggle-contract]
@@ -284,8 +285,6 @@
   [channel]
   (filterv #(toggle-for-channel? channel %) (visible-toggles)))
 
-(defn toggle-spec "Lookup the registered spec for `id`, or nil." [id] (get @registry id))
-
 (defonce ^:private project-registry
   ;; Canonical project root -> {:owners extension names, :specs their settings in order}.
   (atom {}))
@@ -299,6 +298,35 @@
     (swap! project-registry assoc root {:owners (set owners) :specs specs})
     specs))
 
+(defonce ^:private babashka-toggles (atom {}))
+
+(defn project-scopes
+  "A project extension cannot declare settings wider than its project."
+  [scopes]
+  (vec (distinct (map #(if (= "global" %) "project" %)
+                      (or (seq scopes) toggle-contract/default-scopes)))))
+
+(defn set-babashka-toggles!
+  "Replace the settings of one installed Babashka package scope."
+  [root extensions]
+  (let [specs (into {}
+                    (comp (mapcat :ext/toggles)
+                          (remove #(and root (:secret? %)))
+                          (map #(validated-spec (cond-> % root (update :scopes project-scopes))))
+                          (map (juxt :id identity)))
+                    extensions)]
+    (swap! babashka-toggles assoc root {:owners (into #{} (map :ext/name) extensions)
+                                       :specs specs})))
+
+(defn- machine-specs
+  []
+  (merge (get-in @babashka-toggles [nil :specs]) @registry))
+
+(defn toggle-spec
+  "Lookup the registered machine spec for `id`, or nil."
+  [id]
+  (or (get @registry id) (get-in @babashka-toggles [nil :specs id])))
+
 (defn- replaced?
   "True when a project extension in `owners` replaces the declaration `spec`. The
    Auto/On/Off setting of an extension is never replaced: its id comes from the
@@ -307,27 +335,52 @@
   (and (contains? owners (:owner spec)) (not= :engines (:group spec))))
 
 (defn target-toggles
-  "Every setting where `root` runs: registered toggles without those of replaced global
-   extensions, then the project's own declarations, which replace any of the same id.
-   A nil `root` is the machine."
+  "List the settings of a project, or of the machine when `root` is nil. A local
+   extension replaces the settings of a global extension with the same name."
   [root]
   (let [{:keys [owners specs]}
         (get @project-registry root)
 
-        ids
-        (into #{} (map :id) specs)]
+        local
+        (when (and root (workspace/source-enabled? "project")) (get @babashka-toggles root))
 
-    (into (filterv #(not (or (ids (:id %)) (replaced? owners %))) (registered-toggles))
-          specs)))
+        owners
+        (into (set owners) (:owners local))
+
+        registered
+        (into (filterv #(not (replaced? owners %)) (registered-toggles)) specs)
+
+        claimed
+        (into #{} (map :id) registered)
+
+        global
+        (when (workspace/source-enabled? "global") (get-in @babashka-toggles [nil :specs]))]
+
+    (into registered
+          (remove #(claimed (:id %)))
+          (vals (merge (into {} (remove (fn [[_ spec]] (replaced? owners spec))) global)
+                       (:specs local))))))
 
 (defn target-toggle-spec
-  "[[toggle-spec]] where `root` runs: the project's own declaration, else a registered
-   toggle that no project extension replaces."
+  "Lookup `id` where `root` runs. The project's settings replace the global ones."
   [root id]
-  (let [{:keys [owners specs]} (get @project-registry root)]
+  (let [{:keys [owners specs]}
+        (get @project-registry root)
+
+        local
+        (when (and root (workspace/source-enabled? "project")) (get @babashka-toggles root))
+
+        owners
+        (into (set owners) (:owners local))
+
+        visible
+        #(when-not (replaced? owners %) %)]
+
     (or (some #(when (= id (:id %)) %) specs)
-        (let [spec (toggle-spec id)]
-          (when-not (replaced? owners spec) spec)))))
+        (visible (get @registry id))
+        (get-in local [:specs id])
+        (when (workspace/source-enabled? "global")
+          (visible (get-in @babashka-toggles [nil :specs id]))))))
 
 ;; State ops
 
@@ -366,7 +419,7 @@
    (let [s @state]
      (cond (contains? *overrides* id) (get *overrides* id)
            (contains? s id) (get s id)
-           :else (:default (get @registry id)))))
+           :else (:default (toggle-spec id)))))
   ([root id]
    (let [spec (target-toggle-spec root id)]
      (cond (contains? *overrides* id) (get *overrides* id)
@@ -383,9 +436,9 @@
   "Vec of legal choices for an `:enum` toggle. Empty when `id` is
    unregistered or registered as `:boolean`."
   [id]
-  (or (:choices (get @registry id)) []))
+  (or (:choices (toggle-spec id)) []))
 
-(defn type-of "`:boolean` / `:enum` / `:string` / nil for unknown." [id] (:type (get @registry id)))
+(defn type-of "`:boolean` / `:enum` / `:string` / nil for unknown." [id] (:type (toggle-spec id)))
 
 (defn secret-values
   "Non-empty current values of the secret string toggles, for redaction."
@@ -437,7 +490,7 @@
                   never carries the value, because it can be a secret."
   [id value]
   (let [spec
-        (get @registry id)
+        (toggle-spec id)
 
         v
         (case (or (:type spec) :boolean)
@@ -479,7 +532,7 @@
    `:choices`. Wraps at the end. Throws on boolean toggles."
   [id]
   (let [spec
-        (get @registry id)
+        (toggle-spec id)
 
         choices
         (vec (:choices spec))]
@@ -513,7 +566,7 @@
    so an accidental boolean-flip on a multi-value toggle surfaces
    loudly; use `cycle-value!` / `set-value!` for those."
   [id value]
-  (let [spec (get @registry id)]
+  (let [spec (toggle-spec id)]
     (when (and spec (= :enum (:type spec)))
       (throw (ex-info "set-enabled! is boolean-only; use cycle-value! / set-value! for enum toggles"
                       {:type :vis.toggles/wrong-kind :id id :got-type (:type spec)}))))
@@ -539,7 +592,7 @@
    serialised block is stable and diff-friendly, never a hash jumble."
   []
   (let [reg
-        @registry
+        (machine-specs)
 
         s
         @state]
@@ -577,7 +630,7 @@
    `enabled`). Callers rewrite a fresh `snapshot` to converge state.yml."
   [persisted]
   (and (map? persisted)
-       (let [reg @registry]
+       (let [reg (machine-specs)]
          (boolean (some (fn [[id _]]
                           (not (contains? reg id)))
                         persisted)))))
@@ -603,7 +656,7 @@
    Unregistered / untyped ids return the value unchanged (hydrate then drops
    the orphan)."
   [id v]
-  (let [spec (get @registry id)
+  (let [spec (toggle-spec id)
         v (coerce-legacy-value spec v)]
     (case (:type spec)
       :boolean
@@ -702,7 +755,7 @@
   [config-map]
   (let [persisted (get config-map "toggles")]
     (when (map? persisted)
-      (let [reg @registry]
+      (let [reg (machine-specs)]
         (doseq [[id v] (with-current-ids persisted)
                 :when (and (string? id) (contains? reg id))]
 

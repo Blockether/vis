@@ -2129,12 +2129,18 @@
   [{:keys [session-id extension] :as app}]
   (if (nil? session-id)
     ;; A global app runs in its extension outside each session.
-    (extension/run-app-hook nil extension app)
+    (if (str/starts-with? (:hook app) "apps/")
+      (babashka-packages/run-global-app! app)
+      (extension/run-app-hook nil extension app))
     (when-let [environment (:environment (get @cache (cache-key session-id)))]
-      (when-let [context (env/python-context-if-built environment)]
-        (when-not (or (env/python-context-disposed? context)
-                      (env/retired-context-error environment))
-          (extension/run-app-hook environment extension app))))))
+      (if (runtime/babashka-session? environment)
+        ;; A worker can lose its view while the session's turn lock is held.
+        ;; Refresh and connect under that lock in `connect-app!` instead.
+        nil
+        (when-let [context (env/python-context-if-built environment)]
+          (when-not (or (env/python-context-disposed? context)
+                        (env/retired-context-error environment))
+            (extension/run-app-hook environment extension app)))))))
 
 (defn- reconnect-app-soon!
   "[[reconnect-app!]] on another thread: the caller retires the owner of the app and
@@ -2745,7 +2751,7 @@
   (cond
     (nil? session-id)
     (do (python-extensions/ensure-python-extensions-loaded! {:global-only? true})
-        (extension/global-apps))
+        (into (extension/global-apps) (babashka-packages/app-catalog true)))
     :else
     (if-let [environment (some-> (get @cache (cache-key session-id))
                                  :environment
@@ -2755,8 +2761,10 @@
             sid (persistance/db-resolve-session-id db-info session-id)]
         (when-let [workspace (saved-workspace db-info sid)]
           (extension/with-context {:env {:session-id session-id :workspace/root (:root workspace)}}
-                                  (python-extensions/ensure-python-extensions-loaded!)
-                                  (for-agent db-info sid (extension/session-apps))))))))
+            (if (= "babashka" (:runtime-id (persistance/db-get-session db-info sid)))
+              (for-agent db-info sid (babashka-packages/app-catalog false))
+              (do (python-extensions/ensure-python-extensions-loaded!)
+                  (for-agent db-info sid (extension/session-apps))))))))))
 
 ;; Keep the Var so namespace reloads retain live wiring.
 (defonce ^:private _app-declare (view/set-declarer! #'declared-apps))

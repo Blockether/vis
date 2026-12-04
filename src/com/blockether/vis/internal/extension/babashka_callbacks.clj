@@ -129,40 +129,137 @@
                        (callbacks/guard-adapter ext-name "Babashka" invoke with-env on-error)}))))
           ops)))
 
+(def ^:dynamic *provider-printer*
+  "The provider CLI printer available only during an auth callback."
+  nil)
+
+(defn setting-callbacks
+  "Build storage and change hooks for a setting that names local handlers."
+  [invoke {:strs [id read on_change]}]
+  (let [call #(invoke extension/*current-environment*
+                      (declaration/callback-id (declaration/callback-id "settings" id) %1)
+                      %2)]
+    (cond-> {}
+      read
+      (assoc :persist?
+        false :read-fn
+        #(call "read" {"root" (str %)}) :write-fn
+        #(call "write" {"root" (str %1) "value" %2}))
+
+      on_change
+      (assoc :on-change-fn
+        (fn [change]
+          (call "on_change" change)
+          nil)))))
+
+(defn app-metadata
+  "Return app shortcuts from a descriptor; discovering them does not load a worker."
+  [{:strs [apps]}]
+  (into {}
+        (map (fn [{:strs [placement key title icon surfaces roles]}]
+               [(if (= "global" placement) :ext/global-app :ext/session-app)
+                (cond-> {:key key :title title :hook (declaration/callback-id "apps" key)}
+                  icon
+                  (assoc :icon icon)
+
+                  surfaces
+                  (assoc :surfaces (update-keys surfaces keyword))
+
+                  roles
+                  (assoc :roles roles))]))
+        apps))
+
+(defn automation-metadata
+  "Build the scheduler rows without starting the worker."
+  [contract run]
+  (mapv (fn [{:strs [key] :as row}]
+          (python-extensions/sdk-automation-spec row #(run key %1 %2)))
+        (get contract "automations")))
+
+(defn- provider
+  [name invoke {:strs [id callbacks] :as row}]
+  (python-extensions/sdk-provider-entry
+    name
+    row
+    (fn [slot]
+      (when (contains? callbacks slot)
+        (fn [args]
+          (let [auth? (= "auth_fn" slot)]
+            (binding [*provider-printer* (when auth? (first args))]
+              (invoke extension/*current-environment*
+                      (declaration/callback-id (declaration/callback-id "providers" id) slot)
+                      {"args" (if auth? [] args)}))))))))
+
+(defn provider-contributions
+  "Build descriptors with the common provider coercions, without starting a worker."
+  [{:strs [name providers]} invoke]
+  (mapv #(provider name invoke %) providers))
+
+(defn- declared-contributions
+  [{:strs [name apps network_filters] :as contract} invoke]
+  (merge (app-metadata contract)
+         {:ext/automations (automation-metadata contract
+                                                (fn [key env payload]
+                                                  (invoke
+                                                    env
+                                                    (declaration/callback-id "automations" key)
+                                                    (merge (public-environment env) payload))))
+          :ext/providers (provider-contributions contract invoke)
+          :ext/network-filters (mapv (fn [index]
+                                       (python-extensions/sdk-network-filter
+                                         name
+                                         #(invoke extension/*current-environment*
+                                                  (declaration/callback-id "network_filters" index)
+                                                  %)))
+                                     (range (count network_filters)))}
+         (when (seq apps)
+           (let [ids (into #{} (map #(declaration/callback-id "apps" (get % "key"))) apps)]
+             {:ext/app-hook-fn (fn [env {:keys [hook key view-id]}]
+                                 (when-not (contains? ids hook)
+                                   (throw (ex-info "Unknown Babashka app hook." {})))
+                                 (invoke env
+                                         hook
+                                         (assoc (public-environment env)
+                                           "key" key
+                                           "view_id" (str view-id)))
+                                 nil)}))))
+
 (defn contributions
   "Build the engine descriptor from validated data and a worker invocation function."
-  [{:strs [name hooks slash_commands keybindings activation context prompt prompts]} invoke
-   enqueue!]
-  (cond-> {:ext/slash-commands (mapv (fn [row]
-                                       (callbacks/slash-spec row
-                                                             (slash-adapter name
-                                                                            (declaration/callback-id
-                                                                              "slash_commands"
-                                                                              (get row "name"))
-                                                                            invoke)))
-                                     slash_commands)
-           :ext/keybindings (mapv callbacks/command-keybinding keybindings)
-           :ext/op-hooks (into []
-                               (mapcat (fn [{:strs [id] :as row}]
-                                         (let [rpc (declaration/callback-id "hooks" id)]
-                                           (operation-hooks name
-                                                            id
-                                                            row
-                                                            (fn [env payload]
-                                                              (invoke env rpc payload))
-                                                            enqueue!))))
-                               (filter #(contains? % "ops") hooks))
-           :ext/hooks (into []
-                            (keep (fn [{:strs [id phase doc] :as row}]
-                                    (when-not (contains? row "ops")
-                                      (lifecycle-hook phase
-                                                      id
-                                                      doc
-                                                      (fn [env payload]
-                                                        (invoke env
-                                                                (declaration/callback-id "hooks" id)
-                                                                payload))))))
-                            hooks)}
+  [{:strs [name hooks slash_commands keybindings activation context prompt prompts] :as contract}
+   invoke enqueue!]
+  (cond-> (merge
+            (declared-contributions contract invoke)
+            {:ext/slash-commands (mapv (fn [row]
+                                         (callbacks/slash-spec
+                                           row
+                                           (slash-adapter name
+                                                          (declaration/callback-id "slash_commands"
+                                                                                   (get row "name"))
+                                                          invoke)))
+                                       slash_commands)
+             :ext/keybindings (mapv callbacks/command-keybinding keybindings)
+             :ext/op-hooks (into []
+                                 (mapcat (fn [{:strs [id] :as row}]
+                                           (let [rpc (declaration/callback-id "hooks" id)]
+                                             (operation-hooks name
+                                                              id
+                                                              row
+                                                              (fn [env payload]
+                                                                (invoke env rpc payload))
+                                                              enqueue!))))
+                                 (filter #(contains? % "ops") hooks))
+             :ext/hooks
+             (into []
+                   (keep (fn [{:strs [id phase doc] :as row}]
+                           (when-not (contains? row "ops")
+                             (lifecycle-hook
+                               phase
+                               id
+                               doc
+                               (fn [env payload]
+                                 (invoke env (declaration/callback-id "hooks" id) payload))))))
+                   hooks)})
     activation
     (assoc :ext/activation-fn (environment-adapter name "activation" invoke boolean false))
 

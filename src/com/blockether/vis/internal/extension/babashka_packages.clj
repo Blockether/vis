@@ -3,10 +3,16 @@
   "Load the installed Babashka packages into a Babashka session. The gateway owns one
    pool of package workers. Each session environment owns its workers in that pool."
   (:require [clojure.java.io :as io]
+            [com.blockether.vis.internal.extension.babashka-callbacks :as bb-callbacks]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.babashka-worker :as worker]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.registry :as registry]
+            [com.blockether.vis.internal.config.toggles :as toggles]
+            [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [taoensso.telemere :as tel]))
@@ -24,15 +30,98 @@
                                             (swap! reload-epoch inc))))
 
 (defn- installed-packages
-  []
-  ;; The project package replaces a global package with the same name.
-  (reduce (fn [packages {:keys [directory scope]}]
-            (reduce (fn [packages {:strs [name path]}]
-                      (assoc packages name {:package-root path :state-scope [scope directory]}))
-                    packages
-                    (install/installed "babashka" (io/file directory))))
-          (sorted-map)
-          (config/extension-package-scopes)))
+  ([] (installed-packages nil))
+  ([tier]
+   ;; The project package replaces a global package with the same name.
+   (reduce (fn [packages {:keys [directory scope]}]
+             (reduce (fn [packages {:strs [name path]}]
+                       (assoc packages name {:package-root path :state-scope [scope directory]}))
+                     packages
+                     (install/installed "babashka" (io/file directory))))
+           (sorted-map)
+           (cond->> (config/extension-package-scopes)
+             tier
+             (filter #(= tier (:scope %)))))))
+
+(defn- catalog
+  [tier]
+  (keep (fn [[name {:keys [package-root] :as opts}]]
+          (try [name opts
+                (implementation/validate! (implementation/read-manifest!
+                                            (.getCanonicalFile (io/file package-root))))]
+               (catch Exception t
+                 (tel/log! {:level :warn
+                            :id ::descriptor-failed
+                            :data {:package name :error (ex-message t)}})
+                 nil)))
+        (installed-packages tier)))
+
+(defn- host-entry!
+  [root opts]
+  (let [env {:runtime-id "babashka" :workspace/root root}]
+    (worker/register! @workers
+                      (assoc opts
+                        :scope [::host root]
+                        :environment env))))
+
+(defn app-catalog
+  "List the app shortcuts of the workspace or the gateway without starting a worker."
+  [global?]
+  (let [slot (if global? :ext/global-app :ext/session-app)]
+    (into []
+          (keep (fn [[name _ contract]]
+                  (when-let [app (get (bb-callbacks/app-metadata contract) slot)]
+                    (assoc app :extension name))))
+          (catalog (when global? "global")))))
+
+(defn run-global-app!
+  "Run a declared Babashka global app in its gateway-owned worker."
+  [{:keys [extension] :as app}]
+  (when-let [[_ opts _] (some #(when (= extension (first %)) %) (catalog "global"))]
+    (let [spec (:spec (host-entry! nil opts))]
+      (extension/run-app-hook {:extensions (atom [spec])} extension app))))
+
+(defn sync-host-catalog!
+  "Publish installed Babashka provider and setting descriptors for one scope.
+   Their handlers load on use. Return the automation metadata for the scheduler."
+  [root]
+  (binding [workspace/*workspace-root* root
+            workspace/*config-sources* nil]
+    (let [rows (vec (when (some-> (runtime/adapter {:runtime-id "babashka"})
+                                  runtime/descriptor
+                                  :available)
+                      (catalog (if root "project" "global"))))
+          host-rows (mapv
+                      (fn [[name opts contract]]
+                        (let [invoke
+                              (fn [env id payload]
+                                (worker/dispatch-callback! (host-entry! root opts) env id payload))]
+                          {:ext/name name
+                           :ext/providers (bb-callbacks/provider-contributions contract invoke)
+                           :ext/toggles (mapv #(assoc (worker/setting-spec invoke %) :owner name)
+                                              (get contract "settings"))
+                           :ext/automations (bb-callbacks/automation-metadata contract
+                                                                              (constantly nil))}))
+                      rows)]
+
+      (worker/prune-scope! @workers [::host root] (set (map first rows)))
+      (registry/set-babashka-providers! root host-rows)
+      (toggles/set-babashka-toggles! root host-rows)
+      host-rows)))
+
+(defn automation-runtime
+  "The runtime of an installed automation, unless the Python catalog owns its key."
+  [root extension key]
+  (binding [workspace/*workspace-root* root]
+    (when (and (not-any? (fn [ext]
+                           (and (= extension (:ext/name ext))
+                                (some #(= key (:key %)) (:ext/automations ext))))
+                         (extension/registered-extensions root))
+               (some (fn [[name _ contract]]
+                       (and (= name extension)
+                            (some #(= key (get % "key")) (get contract "automations"))))
+                     (catalog (if root "project" "global"))))
+      "babashka")))
 
 (defn command-catalog
   "Read slash and keybinding metadata from installed descriptors without starting a worker."

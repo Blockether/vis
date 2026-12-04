@@ -328,7 +328,8 @@
   "Prepare the catalog of one project root in the background. A failure only logs."
   [root]
   (when (.isDirectory (java.io.File. ^String root))
-    (try (python-extensions/prepare-project-in-background! root)
+    (try (wiring/sync-host-extensions! root)
+         (python-extensions/prepare-project-in-background! root)
          (catch Throwable t
            (tel/log! {:level :warn
                       :id ::project-extensions-failed
@@ -382,7 +383,12 @@
                                           (fn [{:keys [project-root]}]
                                             (when-not project-root
                                               (reset! extension-startup {:stage "ready"}))))
+  (python-extensions/add-reload-listener! ::babashka-host-catalog
+                                          (fn [_]
+                                            (wiring/sync-host-extensions! nil)
+                                            (prepare-known-projects!)))
   (try (python-extensions/ensure-python-extensions-loaded! {:global-only? true})
+       (wiring/sync-host-extensions! nil)
        (reset! extension-startup {:stage "ready"})
        (catch Throwable t
          (reset! extension-startup {:stage "failed"

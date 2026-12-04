@@ -3,10 +3,12 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
+            [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.channel.slash :as slash]
             [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
@@ -68,6 +70,34 @@
 (defdescribe
   babashka-session-packages
   (when-let [archive (package-file)]
+    (it "publishes installed Babashka contributions before a session starts"
+        (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-catalog-"
+                                                           (make-array FileAttribute 0)))
+              package (io/file dir "source")
+              entry (io/file package "babashka/extension.bb")
+              root (.getCanonicalPath dir)]
+          (binding [workspace/*workspace-root* root
+                    runtime/*adapters* (atom {"babashka" babashka/adapter})]
+            (try
+              (io/make-parents entry)
+              (io/copy (io/file "test/resources/extensions/babashka-contributions.bb") entry)
+              (spit (io/file package "babashka/bb.edn") "{}")
+              (runtime/install! babashka/adapter {:archive archive})
+              (install-package! dir package)
+              (let [rows (babashka-packages/sync-host-catalog! root)
+                    provider (registry/provider-by-id :bb_test)
+                    setting (toggles/target-toggle-spec root "current")]
+                (expect (= ["bb-contributions"] (mapv :ext/name rows)))
+                (expect (= "review" (:key (first (babashka-packages/app-catalog false)))))
+                (expect (= "babashka" (babashka-packages/automation-runtime root "bb-contributions" "manual")))
+                (expect (empty? (owned-workers [::babashka-packages/host root])))
+                (expect (= "test-token" (:token ((:provider/get-token-fn provider)))))
+                (expect (some #{"project"} (:scopes setting)))
+                (expect (seq (owned-workers [::babashka-packages/host root]))))
+              (finally (babashka-packages/close!)
+                       (registry/set-babashka-providers! root [])
+                       (toggles/set-babashka-toggles! root [])
+                       (checkpoint/delete-tree! dir))))))
     (it
       "calls the tool of an installed Babashka package without Python, reloads it at the next turn, and stops its worker"
       (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-packages-"

@@ -12,6 +12,7 @@
             [com.blockether.vis.internal.bus :as bus]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
+            [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.context.loop :as loop]
             [com.blockether.vis.internal.extension.babashka-callbacks :as bb-callbacks]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
@@ -26,6 +27,7 @@
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
+            [com.blockether.vis.internal.runtime.guest-ui :as guest-ui]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -129,9 +131,18 @@
               "com/blockether/vis/contract/extension_declaration.clj"]
    "worker.clj" ["vis-guest/babashka-extension/worker.clj"]})
 
+(def ^:private ui-source
+  (delay
+    (str
+      "(ns vis (:require [vis.extension :as extension] [cheshire.core]))
+"
+      "(defn call [surface op opts] (if (= surface \"guest_media\" ) (extension/ui-media! op opts) (throw (ex-info \"Unknown UI operation.\" {}))))
+"
+      (guest-ui/clojure-source))))
+
 (defn- remove-assets!
   [dir]
-  (doseq [name (conj (keys assets) "bb.edn")]
+  (doseq [name (conj (keys assets) "bb.edn" "ui.clj")]
     (.delete (io/file dir name)))
   (.delete (io/file dir)))
 
@@ -149,6 +160,7 @@
                (with-open [src (io/reader (io/resource resource) :encoding "UTF-8")]
                  (io/copy src out))
                (.write out "\n"))))
+         (spit (file "ui.clj") @ui-source :encoding "UTF-8")
          ;; Do not run package config, tasks, preloads, or dependency resolution at boot.
          (spit (file "bb.edn") "{}" :encoding "UTF-8")
          (let [argv
@@ -952,6 +964,51 @@
                     (or (nil? is_available) (= is_available (get model "is_available")))))
       models)))
 
+(declare invoke-callback!)
+
+(defn- live-service!
+  [{:keys [contract worker closed?]} environment process invoke payload]
+  (let [{:strs [on_event hooks view op]}
+        payload
+
+        owner
+        (get contract "name")
+
+        sid
+        (some-> (:session-id environment)
+                str)]
+
+    (when (and on_event
+               (not (and (= "open" op)
+                         (some #(= on_event (get % "id")) (get contract "app_actions")))))
+      (throw (ex-info "Use an app action ID declared by this extension." {})))
+    (when (and hooks (not= (get hooks "reload") (declaration/callback-id "apps" (get view "key"))))
+      (throw (ex-info "The reload hook must be the app's declared open callback." {})))
+    (when (and (= "open" op) (contains? view "session_id") (not= sid (get view "session_id")))
+      (throw (ex-info "An extension can open views only in its own session." {})))
+    (when (or @closed? (not (identical? process @worker)))
+      (throw (ex-info "The Babashka view owner is no longer active." {})))
+    (try
+      (wire/parse-json (view/live-json!
+                         (wire/json-str (dissoc payload "on_event"))
+                         {:extension owner
+                          :context process
+                          :listener-factory
+                          (when on_event
+                            (fn [view-id]
+                              (fn [event event-sid]
+                                (when (or @closed? (not (identical? process @worker)))
+                                  (throw (ex-info "The Babashka view owner is no longer active." {})))
+                                (invoke (-> environment
+                                            (dissoc :cancel-token)
+                                            (assoc :session-id event-sid))
+                                        (declaration/callback-id "app_actions" on_event)
+                                        {"event" (wire/->wire (assoc event
+                                                                :view-id view-id))}))))}))
+      (finally
+        (when (or @closed? (not (identical? process @worker)))
+          (view/close-owned-by! process))))))
+
 (defn- run-service
   [{:keys [contract state-dir] :as entry} environment call dir secrets op payload]
   (check-secret! secrets payload)
@@ -959,16 +1016,36 @@
     {:env environment :ext (:spec entry)}
     (case op
       "setting"
-      (when-let [setting (some #(when (= payload (get % "id")) %) (get contract "settings"))]
-        (extension/with-context {:ext (:spec entry)}
-                                (python-extensions/resolve-extension-setting
-                                  (python-extensions/extension-setting-root (:setting-home-root
-                                                                              entry))
-                                  (:ext/project-path (:spec entry))
-                                  (get contract "name")
-                                  environment
-                                  payload
-                                  (get setting "default"))))
+      (let [id (if (map? payload) (get payload "id") payload)]
+        (when-let [setting (some #(when (= id (get % "id")) %) (get contract "settings"))]
+          (let [root (python-extensions/extension-setting-root (:setting-home-root entry))
+                spec (some #(when (= id (:id %)) %) (:ext/toggles (:spec entry)))
+                fallback (if (and (:read-fn spec) (map? payload))
+                           (:value (toggles/spec-value spec (get payload "default"))
+                                   (:default spec))
+                           (get setting "default"))]
+
+            (python-extensions/resolve-extension-setting root
+                                                         (:ext/project-path (:spec entry))
+                                                         (get contract "name")
+                                                         environment
+                                                         id
+                                                         fallback))))
+
+      "setting-root"
+      (let [root (python-extensions/extension-setting-root (:setting-home-root entry))]
+        (python-extensions/project-root-in root (:ext/project-path (:spec entry))))
+
+      "live"
+      (live-service! entry environment (:view-owner entry) (partial invoke-callback! entry) payload)
+
+      "provider-auth-print"
+      (if-let [printer bb-callbacks/*provider-printer*]
+        (do (printer payload) nil)
+        (throw (ex-info "Provider output is only available during sign-in." {})))
+
+      "ui-media"
+      (apply guest-ui/media-reply payload)
 
       "env"
       (when (some #{payload} (get contract "env")) (config/extension-env-value payload))
@@ -1106,13 +1183,17 @@
 
 (defn- stop-entry!
   [{:keys [worker closed? hook-worker] :as entry}]
-  (locking worker (reset! closed? true) (stop-process! (first (reset-vals! worker nil))))
+  (when-let [process (locking worker (reset! closed? true) (first (reset-vals! worker nil)))]
+    (stop-process! process)
+    (view/close-owned-by! process))
   (.shutdownNow ^ThreadPoolExecutor hook-worker)
   (cancel-shells! entry (constantly true)))
 
 (defn- discard-worker!
   [{:keys [worker]} process]
-  (locking worker (when (compare-and-set! worker process nil) (stop-process! process))))
+  (when (locking worker (compare-and-set! worker process nil))
+    (stop-process! process)
+    (view/close-owned-by! process)))
 
 (defn- ensure-worker!
   [{:keys [worker closed? contract startup-timeout-ms] :as entry}]
@@ -1122,7 +1203,9 @@
                   (if (when-let [^Process p (:process @worker)]
                         (.isAlive p))
                     nil
-                    (do (stop-process! (first (reset-vals! worker nil)))
+                    (do (when-let [old (first (reset-vals! worker nil))]
+                          (stop-process! old)
+                          (view/close-owned-by! old))
                         (reset! worker (start-process! entry)))))]
     (if-not process
       (or @worker (throw (ex-info "The Babashka extension is closed." {:type ::closed})))
@@ -1170,8 +1253,9 @@
                               (finally (cancel-shells! entry #(identical? call (:call %))))))
                  dispose! (cancellation/on-cancel! token stop!)
                  service (partial run-service
-                                  (merge entry
-                                         (select-keys process [:subscriptions :inputs :active]))
+                                  (assoc (merge entry
+                                                (select-keys process [:subscriptions :inputs :active]))
+                                    :view-owner process)
                                   environment
                                   call
                                   dir
@@ -1221,15 +1305,18 @@
              value)
            (finally (locking dir (delete-temp! (first (reset-vals! dir ::closed)))))))))
 
-(defn- setting-spec
-  [{:strs [type] :as setting}]
+(defn setting-spec
+  "Build a setting row for the host catalog or session from one declaration."
+  [invoke {:strs [type] :as setting}]
   (let [fields {"is_secret" :secret?
                 "is_settings" :settings?
                 "is_persist" :persist?
                 "is_experimental" :experimental?}]
-    (-> (update-keys setting #(get fields % (wire/engine-key %)))
-        (assoc :type (keyword (or type "boolean")))
-        (update :persist? #(if (nil? %) true %)))))
+    (merge (-> (dissoc setting "read" "write" "on_change")
+               (update-keys #(get fields % (wire/engine-key %)))
+               (assoc :type (keyword (or type "boolean")))
+               (update :persist? #(if (nil? %) true %)))
+           (bb-callbacks/setting-callbacks invoke setting))))
 
 (defn- invoke-callback!
   [entry environment id payload]
@@ -1254,6 +1341,11 @@
            (when error (throw (ex-info error {:type ::callback-error :callback id})))
            value)
          (finally (locking dir (delete-temp! (first (reset-vals! dir ::closed))))))))
+
+(defn dispatch-callback!
+  "Call a declared handler from a host contribution, with its callback context."
+  [entry environment id payload]
+  (invoke-callback! entry environment id payload))
 
 (defn- enqueue-hook!
   [{:keys [worker closed? contract hook-worker]} run]
@@ -1281,7 +1373,7 @@
        :alias (symbol alias)
        :kind category}
       (merge
-        {:ext/toggles (mapv setting-spec settings)
+        {:ext/toggles (mapv (partial setting-spec (partial invoke-callback! entry)) settings)
          :ext/engine {:ext.engine/exact-symbol-names? (boolean grouped?)
                       :ext.engine/symbols
                       (mapv

@@ -120,7 +120,7 @@
   ([kind id] (str kind "/" id)))
 
 (defn- project-callback
-  [handler-info callbacks kind key-field value]
+  [handler-info callbacks kind key-field value & [infer-doc?]]
   (let [fields
         (object value
                 field-name
@@ -152,8 +152,61 @@
     (when (contains? fields "handler") (fail! value "Use :fn #'handler, not :handler."))
     (vswap! callbacks assoc id handler)
     (cond-> (assoc (dissoc fields "fn") "handler" name)
-      (and key-field (not (contains? fields "doc")) (some? doc))
+      (and (not (false? infer-doc?)) key-field (not (contains? fields "doc")) (some? doc))
       (assoc "doc" doc))))
+
+(defn- bind-handler
+  [handler-info callbacks kind key handler row]
+  (let [{:keys [name]}
+        (handler-info handler row)
+
+        id
+        (callback-id kind key)]
+
+    (vswap! callbacks assoc id handler)
+    name))
+
+(defn- project-slots
+  [handler-info callbacks kind key-field slots value]
+  (let [fields
+        (object value
+                field-name
+                (fn [_ v]
+                  v))
+
+        id
+        (field-data key-field (get fields key-field))]
+
+    (reduce-kv (fn [m k v]
+                 (assoc m
+                   k (if (contains? slots k)
+                       (bind-handler handler-info callbacks (callback-id kind id) k v value)
+                       (field-data k v))))
+               {}
+               fields)))
+
+(defn- project-provider
+  [handler-info callbacks value]
+  (let [fields
+        (object value
+                field-name
+                (fn [_ v]
+                  v))
+
+        id
+        (field-data "id" (get fields "id"))]
+
+    (reduce-kv
+      (fn [m k v]
+        (assoc m
+          k (if (= "callbacks" k)
+              (object
+                v
+                field-name
+                #(bind-handler handler-info callbacks (callback-id "providers" id) %1 %2 value))
+              (field-data k v))))
+      {}
+      fields)))
 
 (defn project
   "Return the JSON descriptor and a local handler table. HANDLER-INFO checks one handler value."
@@ -170,42 +223,65 @@
         (:vis/extension form)
 
         contract
-        (object body
-                field-name
-                (fn [k v]
-                  (case k
-                    "tools"
-                    (rows v #(project-tool handler-info handlers nil %))
+        (object
+          body
+          field-name
+          (fn [k v]
+            (case k
+              "tools"
+              (rows v #(project-tool handler-info handlers nil %))
 
-                    ("activation" "context" "prompt")
-                    (project-callback handler-info callbacks k nil v)
+              ("activation" "context" "prompt")
+              (project-callback handler-info callbacks k nil v)
 
-                    "hooks"
-                    (rows v #(project-callback handler-info callbacks k "id" %))
+              "hooks"
+              (rows v #(project-callback handler-info callbacks k "id" %))
 
-                    "slash_commands"
-                    (rows v #(project-callback handler-info callbacks k "name" %))
+              "slash_commands"
+              (rows v #(project-callback handler-info callbacks k "name" %))
 
-                    "groups"
-                    (rows v
-                          (fn [group]
-                            (let [fields
-                                  (object group
-                                          field-name
-                                          (fn [_ v]
-                                            v))
+              "apps"
+              (rows v #(project-callback handler-info callbacks k "key" % false))
 
-                                  ns-id
-                                  (metadata-data (get fields "namespace"))]
+              "app_actions"
+              (rows v #(project-callback handler-info callbacks k "id" % false))
 
-                              (object fields
-                                      identity
-                                      (fn [k v]
-                                        (if (= k "methods")
-                                          (rows v #(project-tool handler-info handlers ns-id %))
-                                          (metadata-data v)))))))
+              "automations"
+              (rows v #(project-callback handler-info callbacks k "key" %))
 
-                    (metadata-data v))))
+              "network_filters"
+              (mapv (fn [row index]
+                      (project-callback handler-info callbacks (callback-id k index) nil row))
+                    (rows v identity)
+                    (range))
+
+              "providers"
+              (rows v #(project-provider handler-info callbacks %))
+
+              "settings"
+              (rows v
+                    #(project-slots handler-info callbacks k "id" #{"read" "write" "on_change"} %))
+
+              "groups"
+              (rows v
+                    (fn [group]
+                      (let [fields
+                            (object group
+                                    field-name
+                                    (fn [_ v]
+                                      v))
+
+                            ns-id
+                            (metadata-data (get fields "namespace"))]
+
+                        (object fields
+                                identity
+                                (fn [k v]
+                                  (if (= k "methods")
+                                    (rows v #(project-tool handler-info handlers ns-id %))
+                                    (metadata-data v)))))))
+
+              (metadata-data v))))
 
         implementations
         (get contract "implementations" {})]

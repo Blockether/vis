@@ -17,7 +17,35 @@
     (*host-call* op payload)
     (throw (ex-info "Use Vis extension services inside a tool call." {}))))
 
-(defn setting "Read a setting declared by this extension." [id] (call! :setting (name id)))
+(def ^:dynamic ^:no-doc *setting-readers* {})
+(def ^:dynamic ^:no-doc *settings-reading* #{})
+
+(defn setting
+  "Read a setting declared by this extension."
+  [id]
+  (let [id (name id)
+        reader (get *setting-readers* id)]
+    (if (and reader (not (contains? *settings-reading* id)))
+      (let [root (call! :setting-root nil)
+            value (binding [*settings-reading* (conj *settings-reading* id)]
+                    (reader {"root" root}))]
+        (call! :setting {"id" id "default" value}))
+      (call! :setting id))))
+
+(defn live!
+  "Open or control a view. Give an app action ID in :on-event when opening it."
+  [envelope]
+  (call! :live (cond-> envelope
+                 (keyword? (:on-event envelope)) (update :on-event #(str/replace (name %) "-" "_")))))
+
+(defn auth-print!
+  "Show one instruction during a provider sign-in callback."
+  [line]
+  (call! :provider-auth-print (str line)))
+
+(defn ^:no-doc ui-media!
+  [rule opts]
+  (call! :ui-media [rule opts]))
 
 (defn getenv "Read an environment variable declared by this extension." [name] (call! :env name))
 

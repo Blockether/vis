@@ -3366,13 +3366,6 @@
 
 (defonce ^:private project-extensions (atom {}))
 
-(defn- project-scopes
-  "A project extension exists only in its project, so its widest scope is the project:
-   a declared global scope means the project."
-  [scopes]
-  (vec (distinct (map #(if (= "global" %) "project" %)
-                      (or (seq scopes) toggle-contract/default-scopes)))))
-
 (defn- validate-project-settings!
   "Reject a setting id that Vis, a global extension or one of `others` already owns.
    A project extension may redeclare the settings of the global extension it replaces."
@@ -3443,7 +3436,7 @@
 
                                     (assoc spec
                                       :owner (:ext/name ext)
-                                      :scopes (project-scopes (:scopes spec)))))
+                                      :scopes (toggles/project-scopes (:scopes spec)))))
     (registry/set-project-providers! root
                                      (mapcat :ext/providers extensions)
                                      (set (map :ext/name extensions)))

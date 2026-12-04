@@ -11,6 +11,8 @@
    wiring live."
   (:require [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.council.core :as council]
+            [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
             [com.blockether.vis.internal.foundation.introspection :as introspection]
             [com.blockether.vis.internal.foundation.mcp.sampling :as sampling]
@@ -42,15 +44,37 @@
   "Store the automations that an extension load declares, and delete those of removed
    extensions."
   [{:keys [project-root extensions removed complete?]}]
-  (try (automation/sync-extensions! (lp/db-info)
-                                    project-root
-                                    extensions
-                                    (util/now-ms)
-                                    {:removed removed :complete? complete?})
+  (try (let [babashka
+             (babashka-packages/sync-host-catalog! project-root)
+
+             python-names
+             (into #{} (map :ext/name) extensions)
+
+             babashka
+             (remove #(python-names (:ext/name %)) babashka)
+
+             babashka-names
+             (into #{} (map :ext/name) babashka)]
+
+         (automation/sync-extensions! (lp/db-info)
+                                      project-root
+                                      (concat extensions babashka)
+                                      (util/now-ms)
+                                      {:removed (remove babashka-names removed)
+                                       :complete? complete?}))
        (catch Throwable t
          (tel/log! {:level :warn
                     :id ::extension-automations-sync-failed
                     :data {:root project-root :error (ex-message t)}}))))
+
+(defn sync-host-extensions!
+  "Publish installed Babashka contributions in `root` with the current Python catalog."
+  [root]
+  (sync-extension-automations! {:project-root root
+                                :complete? (empty? (python-extensions/load-failures root))
+                                :extensions (filter #(= (if root "project" "global")
+                                                        (:ext/source-scope %))
+                                                    (extension/registered-extensions root))}))
 
 (defn- may-ask?
   "The ask gate: nobody answers in the session of an extension automation run, so that
@@ -84,6 +108,7 @@
        :find-session (fn [external-id]
                        (persistance/db-find-session-by-external (lp/db-info) :api external-id))
        :run-extension! #'state/submit-turn-sync!
+       :extension-runtime #'babashka-packages/automation-runtime
        :notify! #'push/notify-automation-run!})
     ;; A successful extension load stores the automations that the extension declares.
     (python-extensions/add-change-listener! ::extension-automations #'sync-extension-automations!)

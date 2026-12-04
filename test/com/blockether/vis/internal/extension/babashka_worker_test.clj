@@ -86,8 +86,8 @@
     (spit manifest (json/write-json-str (change contract)))
     (spit (io/file *package* "babashka/src/vis_greeter/core.clj") source)))
 
-(defn- register-callbacks!
-  [& [opts]]
+(defn- register-fixture!
+  [fixture opts]
   (let [entry
         (io/file *package* "babashka/extension.bb")
 
@@ -95,7 +95,7 @@
         (io/file *package* "vis-extension.json")]
 
     (io/delete-file manifest)
-    (io/copy (io/file "test/resources/extensions/babashka-callbacks.bb") entry)
+    (io/copy (io/file "test/resources/extensions" fixture) entry)
     (spit manifest
           (wire/json-str (implementation/read-source! (.getCanonicalFile ^File *package*))))
     (register! opts)))
@@ -185,9 +185,96 @@
           (expect (= {"type" "string"} (:extension/result-schema tool)))
           (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"])))
           (expect (= "Hello, Ada!" (extension/invoke-symbol-wrapper spec tool ["Ada"] {})))))
+    (it
+      "dispatches declared provider callbacks, automations, settings and network filters"
+      (let [{:keys [spec] :as entry}
+            (register-fixture! "babashka-contributions.bb" nil)
+
+            [provider]
+            (:ext/providers spec)
+
+            [automation]
+            (:ext/automations spec)
+
+            [filter!]
+            (:ext/network-filters spec)
+
+            [setting preference]
+            (:ext/toggles spec)
+
+            lines
+            (atom [])
+
+            root
+            (.getCanonicalPath ^File *package*)
+
+            env
+            {:workspace/root root :db-info (db/db-create-connection! :memory)}]
+
+        (expect (= :bb_test (:provider/id provider)))
+        (expect (= {:token "test-token" :api-style :openai-compatible-responses}
+                   ((:provider/get-token-fn provider))))
+        (expect (= :ok ((:provider/auth-fn provider) #(swap! lines conj %))))
+        (expect (= ["Sign in."] @lines))
+        (expect (= (str "Example in " root) ((:run automation) env {"request" "Example"})))
+        (expect (= {:allow? true} (filter! {:phase :request :path "/ok"})))
+        (expect (= {:allow? false :reason "Blocked response."}
+                   (filter! {:phase :response :status 418 :path "/ok"})))
+        (expect (false? (:allow? (filter! {:phase :request :path "/fail"}))))
+        (extension/with-context {:env env}
+          (expect (nil? ((:read-fn setting) root)))
+          ((:write-fn setting) root "Saved")
+          ((:on-change-fn preference) {:scope "project" :old "Default" :new "Saved"})
+          (expect (= "Saved" ((:read-fn setting) root))))
+        (expect (= ["Saved" ["project" "Default" "Saved"]]
+                   (worker/invoke! entry env "setting_state" [])))))
+    (it "hydrates and writes a declared machine setting"
+        (let [{:keys [spec]} (register-fixture! "babashka-contributions.bb" nil)
+              id "preference"]
+          (binding [toggles/*persist-writes* false]
+            (try
+              (toggles/set-babashka-toggles! nil [spec])
+              (toggles/hydrate-from-config! {"toggles" {id "Restored"}})
+              (expect (= "Restored" (toggles/value-of id)))
+              (expect (= "Changed" (toggles/set-value! id "Changed")))
+              (expect (= "Changed" (get (toggles/snapshot) id)))
+              (finally (toggles/reset-to-default! id)
+                       (toggles/set-babashka-toggles! nil []))))))
+    (it "drives real live app actions and releases both session and global views"
+        (let [{:keys [spec]}
+              (register-fixture! "babashka-contributions.bb" nil)
+
+              sid
+              (str (random-uuid))
+
+              env
+              {:session-id sid :extensions (atom [spec])}
+
+              [app]
+              (extension/session-apps env)]
+
+          (with-redefs-fn {(requiring-resolve 'com.blockether.vis.internal.view.sink/views-dir)
+                           (constantly (io/file *package* "views"))}
+            (fn []
+              (expect (= "review" (:key app)))
+              (expect (true? (extension/run-app-hook env "bb-contributions" app)))
+              (expect (true? (extension/run-app-hook (assoc env :session-id nil)
+                                                     "bb-contributions" (:ext/global-app spec))))
+              (let [id (:id (first (view/session-apps sid)))
+                    global-id (:id (first (filter #(= "global-review" (:key %)) (view/global-apps))))]
+                (try (expect (:is-accepted (view/action! id {:action "activate" :node-id "go"})))
+                     (expect (loop [tries 100]
+                               (cond (= "done" (get-in (view/app-view sid id) [:nodes 0 :id])) true
+                                     (pos? tries) (do (Thread/sleep 20) (recur (dec tries)))
+                                     :else false)))
+                     (worker/stop-scope! *pool* :test)
+                     (expect (:is-reconnectable (view/app-view sid id)))
+                     (expect (:is-reconnectable (view/app-view nil global-id)))
+                     (finally (view/close-live! id {:reason :completed})
+                              (when global-id (view/close-live! global-id {:reason :completed})))))))))
     (it "runs declared prompt, activation, context, slash and keybinding contributions"
         (let [{:keys [spec]}
-              (register-callbacks!)
+              (register-fixture! "babashka-callbacks.bb" nil)
 
               sid
               (random-uuid)
@@ -219,7 +306,7 @@
     (it
       "runs guards, asynchronous observers and lifecycle hooks through the engine"
       (let [{:keys [spec] :as entry}
-            (register-callbacks!)
+            (register-fixture! "babashka-callbacks.bb" nil)
 
             env
             {:extensions (atom [spec]) :session-id (random-uuid)}
@@ -259,7 +346,7 @@
           (expect (str/includes? (:reason (gate "/broken")) "boundary fails closed")))))
     (it "bounds a worker callback and starts a fresh worker on the next call"
         (let [{:keys [spec worker]}
-              (register-callbacks! {:timeout-ms 300})
+              (register-fixture! "babashka-callbacks.bb" {:timeout-ms 300})
 
               env
               {:channel "tui" :session-id (random-uuid) :extensions (atom [spec])}

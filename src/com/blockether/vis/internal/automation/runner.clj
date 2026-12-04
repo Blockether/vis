@@ -49,6 +49,8 @@
      id, or nil. A persistent target finds its session with it.
    - `:run-extension!` [sid opts] blocks until the no-model turn of an extension
      automation ends; answers the terminal result like `:submit!`.
+   - `:extension-runtime` [root extension key] finds the runtime of an extension
+     automation. Nil keeps the gateway default.
    - `:notify!` [alert] sends one phone alert."
   [fns]
   (reset! runtime fns))
@@ -368,6 +370,16 @@
     (get target "group_id")
     (assoc :group-id (get target "group_id"))))
 
+(defn- run-session-opts
+  [row target]
+  (cond-> (session-opts (:definition row) target)
+    (and (:owner_extension row) (:extension-runtime @runtime))
+    (assoc :runtime-id
+      ((:extension-runtime @runtime)
+        (not-empty (:owner_root row))
+        (:owner_extension row)
+        (:owner_key row)))))
+
 (defn- extension-request
   "The turn request of one extension automation run."
   [row run]
@@ -466,7 +478,7 @@
     (if (and found (call :session? found))
       found
       (str (get (call :create-session!
-                      (assoc (session-opts (:definition row) target) :external-id external-id))
+                      (assoc (run-session-opts row target) :external-id external-id))
                 "id")))))
 
 (declare enqueue!)
@@ -550,7 +562,7 @@
                                   "persistent"
                                   (persistent-session! row target)
 
-                                  (str (get (call :create-session! (session-opts definition target))
+                                  (str (get (call :create-session! (run-session-opts row target))
                                             "id")))]
                         (reset! session sid)
                         (ps/db-automation-update-run! db run-id ["running"] {:session_id sid})
