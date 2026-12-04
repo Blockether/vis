@@ -3,7 +3,6 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.foundation.mcp.serve :as serve]
             [com.blockether.vis.internal.gateway.client :as gateway-client]
-            [com.blockether.vis.internal.loop.transcript :as transcript]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defn- exchange
@@ -29,7 +28,12 @@
           (serve/serve! {:in in
                          :out out
                          :cwd "/work/project"
-                         :tools (transcript/model-facing-tools)
+                         :tools [{:name "py3"
+                                  :description "Run a fixture block."
+                                  :schema {"type" "object"
+                                           "properties" {"code" {"type" "string" "description" "Block source."}}
+                                           "required" ["code"]
+                                           "additionalProperties" false}}]
                          :debug? false}))]
 
     [code (mapv json/read-json (str/split-lines (.toString out "UTF-8"))) @requests]))
@@ -83,7 +87,7 @@
         (expect (= 1 (count tools)))
         (expect (= "py3" (get tool "name")))
         (expect (= {"type" "object"
-                    "properties" {"code" {"type" "string" "description" "Python source."}}
+                    "properties" {"code" {"type" "string" "description" "Block source."}}
                     "required" ["code"]
                     "additionalProperties" false}
                    (get tool "inputSchema"))))

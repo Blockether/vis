@@ -35,7 +35,7 @@
             (finally (when-not registered? (extension/deregister-extension! "foundation-mcp"))))))])
 
 (defdescribe mcp-child-form-test
-  (it "keeps a slash in a Python subscript"
+  (it "keeps a slash in a subscript"
       (expect (= "server[\"a/b\"]" (#'mcp/child-form "server" "a/b" #{"a_b"})))))
 
 (defdescribe
@@ -76,18 +76,14 @@
 (defdescribe
   mcp-call-env-injection-test
   (it
-    "injects the live caller session through the Python boundary for every call shape"
-    ;; Regression: the verb with only a server reached an env-first implementation without env.
-    (let [env
-          (atom nil)
-
-          seen
-          (atom [])
-
-          called
-          (atom [])]
-
-      (with-redefs-fn {#'mcp/ensure-connected! (fn [sid server]
+    "injects the live caller session through the package door for every call shape"
+    ;; A call with only a server must still give the host implementation its environment.
+    (let [env (atom nil)
+          seen (atom [])
+          called (atom [])
+          call (mcp/package-call #(deref env))]
+      (with-redefs-fn {#'mcp/visible-servers (constantly {"alpha" {}})
+                       #'mcp/ensure-connected! (fn [sid server]
                                                  (swap! seen conj [sid server])
                                                  ::connection)
                        #'client/list-tools (constantly [{"name" "read"
@@ -96,30 +92,20 @@
                                             (swap! called conj [tool args])
                                             {"content" [{"type" "text" "text" "ok"}]})}
         (fn []
-          (tpc/with-own
-            [ctx
-             {(extension/sandbox-binding mcp/vis-extension 'call)
-              (get (extension/wrap-extension-thunked mcp/vis-extension #(deref env)) 'call)}]
-            (doseq [sid ["caller-session" "other-session"]]
-              (reset! env {:session-id sid})
-              (let
-                [result
-                 (ep/run-python-block
-                   ctx
-                   (str
-                     "assert (await __vis_mcp_call__('alpha'))['tools'][0]['name'] == 'read'\n"
-                     "assert (await __vis_mcp_call__('alpha', 'read'))['content'][0]['text'] == 'ok'\n"
-                     "assert (await __vis_mcp_call__('alpha', 'read', {'query': 'one'}))['content'][0]['text'] == 'ok'\n"
-                     "assert (await __vis_mcp_call__(server='alpha', tool='read', args={'query': 'two'}))['content'][0]['text'] == 'ok'\n"
-                     "print('mcp-ok')"))]
-                (expect (nil? (:error result)))
-                (expect (= "mcp-ok\n" (:stdout result)))))
-            (expect (= (concat (repeat 4 ["caller-session" "alpha"])
-                               (repeat 4 ["other-session" "alpha"]))
-                       @seen))
-            (expect (= (apply concat
-                         (repeat 2 [["read" {}] ["read" {"query" "one"}] ["read" {"query" "two"}]]))
-                       @called))))))))
+          (doseq [sid ["caller-session" "other-session"]]
+            (reset! env {:session-id sid})
+            (expect (= "read" (get-in (call {"server" "alpha"}) ["tools" 0 "name"])))
+            (doseq [payload [{"tool" "read"}
+                             {"tool" "read" "arguments" {"query" "one"}}
+                             {"tool" "read" "arguments" {"query" "two"} "exact" true}]]
+              (expect (= "ok" (get-in (call (assoc payload "server" "alpha"))
+                                      ["content" 0 "text"])))))
+          (expect (= (concat (repeat 4 ["caller-session" "alpha"])
+                             (repeat 4 ["other-session" "alpha"]))
+                     @seen))
+          (expect (= (apply concat
+                       (repeat 2 [["read" {}] ["read" {"query" "one"}] ["read" {"query" "two"}]]))
+                     @called)))))))
 
 (defdescribe mcp-session-definitions-snapshot-test
              ;; Perf pass 2026-11: one context render read the session's MCP definitions from
@@ -1447,7 +1433,7 @@
 (defdescribe mcp-python-rpc-test
   (it "passes both argument forms to the fake server, one host request per call"
       (let [sid (str (random-uuid))
-            server "python-fixture"
+            server "stdio-fixture"
             path (.getCanonicalPath (io/file "test/resources/mcp/fake_mcp_server.py"))]
         (try
           (expect (= [server]
@@ -1468,8 +1454,8 @@
                                 (when (= (first args) ctx) (swap! calls conj (vec (take-last 2 args))))
                                 (apply dispatch args))]
                   (let [answer (ep/run-python-block ctx
-                                                   (str "print((await python_fixture.echo(msg='ok'))['content'][0]['text'])\n"
-                                                        "print((await python_fixture.echo({'msg': 'also'}))['content'][0]['text'])"))]
+                                                   (str "print((await stdio_fixture.echo(msg='ok'))['content'][0]['text'])\n"
+                                                        "print((await stdio_fixture.echo({'msg': 'also'}))['content'][0]['text'])"))]
                     (expect (nil? (:error answer)))
                     (expect (= "echo: ok\necho: also\n" (:stdout answer)))
                     (let [requests (filterv (fn [[tool]]

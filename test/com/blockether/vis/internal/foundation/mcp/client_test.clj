@@ -1,7 +1,7 @@
 (ns com.blockether.vis.internal.foundation.mcp.client-test
   "Exercises the MCP client's stdio transport + JSON-RPC handshake against a
-   tiny fake server (test/resources/mcp/fake_mcp_server.py). Python 3 and POSIX
-   process utilities are required; missing prerequisites must fail verification."
+   tiny fake server (test/resources/mcp/fake_mcp_server.py). The fixture interpreter and POSIX
+   process utilities are required."
   (:require [babashka.http-client :as http]
             [charred.api :as json]
             [clojure.java.io :as io]
@@ -26,6 +26,8 @@
             (str/split (or (System/getenv "PATH") "") #":"))
       (throw (ex-info (str "MCP tests require " exe " on PATH") {:executable exe}))))
 
+(defn- fixture-interpreter [] (require-executable "python3"))
+
 (defn- all-dead-within?
   "Wait at most `timeout-ms` for every ProcessHandle in `handles` to stop."
   [handles timeout-ms]
@@ -42,7 +44,7 @@
 (defdescribe mcp-stdio-client-test
              (it "initialize + tools/list + tools/call roundtrip over stdio"
                  (let [py
-                       (require-executable "python3")
+                       (fixture-interpreter)
 
                        f
                        (io/file server-path)
@@ -75,7 +77,7 @@
   ([options f]
    (let [conn (mcp/connect "fake"
                            (merge {:transport :stdio
-                                   :command (require-executable "python3")
+                                   :command (fixture-interpreter)
                                    :args [(.getPath (io/file server-path))]}
                                   options))]
      (try (f conn) (finally (mcp/close conn))))))
@@ -200,7 +202,7 @@
 (defdescribe mcp-stdio-kill-tree-test
              (it "closing a server kills its whole process tree, not just the launcher"
                  (let [py
-                       (require-executable "python3")
+                       (fixture-interpreter)
 
                        sh
                        (require-executable "sh")
@@ -280,8 +282,9 @@
   (it "closes stdout after both a normal connection and a failed handshake"
       ;; JVM dogfooding: twenty connect/close cycles leaked twenty descriptors.
       ;; EOF is not close: runtime-owned pipe descriptors have no GC fallback.
-      (let [py (require-executable "python3")]
-        (doseq [args [[server-path] ["-c" "import time; time.sleep(10)"]]]
+      (let [fake (fixture-interpreter)
+            silent (require-executable "sleep")]
+        (doseq [[command args] [[fake [server-path]] [silent ["10"]]]]
           (let [spawn! process-jail/spawn!
                 started (atom nil)]
 
@@ -291,7 +294,7 @@
                                                        proc))]
                    (try (mcp/close (mcp/connect
                                      "stream-cleanup"
-                                     {:transport :stdio :command py :args args :timeout-ms 500}))
+                                     {:transport :stdio :command command :args args :timeout-ms 500}))
                         (catch clojure.lang.ExceptionInfo e
                           (expect (= :mcp/timeout (:type (ex-data e)))))))
                  (let [^Process proc @started
@@ -787,7 +790,7 @@
       (let [conn
             (mcp/connect "fake"
                          {:transport :stdio
-                          :command (require-executable "python3")
+                          :command (fixture-interpreter)
                           :args [server-path]
                           :elicitation? true})
 
@@ -817,7 +820,7 @@
       (let [together (fn [older-asker newer-asker]
                        (let [conn (mcp/connect "fake"
                                                {:transport :stdio
-                                                :command (require-executable "python3")
+                                                :command (fixture-interpreter)
                                                 :args [server-path]
                                                 :elicitation? true})
                              asked (atom [])
@@ -1294,7 +1297,7 @@
       (let [conn
             (mcp/connect "fake"
                          {:transport :stdio
-                          :command (require-executable "python3")
+                          :command (fixture-interpreter)
                           :args [(.getPath (io/file server-path)) "stateless"]})
 
             names
@@ -1484,7 +1487,7 @@
         conn
         (mcp/connect "fake"
                      {:transport :stdio
-                      :command (require-executable "python3")
+                      :command (fixture-interpreter)
                       :args (into [(.getPath (io/file server-path))] modes)})]
 
     (try [(boolean (:modern? conn))
