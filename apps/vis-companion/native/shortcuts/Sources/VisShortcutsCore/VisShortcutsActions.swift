@@ -47,7 +47,7 @@ public struct VisSentTurn: Equatable {
   public let turnID: String
 }
 
-/// The Shortcut actions, with the same operations and defaults as the Python SDK.
+/// The Shortcut actions, with the shared Vis SDK operations and defaults.
 ///
 /// The App Intents layer only converts parameters and results. Each action that
 /// uses a session saves it as the last session of its machine.

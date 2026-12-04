@@ -778,8 +778,8 @@ const appGroupEntitlements = `<?xml version="1.0" encoding="UTF-8"?>
 
 // App Intents live in the APP target, so `perform()` runs in the app process.
 // One generated file holds the handshake constants of the gateway contract, the
-// tested `native/shortcuts` core (the Swift copy of the Python SDK) and the
-// intents. One file keeps the existing project entry unchanged.
+// tested `native/shortcuts` core, and the intents. The project still has one
+// entry for this file.
 const gatewaySchema = JSON.parse(
   readFileSync(
     join(root, '../../packages/vis-contract/resources/vis-contract/schema/gateway.json'),

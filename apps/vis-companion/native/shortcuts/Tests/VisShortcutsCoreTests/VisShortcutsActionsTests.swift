@@ -20,7 +20,7 @@ final class VisShortcutsActionsTests: XCTestCase {
   }
 
   func turn(_ status: String, _ answer: String?) -> String {
-    let content = answer.map { #"[{"type": "prose", "markdown": \#(VisJSON.string($0).pythonText)}]"# } ?? "[]"
+    let content = answer.map { #"[{"type": "prose", "markdown": \#(VisJSON.string($0).orderedJSONText)}]"# } ?? "[]"
     return #"{"turn_id": "t", "status": "\#(status)", "content": \#(content)}"#
   }
 
@@ -81,7 +81,7 @@ final class VisShortcutsActionsTests: XCTestCase {
     gateway(answers: [#"{"city": 3}"#, #"{"city": "Paris"}"#])
     let schema = #"{"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}"#
     let result = try await actions.run("Capital of France?", session: .id("s1"), responseSchema: schema)
-    XCTAssertEqual(result.value?.pythonText, #"{"city": "Paris"}"#)
+    XCTAssertEqual(result.value?.orderedJSONText, #"{"city": "Paris"}"#)
     let submits = StubGateway.calls.filter { $0.url.path.hasSuffix("/turns") }
     XCTAssertEqual(submits.count, 2)
     XCTAssertTrue(submits[0].body?["request"]?.stringValue?.contains("Capital of France?") == true)

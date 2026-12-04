@@ -4,7 +4,7 @@ import UIKit
 // The App Intents of the Companion. `scripts/ios-prepare.mjs` puts this file
 // after `VisGatewayHandshake` and the `VisShortcutsCore` sources, in one file of
 // the app target. Each action only converts values: `VisShortcutsActions` does
-// the work, with the operations and defaults of the Python SDK.
+// the work, with the shared Vis SDK operations and defaults.
 
 @available(iOS 16.0, *)
 func visActions() -> VisShortcutsActions {
@@ -249,7 +249,7 @@ struct AskVisIntent: AppIntent {
         responseSchema: responseSchema, maxCorrections: maxCorrections,
         timeout: TimeInterval(timeout))
     }
-    let answer = result.value?.pythonText ?? result.text ?? ""
+    let answer = result.value?.orderedJSONText ?? result.text ?? ""
     return .result(value: answer, dialog: "\(answer)")
   }
 }

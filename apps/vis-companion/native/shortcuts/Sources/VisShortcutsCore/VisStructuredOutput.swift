@@ -133,7 +133,7 @@ struct VisSchemaValidator {
         }
         if case .bool(false) = expected {
           if !extras.isEmpty {
-            let names = extras.map { Self.pythonRepr($0.0) }.joined(separator: ", ")
+            let names = extras.map { Self.quoteDiagnosticString($0.0) }.joined(separator: ", ")
             let verb = extras.count == 1 ? "was" : "were"
             fail(
               keyword, expected,
@@ -298,7 +298,7 @@ struct VisSchemaValidator {
     return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
   }
 
-  static func pythonRepr(_ text: String) -> String {
+  static func quoteDiagnosticString(_ text: String) -> String {
     let quote = text.contains("'") && !text.contains("\"") ? "\"" : "'"
     var out = quote
     for scalar in text.unicodeScalars {
@@ -422,7 +422,7 @@ struct VisSchemaValidator {
 /// and correction prompts are the SDK's prompts, with the same schema text.
 public struct VisResponseContract {
   public let schema: VisJSON
-  /// The schema in Python `json.dumps(schema, ensure_ascii=False)` form.
+  /// The schema in ordered JSON text, as it appears in the prompts.
   public let schemaText: String
   public let showInput: Bool
   let validator: VisSchemaValidator
@@ -452,11 +452,11 @@ public struct VisResponseContract {
     if let reference = Self.externalReferences(schema).first {
       throw VisSchemaError(
         message:
-          "response schema must be self-contained; unsupported reference \(VisSchemaValidator.pythonRepr(reference))"
+          "response schema must be self-contained; unsupported reference \(VisSchemaValidator.quoteDiagnosticString(reference))"
       )
     }
     self.schema = schema
-    self.schemaText = schema.pythonText
+    self.schemaText = schema.orderedJSONText
     self.showInput = showInput
     self.validator = VisSchemaValidator(root: schema)
   }

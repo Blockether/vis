@@ -2,9 +2,7 @@ import XCTest
 
 @testable import VisShortcutsCore
 
-/// The Swift response contract must give the SDK's prompts and problems.
-///
-/// `scripts/sdk_parity.py` writes the fixture from the Python SDK.
+/// Check the structured response contract against the SDK parity fixture.
 final class StructuredOutputParityTests: XCTestCase {
   func fixture() throws -> VisJSON {
     let url = try XCTUnwrap(
@@ -12,7 +10,7 @@ final class StructuredOutputParityTests: XCTestCase {
     return try VisJSON.parse(String(contentsOf: url, encoding: .utf8))
   }
 
-  func testPromptsAndProblemsMatchTheSDK() throws {
+  func testPromptsAndProblemsMatchTheFixture() throws {
     let cases = try XCTUnwrap(fixture()["cases"]?.arrayValue)
     XCTAssertFalse(cases.isEmpty)
     for item in cases {
@@ -82,8 +80,8 @@ final class StructuredOutputParityTests: XCTestCase {
       ])
   }
 
-  func testJSONTextKeepsOrderAndPythonFormatting() throws {
+  func testJSONTextKeepsOrderSpacingAndNumberFormat() throws {
     let value = try VisJSON.parse(#"{"b": 1.0, "a": [true, null, "é\n"], "c": 10000000000000000.0}"#)
-    XCTAssertEqual(value.pythonText, #"{"b": 1.0, "a": [true, null, "é\n"], "c": 1e+16}"#)
+    XCTAssertEqual(value.orderedJSONText, #"{"b": 1.0, "a": [true, null, "é\n"], "c": 1e+16}"#)
   }
 }

@@ -1,10 +1,7 @@
 import Foundation
 
-/// One JSON value that keeps member order and the integer or number kind.
-///
-/// The SDK reads answers with `json.loads` and strict hooks. This type and
-/// `VisJSON.parse` give the same results: duplicate members, non-finite
-/// numbers and the Python error messages.
+/// One JSON value that keeps member order and distinguishes integers from other numbers.
+/// `VisJSON.parse` uses the error messages of the structured response contract.
 public indirect enum VisJSON {
   case null
   case bool(Bool)
@@ -15,7 +12,7 @@ public indirect enum VisJSON {
   case array([VisJSON])
   case object([(String, VisJSON)])
 
-  /// The JSON Schema type name, as the SDK's `_json_type` gives it.
+  /// The JSON Schema type name for this value.
   public var typeName: String {
     switch self {
     case .null: return "null"
@@ -67,18 +64,19 @@ public indirect enum VisJSON {
     members?.first(where: { $0.0 == key })?.1
   }
 
-  /// Compact text in Python `json.dumps(value, ensure_ascii=False)` form.
-  public var pythonText: String {
+  /// JSON text that keeps member order and non-ASCII characters, with one
+  /// space after each comma and colon and no line breaks between values.
+  public var orderedJSONText: String {
     switch self {
     case .null: return "null"
     case .bool(let flag): return flag ? "true" : "false"
     case .integer(let digits): return VisJSON.canonicalInteger(digits)
-    case .number(let value): return VisJSON.pythonFloat(value)
+    case .number(let value): return VisJSON.formatNumber(value)
     case .string(let text): return VisJSON.quote(text)
     case .array(let items):
-      return "[" + items.map(\.pythonText).joined(separator: ", ") + "]"
+      return "[" + items.map(\.orderedJSONText).joined(separator: ", ") + "]"
     case .object(let members):
-      return "{" + members.map { VisJSON.quote($0.0) + ": " + $0.1.pythonText }
+      return "{" + members.map { VisJSON.quote($0.0) + ": " + $0.1.orderedJSONText }
         .joined(separator: ", ") + "}"
     }
   }
@@ -110,7 +108,7 @@ public indirect enum VisJSON {
     return negative ? "-" + text : text
   }
 
-  static func pythonFloat(_ value: Double) -> String {
+  static func formatNumber(_ value: Double) -> String {
     if value == value.rounded(), abs(value) < 1e16 {
       return String(format: "%.1f", value)
     }
@@ -161,7 +159,7 @@ public func visJSONEqual(_ left: VisJSON, _ right: VisJSON) -> Bool {
   }
 }
 
-/// A syntax error with the position fields of Python's `json.JSONDecodeError`.
+/// A JSON syntax error with the location of the error in the input text.
 public struct VisJSONSyntaxError: Error, Equatable {
   public let message: String
   /// Code point offset in the text.
@@ -176,7 +174,7 @@ public struct VisJSONValueError: Error, Equatable {
 }
 
 extension VisJSON {
-  /// Parse one JSON text like the SDK's strict `json.loads`.
+  /// Parse one JSON value with the structured response rules.
   ///
   /// Throws `VisJSONSyntaxError` for a syntax error and `VisJSONValueError`
   /// for a duplicate member, a non-finite number or a value nested too deeply.
@@ -400,7 +398,7 @@ extension VisJSON {
         }
         if text[index] == "}" {
           index += 1
-          // Python's object hook sees the members only after the whole object parsed.
+          // Check for duplicate members only after the object parses.
           if let duplicate {
             throw VisJSONValueError(
               message: "object has duplicate member \(visBrief(.string(duplicate)))")
@@ -456,5 +454,5 @@ public func visShorten(_ text: String, _ limit: Int = 300) -> String {
 
 /// A short JSON rendering of a value, like the SDK's `_brief`.
 public func visBrief(_ value: VisJSON) -> String {
-  visShorten(value.pythonText, 80)
+  visShorten(value.orderedJSONText, 80)
 }

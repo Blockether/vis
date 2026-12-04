@@ -16,7 +16,7 @@ final class LiveGatewayTests: XCTestCase {
     }
     let defaults = UserDefaults(suiteName: "vis-shortcuts-live-\(UUID().uuidString)")!
     let machine = VisJSON.object([("url", .string(url)), ("token", .string(token)), ("label", .string("fixture"))])
-    defaults.set(VisJSON.array([machine]).pythonText, forKey: VisConnections.connectionsKey)
+    defaults.set(VisJSON.array([machine]).orderedJSONText, forKey: VisConnections.connectionsKey)
     let protocolVersion = Int(env["VIS_SHORTCUTS_LIVE_PROTOCOL"] ?? "") ?? 18
     actions = VisShortcutsActions(
       protocolVersion: protocolVersion, minGatewayProtocol: protocolVersion, defaults: defaults)
@@ -37,7 +37,7 @@ final class LiveGatewayTests: XCTestCase {
       "Name the capital of France", session: .last, model: "sdk-fixture/sdk-test",
       responseSchema: schema, timeout: 120)
     XCTAssertEqual(structured.sessionID, plain.sessionID)
-    XCTAssertEqual(structured.value?.pythonText, #"{"city": "Paris"}"#)
+    XCTAssertEqual(structured.value?.orderedJSONText, #"{"city": "Paris"}"#)
 
     let sent = try await actions.send("Say the plain fixture answer", session: .last)
     XCTAssertEqual(sent.sessionID, plain.sessionID)
