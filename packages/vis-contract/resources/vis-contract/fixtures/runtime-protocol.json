@@ -1,20 +1,20 @@
 {
   "valid": {
-    "Inspect a package without a declaration": {
+    "Inspect a package with a declaration": {
       "definition": "inspect_request",
       "value": {
         "root": "/work/example",
-        "declaration": null,
-        "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}}
+        "declaration": {"name": "Example"},
+        "implementation": "example/extension.ex#echo"
       }
     },
-    "Report the entry and declaration": {
+    "Report package problems": {
       "definition": "inspect_reply",
-      "value": {"ok": true, "entry": "example/extension.ex", "declaration": {"name": "Example"}, "problems": []}
+      "value": {"ok": true, "problems": ["The entry is missing."]}
     },
     "Request package files": {
       "definition": "files_request",
-      "value": {"root": "/work/example", "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}}}
+      "value": {"root": "/work/example", "implementation": "example/extension.ex"}
     },
     "Report package files": {"definition": "files_reply", "value": {"ok": true, "paths": ["example/extension.ex", "example/lib"]}},
     "Prepare a package snapshot": {
@@ -23,7 +23,7 @@
         "snapshot": "/snapshot/example",
         "out_dir": "/out",
         "cache_dir": "/cache",
-        "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}}
+        "implementation": "example/extension.ex#entry/../detail#echo"
       }
     },
     "Report prepared data and artifacts": {
@@ -55,13 +55,18 @@
         "op": "bind",
         "package_dir": "/work/example",
         "declaration": {"name": "Example"},
-        "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}},
+        "implementation": "example/extension.ex#echo",
         "prepared": {"artifacts": ["cache/result"]}
       }
     },
-    "Report the bound tools and requested grants": {
+    "Report bound tools with no additions": {"definition": "bind_result", "value": {"bound": ["echo"]}},
+    "Report bound tools, requested grants and prompt text": {
       "definition": "bind_result",
-      "value": {"bound": ["echo"], "grants": [{"path": "/work/input", "mode": "read", "reason": "Read the input."}]}
+      "value": {
+        "bound": ["echo"],
+        "grants": [{"path": "/work/input", "mode": "read", "reason": "Read the input."}],
+        "prompt": "Use echo to return a message."
+      }
     },
     "Call a tool with one argument object": {
       "definition": "call_request",
@@ -130,10 +135,25 @@
     }
   },
   "invalid": {
-    "Inspect requires declaration or null": {
+    "Inspect requires a declaration": {
       "definition": "inspect_request",
       "rule": "required",
-      "value": {"root": "/work/example", "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}}}
+      "value": {"root": "/work/example", "implementation": "example/extension.ex#echo"}
+    },
+    "Inspect cannot accept a null declaration": {
+      "definition": "inspect_request",
+      "rule": "type",
+      "value": {"root": "/work/example", "declaration": null, "implementation": "example/extension.ex#echo"}
+    },
+    "Inspect cannot return a declaration": {
+      "definition": "inspect_reply",
+      "rule": "additionalProperties",
+      "value": {"ok": true, "declaration": {"name": "Example"}, "problems": []}
+    },
+    "Inspect cannot return an entry": {
+      "definition": "inspect_reply",
+      "rule": "additionalProperties",
+      "value": {"ok": true, "entry": "example/extension.ex", "problems": []}
     },
     "Files cannot select a parent directory": {"definition": "files_reply", "rule": "pattern", "value": {"ok": true, "paths": ["dir//../outside"]}},
     "Prepare artifacts cannot use an absolute path": {
@@ -142,10 +162,50 @@
       "value": {"ok": true, "prepared": {}, "artifacts": ["/out/file"]}
     },
     "Prepared data cannot be a list": {"definition": "prepare_reply", "rule": "type", "value": {"ok": true, "prepared": [], "artifacts": []}},
-    "Implementation data cannot be a string": {
+    "An implementation cannot be an object": {
       "definition": "files_request",
       "rule": "type",
-      "value": {"root": "/work/example", "implementation": "example"}
+      "value": {"root": "/work/example", "implementation": {"entry": "example/extension.ex"}}
+    },
+    "An implementation path cannot be absolute": {
+      "definition": "files_request",
+      "rule": "pattern",
+      "value": {"root": "/work/example", "implementation": "/example/extension.ex#echo"}
+    },
+    "An implementation path cannot start with a drive": {
+      "definition": "files_request",
+      "rule": "pattern",
+      "value": {"root": "/work/example", "implementation": "C:example/extension.ex"}
+    },
+    "An implementation path cannot contain a parent segment": {
+      "definition": "files_request",
+      "rule": "pattern",
+      "value": {"root": "/work/example", "implementation": "example//../extension.ex"}
+    },
+    "An implementation path cannot end in a parent segment": {
+      "definition": "files_request",
+      "rule": "pattern",
+      "value": {"root": "/work/example", "implementation": "example/..#echo"}
+    },
+    "An implementation path is required before a fragment": {
+      "definition": "files_request",
+      "rule": "pattern",
+      "value": {"root": "/work/example", "implementation": "#echo"}
+    },
+    "An implementation fragment cannot be empty": {
+      "definition": "files_request",
+      "rule": "pattern",
+      "value": {"root": "/work/example", "implementation": "example/extension.ex#"}
+    },
+    "An implementation fragment cannot contain a control character": {
+      "definition": "files_request",
+      "rule": "pattern",
+      "value": {"root": "/work/example", "implementation": "example/extension.ex#echo\u0085"}
+    },
+    "The bind prompt must be a string": {
+      "definition": "bind_result",
+      "rule": "type",
+      "value": {"bound": ["echo"], "prompt": []}
     },
     "A package tool failure cannot hold success fields": {
       "definition": "package_error",

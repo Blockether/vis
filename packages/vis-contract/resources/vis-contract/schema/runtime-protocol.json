@@ -16,7 +16,7 @@
       "maxProperties": 3,
       "properties": {
         "root": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
-        "declaration": {"anyOf": [{"$ref": "#/$defs/declaration"}, {"type": "null"}]},
+        "declaration": {"$ref": "#/$defs/declaration"},
         "implementation": {"$ref": "#/$defs/implementation"}
       },
       "required": ["root", "declaration", "implementation"]
@@ -24,14 +24,12 @@
     "inspect_reply": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 4,
+      "maxProperties": 2,
       "properties": {
         "ok": {"const": true},
-        "entry": {"$ref": "runtime-package.json#/$defs/relative_path"},
-        "declaration": {"$ref": "#/$defs/declaration"},
         "problems": {"$ref": "#/$defs/problems"}
       },
-      "required": ["ok", "entry", "problems"]
+      "required": ["ok", "problems"]
     },
     "files_request": {
       "type": "object",
@@ -311,10 +309,16 @@
     "bind_result": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 2,
+      "maxProperties": 3,
       "properties": {
         "bound": {"$ref": "#/$defs/names"},
-        "grants": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/grant"}}
+        "grants": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/grant"}},
+        "prompt": {
+          "type": "string",
+          "maxLength": 16384,
+          "x-vis-max-bytes": 16384,
+          "description": "Text to add to the common prompt when this implementation serves the session. The host checks the UTF-8 byte limit."
+        }
       },
       "required": ["bound"]
     },
@@ -452,8 +456,10 @@
       "description": "The host validates this object against the shared declaration schema."
     },
     "implementation": {
-      "$ref": "#/$defs/json_object",
-      "description": "An opaque JSON object. The host checks its encoded byte size. The runtime package supplies its schema."
+      "type": "string",
+      "maxLength": 2049,
+      "pattern": "^(?!/|[A-Za-z]:|(?:[^/#]*/)*\\.\\.(?:/|#|$))[^#\\\\\\x00-\\x1f\\x7f]{1,1024}(?:#[^\\x00-\\x1f\\x7f-\\x9f]{1,1024})?$(?![\\s\\S])",
+      "description": "Use a path relative to the package root, followed by an optional # and a fragment. Each part has at most 1024 characters. The path follows the relative_path rules and cannot contain #. The host does not read the fragment."
     },
     "prepared": {
       "$ref": "#/$defs/json_object",

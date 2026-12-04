@@ -23,8 +23,7 @@
    "protocol_version" 1
    "roles" ["extension"]
    "commands" {"package" ["${runtime_dir}/run" "${package_dir}"]
-               "extension" ["run" "${control_socket}"]}
-   "extension" {"markers" ["entry.example"] "implementation_schema" "implementation.json"}})
+               "extension" ["run" "${control_socket}"]}})
 
 (def ^:private script
   "#!/bin/sh

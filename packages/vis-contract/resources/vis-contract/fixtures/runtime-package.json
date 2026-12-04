@@ -12,8 +12,7 @@
         "commands": {
           "package": ["${runtime_dir}/bin/example", "package-tool"],
           "extension": ["${runtime_dir}/bin/example", "${control_socket}"]
-        },
-        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
+        }
       }
     },
     "Session role only": {
@@ -47,7 +46,6 @@
           "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
           "session": ["${runtime_dir}/bin/example", "${control_socket}"]
         },
-        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"},
         "platforms": {
           "windows-x64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
           "darwin-arm64": {"commands": {}}
@@ -148,8 +146,7 @@
         "language": "example",
         "protocol_version": 1,
         "roles": ["extension"],
-        "commands": {"extension": ["${runtime_dir}/bin/example", "${control_socket}"]},
-        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
+        "commands": {"extension": ["${runtime_dir}/bin/example", "${control_socket}"]}
       }
     },
     "The extension role needs an extension command": {
@@ -162,8 +159,7 @@
         "language": "example",
         "protocol_version": 1,
         "roles": ["extension"],
-        "commands": {"package": ["${runtime_dir}/bin/example", "package-tool"]},
-        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
+        "commands": {"package": ["${runtime_dir}/bin/example", "package-tool"]}
       }
     },
     "The session role needs a session command": {
@@ -252,8 +248,7 @@
           "package": ["${runtime_dir}/bin/example", "package-tool"],
           "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
           "session": ["${runtime_dir}/bin/example", "${control_socket}"]
-        },
-        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
+        }
       }
     },
     "An override cannot add a command for an absent role": {
@@ -309,7 +304,6 @@
           "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
           "session": ["${runtime_dir}/bin/example", "${control_socket}"]
         },
-        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"},
         "platforms": {
           "windows-x64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
           "darwin-arm64": {"commands": {}}
@@ -326,8 +320,8 @@
         }
       }
     },
-    "The implementation schema path cannot be absolute": {
-      "rule": "pattern",
+    "The descriptor cannot have an extension section": {
+      "rule": "additionalProperties",
       "value": {
         "descriptor_version": 1,
         "id": "example",
@@ -340,7 +334,7 @@
           "package": ["${runtime_dir}/bin/example", "package-tool"],
           "extension": ["${runtime_dir}/bin/example", "${control_socket}"]
         },
-        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "/tmp/schema.json"}
+        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
       }
     },
     "The description path cannot start with a drive": {

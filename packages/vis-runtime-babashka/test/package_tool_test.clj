@@ -9,6 +9,8 @@
 
 (def ^:private descriptor (json/parse-string (slurp "vis-runtime.json")))
 
+(def ^:private implementation "babashka/extension.bb#ns")
+
 (defn- tool!
   [op request]
   (let [exe (-> (ProcessHandle/current) .info .command (.orElse nil))
@@ -39,13 +41,13 @@
       (fixture! *root* "{:paths [\"src\" \"../shared/sub\" \"../shared\"]}")
       (fs/create-dirs (fs/path *root* "shared/sub"))
       (expect (= {:ok true :paths ["babashka" "shared"]}
-                 (tool! "files" {:root (str *root*) :implementation {}}))))
+                 (tool! "files" {:root (str *root*) :implementation implementation}))))
 
   (it "omits private names when the classpath includes the package root"
       (fixture! *root* "{:paths [\"..\"]}")
       (doseq [name [".git" "deps" "shared"]] (fs/create-dir (fs/path *root* name)))
       (expect (= {:ok true :paths ["babashka" "shared"]}
-                 (tool! "files" {:root (str *root*) :implementation {}}))))
+                 (tool! "files" {:root (str *root*) :implementation implementation}))))
 
   (it "rejects malformed configuration and paths outside the package"
       (doseq [[settings error] [["{:paths \"src\"}" "invalid-config"]
@@ -56,23 +58,23 @@
                                 ["{:paths [\"missing\"]}" "invalid-path"]
                                 [(pr-str {:paths (vec (repeat 257 "src"))}) "invalid-config"]]]
         (fixture! *root* settings)
-        (let [reply (tool! "files" {:root (str *root*) :implementation {}})]
+        (let [reply (tool! "files" {:root (str *root*) :implementation implementation})]
           (expect (= false (:ok reply)))
           (expect (= error (get-in reply [:error :code]))))))
 
   (it "rejects symbolic links in a path and in a copied directory"
       (fixture! *root* "{:paths [\"link/../src\"]}")
       (fs/create-sym-link (fs/path *root* "babashka/link") (fs/path *root* "babashka/src"))
-      (expect (= "invalid-path" (get-in (tool! "files" {:root (str *root*) :implementation {}}) [:error :code])))
+      (expect (= "invalid-path" (get-in (tool! "files" {:root (str *root*) :implementation implementation}) [:error :code])))
       (fixture! *root* "{}")
-      (expect (= "invalid-path" (get-in (tool! "files" {:root (str *root*) :implementation {}}) [:error :code])))))
+      (expect (= "invalid-path" (get-in (tool! "files" {:root (str *root*) :implementation implementation}) [:error :code])))))
 
 (defn- prepare-request!
   [root settings]
   (let [snapshot (fixture! (fs/path root "snapshot") settings)
         out (fs/create-dirs (fs/path root "out"))
         cache (fs/create-dirs (fs/path root "cache"))]
-    {:snapshot (str snapshot) :out_dir (str out) :cache_dir (str cache) :implementation {}}))
+    {:snapshot (str snapshot) :out_dir (str out) :cache_dir (str cache) :implementation implementation}))
 
 (defn- cache-jar!
   [cache]
@@ -122,6 +124,9 @@
                    (get-in (tool! "prepare" (assoc request :out_dir snapshot)) [:error :code]))))))
 
 (defdescribe request-envelope
+  (it "rejects an implementation object"
+      (let [request {:root (str (fixture! *root* "{}")) :implementation {}}]
+        (expect (= "invalid-request" (get-in (tool! "files" request) [:error :code])))))
   (it "rejects more than one object and operations not implemented yet"
       (expect (= "invalid-request" (get-in (tool! "files" "{} {}") [:error :code])))
       (expect (= "unsupported-operation" (get-in (tool! "inspect" {}) [:error :code])))))

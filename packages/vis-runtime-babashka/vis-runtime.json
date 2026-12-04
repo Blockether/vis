@@ -54,12 +54,5 @@
       "prepare": "proxy",
       "extension": "policy"
     }
-  },
-  "extension": {
-    "markers": [
-      "babashka/extension.bb",
-      "babashka/bb.edn"
-    ],
-    "implementation_schema": "schema/implementation.json"
   }
 }

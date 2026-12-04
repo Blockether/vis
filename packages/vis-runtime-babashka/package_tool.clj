@@ -239,8 +239,11 @@
           request (try (let [[request :as values] (take 2 (json/parsed-seq *in*))]
                          (when (= 1 (count values)) request))
                        (catch Exception _ nil))]
-      (when-not (and (map? request) (map? (get request "implementation")))
-        (fail! "invalid-request" "Give one JSON object with an implementation map on standard input."))
+      (when-not (map? request)
+        (fail! "invalid-request" "Give one JSON object on standard input."))
+      (let [implementation (get request "implementation")]
+        (when-not (and (string? implementation) (not (str/blank? implementation)))
+          (fail! "invalid-request" "Give an implementation path with an optional fragment.")))
       (assoc (run request) :ok true))
     (catch Exception e
       (let [code (:code (ex-data e))]

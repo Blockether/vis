@@ -44,4 +44,24 @@
   (it "limits open runtime IDs to 40 characters"
       (let [long-id (apply str (repeat 40 "a"))]
         (expect (document/valid? "runtime-package" "runtime_id" long-id))
-        (expect (not (document/valid? "runtime-package" "runtime_id" (str long-id "a")))))))
+        (expect (not (document/valid? "runtime-package" "runtime_id" (str long-id "a"))))))
+  (it "limits each part of an implementation to 1024 characters"
+      (let [part (apply str (repeat 1024 "a"))]
+        (expect (document/valid? "runtime-protocol" "implementation" part))
+        (expect (document/valid? "runtime-protocol" "implementation" (str part "#" part)))
+        (expect (not (document/valid? "runtime-protocol" "implementation" (str part "a#entry"))))
+        (expect (not
+                  (document/valid? "runtime-protocol" "implementation" (str "entry#" part "a"))))))
+  (it "publishes the bind prompt byte limit and rejects an overlong string"
+      (let [limit
+            (get-in (document/schema-document "runtime-protocol")
+                    ["$defs" "bind_result" "properties" "prompt" "x-vis-max-bytes"])
+
+            prompt
+            (apply str (repeat limit "a"))]
+
+        (expect (= 16384 limit))
+        (expect (document/valid? "runtime-protocol" "bind_result" {"bound" [] "prompt" prompt}))
+        (expect (not (document/valid? "runtime-protocol"
+                                      "bind_result"
+                                      {"bound" [] "prompt" (str prompt "a")}))))))

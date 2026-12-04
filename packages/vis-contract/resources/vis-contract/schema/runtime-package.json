@@ -5,7 +5,7 @@
   "description": "The vis-runtime.json file at the root of a runtime package.",
   "type": "object",
   "additionalProperties": false,
-  "maxProperties": 12,
+  "maxProperties": 11,
   "properties": {
     "descriptor_version": {"const": 1},
     "id": {"$ref": "#/$defs/runtime_id"},
@@ -33,7 +33,6 @@
       }
     },
     "sandbox": {"$ref": "#/$defs/sandbox"},
-    "extension": {"$ref": "#/$defs/extension"},
     "session": {"$ref": "#/$defs/session"}
   },
   "required": [
@@ -60,9 +59,8 @@
     },
     {
       "if": {"properties": {"roles": {"contains": {"const": "extension"}}}},
-      "then": {"required": ["extension"], "properties": {"commands": {"required": ["package", "extension"]}}},
+      "then": {"properties": {"commands": {"required": ["package", "extension"]}}},
       "else": {
-        "not": {"required": ["extension"]},
         "properties": {
           "commands": {"not": {"anyOf": [{"required": ["package"]}, {"required": ["extension"]}]}},
           "platforms": {
@@ -131,16 +129,6 @@
           }
         }
       }
-    },
-    "extension": {
-      "type": "object",
-      "additionalProperties": false,
-      "maxProperties": 2,
-      "properties": {
-        "markers": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/relative_path"}, "uniqueItems": true},
-        "implementation_schema": {"$ref": "#/$defs/relative_path"}
-      },
-      "required": ["markers", "implementation_schema"]
     },
     "session": {
       "type": "object",
