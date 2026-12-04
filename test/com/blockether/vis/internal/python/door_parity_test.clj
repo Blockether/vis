@@ -448,7 +448,7 @@
     :rows #{:ls-pages}
     :answer {"error" "VisToolError"
              "message" (str "vis.tools: no active tool is named `ls` in this session; pass the "
-                            "name py3 calls, such as `alias_name` or `alias.method`")
+                            "tool name, such as `alias_name` or `alias.method`")
              "printed" ""}
     :reason
     "`ls` is a shim of the sandbox, not a tool of the session, so `vis.tools` has no `ls`."}
