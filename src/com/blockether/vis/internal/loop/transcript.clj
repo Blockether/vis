@@ -2283,18 +2283,11 @@
                                                   (keep form-wire-text (:forms-vec wire-rec))))))))
 
 (defn- measured-iteration-tokens
-  "`{pos tokens}` for the visible projection, tokenized from the canonical messages
-   the next request will carry.
-
-   `conversation-suffix-groups` keeps the one render attributed by iteration, so the
-   count includes assistant thinking/prose/tool calls, matching tool results, message
-   envelopes and image geometry. The no-describer arity keeps pricing offline."
-  [model replay-target wire-iters]
+  "Price exactly the rendered messages attributed to each iteration, including envelopes and images."
+  [model groups]
   (into {}
-        (map (fn [[pos msgs]]
-               [pos (messages-wire-tokens model msgs)]))
-        (perf/timed :context/iter-universe-render
-                    (conversation-suffix-groups wire-iters replay-target))))
+        (map (fn [[pos msgs]] [pos (messages-wire-tokens model msgs)]))
+        groups))
 
 (defn- estimated-boundary-tokens
   "Tokenizer-backed fallback for a turn boundary before its model is resolved."
@@ -2325,7 +2318,12 @@
            (when (util/non-blank-string? (:model pricing)) (:model pricing))
 
            measured
-           (when model (measured-iteration-tokens model (:replay-target pricing) visible))
+           (when model
+              (measured-iteration-tokens
+                model
+                (or (:groups pricing)
+                    (perf/timed :context/iter-universe-render
+                                (conversation-suffix-groups visible (:replay-target pricing))))))
 
            ;; What a fold of this entry REMOVES from the wire. An already-collapsed
            ;; record has nothing left to remove — the render would still price its gist
@@ -3192,6 +3190,33 @@
         (conversation-suffix (conversation-trailer-for-base trailer-iters (:resumed? base))
                              replay-target
                              options)))
+
+(defn priced-conversation
+  "Stamp fold weights and build the provider request. Share groups when both use the same history and images."
+  [ctx-atom raw-trailer trailer base target options]
+  (let [visible (perf/timed :context/trailer-for-base
+                            (conversation-trailer-for-base trailer (:resumed? base)))
+        model (:model target)
+        ;; A blind target can receive descriptions that offline prices do not see.
+        share? (and ctx-atom
+                    (util/non-blank-string? model)
+                    (identical? visible trailer)
+                    (or (not (:describe-images options))
+                        (not-any? (fn [[_ rec]]
+                                    (or (seq (:attachments rec)) (seq (:reinspect-attachments rec))))
+                                  visible)))
+        groups (perf/timed :context/iter-universe
+                           (let [groups (when share?
+                                          (perf/timed :context/iter-universe-render
+                                                      (conversation-suffix-groups visible target)))]
+                             (stamp-iter-universe! ctx-atom raw-trailer trailer
+                                                   {:model model :replay-target target :groups groups})
+                             groups))]
+    {:trailer visible
+     :messages (perf/timed :context/conversation
+                           (into (vec (:messages base))
+                                 (mapcat second)
+                                 (or groups (conversation-suffix-groups visible target options))))}))
 
 (defn request-fold-estimator
   "Price the before/after request projections, including carried prefixes and replacement gists.

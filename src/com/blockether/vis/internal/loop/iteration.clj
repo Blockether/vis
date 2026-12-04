@@ -3179,42 +3179,23 @@
         (perf/timed :context/apply-summaries
                     (transcript/apply-summaries trailer-iters transport-summaries))
 
-        ;; Canonical history stays intact; folds affect only the provider projection. Each
-        ;; iteration appends its assistant replay and result, including any context change.
-        ;; One stamp records the raw universe and prices the visible projection.
-        _visible-iter-state
-        (perf/timed :context/iter-universe
-                    (transcript/stamp-iter-universe! (:ctx-atom environment)
-                                                     trailer-iters
-                                                     summarized-trailer-iters
-                                                     {:model (:model replay-target)
-                                                      :replay-target replay-target}))
-
-        ;; An exact carried request already contains every completed prior
-        ;; turn. Keep only live-turn growth until a fold changes the ledger;
-        ;; that one semantic rewrite switches to the canonical base, whose
-        ;; trailer carries the whole conversation again.
-        visible-trailer-iters
-        (perf/timed :context/trailer-for-base
-                    (transcript/conversation-trailer-for-base summarized-trailer-iters
-                                                              (:resumed? message-base)))
-
         conversation-options
         {:describe-images
          (transcript/replay-image-describer environment user-request (:provider replay-target))}
 
-        ;; Every render AFTER this one — each fold-search candidate, an overflow rescue,
-        ;; a fold estimate — re-prices the same trailer. Those recall the descriptions
-        ;; this render paid for: a fold neither drops them nor describes anything again.
+        ;; Every later fold estimate reuses the descriptions this render paid for.
         recall-options
         (transcript/recall-options conversation-options)
 
-        provider-base
-        (perf/timed :context/conversation
-                    (transcript/conversation-messages message-base
-                                                      summarized-trailer-iters
-                                                      replay-target
-                                                      conversation-options))
+        ;; The fold ledger sees raw history; an exact carried prefix hides prior turns
+        ;; from the request until a fold switches it back to the canonical base.
+        {visible-trailer-iters :trailer provider-base :messages}
+        (transcript/priced-conversation (:ctx-atom environment)
+                                        trailer-iters
+                                        summarized-trailer-iters
+                                        message-base
+                                        replay-target
+                                        conversation-options)
 
         message-token-counter
         (prompt/request-token-counter (select-keys pre-resolved-model [:tokenizer]))

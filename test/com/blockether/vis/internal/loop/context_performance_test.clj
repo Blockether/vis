@@ -164,6 +164,48 @@
           (let [before (get-in @context ["engine_iter_weights" "t1/i4"])]
             (transcript/stamp-iter-universe! context changed changed pricing)
             (expect (< (get-in @context ["engine_iter_weights" "t1/i4"]) before))))))
+  (it "shares one render for fold weights and the canonical provider request"
+      (let [entries (history 4)
+            render #'transcript/conversation-suffix-groups
+            base {:messages [{:role "user" :content "Run it"}]}
+            context (atom {})
+            expected-context (atom {})
+            calls (atom [])
+            pricing {:model (:model target) :replay-target target}]
+        (transcript/stamp-iter-universe! expected-context entries entries pricing)
+        (doseq [[source opts n] [[base nil 1]
+                                 [base {:describe-images (fn [_] (throw (ex-info "No images" {})))} 1]
+                                 [(assoc base :resumed? true) nil 2]]]
+          (let [expected (transcript/conversation-messages source entries target opts)]
+            (reset! calls [])
+            (with-redefs-fn {#'transcript/conversation-suffix-groups
+                             (fn
+                               ([trailer target] (render trailer target nil))
+                               ([trailer target opts]
+                                (swap! calls conj trailer)
+                                (render trailer target opts)))}
+              (fn []
+                (let [request (transcript/priced-conversation context entries entries source target opts)]
+                  (expect (= expected (:messages request)))
+                  (expect (= @expected-context @context))
+                  (expect (= n (count @calls))))))))))
+  (it "keeps blind descriptions out of the offline fold weights"
+      (let [entries (assoc-in (history 2) [0 1 :attachments] [{:media-type "image/png"}])
+            target {:model "model"}
+            context (atom {})
+            options {:describe-images identity}
+            offline [[1 [{:role "user" :content "offline"}]]]
+            described [[1 [{:role "user" :content "described"}]]]
+            calls (atom [])]
+        (with-redefs-fn {#'transcript/conversation-suffix-groups
+                         (fn
+                           ([_ _] (swap! calls conj :offline) offline)
+                           ([_ _ opts] (swap! calls conj (:describe-images opts)) described))}
+          (fn []
+            (let [request (transcript/priced-conversation context entries entries {} target options)]
+              (expect (= (second (first described)) (:messages request)))
+              (expect (= [:offline identity] @calls))
+              (expect (pos? (long (get-in @context ["engine_iter_weights" "t1/i1"])))))))))
   (it "counts a long request again without tokenizing its unchanged messages"
       ;; Regression: the request counter kept 512 messages, so a longer history evicted
       ;; each message before its reuse and the whole request was tokenized again.
