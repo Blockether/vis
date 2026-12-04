@@ -407,7 +407,7 @@
           (if (or (percentage-limit-row? row) (not used)) (or left-text used note) used))]
 
     (cond-> {:label (if owned? (str/join " " tail) label)
-             :value (if (:is-unlimited row) usage (or left-text used note "not reported"))
+             :value (if (:is-unlimited row) usage (or left-text used note))
              :summary-text (if usage (str label " " usage) label)
              :is-exhausted (or (limit-row-exhausted? row)
                                (and (nil? (:remaining row))
@@ -455,11 +455,13 @@
         (str window suffix)))))
 
 (defn present-report
-  "Add quota labels, values, and order to the gateway report. Keep the provider data."
+  "Add quota labels, values, and order to the gateway report. Drop the rows that
+   have no reported value: a client shows each row that it gets."
   [provider-label report]
   (when report
     (let [rows
-          (get-in report [:dynamic :limits])
+          (filterv #(some? (:value (quota-presentation provider-label %)))
+                   (get-in report [:dynamic :limits]))
 
           footer
           (or (seq (filter (fn [[_ row]]

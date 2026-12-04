@@ -207,8 +207,8 @@
             display (get-in report [:dynamic :limits 0 :presentation])]
         (expect (= 0 (:percent-left display)))
         (expect (false? (:is-exhausted display)))))
-  (it "ranks an unreported window with a reset after unlimited quotas"
+  (it "drops a window that reports no value, also when it has a reset"
       (let [rows [{:id :reset-only :window {:resets-at-ms 4000}}
                   {:id :unlimited :is-unlimited true}]
             report (lf/present-report "Test" {:dynamic {:limits rows}})]
-        (expect (= [:unlimited :reset-only] (mapv :id (get-in report [:dynamic :limits])))))))
+        (expect (= [:unlimited] (mapv :id (get-in report [:dynamic :limits])))))))

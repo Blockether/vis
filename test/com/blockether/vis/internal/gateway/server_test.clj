@@ -3803,16 +3803,15 @@
           (expect (= 200 (:status response)))
           (expect (provider-contract/report-valid? report))
           (expect (= "0%" (get-in report ["dynamic" "quota_mark"])))
-          (expect (= ["codex-7d" "count" "chat" "codex-5h"] (mapv #(get % "id") rows)))
-          (expect (= [0 1 2 3] (mapv #(get % "rank") display)))
-          (expect (= [0 25 nil nil] (mapv #(get % "percent_left") display)))
-          (expect (= [true false false false] (mapv #(get % "is_exhausted") display)))
-          (expect (= ["0% left" "25% left" "unlimited" "not reported"]
+          (expect (= ["codex-7d" "count" "chat"] (mapv #(get % "id") rows)))
+          (expect (= [0 1 2] (mapv #(get % "rank") display)))
+          (expect (= [0 25 nil] (mapv #(get % "percent_left") display)))
+          (expect (= [true false false] (mapv #(get % "is_exhausted") display)))
+          (expect (= ["0% left" "25% left" "unlimited"]
                      (mapv #(get % "value") display)))
           (expect (= "Codex 7d 0% left" (get-in display [0 "summary_text"])))
-          (expect (= {"rank" 0 "text" "Codex 5h" "group_label" "Codex" "grouped_text" "5h"}
-                     (get-in display [3 "footer"])))
-          (expect (= 1 (get-in display [0 "footer" "rank"]))))))))
+          (expect (= {"rank" 0 "text" "Codex 7d 0%" "group_label" "Codex" "grouped_text" "7d 0%"}
+                     (get-in display [0 "footer"]))))))))
 
 (defdescribe
   models-handler-lists-the-catalog-with-price-and-limits
