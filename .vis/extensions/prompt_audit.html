@@ -9,88 +9,87 @@
 :root { --mono:'JetBrains Mono Variable',ui-monospace,Menlo,monospace; --o-runtime:var(--code-syntax-number); --o-extension:var(--code-syntax-special);
   --o-project:var(--code-success); --o-session:var(--footer-warning); --o-other:var(--code-syntax-keyword) }
 
-:root { --sans:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',system-ui,sans-serif; --surface:var(--input-field-bg); --line:color-mix(in srgb, var(--code-border) 38%, transparent); --r:12px }
-* { box-sizing:border-box }
-body { margin:0; font:14px/22px var(--sans); color:var(--fg); background:var(--bg); -webkit-font-smoothing:antialiased }
-.num { font:500 13px/20px var(--mono); font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap } .dim { color:var(--dim) }
-header { position:sticky; top:0; z-index:2; display:flex; gap:12px; align-items:center; padding:12px 32px;
-  background:color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border-bottom:1px solid var(--line) }
-header .brand { display:flex; align-items:center; gap:10px; margin-right:8px } header img { height:30px; display:block }
-header h1 { font-size:16px; font-weight:650; letter-spacing:-.01em; margin:0 } header .sp { flex:1 }
-.seg { display:inline-flex; padding:3px; gap:2px; border-radius:10px; background:color-mix(in srgb, var(--code-border) 30%, transparent) }
-.seg button { height:30px; padding:0 14px; border:0; border-radius:8px; background:transparent; color:var(--dim); font-weight:550 }
-.seg button:hover:not(.on):not(:disabled) { background:transparent; color:var(--fg) }
-.seg button.on { background:var(--surface); color:var(--fg); box-shadow:0 1px 2px rgb(0 0 0 / .08), 0 0 0 .5px rgb(0 0 0 / .06) }
-.seg button:disabled { opacity:1; cursor:default } .seg:has(button:only-child) { background:transparent; padding:0 } .seg button:only-child { box-shadow:none; border:1px solid var(--line) }
-input, button { font:500 13px/18px var(--sans); height:36px; color:var(--fg); border:1px solid var(--line); background:var(--surface); border-radius:9px }
-input { padding:0 12px; flex:1; min-width:0 } input:focus { outline:none; border-color:var(--fg); box-shadow:0 0 0 3px color-mix(in srgb, var(--fg) 12%, transparent) }
-button { padding:0 14px; cursor:pointer; transition:background .15s } button:hover:not(:disabled) { background:var(--hover) }
-button.primary { background:var(--button-bg); color:var(--button-fg); border-color:transparent } button.primary:hover:not(:disabled) { background:var(--button-bg); opacity:.88 }
-button:disabled { opacity:.4; cursor:default }
-button.icon { width:36px; padding:0; font-size:17px }
-main { padding:28px 32px 80px; max-width:1100px; margin:0 auto }
-.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r); overflow:hidden }
-.summary { padding:20px 22px }
-.total { display:flex; align-items:baseline; gap:8px; margin-bottom:14px }
-.total > b { font:650 30px/36px var(--sans); letter-spacing:-.02em; font-variant-numeric:tabular-nums }
-.bar { display:flex; height:8px; border-radius:99px; overflow:hidden; gap:2px }
-.legend { display:flex; gap:8px 20px; flex-wrap:wrap; margin-top:14px; font-size:13px }
-.legend span { display:inline-flex; align-items:center; gap:7px } .legend i { width:8px; height:8px; border-radius:50% } .legend b { font:500 12px var(--mono) }
-#sum { font-size:12px; margin-top:12px }
-h2 { display:flex; justify-content:space-between; align-items:baseline; font-size:12px; font-weight:600; color:var(--dim); margin:32px 4px 10px }
-h2 .num { font-size:12px }
-.part + .part { border-top:1px solid var(--line) }
-.row { display:flex; gap:12px; align-items:center; min-height:52px; padding:12px 18px; cursor:pointer }
-.row:hover { background:var(--hover) }
-.row .dot { width:8px; height:8px; border-radius:50%; background:var(--c); flex:none }
-.row .t { font-weight:550 } .row .o { flex:1; font:12px var(--mono); color:var(--dim) }
-.row .s { font-size:12px; font-weight:550; padding:1px 8px; border-radius:99px; background:color-mix(in srgb, currentColor 12%, transparent) }
-.row .chev { color:var(--dim); transition:transform .15s; flex:none } .part.open .chev { transform:rotate(90deg) }
-.changed { color:var(--err) } .differs { color:var(--footer-warning) } .new { color:var(--footer-warning) }
-.body { display:none; padding:0 18px 20px 38px } .part.open .body { display:block } .part.open .row { background:transparent }
-.md { line-height:23px; max-width:76ch }
-.md > :first-child { margin-top:0 }
-.md h1, .md h2, .md h3, .md h4 { font-size:14px; line-height:22px; font-weight:650; margin:20px 0 6px; color:var(--fg) }
-.md h1 { font-size:15px } .md p { margin:8px 0 } .md ul, .md ol { margin:8px 0; padding-left:20px } .md li { margin:4px 0 }
-.md code { font:12.5px var(--mono); background:var(--code-bg); padding:1px 5px; border-radius:5px } .md a { color:var(--link-fg) }
-.md pre { background:var(--code-bg); border:1px solid var(--line); border-radius:9px; padding:12px 14px; margin:12px 0; white-space:pre-wrap; word-break:break-word; font:12px/19px var(--mono) }
-.md pre code { padding:0; background:none } .md .sec { margin:20px 0 6px; font:12px/18px var(--mono); color:var(--dim) }
-.only { margin:22px 0 0; padding-top:12px; border-top:1px dashed var(--line); font-size:12px; font-weight:600; color:var(--dim) }
-.decide { display:flex; gap:8px; margin-top:18px; max-width:76ch }
-.dec { font-size:13px; color:var(--dim); margin-top:10px } .dec b { color:var(--fg) }
-#openBox .card { padding:4px 18px }
-table { width:100%; border-collapse:collapse; font-size:13px } td { padding:8px 0; vertical-align:top } tr + tr td { border-top:1px solid var(--line) } td + td { padding-left:14px }
-#err { color:var(--err); font-size:12px }
 
+* { box-sizing:border-box }
+body { margin:0; font:12px/18px var(--mono); color:var(--fg); background:var(--bg); font-variant-ligatures:none; -webkit-text-size-adjust:100% }
+.num { font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap } .dim { color:var(--dialog-hint) } .sp { flex:1 }
+.cap { font-size:10px; line-height:16px; text-transform:uppercase; letter-spacing:.06em; color:var(--dialog-hint) }
+.top { position:sticky; top:0; z-index:2; background:var(--bg) }
+header { display:flex; align-items:center; gap:10px; height:52px; padding:0 16px; border-bottom:1px solid var(--fg) }
+header img { height:36px; display:block }
+header .word { font-size:17px; font-weight:800; letter-spacing:.14em; text-shadow:2px 2px 0 var(--primary) }
+header .title { display:flex; align-items:center; height:24px; padding:0 8px; margin-left:4px; background:var(--hover); font-weight:500; white-space:nowrap }
+.controls { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--fg) }
+.seg { display:flex; padding-left:1px }
+.seg button { position:relative; margin-left:-1px; min-width:64px; background:var(--input-field-bg) }
+.seg button.on { z-index:1; border-color:var(--primary); background:var(--primary); color:var(--primary-fg) }
+.chip { display:inline-flex; align-items:center; min-height:28px; padding:0 10px; border:1px solid var(--fg); background:var(--input-field-bg); font-size:11px; font-weight:700 }
+input, button { font:11px/16px var(--mono); min-height:28px; color:var(--fg); border:1px solid var(--field-edge); border-radius:0; -webkit-appearance:none; appearance:none }
+button { padding:0 12px; background:transparent; cursor:pointer; white-space:nowrap }
+button:hover:not(:disabled):not(.on):not(.primary) { background:color-mix(in srgb, var(--fg) 5%, transparent) }
+button:active:not(:disabled) { transform:scale(.98) } .seg button:active { transform:none }
+button:focus-visible { outline:2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset:0 }
+button.primary { border-color:var(--primary); background:var(--primary); color:var(--primary-fg) }
+button:disabled { border-color:var(--line); background:var(--panel2); color:var(--dim); cursor:default }
+button.icon { display:inline-flex; align-items:center; justify-content:center; width:28px; padding:0; border-color:transparent }
+input { flex:1; min-width:0; padding:0 10px; background:var(--input-field-bg) } input::placeholder { color:var(--dialog-hint) }
+input:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent) }
+.summary { padding:16px }
+.total { display:flex; align-items:baseline; gap:8px; margin-bottom:10px }
+.total > b { font-size:24px; line-height:30px; font-weight:700 }
+.bar { display:flex; height:8px; gap:1px }
+.legend { display:flex; gap:4px 18px; flex-wrap:wrap; margin-top:10px; font-size:11px; line-height:16px }
+.legend span { display:inline-flex; align-items:center; gap:6px } .legend i, .m i { width:8px; height:8px; flex:none } .legend b { font-weight:700 }
+.audit { display:flex; align-items:center; gap:12px; margin-top:14px } .audit .cap { flex:1 }
+h2.band { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:36px; margin:0; padding:0 16px; background:var(--iteration-header-bg);
+  border-top:1px solid var(--line2); border-bottom:1px solid var(--line2); font-size:11px; line-height:16px; font-weight:400 }
+.part { border-bottom:1px solid var(--line) }
+.row { display:grid; grid-template-columns:minmax(0, 1fr) auto 12px; column-gap:12px; align-items:center; min-height:48px; padding:6px 16px; cursor:pointer }
+.row:hover { background:var(--hover) } .part.open > .row { background:color-mix(in srgb, var(--primary) 16%, var(--bg)) }
+.row .t { grid-column:1; overflow-wrap:anywhere }
+.row .m { grid-column:1; display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:10px; line-height:16px; color:var(--dialog-hint) }
+.m i { background:var(--c) }
+.row .num { grid-column:2; grid-row:1 / span 2 } .row svg { grid-column:3; grid-row:1 / span 2; transition:transform .15s } .part.open .row svg { transform:rotate(90deg) }
+.s { font-weight:700; text-transform:uppercase; letter-spacing:.06em } .s::before { content:'· '; color:var(--dialog-hint); font-weight:400 }
+.changed { color:var(--err) } .differs, .new { color:var(--warning) }
+.body { display:none; padding:14px 16px 16px; border-top:1px solid var(--line) } .part.open .body { display:block }
+.md { max-width:88ch } .md > :first-child { margin-top:0 }
+.md h1, .md h2, .md h3, .md h4 { font-size:13px; line-height:20px; font-weight:700; margin:18px 0 6px }
+.md p { margin:8px 0 } .md ul, .md ol { margin:8px 0; padding-left:20px } .md li { margin:3px 0 }
+.md code { background:var(--code-bg); padding:0 3px } .md a { color:var(--link-fg) }
+.md pre { background:var(--code-bg); border:1px solid var(--line2); padding:8px 10px; margin:10px 0; white-space:pre-wrap; word-break:break-word; font:11px/16px var(--mono) }
+.md pre code { padding:0; background:none }
+.md .sec, .only { margin:18px 0 6px; font-size:10px; line-height:16px; text-transform:uppercase; letter-spacing:.06em; color:var(--dialog-hint) }
+.only { padding-top:10px; border-top:1px dashed var(--line2) }
+.decide { display:flex; gap:8px; margin-top:16px; max-width:88ch }
+.dec { font-size:11px; line-height:16px; color:var(--dialog-hint); margin-top:10px } .dec b { color:var(--fg) }
+table { width:100%; border-collapse:collapse; font-size:11px; line-height:16px } td { padding:8px 0 8px 16px; border-bottom:1px solid var(--line); vertical-align:top } td:last-child { padding-right:16px }
+#err { color:var(--err); font-size:10px } #err:empty { display:none }
+
+@media (pointer: coarse) {
+  button, .chip { min-height:32px } button.icon { width:32px }
+  input { min-height:44px; font-size:16px; line-height:20px }
+}
 @media (max-width: 640px) {
-  header { flex-wrap:wrap; gap:8px; padding:10px 16px }
-  header h1 { display:none } header .brand { margin:0 } header img { height:28px }
-  header .sp { display:none } .seg { flex:1 1 0; min-width:0 } .seg:has(button:only-child) { flex:0 0 auto } .row .t { font-weight:500 } .seg button { flex:1; padding:0 6px; font-size:15px }
-  #err:empty { display:none } #err { order:9; flex-basis:100% }
-  header button.icon { order:2 } header button.primary { order:3; flex-basis:100% }
-  input, button { font-size:16px; height:40px }
-  main { padding:16px 16px 60px }
-  .summary { padding:16px 18px } .legend { display:grid; grid-template-columns:1fr 1fr }
-  h2 { margin:26px 4px 8px }
-  .row { display:grid; grid-template-columns:auto 1fr auto auto; gap:2px 10px; padding:12px 14px; min-height:48px }
-  .row .o { display:none } .row .dot { grid-row:1 } .row .num { grid-column:3; grid-row:1 } .row .chev { grid-column:4; grid-row:1 }
-  .row .s { grid-column:2; justify-self:start }
-  .body { padding:0 14px 18px 32px }
+  .audit { flex-wrap:wrap } .audit .cap { flex-basis:100% } .audit button { flex:1 }
   .decide { flex-wrap:wrap } .decide input { flex-basis:100% } .decide button { flex:1 }
 }
 </style>
 </head>
 <body>
-<header><div class="brand"><img id="logo" alt="Vis"><h1>Prompt audit</h1></div><div class="seg" id="runtime"></div><div class="seg" id="role"></div><span class="sp"></span><span id="err"></span>
-  <button class="icon" id="refresh" title="Refresh" aria-label="Refresh">↻</button><button class="primary" id="accept">Accept as audited</button></header>
+<div class="top">
+  <header><img id="logo" alt=""><span class="word">VIS</span><span class="title">Prompt audit</span><span class="sp"></span><span id="err"></span>
+    <button class="icon" id="refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button></header>
+  <div class="controls"><div class="seg" id="runtime"></div><div class="seg" id="role"></div></div>
+</div>
 <main>
-  <section class="card summary">
+  <section class="summary">
     <div class="total"><b id="total"></b><span class="dim">tokens</span></div>
     <div id="bar" class="bar"></div>
     <div id="legend" class="legend"></div>
-    <div id="sum" class="dim"></div>
+    <div class="audit"><span id="sum" class="cap"></span><button class="primary" id="accept">Accept as audited</button></div>
   </section>
-  <div id="openBox"><h2>Open decisions</h2><div class="card"><table id="open"></table></div></div>
+  <div id="openBox"><h2 class="band"><span>Open decisions</span></h2><table id="open"></table></div>
   <div id="parts"></div>
 </main>
 <script>
@@ -103,6 +102,7 @@ $('logo').src = '/logo.png?t=' + encodeURIComponent(TOKEN);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => Number(n).toLocaleString('en-US');
 let state = null, current = null, rows = []; const pick = {};
+const CHEVRON = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 2l4 4-4 4"/></svg>';
 const choose = (id, x) => { pick[id] = x; render(); }; const opened = new Set();
 
 // A part is shared when the other role of this runtime gets the same text.
@@ -151,7 +151,8 @@ async function load() {
 function render() {
   const axis = n => [...new Set(state.variants.map(v => v.variant.split('/')[n]))];
   const fill = (id, values) => { if (!values.includes(pick[id])) pick[id] = values[0];
-    $(id).innerHTML = values.map(x => `<button class="${x === pick[id] ? 'on' : ''}" ${values.length < 2 ? 'disabled' : ''} onclick="choose('${id}', '${esc(x)}')">${esc(x)}</button>`).join(''); };
+    $(id).innerHTML = values.length < 2 ? `<span class="chip">${esc(values[0])}</span>`
+      : values.map(x => `<button class="${x === pick[id] ? 'on' : ''}" onclick="choose('${id}', '${esc(x)}')">${esc(x)}</button>`).join(''); };
   fill('runtime', axis(0)); fill('role', axis(1));
   current = state.variants.find(v => v.variant.startsWith(`${pick.runtime}/${pick.role}/`)) || state.variants[0];
   const parts = current.parts, audited = !!current.baseline_at, open = state.decisions.filter(d => !d.resolved);
@@ -183,13 +184,13 @@ function render() {
     const differs = p.share.kind === 'differs' ? `<span class="s differs">differs for ${esc(otherRole)}</span>` : '';
     const label = p.label.replace(` (${p.audience})`, '');
     return `<div class="part ${opened.has(p.key) ? 'open' : ''}" style="--c:${color(p.owner)}">
-      <div class="row" onclick="toggle(${i})"><span class="dot"></span><span class="t">${esc(label)}</span>${differs}${status}<span class="o">${esc(p.owner)}</span><span class="num">${fmt(p.tokens)}</span><span class="chev">›</span></div>
+      <div class="row" onclick="toggle(${i})"><span class="t">${esc(label)}</span><span class="m"><i></i>${esc(p.owner)}${differs}${status}</span><span class="num">${fmt(p.tokens)}</span>${CHEVRON}</div>
       <div class="body"><div class="md">${opened.has(p.key) ? md(p.content) : ''}</div>
         ${decs.map(d => `<div class="dec"><b>${esc(d.verdict)}</b> ${esc(d.note)}</div>`).join('')}
         <div class="decide"><input id="n${i}" placeholder="What should change?" onkeydown="if(event.key==='Enter')save(${i}, 'rewrite')">
           <button onclick="save(${i}, 'cut')">Cut</button><button class="primary" onclick="save(${i}, 'rewrite')">Save</button></div></div></div>`;
   };
-  const group = (title, list, from) => list.length ? `<h2><span>${title}</span><span class="num">${sum(list)}</span></h2><div class="card">${list.map((p, k) => row(p, from + k)).join('')}</div>` : '';
+  const group = (title, list, from) => list.length ? `<h2 class="band"><span>${title}</span><span class="cap num">${sum(list)} tokens</span></h2><div>${list.map((p, k) => row(p, from + k)).join('')}</div>` : '';
   $('parts').innerHTML = group(`Shared with ${otherRole}`, shared, 0) + group(`Only ${role}`, own, shared.length);
 }
 const notes = () => Object.fromEntries([...document.querySelectorAll('.decide input')].map(e => [e.id, e.value]));
