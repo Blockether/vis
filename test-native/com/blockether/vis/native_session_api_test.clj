@@ -10,9 +10,11 @@
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.io File]
+           [java.lang ProcessHandle]
            [java.net InetSocketAddress ServerSocket URLEncoder]
            [java.nio.charset StandardCharsets]
-           [java.nio.file Files]))
+           [java.nio.file Files]
+           [java.util.concurrent TimeUnit TimeoutException]))
 
 (def ^:private parent-code
   "E3 spawns one child twice with the same input; E7 spawns from a thread of the extension."
@@ -139,11 +141,11 @@
             (do (Thread/sleep 100) (recur))
             (throw (ex-info message {})))))))
 
-(defn- await-health!
+(defn- await-ready!
   [^Process process]
   (await-value!
-    "Owned native gateway did not become healthy"
-    #(or (try (= 200 (:status (gateway-client/request! :get "/healthz" {:timeout-ms 1000})))
+    "Owned native gateway did not become ready"
+    #(or (try (= 200 (:status (gateway-client/request! :get "/readyz" {:timeout-ms 1000})))
               (catch Exception _ false))
          (when-not (.isAlive process) (throw (ex-info "Owned native gateway exited" {}))))))
 
@@ -173,9 +175,18 @@
 
 (defn- stop-gateway!
   [^Process process]
-  (.destroy process)
-  (when-not (.waitFor process 30 java.util.concurrent.TimeUnit/SECONDS)
-    (#'binary/kill-tree! process)))
+  (let [children (with-open [descendants (.descendants (.toHandle process))]
+                   (.toList descendants))]
+    (.destroy process)
+    (when-not (.waitFor process 30 TimeUnit/SECONDS) (#'binary/kill-tree! process))
+    ;; An early stop can leave a worker behind after its gateway exits.
+    (doseq [^ProcessHandle child children
+            :when (.isAlive child)]
+
+      (.destroyForcibly child)
+      (try (.get (.onExit child) 10 TimeUnit/SECONDS)
+           (catch TimeoutException e
+             (throw (ex-info "Owned native gateway worker did not stop" {:pid (.pid child)} e)))))))
 
 (defn- run-turn!
   "Submit `text` to `sid`, wait for a terminal status and return the turn record."
@@ -279,7 +290,7 @@
                            #'gateway-client/client-id (atom nil)
                            #'gateway-client/release-hook-installed? (atom true)}
             (fn []
-              (await-health! @process)
+              (await-ready! @process)
               (let [runtimes (get (request-json! :get "/v1/runtimes" {}) "runtimes")
                     session (request-json! :post "/v1/sessions"
                                            {:body {:channel "api"
@@ -335,7 +346,7 @@
                          #'gateway-client/client-id client-id
                          #'gateway-client/release-hook-installed? (atom true)}
           (fn []
-            (await-health! @process)
+            (await-ready! @process)
             (let [sid
                   (get (request-json! :post
                                       "/v1/sessions"
@@ -394,7 +405,7 @@
                 (stop-gateway! @process)
                 (reset! client-id nil)
                 (reset! process (start-gateway! bin dir gateway-port))
-                (await-health! @process)
+                (await-ready! @process)
                 (let [query
                       (str "?root=" (URLEncoder/encode (.getAbsolutePath dir) "UTF-8"))
 
@@ -450,7 +461,7 @@
                          #'gateway-client/client-id (atom nil)
                          #'gateway-client/release-hook-installed? (atom true)}
           (fn []
-            (await-health! process)
+            (await-ready! process)
             (let [dump-file
                   (io/file dir "threads.txt")
 

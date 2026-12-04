@@ -24,17 +24,17 @@
       (throw (ex-info "Owned gateway request failed" {:status status :path path})))
     (json/read-json body)))
 
-(defn- await-health!
+(defn- await-ready!
   [^Process process]
   (let [deadline (+ (System/nanoTime) 60000000000)]
     (loop []
 
-      (if (try (= 200 (:status (gateway-client/request! :get "/healthz" {:timeout-ms 1000})))
+      (if (try (= 200 (:status (gateway-client/request! :get "/readyz" {:timeout-ms 1000})))
                (catch Exception _ false))
         true
         (if (and (.isAlive process) (< (System/nanoTime) deadline))
           (do (Thread/sleep 50) (recur))
-          (throw (ex-info "Owned native gateway did not become healthy" {})))))))
+          (throw (ex-info "Owned native gateway did not become ready" {})))))))
 
 (defn- await-terminal!
   [path]
@@ -183,7 +183,7 @@
                          #'binary/stream-body #(answer true %)
                          #'binary/whole-body #(answer false %)}
           (fn []
-            (await-health! @process)
+            (await-ready! @process)
             (let [created
                   (request-json! :post
                                  "/v1/sessions"

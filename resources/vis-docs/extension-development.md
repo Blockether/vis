@@ -140,7 +140,8 @@ Run these steps from `project/`.
    `~/.vis/python/packages`.
 
 4. Start Vis in `project/`, or run `/reload`. On the next turn, inspect `doc("einmal.integration_status")` and call
-   `await einmal.integration_status()`. The tool returns `ready`. `vis-agent extension list` checks registration only.
+   `await einmal.integration_status()`. The tool returns `ready`. To check the load without a turn, run `vis-agent doctor`.
+   The output includes `Python extension 'einmal' loaded`.
 
 Vis also prepares a declared uv project when you open the project or run `/reload`. It uses the
 embedded Python of the gateway. Preparation can download dependencies and update `uv.lock`. Review

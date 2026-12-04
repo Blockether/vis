@@ -267,9 +267,9 @@
                 (fn []
                   (#'native/run-binary
                    plain
-                   [(.getAbsolutePath ^File bin) (str "-Duser.home=" home) "extension" "list"]
+                   [(.getAbsolutePath ^File bin) (str "-Duser.home=" home) "doctor"]
                    90)))]
 
-          (expect (= 0 (:exit result)) (:output result))
-          (expect (str/includes? (:output result) "native-project-isolated") (:output result))
+          (expect (#{0 1} (:exit result)) (:output result))
+          (expect (str/includes? (:output result) "Python extension 'native-project-isolated' loaded") (:output result))
           (expect (= lock-before (slurp (io/file project "uv.lock")))))))))

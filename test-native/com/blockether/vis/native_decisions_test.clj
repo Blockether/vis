@@ -20,7 +20,7 @@
   (let [deadline (+ (System/nanoTime) 60000000000)]
     (loop []
 
-      (if (try (= 200 (:status (gateway-client/request! :get "/healthz" {:timeout-ms 1000})))
+      (if (try (= 200 (:status (gateway-client/request! :get "/readyz" {:timeout-ms 1000})))
                (catch Exception _ false))
         true
         (if (and (.isAlive process) (< (System/nanoTime) deadline))

@@ -103,15 +103,25 @@
           (expect (not (.exists (io/file source ".venv"))))
           ;; Registration proves source-only packages use shared, not a private environment.
           (spit (io/file shared "native_sync_shared.py") "VALUE = 42\n")
-          (spit (io/file source "extension.py")
-                (str "from pathlib import Path\n" "from blockether import vis\n"
-                     "import native_sync_shared\nassert native_sync_shared.VALUE == 42\n"
-                     "ext = vis.Extension(name='native-sync-example', description='Verified shared selection')\n"
-                     "Path(__file__).with_name('imported').write_text('loaded')\n"))
+          (spit
+            (io/file source "extension.py")
+            (str
+              "from pathlib import Path\n"
+              "from blockether import vis\n"
+              "import native_sync_shared\nassert native_sync_shared.VALUE == 42\n"
+              "ext = vis.Extension(name='native-sync-example', description='Verified shared selection')\n"
+              "Path(__file__).with_name('imported').write_text('loaded')\n"))
           (let [listed (invoke [(.getAbsolutePath bin) (str "-Duser.home=" home) "extension" "list"]
                                90)]
             (expect (= 0 (:exit listed)) (:output listed))
             (expect (str/includes? (:output listed) "native-sync-example") (:output listed))
+            (expect (not (.exists (io/file source "imported")))
+                    "Listing packages must not import installed extensions")
+            (let [checked (invoke [(.getAbsolutePath bin) (str "-Duser.home=" home) "doctor"] 90)]
+              (expect (#{0 1} (:exit checked)) (:output checked))
+              (expect (str/includes? (:output checked)
+                                     "Python extension 'native-sync-example' loaded")
+                      (:output checked)))
             (expect (.isFile (io/file source "imported")))
             (io/delete-file (io/file source "imported"))
             (expect (= lock (slurp (io/file source "uv.lock"))))

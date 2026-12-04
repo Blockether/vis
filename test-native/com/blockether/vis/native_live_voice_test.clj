@@ -28,11 +28,11 @@
       (throw (ex-info "Native voice request failed" {:status (:status response) :path path})))
     (wire/->engine (wire/parse-json (:body response)))))
 
-(defn- await-health!
+(defn- await-ready!
   [^Process process]
   (loop [remaining 600]
     (cond (not (.isAlive process)) (throw (ex-info "Native gateway exited before readiness" {}))
-          (try (= 200 (:status (gateway-client/request! :get "/healthz" {:timeout-ms 1000})))
+          (try (= 200 (:status (gateway-client/request! :get "/readyz" {:timeout-ms 1000})))
                (catch Exception _ false))
           true
           (zero? remaining) (throw (ex-info "Native gateway readiness timed out" {}))
@@ -233,7 +233,7 @@
                        #'gateway-client/client-id (atom nil)
                        #'gateway-client/release-hook-installed? (atom true)}
         (fn []
-          (await-health! @process)
+          (await-ready! @process)
           (when (pos? soak-seconds)
             (reset! monitor (Thread/startVirtualThread
                               (fn []

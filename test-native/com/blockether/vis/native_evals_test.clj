@@ -15,17 +15,17 @@
   (let [{:keys [status body]} (gateway-client/request! method path opts)]
     {:status status :body (when (seq body) (json/read-json body))}))
 
-(defn- await-health!
+(defn- await-ready!
   [^Process process]
   (let [deadline (+ (System/nanoTime) 60000000000)]
     (loop []
 
-      (if (try (= 200 (:status (gateway-client/request! :get "/healthz" {:timeout-ms 1000})))
+      (if (try (= 200 (:status (gateway-client/request! :get "/readyz" {:timeout-ms 1000})))
                (catch Exception _ false))
         true
         (if (and (.isAlive process) (< (System/nanoTime) deadline))
           (do (Thread/sleep 50) (recur))
-          (throw (ex-info "Owned native gateway did not become healthy" {})))))))
+          (throw (ex-info "Owned native gateway did not become ready" {})))))))
 
 (defn- cases
   [passed]
@@ -74,7 +74,7 @@
                             #'gateway-client/client-id (atom nil)
                             #'gateway-client/release-hook-installed? (atom true)}
              (fn []
-               (await-health! @process)
+               (await-ready! @process)
                (let [compared
                      (request-json! :post
                                     "/v1/evals/compare"

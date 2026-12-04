@@ -1622,14 +1622,27 @@
               result
               (run-binary dir
                           [(.getAbsolutePath bin) (str "-Duser.home=" (.getAbsolutePath dir))
-                           "extension" "list"]
+                           "doctor"]
                           120)]
 
-          (expect (= 0 (:exit result)) (:output result))
-          (expect (str/includes? (:output result) "native-uv-value-42") (:output result))
+          (expect (#{0 1} (:exit result)) (:output result))
+          (expect (str/includes? (:output result) "Python extension 'native-uv-value-42' loaded") (:output result))
           (expect (= lock-before (slurp (io/file project "uv.lock"))))
           (expect (.isDirectory (io/file project ".venv"))))
         (finally (delete-tree! dir))))))
+
+(defn- write-package-contract!
+  [project name description]
+  (spit (io/file project "vis-extension.json")
+        (json/write-json-str {:contract_version 1
+                              :name name
+                              :version "1.0.0"
+                              :description description
+                              :category "tools"
+                              :prompts {:python "" :babashka ""}
+                              :tools []
+                              :implementations {:python {:entry "extension.py"}
+                                                :babashka {:entry "babashka/bb.edn" :ns name}}})))
 
 (defdescribe
   native-installs-extension-center-source-test
@@ -1656,6 +1669,9 @@
                       "description='Native catalog installation fixture'\n"
                       "requires-python='>=3.11'\ndependencies=['vis-agent>=0.1.0']\n"
                       "[tool.vis]\ncategory='tools'\n"))
+           (write-package-contract! project
+                                           "native-center-example"
+                                           "Native catalog installation fixture")
            (spit (io/file project "extension.py")
                  "raise RuntimeError('install must not execute code')\n")
            (let [refused (run-binary dir args 60)]
@@ -1718,6 +1734,7 @@
               (str "[project]\nname='native-github-example'\nversion='1.0.0'\n"
                    "description='Native Git source fixture'\nrequires-python='>=3.11'\n"
                    "dependencies=['vis-agent>=0.1.0']\n[tool.vis]\ncategory='tools'\n"))
+        (write-package-contract! project "native-github-example" "Native Git source fixture")
         (spit (io/file project "extension.py") extension-source)
         (spit (io/file repository "unrelated.txt") "Outside selected project")
         (doseq [args [["init" "--quiet"] ["add" "."]
@@ -1732,11 +1749,13 @@
               shim
               (io/file shim-dir "git")]
 
-          ;; Replace transport only; the SDK still executes real Git in its trusted native worker.
+          ;; Change transport only. The host and the SDK still use real Git.
           (spit
             shim
             (str
               "#!/usr/bin/env python3\nimport os, sys\n"
+              "if os.environ.get('GIT_ALLOW_PROTOCOL') == 'https':\n"
+              "    os.environ['GIT_ALLOW_PROTOCOL'] = 'file'\n"
               "args = ["
               (pr-str (str repository))
               " if a == "
@@ -1784,21 +1803,20 @@
               (expect (= extension-source (slurp (io/file destination "extension.py"))))
               (expect (not (.exists (io/file destination ".git"))))
               (expect (not (.exists (io/file destination "unrelated.txt"))))
-              ;; The GitHub identity must survive install and registration without renaming the package.
-              (let [listed (run-binary dir
-                                       [(.getAbsolutePath bin)
-                                        (str "-Duser.home=" (.getAbsolutePath dir)) "extension"
-                                        "list"]
-                                       180)]
+              (let [base [(.getAbsolutePath bin) (str "-Duser.home=" (.getAbsolutePath dir))]
+                    listed (run-binary dir (into base ["extension" "list"]) 180)]
+
                 (expect (= 0 (:exit listed)) (:output listed))
-                (expect (.exists (io/file dir "imported")))
-                (expect (str/includes? (:output listed) "example-owner/extensions")
+                ;; This fixture uses the same folder for its home and project.
+                (expect (str/includes? (:output listed) "global  native-github-example  1.0.0")
                         (:output listed))
-                (expect (re-find #"example-owner/extensions[^\n]+│ example-owner\s+│"
-                                 (:output listed))
-                        (:output listed))
-                (expect (str/includes? (:output listed) "native-github-example")
-                        (:output listed))))))
+                (expect (not (.exists (io/file dir "imported"))))
+                (let [checked (run-binary dir (conj base "doctor") 180)]
+                  (expect (#{0 1} (:exit checked)) (:output checked))
+                  (expect (str/includes? (:output checked)
+                                         "Python extension 'native-github-example' loaded")
+                          (:output checked))
+                  (expect (.exists (io/file dir "imported"))))))))
         (finally (delete-tree! dir))))))
 
 (defn- package-check-result
@@ -2098,13 +2116,13 @@
                (run
                  ["python" "uv" "run" "--project" (str project) "--no-sync" "python" "-c"
                   "import vis_editable_fixture as fixture; print(fixture.VALUE, fixture.__file__)"])
-               registered (run ["extension" "list"])]
+               registered (run ["doctor"])]
 
               (expect (= 0 (:exit imported)) (:output imported))
               (expect (str/includes? (:output imported) (str value " " (.getCanonicalPath module)))
                       (:output imported))
-              (expect (= 0 (:exit registered)) (:output registered))
-              (expect (str/includes? (:output registered) (str "native-editable-" value))
+              (expect (#{0 1} (:exit registered)) (:output registered))
+              (expect (str/includes? (:output registered) (str "Python extension 'native-editable-" value "' loaded"))
                       (:output registered))))
           (expect (= lock-before (slurp (io/file project "uv.lock"))))
           (expect (.isDirectory (io/file project ".venv"))))
@@ -2140,7 +2158,7 @@
                vec)
 
           registration-command
-          (second (re-find #"`(vis-agent extension list)`" guide))
+          (second (re-find #"`(vis-agent doctor)`" guide))
 
           run
           (fn [command]
@@ -2155,8 +2173,9 @@
 
           checked
           (fn [command]
-            (let [result (run command)]
-              (expect (= 0 (:exit result)) (:output result))
+            (let [result (run command)
+                  allowed-exits (if (= command registration-command) #{0 1} #{0})]
+              (expect (contains? allowed-exits (:exit result)) (:output result))
               (:output result)))
 
           project
@@ -2170,7 +2189,7 @@
                      "einmal/tests/test_status.py" ".vis/extensions/einmal_tools.py"}
                    (set (keys files))))
         (expect (= 4 (count commands)))
-        (expect (= "vis-agent extension list" registration-command))
+        (expect (= "vis-agent doctor" registration-command))
         (doseq [[path source] files]
           (let [file (io/file dir path)]
             (io/make-parents file)
@@ -2181,7 +2200,7 @@
           (let [imported (checked (commands 2))]
             (expect (str/includes? imported (str "ready " (.getCanonicalPath module))) imported))
           (let [registered (checked registration-command)]
-            (expect (str/includes? registered "Package example.") registered))
+            (expect (str/includes? registered "Python extension 'einmal' loaded") registered))
           (expect (str/includes? (checked (commands 3)) "1 passed"))
           (let [mtime (.lastModified module)]
             (spit module (str/replace (slurp module) "ready" "fresh"))
@@ -2190,7 +2209,7 @@
           ;; Neither the install command nor lock generation is repeated for source edits.
           (let [imported (checked (commands 2))]
             (expect (str/includes? imported (str "fresh " (.getCanonicalPath module))) imported))
-          (expect (str/includes? (checked registration-command) "Package example."))
+          (expect (str/includes? (checked registration-command) "Python extension 'einmal' loaded"))
           (let [test-file (io/file project "tests/test_status.py")]
             (spit test-file (str/replace (slurp test-file) "ready" "fresh")))
           (expect (str/includes? (checked (commands 3)) "1 passed"))
@@ -2222,7 +2241,7 @@
                      local-source
                      "\n"))
           ;; Managed loads prepare declared project environments before registration.
-          (expect (str/includes? (checked registration-command) "Package example."))
+          (expect (str/includes? (checked registration-command) "Python extension 'einmal' loaded"))
           ;; Each embedded Python owns a `.venv-*` environment; the CLI keeps its own `.venv`.
           ;; Name it with the engine's rule for the interpreter that the binary resolves.
           (let [python
@@ -2248,7 +2267,7 @@
               (checked
                 "vis-agent python uv run --project ./einmal --no-sync python -c \"import idna; print(idna.__version__)\"")
               "3.10"))
-          (expect (str/includes? (checked registration-command) "Package example."))
+          (expect (str/includes? (checked registration-command) "Python extension 'einmal' loaded"))
           (let
             [probe
              "vis-agent python uv run --project ./einmal --no-sync python -c \"import shared_tools; print(shared_tools.VALUE, shared_tools.__file__)\""

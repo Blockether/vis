@@ -136,16 +136,16 @@
       (.remove environment key))
     (.start pb)))
 
-(defn- await-health!
+(defn- await-ready!
   [^Process process ^File dir]
   (let [deadline (+ (System/nanoTime) 60000000000)]
     (loop []
 
-      (when-not (try (= 200 (:status (gateway-client/request! :get "/healthz" {:timeout-ms 1000})))
+      (when-not (try (= 200 (:status (gateway-client/request! :get "/readyz" {:timeout-ms 1000})))
                      (catch Exception _ false))
         (if (and (.isAlive process) (< (System/nanoTime) deadline))
           (do (Thread/sleep 50) (recur))
-          (throw (ex-info (str "The owned native gateway did not become healthy\n"
+          (throw (ex-info (str "The owned native gateway did not become ready\n"
                                (log-tail (io/file dir "gateway.log")))
                           {})))))))
 
@@ -177,7 +177,7 @@
                           #'gateway-client/client-id (atom nil)
                           #'gateway-client/release-hook-installed? (atom true)}
            (fn []
-             (await-health! @process dir)
+             (await-ready! @process dir)
              (f {:dir dir :port port :asked asked})))
          (finally (when-let [owned @process]
                     (#'binary/kill-tree! owned))

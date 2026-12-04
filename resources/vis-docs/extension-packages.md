@@ -276,8 +276,8 @@ either flag, the installation is global, even when the current directory contain
 
 2. Start Vis there, or run `/reload`.
 3. On the next turn, ask Vis to inspect `doc("greet.hello")` and call `await greet.hello("Ada")`.
-   The `.text` of the result is `Hello, Ada!`. `vis-agent extension list` checks registration, not
-   execution.
+   The `.text` of the result is `Hello, Ada!`. Use `vis-agent extension list` to check installed
+   packages or `vis-agent doctor` to check which extensions loaded.
 
 ### Save an installation in configuration
 
