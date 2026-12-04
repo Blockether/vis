@@ -324,7 +324,7 @@ def __vis_harvest__(modules, names):
         (expect (= [(.toURL (.toURI (.getCanonicalFile canonical)))] (resource-urls sdk-entry)))
         (doseq [path old-entrypaths]
           (expect (empty? (resource-urls path)) (str "Old SDK entrypoint: " path)))
-        (expect (= {staged sdk-entry} (staged-sdk-entries worker/engine-sources)))
+        (expect (= {sdk-entry sdk-entry} (staged-sdk-entries worker/engine-sources)))
         (expect (= {staged sdk-text}
                    (into {} (filter (fn [[path text]] (or (sdk-entrypath? path) (= sdk-text text))))
                          staged-sources)))))
