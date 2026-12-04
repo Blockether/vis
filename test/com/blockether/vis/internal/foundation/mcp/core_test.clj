@@ -1480,6 +1480,42 @@
                         (expect (document/valid-json? "runtime" "host_invoke_arguments" (json/read-json payload))))))))))
           (finally (mcp/set-session-servers! sid {}))))))
 
+(defdescribe
+  guest-catalog-projection-cache-test
+  "A block asks for the MCP handle catalog on every turn, and the descriptor was
+   rebuilt from lists the connection had not changed: signatures, alias groups and a
+   sorted attribute map per server per block. It is now a pure projection kept while
+   the connection holds the same listing."
+  (it "projects one unchanged listing once, and projects a re-listed server again"
+      (let [sent (atom [])
+            built (atom 0)
+            describe (deref #'mcp/catalog-descriptor)]
+        (with-catalog
+          sent
+          (fn [_]
+            (with-redefs-fn {#'mcp/catalog-descriptor
+                             (fn [kind rows] (swap! built inc) (describe kind rows))}
+              (fn []
+                (let [env {:session-id "catalog-cache-test" :db-info nil}]
+                  (binding [extension/*current-environment* env]
+                    (#'mcp/ensure-connected! "catalog-cache-test" "alpha"))
+                  (mcp/guest-catalogs env)
+                  (mcp/guest-catalogs env)
+                  ;; One tool and no prompt, once — not once per block.
+                  (expect (= 2 @built))
+                  ;; A re-listed server is a different value, so it projects again.
+                  (binding [extension/*current-environment* env]
+                    (let [conn (#'mcp/conn-of "catalog-cache-test" "alpha")]
+                      (swap! (:tools conn) conj {"name" "second-tool"
+                                                 "description" "Another."
+                                                 "inputSchema" {"type" "object"}})))
+                  (let [catalogs (mcp/guest-catalogs env)]
+                    ;; Only the tool catalog moved: this server has no prompts, so its
+                    ;; empty catalog is the same answer as before.
+                    (expect (= 3 @built))
+                    (expect (= #{"resolve-library-id" "second-tool"}
+                               (set (keys (get-in catalogs ["alpha" "tool" "signatures"]))))))))))))))
+
 (defdescribe mcp-warm-discovery-test
   (it "requires explicit discovery on a cold catalog and never lists on a warm lookup"
       (let [sent (atom [])

@@ -2421,7 +2421,11 @@
 
 (defn- warm-catalog
   "Read the session's authorized catalog without connecting or listing. An empty
-   catalog is known; nil means discovery has not run or the server changed it."
+   catalog is known; nil means discovery has not run or the server changed it.
+
+   `:revision` is the READ value the rows came from, and keeps its identity until a
+   new listing replaces it in the connection — which is what lets [[guest-catalog]]
+   project the same rows once instead of once per block."
   [server kind]
   (let [sid (:session-id extension/*current-environment*)
         spec (get (visible-servers sid) server)]
@@ -2431,9 +2435,11 @@
           (when (and (= spec attached-spec) (mcp/alive? conn))
             (if (= kind "prompt")
               (if (contains? (:server-capabilities conn) "prompts")
-                (cached-list conn "prompts/list")
-                [])
-              (some->> (:tools conn) deref (filterv apps/model-visible?)))))
+                (let [rows (cached-list conn "prompts/list")]
+                  {:rows rows :revision rows})
+                {:rows [] :revision ::none})
+              (when-some [listed (some-> (:tools conn) deref)]
+                {:rows (filterv apps/model-visible? listed) :revision listed}))))
         (throw (ex-info (str "MCP discovery required for server '" server
                              "'. Call doc(" (python-string (python-name server)) ") first.")
                         {:type :mcp/discovery-required})))))
@@ -2478,10 +2484,25 @@
                         candidates)
      "signatures" signatures}))
 
+(defonce ^:private catalog-cache
+  ;; `{[server kind] descriptor}`. The descriptor is a pure projection of the rows the
+  ;; connection already holds, and a block asks for it again on EVERY turn — so the
+  ;; signatures, alias groups and sorted attribute map were rebuilt per block from
+  ;; lists that had not changed. The key carries the connection's own listing as its
+  ;; revision, so a re-listed server (a tool added, a description edited, a member
+  ;; removed) projects again, while a block that changes nothing pays one lookup.
+  ;; Authorization is untouched: `visible-servers` and the pool are read per call.
+  (atom {}))
+
 (defn guest-catalog
   "Read one authorized catalog from the gateway cache only."
   [server kind]
-  (try (catalog-descriptor kind (warm-catalog server kind))
+  (try (let [{:keys [rows revision]} (warm-catalog server kind)]
+         (util/cached catalog-cache
+                      64
+                      [(:session-id extension/*current-environment*) server kind]
+                      [revision]
+                      #(catalog-descriptor kind rows)))
        (catch clojure.lang.ExceptionInfo e {"error" (ex-message e)})))
 
 (defn guest-catalogs
