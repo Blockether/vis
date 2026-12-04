@@ -2674,18 +2674,28 @@
    serializing unchanged live messages again; collection only costs a rehash.
    Prompt-cache marks do not change a fingerprint. Reuse up to 8192 equal messages."
   [prior messages]
-  (let [data (mapv (fn [i message]
-                     (let [reference (get (:message-refs prior) i)]
-                       (if (and reference
-                                (identical? message (.get ^java.lang.ref.WeakReference reference)))
-                         [(get (:fingerprints prior) i) (get (:weights prior) i) reference]
-                         (conj (message-fingerprint message)
-                               (java.lang.ref.WeakReference. message)))))
-                   (range (count messages))
-                   messages)]
-    {:fingerprints (mapv first data)
-     :weights (mapv second data)
-     :message-refs (mapv #(nth % 2) data)}))
+  (let [{:keys [fingerprints weights message-refs]} prior]
+    (loop [left (seq messages)
+           i 0
+           hashes (transient [])
+           sizes (transient [])
+           refs (transient [])]
+      (if left
+        (let [message (first left)
+              reference (get message-refs i)]
+          (if (and reference (identical? message (.get ^java.lang.ref.WeakReference reference)))
+            (recur (next left) (inc i)
+                   (conj! hashes (nth fingerprints i))
+                   (conj! sizes (nth weights i))
+                   (conj! refs reference))
+            (let [[hash size] (message-fingerprint message)]
+              (recur (next left) (inc i)
+                     (conj! hashes hash)
+                     (conj! sizes size)
+                     (conj! refs (java.lang.ref.WeakReference. message))))))
+        {:fingerprints (persistent! hashes)
+         :weights (persistent! sizes)
+         :message-refs (persistent! refs)}))))
 
 (defn same-message-prefix?
   "True when `messages` start with the messages that `prior` fingerprinted.
@@ -2791,31 +2801,15 @@
                 exact?
                 (and same-context? (pos? prefix) (= prefix (count prior-messages)))
 
-                fixed-weight
-                (double (long (or (get-in prior [:prompt-cache-context :fixed-prefix-weight]) 0)))
-
-                message-weight
-                (double (reduce + 0 prior-weights))
-
-                total-weight
-                (+ fixed-weight message-weight)
-
-                cache-prefix-count
-                (long (or (shared-cache-breakpoint-prefix-count (:breakpoints prior) prefix) 0))
-
-                prefix-message-weight
-                (double (reduce + 0 (take cache-prefix-count prior-weights)))
-
-                prefix-weight
-                (+ prefix-message-weight
-                   (if (and same-context? (pos? cache-prefix-count)) fixed-weight 0.0))
-
                 estimated
-                (long (cond (or (zero? prior-input) (zero? cache-prefix-count)) 0
-                            exact? prior-input
-                            (pos? total-weight) (Math/floor (* prior-input
-                                                               (/ prefix-weight total-weight)))
-                            :else 0))
+                (if (or exact? (zero? prior-input) (zero? prefix))
+                  0
+                  (if-let [prefix-count (shared-cache-breakpoint-prefix-count (:breakpoints prior) prefix)]
+                    (let [fixed (double (long (:fixed-prefix-weight prompt-cache-context)))
+                          total (+ fixed (double (reduce + 0 prior-weights)))
+                          shared (+ fixed (double (reduce + 0 (subvec prior-weights 0 prefix-count))))]
+                      (if (pos? total) (long (Math/floor (* prior-input (/ shared total)))) 0))
+                    0))
 
                 measured-floor
                 (min input cached)

@@ -69,6 +69,21 @@
         (expect (= :append-only (:continuity sample)))
         (expect (= 1000 (:reusable-tokens sample)))))))
 
+(defdescribe prompt-cache-estimation-work-test
+  (it "does not search old breakpoints for an exact append"
+      (let [history (atom {})
+            context {:id "cache-context" :fixed-prefix-weight 3}
+            messages [{:role "user" :content "one"}]
+            calls (atom 0)
+            note (fn [msgs input ms]
+                   (transcript/note-prompt-cache-request! history :anthropic "model" context msgs input 0 ms))]
+        (note messages 100 1)
+        (with-redefs-fn {#'transcript/shared-cache-breakpoint-prefix-count (fn [& _] (swap! calls inc) 1)}
+          (fn []
+            (expect (= {:continuity :append-only :reusable-tokens 100 :reuse-kind :exact}
+                       (note (conj messages {:role "assistant" :content "two"}) 200 2)))
+            (expect (zero? @calls)))))))
+
 (defdescribe
   request-cache-retains-expiry-denominator-across-route-switches-test
   (it
