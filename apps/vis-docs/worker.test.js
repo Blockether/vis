@@ -501,26 +501,70 @@ test.each([true, false])('Center reads display metadata from JSON with Python fi
     manifest_url: expect.stringMatching(/vis-extension\.json$/),
   });
 });
-test('Center accepts Babashka without Python metadata or files', async () => {
-  delete fixture.controls.contract.implementations.python;
-  fixture.controls.contents.set('plugins/greeting', [
-    { name: 'vis-extension.json', type: 'file' },
-    { name: 'babashka', type: 'dir' },
-  ]);
-  const response = await post('/api/preview');
-  expect(response.status).toBe(200);
-  const item = await response.json();
-  expect(item.manifest_url).toMatch(/vis-extension\.json$/);
-  expect(item.dependencies).toEqual([]);
-  expect(fixture.controls.requests.some((url) => url.includes('pyproject.toml'))).toBe(false);
-  expect((await post('/api/submissions', { revision: item.revision })).status).toBe(202);
+function pinnedContents(project, revision, paths) {
+  const base = `https://api.github.com/repos/example/extensions/contents/${project}`;
+  expect(fixture.controls.requests.filter((url) => url.includes('/contents/')).sort()).toEqual(
+    paths.map((path) => `${base}${path}?ref=${revision}`).sort(),
+  );
+}
+test('review replays the shipped publication fixtures at the pinned release', async () => {
+  const project = 'plugins/greeting';
+  const single = JSON.parse(readFileSync(
+    '../../packages/vis-contract/resources/vis-contract/fixtures/extension-v2.json', 'utf8',
+  ));
+  for (const contract of [fixture.controls.contract, single]) {
+    fixture.controls.contract = contract;
+    fixture.controls.requests = [];
+    const response = await post('/api/preview');
+    const item = await response.json();
+    expect(response.status, JSON.stringify(item)).toBe(200);
+    expect(item).toMatchObject({
+      name: contract.name,
+      version: contract.version,
+      description: contract.description,
+      category: contract.category,
+      manifest_url: expect.stringMatching(/vis-extension\.json$/),
+    });
+    if (contract === single) {
+      expect(item.dependencies).toEqual([]);
+      const [locator] = Object.values(single.implementations);
+      const directory = locator.slice(0, locator.lastIndexOf('/'));
+      pinnedContents(project, item.revision, ['', '/README.md', '/' + directory, '/vis-extension.json']);
+    }
+    expect((await post('/api/submissions', { revision: item.revision })).status).toBe(202);
+  }
 });
-test('Center accepts an unfamiliar runtime with a confined entry', async () => {
-  fixture.controls.contract.implementations = { 'new-runtime': 'runtime/entry.ex#opaque/../value' };
-  fixture.controls.contents.set('plugins/greeting/runtime', [{ name: 'entry.ex', type: 'file' }]);
+test('review checks every declared implementation and skill without fetching code', async () => {
+  const project = 'plugins/greeting';
+  const contract = fixture.controls.contract;
+  contract.implementations = { alpha: 'core/entry.alpha#opaque/../value', beta: 'extras/entry.beta' };
+  contract.skills = [{ path: 'skills/greeting', settings: false }];
+  fixture.controls.contents.set(project, [{ name: 'vis-extension.json', type: 'file' }]);
+  fixture.controls.contents.set(project + '/core', [{ name: 'entry.alpha', type: 'file' }]);
+  fixture.controls.contents.set(project + '/extras', [{ name: 'entry.beta', type: 'file' }]);
+  fixture.controls.contents.set(project + '/skills/greeting', [{ name: 'SKILL.md', type: 'file' }]);
   const response = await post('/api/preview');
   expect(response.status).toBe(200);
-  expect((await response.json()).dependencies).toEqual([]);
+  const preview = await response.json();
+  expect(preview).toMatchObject({
+    name: contract.name,
+    version: contract.version,
+    description: contract.description,
+    category: contract.category,
+    skills: ['skills/greeting'],
+    dependencies: [],
+  });
+  for (const [step, status] of [['preview', 200], ['submissions', 202]]) {
+    fixture.controls.requests = [];
+    expect((await post('/api/' + step, { revision: preview.revision })).status).toBe(status);
+    pinnedContents(project, preview.revision, ['', '/core', '/extras', '/skills/greeting', '/vis-extension.json']);
+  }
+  fixture.controls.contents.set(project + '/extras', [{ name: 'entry.beta', type: 'symlink' }]);
+  for (const step of ['preview', 'submissions']) {
+    const response = await post('/api/' + step, { revision: preview.revision });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain('Expected a regular file at extras/entry.beta.');
+  }
 });
 test('Center rejects malformed JSON at the pinned release', async () => {
   const text = '{"contract_version":';
@@ -537,7 +581,8 @@ test('Center rejects malformed JSON at the pinned release', async () => {
 test.each([
   ['no runtime declaration', (c) => { c.tools = []; c.implementations = {}; }, '/implementations'],
   ['a tool handler', (c) => (c.tools[0].handler = 'greet'), '/tools/0'],
-  ['wrong entry path', (c) => (c.implementations.python = '/other.py'), '/implementations/python'],
+  ['wrong entry path', (c) => (c.implementations = { alpha: '/outside' }), '/implementations/alpha'],
+  ['invalid runtime ID', (c) => (c.implementations = { 'Alpha Beta': 'entry' }), '/implementations'],
   ['wrong package name', (c) => (c.name = 'other'), 'name must match'],
   ['wrong package version', (c) => (c.version = '1.0.1'), 'version must match'],
   ['invalid category', (c) => (c.category = 'other'), 'category'],
