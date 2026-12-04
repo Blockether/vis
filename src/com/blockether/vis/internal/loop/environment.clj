@@ -348,6 +348,11 @@
   (let [ext-name (:ext/name ext)]
     (conj (filterv #(not= ext-name (:ext/name %)) exts) ext)))
 
+(defn legacy-catalog?
+  "Return true when this session can load the existing compiled catalog."
+  [id]
+  (= id runtime/python-id))
+
 (defn- python-extension-row?
   "True for a row that a Python extension catalog supplies."
   [ext]
@@ -1146,7 +1151,7 @@
                                 (cond
                                   ;; A Babashka session has no Python rows. The other runtime
                                   ;; can be absent, so it loads only its own packages.
-                                  (not= runtime-id runtime/python-id)
+                                  (not (legacy-catalog? runtime-id))
                                   (doseq [ext (or catalog (extension/registered-extensions))
                                           :when (not (python-extension-row? ext))]
                                     (install-extension! env ext))
@@ -2108,7 +2113,7 @@
         (doseq [[k {:keys [environment]}] @cache
                 :let [rows (:extensions environment)]
                 ;; A Babashka session never gets Python rows.
-                :when (and rows (= runtime/python-id (:runtime-id environment)))]
+                :when (and rows (legacy-catalog? (:runtime-id environment)))]
 
           (try (when (or (nil? changed-root)
                          (= changed-root
@@ -2776,10 +2781,13 @@
         (when-let [workspace (saved-workspace db-info sid)]
           (let [id (:runtime-id (persistance/db-get-session db-info sid))]
             (extension/with-context {:env {:session-id session-id :workspace/root (:root workspace) :runtime-id id}}
-              (if (package-catalog/extension-runtime? id)
-                (for-agent db-info sid (package-catalog/app-catalog false))
-                (do (python-extensions/ensure-python-extensions-loaded!)
-                    (for-agent db-info sid (extension/session-apps)))))))))))
+              (let [packaged? (package-catalog/extension-runtime? id)
+                    legacy (when (or (not packaged?) (legacy-catalog? id))
+                             (python-extensions/ensure-python-extensions-loaded!)
+                             (extension/session-apps))
+                    apps (when packaged? (package-catalog/app-catalog false))
+                    names (into #{} (map :extension) apps)]
+                (for-agent db-info sid (into (filterv #(not (names (:extension %))) legacy) apps))))))))))
 
 ;; Keep the Var so namespace reloads retain live wiring.
 (defonce ^:private _app-declare (view/set-declarer! #'declared-apps))

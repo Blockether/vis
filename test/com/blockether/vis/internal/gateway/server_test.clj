@@ -2414,6 +2414,17 @@
             (expect (= 200 (:status response)))
             (expect (= "/python-echo" (get-in body ["commands" 0 "name"]))))))))
 
+(defdescribe mixed-extension-command-catalog-test
+  (it "keeps older commands and gives a package precedence over an older copy"
+      (let [row (fn [id] {:ext/name id :ext/source-scope :project})]
+        (with-redefs [loop-env/legacy-catalog? (constantly true)
+                      package-catalog/extension-runtime? (constantly true)
+                      package-catalog/command-catalog (constantly [{:ext/name "migrated"}])
+                      extension/registered-extensions (constantly [(row "old") (row "migrated")])
+                      python-extensions/ensure-python-extensions-loaded! (constantly nil)]
+          (expect (= [(row "old") {:ext/name "migrated"}]
+                     (#'sessions-api/session-command-catalog)))))))
+
 (defdescribe
   babashka-command-catalog-test
   (it

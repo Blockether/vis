@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.gateway.server.instance :as instance]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.view :as gw-view]
+            [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.runtime.packages :as packages]
@@ -28,21 +29,19 @@
    {:name "/new-session" :doc "Create and open a new session. Optional text starts its first turn."}
    {:name "/sessions" :doc "Return to the session list."}])
 
-(defn- package-command-catalog
-  "List bound commands in the session workspace."
+(defn- session-command-catalog
+  "List bound commands in the session workspace. Package rows replace older rows with the same name."
   []
-  (let [packages (package-catalog/command-catalog)
+  (let [id (:runtime-id extension/*current-environment*)
+        packaged? (package-catalog/extension-runtime? id)
+        legacy? (or (not packaged?) (loop-env/legacy-catalog? id))
+        _ (when legacy? (maintenance/invoke! :load-catalog))
+        packages (when packaged? (package-catalog/command-catalog))
         names (into #{} (map :ext/name) packages)]
-    (into (filterv #(not (or (contains? % :ext/source-scope) (names (:ext/name %))))
+    (into (filterv #(and (or legacy? (not (contains? % :ext/source-scope)))
+                         (not (names (:ext/name %))))
                    (extension/registered-extensions))
           packages)))
-
-(defn- session-command-catalog
-  []
-  (if (package-catalog/extension-runtime? (:runtime-id extension/*current-environment*))
-    (package-command-catalog)
-    (do (maintenance/invoke! :load-catalog)
-        (extension/registered-extensions))))
 
 (defn- slashes-handler
   "GET /v1/sessions/:sid/slashes[?channel=web|tui] — list commands and templates in the active
