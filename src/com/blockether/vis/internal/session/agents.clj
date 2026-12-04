@@ -617,20 +617,25 @@
 
 (def ^:dynamic *finishing-content* nil)
 
+(defn- task-last-turn
+  "The last turn of the current attempt, or nil if no new turn started after resume."
+  [row {:keys [total turn]}]
+  (when (> (long total) (long (or (:resumed_turns row) 0))) turn))
+
+(defn- answer-text
+  [blocks]
+  (some->> blocks
+           (filterv #(contains? #{"prose" "speech"} (get % "type")))
+           content/text-projection
+           str/trim
+           not-empty))
+
 (defn- final-answer
-  "The prose answer of the last turn of child `row`, or nil. After a follow-up ping, only a turn
-   of the follow-up task counts: `resumed_turns` in the row is the turn count before it."
+  "The prose answer of the last turn of the current attempt, or nil."
   [db row]
-  (let [blocks (if (some? *finishing-content*)
+  (answer-text (if (some? *finishing-content*)
                  *finishing-content*
-                 (let [turns (ps/db-list-session-turns db (:session_id row))]
-                   (when (> (count turns) (long (or (:resumed_turns row) 0)))
-                     (:content (last turns)))))]
-    (some->> blocks
-             (filterv #(contains? #{"prose" "speech"} (get % "type")))
-             content/text-projection
-             str/trim
-             not-empty)))
+                 (:content (task-last-turn row (ps/db-latest-child-turn db (:session_id row)))))))
 
 (defn- answer-line
   "The first nonblank line of `text` without a Markdown list or heading mark, within the result length
@@ -787,15 +792,12 @@
 (defonce ^:private rate-limited (atom {}))
 
 (defn- provider-failure
-  "The provider failure that ended the last turn of child `row`, as {:code :message :provider
+  "The provider failure that ended `turn`, as {:code :message :provider
    :model}, or nil. A 429 gives code rate_limited and starts the cooldown of that provider; a child
    turn ends at its first 429 (see [[restrict-router]]), so its parent chooses the next route.
    Another provider failure gives code provider_failed."
-  [db row]
-  (let [turn
-        (last (ps/db-list-session-turns db (:session_id row)))
-
-        blocks
+  [turn]
+  (let [blocks
         (filter #(str/starts-with? (str (get % "code")) "provider_") (:content turn))
 
         block
@@ -833,19 +835,10 @@
   "Stored turn statuses of a turn that has not ended."
   #{"running" "streaming" "queued" "pending"})
 
-(defn- task-turn-status
-  "The stored status name of the last turn of child `row` for its current task, or nil when that
-   task has no turn yet. After a follow-up ping, only a turn of the follow-up task counts."
-  [db row]
-  (some-> (drop (long (or (:resumed_turns row) 0)) (ps/db-list-session-turns db (:session_id row)))
-          last
-          :status
-          name))
-
 (defn- stop-failure
-  "Why failed child `row` stopped without a finished turn, as {:code :message}, or nil."
-  [db row]
-  (let [status (task-turn-status db row)]
+  "Why the child stopped without a finished turn, as {:code :message}, or nil."
+  [turn]
+  (let [status (some-> (:status turn) name)]
     (cond (nil? status) {:code "not_started"
                          :message "The child turn never started. Run the task again."}
           (open-turn-statuses status)
@@ -854,15 +847,9 @@
            "The child turn stopped before its end. Resume the child or run the task again."})))
 
 (defn- turn-failure
-  "Why the last turn of failed child `row` ended with an error, as {:code :message}, or nil. The
-   message is the error of that turn: an engine fault, such as a full heap, is not a fault of the
-   work of the child, and the parent must see that without a read of the child session."
-  [db row]
-  (when-let [block (some->> (ps/db-list-session-turns db (:session_id row))
-                            (drop (long (or (:resumed_turns row) 0)))
-                            last
-                            :content
-                            (some #(when (= "error" (get % "type")) %)))]
+  "The error of `turn`, as {:code :message}, or nil."
+  [turn]
+  (when-let [block (some #(when (= "error" (get % "type")) %) (:content turn))]
     {:code "turn_failed"
      :message (or (not-empty (str (get block "message"))) "The child turn failed.")}))
 
@@ -870,7 +857,7 @@
   "Store the end of open child `row` that has no live turn, and return the stored row. A finished
    last turn gives its status. A missing or unfinished turn fails the child."
   [db row]
-  (let [status (task-turn-status db row)]
+  (let [status (some-> (task-last-turn row (ps/db-latest-child-turn db (:session_id row))) :status name)]
     (finish! db
              (:session_id row)
              (if (or (nil? status) (open-turn-statuses status)) "failed" status))
@@ -1325,15 +1312,24 @@
         question
         (when open? (get @questions sid))
 
+        latest
+        (when (and (terminal-statuses status)
+                   (or (= "failed" status) (nil? *finishing-content*)))
+          (ps/db-latest-child-turn db sid))
+
+        turn
+        (when latest (task-last-turn row latest))
+
         failure
         (when (= "failed" status)
-          (or (provider-failure db row) (stop-failure db row) (turn-failure db row)))
+          (or (provider-failure (:turn latest)) (stop-failure turn) (turn-failure turn)))
 
         blocked
         (when (= "blocked" status) (dependency-failure db row))
 
         answer
-        (when (terminal-statuses status) (final-answer db row))
+        (when (terminal-statuses status)
+          (answer-text (if (some? *finishing-content*) *finishing-content* (:content turn))))
 
         notes
         (when (and (terminal-statuses status) (nil? answer)) (ended-notes db row now))]

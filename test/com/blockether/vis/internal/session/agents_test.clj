@@ -48,6 +48,13 @@
   "Use a short signal tick in the question tests."
   (around-each [f] (with-redefs-fn {#'agents/signal-tick-ms 200} f)))
 
+(defn- latest-turn-fixture
+  "Build a latest-turn reader from a fixture of ordered turns."
+  [turns-for]
+  (fn [db sid]
+    (let [turns (turns-for db sid)]
+      {:total (count turns) :turn (peek turns)})))
+
 (defdescribe
   schema-owned-agent-bounds-test
   (it
@@ -470,9 +477,8 @@
                  (:rate-limit (agents/restrict-router {:db-info db :session-id child} router)))
               "A child gets no same-provider retry and no automatic fallback")
       (reset! @#'agents/rate-limited {})
-      (try (with-redefs [ps/db-list-session-turns
-                         (fn [_ _]
-                           [turn])
+      (try (with-redefs [ps/db-latest-child-turn
+                         (constantly {:total 1 :turn turn})
 
                          auth-health/cooled
                          (fn []
@@ -525,9 +531,8 @@
                       "provider" "busy"}]}]
 
       (reset! @#'agents/rate-limited {})
-      (with-redefs [ps/db-list-session-turns
-                    (fn [_ _]
-                      [turn])
+      (with-redefs [ps/db-latest-child-turn
+                    (constantly {:total 1 :turn turn})
 
                     auth-health/cooled
                     (fn []
@@ -1194,7 +1199,9 @@
         (atom #{})
         (fn [_]
           (with-redefs [ps/db-list-session-turns (fn [_ sid]
-                                                   (if (= child (str sid)) @turns []))]
+                                                   (if (= child (str sid)) @turns []))
+                        ps/db-latest-child-turn
+                        (latest-turn-fixture (fn [db sid] (ps/db-list-session-turns db sid)))]
             (agents/finish! db child "completed")
             (expect (= "Old answer"
                        (get (snapshot env child)
@@ -2146,9 +2153,9 @@
           (System/currentTimeMillis)
 
           r
-          (with-redefs [ps/db-list-session-turns
-                        (fn [_ id]
-                          (if (= cut (str id)) [{:id "t" :status :running}] []))
+          (with-redefs [ps/db-latest-child-turn
+                        (latest-turn-fixture (fn [_ id]
+                                               (if (= cut (str id)) [{:id "t" :status :running}] [])))
 
                         ps/db-list-session-turns-meta
                         (fn [_ id]
@@ -2195,8 +2202,8 @@
 
           rec
           (fn [sid turns]
-            (with-redefs [ps/db-list-session-turns (fn [_ id]
-                                                     (if (= sid (str id)) turns []))]
+            (with-redefs [ps/db-latest-child-turn (latest-turn-fixture (fn [_ id]
+                                                                            (if (= sid (str id)) turns [])))]
               (#'agents/record
                db
                nil
@@ -2823,13 +2830,13 @@
 
           answer
           (fn [sid text]
-            (with-redefs [ps/db-list-session-turns (fn [_ id]
-                                                     (if (= sid (str id))
-                                                       [{:id "t"
-                                                         :status :success
-                                                         :content [{"type" "prose"
-                                                                    "markdown" text}]}]
-                                                       []))]
+            (with-redefs [ps/db-latest-child-turn
+                          (latest-turn-fixture (fn [_ id]
+                                                 (if (= sid (str id))
+                                                   [{:id "t"
+                                                     :status :success
+                                                     :content [{"type" "prose" "markdown" text}]}]
+                                                   [])))]
               (agents/finish! db sid "completed")))]
 
       (expect (= "Run the suite" (:title (agents/info db reported))))
@@ -3327,13 +3334,13 @@
           (child! db leader {})
 
           r
-          (with-redefs [ps/db-list-session-turns (fn [_ id]
-                                                   (if (= done (str id))
-                                                     [{:id "t"
-                                                       :status :success
-                                                       :content [{"type" "prose"
-                                                                  "markdown" "Done"}]}]
-                                                     []))]
+          (with-redefs [ps/db-latest-child-turn
+                        (latest-turn-fixture (fn [_ id]
+                                               (if (= done (str id))
+                                                 [{:id "t"
+                                                   :status :success
+                                                   :content [{"type" "prose" "markdown" "Done"}]}]
+                                                 [])))]
             (#'agents/record
              db
              nil
@@ -3631,3 +3638,44 @@
                    (mapv :role (agents/prepare-run! env ["Fix X"
                                                          {"task" "Fix Y" "title" "Y"}
                                                          {"task" "Check X" "role" "verify"}])))))))
+
+(defdescribe
+  latest-child-answer-read-test
+  (it
+    "reads the latest answer in a fork without loading the earlier turns"
+    (let [db (h/store)
+          sid (h/store-session! db {:channel :api})
+          add-turn! (fn [sid body]
+                      (let [id (ps/db-store-session-turn! db {:parent-session-id sid
+                                                              :user-request "Do the work"})]
+                        (ps/db-update-session-turn! db id {:status :success :content body})
+                        id))
+          prose (fn [s] [{"type" "prose" "markdown" s}])
+          _ (dotimes [_ 25] (add-turn! sid (prose "Earlier answer")))
+          fork-state (h/fork-session! db sid {})
+          before (count (ps/db-list-session-turns db sid))
+          row {:session_id sid :resumed_turns before}
+          reads (atom 0)
+          latest-reads (atom 0)
+          read-all ps/db-list-session-turns
+          read-last ps/db-latest-child-turn]
+
+      (with-redefs [ps/db-list-session-turns (fn [& args]
+                                              (swap! reads inc)
+                                              (apply read-all args))
+                    ps/db-latest-child-turn (fn [& args]
+                                              (swap! latest-reads inc)
+                                              (apply read-last args))]
+        (expect (nil? (#'agents/final-answer db row)))
+        (let [latest (add-turn! sid (prose "Latest answer"))
+              stored (last (read-all db sid))]
+          (expect (= [latest fork-state 1] ((juxt :id :session-state-id :position) stored)))
+          (expect (= "Latest answer" (#'agents/final-answer db row))))
+        (add-turn! sid [{"type" "error" "code" "provider_refused" "message" "No prose"}])
+        (reset! latest-reads 0)
+        (let [record (#'agents/record db nil (constantly false) (constantly false)
+                                     (System/currentTimeMillis) (assoc row :status "failed"))]
+          (expect (= {:code "provider_failed" :message "No prose"} (:error record)))
+          (expect (nil? (:answer record)))
+          (expect (= 1 @latest-reads)))
+        (expect (zero? @reads))))))

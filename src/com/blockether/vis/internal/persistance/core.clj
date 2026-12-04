@@ -381,7 +381,9 @@
   (db-agent-info-many [db-info ids]
     "Read managed child metadata by session ID.")
   (db-council-obligation-states [db-info sid ids]
-    "Read Council reply metadata by entry ID without loading the entry body."))
+    "Read Council reply metadata by entry ID without loading the entry body.")
+  (db-latest-child-turn [db-info sid]
+    "Read the last turn outcome and total turn count in the same snapshot."))
 
 (defprotocol HostWorkStore
   "Durable Task publication and recovery of work from a dead process."

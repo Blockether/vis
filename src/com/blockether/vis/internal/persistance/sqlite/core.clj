@@ -5813,6 +5813,30 @@
        :turns (into [] (keep (fn [row] (when-let [id (:id row)] {:id (->uuid id)}))) rows)})
     {:total 0 :offset 0 :turns []}))
 
+(def ^:private latest-child-turn-sql
+  (str "WITH tail AS (" session-turn-tail-sql ") "
+       "SELECT tail.n, q.id, q.created_at, s.status, s.content_json, s.duration_ms, "
+       "s.llm_root_provider, s.llm_root_model "
+       "FROM tail LEFT JOIN session_turn_soul q ON q.id = tail.id "
+       "LEFT JOIN session_turn_state s ON s.session_turn_soul_id = q.id "
+       "AND s.version = (SELECT MAX(version) FROM session_turn_state WHERE session_turn_soul_id = q.id)"))
+
+(defn db-latest-child-turn
+  [db-info session-id]
+  (if (and (ds db-info) session-id)
+    (let [sid (->ref session-id)
+          row (first (query-sql! db-info [latest-child-turn-sql sid sid 1 1]))]
+      {:total (:n row)
+       :turn (when (:id row)
+               {:id (->uuid (:id row))
+                :created-at (->date (:created_at row))
+                :status (->kw-back (:status row))
+                :content (if-let [text (<-blob (:content_json row))] (json/read-json text) [])
+                :duration-ms (long (or (:duration_ms row) 0))
+                :provider (->kw-back (:llm_root_provider row))
+                :model (:llm_root_model row)})})
+    {:total 0 :turn nil}))
+
 (defn db-read-session-turn
   "Read one latest canonical turn belonging to the session's state chain, or nil.
    The ID predicate is applied in SQL; no other turn payload is loaded."
