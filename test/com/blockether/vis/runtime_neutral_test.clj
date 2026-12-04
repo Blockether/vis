@@ -109,8 +109,21 @@
 
 (defn- baseline [path] (edn/read-string (slurp path :encoding "UTF-8")))
 
+(defn- history-line
+  [path line]
+  (if (= "audit/README.md" path)
+    (str/replace line #"^(\| `[^`| ]+/[^`| ]+` \| `git:)[0-9a-f]{40}(` \| [^|]+ \| [^|]+ \| [^|]+ \|)$"
+                 "$1<sha>$2")
+    line))
+
+(defn- history-fingerprint
+  [path ^String line ^MessageDigest digest ^HexFormat hex]
+  (let [^String canonical (history-line path line)
+        fingerprint (.formatHex hex (.digest digest (.getBytes canonical StandardCharsets/UTF_8)) 0 8)]
+    (if (= line canonical) fingerprint (str "git:" fingerprint))))
+
 (defn- history-entry
-  [text]
+  [path text]
   (let [digest
         (MessageDigest/getInstance "SHA-256")
 
@@ -126,7 +139,7 @@
                 (update
                   :lines
                   conj
-                  (.formatHex hex (.digest digest (.getBytes line StandardCharsets/UTF_8)) 0 8)))
+                  (history-fingerprint path line digest hex)))
             entry)))
       {:words 0 :lines []}
       (str/split (or text "") #"\n"))))
@@ -142,7 +155,7 @@
   []
   (into (sorted-map)
         (map (fn [path]
-               [path (update (history-entry (history-text path)) :lines #(vec (sort %)))])
+               [path (update (history-entry path (history-text path)) :lines #(vec (sort %)))])
              history-paths)))
 
 (defn- history-violations
@@ -336,7 +349,7 @@
 
 (defn- history-example
   [& labels]
-  {"CHANGELOG.md" (history-entry (str/join "\n" (map #(str % " " runtime-example) labels)))})
+  {"CHANGELOG.md" (history-entry "CHANGELOG.md" (str/join "\n" (map #(str % " " runtime-example) labels)))})
 
 (defdescribe
   history-check-test
@@ -355,6 +368,20 @@
       (let [old (history-example "First line" "Second line")]
         (expect (empty? (history-violations old (history-example "First line"))))
         (expect (empty? (history-violations old (history-example))))))
+  (it "allows only a Git SHA change in an existing audit dependency row"
+      (let [path "audit/README.md"
+            sha (apply str (repeat 40 "a"))
+            row (str "| `example/" runtime-example "` | `git:" sha
+                     "` | MIT | source checkout | Blockether (in-house) |")
+            changed (str/replace row sha (apply str (repeat 40 "b")))
+            scan (fn [path line] {path (history-entry path line)})
+            original (scan path row)]
+        (expect (empty? (history-violations original (scan path changed))))
+        (expect (= [path] (history-violations original (scan path (str/replace row sha "<sha>")))))
+        (expect (= [path] (history-violations original (scan path (str/replace changed "example/" "other/")))))
+        (expect (= [path] (history-violations original (scan path (str/replace changed "MIT" "BSD")))))
+        (expect (= ["CHANGELOG.md"] (history-violations (scan "CHANGELOG.md" row)
+                                                       (scan "CHANGELOG.md" changed))))))
   (it "does not apply the history record to files outside the exact path list"
       (let [copy "audit/old/README.md"]
         (with-redefs [tracked-paths (constantly ["audit/README.md" copy])
@@ -379,7 +406,7 @@
                       history-text
                       (constantly nil)]
 
-          (expect (empty? (history-violations {old-path (history-entry runtime-example)}
+          (expect (empty? (history-violations {old-path (history-entry old-path runtime-example)}
                                               (scan-history))))
           (expect (= [(str new-path ": 1 > 0")] (higher-counts {} (:files (scan-repository))))))))
   (it "can lower the history record but cannot add a line again"

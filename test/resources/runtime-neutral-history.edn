@@ -638,7 +638,6 @@
           "2eba24e1a5db6a49"
           "390f602dfcf4cfcb"
           "3d173cfbbc23e3e7"
-          "42d08860d0f1e8be"
           "562aba9f3f037f71"
           "7e58003e5c5b8695"
           "9d3837ffec16f93a"
@@ -647,7 +646,8 @@
           "c60b55348e799525"
           "d86365cf02d376f7"
           "e69e0b3f896bd781"
-          "f063bfb3ac55443e"]}
+          "f063bfb3ac55443e"
+          "git:5938ea399725c41e"]}
  "audit/SECURITY-FINDINGS.md"
  {:words 6
   :lines ["2253899dd7a97f75"

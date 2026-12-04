@@ -1,4 +1,4 @@
-{:total 8064
+{:total 8055
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -675,7 +675,7 @@
   "test/com/blockether/vis/internal/extension/client_test.clj" 3
   "test/com/blockether/vis/internal/extension/core_test.clj" 18
   "test/com/blockether/vis/internal/extension/implementation_test.clj" 2
-  "test/com/blockether/vis/internal/extension/install_test.clj" 99
+  "test/com/blockether/vis/internal/extension/install_test.clj" 92
   "test/com/blockether/vis/internal/extension/package_catalog_test.clj" 38
   "test/com/blockether/vis/internal/extension/services_test.clj" 2
   "test/com/blockether/vis/internal/extension/worker_package_test.clj" 1
@@ -705,7 +705,7 @@
   "test/com/blockether/vis/internal/gateway/sdk_routes_test.clj" 1
   "test/com/blockether/vis/internal/gateway/server/evals_test.clj" 1
   "test/com/blockether/vis/internal/gateway/server/settings_edit_test.clj" 6
-  "test/com/blockether/vis/internal/gateway/server_test.clj" 38
+  "test/com/blockether/vis/internal/gateway/server_test.clj" 36
   "test/com/blockether/vis/internal/gateway/session_fork_test.clj" 11
   "test/com/blockether/vis/internal/gateway/session_snapshot_test.clj" 1
   "test/com/blockether/vis/internal/gateway/state_test.clj" 11

@@ -1,4 +1,4 @@
-{:total 1114
+{:total 1102
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -36,7 +36,7 @@
   "packages/vis-contract/resources/vis-contract/fixtures/live-view-checks.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/sdk-legacy-v0.7.3.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/shell-handle.json" 2
-  "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 8
+  "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 6
   "packages/vis-contract/resources/vis-contract/schema/gateway.json" 1
   "packages/vis-contract/resources/vis-contract/schema/runtime.json" 8
   "packages/vis-contract/resources/vis-contract/schema/sdk.json" 9
@@ -73,7 +73,7 @@
   "src/com/blockether/vis/internal/extension/callbacks.clj" 6
   "src/com/blockether/vis/internal/extension/client.clj" 2
   "src/com/blockether/vis/internal/extension/core.clj" 96
-  "src/com/blockether/vis/internal/extension/install.clj" 6
+  "src/com/blockether/vis/internal/extension/install.clj" 2
   "src/com/blockether/vis/internal/extension/manifest.clj" 2
   "src/com/blockether/vis/internal/extension/provider_callbacks.clj" 15
   "src/com/blockether/vis/internal/extension/registry.clj" 3
@@ -110,14 +110,14 @@
   "src/com/blockether/vis/internal/gateway/wiring.clj" 3
   "src/com/blockether/vis/internal/loop.clj" 8
   "src/com/blockether/vis/internal/loop/compaction.clj" 5
-  "src/com/blockether/vis/internal/loop/environment.clj" 142
+  "src/com/blockether/vis/internal/loop/environment.clj" 141
   "src/com/blockether/vis/internal/loop/errors.clj" 12
   "src/com/blockether/vis/internal/loop/iteration.clj" 26
   "src/com/blockether/vis/internal/loop/router.clj" 6
   "src/com/blockether/vis/internal/loop/trajectory.clj" 1
   "src/com/blockether/vis/internal/loop/transcript.clj" 21
   "src/com/blockether/vis/internal/loop/turn.clj" 5
-  "src/com/blockether/vis/internal/main.clj" 29
+  "src/com/blockether/vis/internal/main.clj" 24
   "src/com/blockether/vis/internal/paths.clj" 2
   "src/com/blockether/vis/internal/persistance/codec.clj" 1
   "src/com/blockether/vis/internal/persistance/sqlite/aggregate_json.clj" 2
