@@ -11,20 +11,22 @@
 * { box-sizing:border-box }
 body { margin:0; font:13px/20px var(--mono); color:var(--fg); background:var(--bg); font-variant-ligatures:none }
 .num { font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap } .dim { color:var(--dim) }
-header { position:sticky; top:0; z-index:2; display:flex; gap:10px; align-items:center; padding:8px 20px; background:var(--bg); border-bottom:1px solid var(--code-border) }
-header h1 { font-size:13px; margin:0 } header img { height:20px; display:block } header .sp { flex:1 }
+header { position:sticky; top:0; z-index:2; display:flex; gap:10px; align-items:center; padding:10px 24px; background:var(--bg); border-bottom:1px solid var(--code-border) }
+header h1 { font-size:15px; margin:0 6px 0 0 } header img { height:32px; display:block } header .sp { flex:1 }
 select, input, button { font:11px/16px var(--mono); height:28px; color:var(--fg); border:1px solid var(--code-border); background:var(--input-field-bg); border-radius:0 }
 select { padding:0 6px } input { padding:0 8px; flex:1; min-width:0 } input:focus, select:focus { outline:none; border-color:var(--fg) }
 button { padding:0 10px; font-weight:700; background:transparent; cursor:pointer } button:hover:not(:disabled) { background:var(--hover) }
 button.primary { background:var(--button-bg); color:var(--button-fg); border-color:var(--button-bg) } button:disabled { opacity:.4; cursor:default }
 button.on { background:var(--fg); color:var(--bg); border-color:var(--fg) }
-main { max-width:960px; margin:0 auto; padding:16px 20px 80px }
+main { padding:20px 24px 80px }
 h2 { font-size:11px; font-weight:700; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; margin:28px 0 8px }
-.bar { display:flex; height:8px; margin-top:6px } .bar div { margin-right:1px }
-.legend { display:flex; gap:18px; flex-wrap:wrap; font-size:11px; margin-top:8px } .legend i { display:inline-block; width:8px; height:8px; margin-right:6px }
+.bar { display:flex; height:10px } .bar div { margin-right:1px }
+.total { display:flex; align-items:baseline; gap:10px; margin-bottom:8px }
+.total > b { font-size:17px; line-height:24px } .total .sp { flex:1 }
+.legend { display:flex; gap:18px; flex-wrap:wrap; font-size:11px } .legend i { display:inline-block; width:8px; height:8px; margin-right:6px }
 .part { border-bottom:1px solid var(--code-border) } .part:first-child { border-top:1px solid var(--code-border) }
 .row { display:flex; gap:12px; align-items:baseline; padding:7px 0 7px 10px; cursor:pointer; border-left:3px solid var(--c) }
-.row:hover { background:var(--hover) } .row .t { flex:1; font-weight:700 } .row .s { font-size:11px }
+.row:hover { background:var(--hover) } .row .t { font-weight:700 } .row .o { flex:1 } .row .s { font-size:11px }
 .changed { color:var(--err) } .new { color:var(--footer-warning) }
 .body { display:none; padding:4px 0 12px 13px } .part.open .body { display:block }
 .md { max-height:560px; overflow:auto; padding:4px 14px 4px 0 }
@@ -40,10 +42,12 @@ table { width:100%; border-collapse:collapse; font-size:11px } td { padding:4px 
 </style>
 </head>
 <body>
-<header><img id="logo" alt="Vis"><h1>Prompt audit</h1><select id="runtime" title="Runtime"></select><select id="role" title="Role"></select><span id="sum" class="dim"></span><span class="sp"></span><span id="err"></span>
+<header><img id="logo" alt="Vis"><h1>Prompt audit</h1><select id="runtime" title="Runtime"></select><select id="role" title="Role"></select><span class="sp"></span><span id="err"></span>
   <button id="refresh">Refresh</button><button class="primary" id="accept">Accept as audited</button></header>
 <main>
-  <div id="bar" class="bar"></div><div id="legend" class="legend"></div>
+  <div class="total"><span class="dim">Total</span><b id="total"></b><span class="dim">tokens</span><span class="sp"></span><div id="legend" class="legend"></div></div>
+  <div id="bar" class="bar"></div>
+  <div id="sum" class="dim" style="font-size:11px;margin-top:6px"></div>
   <div id="openBox"><h2>Open decisions</h2><table id="open"></table></div>
   <h2>Parts in send order</h2><div id="parts"></div>
 </main>
@@ -100,7 +104,8 @@ function render() {
   fill('runtime', axis(0)); fill('role', axis(1));
   current = state.variants.find(v => v.variant.startsWith(`${$('runtime').value}/${$('role').value}/`)) || state.variants[0];
   const parts = current.parts, audited = !!current.baseline_at, open = state.decisions.filter(d => !d.resolved);
-  $('sum').textContent = `${fmt(current.tokens)} tokens · ${parts.length} parts` + (audited ? '' : ' · not audited');
+  $('total').textContent = fmt(current.tokens);
+  $('sum').textContent = `${parts.length} parts · ${fmt(current.chars)} characters · ` + (audited ? `audited ${new Date(current.baseline_at * 1000).toLocaleDateString('en-GB')}` : 'not audited');
   const kinds = {}; parts.forEach(p => kinds[kind(p.owner)] = (kinds[kind(p.owner)] || 0) + p.tokens);
   $('bar').innerHTML = parts.map((p, i) => `<div title="${esc(p.label)} · ${p.tokens}" style="flex:${Math.max(p.tokens, 1)};background:${color(p.owner)}"></div>`).join('');
   $('legend').innerHTML = Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, t]) => `<span><i style="background:var(--o-${k})"></i>${k} <b>${fmt(t)}</b></span>`).join('');
@@ -110,7 +115,7 @@ function render() {
     const decs = state.decisions.filter(d => d.key === p.key && !d.resolved);
     const status = audited && p.status !== 'same' ? `<span class="s ${p.status}">${p.status}</span>` : '';
     return `<div class="part ${opened.has(p.key) ? 'open' : ''}" style="--c:${color(p.owner)}">
-      <div class="row" onclick="toggle(${i})"><span class="t">${esc(p.label)}</span>${status}<span class="s dim">${esc(p.owner)}</span><span class="num" style="width:60px">${fmt(p.tokens)}</span></div>
+      <div class="row" onclick="toggle(${i})"><span class="t">${esc(p.label)}</span>${status}<span class="s dim o">${esc(p.owner)}</span><span class="num" style="width:60px">${fmt(p.tokens)}</span></div>
       <div class="body"><div class="md">${opened.has(p.key) ? md(p.content) : ''}</div>
         ${decs.map(d => `<div class="dec"><b>${esc(d.verdict)}</b> ${esc(d.note)}</div>`).join('')}
         <div class="decide"><input id="n${i}" placeholder="What should change?" onkeydown="if(event.key==='Enter')save(${i}, 'rewrite')">
