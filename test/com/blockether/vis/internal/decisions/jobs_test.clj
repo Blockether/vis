@@ -482,3 +482,59 @@
               (expect (contains? configured "HF_HUB_OFFLINE=1")))
             (expect (not-any? #(str/starts-with? % "OMP_NUM_THREADS=") (worker-env nil)))
             (expect (not-any? #(str/starts-with? % "OMP_NUM_THREADS=") (worker-env "0"))))))))
+
+(defn- gated-stream
+  "`in`, blocked on `gate` before each read, so a copy stays inside its critical section."
+  [^java.io.InputStream in gate]
+  (proxy [java.io.FilterInputStream] [in]
+    (read
+      ([] (deref gate 5000 true) (proxy-super read))
+      ([b] (deref gate 5000 true) (proxy-super read ^bytes b)))))
+
+(defdescribe
+  job-status-does-not-wait-for-an-input-copy
+  ;; PM-5: the global job monitor was held across the copy of every input, so one
+  ;; status poll or cancel request waited for a whole checkpoint copy.
+  (it "answers a status poll while another job copies its inputs"
+      (fixture
+        (fn [_ data _]
+          (spit (io/file data "eval.jsonl") (apply str (repeat 200000 "e")))
+          (with-redefs [registry/register!
+                        (fn [& _] {"model_ref" "sha256-x" "installed" true})
+
+                        decisions/validate-runtime!
+                        (fn [& _])]
+
+            (binding [jobs/*execute!* (fn [spec progress _]
+                                        (let [spec (wire/parse-json (slurp spec))
+                                              output (io/file (get spec "output_dir"))
+                                              checkpoint (io/file output "checkpoint")]
+
+                                          (.mkdirs checkpoint)
+                                          (spit (io/file checkpoint "PROVENANCE.json") "checkpoint")
+                                          (spit (get spec "archive") "fp32-only")
+                                          (progress {"stage" "training" "step" 1 "max_steps" 1})
+                                          {"sha256" (apply str (repeat 64 "a"))
+                                           "bytes" 9
+                                           "decision_accuracy" 0.8
+                                           "action_accuracy" 0.7}))]
+              (let [done-id (get (jobs/create! request) "job_id")]
+                (expect (= "completed" (get (await-status done-id "completed") "status")))
+                (let [gate (promise)
+                      copying (promise)
+                      open io/input-stream]
+                  (try (with-redefs [io/input-stream (fn [& args]
+                                                       (deliver copying true)
+                                                       (gated-stream (apply open args) gate))]
+                         (let [copying-job (future (jobs/create! request))]
+                           (expect (true? (deref copying 5000 false)))
+                           (expect (= "completed"
+                                      (get (deref (future (jobs/get! done-id)) 5000 ::timeout)
+                                           "status")))
+                           (deliver gate true)
+                           (expect (= "completed"
+                                      (get (await-status (get (deref copying-job 30000 nil)
+                                                              "job_id")
+                                                         "completed")
+                                           "status")))))
+                       (finally (deliver gate true)))))))))))

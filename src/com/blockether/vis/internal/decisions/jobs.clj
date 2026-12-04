@@ -19,6 +19,11 @@
 
 (defonce ^:private active (atom nil))
 
+(defonce ^:private submitting
+  ;; The id of a job whose slot is reserved and whose inputs still copy. `active`
+  ;; publishes the job only after that copy, so an accepted submit is not forgotten.
+  (atom nil))
+
 (def ^:private max-saved-jobs 4)
 
 (def ^:private training-models
@@ -46,6 +51,16 @@
   (throw (ex-info "Decision training capacity is exhausted" {:type :decisions/capacity-exceeded})))
 
 (defn- jobs-root ^File [] (io/file (assets/models-root) "jobs"))
+
+(defn- saved-job-count
+  "How many saved jobs `jobs-root` holds, without an intermediate sequence."
+  ^long []
+  (let [^"[Ljava.io.File;" files (.listFiles (jobs-root))]
+    (if files
+      (reduce (fn [n ^File f] (if (.isFile (io/file f "status.json")) (inc (long n)) (long n)))
+              0
+              files)
+      0)))
 
 (defn- valid-id?
   [id]
@@ -377,59 +392,66 @@
                    (keys inputs)))
 
         source
-        (checkpoint request model-id)]
+        (checkpoint request model-id)
 
-    (locking lock
-      (when @active (busy!))
-      (.mkdirs (jobs-root))
-      (when (>= (count (filter #(.isFile (io/file ^File % "status.json")) (.listFiles (jobs-root))))
-                max-saved-jobs)
-        (busy!))
-      (cache/begin-training!)
-      (let [id
-            (str (random-uuid))
+        id
+        (str (random-uuid))
 
-            dir
-            (directory id)]
+        dir
+        (directory id)]
 
-        (try
-          (.mkdirs dir)
-          (let [input-dir (io/file dir "input")]
-            (.mkdirs input-dir)
-            (let [paths (into {}
-                              (for [[name [filename max-size]] inputs]
-                                (let [copied (io/file input-dir filename)]
-                                  (with-open [in (io/input-stream (get files name))
-                                              out (io/output-stream copied)]
+      ;; The monitor only reserves the slot: the copy of a large checkpoint and the
+      ;; spec write happen outside it, so a status poll or a cancel never waits for
+      ;; a copy. `submitting` holds the reservation until `active` is published.
+      (locking lock
+        (when (or @active @submitting) (busy!))
+        (.mkdirs (jobs-root))
+        (when (>= (saved-job-count) max-saved-jobs) (busy!))
+        (cache/begin-training!)
+        (reset! submitting id))
 
-                                    (loop [total 0]
-                                      (let [buffer (byte-array 65536)
-                                            n (.read in buffer)]
+      (try
+        (.mkdirs dir)
+        (let [input-dir (io/file dir "input")]
+          (.mkdirs input-dir)
+          (let [paths (into {}
+                            (for [[name [filename max-size]] inputs]
+                              (let [copied (io/file input-dir filename)]
+                                (with-open [in (io/input-stream (get files name))
+                                            out (io/output-stream copied)]
 
-                                        (when (pos? n)
-                                          (let [next (+ total n)]
-                                            (when (> next max-size) (invalid!))
-                                            (.write out buffer 0 n)
-                                            (recur next))))))
-                                  [name (.getPath copied)])))]
-              (spit (io/file dir "spec.json")
-                    (str (wire/json-str (merge paths
-                                               {"model_id" model-id
-                                                "checkpoint" (.getPath source)
-                                                "output_dir" (str (io/file dir "output"))
-                                                "archive" (str (io/file dir "inference.zip"))
-                                                "result" (str (io/file dir "result.json"))}))
-                         "\n"))))
-          (write-status! id {"job_id" id "model_id" model-id "status" "running" "stage" "staging"})
+                                  (loop [total 0]
+                                    (let [buffer (byte-array 65536)
+                                          n (.read in buffer)]
+
+                                      (when (pos? n)
+                                        (let [next (+ total n)]
+                                          (when (> next max-size) (invalid!))
+                                          (.write out buffer 0 n)
+                                          (recur next))))))
+                                [name (.getPath copied)])))]
+            (spit (io/file dir "spec.json")
+                  (str (wire/json-str (merge paths
+                                             {"model_id" model-id
+                                              "checkpoint" (.getPath source)
+                                              "output_dir" (str (io/file dir "output"))
+                                              "archive" (str (io/file dir "inference.zip"))
+                                              "result" (str (io/file dir "result.json"))}))
+                       "\n"))))
+        (write-status! id {"job_id" id "model_id" model-id "status" "running" "stage" "staging"})
+        (locking lock
+          (reset! submitting nil)
           (reset! active {:id id :settings settings :cancelled? (atom false) :process (atom nil)})
-          (let [worker (future (run-job! id))]
-            (when (= id (:id @active)) (swap! active assoc :future worker)))
-          (get! id)
-          (catch Throwable error
-            (when (= id (:id @active)) (reset! active nil))
-            (cache/end-training!)
-            (when (.exists dir) (files/delete-dir! dir))
-            (throw error)))))))
+          (when (= id (:id @active))
+            (swap! active assoc :future (future (run-job! id)))))
+        (get! id)
+        (catch Throwable error
+          (locking lock
+            (reset! submitting nil)
+            (when (= id (:id @active)) (reset! active nil)))
+          (cache/end-training!)
+          (when (.exists dir) (files/delete-dir! dir))
+          (throw error)))))
 
 (defn delete!
   "Cancel an active job, or explicitly discard a terminal private checkpoint."
