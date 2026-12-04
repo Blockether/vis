@@ -29,10 +29,10 @@ def recipe(tmp_path, monkeypatch):
         yield module, module.ext.to_declaration()
 
 
-def test_recipe_registers_both_edit_boundaries_and_supplies_context(recipe):
+def test_recipe_runs_after_py3_and_supplies_context(recipe):
     module, registration = recipe
     (hook,) = registration["op_hooks"]
-    assert hook["ops"] == ["patch", "py3"]
+    assert hook["ops"] == ["py3"]
     assert hook["phase"] == "after"
     assert "not been checked" in module.context({})["code_quality"]["findings"][0]
     hook["fn"]({"op": "py3", "args": [], "result": {"stdout": ""}})
