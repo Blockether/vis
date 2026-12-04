@@ -26,8 +26,8 @@
 (defn header-frame
   "Capture the actual projected answer and its published pointer regions."
   [message width
-   {:keys [start viewport-top viewport-h timestamps? agent-name hover-turn-id]
-    :or {start 1 viewport-top 0 viewport-h 12 timestamps? true agent-name "Vis"}}]
+   {:keys [start viewport-top viewport-h agent-name hover-turn-id]
+    :or {start 1 viewport-top 0 viewport-h 12 agent-name "Vis"}}]
   (binding [interactions/hit-map (interactions/create-hit-map)]
     (when hover-turn-id
       (.beginFrame interactions/hit-map)
@@ -41,7 +41,7 @@
                       (MouseAction. MouseActionType/MOVE 0 (TerminalPosition. 0 0))))
     (let [projected (virtual/project-message message
                                              width
-                                             {:show-timestamps timestamps?}
+                                             {}
                                              {:session-id "session-1"})
           capture (cap/capture! {:cols (+ width 4)
                                  :rows 12

@@ -164,9 +164,15 @@
 
 (def ^:private bubble-w 100)
 
-(def ^:private settings {:show-thinking true :show-iterations true :show-timestamps false})
+(def ^:private settings {})
 
 ;; ─── Tests ──────────────────────────────────────────────────────────────────
+
+(defdescribe transcript-timestamp-test
+  (it "retains the transcript timestamp without a display toggle"
+      (let [timestamp #inst "2026-04-30T00:00:00"
+            message {:role :user :text "Prompt" :timestamp timestamp}]
+        (expect (= timestamp (:timestamp (virtual/project-message message bubble-w {})))))))
 
 (defdescribe
   estimated-height-test

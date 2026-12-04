@@ -1,12 +1,6 @@
 (ns com.blockether.vis.tui.toggles
   "Process-wide feature-toggle registry.
 
-   Replaces the two parallel toggle plumbings we had drifting apart:
-     - hard-coded TUI booleans (`:show-thinking`, `:show-iterations`,
-       `:show-silent`) wired into `state/default-settings`,
-     - per-render `if (some-flag …) … else …` checks scattered through
-       `internal/channel/render.clj` and channel-tui's render layer.
-
    A toggle has stable metadata (`id`, label, description, default,
    owner) and a current ON/OFF value. Anyone — internal modules,
    extensions, channels — registers their toggles into the same
@@ -183,10 +177,7 @@
 
 (defn toggle-for-channel?
   "True when a toggle should appear in `channel`'s settings UI. A toggle
-   with no `:channels` set is channel-neutral (shown everywhere); one with
-   a `:channels` set shows only in the listed channels. Keeps a channel's
-   Settings free of OTHER channels' controls (e.g. the web has no use for
-   the TUI's mouse-selection-copy or transcript-display toggles)."
+   A toggle without `:channels` is available in all channels."
   [channel spec]
   (let [chans (:channels spec)]
     (or (nil? chans) (contains? chans channel))))

@@ -4444,18 +4444,6 @@
 
                 [n (subs s 0 (min 64 n)) (subs s (max 0 (- n 256)))])))
 
-(defn- visible-iteration-entry
-  "Filter `:forms` down to visibly-running/completed entries. When
-   `show-silent?` is true the entry passes through unchanged; otherwise
-   `:silent?` slots drop out."
-  [entry show-silent?]
-  (if show-silent?
-    entry
-    (update entry
-            :forms
-            (fn [forms]
-              (vec (remove :silent? (or forms [])))))))
-
 (defn- form-fingerprint
   "Content-derived fingerprint of one form map. Captures every field
    the iteration renderer reads."
@@ -10202,14 +10190,13 @@
 
 (defn- iteration-narration?
   "True when an iteration carries visible NARRATION that must render on its own —
-   a thinking badge (only when `show-thinking?`, since hidden thinking paints
-   nothing), an assistant-prose block, or a message the human sent into the turn
+   a thinking badge, an assistant-prose block, or a message the person sent into the turn
    (`→`, `:user-input`). A narrated call may still OPEN a merged run (its narration
    renders above the flush-stacked forms); narration on an INTERIOR call breaks the
    run so mid-burst commentary never floats out of place. With `summarize?` only a
    progress note or a delivered message narrates: reasoning joins the run."
-  [entry show-thinking? summarize?]
-  (or (and show-thinking? (not summarize?) (not (str/blank? (str (:thinking entry)))))
+  [entry summarize?]
+  (or (and (not summarize?) (not (str/blank? (str (:thinking entry)))))
       (not (str/blank? (str (:assistant-prose entry))))
       (boolean (seq (:user-input entry)))))
 
@@ -10242,11 +10229,10 @@
    iteration carries every member's reasoning, so the steps between two notes
    render as one Activity under one thinking badge. Its artifacts still open from
    their own steps, and an error no merged call shows inline follows the Activity."
-  [visible-iterations iter-entry-fn show-silent? show-thinking? summarize?]
-  (let [tagged (mapv (fn [pair]
-                       (let [e (visible-iteration-entry (second pair) show-silent?)]
-                         [pair (mergeable-iteration-forms e summarize?)
-                          (iteration-narration? e show-thinking? summarize?)]))
+  [visible-iterations iter-entry-fn summarize?]
+  (let [tagged (mapv (fn [[_ entry :as pair]]
+                       [pair (mergeable-iteration-forms entry summarize?)
+                        (iteration-narration? entry summarize?)])
                      visible-iterations)]
     (loop [out (transient [])
            xs (seq tagged)]
@@ -10474,11 +10460,11 @@
    Steps before the first note fold the same way. Thinking without forms folds into a
    THINKING row, so it never shows outside the digest that its code joins later. A note
    without forms or thinking keeps its own rows."
-  [visible-iterations show-silent? show-thinking?
+  [visible-iterations
    {:keys [session-id session-turn-id detail-expansions live?]}]
   (let [segments (reduce (fn [segments [_ entry :as pair]]
                            (let [step {:pair pair
-                                       :entry (visible-iteration-entry entry show-silent?)}]
+                                       :entry entry}]
                              (if (or (empty? segments) (step-note (:entry step)))
                                (conj segments [step])
                                (update segments (dec (count segments)) conj step))))
@@ -10499,7 +10485,7 @@
                                  steps)
                     note (step-note head)
                     pairs (mapv :pair steps)
-                    thinking? (and show-thinking? (some (comp not-empty :thinking :entry) steps))]
+                    thinking? (some (comp not-empty :thinking :entry) steps)]
 
                 (if (and (empty? forms) (not thinking?))
                   pairs
@@ -10531,8 +10517,6 @@
                             (render-iteration-entries
                               (update-in pairs [0 1] dissoc :assistant-prose :content-stream)
                               (if open? opened closed)
-                              show-silent?
-                              show-thinking?
                               true)))))))
           segments)))
 
@@ -10676,29 +10660,11 @@
         iterations
         (if (vector? raw-iterations) raw-iterations (vec raw-iterations))
 
-        show-thinking?
-        (get settings :show-thinking true)
-
-        show-iterations?
-        (get settings :show-iterations true)
-
-        show-silent?
-        (get settings :show-silent false)
-
         summarize-steps?
         (get settings :summarize-steps true)
 
-        ;; One trace renderer means one visual contract: no iteration/block
-        ;; label bands in live, completed, or cancelled bubbles.
-        show-iteration-headers?
-        false
-
-        ;; Per user directive: every iteration is always visible.
-        grouped-iterations
-        (collapse-repeated-error-runs iterations)
-
         visible-iterations
-        grouped-iterations
+        (collapse-repeated-error-runs iterations)
 
         ;; A plan for `render-step-plans`. Only the live bubble caches each step:
         ;; its steps stay while the turn grows.
@@ -10706,9 +10672,7 @@
         (fn [[idx entry]]
           (if-let [digest (::digest entry)]
             {:cheap? true :render! #(step-digest-entries digest content-w session-id)}
-            (let [visible (visible-iteration-entry entry show-silent?)
-                  stripped (if show-thinking? visible (dissoc visible :thinking))
-                  digest-closed? (boolean (::digest-closed? entry))
+            (let [digest-closed? (boolean (::digest-closed? entry))
                   band-counted? (boolean (::band-counted? entry))
                   iter-num (inc (long idx))
                   detail-scope-opts {:section :iteration
@@ -10717,8 +10681,7 @@
                                      :session-turn-id session-turn-id
                                      :detail-expansions detail-expansions}
                   k [::iter-entries (if live? :live :final) iter-num
-                     (iteration-fingerprint stripped) (long content-w) bubble-w
-                     show-iteration-headers? (boolean show-thinking?) (boolean show-silent?)
+                     (iteration-fingerprint entry) (long content-w) bubble-w
                      (get settings :show-python-code true) summarize-steps? digest-closed?
                      band-counted? session-id session-turn-id
                      ;; Tool-badge / op-row disclosures are keyed
@@ -10731,7 +10694,7 @@
                      ;; expanded until the turn finished. Turn-scoped
                      ;; key catches every disclosure in the bubble.
                      (turn-detail-expansions-key detail-scope-opts)]
-                  inner-opts {:show-header? show-iteration-headers?
+                  inner-opts {:show-header? false
                               :bubble-w bubble-w
                               :show-python-code? (get settings :show-python-code true)
                               :summarize-steps? summarize-steps?
@@ -10741,7 +10704,7 @@
                               :session-turn-id session-turn-id
                               :detail-expansions detail-expansions
                               :live-preview? live?}
-                  render! #(format-iteration-entry-entries stripped content-w iter-num inner-opts)]
+                  render! #(format-iteration-entry-entries entry content-w iter-num inner-opts)]
 
               {:k (when live? k) :render! render!})))
 
@@ -10750,24 +10713,20 @@
           (let [{:keys [k render!]} (iter-plan pair)]
             (if k (cached* k render!) (render!))))]
 
-    (when (and show-iterations? (not suppress-trace?) (seq iterations))
+    (when (and (not suppress-trace?) (seq iterations))
       ;; The code blocks render flat — no TURN wrapper. Summarized steps fold under
       ;; one digest row for each progress note. Without a session nothing can keep a
       ;; digest open, so the summarized steps paint in full.
       (let [groups (if (and summarize-steps? session-id)
                      (render-step-digests visible-iterations
-                                          show-silent?
-                                          show-thinking?
                                           {:session-id session-id
                                            :session-turn-id session-turn-id
                                            :detail-expansions detail-expansions
                                            :live? live?})
                      (render-iteration-entries visible-iterations
                                                vector
-                                               show-silent?
-                                               show-thinking?
                                                false))]
-        (coalesce-bubble-blanks (if (and show-thinking? (not (get settings :show-python-code true)))
+        (coalesce-bubble-blanks (if (not (get settings :show-python-code true))
                                   (render-adjacent-thinking-entries groups iter-entry-fn)
                                   (into [] cat (render-step-plans (mapv iter-plan groups)))))))))
 
@@ -10846,7 +10805,7 @@
    `progress` is the `:progress` slot from app-db: `{:iterations [...]}`.
    `bubble-w` is the outer bubble width in chars (we subtract the
    bubble's symmetric inner padding to match draw-chat-bubble!).
-   `settings` is the display settings map: `{:show-thinking bool :show-iterations bool}`.
+   `settings` holds the display preferences for code and step summaries.
    `extra` carries:
      :now-ms         - `System/currentTimeMillis` from the render thread
                        (drives the spinner frame); defaults to current ms
@@ -10957,9 +10916,7 @@
          body
          (live-throttled-cached*
            [::progress-body (long bubble-w) (long content-w) (mapv iteration-fingerprint iterations)
-            (boolean (get settings :show-thinking true))
-            (boolean (get settings :show-iterations true))
-            (boolean (get settings :show-silent false)) (get settings :show-python-code true)
+            (get settings :show-python-code true)
             (get settings :summarize-steps true) session-id session-turn-id
             (turn-detail-expansions-key {:section :iteration
                                          :session-id session-id
@@ -11265,9 +11222,7 @@
    (format-answer-with-thinking-data answer trace bubble-w settings confidence cancelled? nil))
   ([answer trace bubble-w settings confidence cancelled? opts]
    (cached* [::fawt-data (System/identityHashCode answer) (System/identityHashCode trace)
-             (long bubble-w) (boolean (get settings :show-thinking true))
-             (boolean (get settings :show-iterations true))
-             (boolean (get settings :show-silent false)) (get settings :show-python-code true)
+             (long bubble-w) (get settings :show-python-code true)
              (get settings :summarize-steps true) confidence (boolean cancelled?)
              (:session-turn-id opts) (turn-detail-expansions-key opts)
              ;; tail-lines opt switches to the back-walking renderer;

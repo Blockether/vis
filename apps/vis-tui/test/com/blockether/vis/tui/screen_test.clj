@@ -1295,11 +1295,8 @@
            (finally (.unlock draw-lock)))
       (expect (true? (::published-before-mouse (deref mouse-input-db 2000 {}))))
       ;; A horizontal selection at a viewport edge must not start vertical scrolling.
-      (swap! state/app-db #(-> %
-                               (assoc :messages (vec (repeat (if overflowing? 3 1)
-                                                             {:role :user
-                                                              :text "Copy: visible text"})))
-                               (assoc-in [:settings :mouse-selection-copy] true)))
+      (swap! state/app-db assoc :messages
+             (vec (repeat (if overflowing? 3 1) {:role :user :text "Copy: visible text"})))
       (state/dispatch [:bump-render-version])
       (expect (true? (await-pred
                        #(let [{:keys [total-h inner-h transcript-selectable-ranges]}
@@ -1442,57 +1439,55 @@
                                  key))}
               (fn []
                 (try
-                  (doseq [selection-copy? [false true]]
-                    (.setTerminalSize terminal (TerminalSize. 80 30))
-                    (swap! state/app-db merge db)
-                    (swap! state/app-db assoc-in [:settings :mouse-selection-copy] selection-copy?)
-                    (state/dispatch [:bump-render-version])
-                    (expect (true? (await-pred #(true? (:collapsed? (region ":code"))) 2000)))
-                    (click! "ACTIVITY" ":#band")
-                    (expect (true? (:collapsed? (region ":search-1"))))
-                    (expect (not (some #(str/includes? % "SEARCH_EVIDENCE_BODY")
-                                       (term/grid terminal))))
-                    (click! "Searched" ":search-1")
-                    (expect (some #(str/includes? % "SEARCH_EVIDENCE_BODY") (term/grid terminal)))
-                    (click! "ACTIVITY" ":#band")
-                    (click! "ACTIVITY" ":#band")
-                    (expect (false? (:collapsed? (region ":search-1"))))
-                    (expect (some #(str/includes? % "SEARCH_EVIDENCE_BODY") (term/grid terminal)))
-                    (click! "Searched" ":search-1")
-                    (click! "ACTIVITY" ":#band")
-                    (click! "CODE" ":code")
-                    (dotimes [_ 2]
-                      (click! "RESULT" ":result"))
-                    ;; Release-only terminals still toggle once; a drag starting on a
-                    ;; disclosure must remain selection rather than another toggle.
-                    (dotimes [_ 2]
-                      (click! "RESULT" ":result" [MouseActionType/CLICK_RELEASE]))
-                    (let [before (:detail-expansions @state/app-db)
-                          released @release-count
-                          {:keys [row col]} (:bounds (region ":result"))]
+                  (.setTerminalSize terminal (TerminalSize. 80 30))
+                  (swap! state/app-db merge db)
+                  (state/dispatch [:bump-render-version])
+                  (expect (true? (await-pred #(true? (:collapsed? (region ":code"))) 2000)))
+                  (click! "ACTIVITY" ":#band")
+                  (expect (true? (:collapsed? (region ":search-1"))))
+                  (expect (not (some #(str/includes? % "SEARCH_EVIDENCE_BODY")
+                                     (term/grid terminal))))
+                  (click! "Searched" ":search-1")
+                  (expect (some #(str/includes? % "SEARCH_EVIDENCE_BODY") (term/grid terminal)))
+                  (click! "ACTIVITY" ":#band")
+                  (click! "ACTIVITY" ":#band")
+                  (expect (false? (:collapsed? (region ":search-1"))))
+                  (expect (some #(str/includes? % "SEARCH_EVIDENCE_BODY") (term/grid terminal)))
+                  (click! "Searched" ":search-1")
+                  (click! "ACTIVITY" ":#band")
+                  (click! "CODE" ":code")
+                  (dotimes [_ 2]
+                    (click! "RESULT" ":result"))
+                  ;; Release-only terminals still toggle once; a drag starting on a
+                  ;; disclosure must remain selection rather than another toggle.
+                  (dotimes [_ 2]
+                    (click! "RESULT" ":result" [MouseActionType/CLICK_RELEASE]))
+                  (let [before (:detail-expansions @state/app-db)
+                        released @release-count
+                        {:keys [row col]} (:bounds (region ":result"))]
 
-                      (doseq [[action dx] [[MouseActionType/CLICK_DOWN 2] [MouseActionType/DRAG 12]
-                                           [MouseActionType/CLICK_RELEASE 12]]]
-                        (.addInput
-                          terminal
-                          (MouseAction. action 1 (TerminalPosition. (int (+ col dx)) (int row)))))
-                      (expect (true? (await-pred #(< released @release-count) 2000)))
-                      (expect (= before (:detail-expansions @state/app-db))))
-                    (swap! state/app-db assoc :scroll scroll/follow)
-                    (state/dispatch [:bump-render-version])
-                    (expect (true? (await-pred #(= 17 (get-in (region ":#band") [:bounds :row]))
-                                               2000)))
-                    (let [result-row (get-in (region ":result") [:bounds :row])]
-                      ;; A resize can put Activity under a held Result click.
-                      (reset! before-release! (fn []
-                                                (.setTerminalSize terminal (TerminalSize. 80 28))
-                                                (state/dispatch [:bump-render-version])
-                                                (expect (true? (await-pred #(= result-row
-                                                                               (get-in
-                                                                                 (region ":#band")
-                                                                                 [:bounds :row]))
-                                                                           2000)))))
-                      (click! "RESULT" ":result")))
+                    (doseq [[action dx] [[MouseActionType/CLICK_DOWN 2] [MouseActionType/DRAG 12]
+                                         [MouseActionType/CLICK_RELEASE 12]]]
+                      (.addInput
+                        terminal
+                        (MouseAction. action 1 (TerminalPosition. (int (+ col dx)) (int row)))))
+                    (expect (true? (await-pred #(< released @release-count) 2000)))
+                    (expect (= before (:detail-expansions @state/app-db))))
+                  (swap! state/app-db assoc :scroll scroll/follow)
+                  (state/dispatch [:bump-render-version])
+                  (expect (true? (await-pred #(= 17 (get-in (region ":#band") [:bounds :row]))
+                                             2000)))
+                  (let [result-row (get-in (region ":result") [:bounds :row])]
+                    ;; A resize can put Activity under a held Result click.
+                    (reset! before-release! (fn []
+                                              (.setTerminalSize terminal (TerminalSize. 80 28))
+                                              (state/dispatch [:bump-render-version])
+                                              (expect (true? (await-pred #(= result-row
+                                                                             (get-in
+                                                                               (region ":#band")
+                                                                               [:bounds :row]))
+                                                                         2000)))))
+                    (click! "RESULT" ":result"))
                   (finally (.setTerminalSize terminal (TerminalSize. 80 30))
                            (reset! state/app-db saved)
                            (state/dispatch [:bump-render-version])))))))))))

@@ -903,22 +903,9 @@
       (update :zen-right-image normalize-picture-path)))
 
 (defn- migrated-toggle-projection
-  "Pull the migrated boolean + enum toggles back into a flat
-   `:settings`-shaped map so existing consumers
-   (`(get settings :show-thinking ...)`) keep working without
-   reaching into the registry directly. The registry is the source
-   of truth; this projection is the cached view."
+  "Read runtime values used by the local settings projection."
   []
-  ;; thinking / full trace / silent calls / timestamps are ALWAYS shown now
-  ;; (their toggles were retired — the trace IS the transcript). Kept as `true`
-  ;; constants so the many `(get settings :show-thinking ...)` readers keep
-  ;; working untouched.
-  {:show-thinking true
-   :show-iterations true
-   :show-silent true
-   :show-timestamps true
-   :mouse-selection-copy true
-   :reasoning-level (vis/toggle-value "reasoning_level")
+  {:reasoning-level (vis/toggle-value "reasoning_level")
    :verbosity (vis/toggle-value "verbosity")})
 
 (def default-settings
@@ -1563,8 +1550,7 @@
               ;; Triggered by the toggles-registry listener whenever a flip
               ;; happens (settings dialog row, programmatic vis/toggle-set-value!,
               ;; provider-side cycle event). Rebuilds the cached `:settings`
-              ;; projection so consumers reading `(get settings :show-thinking)`
-              ;; etc. observe the new value on the very next paint.
+              ;; projection so the next paint sees the new runtime values.
               ;;
               ;; The optional toggle id says WHICH toggle flipped; see
               ;; `render-neutral-toggle-ids`. Omitted id = unknown flip = bust

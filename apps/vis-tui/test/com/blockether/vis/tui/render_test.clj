@@ -2515,37 +2515,17 @@
         (expect (not (str/includes? (:text payload) "chars hidden")))
         (expect (not (str/includes? (:text payload) huge-result)))
         (expect (not-any? #(= :progress-history (:kind %)) (:line-meta payload)))))
-  (it "toggles explicitly silent forms in live progress traces"
+  (it "shows silent forms in live progress traces without a display toggle"
       (with-raw-code-on
-        (let [progress
-              {:iterations
-               [{:forms
-                 [{:code "(set-session-title! \"Greeting\")"
-                   :stdout nil
-                   :duration-ms 1
-                   :success? true
-                   :silent? true}
-                  {:code "(+ 1 2)" :stdout nil :duration-ms 1 :success? true :silent? false}]}]}
-
-              hidden-body
-              (strip-ansi
-                (render/progress->text
-                  progress
-                  80
-                  {:show-thinking true :show-iterations true :show-silent false}
-                  {:now-ms 1000 :turn-start-ms 0 :detail-expansions (open-digests nil nil)}))
-
-              shown-body
-              (strip-ansi
-                (render/progress->text
-                  progress
-                  80
-                  {:show-thinking true :show-iterations true :show-silent true}
-                  {:now-ms 1000 :turn-start-ms 0 :detail-expansions (open-digests nil nil)}))]
-
-          (expect (not (str/includes? hidden-body "set-session-title!")))
-          (expect (str/includes? hidden-body "(+ 1 2)"))
-          (expect (str/includes? shown-body "set-session-title!")))))
+        (let [progress {:iterations [{:forms [{:code "(set-session-title! \"Greeting\")"
+                                                :duration-ms 1 :success? true :silent? true}
+                                               {:code "(+ 1 2)" :duration-ms 1 :success? true}]}]}
+              body (strip-ansi
+                     (render/progress->text
+                       progress 80 {}
+                       {:now-ms 1000 :turn-start-ms 0 :detail-expansions (open-digests nil nil)}))]
+          (expect (str/includes? body "set-session-title!"))
+          (expect (str/includes? body "(+ 1 2)")))))
   (describe "repeated-error-collapse-test"
             (it "squashes repeated identical provider errors into one counted row"
                 (render/invalidate-cache!)
@@ -4400,7 +4380,7 @@
         ;; Per-step layout by default: reasoning narrates as prose does.
         calls
         (fn calls ([pairs] (calls pairs false)) ([pairs summarize?] (->> (render-iteration-entries
-                                                                           pairs iter-fn false true
+                                                                           pairs iter-fn
                                                                            summarize?) (map :line)
                                                                       (filter #(str/starts-with?
                                                                                  (str %)
@@ -4432,8 +4412,6 @@
                                       (swap! seen conj
                                         [idx (:thinking entry) (count (:forms entry))])
                                       [])
-                                    false
-                                    true
                                     true)
           (expect (= [[0 ["hmm" "hmm"] 3]] @seen))))
     (it "only a progress note breaks a summarized run"
@@ -4463,8 +4441,6 @@
             (fn [[idx entry]]
               (swap! seen conj [idx (:user-input entry) (count (:forms entry))])
               [])
-            false
-            true
             true)
           (expect (= [[0 [{"request" "Stop after the tests."}] 2]] @seen))))))
 
@@ -6719,10 +6695,7 @@ h = 8"
               (render* trace {})]
 
           (expect (empty? (headers entries)))
-          (expect (= ["Alpha\nBeta\nGamma"] (vec (copies entries))))
-          (expect (empty? (copies (render* trace
-                                           {:settings {:show-python-code false
-                                                       :show-thinking false}}))))))
+          (expect (= ["Alpha\nBeta\nGamma"] (vec (copies entries))))))
     ;; User report: a progress note showed a colon before its first word.
     (it "removes a leading colon or ampersand from progress notes"
         (doseq [key [:assistant-prose :content-stream]

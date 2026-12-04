@@ -123,8 +123,7 @@
           fp))))
 
 (def ^:private settings-fingerprint-keys
-  [:show-thinking :show-iterations :show-silent :show-python-code :show-iteration-headers
-   :summarize-steps :zen-mode :preview/default-lines])
+  [:show-python-code :summarize-steps :zen-mode :preview/default-lines])
 
 ;; One-slot identity memo. `layout` threads the SAME `settings` object into
 ;; `height-key` for every message (~2x per bubble -> ~120 calls/tick), and each
@@ -946,15 +945,6 @@
          cancelled?
          (= :cancelled (or (:status message) (get-in message [:terminal-pending :status])))
 
-         show-timestamps?
-         (boolean (get settings :show-timestamps false))
-
-         strip-ts
-         (fn [m]
-           (cond-> m
-             (not show-timestamps?)
-             (dissoc :timestamp)))
-
          ;; Mid-window fast path parses the message's Markdown projection only
          ;; for the visible window; no renderer tree is stored on the message.
          ;; It carries no line meta either, so every clickable block inside the
@@ -983,11 +973,10 @@
                                                   {:session-id session-id
                                                    :session-turn-id (turn-identity message)
                                                    :detail-expansions detail-expansions})]
-             (-> message
-                 (assoc :text text
-                        :prewrapped-lines lines
-                        :line-meta line-meta)
-                 strip-ts))
+             (assoc message
+               :text text
+               :prewrapped-lines lines
+               :line-meta line-meta))
            windowed? (let [ast
                            (message-ast message)
 
@@ -1013,17 +1002,16 @@
                            text-display
                            (str/join "\n" prewrapped)]
 
-                       (-> message
-                           (assoc :text text-display
-                                  :prewrapped-lines prewrapped
-                                  :line-meta (mapv #(some->> (:links (:meta %))
+                       (assoc message
+                         :text text-display
+                         :prewrapped-lines prewrapped
+                         :line-meta (mapv #(some->> (:links (:meta %))
                                                              (hash-map :links))
                                                    entries)
-                                  :lines-window {:start (long window-start)
+                         :lines-window {:start (long window-start)
                                                  :total-h (long (or window-total-h
                                                                     (+ (count prewrapped)
-                                                                       (long window-start))))})
-                           strip-ts))
+                                                                       (long window-start))))}))
            (and (= :assistant (:role message)) trace)
            (let [{:keys [text lines line-meta answer-at]}
                  (render/format-answer-with-thinking-data (:text message)
@@ -1036,12 +1024,11 @@
                                                            :session-turn-id (turn-identity message)
                                                            :detail-expansions detail-expansions
                                                            :runs (:runs message)})]
-             (-> message
-                 (assoc :text text
-                        :prewrapped-lines lines
-                        :line-meta line-meta
-                        :answer-line answer-at)
-                 strip-ts))
+             (assoc message
+               :text text
+               :prewrapped-lines lines
+               :line-meta line-meta
+               :answer-line answer-at))
            (#{:assistant :user} (:role message)) (let [ast
                                                        (message-ast message)
 
@@ -1055,14 +1042,13 @@
                                                           :section (:role message)
                                                           :full-justify? full-justify?})]
 
-                                                   (-> message
-                                                       (assoc :text text
-                                                              :prewrapped-lines lines
-                                                              :line-meta line-meta
-                                                              ;; The whole bubble is its answer.
-                                                              :answer-line 0)
-                                                       strip-ts))
-           :else (strip-ts message)))))
+                                                   (assoc message
+                                                     :text text
+                                                     :prewrapped-lines lines
+                                                     :line-meta line-meta
+                                                     ;; The whole bubble is its answer.
+                                                     :answer-line 0))
+           :else message))))
 
 (defn- project-message-cached
   "Memoized complete `project-message` for stable (non-live) bubbles, keyed

@@ -4085,8 +4085,7 @@
 ;; projects ONLY the messages whose viewport interval is non-empty
 ;; (cold-open of long sessions no longer pays
 ;; `format-answer-with-thinking` for every off-screen bubble before
-;; the first frame). The `:show-timestamps` projection moved into
-;; `virtual/project-message`; the loading-bubble swap moved into
+;; the first frame). The loading-bubble swap moved into
 ;; `virtual/layout`'s pass-2 logic. See `virtual.clj` for the why.
 (defn- input-text-rows
   "Compute visible text rows for the input box based on content,
@@ -9862,7 +9861,7 @@
                 mouse-selection-source open-agent! show-model-picker! show-reasoning-picker!]}
         ctx
 
-        {:keys [db key wheel-delta ^MouseActionType atype selection-copy?]}
+        {:keys [db key wheel-delta ^MouseActionType atype]}
         locals
 
         mx
@@ -9879,7 +9878,6 @@
 
         over-panel?
         (and f2-only?
-             selection-copy?
              (selection/point-in-ranges? (selection/point mx my) overlay-ranges))]
 
     (cond
@@ -9905,7 +9903,6 @@
         ::recur)
       ;; F2 drag — extend the active overlay selection.
       (and f2-only?
-           selection-copy?
            (= atype MouseActionType/DRAG)
            (= :overlay @mouse-selection-source)
            (some? @mouse-selection-anchor))
@@ -10018,7 +10015,7 @@
                 show-reasoning-picker!]}
         ctx
 
-        {:keys [db cols selection-copy? transcript-selectable-ranges transcript-bubble-copy-regions
+        {:keys [db cols transcript-selectable-ranges transcript-bubble-copy-regions
                 transcript-disclosure-copy-regions input-selectable-ranges selection-viewport]}
         locals
 
@@ -10070,7 +10067,7 @@
     (vreset! mouse-selection-focus nil)
     (vreset! mouse-selection-source nil)
     (vreset! mouse-selection-line? false)
-    (if (and selection-copy? anchor)
+    (if anchor
       (let [sel
             {:anchor anchor :focus focus :source source}
 
@@ -10297,7 +10294,7 @@
                 show-reasoning-picker!]}
         ctx
 
-        {:keys [db cols selection-copy? transcript-selectable-ranges input-selectable-ranges
+        {:keys [db cols transcript-selectable-ranges input-selectable-ranges
                 selection-viewport]}
         locals
 
@@ -10480,61 +10477,60 @@
           ;; slow `xdg-open` cannot freeze the
           ;; input loop's redraw cadence.
           (open-click-target! screen hit)))
-      (when selection-copy?
-        (let [screen-anchor
-              (selection/point mx my)
+      (let [screen-anchor
+            (selection/point mx my)
 
-              source
-              (selection/source-at-point screen-anchor
-                                         transcript-selectable-ranges
-                                         input-selectable-ranges
-                                         ;; Column-forgiving START: a press anywhere
-                                         ;; horizontally on a selectable transcript row
-                                         ;; (its left gutter, indent, or right padding)
-                                         ;; begins a selection. Links/copy-ids/scrollbar
-                                         ;; are already intercepted before this branch, and
-                                         ;; the selection itself stays clipped to the
-                                         ;; content band. Without this, dragging from a
-                                         ;; bubble's left margin silently no-ops.
-                                         {:row-padding 2 :col-padding cols})]
+            source
+            (selection/source-at-point screen-anchor
+                                       transcript-selectable-ranges
+                                       input-selectable-ranges
+                                       ;; Column-forgiving START: a press anywhere
+                                       ;; horizontally on a selectable transcript row
+                                       ;; (its left gutter, indent, or right padding)
+                                       ;; begins a selection. Links/copy-ids/scrollbar
+                                       ;; are already intercepted before this branch, and
+                                       ;; the selection itself stays clipped to the
+                                       ;; content band. Without this, dragging from a
+                                       ;; bubble's left margin silently no-ops.
+                                       {:row-padding 2 :col-padding cols})]
 
-          (if-not source
-            (do (vreset! last-selection-click nil) (vreset! mouse-selection-line? false))
-            (let [now-ms
-                  (System/currentTimeMillis)
+        (if-not source
+          (do (vreset! last-selection-click nil) (vreset! mouse-selection-line? false))
+          (let [now-ms
+                (System/currentTimeMillis)
 
-                  source-ranges
-                  (selectable-ranges-for-source source
-                                                transcript-selectable-ranges
-                                                input-selectable-ranges)
+                source-ranges
+                (selectable-ranges-for-source source
+                                              transcript-selectable-ranges
+                                              input-selectable-ranges)
 
-                  line-sel
-                  (when (and (not control?)
-                             (selection/double-click? @last-selection-click
-                                                      now-ms
-                                                      source
-                                                      screen-anchor
-                                                      mouse-double-click-ms))
-                    (selection/line-selection-at-point screen-anchor
-                                                       source-ranges
-                                                       selection-viewport))
+                line-sel
+                (when (and (not control?)
+                           (selection/double-click? @last-selection-click
+                                                    now-ms
+                                                    source
+                                                    screen-anchor
+                                                    mouse-double-click-ms))
+                  (selection/line-selection-at-point screen-anchor
+                                                     source-ranges
+                                                     selection-viewport))
 
-                  doc-anchor
-                  (or (:anchor line-sel)
-                      (selection/screen->document-point screen-anchor selection-viewport))
+                doc-anchor
+                (or (:anchor line-sel)
+                    (selection/screen->document-point screen-anchor selection-viewport))
 
-                  doc-focus
-                  (or (:focus line-sel) doc-anchor)]
+                doc-focus
+                (or (:focus line-sel) doc-anchor)]
 
-              (vreset! last-selection-click
-                       (when-not (or control? line-sel)
-                         {:source source :point screen-anchor :time-ms now-ms}))
-              (vreset! mouse-selection-anchor doc-anchor)
-              (vreset! mouse-selection-focus (:focus line-sel))
-              (vreset! mouse-selection-source source)
-              (vreset! mouse-selection-line? (boolean line-sel))
-              (state/dispatch [:set-mouse-selection
-                               {:anchor doc-anchor :focus doc-focus :source source}])))))))
+            (vreset! last-selection-click
+                     (when-not (or control? line-sel)
+                       {:source source :point screen-anchor :time-ms now-ms}))
+            (vreset! mouse-selection-anchor doc-anchor)
+            (vreset! mouse-selection-focus (:focus line-sel))
+            (vreset! mouse-selection-source source)
+            (vreset! mouse-selection-line? (boolean line-sel))
+            (state/dispatch [:set-mouse-selection
+                             {:anchor doc-anchor :focus doc-focus :source source}]))))))
   ::recur)
 
 (defn- chat-mouse-key!
@@ -10605,9 +10601,6 @@
                                 (Integer/valueOf (int @scrollbar-drag-offset)))
                               (int render/MESSAGE_MARGIN_RIGHT)))
 
-        selection-copy?
-        (true? (get-in db [:settings :mouse-selection-copy]))
-
         transcript-selectable-ranges
         (get-in db [:layout :transcript-selectable-ranges])
 
@@ -10651,9 +10644,7 @@
                                                                     :wheel-delta wheel-delta
                                                                     :atype atype
                                                                     :mx mx
-                                                                    :my my
-                                                                    :selection-copy?
-                                                                    selection-copy?})
+                                                                    :my my})
       (and (seq slash-suggestions) (neg? (long (or wheel-delta 0))))
       (do (state/dispatch [:move-slash-command-selection (long wheel-delta)
                            (count slash-suggestions)])
@@ -10758,8 +10749,7 @@
       (do (state/dispatch [:scrollbar-to (long (.scrollPosition scrollbar-drag))
                            (long (.maximumPosition ^ScrollBar$Geometry geom))])
           ::recur)
-      (and selection-copy?
-           (= atype MouseActionType/DRAG)
+      (and (= atype MouseActionType/DRAG)
            (some? @mouse-selection-anchor)
            ;; A double-click pre-expands the whole clicked line
            ;; at click-down (`mouse-selection-line?`). Terminals
@@ -10822,7 +10812,6 @@
                             :cols cols
                             :mx mx
                             :my my
-                            :selection-copy? selection-copy?
                             :transcript-selectable-ranges transcript-selectable-ranges
                             :transcript-bubble-copy-regions transcript-bubble-copy-regions
                             :transcript-disclosure-copy-regions transcript-disclosure-copy-regions
@@ -10852,7 +10841,6 @@
                           :cols cols
                           :mx mx
                           :my my
-                          :selection-copy? selection-copy?
                           :transcript-selectable-ranges transcript-selectable-ranges
                           :input-selectable-ranges input-selectable-ranges
                           :selection-viewport selection-viewport})

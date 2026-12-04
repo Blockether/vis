@@ -206,15 +206,8 @@
 
 (defdescribe
   resync-toggle-settings-test
-  (it "busts BOTH render caches so a registry toggle (show-thinking) repaints without a restart"
-      ;; Regression: flipping a registry-only toggle (e.g. `"show_thinking"`)
-      ;; resolved live in the registry but the painter kept handing back
-      ;; cached bubble lines (`render/fmt-cache`, keyed on message identity)
-      ;; and stale row counts (the `virtual` height cache, whose
-      ;; `settings-fingerprint` doesn't track registry-only toggles). The
-      ;; new value only showed after a process restart cleared the caches.
-      ;; The toggles-registry listener dispatches `:resync-toggle-settings`,
-      ;; which must now drop both caches.
+  (it "busts both display caches for a render-affecting registry update"
+      ;; Regression: cached bubble rows did not reflect changes from the registry.
       (let [render-invalidations
             (atom 0)
 
@@ -233,8 +226,7 @@
           (state/dispatch [:resync-toggle-settings])
           (expect (= 1 @render-invalidations))
           (expect (= 1 @height-invalidations))
-          ;; The cached :settings projection is still rebuilt from the registry.
-          (expect (contains? (:settings @state/app-db) :show-thinking))))))
+          (expect (= (vis/toggle-value "verbosity") (get-in @state/app-db [:settings :verbosity])))))))
 
 (defdescribe external-input-test
              (it "append adds transcript text without replacing draft input"
