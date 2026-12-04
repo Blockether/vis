@@ -441,7 +441,9 @@
           (let [restored
                 (response! 201
                            "session"
-                           (call handler :post "/v1/sessions/actions/import" @snapshot))
+                           (call handler :post
+                      (str "/v1/sessions/actions/import?root=" (java.net.URLEncoder/encode ^String root "UTF-8"))
+                      @snapshot))
 
                 child
                 (get restored "id")]

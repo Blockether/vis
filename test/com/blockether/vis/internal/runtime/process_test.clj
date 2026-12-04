@@ -22,6 +22,7 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around around-each defdescribe expect it set-ns-context!]])
   (:import [java.util Base64]))
 
@@ -78,7 +79,8 @@
   (let [router (svar/make-router [{:id :lmstudio :api-key "test"
                                   :base-url "http://127.0.0.1:1234/v1" :models [{:name "model"}]}])]
     (packages/register! *root*)
-    (let [environment (loop-env/create-environment router {:db :memory :runtime-id "toy"})]
+    (let [environment (binding [workspace/*workspace-root* (str *root*)]
+                        (loop-env/create-environment router {:db :memory :runtime-id "toy"}))]
       (try (f environment)
            (finally (loop-env/dispose-environment! environment)
                     (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id environment))))))))
@@ -674,20 +676,13 @@
                          (expect (not (:timeout? answer)))
                          (expect (not (.isAlive ^Process (:process context)))))))))
   (it "evaluates a real package block through the session environment and execution gate"
-      (let [router (svar/make-router [{:id :lmstudio
-                                       :api-key "test"
-                                       :base-url "http://127.0.0.1:1234/v1"
-                                       :models [{:name "model"}]}])]
-        (packages/register! *root*)
-        (let [environment (loop-env/create-environment router {:db :memory :runtime-id "toy"})]
-          (try (let [answer (execution/run-block! environment "hello" {:timeout-ms 10000})]
-                 (expect (= "toy" (:runtime-id environment)))
-                 (expect (= "hello" (:stdout answer)))
-                 (expect (= 42 (:value answer)))
-                 (expect (nil? (:error answer))))
-               (finally (loop-env/dispose-environment! environment)
-                        (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
-                                                                            environment)))))))))
+      (with-environment
+        (fn [environment]
+          (let [answer (execution/run-block! environment "hello" {:timeout-ms 10000})]
+            (expect (= "toy" (:runtime-id environment)))
+            (expect (= "hello" (:stdout answer)))
+            (expect (= 42 (:value answer)))
+            (expect (nil? (:error answer))))))))
 
 (def ^:private old-format {"runtime_id" "toy" "format_id" "old-toy" "format_version" 1})
 
