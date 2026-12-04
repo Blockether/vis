@@ -4393,7 +4393,7 @@
             row
             (if encoded-iterations (assoc canonical "iterations" (mapv first encoded-iterations)) canonical)
 
-            json
+            ^String json
             (if encoded-iterations
               (append-json-member (wire/canonical-json-str canonical)
                                   "iterations" (str "[" (str/join "," (map second encoded-iterations)) "]"))
