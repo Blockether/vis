@@ -60,25 +60,43 @@
 
 (defdescribe extension-install
   (it "selects the requested implementation from the contract"
-      (with-redefs [runtime/descriptors (runtimes "python" "babashka")]
-        (expect (= "extension.py" (get-in (implementation/select! greeter "python") [:implementation "entry"])))
-        (expect (= "babashka/src/vis_greeter/core.clj#vis-greeter.core"
-                   (:implementation (implementation/select! greeter "babashka"))))))
+      (expect (= "extension.py" (:implementation (implementation/select! greeter "python"))))
+      (expect (= "babashka/src/vis_greeter/core.clj#vis-greeter.core"
+                 (:implementation (implementation/select! greeter "babashka")))))
   (it "rejects an unavailable runtime, before touching the source"
       (with-redefs [runtime/descriptors (runtimes "python")]
         (expect (str/includes? (message #(install/install! {:source "absent" :runtime "babashka" :trust true}))
-                               "Runtime \"babashka\" is not available"))))
+                               "Runtime \"babashka\" is not available for extensions"))))
+  (it "accepts an installed runtime with the extension role without a session adapter"
+      (with-test-directory
+        (fn [directory]
+          (let [source (copy-greeter! (io/file directory "source"))
+                target (io/file directory "extensions")
+                locator "extension.py#opaque/../value"
+                seen (atom [])]
+            (edit-contract! source #(assoc % "implementations" {"toy-extension" locator}))
+            (binding [packages/*registry* (atom {"toy-extension" {"roles" ["extension"]}
+                                                "session-only" {"roles" ["session"]}})]
+              (with-redefs [packages/tool! (fn [id op data _]
+                                             (swap! seen conj [id op (get data "implementation")])
+                                             (case op
+                                               :inspect {"ok" true "problems" []}
+                                               :files {"ok" true "paths" ["extension.py"]}
+                                               :prepare {"ok" true "prepared" {} "artifacts" []}))]
+                (expect (= "vis-greeter" (get (install/install! (assoc (request source target)
+                                                                  :runtime "toy-extension")) "name")))
+                (expect (= (mapv #(vector "toy-extension" % locator) [:inspect :files :prepare]) @seen))
+                (expect (str/includes? (message #(install/check-runtime! "session-only")) "not available"))))))))
   (it "does not substitute Python when the Babashka file or declaration is missing"
       (with-test-directory
         (fn [directory]
           (let [source (copy-greeter! (io/file directory "source"))
                 target (io/file directory "extensions")]
-            (with-redefs [runtime/descriptors (runtimes "python" "babashka")
+            (with-redefs [packages/descriptor (constantly {"roles" ["extension"]})
                           python/install-package! (fn [& _] (throw (AssertionError. "Unexpected Python call")))]
               (io/delete-file (io/file source "babashka/src/vis_greeter/core.clj"))
               (expect (str/includes? (message #(install/install! (request source target))) "no babashka entry"))
-              (edit-contract! source #(-> % (update "implementations" dissoc "babashka")
-                                          (update "prompts" dissoc "babashka")))
+              (edit-contract! source #(update % "implementations" dissoc "babashka"))
               (expect (str/includes? (message #(install/install! (request source target))) "has no babashka implementation"))
               (expect (not (.exists target))))))))
   (it "delegates a Python project without preparing Babashka"
@@ -186,7 +204,7 @@
                 data {"other" [true nil 3]}]
             (spit outside "Do not copy this.")
             (with-redefs [runtime/descriptors (runtimes "babashka")
-                          packages/descriptor (constantly {})
+                          packages/descriptor (constantly {"roles" ["extension"]})
                           packages/tool! (fn [_ op {:strs [out_dir]} _]
                                            (case op
                                              :inspect {"ok" true "problems" []}
@@ -227,7 +245,7 @@
                              #'config/prepare-extension-save identity
                              #'config/save-extension-declaration! (fn [& args] (apply @save! args))
                              #'config/extension-package-scopes (fn [] [{:scope "project" :directory target :packages @specs}])
-                             #'packages/descriptor (constantly {})
+                             #'packages/descriptor (constantly {"roles" ["extension"]})
                              #'packages/tool! (fake-package-tool (fn [{:strs [snapshot]}]
                                                                    (swap! prepare conj (.getName (io/file snapshot)))))}
               (fn []
@@ -277,7 +295,7 @@
                                                    (swap! requests conj revision)
                                                    (when (= revision next-sha)
                                                      (edit-contract! path #(assoc % "version" "1.1.0"))))
-                             #'packages/descriptor (constantly {})
+                             #'packages/descriptor (constantly {"roles" ["extension"]})
                              #'packages/tool! (fake-package-tool (constantly nil))}
               (fn []
                 (install/install! (assoc options :source repository :runtime "babashka" :revision sha))

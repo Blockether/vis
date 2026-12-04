@@ -480,8 +480,8 @@
            (assoc-in ["tools" 0 "id"] "format_source")
            (assoc-in
              ["tools" 0 "parameters"]
-             [{"name" "language" "type" "string" "required" true "keyword_only" true}
-              {"name" "run_count" "type" "integer" "required" false "keyword_only" true
+             [{"name" "language" "type" "string" "required" true}
+              {"name" "run_count" "type" "integer" "required" false
                "default" 2 "aliases" ["runs"]}
               {"name" "source" "type" "string" "required" true}])
            (assoc-in

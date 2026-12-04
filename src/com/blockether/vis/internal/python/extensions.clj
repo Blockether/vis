@@ -3865,7 +3865,7 @@ __import__('vis_sdk').load()
     (let [descriptor (implementation/read-manifest! snap)]
       (when (= 2 (get descriptor "contract_version"))
         (implementation/validate! descriptor)
-        (when-not (= (.getName entry) (get-in descriptor ["implementations" "python" "entry"]))
+        (when-not (= (.getName entry) (get-in descriptor ["implementations" "python"]))
           (throw (ex-info "vis-extension.json does not declare this Python entry." {})))
         (doseq [key ["name" "version"]
                 :when (and metadata (not= (get metadata key) (get descriptor key)))]

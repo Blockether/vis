@@ -6,7 +6,6 @@
   "tools": [
     {
       "id": "echo",
-      "handler": "echo",
       "doc": "Return the value.",
       "parameters": [{"name": "value", "type": "string", "required": true}],
       "result": {"type": "string"}
@@ -57,5 +56,5 @@
   ],
   "providers": [{"id": "demo", "label": "Demo", "callbacks": {"get_token_fn": "token"}}],
   "network_filters": [{"id": "network", "handler": "filter"}],
-  "implementations": {"python": {"entry": "extension.py"}}
+  "implementations": {"python": "extension.py"}
 }

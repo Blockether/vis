@@ -18,7 +18,7 @@
    "name" "fixture"
    "description" "Test snapshot retention."
    "tools" []
-   "implementations" {"python" {"entry" "extension.py"}}})
+   "implementations" {"python" "extension.py"}})
 
 (set-ns-context!
   [(around-each [f]

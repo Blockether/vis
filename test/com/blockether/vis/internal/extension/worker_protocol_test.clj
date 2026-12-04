@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.runtime.packages :as packages]
@@ -56,7 +57,7 @@
     (spit (io/file source "vis-extension.json")
           (wire/json-str (-> contract
                              (assoc "implementations" {"babashka" "babashka/extension.bb#fixture.core"})
-                             (dissoc "prompts"))))
+                             (assoc "prompt" "Use the declared tool."))))
     (spit entry "(ns fixture.core)\n(defn- greet [name] (str \"Hello, \" name \"!\"))\n")
     source))
 
@@ -74,6 +75,11 @@
                 (expect (= "vis-greeter" (:ext/name spec)))
                 (expect (= 'greet (:ext.symbol/symbol symbol)))
                 (expect (= "Hello, Ada!" (:result ((:ext.symbol/fn symbol) env "Ada"))))
+                (let [session-text (:content (#'prompt/extensions-prompt-block env [spec] false))
+                      other-text (:content (#'prompt/extensions-prompt-block (assoc env :runtime-id "toy") [spec] false))]
+                  (expect (str/includes? session-text "Use the greeting tool to return a greeting.\n\nCall (greeter/greet \"Ada\")."))
+                  (expect (str/includes? other-text "Use the greeting tool to return a greeting."))
+                  (expect (not (str/includes? other-text "(greeter/greet"))))
                 (catalog/stop! env)))))))
   (it "requires a JSON declaration and rejects unbound tools during install without loading code"
       (with-runtime

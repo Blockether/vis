@@ -500,7 +500,7 @@ def releases(tmp_path, monkeypatch):
                         "description": "Read a released greeting.",
                         "category": "workflows",
                         "tools": [],
-                        "implementations": {"python": {"entry": "extension.py"}},
+                        "implementations": {"python": "extension.py"},
                     }
                 )
             )

@@ -502,7 +502,6 @@ test.each([true, false])('Center reads display metadata from JSON with Python fi
 });
 test('Center accepts Babashka without Python metadata or files', async () => {
   delete fixture.controls.contract.implementations.python;
-  delete fixture.controls.contract.prompts.python;
   fixture.controls.contents.set('plugins/greeting', [
     { name: 'vis-extension.json', type: 'file' },
     { name: 'babashka', type: 'dir' },
@@ -514,6 +513,13 @@ test('Center accepts Babashka without Python metadata or files', async () => {
   expect(item.dependencies).toEqual([]);
   expect(fixture.controls.requests.some((url) => url.includes('pyproject.toml'))).toBe(false);
   expect((await post('/api/submissions', { revision: item.revision })).status).toBe(202);
+});
+test('Center accepts an unfamiliar runtime with a confined entry', async () => {
+  fixture.controls.contract.implementations = { 'new-runtime': 'runtime/entry.ex#opaque/../value' };
+  fixture.controls.contents.set('plugins/greeting/runtime', [{ name: 'entry.ex', type: 'file' }]);
+  const response = await post('/api/preview');
+  expect(response.status).toBe(200);
+  expect((await response.json()).dependencies).toEqual([]);
 });
 test('Center rejects malformed JSON at the pinned release', async () => {
   const text = '{"contract_version":';
@@ -528,9 +534,9 @@ test('Center rejects malformed JSON at the pinned release', async () => {
   expect((await response.json()).error).toContain('vis-extension.json is not valid JSON');
 });
 test.each([
-  ['no runtime declaration', (c) => { delete c.prompts; c.tools = []; c.implementations = {}; }, '/implementations'],
-  ['invalid handler', (c) => (c.tools[0].handler = ' '), 'handler'],
-  ['wrong entry path', (c) => (c.implementations.python.entry = 'other.py'), '/implementations/python/entry'],
+  ['no runtime declaration', (c) => { c.tools = []; c.implementations = {}; }, '/implementations'],
+  ['a tool handler', (c) => (c.tools[0].handler = 'greet'), '/tools/0'],
+  ['wrong entry path', (c) => (c.implementations.python = '/other.py'), '/implementations/python'],
   ['wrong package name', (c) => (c.name = 'other'), 'name must match'],
   ['wrong package version', (c) => (c.version = '1.0.1'), 'version must match'],
   ['invalid category', (c) => (c.category = 'other'), 'category'],

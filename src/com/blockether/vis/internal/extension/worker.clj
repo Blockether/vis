@@ -513,12 +513,11 @@
   [pool {:keys [scope package-root runtime-id environment state-dir state-scope startup-timeout-ms timeout-ms]
          :or {startup-timeout-ms 5000}}]
   (let [root (.getCanonicalFile (io/file package-root))
-        contract (implementation/read-source! root)
-        name (get contract "name")
         runtime-id (or runtime-id (:runtime-id environment))
+        {:keys [contract implementation]} (implementation/select! root runtime-id)
+        name (get contract "name")
         descriptor (or (packages/descriptor runtime-id)
                        (throw (ex-info "Register the extension runtime first." {:runtime-id runtime-id})))
-        implementation (get-in contract ["implementations" runtime-id])
         prepared (prepared-data root)
         home (services/extension-setting-home-root environment)
         key [scope name]
@@ -547,26 +546,25 @@
               (ensure-worker! entry)
               (let [reply @(:binding entry)
                     prompt (get reply "prompt")
-                    runtime-prompts (keep not-empty [(get-in contract ["prompts" runtime-id]) prompt])
                     bound (set (get reply "bound"))
                     declared (-> (reduce (fn [m id]
                                            (cond-> m (contains? bound id) (assoc id (or (get m id) true))))
                                          contract declaration/runtime-callbacks)
                                  (update "grants" #(vec (distinct (concat % (get reply "grants"))))))
                     spec (registry-spec (assoc entry :contract declared))
-                    prompt-key (extension/prompt-key (get contract "prompt_audience"))
+                    prompt-key (extension/prompt-key (or (get contract "prompt_audience")
+                                                         (get-in contract ["prompt" "audience"])))
                     entry (assoc entry :contract declared
                                  :spec (extension/build-extension
                                          (cond-> spec
-                                           (seq runtime-prompts)
+                                           (not-empty prompt)
                                            (update prompt-key
                                                    (fn [prior]
                                                      (fn [env]
-                                                       (when (= runtime-id (:runtime-id env))
-                                                         (str/join "\n\n"
-                                                                   (keep not-empty
-                                                                         (cons (if (fn? prior) (prior env) prior)
-                                                                               runtime-prompts))))))))))]
+                                                       (str/join "\n\n"
+                                                                 (keep not-empty
+                                                                       [(if (fn? prior) (prior env) prior)
+                                                                        (when (= runtime-id (:runtime-id env)) prompt)]))))))))]
                 (vreset! (:callback-spec entry) (:spec entry))
                 (swap! pool assoc key entry)
                 (when prior (stop-entry! prior))

@@ -436,8 +436,9 @@
 (defn check-runtime!
   "Refuse a runtime that cannot prepare extension packages."
   [runtime]
-  (implementation/check-runtime! runtime)
-  (when-not (#{"python" "babashka"} runtime) (fail! "Use the python or babashka runtime.")))
+  (if (= runtime runtime/python-id)
+    (runtime/require-available! runtime)
+    (implementation/check-runtime! runtime)))
 
 (defn install!
   "Install one runtime's implementation. Scope is :project or :global."

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/extension.json",
   "title": "Extension declaration contract",
-  "description": "The shared extension declaration for Python and Babashka, with package metadata for publication.",
+  "description": "The shared extension declaration, with package metadata for publication.",
   "type": "object",
   "additionalProperties": false,
   "x-vis-result-schema-children": {
@@ -31,17 +31,9 @@
     "description": {"$ref": "common.json#/$defs/non_blank_string"},
     "category": {"$ref": "common.json#/$defs/non_blank_string"},
     "alias": {"$ref": "common.json#/$defs/non_blank_string"},
-    "prompts": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "python": {"type": "string", "maxLength": 32768},
-        "babashka": {"type": "string", "maxLength": 32768}
-      }
-    },
     "activation": {"$ref": "#/$defs/callback"},
     "context": {"$ref": "#/$defs/callback"},
-    "prompt": {"$ref": "#/$defs/prompt_callback"},
+    "prompt": {"oneOf": [{"type": "string", "maxLength": 32768}, {"$ref": "#/$defs/prompt_callback"}]},
     "hooks": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/hook"}},
     "slash_commands": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/slash_command"}},
     "keybindings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/keybinding"}},
@@ -73,17 +65,7 @@
     "implementations": {
       "type": "object",
       "additionalProperties": {"$ref": "runtime-protocol.json#/$defs/implementation"},
-      "propertyNames": {"pattern": "^[a-z][a-z0-9-]*$"},
-      "properties": {
-        "python": {"$ref": "#/$defs/python_implementation"},
-        "babashka": {
-          "oneOf": [
-            {"$ref": "runtime-protocol.json#/$defs/implementation"},
-            {"$ref": "#/$defs/babashka_implementation_v1"},
-            {"$ref": "#/$defs/babashka_implementation_v2"}
-          ]
-        }
-      },
+      "propertyNames": {"$ref": "runtime-package.json#/$defs/runtime_id"},
       "minProperties": 1
     },
     "groups": {
@@ -93,7 +75,7 @@
       "uniqueItems": true
     },
     "runtime": {
-      "enum": ["python", "babashka"],
+      "$ref": "runtime-package.json#/$defs/runtime_id",
       "description": "The active runtime. Publication descriptors omit this field."
     },
     "prompt_audience": {
@@ -263,10 +245,6 @@
           ]
         },
         "required": {"type": "boolean"},
-        "keyword_only": {
-          "type": "boolean",
-          "description": "If true, Python callers pass this parameter by name. Babashka uses the required field to select positional arguments and options."
-        },
         "default": {},
         "aliases": {
           "type": "array",
@@ -301,19 +279,12 @@
           "description": "A JSON Schema for the result data. Use #/$defs/<name> for a package definition, or the full schema ID and pointer for a shared Vis definition."
         },
         "tag": {"$ref": "symbol.json#/$defs/callable/properties/tag"},
-        "handler": {"$ref": "#/$defs/handler"},
         "activity": {"$ref": "activity.json#/$defs/declaration"},
         "contract": {"$ref": "symbol.json#/$defs/callable"},
         "hidden": {"type": "boolean"},
         "detachable": {"type": "boolean"}
       },
       "required": ["id", "doc", "parameters", "result"]
-    },
-    "python_implementation": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {"entry": {"const": "extension.py"}},
-      "required": ["entry"]
     },
     "tool_group": {
       "type": "object",
@@ -329,33 +300,6 @@
         }
       },
       "required": ["namespace", "methods"]
-    },
-    "babashka_implementation_v1": {
-      "description": "Pass required parameters by position, in contract order. If the tool declares optional parameters, pass one final map with hyphenated keyword keys. Vis converts returned EDN data to JSON and checks the result schema. An ex-info exception becomes a tool error with its message.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "entry": {"const": "babashka/bb.edn"},
-        "ns": {
-          "type": "string",
-          "maxLength": 240,
-          "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$"
-        }
-      },
-      "required": ["entry", "ns"]
-    },
-    "babashka_implementation_v2": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "entry": {"const": "babashka/extension.bb"},
-        "ns": {
-          "type": "string",
-          "maxLength": 240,
-          "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$"
-        }
-      },
-      "required": ["entry", "ns"]
     },
     "handler": {
       "type": "string",
@@ -482,19 +426,7 @@
   "allOf": [
     {
       "if": {"required": ["runtime"]},
-      "then": {
-        "properties": {"contract_version": {"const": 2}},
-        "allOf": [
-          {
-            "if": {"properties": {"runtime": {"const": "python"}}},
-            "then": {"properties": {"implementations": {"required": ["python"]}}}
-          },
-          {
-            "if": {"properties": {"runtime": {"const": "babashka"}}},
-            "then": {"properties": {"implementations": {"required": ["babashka"]}}}
-          }
-        ]
-      },
+      "then": {"properties": {"contract_version": {"const": 2}}},
       "else": {
         "required": ["version", "category"],
         "properties": {
@@ -533,7 +465,7 @@
         "anyOf": [
           {"required": ["activation"]},
           {"required": ["context"]},
-          {"required": ["prompt"]},
+          {"required": ["prompt"], "properties": {"prompt": {"type": "object"}}},
           {"required": ["prompt_audience"]},
           {"required": ["hooks"]},
           {"required": ["slash_commands"]},
@@ -550,17 +482,9 @@
     {
       "if": {"properties": {"contract_version": {"const": 1}}},
       "then": {
-        "required": ["prompts"],
-        "not": {"anyOf": [{"required": ["groups"]}]},
+        "not": {"required": ["groups"]},
         "properties": {
-          "prompts": {"required": ["python", "babashka"]},
-          "tools": {
-            "items": {"not": {"anyOf": [{"required": ["handler"]}, {"required": ["activity"]}]}}
-          },
-          "implementations": {
-            "required": ["python", "babashka"],
-            "properties": {"babashka": {"$ref": "#/$defs/babashka_implementation_v1"}}
-          },
+          "tools": {"items": {"not": {"required": ["activity"]}}},
           "settings": {
             "items": {
               "not": {
@@ -574,36 +498,6 @@
             }
           }
         }
-      },
-      "else": {
-        "allOf": [
-          {
-            "if": {"properties": {"implementations": {"required": ["babashka"]}}},
-            "then": {
-              "properties": {
-                "implementations": {
-                  "properties": {"babashka": {"anyOf": [{"$ref": "runtime-protocol.json#/$defs/implementation"}, {"$ref": "#/$defs/babashka_implementation_v2"}]}}
-                }
-              }
-            },
-            "else": {"properties": {"prompts": {"not": {"anyOf": [{"required": ["babashka"]}]}}}}
-          },
-          {
-            "if": {"properties": {"implementations": {"not": {"required": ["python"]}}}},
-            "then": {"properties": {"prompts": {"not": {"anyOf": [{"required": ["python"]}]}}}}
-          },
-          {
-            "if": {"required": ["runtime"]},
-            "then": {
-              "properties": {
-                "tools": {"items": {"required": ["handler"]}},
-                "groups": {
-                  "items": {"properties": {"methods": {"items": {"required": ["handler"]}}}}
-                }
-              }
-            }
-          }
-        ]
       }
     }
   ]

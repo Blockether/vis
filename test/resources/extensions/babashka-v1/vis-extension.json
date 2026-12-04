@@ -5,10 +5,6 @@
   "description": "Small greeting tools for Vis.",
   "category": "tools",
   "alias": "greeter",
-  "prompts": {
-    "python": "Use greeter.greet(\"Ada\") to return a greeting.",
-    "babashka": "Use (greeter/greet \"Ada\") to return a greeting."
-  },
   "tools": [
     {
       "id": "greet",
@@ -26,9 +22,8 @@
     }
   ],
   "implementations": {
-    "python": {
-      "entry": "extension.py"
-    },
+    "python": "extension.py",
     "babashka": "babashka/src/vis_greeter/core.clj#vis-greeter.core"
-  }
+  },
+  "prompt": "Use the greeting tool to return a greeting."
 }

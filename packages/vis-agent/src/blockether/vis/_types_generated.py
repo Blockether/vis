@@ -4685,7 +4685,6 @@ class ExtensionParameter(TypedDict):
     name: CommonNonBlankString
     type: ExtensionJsonType | list[ExtensionJsonType]
     required: bool
-    keyword_only: NotRequired[bool]
     default: NotRequired[JSONValue]
     aliases: NotRequired[list[ExtensionIdentifier]]
     doc: NotRequired[str]

@@ -54,16 +54,16 @@ def project(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
 
     def tool(value: dict[str, Any], group: str | None = None) -> dict[str, Any]:
         name, signature = value["name"], value["contract"]
+        target = name if group is None else f"{group}.{name}"
+        callbacks[f"tool:{target}"] = value["fn"]
         return {
             "id": name,
-            "handler": seal(value["fn"], "tool", group, name),
             "doc": value["doc"],
             "parameters": [
                 {
                     "name": p["name"],
                     "type": _type_summary(p["type"]),
                     "required": p["required"],
-                    **({"keyword_only": True} if p["kind"] == "keyword_only" else {}),
                 }
                 for p in signature["parameters"]
             ],
@@ -98,7 +98,7 @@ def project(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     result: dict[str, Any] = {
         "contract_version": 2,
         "runtime": "python",
-        "implementations": {"python": {"entry": "extension.py"}},
+        "implementations": {"python": "extension.py"},
         "name": spec["name"],
         "description": spec["description"],
         "tools": [],
@@ -124,7 +124,7 @@ def project(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         if spec[old] is not None:
             result[canonical] = {"handler": seal(spec[old], canonical)}
     if isinstance(prompt := spec["prompt"], str):
-        result["prompts"] = {"python": prompt}
+        result["prompt"] = prompt
         if spec["prompt_audience"] != "all":
             result["prompt_audience"] = spec["prompt_audience"]
     elif prompt is not None:

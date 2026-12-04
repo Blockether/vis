@@ -6,7 +6,6 @@
     {
       "id": "lookup",
       "doc": "Return a name.",
-      "handler": "lookup",
       "parameters": [],
       "result": {
         "$ref": "#/$defs/LookupResult"
@@ -14,13 +13,8 @@
     }
   ],
   "implementations": {
-    "babashka": {
-      "entry": "babashka/extension.bb",
-      "ns": "fixture.core"
-    },
-    "python": {
-      "entry": "extension.py"
-    }
+    "babashka": "babashka/extension.bb#fixture.core",
+    "python": "extension.py"
   },
   "$defs": {
     "LookupResult": {

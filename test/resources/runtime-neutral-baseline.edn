@@ -1,4 +1,4 @@
-{:total 1592
+{:total 1530
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -27,8 +27,8 @@
   "packages/vis-contract/resources/vis-contract/fixtures/bus-delivery.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/extension-declaration.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/extension-definitions.json" 3
-  "packages/vis-contract/resources/vis-contract/fixtures/extension-invalid.json" 27
-  "packages/vis-contract/resources/vis-contract/fixtures/extension-v2-invalid.json" 10
+  "packages/vis-contract/resources/vis-contract/fixtures/extension-invalid.json" 12
+  "packages/vis-contract/resources/vis-contract/fixtures/extension-v2-invalid.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/extension-v2.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/file-verbs.json" 6
   "packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json" 19
@@ -39,7 +39,6 @@
   "packages/vis-contract/resources/vis-contract/fixtures/shell-handle.json" 2
   "packages/vis-contract/resources/vis-contract/schema/config.json" 15
   "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 8
-  "packages/vis-contract/resources/vis-contract/schema/extension.json" 35
   "packages/vis-contract/resources/vis-contract/schema/gateway.json" 2
   "packages/vis-contract/resources/vis-contract/schema/runtime.json" 8
   "packages/vis-contract/resources/vis-contract/schema/sdk.json" 9
@@ -81,7 +80,7 @@
   "src/com/blockether/vis/internal/extension/callbacks.clj" 6
   "src/com/blockether/vis/internal/extension/client.clj" 2
   "src/com/blockether/vis/internal/extension/core.clj" 96
-  "src/com/blockether/vis/internal/extension/install.clj" 42
+  "src/com/blockether/vis/internal/extension/install.clj" 39
   "src/com/blockether/vis/internal/extension/manifest.clj" 2
   "src/com/blockether/vis/internal/extension/provider_callbacks.clj" 15
   "src/com/blockether/vis/internal/extension/registry.clj" 3

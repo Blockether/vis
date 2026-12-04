@@ -3,10 +3,10 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.config :as config]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.declaration :as registration]
-            [com.blockether.vis.internal.runtime.packages :as packages]
-            [com.blockether.vis.internal.session.runtime :as runtime])
+            [com.blockether.vis.internal.runtime.packages :as packages])
   (:import [java.io File InputStream]
            [java.nio ByteBuffer]
            [java.nio.charset StandardCharsets]
@@ -20,11 +20,10 @@
 
 (defn check-runtime!
   [id]
+  (config/assert-runtime-id! id)
   (when-not (some #{"extension"} (get (packages/descriptor id) "roles"))
-    (try (runtime/require-available! id)
-         (catch clojure.lang.ExceptionInfo e
-           (refuse! (str "Runtime " (wire/json-str id) " is not available in this gateway.")
-                    (ex-data e))))))
+    (refuse! (str "Runtime " (wire/json-str id) " is not available for extensions.")
+             {:runtime-id id})))
 
 (defn regular-file!
   "Return a regular file. Do not follow links inside the package."
@@ -74,7 +73,6 @@
 (defn select!
   "Read the contract and check the requested entry only. Never select another runtime."
   [directory id]
-  (check-runtime! id)
   (let [project
         (.getCanonicalFile (io/file directory))
 
@@ -86,9 +84,7 @@
 
     (when-not implementation
       (refuse! (str "The package has no " id " implementation.") {:runtime-id id}))
-    (let [path (if (string? implementation)
-                 (first (str/split implementation #"#" 2))
-                 (get implementation "entry"))]
+    (let [path (first (str/split implementation #"#" 2))]
       (assoc source
         :implementation implementation
         :entry (regular-file! project path (str "The package has no " id " entry at " path "."))))))

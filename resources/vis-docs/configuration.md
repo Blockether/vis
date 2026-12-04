@@ -259,7 +259,7 @@ to a tool list for new sessions. `--tools` takes priority.
 
 The list affects only extensions with an **Auto**, **On**, and **Off** setting. Vis removes disabled
 tools from the session's Python sandbox and rejects calls through saved handles. MCP server names
-stay in the sandbox. Extension prompts can still mention a disabled tool.
+stay in the sandbox. The common extension prompt and the text the runtime adds can still mention a disabled tool.
 
 ### Change the tools of a saved session
 

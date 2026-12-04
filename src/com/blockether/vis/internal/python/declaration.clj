@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.python.declaration
   "Bind declaration callback IDs to the existing Python callback adapters."
-  (:require [com.blockether.vis.contract.toggle :as toggle-contract]
+  (:require [com.blockether.vis.contract.extension-ids :as ids]
+            [com.blockether.vis.contract.toggle :as toggle-contract]
             [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.result :as result-schema]))
 
@@ -19,12 +20,12 @@
       (assoc key (callable (get row "handler")))))
 
 (defn- symbol-row
-  [defs {:strs [id contract result] :as tool}]
+  [defs group {:strs [id contract result] :as tool}]
   (let [parameters (get contract "parameters")]
     (cond-> (-> tool
                 (dissoc "id" "parameters" "result")
-                (handler-> "fn")
-                (assoc "name" id
+                (assoc "fn" (callable (str "tool:" (ids/tool-id group id)))
+                       "name" id
                        "marker" "symbol"
                        "params" (into []
                                       (comp (filter #(#{"positional_only" "positional_or_keyword"}
@@ -43,7 +44,7 @@
   "Validate the JSON declaration before binding any callbacks."
   [contract]
   (when (some? contract)
-    (let [{:strs [tools groups activation context prompt prompts hooks slash_commands keybindings
+    (let [{:strs [tools groups activation context prompt hooks slash_commands keybindings
                   settings apps automations providers network_filters prompt_audience]}
           (declaration/validate! contract)
 
@@ -56,11 +57,11 @@
                   (assoc
                     "kind" (get contract "category")
                     "app_hook" (callable "app_hook")
-                    "symbols" (into (mapv symbol-row tools)
+                    "symbols" (into (mapv (partial symbol-row nil) tools)
                                     (map (fn [{:strs [namespace methods]}]
                                            {"marker" "namespace"
                                             "name" namespace
-                                            "methods" (mapv symbol-row methods)}))
+                                            "methods" (mapv (partial symbol-row namespace) methods)}))
                                     groups)
                     "op_hooks" (mapv #(-> %
                                           (dissoc "id")
@@ -88,12 +89,12 @@
         context
         (assoc "ctx" (callable (get context "handler")))
 
-        prompt
+        (map? prompt)
         (assoc "prompt"
           (callable (get prompt "handler")) "prompt_audience"
           (get prompt "audience"))
 
-        (get prompts "python")
+        (string? prompt)
         (assoc "prompt"
-          (get prompts "python") "prompt_audience"
+          prompt "prompt_audience"
           prompt_audience)))))

@@ -9,13 +9,11 @@
     {
       "id": "echo",
       "doc": "Return the value.",
-      "handler": "echo-value",
       "parameters": [
         {
           "name": "value",
           "type": "string",
-          "required": true,
-          "keyword_only": true
+          "required": true
         }
       ],
       "result": {
@@ -30,7 +28,6 @@
         {
           "id": "greet",
           "doc": "Return a greeting.",
-          "handler": "greeting",
           "parameters": [
             {
               "name": "name",
@@ -41,7 +38,6 @@
               "name": "punctuation",
               "type": "string",
               "required": false,
-              "keyword_only": true,
               "aliases": [
                 "mark"
               ],
@@ -61,9 +57,6 @@
     }
   ],
   "implementations": {
-    "babashka": {
-      "entry": "babashka/extension.bb",
-      "ns": "fixture.core"
-    }
+    "babashka": "babashka/extension.bb#fixture.core"
   }
 }

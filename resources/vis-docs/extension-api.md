@@ -56,7 +56,7 @@ For a version 2 [extension package](extension-packages.md#package-manifest), put
 parameter rows, result schema, and help text in `vis-extension.json`. The same file provides
 these values to Python, Babashka, and Extension Center. Do not copy the declarations into Python.
 
-For example, declare a tool with ID `quantity`, handler `lookup`, and a required string parameter
+For example, declare a tool with ID `quantity` and a required string parameter
 named `part`. Set `result` to `{"type": "integer"}`. Bind the handler in `extension.py`:
 
 ```python
@@ -65,17 +65,15 @@ from blockether.vis import Extension
 ext = Extension()
 
 @ext.tool
-def lookup(part: str) -> int:
+def quantity(part: str) -> int:
     return {"gear": 12}.get(part, 0)
 ```
 
-If you omit `handler`, name the function after the tool ID. Use `@ext.tool(name="quantity")`
-to bind by tool ID. Bind each declared callback once. Vis reports a missing, duplicate, or
+Name the function after the tool ID. Use `@ext.tool(name="quantity")` to bind a function with a different name. Bind each declared callback once. Vis reports a missing, duplicate, or
 unknown binding when the package loads.
 
-List parameters in their Python order. Set `"keyword_only": true` for Python parameters after `*`,
-whether required or optional. An optional parameter must have a JSON `default` that matches its
-Python default. A JSON array can match a Python list or tuple. Vis rejects positional-only and
+Python callers pass required arguments by position in declaration order. Pass optional arguments by name.
+An optional parameter must have a JSON `default` that matches its Python default. A JSON array can match a Python list or tuple. Vis rejects positional-only and
 variadic parameters in this mode.
 
 Use the canonical name in the Python handler. Callers can pass one name from `aliases` instead
@@ -93,7 +91,7 @@ Use these bindings for other rows:
 
 | Row | Python binding |
 |---|---|
-| Group | `ext.expose(obj, name="group")`. Each method `handler` is a path on `obj`, such as `nested.lookup` |
+| Group | `ext.expose(obj, name="group")`. Each method ID names a method on `obj` |
 | Slash command, hook, or automation | `@ext.slash("name")`, `@ext.hook("id")`, or `@ext.automation("key")` |
 | Keybinding or network filter | `@ext.keybinding("key")` or `@ext.network_filter(id="id")` |
 | Provider callback | `@ext.provider("id", callback="get_token_fn")` |

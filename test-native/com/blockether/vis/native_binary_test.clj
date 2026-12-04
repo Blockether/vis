@@ -1650,10 +1650,8 @@
                               :version "1.0.0"
                               :description description
                               :category "tools"
-                              :prompts {:python "" :babashka ""}
                               :tools []
-                              :implementations {:python {:entry "extension.py"}
-                                                :babashka {:entry "babashka/bb.edn" :ns name}}})))
+                              :implementations {:python "extension.py"}})))
 
 (defdescribe
   native-installs-extension-center-source-test

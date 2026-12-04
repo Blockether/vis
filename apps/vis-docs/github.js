@@ -365,7 +365,7 @@ export async function inspectRepository(source, env, guard) {
   let metadata;
   if (python) {
     assert(
-      regular(entries, 'pyproject.toml') && regular(entries, python.entry),
+      regular(entries, 'pyproject.toml') && regular(entries, python) && python === 'extension.py',
       'pyproject.toml and extension.py must be files in the selected folder; set Project folder for a monorepo.',
     );
     metadata = manifestMetadata(await textFile('pyproject.toml'), {
@@ -380,14 +380,17 @@ export async function inspectRepository(source, env, guard) {
       dependencies: [], source_paths: [], skills: [],
     };
   }
-  if (babashka) {
-    const files = entries.some((entry) => entry.name === 'babashka' && entry.type === 'dir')
-      ? await contents(prefix + 'babashka')
-      : [];
-    const entry = typeof babashka === 'string' ? babashka.split('#', 1)[0] : babashka.entry;
-    for (const path of new Set(['babashka/bb.edn', entry]))
-      assert(regular(files, path.split('/')[1]), `Babashka needs a regular file at ${path}.`);
+  const directories = new Map([['', entries]]);
+  async function checkEntry(path) {
+    const parts = path.split('/');
+    const name = parts.pop();
+    const directory = parts.join('/');
+    if (!directories.has(directory)) directories.set(directory, await contents(prefix + directory));
+    assert(regular(directories.get(directory), name), `Expected a regular file at ${path}.`);
   }
+  if (babashka) await checkEntry('babashka/bb.edn');
+  for (const locator of Object.values(contract.implementations))
+    await checkEntry(locator.split('#', 1)[0]);
   const skills = (contract.skills ?? []).map(skillPath);
   assert(new Set(skills).size === skills.length, 'vis-extension.json repeats a skills directory.');
   assert(

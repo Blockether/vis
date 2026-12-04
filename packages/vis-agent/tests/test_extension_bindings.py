@@ -19,16 +19,15 @@ def descriptor(*, tools=(), **rows):
         "version": "1.0.0",
         "description": "Read an example.",
         "category": "tools",
-        "implementations": {"python": {"entry": "extension.py"}},
+        "implementations": {"python": "extension.py"},
         "tools": list(tools),
         **rows,
     }
 
 
-def tool(id="echo", handler="echo", **rows):
+def tool(id="echo", **rows):
     return {
         "id": id,
-        "handler": handler,
         "doc": "Return the value.",
         "parameters": [],
         "result": {"type": "string"},
@@ -61,7 +60,7 @@ def test_catalog_reads_the_frozen_json_without_running_code():
 
     assert ext.to_declaration()["tools"][0]["doc"] == "Return the value."
     cat = Catalog(ext)
-    assert cat.help("echo").text == "echo(text: str = 'x') -> str\n\nReturn the value."
+    assert cat.help("echo").text == "echo(*, text: str = 'x') -> str\n\nReturn the value."
     assert cat.spec("echo").parameters[0].default_source == "'x'"
 
 
@@ -116,9 +115,9 @@ def test_binding_parity(message, functions):
     [
         (lambda b, a=1: None, "expected parameter"),
         (lambda a, /, b=1: None, "positional-or-keyword"),
-        (lambda a, *, b=1: None, "parameter 'b' must be positional-or-keyword"),
-        (lambda a, *b: None, "positional-or-keyword"),
-        (lambda a, **b: None, "positional-or-keyword"),
+        (lambda *, a, b=1: None, "parameter 'a' must be positional-or-keyword"),
+        (lambda a, *b: None, "keyword-only"),
+        (lambda a, **b: None, "keyword-only"),
         (lambda a, b: None, "requiredness"),
         (lambda a, b=True: None, "default differs"),
         (lambda a: None, "parameter count"),
@@ -141,55 +140,26 @@ def test_signature_parity(fn, diagnostic):
         ext.tool(name="echo")(fn)
 
 
-def test_keyword_only_parameters_keep_their_kind_in_help_and_bindings():
+def test_parameter_requiredness_sets_the_calling_rule():
     data = descriptor(
-        tools=[
-            tool(
-                parameters=[
-                    {
-                        "name": "text",
-                        "type": "string",
-                        "required": True,
-                        "keyword_only": False,
-                    },
-                    {
-                        "name": "end",
-                        "type": "string",
-                        "required": False,
-                        "default": "!",
-                        "keyword_only": True,
-                    },
-                    {
-                        "name": "prefix",
-                        "type": "string",
-                        "required": True,
-                        "keyword_only": True,
-                    },
-                ]
-            )
-        ]
+        tools=[tool(parameters=[
+            {"name": "text", "type": "string", "required": True},
+            {"name": "end", "type": "string", "required": False, "default": "!"},
+            {"name": "prefix", "type": "string", "required": True},
+        ])]
     )
     ext = Extension(declaration=data)
 
-    with pytest.raises(TypeError, match="echo.*parameter 'end' must be keyword-only"):
-        ext.tool(name="echo")(lambda text, end="!", *, prefix: text)
-
     @ext.tool
-    def echo(text, *, end="!", prefix):
+    def echo(text, prefix, *, end="!"):
         return prefix + text + end
 
     cat = Catalog(ext)
     assert cat.help("echo").text.startswith(
-        "echo(text: str, *, end: str = '!', prefix: str) -> str"
+        "echo(text: str, prefix: str, *, end: str = '!') -> str"
     )
-    assert [row.kind for row in cat.spec("echo").parameters] == [
-        "positional_or_keyword",
-        "keyword_only",
-        "keyword_only",
-    ]
     _, callbacks = ext._declaration()
-    run = next(iter(callbacks.values()))
-    assert run("Ada", prefix="Hi ") == "Hi Ada!"
+    assert callbacks["tool:echo"]("Ada", "Hi ") == "Hi Ada!"
 
 
 def test_legacy_declaration_projects_keyword_only_parameters():
@@ -201,7 +171,8 @@ def test_legacy_declaration_projects_keyword_only_parameters():
         return prefix + text + end
 
     rows = ext.to_declaration()["tools"][0]["parameters"]
-    assert [row.get("keyword_only") for row in rows] == [None, True, True]
+    assert all("keyword_only" not in row for row in rows)
+    assert Catalog(ext).spec("echo").parameters[1].kind == "keyword_only"
 
 
 def test_aliases_map_to_the_canonical_parameter_without_changing_help():
@@ -312,35 +283,29 @@ def test_defaults_compare_json_values(kind, declared, implementation, matches):
             ext.tool(echo)
 
 
-def test_groups_resolve_only_declared_paths_and_keep_descriptors():
+def test_groups_resolve_only_declared_methods_and_keep_descriptors():
     data = descriptor(
         groups=[
             {
                 "namespace": "helpers",
                 "methods": [
-                    tool("public_named", "nested.value"),
-                    tool("class_name", "name"),
-                    tool("kind", "kind"),
+                    tool("public_named"),
+                    tool("class_name"),
+                    tool("kind"),
                 ],
             }
         ]
     )
     ext = Extension(declaration=data)
 
-    class Nested:
-        def __init__(self):
-            self.state = "state"
-
+    class Base:
         @ext.method
-        def value(self):
-            return self.state
+        def public_named(self):
+            return "state"
 
-    class Helpers:
-        def __init__(self):
-            self.nested = Nested()
-
+    class Helpers(Base):
         @classmethod
-        def name(cls):
+        def class_name(cls):
             return cls.__name__
 
         @ext.method

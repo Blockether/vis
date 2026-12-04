@@ -1,26 +1,16 @@
 # Babashka extension tools
 
-Use one `vis-extension.json` for each version 2 package. Python, Babashka,
-Extension Center, and tool documentation use that declaration. Write the JSON
-file in the package root. Do not generate it from the entry file.
+Put one `vis-extension.json` in the package root. The declaration supplies the tool docs,
+parameters, and result schemas. Do not generate the file from the entry code.
 
-The [Greeter declaration](examples/vis-greeter/vis-extension.json) names the
-namespace in `implementations.babashka.ns`. Put the functions in
-[`babashka/extension.bb`](examples/vis-greeter/babashka/extension.bb).
-Set each tool's `handler` to a local Var name. If you omit `handler`, Vis uses
-the tool ID with each underscore replaced by a hyphen. Callback rows name their
-handlers in the same namespace. The Var can be private. Vis takes tool docs
-from the JSON, not from the function docstring.
+The [Greeter declaration](examples/vis-greeter/vis-extension.json) uses the locator
+`babashka/extension.bb#vis-greeter.core`. The path names the entry file. The fragment after `#`
+names its namespace. Use local functions. A tool ID such as `greet_user` binds `greet-user`.
+A grouped ID such as `people.greet_user` binds `people--greet-user`.
+The function can be private.
 
-For a local package without `vis-extension.json`, put `{:vis/extension {...}}`
-in the last form of `babashka/extension.bb`. Use `:fn #'handler` in the tool row.
-In this form, Vis uses the function docstring if you omit `:doc`. If you have
-both declarations, delete the map or delete the JSON. Extension Center requires
-the JSON file.
-
-Version 1 packages set `implementations.babashka.ns` in `vis-extension.json`.
-For a tool ID such as `greet_user`, that format needs a public `greet-user`
-function in the declared namespace.
+Set `vis-prompt` to add text for Babashka. The worker returns that text at bind time.
+Vis appends the text to the common `prompt` in the declaration.
 
 Vis passes required parameters by position in contract order. If the tool has
 optional parameters, Vis always passes one final map. It uses hyphenated
@@ -99,30 +89,21 @@ package.
 
 ## Callbacks
 
-Add callback rows to the same export map. Each `:fn` names a local Var. Each
-handler takes one map with string keys. For example:
+Add callback rows to `vis-extension.json`. Bind by callback ID. For example,
+`slash_commands/greet` binds `slash-commands--greet`. A handler takes one map with string keys.
 
 ```clojure
-(defn- greet-command [event]
+(defn- slash-commands--greet [event]
   (let [[person] (get event "args")]
     {:title (str "Hello, " person "!")}))
 
-(defn- check-block [event]
+(defn- hooks--check-block [event]
   (let [[block] (get event "args")]
     (when (= "(println :draft)" (get block "code"))
       {:marker :block :reason "Use a final value, not the draft marker."})))
 
-(defn- workspace-prompt [env]
+(defn- prompt [env]
   (str "Work in " (get env "workspace_root") "."))
-```
-
-In `{:vis/extension {...}}`, add these fields:
-
-```clojure
-:slash-commands [{:name :greet :fn #'greet-command :usage "NAME" :saveable true}]
-:keybindings [{:key "g" :label "Say hello" :command "/greet Ada"}]
-:hooks [{:id :check-block :phase :before :ops [:bb] :fn #'check-block}]
-:prompt {:fn #'workspace-prompt :audience :leader}
 ```
 
 - Slash commands receive `args`, `raw`, `channel`, `session_id`,

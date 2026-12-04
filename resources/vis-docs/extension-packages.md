@@ -494,15 +494,13 @@ For file copies and restart requirements, read
 
 The package root can be the repository root or a subdirectory. For Python, keep `pyproject.toml`
 and `extension.py` at the package root. For Babashka, put `extension.bb` and `bb.edn` in
-`babashka/`. A version 2 package can support one runtime or both.
+`babashka/`. A package can support more than one runtime.
 
-Write one `vis-extension.json` at the package root for a version 2 package. Python, Babashka,
-Extension Center, and tool documentation use that declaration. The entry files bind handlers.
-Do not generate JSON from the code. Extension Center requires the JSON file.
+Write one `vis-extension.json` at the package root. Vis requires it to install the package.
+The entry files bind handlers. Do not generate JSON from the code.
 
 [Bind Python handlers](extension-api.md#bind-python-handlers) with `Extension()` in `extension.py`.
-For local use without the JSON file, declare the package in code. Use decorators in Python or
-[a terminal form in Babashka](#declare-a-babashka-extension).
+For a local Python script outside an installed package, use decorators.
 
 The greeter shows both runtimes in one package. See the
 [tested example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter):
@@ -520,11 +518,17 @@ greeter/
   skills/greeting/references/style.md
 ```
 
-The install guide example uses the version 1 package format. Version 1 requires both runtime
-entries in `vis-extension.json`. Vis still installs version 1 packages.
-
 The [extension schema](https://vis.blockether.com/schema/extension.json) defines the descriptor
 for both versions. Vis checks the entry file for the runtime you select.
+
+Set `implementations` to a map from runtime ID to entry path. Use a package-relative path.
+You can add `#` and a fragment that the runtime reads. For example:
+
+```json
+{"python": "extension.py", "babashka": "babashka/extension.bb#vis-greeter.core"}
+```
+
+Set `prompt` to text for all implementations. An implementation can add its own text when it binds.
 
 To share a result schema across tools, add it to the top-level `$defs` in `vis-extension.json`.
 Use `{"$ref": "#/$defs/Greeting"}` in each `result` that uses the `Greeting` schema.
@@ -588,36 +592,12 @@ packages and gets no `.venv`. For worker imports and trusted build code, read
 ## Declare a Babashka extension
 
 The [Greeter package](https://github.com/Blockether/vis/tree/main/apps/vis-docs/examples/vis-greeter)
-shows a version 2 JSON declaration. Put each handler in `babashka/extension.bb` in the namespace
-that `implementations.babashka.ns` names. Set `handler` to the Var name without the namespace.
-You can use a private Var. If you omit a tool's `handler`, Vis replaces each `_` in its ID with `-`.
+shows a version 2 JSON declaration. Put each handler in `babashka/extension.bb`. Put the
+namespace after `#` in the locator. Vis replaces `_` with `-` and joins group or callback
+segments with `--`. For example, `greetings.say_hello` binds `greetings--say-hello`.
+You can use a private Var.
 
-Write tool docs in the JSON file. A callback row names its handler in the same namespace.
-
-For a local package without `vis-extension.json`, put the declaration in the last form of
-`babashka/extension.bb`. Use one `ns` form and name each export with `:fn #'handler`.
-You can export a private function. Vis uses the docstring unless you set `:doc` on the tool.
-If the package has both declarations, delete the map or delete `vis-extension.json`.
-
-```clojure
-(ns example.greeter)
-
-(defn- greet
-  "Return a greeting."
-  [name]
-  (str "Hello, " name "!"))
-
-{:vis/extension
- {:name "vis-greeter"
-  :version "1.0.0"
-  :description "Return a greeting."
-  :category :tools
-  :alias :greeter
-  :tools [{:id :greet
-           :fn #'greet
-           :parameters [{:name :name :type :string :required true}]
-           :result {:type :string}}]}}
-```
+Write the tool docs in `vis-extension.json`.
 
 Add `babashka/bb.edn`. Use `{}` if you have no dependencies or source directories. To test the
 package, select Babashka and run `vis-agent extension install ./greeter --project --trust`. Only
@@ -625,23 +605,14 @@ install code you trust. Start Vis or run `/reload`, then call `(greeter/greet "A
 block. The tool returns `Hello, Ada!`.
 
 Vis reads the declaration at install without running the script. At activation, the worker loads
-the script and checks the declared handlers. Use literal values in the terminal form. Put
-calculations and file access in the function bodies, not in the declaration.
-
-For a terminal-form declaration:
-
-- To group methods, set `:groups` to a vector of `{:namespace :greetings :methods [...]}` maps.
-  A method `:greet` in `:greetings` is available as `greetings/greet`.
-- To set an Activity label, add `:activity {:presenter :generic :label "Greet a person"}` to the tool.
-  Set `:show-start false` to omit the start presentation.
-- To validate a result, write JSON Schema as EDN in `:result`. Keep exact JSON spellings for
-  properties and references, such as `"file-name"` and `"$ref"`.
+the script and checks the declared handlers. Set `vis-prompt` in the namespace to add text for
+this runtime. Vis appends that text to the common `prompt`.
 
 ## Bundled skills
 
 List up to 64 relative directories that each contain `SKILL.md`. Use `skills` in
 the version 2 `vis-extension.json`. In a version 1 Python package or a Python package without
-JSON, use `tool.vis.skills` in `pyproject.toml`. For a Babashka terminal form, use `:skills`. Vis rejects duplicate paths or names, and paths
+JSON, use `tool.vis.skills` in `pyproject.toml`. Vis rejects duplicate paths or names, and paths
 or resource symlinks outside the package. PEP 723 scripts cannot declare skills.
 
 Vis lists the skill as `<normalized-project-name>/<skill-name>`, such as `vis-greeter/greeting`. It

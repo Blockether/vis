@@ -430,16 +430,13 @@ def _python_descriptor(directory: Path) -> dict[str, Any] | None:
         raise ValueError("vis-extension.json is not valid UTF-8 JSON") from error
     if not isinstance(data, dict):
         raise ValueError("vis-extension.json must contain a package object")
-    if data.get("contract_version") != 2:
-        return None
-
     if "runtime" in data:
         raise ValueError("vis-extension.json cannot select its active runtime")
     if faults := _descriptor_problems(data):
         raise ValueError(f"Invalid vis-extension.json: {' '.join(faults)}")
-    if "python" not in data["implementations"]:
+    if data["implementations"].get("python") != "extension.py":
         raise ValueError("vis-extension.json does not declare a Python entry")
-    return data
+    return data if data["contract_version"] == 2 else None
 
 
 def inspect_source(

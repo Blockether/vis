@@ -5,11 +5,9 @@
   "description": "Typed greeting tools and an optional greeting procedure.",
   "category": "tools",
   "alias": "greet",
-  "prompts": {
-    "python": "Use await greet.hello(\"Ada\") to return a greeting.",
-    "babashka": "Use (greet/hello \"Ada\") to return a greeting."
-  },
-  "skills": ["skills/greeting"],
+  "skills": [
+    "skills/greeting"
+  ],
   "tools": [
     {
       "id": "hello",
@@ -30,21 +28,24 @@
       "result": {
         "type": "object",
         "properties": {
-          "text": {"type": "string"},
-          "characters": {"type": "integer"}
+          "text": {
+            "type": "string"
+          },
+          "characters": {
+            "type": "integer"
+          }
         },
-        "required": ["text", "characters"],
+        "required": [
+          "text",
+          "characters"
+        ],
         "additionalProperties": false
       }
     }
   ],
   "implementations": {
-    "python": {
-      "entry": "extension.py"
-    },
-    "babashka": {
-      "entry": "babashka/bb.edn",
-      "ns": "vis-greeter.core"
-    }
-  }
+    "python": "extension.py",
+    "babashka": "babashka/src/vis_greeter/core.clj#vis-greeter.core"
+  },
+  "prompt": "Use the greeting tool to return a greeting."
 }

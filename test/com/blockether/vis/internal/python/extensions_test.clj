@@ -2687,16 +2687,15 @@ ext.tool(check_activity, tag='observation', activity=vis.activity.Activity(label
                                   (expect (= 1 (:loaded again))))))))
 
 (defn- binding-descriptor
-  [doc handler]
+  [doc]
   {"contract_version" 2
    "name" "vis-bind-fixture"
    "version" "1.0.0"
    "description" "Read a value from a package."
    "category" "tools"
    "alias" "bind_fixture"
-   "implementations" {"python" {"entry" "extension.py"}}
+   "implementations" {"python" "extension.py"}
    "tools" [{"id" "echo"
-             "handler" handler
              "doc" doc
              "parameters" [{"name" "value" "type" "string" "required" true}]
              "result" {"$ref" "#/$defs/Reply"}}]
@@ -2721,7 +2720,7 @@ class Entry:
 class Reply:
     items: Annotated[list[Entry | str], Items]
 @ext.tool
-def respond(value: str) -> Reply:
+def echo(value: str) -> Reply:
     return Reply([Entry(value), 'done'])
 ")
 
@@ -2756,7 +2755,7 @@ def respond(value: str) -> Reply:
           (pyx/use-registration-manifests! true)
           (try (write-ext! dir
                            "vis-extension.json"
-                           (json-text (binding-descriptor "Before the edit." "respond")))
+                           (json-text (binding-descriptor "Before the edit.")))
                (expect (= 0 (:failed (load!))) (pr-str (pyx/load-failures)))
                (expect (.isFile ^java.io.File manifest))
                (pyx/reload-python-extensions! {:dirs []})
@@ -2765,7 +2764,7 @@ def respond(value: str) -> Reply:
                (pyx/reload-python-extensions! {:dirs []})
                (write-ext! dir
                            "vis-extension.json"
-                           (json-text (binding-descriptor "After the edit." "respond")))
+                           (json-text (binding-descriptor "After the edit.")))
                (expect (= 0 (:failed (load!))))
                (expect (not (pending?)))
                (expect (= "After the edit."
@@ -2777,8 +2776,7 @@ def respond(value: str) -> Reply:
     "uses the frozen declaration for help and result checks across a JSON-only reload"
     (with-fresh-loaded
       {"extension.py" bind-fixture-source
-       "vis-extension.json" (json-text (binding-descriptor "Return the submitted value."
-                                                           "respond"))}
+       "vis-extension.json" (json-text (binding-descriptor "Return the submitted value."))}
       (fn [loaded {:keys [ext-dir]}]
         (expect (= 0 (:failed loaded)) (pr-str (pyx/load-failures)))
         (let [ext
@@ -2798,7 +2796,7 @@ def respond(value: str) -> Reply:
             (expect (= "items" (get-in contract ["returns" "sequence_field"])))
             (expect (= "Reply" (get-in contract ["returns" "name"])))))
         (let [descriptor
-              (binding-descriptor "Return a checked value." "respond")
+              (binding-descriptor "Return a checked value.")
 
               rejecting
               (assoc-in descriptor ["$defs" "Reply" "properties" "items" "items" "type"] "integer")]
@@ -2817,39 +2815,40 @@ def respond(value: str) -> Reply:
             (expect (nil? (:result ((symbol-fn ext 'echo) "Ada"))))))
         (write-ext! ext-dir
                     "vis-extension.json"
-                    (json-text (binding-descriptor "Do not publish this." "missing")))
+                    (json-text (assoc-in (binding-descriptor "Do not publish this.") ["tools" 0 "id"] "missing")))
         (expect (= 1 (:failed (pyx/load-python-extensions! {:dirs [(str ext-dir)]}))))
         (expect (= "Return a checked value."
                    (get-in (first (extension/ext-symbols (registered "vis-bind-fixture")))
                            [:ext.symbol/contract "description"]))))))
   (it
-    "calls a version 2 tool with a required keyword-only argument"
-    (let [manifest (assoc-in (binding-descriptor "Return a value." "respond")
-                             ["tools" 0 "parameters" 0 "keyword_only"]
-                             true)
-          source (str/replace bind-fixture-source "def respond(value:" "def respond(*, value:")]
+    "passes required tool arguments by position and optional arguments by name"
+    (let [manifest (update-in (binding-descriptor "Return a value.") ["tools" 0 "parameters"]
+                              conj {"name" "suffix" "type" "string" "required" false "default" "!"})
+          source (-> bind-fixture-source
+                     (str/replace "def echo(value: str)" "def echo(value: str, *, suffix='!')")
+                     (str/replace "Entry(value)" "Entry(value + suffix)"))]
       (with-fresh-loaded
         {"extension.py" source "vis-extension.json" (json-text manifest)}
         (fn [loaded _]
           (expect (= 0 (:failed loaded)) (pr-str (pyx/load-failures)))
           (let [echo (symbol-fn (registered "vis-bind-fixture") 'echo)
-                kwargs (with-meta {"value" "Ada"}
+                kwargs (with-meta {"suffix" "?"}
                          {:com.blockether.vis.internal.extension.callbacks/keyword-arguments true})]
-            (expect (= "Ada"
-                       (get-in (:result (echo kwargs))
+            (expect (= "Ada?"
+                       (get-in (:result (echo "Ada" kwargs))
                                ["__vis_attrs__" "items" 0 "__vis_attrs__" "value"]))))))))
   (it
     "rebuilds the typed value of an alias before invoking the Python handler"
     (let [manifest
-          (assoc-in (binding-descriptor "Return a value." "respond")
+          (assoc-in (binding-descriptor "Return a value.")
                     ["tools" 0 "parameters"]
                     [{"name" "value" "type" "object" "required" true
-                      "keyword_only" true "aliases" ["item"]}])
+                      "aliases" ["item"]}])
 
           source
           (str/replace bind-fixture-source
-                       "def respond(value: str) -> Reply:\n    return Reply([Entry(value), 'done'])"
-                       "def respond(*, value: Entry) -> Reply:\n    return Reply([Entry(value.value), 'done'])")]
+                       "def echo(value: str) -> Reply:\n    return Reply([Entry(value), 'done'])"
+                       "def echo(value: Entry) -> Reply:\n    return Reply([Entry(value.value), 'done'])")]
       (with-fresh-loaded
         {"extension.py" source "vis-extension.json" (json-text manifest)}
         (fn [loaded _]
@@ -2865,15 +2864,15 @@ def respond(value: str) -> Reply:
     (doseq
       [[source diagnostic]
        [["" "Missing Python binding for tool 'echo'"]
-        ["@ext.tool\ndef respond(value): return value\n@ext.tool(name='echo')\ndef again(value): return value\n"
+        ["@ext.tool\ndef echo(value): return value\n@ext.tool(name='echo')\ndef again(value): return value\n"
          "Duplicate Python binding for tool 'echo'"]
         ["@ext.tool\ndef unexpected(value): return value\n"
          "Unknown Python binding for tool 'unexpected'"]
-        ["@ext.tool\ndef respond(*, value): return value\n"
+        ["@ext.tool\ndef echo(*, value): return value\n"
          "Tool 'echo': parameter 'value' must be positional-or-keyword"]]]
       (with-fresh-loaded
         {"extension.py" (str "from blockether.vis import Extension\next = Extension()\n" source)
-         "vis-extension.json" (json-text (binding-descriptor "Return a value." "respond"))}
+         "vis-extension.json" (json-text (binding-descriptor "Return a value."))}
         (fn [result _]
           (expect (= 1 (:failed result)))
           (expect (some #(str/includes? (:error %) diagnostic) (pyx/load-failures)))))))

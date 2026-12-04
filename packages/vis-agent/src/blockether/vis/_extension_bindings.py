@@ -129,7 +129,7 @@ def _type(shape: Any, defs: Mapping[str, Any]) -> _ContractType:
 def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
     """Use canonical rows for the symbol shape and signature."""
     parameters, signature = [], []
-    for p in row["parameters"]:
+    for p in _ordered_parameters(row["parameters"]):
         key, required = p["name"], p["required"]
         if not key.isidentifier() or iskeyword(key):
             raise ValueError(f"Tool {name!r}: invalid Python parameter {key!r}")
@@ -185,6 +185,9 @@ def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
 
 
 def _id(site: _Site) -> str:
+    kind, target, _ = site
+    if kind == "tool":
+        return f"tool:{target}"
     return "bind_" + sha256(json.dumps(site).encode()).hexdigest()
 
 
@@ -213,10 +216,15 @@ def _json_default_matches(
     return actual == expected
 
 
+def _ordered_parameters(rows: list[JSON]) -> list[JSON]:
+    """Keep declaration order within the required and optional parts."""
+    return sorted(rows, key=lambda row: not row["required"])
+
+
 def _parameter_kind(row: JSON) -> _ParameterKind:
     return (
         Parameter.KEYWORD_ONLY
-        if row.get("keyword_only")
+        if not row["required"]
         else Parameter.POSITIONAL_OR_KEYWORD
     )
 
@@ -240,9 +248,9 @@ def _check_signature(
         raise TypeError(
             f"Tool {name!r}: signature does not match the declared parameter count"
         )
-    for item, row in zip(actual, rows, strict=True):
+    for item, row in zip(actual, _ordered_parameters(rows), strict=True):
         expected = _parameter_kind(row)
-        if item.kind != expected:
+        if item.kind not in {expected, Parameter.POSITIONAL_OR_KEYWORD}:
             kind = expected.name.lower().replace("_", "-")
             raise TypeError(f"Tool {name!r}: parameter {item.name!r} must be {kind}")
         if item.name != row["name"]:
@@ -279,9 +287,7 @@ def _alias_keywords(
     name: str, rows: list[JSON], aliases: Mapping[str, str]
 ) -> _Keywords:
     """Use canonical names before inspecting or invoking the handler."""
-    positions = {
-        row["name"]: i for i, row in enumerate(rows) if not row.get("keyword_only")
-    }
+    positions = {row["name"]: i for i, row in enumerate(r for r in rows if r["required"])}
 
     def keywords(args: tuple[Any, ...] | list[Any], kwargs: JSON) -> JSON:
         if aliases.keys().isdisjoint(kwargs):
@@ -339,8 +345,9 @@ class PackageBindings:
     """One frozen descriptor and the callbacks supplied by one entry module."""
 
     def __init__(self, declaration: JSON) -> None:
-        if declaration.get("contract_version") != 2 or "python" not in declaration.get(
-            "implementations", {}
+        if (
+            declaration.get("contract_version") != 2
+            or declaration.get("implementations", {}).get("python") != "extension.py"
         ):
             raise ValueError(
                 "A Python binding needs a version 2 descriptor with a Python entry"
@@ -374,15 +381,15 @@ class PackageBindings:
 
         def tool(row: JSON, group: str | None = None) -> None:
             name = row["id"] if group is None else f"{group}.{row['id']}"
-            row.setdefault("handler", row["id"])
             row.setdefault("tag", "observation")
             row["contract"] = _contract(row, name, defs)
             if aliases := _aliases(name, row["parameters"]):
                 self.keyword_maps[_id(("tool", name, "handler"))] = _alias_keywords(
                     name, row["parameters"], aliases
                 )
-            rewrite(row, "handler", "tool", name)
-            self.tools["tool", name, "handler"] = row
+            site = ("tool", name, "handler")
+            self.slots[site] = row["id"]
+            self.tools[site] = row
 
         for row in data["tools"]:
             tool(row)
@@ -390,7 +397,7 @@ class PackageBindings:
             for row in group["methods"]:
                 tool(row, group["namespace"])
         for kind in ("activation", "context", "prompt"):
-            if kind in data:
+            if isinstance(data.get(kind), dict):
                 rewrite(data[kind], "handler", kind, kind)
         for field, kind, key in (
             ("hooks", "hook", "id"),

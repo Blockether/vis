@@ -104,12 +104,12 @@ def test_python_extension_emits_a_json_declaration():
     assert _contracts.problems("extension", None, value) == []
     assert json.loads(json.dumps(value)) == value
     assert ext.to_declaration() == value
-    assert value["prompts"] == {"python": "Use greet."}
+    assert value["prompt"] == "Use greet."
     assert value["tools"][0]["id"] == "greet"
     assert value["tools"][0]["parameters"] == [
         {"name": "name", "type": "string", "required": True}
     ]
-    assert isinstance(value["tools"][0]["handler"], str)
+    assert "handler" not in value["tools"][0]
     assert isinstance(value["slash_commands"][0]["handler"], str)
 
 

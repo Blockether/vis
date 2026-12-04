@@ -1,198 +1,46 @@
 {
-  "method handler cannot be blank": {
+  "no implementation": {
     "contract_version": 2,
     "name": "vis-fixture",
     "version": "1.0.0",
     "description": "Return a greeting.",
     "category": "tools",
-    "alias": "fixture",
-    "tools": [
-      {
-        "id": "echo",
-        "doc": "Return the value.",
-        "handler": "echo-value",
-        "parameters": [
-          {
-            "name": "value",
-            "type": "string",
-            "required": true
-          }
-        ],
-        "result": {
-          "type": "string"
-        }
-      }
-    ],
-    "groups": [
-      {
-        "namespace": "hello",
-        "methods": [
-          {
-            "id": "greet",
-            "doc": "Return a greeting.",
-            "handler": " ",
-            "parameters": [
-              {
-                "name": "name",
-                "type": "string",
-                "required": true
-              },
-              {
-                "name": "punctuation",
-                "type": "string",
-                "required": false,
-                "aliases": [
-                  "mark"
-                ],
-                "default": "!"
-              }
-            ],
-            "activity": {
-              "presenter": "generic",
-              "label": "Greet a person",
-              "show_start": false
-            },
-            "result": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    ],
+    "tools": [],
+    "implementations": {}
+  },
+  "object locator": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "category": "tools",
+    "tools": [],
     "implementations": {
-      "babashka": {
-        "entry": "babashka/extension.bb",
-        "ns": "fixture.core"
+      "toy": {
+        "entry": "entry.ex"
       }
     }
   },
-  "at least one runtime": {
+  "absolute entry": {
     "contract_version": 2,
     "name": "vis-fixture",
     "version": "1.0.0",
     "description": "Return a greeting.",
     "category": "tools",
-    "alias": "fixture",
-    "tools": [
-      {
-        "id": "echo",
-        "doc": "Return the value.",
-        "handler": "echo-value",
-        "parameters": [
-          {
-            "name": "value",
-            "type": "string",
-            "required": true
-          }
-        ],
-        "result": {
-          "type": "string"
-        }
-      }
-    ],
-    "groups": [
-      {
-        "namespace": "hello",
-        "methods": [
-          {
-            "id": "greet",
-            "doc": "Return a greeting.",
-            "handler": "greeting",
-            "parameters": [
-              {
-                "name": "name",
-                "type": "string",
-                "required": true
-              },
-              {
-                "name": "punctuation",
-                "type": "string",
-                "required": false,
-                "aliases": [
-                  "mark"
-                ],
-                "default": "!"
-              }
-            ],
-            "activity": {
-              "presenter": "generic",
-              "label": "Greet a person",
-              "show_start": false
-            },
-            "result": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    ],
-    "implementations": {}
-  },
-  "version two needs a script": {
-    "contract_version": 2,
-    "name": "vis-fixture",
-    "version": "1.0.0",
-    "description": "Return a greeting.",
-    "category": "tools",
-    "alias": "fixture",
-    "tools": [
-      {
-        "id": "echo",
-        "doc": "Return the value.",
-        "handler": "echo-value",
-        "parameters": [
-          {
-            "name": "value",
-            "type": "string",
-            "required": true
-          }
-        ],
-        "result": {
-          "type": "string"
-        }
-      }
-    ],
-    "groups": [
-      {
-        "namespace": "hello",
-        "methods": [
-          {
-            "id": "greet",
-            "doc": "Return a greeting.",
-            "handler": "greeting",
-            "parameters": [
-              {
-                "name": "name",
-                "type": "string",
-                "required": true
-              },
-              {
-                "name": "punctuation",
-                "type": "string",
-                "required": false,
-                "aliases": [
-                  "mark"
-                ],
-                "default": "!"
-              }
-            ],
-            "activity": {
-              "presenter": "generic",
-              "label": "Greet a person",
-              "show_start": false
-            },
-            "result": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    ],
+    "tools": [],
     "implementations": {
-      "babashka": {
-        "entry": "babashka/bb.edn",
-        "ns": "fixture.core"
-      }
+      "toy": "/entry.ex"
+    }
+  },
+  "entry crosses package root": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "category": "tools",
+    "tools": [],
+    "implementations": {
+      "toy": "dir/../entry.ex#opaque"
     }
   },
   "invalid Activity presenter": {
@@ -201,24 +49,7 @@
     "version": "1.0.0",
     "description": "Return a greeting.",
     "category": "tools",
-    "alias": "fixture",
-    "tools": [
-      {
-        "id": "echo",
-        "doc": "Return the value.",
-        "handler": "echo-value",
-        "parameters": [
-          {
-            "name": "value",
-            "type": "string",
-            "required": true
-          }
-        ],
-        "result": {
-          "type": "string"
-        }
-      }
-    ],
+    "tools": [],
     "groups": [
       {
         "namespace": "hello",
@@ -226,7 +57,6 @@
           {
             "id": "greet",
             "doc": "Return a greeting.",
-            "handler": "greeting",
             "parameters": [
               {
                 "name": "name",
@@ -244,7 +74,7 @@
               }
             ],
             "activity": {
-              "presenter": "not-a-presenter",
+              "presenter": "invalid",
               "label": "Greet a person",
               "show_start": false
             },
@@ -256,36 +86,16 @@
       }
     ],
     "implementations": {
-      "babashka": {
-        "entry": "babashka/extension.bb",
-        "ns": "fixture.core"
-      }
+      "toy": "entry.ex#opaque/path"
     }
   },
-  "prompt needs its runtime": {
+  "tool has a handler": {
     "contract_version": 2,
     "name": "vis-fixture",
     "version": "1.0.0",
     "description": "Return a greeting.",
     "category": "tools",
-    "alias": "fixture",
-    "tools": [
-      {
-        "id": "echo",
-        "doc": "Return the value.",
-        "handler": "echo-value",
-        "parameters": [
-          {
-            "name": "value",
-            "type": "string",
-            "required": true
-          }
-        ],
-        "result": {
-          "type": "string"
-        }
-      }
-    ],
+    "tools": [],
     "groups": [
       {
         "namespace": "hello",
@@ -293,7 +103,6 @@
           {
             "id": "greet",
             "doc": "Return a greeting.",
-            "handler": "greeting",
             "parameters": [
               {
                 "name": "name",
@@ -317,19 +126,55 @@
             },
             "result": {
               "type": "string"
-            }
+            },
+            "handler": "greet"
           }
         ]
       }
     ],
     "implementations": {
-      "babashka": {
-        "entry": "babashka/extension.bb",
-        "ns": "fixture.core"
+      "toy": "entry.ex#opaque/path"
+    }
+  },
+  "parameter has a calling convention": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "category": "tools",
+    "tools": [
+      {
+        "id": "echo",
+        "doc": "Return the value.",
+        "parameters": [
+          {
+            "name": "value",
+            "type": "string",
+            "required": true,
+            "keyword_only": true
+          }
+        ],
+        "result": {
+          "type": "string"
+        }
       }
+    ],
+    "implementations": {
+      "toy": "entry.ex#opaque/path"
+    }
+  },
+  "runtime-specific prompt map": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "category": "tools",
+    "tools": [],
+    "implementations": {
+      "toy": "entry.ex#opaque/path"
     },
     "prompts": {
-      "python": "Not here"
+      "python": "Use a tool."
     }
   }
 }

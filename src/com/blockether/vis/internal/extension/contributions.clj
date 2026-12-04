@@ -262,6 +262,9 @@
     context
     (assoc :ext/ctx-fn (environment-adapter name "context" invoke #(if (map? %) % {}) {}))
 
-    prompt
+    (string? prompt)
+    (assoc (extension/prompt-key (get contract "prompt_audience")) prompt)
+
+    (and prompt (not (string? prompt)))
     (assoc (extension/prompt-key (when (map? prompt) (get prompt "audience")))
       (environment-adapter name "prompt" invoke #(when (string? %) %) nil))))

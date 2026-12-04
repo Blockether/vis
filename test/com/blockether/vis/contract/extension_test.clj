@@ -18,18 +18,17 @@
             (json/read-json (slurp (io/resource "vis-contract/fixtures/extension-v2.json")))
 
             python-only
-            (-> fixture
-                (assoc "implementations" {"python" {"entry" "extension.py"}})
-                (update "tools"
-                        #(mapv (fn [tool]
-                                 (dissoc tool "handler"))
-                               %))
-                (dissoc "groups"))]
+            (assoc fixture "implementations" {"python" "extension.py"})]
 
         (expect (document/valid? "extension" fixture))
         (expect (document/valid? "extension" python-only))
-        (expect (not (document/valid? "extension"
-                                      (assoc-in fixture ["tools" 0 "parameters" 0 "keyword_only"] "yes"))))
+        (expect (document/valid? "extension"
+                                 (assoc fixture "implementations"
+                                        {"another-runtime" "dir/entry.ex#opaque/../value#more"})))
+        (doseq [[id path] [["toy" "/extension.ex"] ["toy" "dir/../entry.ex#value"]
+                           ["toy" (apply str (repeat 1025 "x"))]
+                           [(apply str (repeat 41 "a")) "entry.ex"] ["Not-valid" "entry.ex"]]]
+          (expect (not (document/valid? "extension" (assoc fixture "implementations" {id path})))))
         (expect (document/valid? "extension"
                                  (json/read-json (slurp "test/resources/extensions/babashka-v2/vis-extension.json"))))))
   (it "validates the same callback rows for both version 2 implementations"
@@ -38,15 +37,12 @@
 
             v1
             (-> @greeter
-                (assoc "contract_version" 1)
-                (assoc-in ["implementations" "babashka"]
-                          {"entry" "babashka/bb.edn" "ns" "vis-greeter.core"})
-                (update "tools" #(mapv (fn [tool] (dissoc tool "handler")) %)))
+                (assoc "contract_version" 1))
 
             python-only
             (-> fixture
                 (assoc "tools" []
-                       "implementations" {"python" {"entry" "extension.py"}}))]
+                       "implementations" {"python" "extension.py"}))]
 
         (expect (document/valid? "extension" fixture))
         (expect (not (document/valid? "extension" (assoc v1 "context" (get fixture "context")))))
@@ -98,8 +94,8 @@
 
         (expect (document/valid? "extension" contract))
         (expect (= (select-keys contract ["name" "version" "description"]) fields))
-        (doseq [[_ {entry "entry"}] (get contract "implementations")]
-          (expect (.isFile (io/file example entry))))))
+        (doseq [[_ locator] (get contract "implementations")]
+          (expect (.isFile (io/file example (first (.split ^String locator "#" 2))))))))
   (it "rejects invalid extension contracts"
       (doseq [fixture
               ["extension-invalid.json" "extension-v2-invalid.json"]
