@@ -3921,6 +3921,19 @@ ext.tool(wait_large, activity=vis.activity.Activity(label='Wait large', show_sta
                (finally (pyx/install-host-exchange! previous))))))))
 
 (defdescribe
+  extension-host-inventory-test
+  (it "installs the host doors in the SDK service inventory"
+      (let [services
+            (json/read-json (slurp (io/resource "blockether/vis/_extension_services.json")))
+
+            host
+            (pyx/host-doors nil "contract-test" nil)]
+
+        (doseq [[_ row] services
+                door (get row "doors")]
+          (expect (contains? host (str "__vis_host_" door "__")) door)))))
+
+(defdescribe
   engine-sources-test
   ;; #405: the worker stages the SDK and every schema that it validates.
   (it "stages every SDK module and contract schema"
@@ -3945,6 +3958,7 @@ ext.tool(wait_large, activity=vis.activity.Activity(label='Wait large', show_sta
                  (map #(subs % 0 (- (count %) (count ".json")))))]
 
         (expect (seq schemas))
+        (expect (contains? staged "blockether/vis/_extension_services.json"))
         (doseq [module modules]
           (expect (contains? staged (str "blockether/vis/" module)) module))
         (doseq [schema schemas]

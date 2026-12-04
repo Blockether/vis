@@ -1,6 +1,7 @@
 """Check the Python extension API and worker fixtures against the host contract."""
 
 import json
+from importlib.resources import files
 from pathlib import Path
 
 import blockether.vis as vis
@@ -13,10 +14,14 @@ def test_python_operations_in_the_extension_host_contract():
     operation_table = _contracts.schema("sdk")["x-vis-sdk"]
     catalog = {row["id"] for row in operation_table["operations"]}
     denied = set(operation_table["host_denied"])
-    for service in services.values():
-        supported = service["runtime"]["python"]
-        if not supported:
-            continue
+    supported_services = json.loads(
+        files(vis).joinpath("_extension_services.json").read_text(encoding="utf-8")
+    )
+    assert supported_services
+    assert supported_services.keys() <= services.keys()
+    for service_id, supported in supported_services.items():
+        assert supported.keys() <= {"operations", "doors", "declaration"}, service_id
+        assert supported, service_id
         for op in supported.get("operations", []):
             assert op in catalog - denied, op
             namespace, dot, member = op.partition(".")
@@ -27,6 +32,7 @@ def test_python_operations_in_the_extension_host_contract():
                 export = export.__init__
             assert _ops.require_operation(export).id == op
         if declaration := supported.get("declaration"):
+            assert services[service_id]["phase"] == "bind", service_id
             owner, member = declaration.split(".")
             assert callable(getattr(getattr(vis, owner), member))
 

@@ -247,7 +247,7 @@
 (defn- service-reply
   [service op payload]
   (try (let [spec (get @service-table op)]
-         (when-not (true? (get-in spec ["runtime" "babashka"]))
+         (when-not (and spec (not= "bind" (get spec "phase")))
            (throw (ex-info "Unknown Vis extension service." {})))
          (check-service-data! op spec "payload" payload)
          (let [result (service op payload)]

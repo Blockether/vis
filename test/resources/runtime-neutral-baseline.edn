@@ -1,4 +1,4 @@
-{:total 1872
+{:total 1731
  :runtime-files
  ["src/com/blockether/vis/internal/extension/babashka_callbacks.clj"
   "src/com/blockether/vis/internal/extension/babashka_declaration.clj"
@@ -31,7 +31,6 @@
   "packages/vis-contract/resources/vis-contract/fixtures/bus-delivery.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/extension-declaration.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/extension-definitions.json" 3
-  "packages/vis-contract/resources/vis-contract/fixtures/extension-host.json" 3
   "packages/vis-contract/resources/vis-contract/fixtures/extension-invalid.json" 27
   "packages/vis-contract/resources/vis-contract/fixtures/extension-v2-invalid.json" 10
   "packages/vis-contract/resources/vis-contract/fixtures/extension-v2.json" 2
@@ -43,7 +42,7 @@
   "packages/vis-contract/resources/vis-contract/fixtures/sdk-legacy-v0.7.3.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/shell-handle.json" 2
   "packages/vis-contract/resources/vis-contract/schema/config.json" 17
-  "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 146
+  "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 8
   "packages/vis-contract/resources/vis-contract/schema/extension.json" 35
   "packages/vis-contract/resources/vis-contract/schema/gateway.json" 5
   "packages/vis-contract/resources/vis-contract/schema/runtime.json" 8

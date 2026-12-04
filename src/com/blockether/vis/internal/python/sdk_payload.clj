@@ -53,7 +53,8 @@
         (concat (for [path
                       (resource-tree resource "blockether/vis/" "_contracts.py")
 
-                      :when (str/ends-with? path ".py")]
+                      :when (or (str/ends-with? path ".py")
+                                (= path "blockether/vis/_extension_services.json"))]
 
                   [path path])
                 (for [path

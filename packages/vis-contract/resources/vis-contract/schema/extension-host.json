@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/extension-host.json",
   "title": "Trusted extension host services",
-  "description": "The host service table and the Babashka extension worker frames. Runtime mappings name SDK operations from sdk.json or host doors. A false mapping does not grant access. The Python gateway route and SDK catalogs own the wider route surface.",
+  "description": "The host service table and legacy extension worker frames. Each service row gives the payload, result, scope of ownership, and phase (binding, service call, or provider sign-in). The host checks access using its own policy.",
   "oneOf": [
     {"$ref": "#/$defs/load_request"},
     {"$ref": "#/$defs/call_request"},
@@ -15,402 +15,383 @@
     "grant": {
       "payload": {"$ref": "#/$defs/grant_service/properties/payload"},
       "result": {"$ref": "#/$defs/grant_service/properties/result"},
-      "runtime": {"python": {"declaration": "Extension.grant"}, "babashka": "declaration"},
-      "description": "Declare read or read-write paths for the extension jail. Python implements this as Extension grants."
+      "owner": "extension",
+      "phase": "bind",
+      "description": "Declare read or read-write paths for the extension jail."
     },
     "setting": {
       "payload": {"$ref": "#/$defs/setting_service/properties/payload"},
       "result": {"$ref": "#/$defs/setting_service/properties/result"},
-      "runtime": {"python": {"operations": ["Setting.get"], "doors": ["setting"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "env": {
       "payload": {"$ref": "#/$defs/env_service/properties/payload"},
       "result": {"$ref": "#/$defs/env_service/properties/result"},
-      "runtime": {"python": {"operations": ["context.env"], "doors": ["declare_env"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "host-env": {
       "payload": {"$ref": "#/$defs/host-env_service/properties/payload"},
       "result": {"$ref": "#/$defs/host-env_service/properties/result"},
-      "runtime": {"python": false, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "hook-env": {
       "payload": {"$ref": "#/$defs/hook-env_service/properties/payload"},
       "result": {"$ref": "#/$defs/hook-env_service/properties/result"},
-      "runtime": {"python": {"operations": ["context.call_env"], "doors": ["call_env"]}, "babashka": true}
+      "owner": "call",
+      "phase": "service"
     },
     "caller": {
       "payload": {"$ref": "#/$defs/caller_service/properties/payload"},
       "result": {"$ref": "#/$defs/caller_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["Session.current"], "doors": ["bound_session"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "workspace-root": {
       "payload": {"$ref": "#/$defs/workspace-root_service/properties/payload"},
       "result": {"$ref": "#/$defs/workspace-root_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["context.workspace_root"], "doors": ["workspace_root"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "workspace-files": {
       "payload": {"$ref": "#/$defs/workspace-files_service/properties/payload"},
       "result": {"$ref": "#/$defs/workspace-files_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["context.workspace_files"], "doors": ["workspace_files"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "project-root": {
       "payload": {"$ref": "#/$defs/project-root_service/properties/payload"},
       "result": {"$ref": "#/$defs/project-root_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["context.project_root"], "doors": ["project_root"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "temp-dir": {
       "payload": {"$ref": "#/$defs/temp-dir_service/properties/payload"},
       "result": {"$ref": "#/$defs/temp-dir_service/properties/result"},
-      "runtime": {"python": false, "babashka": true}
+      "owner": "call",
+      "phase": "service"
     },
     "config": {
       "payload": {"$ref": "#/$defs/config_service/properties/payload"},
       "result": {"$ref": "#/$defs/config_service/properties/result"},
-      "runtime": {
-        "python": {
-          "operations": ["python.environment", "python.dependency_sync"],
-          "doors": ["python_environment", "python_dependency_sync"]
-        },
-        "babashka": true
-      },
-      "description": "Read python.environment or python.dependency_sync. The host rejects other keys."
+      "owner": "host",
+      "phase": "service",
+      "description": "Read an allowed key from the effective configuration."
     },
     "python-runtime": {
       "payload": {"$ref": "#/$defs/python-runtime_service/properties/payload"},
       "result": {"$ref": "#/$defs/python-runtime_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["python.runtime"], "doors": ["python_runtime"]},
-        "babashka": true
-      }
+      "owner": "host",
+      "phase": "service"
     },
     "state-dir": {
       "payload": {"$ref": "#/$defs/state-dir_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-dir_service/properties/result"},
-      "runtime": {"python": false, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "state-get": {
       "payload": {"$ref": "#/$defs/state-get_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-get_service/properties/result"},
-      "runtime": {"python": {"operations": ["state.get"], "doors": ["state_get"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "state-set": {
       "payload": {"$ref": "#/$defs/state-set_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-set_service/properties/result"},
-      "runtime": {"python": {"operations": ["state.set"], "doors": ["state_put"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "state-delete": {
       "payload": {"$ref": "#/$defs/state-delete_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-delete_service/properties/result"},
-      "runtime": {"python": {"operations": ["state.delete"], "doors": ["state_del"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "state-keys": {
       "payload": {"$ref": "#/$defs/state-keys_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-keys_service/properties/result"},
-      "runtime": {"python": {"operations": ["state.keys"], "doors": ["state_keys"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "state-items": {
       "payload": {"$ref": "#/$defs/state-items_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-items_service/properties/result"},
-      "runtime": {"python": {"operations": ["state.items"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "state-clear": {
       "payload": {"$ref": "#/$defs/state-clear_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-clear_service/properties/result"},
-      "runtime": {"python": {"operations": ["state.clear"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "state-pop": {
       "payload": {"$ref": "#/$defs/state-pop_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-pop_service/properties/result"},
-      "runtime": {"python": {"operations": ["state.pop"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "state-update": {
       "payload": {"$ref": "#/$defs/state-update_service/properties/payload"},
       "result": {"$ref": "#/$defs/state-update_service/properties/result"},
-      "runtime": {"python": {"operations": ["state.update"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "tool-call": {
       "payload": {"$ref": "#/$defs/tool-call_service/properties/payload"},
       "result": {"$ref": "#/$defs/tool-call_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["tools.call", "tools.get"], "doors": ["call_tool"]},
-        "babashka": true
-      }
+      "owner": "call",
+      "phase": "service"
     },
     "ask": {
       "payload": {"$ref": "#/$defs/ask_service/properties/payload"},
       "result": {"$ref": "#/$defs/ask_service/properties/result"},
-      "runtime": {"python": false, "babashka": true},
-      "description": "Ask for one value or a confirmation. This Babashka compatibility service returns a masked answer only to the active call."
+      "owner": "session",
+      "phase": "service",
+      "description": "Ask for one value or a confirmation. This compatibility service returns a masked answer only to the active call."
     },
     "ask-form": {
       "payload": {"$ref": "#/$defs/ask-form_service/properties/payload"},
       "result": {"$ref": "#/$defs/ask-form_service/properties/result"},
-      "runtime": {"python": {"operations": ["hitl.ask"], "doors": ["request_input"]}, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "secret-reveal": {
       "payload": {"$ref": "#/$defs/secret-reveal_service/properties/payload"},
       "result": {"$ref": "#/$defs/secret-reveal_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["secrets.reveal"], "doors": ["reveal_secret"]},
-        "babashka": true
-      }
+      "owner": "extension",
+      "phase": "service"
     },
     "secret-forget": {
       "payload": {"$ref": "#/$defs/secret-forget_service/properties/payload"},
       "result": {"$ref": "#/$defs/secret-forget_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["secrets.forget"], "doors": ["forget_secret"]},
-        "babashka": true
-      }
+      "owner": "extension",
+      "phase": "service"
     },
     "attach": {
       "payload": {"$ref": "#/$defs/attach_service/properties/payload"},
       "result": {"$ref": "#/$defs/attach_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["Attachment.publish"], "doors": ["attach", "attach_reference"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "attachment-list": {
       "payload": {"$ref": "#/$defs/attachment-list_service/properties/payload"},
       "result": {"$ref": "#/$defs/attachment-list_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["Attachment.list"], "doors": ["list_attachments"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "attachment-get": {
       "payload": {"$ref": "#/$defs/attachment-get_service/properties/payload"},
       "result": {"$ref": "#/$defs/attachment-get_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["Attachment.get"], "doors": ["get_attachment"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "attachment-read": {
       "payload": {"$ref": "#/$defs/attachment-read_service/properties/payload"},
       "result": {"$ref": "#/$defs/attachment-read_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["Attachment.read"], "doors": ["read_attachment"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "attachment-show": {
       "payload": {"$ref": "#/$defs/attachment-show_service/properties/payload"},
       "result": {"$ref": "#/$defs/attachment-show_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["Attachment.show"], "doors": ["show_attachment"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "process": {
       "payload": {"$ref": "#/$defs/process_service/properties/payload"},
       "result": {"$ref": "#/$defs/process_service/properties/result"},
-      "runtime": {"python": false, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "shell": {
       "payload": {"$ref": "#/$defs/shell_service/properties/payload"},
       "result": {"$ref": "#/$defs/shell_service/properties/result"},
-      "runtime": {"python": {"operations": ["Bash"], "doors": ["jailed_shell"]}, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "shell-attach": {
       "payload": {"$ref": "#/$defs/shell-attach_service/properties/payload"},
       "result": {"$ref": "#/$defs/shell-attach_service/properties/result"},
-      "runtime": {"python": {"operations": ["Bash.attach"], "doors": ["shell_task"]}, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "shell-list": {
       "payload": {"$ref": "#/$defs/shell-list_service/properties/payload"},
       "result": {"$ref": "#/$defs/shell-list_service/properties/result"},
-      "runtime": {"python": {"operations": ["Bash.list"]}, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "shell-wait": {
       "payload": {"$ref": "#/$defs/shell-wait_service/properties/payload"},
       "result": {"$ref": "#/$defs/shell-wait_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["Bash.wait", "Bash.poll"], "doors": ["shell_task"]},
-        "babashka": true
-      }
+      "owner": "session",
+      "phase": "service"
     },
     "shell-cancel": {
       "payload": {"$ref": "#/$defs/shell-cancel_service/properties/payload"},
       "result": {"$ref": "#/$defs/shell-cancel_service/properties/result"},
-      "runtime": {"python": {"operations": ["Bash.stop"], "doors": ["shell_task"]}, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "shell-logs": {
       "payload": {"$ref": "#/$defs/shell-logs_service/properties/payload"},
       "result": {"$ref": "#/$defs/shell-logs_service/properties/result"},
-      "runtime": {"python": {"operations": ["Bash.logs"], "doors": ["shell_task"]}, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "shell-send": {
       "payload": {"$ref": "#/$defs/shell-send_service/properties/payload"},
       "result": {"$ref": "#/$defs/shell-send_service/properties/result"},
-      "runtime": {"python": {"operations": ["Bash.type"], "doors": ["shell_task"]}, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "notify": {
       "payload": {"$ref": "#/$defs/notify_service/properties/payload"},
       "result": {"$ref": "#/$defs/notify_service/properties/result"},
-      "runtime": {
-        "python": {
-          "operations": ["notify.info", "notify.success", "notify.warn", "notify.error"],
-          "doors": ["notify"]
-        },
-        "babashka": true
-      }
+      "owner": "extension",
+      "phase": "service"
     },
     "speech": {
       "payload": {"$ref": "#/$defs/speech_service/properties/payload"},
       "result": {"$ref": "#/$defs/speech_service/properties/result"},
-      "runtime": {
-        "python": {
-          "operations": [
-            "speech.speak",
-            "speech.transcribe",
-            "Voice.list",
-            "Voice.create",
-            "Voice.update",
-            "Voice.delete"
-          ]
-        },
-        "babashka": true
-      }
+      "owner": "host",
+      "phase": "service"
     },
     "activity-publish": {
       "payload": {"$ref": "#/$defs/activity-publish_service/properties/payload"},
       "result": {"$ref": "#/$defs/activity-publish_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["activity.publish"], "doors": ["activity"]},
-        "babashka": true
-      }
+      "owner": "call",
+      "phase": "service"
     },
     "context-provider": {
       "payload": {"$ref": "#/$defs/context-provider_service/properties/payload"},
       "result": {"$ref": "#/$defs/context-provider_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["context.provider"], "doors": ["tool_call_provider"]},
-        "babashka": true
-      }
+      "owner": "call",
+      "phase": "service"
     },
     "context-detached": {
       "payload": {"$ref": "#/$defs/context-detached_service/properties/payload"},
       "result": {"$ref": "#/$defs/context-detached_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["context.is_detached"], "doors": ["is_detached"]},
-        "babashka": true
-      }
+      "owner": "call",
+      "phase": "service"
     },
     "setting-root": {
       "payload": {"$ref": "#/$defs/setting_root_service/properties/payload"},
       "result": {"$ref": "#/$defs/setting_root_service/properties/result"},
-      "runtime": {"python": false, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "provider-auth-print": {
       "payload": {"$ref": "#/$defs/provider_auth_print_service/properties/payload"},
       "result": {"$ref": "#/$defs/provider_auth_print_service/properties/result"},
-      "runtime": {"python": false, "babashka": true}
+      "owner": "extension",
+      "phase": "provider-auth"
     },
     "ui-media": {
       "payload": {"$ref": "#/$defs/ui_media_service/properties/payload"},
       "result": {"$ref": "#/$defs/ui_media_service/properties/result"},
-      "runtime": {"python": false, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "live": {
       "payload": {"$ref": "#/$defs/live_service/properties/payload"},
       "result": {"$ref": "#/$defs/live_service/properties/result"},
-      "runtime": {"python": {"operations": [], "doors": ["live"]}, "babashka": true}
+      "owner": "extension",
+      "phase": "service"
     },
     "log": {
       "payload": {"$ref": "#/$defs/log_service/properties/payload"},
       "result": {"$ref": "#/$defs/log_service/properties/result"},
-      "runtime": {"python": {"operations": [], "doors": ["log"]}, "babashka": false}
+      "owner": "call",
+      "phase": "service"
     },
     "contract-problems": {
       "payload": {"$ref": "#/$defs/contract-problems_service/properties/payload"},
       "result": {"$ref": "#/$defs/contract-problems_service/properties/result"},
-      "runtime": {"python": {"operations": [], "doors": ["contract_problems"]}, "babashka": false}
+      "owner": "host",
+      "phase": "service"
     },
     "page-call": {
       "payload": {"$ref": "#/$defs/page-call_service/properties/payload"},
       "result": {"$ref": "#/$defs/page-call_service/properties/result"},
-      "runtime": {"python": {"operations": [], "doors": ["page_call"]}, "babashka": false}
+      "owner": "call",
+      "phase": "service"
     },
     "session-read": {
       "payload": {"$ref": "#/$defs/session-read_service/properties/payload"},
       "result": {"$ref": "#/$defs/session-read_service/properties/result"},
-      "runtime": {"python": {"operations": [], "doors": ["read_session"]}, "babashka": false}
+      "owner": "session",
+      "phase": "service"
     },
     "bus-publish": {
       "payload": {"$ref": "#/$defs/bus-publish_service/properties/payload"},
       "result": {"$ref": "#/$defs/bus-publish_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["events.publish"], "doors": ["bus_publish"]},
-        "babashka": true
-      }
+      "owner": "extension",
+      "phase": "service"
     },
     "bus-subscribe": {
       "payload": {"$ref": "#/$defs/bus-subscribe_service/properties/payload"},
       "result": {"$ref": "#/$defs/bus-subscribe_service/properties/result"},
-      "runtime": {
-        "python": {"operations": ["events.subscribe"], "doors": ["bus_subscribe"]},
-        "babashka": true
-      },
-      "description": "Babashka opens a pollable stream. The worker that opens it owns the handle and closes the stream when it stops."
+      "owner": "extension",
+      "phase": "service",
+      "description": "Open a pollable stream. The worker that opens it owns the handle and closes the stream when it stops."
     },
     "attachment-upload": {
       "payload": {"$ref": "#/$defs/attachment-upload_service/properties/payload"},
       "result": {"$ref": "#/$defs/attachment-upload_service/properties/result"},
-      "runtime": {"python": {"operations": ["Attachment.upload"]}, "babashka": true}
+      "owner": "session",
+      "phase": "service"
     },
     "input-cancel": {
       "payload": {"$ref": "#/$defs/input-cancel_service/properties/payload"},
       "result": {"$ref": "#/$defs/input-cancel_service/properties/result"},
-      "runtime": {"python": {"operations": ["InputRequest.cancel"]}, "babashka": true},
-      "description": "Babashka can open, poll, and cancel a form without blocking the tool. A handle belongs to the worker and session that opened it."
+      "owner": "session",
+      "phase": "service",
+      "description": "Open, poll, and cancel a form without blocking the tool. A handle belongs to the worker and session that opened it."
     },
     "speech-events": {
       "payload": {"$ref": "#/$defs/speech-events_service/properties/payload"},
       "result": {"$ref": "#/$defs/speech-events_service/properties/result"},
-      "runtime": {"python": {"operations": ["speech.events"]}, "babashka": true},
+      "owner": "host",
+      "phase": "service",
       "description": "Trusted extensions poll the current synthesis job on the shared SDK route. The stream ends at the terminal state."
     },
     "speech-model": {
       "payload": {"$ref": "#/$defs/speech-model_service/properties/payload"},
       "result": {"$ref": "#/$defs/speech-model_service/properties/result"},
-      "runtime": {"python": {"operations": ["speech.model"]}, "babashka": true},
+      "owner": "host",
+      "phase": "service",
       "description": "Use the shared gateway routes to read or prepare a speech model."
     },
     "speech-transcription-events": {
       "payload": {"$ref": "#/$defs/speech-transcription-events_service/properties/payload"},
       "result": {"$ref": "#/$defs/speech-transcription-events_service/properties/result"},
-      "runtime": {"python": {"operations": ["speech.transcription_events"]}, "babashka": true},
+      "owner": "host",
+      "phase": "service",
       "description": "Trusted extensions poll the current transcription job on the shared SDK route. The stream ends at the terminal state."
     },
     "voice-sample": {
       "payload": {"$ref": "#/$defs/voice-sample_service/properties/payload"},
       "result": {"$ref": "#/$defs/voice-sample_service/properties/result"},
-      "runtime": {"python": {"operations": ["Voice.sample"]}, "babashka": true},
+      "owner": "host",
+      "phase": "service",
       "description": "Read voice sample bytes from the shared gateway route."
     },
     "model-list": {
       "payload": {"$ref": "#/$defs/model-list_service/properties/payload"},
       "result": {"$ref": "#/$defs/model-list_service/properties/result"},
-      "runtime": {"python": {"operations": ["Model.list"]}, "babashka": true}
+      "owner": "host",
+      "phase": "service"
     },
     "gateway-request": {
       "payload": {"$ref": "#/$defs/gateway-request_service/properties/payload"},
       "result": {"$ref": "#/$defs/gateway-request_service/properties/result"},
-      "runtime": {"python": {"doors": ["request"]}, "babashka": true},
+      "owner": "extension",
+      "phase": "service",
       "description": "The shared gateway catalog owns allowed extension routes and their request and response schemas."
     }
   },

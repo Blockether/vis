@@ -116,25 +116,28 @@
           (expect (document/valid-json? "extension-host" definition value)))
         (doseq [{:strs [definition value]} invalid_frames]
           (expect (not (document/valid-json? "extension-host" definition value))))))
+  (it "specifies the phase and owner for each service without a runtime mapping"
+      (let [rows (get (document/schema-document "extension-host") "x-vis-services")]
+        (expect (seq rows))
+        (doseq [[_ {:strs [payload result phase owner] :as row}] rows]
+          (expect (every? #{"payload" "result" "phase" "owner" "description"} (keys row)))
+          (expect (contains? #{"host" "extension" "session" "call"} owner))
+          (expect (contains? #{"bind" "service" "provider-auth"} phase))
+          (expect (str/starts-with? (get payload "$ref") "#/$defs/"))
+          (expect (str/starts-with? (get result "$ref") "#/$defs/")))))
   (it
     "maps each service to the installed SDK and host implementation"
     (let [rows
           (get (document/schema-document "extension-host") "x-vis-services")
 
+          {:strs [bind services]}
+          (json/read-json (slurp "packages/vis-runtime-babashka/extension-services.json"))
+
           sdk
           (slurp (io/resource "vis-guest/babashka-extension/sdk.bb"))
 
-          expected
-          (into #{}
-                (keep (fn [[id row]]
-                        (when (true? (get-in row ["runtime" "babashka"])) id)))
-                rows)
-
           actual
           (into #{} (map second) (re-seq #"\(call! :([a-z-]+)\b" sdk))
-
-          host
-          (set (keys (python-extensions/host-doors nil "contract-test" nil)))
 
           implemented
           (fn [id]
@@ -142,16 +145,14 @@
                  true
                  (catch Exception e (not= "Unknown Vis extension service." (ex-message e)))))]
 
-      (expect (= expected actual))
-      (doseq [id expected]
+      (expect (= (count services) (count actual)))
+      (expect (= (set services) actual))
+      (expect (= ["grant"] bind))
+      (doseq [id bind]
+        (expect (= "bind" (get-in rows [id "phase"]))))
+      (doseq [id services]
+        (expect (contains? #{"service" "provider-auth"} (get-in rows [id "phase"])))
         (expect (implemented id)))
-      (doseq [[_ row]
-              rows
-
-              door
-              (get-in row ["runtime" "python" "doors"])]
-
-        (expect (contains? host (str "__vis_host_" door "__"))))
       (expect (not (implemented "other-service"))))))
 
 (defdescribe
@@ -1521,7 +1522,7 @@
     (it "refuses unknown and malformed service requests without restarting Babashka"
         (set-tool! identity
                    (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [op] (vis/*host-call* (keyword op) nil))"))
+                        " (defn greet [op] (vis/*host-call* (keyword op) (when (= op \"log\") [\"info\" \"Hi\"])))"))
         (let [entry
               (register!)
 
@@ -1531,7 +1532,8 @@
               invoke
               #(worker/invoke! entry {} "greet" [%])]
 
-          (expect (= "Unknown Vis extension service." (ex-message (error-of #(invoke "other")))))
+          (doseq [op ["other" "log" "grant"]]
+            (expect (= "Unknown Vis extension service." (ex-message (error-of #(invoke op))))))
           (expect (= "Invalid payload for Vis extension service state-set."
                      (ex-message (error-of #(invoke "state-set")))))
           (expect (identical? process @(:worker entry)))))
