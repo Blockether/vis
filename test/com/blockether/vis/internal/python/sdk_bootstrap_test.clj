@@ -5,10 +5,14 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.python.env :as env]
+            [com.blockether.vis.internal.python.sdk-payload :as payload]
             [com.blockether.vis.internal.python.worker :as worker]
             [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [defdescribe expect it]]
-            [taoensso.telemere :as tel]))
+            [taoensso.telemere :as tel])
+  (:import
+    (java.nio.file Files)
+    (java.nio.file.attribute FileAttribute)))
 
 (defn- check-bootstrap!
   [call]
@@ -109,6 +113,56 @@ bootstrap_checked = True
                      (tpc/with-own [ctx {'probe (constantly nil)} nil {:worker? true}]
                        (expect (= "A doc." (json/read-json (worker/run ctx ctx "__vis_docs__.get('probe')"))))
                        (expect (zero? @later-lookups)))))))
+
+(defdescribe
+  runtime-sdk-payload-test
+  (it
+    "loads only the SDK and schemas staged with the engine and checks their content"
+    (let [temp
+          (.toFile (Files/createTempDirectory "vis-sdk-payload-" (make-array FileAttribute 0)))
+
+          classes
+          (io/file temp "classes")
+
+          binary
+          (io/file temp "vis")
+
+          sidecar
+          (io/file temp "vis-agent-python")]
+
+      (try (doseq [[_ path] worker/engine-sources]
+             (let [target (io/file classes path)]
+               (io/make-parents target)
+               (with-open [source (io/input-stream (io/resource path))]
+                 (io/copy source target))))
+           (payload/stage! sidecar classes)
+           (let [expected
+                 (str/trim (slurp (io/file classes payload/digest-resource)))
+
+                 paths
+                 (keys worker/engine-sources)
+
+                 root
+                 (payload/checked-root binary expected paths)
+
+                 package
+                 (io/file root "blockether/vis")
+
+                 schema
+                 (io/file package "_data/schema/gateway.json")]
+
+             (expect (= (.getCanonicalPath (io/file sidecar payload/directory)) root))
+             (with-redefs [worker/sdk-root (constantly root)]
+               (check-bootstrap! (str "test_staged_sdk_precedes_installed_copy(SDK_ROOT, "
+                                      (json/write-json-str root :escape-slash false)
+                                      ")")))
+             (spit schema "{}")
+             (expect (try (payload/checked-root binary expected paths)
+                          false
+                          (catch clojure.lang.ExceptionInfo e
+                            (str/includes? (ex-message e) "does not match")))))
+           (finally (doseq [^java.io.File file (reverse (file-seq temp))]
+                      (io/delete-file file true)))))))
 
 (defdescribe sdk-bootstrap-test
              (it "loads the staged SDK ahead of an installed copy and preserves sibling packages"

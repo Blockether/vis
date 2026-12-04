@@ -3975,7 +3975,7 @@
   "Load the staged SDK for its contracts, then run `extension_package.py`.
    Cache the compiled source once per worker."
   (delay (str "__import__('vis_sdk').load()\n"
-              (cached-exec-python (classpath-src "blockether/vis/extension_package.py")
+              (cached-exec-python (pyext/sdk-source "blockether/vis/extension_package.py")
                                   "blockether/vis/extension_package.py"
                                   "0"
                                   "globals()"))))
@@ -4034,7 +4034,7 @@
   (let [sources
         (into {}
               (map (fn [module]
-                     [module (classpath-src (str "blockether/vis/evals/" module ".py"))]))
+                     [module (pyext/sdk-source (str "blockether/vis/evals/" module ".py"))]))
               evals-modules)
 
         ctx

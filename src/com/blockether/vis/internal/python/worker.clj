@@ -46,6 +46,7 @@
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
+            [com.blockether.vis.internal.python.sdk-payload :as sdk-payload]
             [com.blockether.vis.internal.python.worker-peer :as child]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.util :as util]
@@ -57,7 +58,7 @@
     (java.io File FileOutputStream IOException)
     (java.lang ProcessHandle)
     (java.lang.management ManagementFactory)
-    (java.net JarURLConnection StandardProtocolFamily UnixDomainSocketAddress URL)
+    (java.net StandardProtocolFamily UnixDomainSocketAddress)
     (java.nio.channels SelectionKey Selector ServerSocketChannel SocketChannel)
     (java.nio.charset StandardCharsets)
     (java.nio.file CopyOption FileAlreadyExistsException Files LinkOption Path StandardCopyOption)
@@ -70,8 +71,7 @@
                           ThreadFactory
                           ThreadPoolExecutor
                           TimeUnit)
-    (java.util.concurrent.locks ReentrantLock)
-    (java.util.jar JarEntry)))
+    (java.util.concurrent.locks ReentrantLock)))
 
 (set! *warn-on-reflection* true)
 
@@ -124,45 +124,33 @@
                  (finally (Files/deleteIfExists staged)))))))
     (.getCanonicalPath dir)))
 
-(defn- resource-tree
-  "List resource paths under `prefix` on the build classpath."
-  [prefix anchor]
-  (let [^URL url (or (io/resource (str prefix anchor))
-                     (throw (ex-info "Missing resource tree" {:prefix prefix :anchor anchor})))]
-    (case (.getProtocol url)
-      "file"
-      (let [^File dir (.getParentFile (io/file (.toURI url)))
-            ^Path base (.toPath dir)]
-        (into []
-              (comp (filter (fn [^File f] (.isFile f)))
-                    (map (fn [^File f]
-                           (str prefix (str/replace (str (.relativize base (.toPath f))) "\\" "/")))))
-              (file-seq dir)))
-      "jar"
-      (let [^JarURLConnection connection (.openConnection url)]
-        (.setUseCaches connection false)
-        (with-open [jar (.getJarFile connection)]
-          (into []
-                (comp (map (fn [^JarEntry entry] (.getName entry)))
-                      (filter #(str/starts-with? % prefix)))
-                (enumeration-seq (.entries jar)))))
-      (throw (ex-info "Unsupported build classpath resource" {:url (str url)})))))
-
 (defmacro ^:private sdk-source-map
-  "Index the SDK at compile time; a native image cannot list its resources."
+  "Index the SDK at compile time. The native image cannot list classpath resources."
   []
-  (into (sorted-map)
-        (concat
-          (for [path (resource-tree "blockether/vis/" "_contracts.py")
-                :when (str/ends-with? path ".py")]
-            [(str "vis_engine/" path) path])
-          (for [path (resource-tree "vis-contract/schema/" "gateway.json")
-                :when (str/ends-with? path ".json")]
-            [(str "vis_engine/blockether/vis/_data/schema/" (subs path (count "vis-contract/schema/"))) path]))))
+  (sdk-payload/source-map io/resource))
 
 (def ^:no-doc engine-sources
   "SDK files and schemas exposed to the worker as one Python package."
   (sdk-source-map))
+
+(defn sdk-root
+  "Return the verified SDK next to the native engine, or nil on the JVM."
+  []
+  (when (= "runtime" (System/getProperty "org.graalvm.nativeimage.imagecode"))
+    (let [expected (some-> (io/resource sdk-payload/digest-resource) slurp str/trim)]
+      (when-not expected
+        (throw (ex-info "This Vis build has no Python SDK payload identity" {})))
+      (sdk-payload/checked-root (first (discovery/base-argv)) expected (keys engine-sources)))))
+
+(defn sdk-source
+  "Read a host-used SDK module from the same payload the worker imports."
+  [path]
+  (slurp (if-let [root (sdk-root)] (io/file root path) (io/resource path)) :encoding "UTF-8"))
+
+(defn sdk-root-source
+  "Pin the native SDK in the bootstrap shim before any session code runs."
+  [root]
+  (str "__import__('vis_sdk')._ENGINE = " (python-runtime/source-string root) "\n"))
 
 (defonce ^:private guest-sources
   (delay (into {}
@@ -174,7 +162,9 @@
                (concat (map (fn [name]
                               [name (str "vis-host-python/" name)])
                             ["vis_introspection.py" "vis_results.py" "vis_sdk.py"])
-                       engine-sources))))
+                       (when-not (= "runtime" (System/getProperty "org.graalvm.nativeimage.imagecode"))
+                         (map (fn [[name path]] [(str "vis_engine/" name) path])
+                              engine-sources))))))
 
 (defonce ^:private staged-guest-dirs
   ;; `{guest root path published directory}` for the guest sources of this build.
@@ -862,8 +852,9 @@
                   (Files/createDirectories (.toPath packages)
                                            (make-array java.nio.file.attribute.FileAttribute 0)))
               guest-dir (guest-source-dir)
-              ;; Resolve once before confinement; reuse the same roots for Python imports.
-              runtime-roots (vec (Sources/roots))
+              sdk-dir (sdk-root)
+              ;; The interpreter treats its startup import paths as read-only roots.
+              runtime-roots (cond-> (vec (Sources/roots)) sdk-dir (conj sdk-dir))
               policy (launch-policy! k
                                      (.getAbsolutePath dir)
                                      (.getAbsolutePath socket)
@@ -872,6 +863,8 @@
                                                       runtime-roots
                                                       (some-> packages
                                                               .getCanonicalPath)))
+              policy (cond-> policy
+                       (and policy sdk-dir) (update :deny-write (fnil conj []) sdk-dir))
               ;; #455: a confined worker gets a scrubbed environment. The packaged worker
               ;; can be an older build, so the host names its state directories.
               extra (cond-> {"VIS_PYTHON_TLS_STRICT" (str (python-runtime/tls-strict?))
@@ -927,7 +920,8 @@
                    "code" (str "import json, sys\n__vis_runtime_roots__ = json.loads("
                                (python-runtime/source-string (util/json-str runtime-roots))
                                ")\nsys.path[:] = __vis_runtime_roots__ + [p for p in sys.path"
-                               " if p not in __vis_runtime_roots__]\n")}
+                               " if p not in __vis_runtime_roots__]\n"
+                                (when sdk-dir (sdk-root-source sdk-dir)))}
                   (ms-until deadline))
                 (tel/log! {:level :info
                            :id ::started

@@ -1206,6 +1206,15 @@
              (let [file (io/file from-dir "vis-agent-python/licenses" license)]
                (io/make-parents file)
                (spit file "license\n")))
+           (let [{:keys [exit output]} (stage!)]
+             (expect (not= 0 exit) output)
+             (expect (str/includes? output "vis-engine-sdk") output))
+           (doseq [[path contents] [["vis-engine-sdk.sha256" (str (apply str (repeat 64 "a")) "\n")]
+                                    ["vis-engine-sdk/blockether/vis/__init__.py" "# SDK payload\n"]
+                                    ["vis-engine-sdk/blockether/vis/_data/schema/gateway.json" "{}\n"]]]
+             (let [file (io/file from-dir "vis-agent-python" path)]
+               (io/make-parents file)
+               (spit file contents)))
            ;; v0.5.12 shipped 675 `.pyc` files that `pip` wrote into the sidecar. The
            ;; runtime keeps bytecode under a `pycache_prefix`, so it never read them.
            (let [pyc (io/file from-dir
@@ -1222,6 +1231,8 @@
              (expect (.isFile asset) output)
              (expect (= "stdlib\n" (slurp (io/file bundle-dir "vis-agent-python/python/marker"))))
              (expect (= stamp (slurp (io/file bundle-dir "vis-agent-native.build"))))
+             (expect (= "# SDK payload\n"
+                        (slurp (io/file bundle-dir "vis-agent-python/vis-engine-sdk/blockether/vis/__init__.py"))))
              (doseq [entry ["vis-agent" "vis-agent-native" "install-vis-agent"]]
                (expect (.canExecute (io/file bundle-dir entry)) entry))
              (expect (.canExecute (io/file bundle-dir "vis-agent-python/python/bin/uv"))))

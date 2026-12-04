@@ -9,7 +9,7 @@ from dataclasses import replace
 from threading import RLock, Thread
 from types import ModuleType
 
-# The host stages the SDK package next to this file.
+# The JVM stages the SDK here; the native host pins its verified sidecar root.
 _ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vis_engine")
 
 # A native build ships the packages that the SDK engine imports here (#405).
@@ -42,8 +42,10 @@ def load():
         )
         sys.modules[parent.__name__] = parent
     staged = os.path.join(_ENGINE, "blockether")
-    if staged not in parent.__path__:
-        parent.__path__ = [staged, *extend_path(list(parent.__path__), parent.__name__)]
+    paths = list(parent.__path__)
+    if not paths or paths[0] != staged:
+        paths = extend_path(paths, parent.__name__)
+        parent.__path__ = [staged, *(path for path in paths if path != staged)]
     return importlib.import_module("blockether.vis")
 
 

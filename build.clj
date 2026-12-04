@@ -23,6 +23,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.build.api :as b]
+            [com.blockether.vis.internal.python.sdk-payload :as sdk-payload]
             [deps-deploy.deps-deploy :as dd]))
 
 (def version
@@ -1118,6 +1119,7 @@
           (when-not (zero? exit)
             (throw (ex-info "Could not unpack the CPython sidecar."
                             {:archive (str archive) :exit exit}))))))
+    (sdk-payload/stage! python-sidecar-dir (io/file native-class-dir))
     (install-sdk-packages!)
     (println "->" python-sidecar-dir)))
 
@@ -1424,11 +1426,12 @@
     ;; A prior `package`/uber run can leave a target/vis DIRECTORY behind; the
     ;; builder then dies at [8/8] Creating image with "Path exists as directory".
     (b/delete {:path native-bin})
+    (stage-python-sidecar! basis)
     (println "native-image (reusing target/native-classes)…")
     (let [{:keys [exit]} (b/process {:command-args (into [(native-image-command)]
                                                          (native-image-args basis))})]
       (if (zero? exit)
-        (do (write-build-stamp!) (stage-python-sidecar! basis) (println "-> built" native-bin))
+        (do (write-build-stamp!) (println "-> built" native-bin))
         (throw (ex-info "native-image build failed" {:exit exit}))))))
 
 (defn native
@@ -1460,9 +1463,10 @@
     (b/delete {:path native-bin})
     ;; (2) Private native runtime. Built from a classpath of real jars (NOT the
     ;; uberjar) so every jar keeps its module-info + native-image.properties.
+    (stage-python-sidecar! basis)
     (println "native-image:" native-bin "(this takes several minutes)…")
     (let [{:keys [exit]} (b/process {:command-args (into [(native-image-command)]
                                                          (native-image-args basis))})]
       (if (zero? exit)
-        (do (write-build-stamp!) (stage-python-sidecar! basis) (println "-> built" native-bin))
+        (do (write-build-stamp!) (println "-> built" native-bin))
         (throw (ex-info "native-image build failed" {:exit exit}))))))

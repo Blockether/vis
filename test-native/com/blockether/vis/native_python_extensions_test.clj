@@ -121,6 +121,15 @@
               "@dataclass(frozen=True)\nclass Results:\n    items: tuple[CreatedIssue, ...]\n"
               "def find() -> Results:\n" "    \"Return the fixture records.\"\n"
               "    assert enabled.get() is False\n"
+               "    from pathlib import Path\n"
+               "    package = Path(vis.__file__).parent\n"
+               "    assert package == Path("
+               (json/write-json-str
+                 (.getCanonicalPath (io/file (.getParentFile (.getCanonicalFile ^File (#'native/native-binary)))
+                                             "vis-agent-python/vis-engine-sdk/blockether/vis"))
+                 :escape-slash false)
+               "), package\n"
+               "    assert (package / '_data/schema/gateway.json').is_file()\n"
               "    return Results((CreatedIssue('https://gateway.example.com/240'),))\n"
               "def _render(*, result, error, **_):\n"
               "    summary = str(error) if error else f'{len(result.items)} records'\n"

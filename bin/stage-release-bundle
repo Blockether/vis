@@ -94,6 +94,11 @@ for license in uv-LICENSE-APACHE uv-LICENSE-MIT; do
   [[ -f "$bundle/vis-agent-python/licenses/$license" ]] || \
     die "sidecar is missing licenses/$license"
 done
+sdk="$bundle/vis-agent-python/vis-engine-sdk"
+[[ -f "$sdk/blockether/vis/__init__.py" && -f "$sdk/blockether/vis/_data/schema/gateway.json" \
+   && -f "$sdk.sha256" ]] || die "sidecar is missing the vis-engine-sdk payload; rebuild Vis."
+[[ "$(cat "$sdk.sha256")" =~ ^[0-9a-f]{64}$ ]] || die "invalid vis-engine-sdk identity."
+
 # The runtime keeps bytecode under a pycache_prefix of each user, so bytecode in
 # the tree is dead weight that also breaks the "shipped tree never changes" rule.
 bytecode="$(find "$bundle/vis-agent-python" \( -name '*.pyc' -o -name __pycache__ \) -print -quit)"

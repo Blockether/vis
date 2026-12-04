@@ -555,7 +555,7 @@
 
 (defdescribe
   native-sandbox-extension-sdk-test
-  ;; Issue #253: exercise the SDK bundled in the image through a real model tool call.
+  ;; Issue #253: exercise the SDK bundled with the runtime through a real model tool call.
   (it
     "imports declarations in py3 without trusted host or process access"
     (let [dir
@@ -572,7 +572,18 @@
 
           code
           (str
-            "from blockether import vis as sdk\n" "import inspect, subprocess\n"
+            "from blockether import vis as sdk\n" "import inspect, subprocess\nfrom pathlib import Path\n"
+            "package = Path(sdk.__file__).parent\n"
+            "assert package == Path("
+            (json/write-json-str
+              (.getCanonicalPath (io/file (.getParentFile (.getCanonicalFile (native-binary)))
+                                          "vis-agent-python/vis-engine-sdk/blockether/vis"))
+              :escape-slash false)
+            "), package\n"
+            "schema = package / '_data/schema/gateway.json'\n"
+            "assert schema.read_text().startswith('{')\n"
+            "try:\n    schema.open('a').close()\nexcept OSError:\n    pass\n"
+            "else:\n    raise AssertionError('The sandbox can write to the SDK payload')\n"
             "assert 'label' in inspect.signature(sdk.activity.ActivityProgress).parameters\n"
             "assert sdk.activity.ActivityProgress('Inspect SDK', value=1, total=2).value == 1\n"
             "prototype = sdk.Extension(name='native-prototype', description='Local declaration')\n"

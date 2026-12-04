@@ -3698,9 +3698,9 @@ ext.tool(wait_large, activity=vis.activity.Activity(label='Wait large', show_sta
 
         (expect (seq schemas))
         (doseq [module modules]
-          (expect (contains? staged (str "vis_engine/blockether/vis/" module)) module))
+          (expect (contains? staged (str "blockether/vis/" module)) module))
         (doseq [schema schemas]
-          (expect (contains? staged (str "vis_engine/blockether/vis/_data/schema/" schema ".json"))
+          (expect (contains? staged (str "blockether/vis/_data/schema/" schema ".json"))
                   schema))
         (doseq [[_ resource] worker/engine-sources]
           (expect (some? (io/resource resource)) resource)))))

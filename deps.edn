@@ -88,6 +88,7 @@
                  com.cnuernber/charred {:mvn/version "1.042"}}
           ;; Silences the provider banner slf4j-nop prints on every build JVM start.
           :jvm-opts ["-Dslf4j.internal.verbosity=WARN"]
+          :extra-paths ["src"]
           :ns-default build}
   :clj-watson {:main-opts ["-m" "clj-watson.cli"]
                :replace-deps {io.github.clj-holmes/clj-watson

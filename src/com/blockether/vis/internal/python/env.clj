@@ -1292,8 +1292,11 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                        {:type ::environment-already-selected})))
      (when-not @interpreter-started
        (python-runtime/ensure-library!)
-       (let [startup (runtime/initialize! (merge {:source-paths [(pyext/guest-source-dir)]}
-                                                 (select-keys options [:packages])))]
+       (let [sdk-dir (pyext/sdk-root)
+             source-paths (cond-> [(pyext/guest-source-dir)] sdk-dir (conj sdk-dir))
+             startup (runtime/initialize! (assoc (select-keys options [:packages])
+                                                 :source-paths source-paths))]
+         (when sdk-dir (runtime/exec! (pyext/sdk-root-source sdk-dir)))
          (runtime/logs! (fn [ndjson]
                           (doseq [line (str/split-lines (str ndjson))]
                             (when-not (str/blank? line)
