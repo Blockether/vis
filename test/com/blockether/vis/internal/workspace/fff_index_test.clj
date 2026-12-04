@@ -8,6 +8,7 @@
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.internal.workspace.fff-index :as index]
             [lazytest.core :refer [defdescribe expect it]]
+            [next.jdbc :as jdbc]
             [taoensso.telemere :as tel]))
 
 (def ^:private test-pool-size
@@ -878,7 +879,7 @@
                      (expect (= 1 (count @pool)))
                      (finally (paths/release-held-files! ::sweep) (fs/delete-tree dir))))))))))
 
-;; hs_err_pid61432: an index over `~/.vis` opened `vis.db-shm`. POSIX locks belong
+;; hs_err_pid61432: an index over `~/.vis` opened the live WAL index. POSIX locks belong
 ;; to the process, so closing that descriptor dropped sqlite's wal-index locks; the
 ;; next process to open the database truncated the `-shm` the gateway still had
 ;; mapped, and the gateway's next write died with SIGBUS.
@@ -896,18 +897,25 @@
                 store
                 (persistance/db-create-connection! (.getPath dir))
 
+                db-file
+                (io/file (:db-file store))
+
                 shm
-                (.getPath (io/file dir "vis.db-shm"))]
+                (str db-file "-shm")]
 
             (spit (io/file dir "notes.txt") "notes")
-            (try (expect (= "held" (wal-index-lock python shm)))
-                 (index/with-index
-                   [idx (index/lease dir true)]
-                   (expect (str/includes? (pr-str (fff/search idx {:query "notes"})) "notes.txt"))
-                   (expect (not (str/includes? (pr-str (fff/search idx {:query "vis.db"}))
-                                               "vis.db-shm"))))
-                 (expect (= "held" (wal-index-lock python shm)))
-                 (finally (persistance/db-dispose-connection! store) (fs/delete-tree dir))))))))
+            (try ;; The first write through the pool creates the WAL index.
+              (jdbc/execute! (:datasource store)
+                             ["CREATE TABLE lock_probe (id INTEGER PRIMARY KEY)"])
+              (expect (= "held" (wal-index-lock python shm)))
+              (index/with-index
+                [idx (index/lease dir true)]
+                (expect (some #(= "notes.txt" (:relative-path %))
+                                 (:items (fff/search idx {:query "notes"}))))
+                (expect (not-any? #(= (str (.getName db-file) "-shm") (:relative-path %))
+                                  (:items (fff/search idx {:query (.getName db-file)})))))
+              (expect (= "held" (wal-index-lock python shm)))
+              (finally (persistance/db-dispose-connection! store) (fs/delete-tree dir))))))))
 
 ;; Regression: the fff watcher dropped every event when the index base sat inside a
 ;; gitignored directory (`target/` here). The first scan indexed the files, then a
