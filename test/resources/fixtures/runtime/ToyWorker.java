@@ -1,0 +1,118 @@
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.Channels;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.regex.Pattern;
+
+// A protocol fixture, not a JSON parser. It reads only the known test fields.
+public class ToyWorker {
+    private static String field(String json, String key) {
+        var match = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        return match.find() ? match.group(1) : "";
+    }
+
+    private static long id(String json) {
+        var match = Pattern.compile("\"id\"\\s*:\\s*(\\d+)").matcher(json);
+        if (!match.find()) throw new IllegalArgumentException("No request ID");
+        return Long.parseLong(match.group(1));
+    }
+
+    private static void send(BufferedWriter out, String frame) throws Exception {
+        out.write(frame);
+        out.newLine();
+        out.flush();
+    }
+
+    public static void main(String[] args) throws Exception {
+        var root = Path.of(args[2]);
+        var scratch = Path.of(args[1]);
+        Files.writeString(scratch.resolve("scratch"), "ready");
+        if (Files.isWritable(root)) throw new IllegalStateException("Package is writable");
+        var mismatch = Files.exists(root.resolve("mismatch"));
+        try (var socket = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+            socket.connect(UnixDomainSocketAddress.of(args[0]));
+            var in = new BufferedReader(new InputStreamReader(Channels.newInputStream(socket), StandardCharsets.UTF_8));
+            var out = new BufferedWriter(new OutputStreamWriter(Channels.newOutputStream(socket), StandardCharsets.UTF_8));
+            var saved = "AAEC/w==";
+            var service = "";
+            var data = "unbound";
+            long reverseID = 0;
+            String line;
+            while ((line = in.readLine()) != null) {
+                var op = field(line, "op");
+                var id = id(line);
+                String value = "null";
+                switch (op) {
+                    case "hello":
+                        value = "{\"protocol_version\":" + (mismatch ? 2 : 1)
+                            + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\"]}";
+                        break;
+                    case "bind_tools":
+                        var added = field(line, "tool");
+                        if (!added.isEmpty()) service = added;
+                        else if (line.contains("[\"" + service + "\"]")) service = "";
+                        break;
+                    case "bind_data":
+                        data = field(line, "example");
+                        break;
+                    case "eval":
+                        var block = field(line, "block");
+                        var source = field(line, "source");
+                        send(out, "{\"event\":\"output\",\"block\":\"" + block
+                             + "\",\"stream\":\"stdout\",\"data\":\"begin\"}");
+                        var result = "42";
+                        switch (source) {
+                            case "crash": return;
+                            case "garbage": send(out, "not JSON"); return;
+                            case "wrong-block":
+                                send(out, "{\"event\":\"output\",\"block\":\"other\",\"stream\":\"stdout\",\"data\":\"other\"}");
+                                break;
+                            case "large":
+                                var chunk = "x".repeat(8192);
+                                for (var n = 0; n < 3000; n++) out.write(chunk);
+                                out.flush();
+                                return;
+                            case "hang":
+                                // Accept the control frame but do not finish the block.
+                                in.readLine();
+                                Thread.sleep(60_000);
+                                return;
+                            case "tool":
+                            case "unbound":
+                            case "wrong-call":
+                                var target = source.equals("unbound") ? "unbound" : service;
+                                var call = source.equals("wrong-call") ? "other" : block;
+                                send(out, "{\"id\":" + (++reverseID) + ",\"op\":\"host_call\",\"call\":\""
+                                     + call + "\",\"service\":\"" + target + "\",\"payload\":{\"x\":7}}");
+                                result = "\"" + field(in.readLine(), "value") + "\"";
+                                break;
+                            case "data": result = "\"" + data + "\""; break;
+                            case "set": saved = "ChQe"; break;
+                            case "get": result = "\"" + saved + "\""; break;
+                        }
+                        value = "{\"stdout\":\"hello\",\"value\":" + result + ",\"settled\":true}";
+                        break;
+                    case "check_source":
+                        value = field(line, "source").equals("invalid")
+                            ? "{\"problems\":[\"Use a valid form.\"]}" : "{\"problems\":[]}";
+                        break;
+                    case "format_source": value = "{\"source\":\"formatted\"}"; break;
+                    case "prompt_sections": value = "{\"core\":\"Rules\",\"capabilities\":\"Live capabilities\"}"; break;
+                    case "capture": value = "{\"values\":{\"saved\":\"" + saved
+                                     + "\"},\"inventory\":{\"saved\":\"bytes\"},\"omissions\":{}}"; break;
+                    case "restore": saved = field(line, "saved"); break;
+                    case "stop": return;
+                    default: throw new IllegalArgumentException("Unexpected operation: " + op);
+                }
+                send(out, "{\"id\":" + id + ",\"value\":" + value + "}");
+            }
+        }
+    }
+}

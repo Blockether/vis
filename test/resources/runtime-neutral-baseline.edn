@@ -1,4 +1,4 @@
-{:total 1688
+{:total 1686
  :runtime-files
  ["src/com/blockether/vis/internal/extension/babashka_callbacks.clj"
   "src/com/blockether/vis/internal/extension/babashka_declaration.clj"
@@ -158,7 +158,7 @@
   "src/com/blockether/vis/internal/provider/vendor/opencode_go.clj" 1
   "src/com/blockether/vis/internal/provider/vendor/openrouter.clj" 1
   "src/com/blockether/vis/internal/provider/vendor/zai.clj" 1
-  "src/com/blockether/vis/internal/runtime/activation.clj" 6
+  "src/com/blockether/vis/internal/runtime/activation.clj" 4
   "src/com/blockether/vis/internal/runtime/execution.clj" 3
   "src/com/blockether/vis/internal/runtime/guest.clj" 17
   "src/com/blockether/vis/internal/runtime/guest_docs.clj" 11

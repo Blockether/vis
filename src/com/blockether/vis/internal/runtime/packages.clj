@@ -64,7 +64,8 @@
     JsonToken/VALUE_FALSE false
     JsonToken/VALUE_NULL nil))
 
-(defn- read-object!
+(defn read-object!
+  "Read one UTF-8 JSON object. The caller must bound the bytes before it reads them."
   [^bytes bytes message]
   (or (try (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap bytes)))]
              (with-open [^JsonParser parser (.createParser json-factory text)]
