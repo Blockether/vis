@@ -377,7 +377,8 @@
             (.setPermissions ^Set (EnumSet/allOf AclEntryPermission)))]
 
     (when directory?
-      (.setFlags entry ^Set #{AclEntryFlag/FILE_INHERIT AclEntryFlag/DIRECTORY_INHERIT}))
+      (let [^Set flags #{AclEntryFlag/FILE_INHERIT AclEntryFlag/DIRECTORY_INHERIT}]
+        (.setFlags entry flags)))
     (reify
       FileAttribute
         (name [_] "acl:acl")
