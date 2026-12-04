@@ -1,4 +1,4 @@
-{:total 8069
+{:total 8064
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -115,7 +115,7 @@
   ".github/actions/setup-clojure/action.yml" 2
   ".github/actions/test-native-python-sdk/action.yml" 7
   ".github/workflows/beta-native.yml" 6
-  ".github/workflows/ci.yml" 24
+  ".github/workflows/ci.yml" 23
   ".github/workflows/docs.yml" 6
   ".github/workflows/extension-publish.yml" 4
   ".github/workflows/native-release.yml" 15
@@ -249,7 +249,6 @@
   "bin/check-coverage" 3
   "bin/check-sdk" 1
   "bin/check-test-drops" 7
-  "bin/check-thread-diff.py" 2
   "bin/check-tla" 7
   "bin/export-pocket-tts" 11
   "bin/export-qwen-base" 3
@@ -260,7 +259,6 @@
   "bin/sdk-source" 5
   "bin/sdk-version" 2
   "bin/sign-macos-release" 3
-  "bin/smoke-gateway-routes" 2
   "bin/stage-release-bundle" 26
   "bin/stage-runtime-packages" 1
   "bin/verify-linux-abi" 2
