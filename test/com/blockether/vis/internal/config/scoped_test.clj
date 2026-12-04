@@ -9,6 +9,7 @@
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [com.blockether.vis.internal.foundation.harness.core :as harness]
             [com.blockether.vis.internal.docs.corpus :as corpus]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.contract.toggle :as contract]
             [com.blockether.vis.internal.config.core :as config]
@@ -842,7 +843,7 @@
                                                ["project"])
                  (expect (false? (probe project-only)))
                  (expect (true? (probe every-tier)))
-                 (binding [workspace/*config-sources* #{"project"}]
+                 (binding [sources/*config-sources* #{"project"}]
                    (expect (false? (probe project-only)))
                    (expect (true? (probe every-tier))))))
              (finally (config/invalidate-config-cache!)
@@ -1713,7 +1714,7 @@
                (scoped/live-values {:db-info db :session-id sid})
                (scoped/settings db {:scope "project" :target-id "none" :root nil})
                ;; A session that reads only the global tier gets no project value.
-               (binding [workspace/*config-sources* #{"global"}]
+               (binding [sources/*config-sources* #{"global"}]
                  (scoped/settings db (scoped/target db "project" (str (:id project)))))
                (expect (= 1 (count @reads)))
                (finally (toggles/unregister-toggle! id))))))

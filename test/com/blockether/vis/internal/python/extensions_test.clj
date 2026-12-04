@@ -59,6 +59,7 @@
     [com.blockether.vis.internal.loop.router :as loop-router]
     [com.blockether.vis.internal.extension.registry :as registry]
     [com.blockether.vis.internal.python.test-runner :as runner]
+    [com.blockether.vis.internal.config.sources :as sources]
     [com.blockether.vis.internal.workspace.core :as workspace]
     [com.blockether.vis.contract.gateway :as gateway-contract]
     [com.blockether.vis.internal.paths :as paths]
@@ -1456,7 +1457,7 @@
                 (check! resumed "A")
                 (expect (= (first roots) (last @router-roots))))
               (binding [workspace/*workspace-root* (first roots)
-                        workspace/*config-sources* #{"project"}]
+                        sources/*config-sources* #{"project"}]
                 (expect (zero? (:failed (pyx/reload-python-extensions!)))
                         (pr-str (pyx/load-failures))))
               (check! (second @opened) "B"))

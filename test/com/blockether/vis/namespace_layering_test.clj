@@ -134,7 +134,7 @@
    a lower layer that must call a higher one exposes a slot the wiring fills."
   '[;; Leaf primitives any layer may use.
     [base
-     [util error import paths content format system-trust jfr activity config.toggles perf
+     [util error import paths content format system-trust jfr activity config.sources config.toggles perf
       native-libs sounds janitor bus state-file zstd runtime.artifact runtime.guest-descriptor
       runtime.guest-render runtime.guest-ui runtime.guest-ui-python speech.transcode]]
     ;; The session store, the attachment blobs it persists and the store of shell run logs.

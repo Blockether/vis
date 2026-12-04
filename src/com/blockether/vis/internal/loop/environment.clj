@@ -43,6 +43,7 @@
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.nativeresolver :as nr]
             [taoensso.telemere :as tel])
@@ -2239,7 +2240,7 @@
     (let [registered
           ;; An extension from a tier that the session does not read is not available.
           (filter #(let [scope (:ext/source-scope %)] (or (nil? scope)
-                                                          (workspace/source-enabled? scope)))
+                                                          (sources/source-enabled? scope)))
                   (extension/registered-extensions))
 
           by-name
@@ -2309,7 +2310,7 @@
   (python-extensions/ensure-python-extensions-loaded!)
   (sort (into #{}
               (comp (filter #(let [scope (:ext/source-scope %)] (or (nil? scope)
-                                                                    (workspace/source-enabled?
+                                                                    (sources/source-enabled?
                                                                       scope))))
                     (filter scoped/engine-setting!)
                     (mapcat #(concat (ext-tool-names %)
@@ -2390,12 +2391,12 @@
         sources
         (if id
           (workspace/session-config-sources db-info id)
-          (workspace/normalize-config-sources sources))]
+          (sources/normalize-config-sources sources))]
 
     (binding [workspace/*workspace-root*
               (or (:root active-workspace) workspace/*workspace-root*)
 
-              workspace/*config-sources*
+              sources/*config-sources*
               sources]
 
       (let [python?
@@ -2483,7 +2484,7 @@
         (binding [workspace/*workspace-root*
                   (or (:root (saved-workspace db-info session-id)) workspace/*workspace-root*)
 
-                  workspace/*config-sources*
+                  sources/*config-sources*
                   (workspace/session-config-sources db-info session-id)]
 
           (python-extensions/prepare-project! (workspace/cwd))

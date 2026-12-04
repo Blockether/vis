@@ -32,6 +32,7 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [taoensso.telemere :as tel]
             [taoensso.trove :as trove]
@@ -1374,7 +1375,7 @@
   "`raw` as the current session sees it: complete, or only `always-loaded-config-keys`
    when the session does not read the global tier."
   [raw]
-  (if (workspace/source-enabled? "global")
+  (if (sources/source-enabled? "global")
     raw
     (not-empty (select-keys raw always-loaded-config-keys))))
 
@@ -1382,7 +1383,7 @@
   "Throw a 409 error when the current session does not read tier `source`, so a
    write never lands in a file that the session ignores. `what` names the change."
   [source what]
-  (when-not (workspace/source-enabled? source)
+  (when-not (sources/source-enabled? source)
     (throw (ex-info (str "This session does not use "
                          source
                          " configuration (--no-"
@@ -1398,7 +1399,7 @@
   "Refuse a machine-store change outside `always-loaded-config-keys` when the
    session does not read the global tier."
   [before after]
-  (when-not (workspace/source-enabled? "global")
+  (when-not (sources/source-enabled? "global")
     (when-let [changed (not-empty (sort (remove always-loaded-config-keys
                                           (filter #(not= (get before %) (get after %))
                                                   (distinct (concat (keys before)
@@ -1474,7 +1475,7 @@
    does not read the project tier."
   []
   (let [overlay-dir (io/file (workspace/cwd) ".vis")]
-    (when (and (workspace/source-enabled? "project")
+    (when (and (sources/source-enabled? "project")
                (not= (.getCanonicalPath overlay-dir) (.getCanonicalPath (io/file (config-dir)))))
       (some read-yaml-config-map-lenient (project-config-yaml-paths)))))
 
@@ -1523,7 +1524,7 @@
    Claude Code file `.mcp.json` join this tier; a `vis.yml` server of the same
    name replaces the `.mcp.json` server."
   []
-  (when (workspace/source-enabled? "project")
+  (when (sources/source-enabled? "project")
     (let [root
           (some (fn [path]
                   (when-let [raw (read-yaml-config-map-lenient path)]
@@ -1602,7 +1603,7 @@
           (merge (read-tier (project-root-yaml-paths))
                  (when-not same? (read-tier (project-config-yaml-paths))))]
 
-      (filterv #(workspace/source-enabled? (:scope %))
+      (filterv #(sources/source-enabled? (:scope %))
         (cond-> [(merge {:scope "global" :directory (str (global-extensions-dir))}
                         (split (if same? (merge global project) global)))]
           (not same?)
@@ -1650,7 +1651,7 @@
    millisecond still invalidate; `invalidate-config-cache!` covers our own
    writes regardless. The session's configuration tiers are part of the stamp."
   []
-  (conj (mapv yaml-file-stamp (config-source-paths)) workspace/*config-sources*))
+  (conj (mapv yaml-file-stamp (config-source-paths)) sources/*config-sources*))
 
 (defn load-config-raw
   "Load raw config as the deep-merge of four YAML sources — later sources win,
@@ -2036,7 +2037,7 @@
          ;; Without the global tier, the caller saw only the always-loaded keys.
          ;; Keep every other stored key as it is.
          wire-config
-         (if (and (map? wire-config) (not (workspace/source-enabled? "global")))
+         (if (and (map? wire-config) (not (sources/source-enabled? "global")))
            (merge (apply dissoc store always-loaded-config-keys)
                   (select-keys wire-config always-loaded-config-keys))
            wire-config)]

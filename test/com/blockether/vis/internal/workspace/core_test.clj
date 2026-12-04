@@ -3,6 +3,7 @@
    Each test works in its own temporary directory and store."
   (:require [clojure.java.io :as io]
             [com.blockether.vis.internal.persistance.sqlite.core :as ps]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as ws]
             [lazytest.core :refer [defdescribe expect it]]
             [next.jdbc :as jdbc]))
@@ -381,17 +382,17 @@
 
 (defdescribe config-sources-test
              (it "reads every tier without a choice"
-                 (expect (nil? (ws/normalize-config-sources nil)))
-                 (expect (nil? (ws/normalize-config-sources ["project" "global"])))
-                 (expect (ws/source-enabled? "global")))
+                 (expect (nil? (sources/normalize-config-sources nil)))
+                 (expect (nil? (sources/normalize-config-sources ["project" "global"])))
+                 (expect (sources/source-enabled? "global")))
              (it "keeps a chosen subset, also the empty --vanilla set"
-                 (expect (= #{"project"} (ws/normalize-config-sources ["project"])))
-                 (expect (= #{} (ws/normalize-config-sources [])))
-                 (binding [ws/*config-sources* #{"project"}]
-                   (expect (not (ws/source-enabled? "global")))
-                   (expect (ws/source-enabled? "project"))))
+                 (expect (= #{"project"} (sources/normalize-config-sources ["project"])))
+                 (expect (= #{} (sources/normalize-config-sources [])))
+                 (binding [sources/*config-sources* #{"project"}]
+                   (expect (not (sources/source-enabled? "global")))
+                   (expect (sources/source-enabled? "project"))))
              (it "rejects an unknown tier with a 400 error"
-                 (let [e (try (ws/normalize-config-sources ["global" "home"])
+                 (let [e (try (sources/normalize-config-sources ["global" "home"])
                               nil
                               (catch clojure.lang.ExceptionInfo e e))]
                    (expect (= {:status 400 :type :config/unknown-source :sources ["home"]}

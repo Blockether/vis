@@ -69,6 +69,7 @@
     [com.blockether.vis.internal.runtime.activation :as runtime-activation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
     [com.blockether.vis.internal.session.snapshot :as snapshot]
+    [com.blockether.vis.internal.config.sources :as sources]
     [com.blockether.vis.internal.workspace.core :as workspace]
     [taoensso.telemere :as tel])
   (:import [java.util Locale]
@@ -8533,9 +8534,9 @@
                                                                  :root)
                                                      root
                                                      workspace/*workspace-root*)
-                      workspace/*config-sources* (if (some? sources)
-                                                    (workspace/normalize-config-sources sources)
-                                                    workspace/*config-sources*)]
+                      sources/*config-sources* (if (some? sources)
+                                                    (sources/normalize-config-sources sources)
+                                                    sources/*config-sources*)]
               (config/effective-runtime)))
 
         _

@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.context.agents :as agents]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [defdescribe expect it]]))
 
@@ -51,7 +52,7 @@
                                      (spit file "# first\n")
                                      ;; Only the project tier, so a real ~/.vis/AGENTS.md stays out of the result.
                                      (binding [workspace/*workspace-root* (.getCanonicalPath root)
-                                               workspace/*config-sources* #{"project"}]
+                                               sources/*config-sources* #{"project"}]
 
                                        (let [first-result (:result (agents/reload!))
                                              cached-result (:result (agents/reload!))]
@@ -200,7 +201,7 @@
                              (binding [workspace/*workspace-root*
                                        (str ws)
 
-                                       workspace/*config-sources*
+                                       sources/*config-sources*
                                        nil
 
                                        workspace/*filesystem-roots*
@@ -232,7 +233,7 @@
                              (binding [workspace/*workspace-root*
                                        (str ws)
 
-                                       workspace/*config-sources*
+                                       sources/*config-sources*
                                        sources
 
                                        workspace/*filesystem-roots*

@@ -3,6 +3,7 @@
    listener fan-out, persistence snapshot + hydrate, and the canonical
    internal toggles. Toggle ids are plain strings (no namespaces)."
   (:require [com.blockether.vis.contract.toggle :as toggle-contract]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.config.toggles :as t]
             [com.blockether.vis.internal.config.validation :as validation]
             [lazytest.core :refer [defdescribe expect it]]
@@ -18,6 +19,25 @@
            ;; `set-enabled!` would refuse them.
            (doseq [[id v] snapshot]
              (try (t/set-value! id v) (catch Throwable _ nil)))))))
+
+(defdescribe babashka-setting-sources-test
+  (it "uses the bound tiers for both setting lookup and listing"
+      (let [root "/babashka-setting-sources-test"
+            id "bb_source_test"
+            catalog (fn [label]
+                      [{:ext/name "bb-source-test"
+                        :ext/toggles [{:id id :label label :default true
+                                       :owner "bb-source-test"}]}])]
+        (try (t/set-babashka-toggles! nil (catalog "Global"))
+             (t/set-babashka-toggles! root (catalog "Project"))
+             (doseq [[tiers label] [[nil "Project"] [#{"project"} "Project"]
+                                    [#{"global"} "Global"] [#{} nil]]]
+               (binding [sources/*config-sources* tiers]
+                 (expect (= label (:label (t/target-toggle-spec root id))))
+                 (expect (= label (:label (some #(when (= id (:id %)) %)
+                                                (t/target-toggles root)))))))
+             (finally (t/set-babashka-toggles! root [])
+                      (t/set-babashka-toggles! nil []))))))
 
 (defdescribe registry-contract-test
              (it "register-toggle! normalizes the spec and exposes it via registered-toggles"

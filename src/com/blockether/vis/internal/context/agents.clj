@@ -36,6 +36,7 @@
    extension layer no longer owns it."
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [taoensso.telemere :as tel]))
 
@@ -51,12 +52,12 @@
 (defn- global-guidance-dir
   "The user-global guidance dir, or nil when the session does not read the global tier."
   ^java.io.File []
-  (when (workspace/source-enabled? "global") (global-config-dir)))
+  (when (sources/source-enabled? "global") (global-config-dir)))
 
 (defn- project-guidance-root
   "The workspace root for guidance, or nil when the session does not read the project tier."
   ^java.io.File []
-  (when (workspace/source-enabled? "project") (repo-cwd)))
+  (when (sources/source-enabled? "project") (repo-cwd)))
 
 (defn- read-bytes-safely
   "Read the entire file `f` into a byte array. Returns
@@ -348,7 +349,7 @@
    The session's own root is already the primary chain. Empty when the session
    does not read the project tier."
   []
-  (if (workspace/source-enabled? "project")
+  (if (sources/source-enabled? "project")
     (let [own (workspace/cwd-root)]
       (into []
             (comp (keep :root)
@@ -421,7 +422,7 @@
 
 (defn- guidance-marker
   []
-  {:sources workspace/*config-sources*
+  {:sources sources/*config-sources*
    :global (some-> (global-guidance-dir)
                    dir-marker)
    :chain (mapv dir-marker

@@ -40,6 +40,7 @@
             [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [taoensso.telemere :as tel])
   (:import (java.io ByteArrayOutputStream InputStream)
@@ -771,7 +772,7 @@
                         #(and (map? %) (every? (comp non-blank-string? %) [:key :title :hook])))
        (optional-field? x :ext/sandbox-shims #(vector-of? sandbox-shim? %))
        (optional-field? x :ext/engine engine?)
-       (optional-field? x :ext/source-scope workspace/config-sources)
+       (optional-field? x :ext/source-scope sources/config-sources)
        (ns-alias-required-when-symbols? x)
        (kind-required-when-symbols? x)))
 
@@ -1682,9 +1683,9 @@
                                        toggles/*overrides*)
                workspace/*workspace-root*
                (util/scope-cached ::workspace-root [env#] #(workspace/workspace-root env#))
-               workspace/*config-sources* (if (contains? env# :config/sources)
+               sources/*config-sources* (if (contains? env# :config/sources)
                                             (:config/sources env#)
-                                            workspace/*config-sources*)
+                                            sources/*config-sources*)
                workspace/*filesystem-roots*
                (util/scope-cached ::filesystem-roots [env#] #(workspace/env-filesystem-roots env#))]
 

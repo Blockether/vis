@@ -8,7 +8,7 @@
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
-            [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.internal.config.sources :as sources]
             [lazytest.core :refer [around-each defdescribe describe expect it]]))
 
 (def ^:private extension-selection (deref #'loop-env/extension-selection))
@@ -72,12 +72,12 @@
                       (fn [ext]
                         (when (:optional ext) {:id (str "extension_" (:ext/name ext))}))]
 
-          (binding [workspace/*config-sources* #{}]
+          (binding [sources/*config-sources* #{}]
             (expect (= :extension/unknown
                        (:type (error-data #(doall (extensions-to-turn-off (extension-selection
                                                                             ["gh"])))))))
             (expect (= ["mcp"] (map :ext/name (extensions-to-turn-off (extension-selection []))))))
-          (binding [workspace/*config-sources* #{"project"}]
+          (binding [sources/*config-sources* #{"project"}]
             (expect (= ["mcp"]
                        (map :ext/name (extensions-to-turn-off (extension-selection ["gh"]))))))))))
 

@@ -8,6 +8,7 @@
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.registry :as registry]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [defdescribe it expect]]
             [taoensso.telemere :as tel]
@@ -642,7 +643,7 @@
                (expect (= 5.0
                           (get-in (config/load-global-config-raw) ["router" "budget" "max_cost"])))
                (doseq [sources [#{"project"} #{}]]
-                 (binding [workspace/*config-sources* sources]
+                 (binding [sources/*config-sources* sources]
                    (let [raw (config/load-global-config-raw)]
                      (expect (= #{"providers" "default_provider"} (set (keys raw))))
                      (expect (= "prov-a" (get raw "default_provider")))))))
@@ -664,7 +665,7 @@
                            config/state-path
                            (constantly path)]
 
-               (binding [workspace/*config-sources* #{"project"}]
+               (binding [sources/*config-sources* #{"project"}]
                  (config/save-config! (update (config/load-global-config-raw)
                                               "providers"
                                               conj
@@ -689,16 +690,16 @@
                            (constantly [overlay])]
 
                (expect (some? (config/load-project-config-raw)))
-               (binding [workspace/*config-sources* #{"global"}]
+               (binding [sources/*config-sources* #{"global"}]
                  (expect (nil? (config/load-project-config-raw)))))
              (finally (rm-rf! (io/file tmp))))))
   (it "refuses a write to a tier that the session does not read"
-      (binding [workspace/*config-sources* #{}]
+      (binding [sources/*config-sources* #{}]
         (let [e (try (config/assert-source-enabled! "project" "vis.yml")
                      nil
                      (catch clojure.lang.ExceptionInfo e e))]
           (expect (= {:status 409 :type :config/source-disabled :source "project"} (ex-data e)))))
-      (binding [workspace/*config-sources* #{"global"}]
+      (binding [sources/*config-sources* #{"global"}]
         (expect (nil? (config/assert-source-enabled! "global" "state.yml"))))))
 
 (defdescribe

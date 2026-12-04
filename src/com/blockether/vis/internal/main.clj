@@ -53,7 +53,7 @@
     [com.blockether.vis.internal.runtime.activation :as runtime-activation]
     [com.blockether.vis.internal.session.cli :as session-cli]
     [com.blockether.vis.internal.workspace.cli :as workspace-cli]
-    [com.blockether.vis.internal.workspace.core :as workspace]
+    [com.blockether.vis.internal.config.sources :as sources]
     [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
     [com.blockether.vis.internal.janitor :as janitor]
     [com.blockether.vis.internal.native-libs :as native-libs]
@@ -762,7 +762,7 @@
                                                     {:db (or db :memory)
                                                      :channel :cli
                                                      :runtime-id (config/effective-runtime)
-                                                     :sources (workspace/normalize-config-sources sources)
+                                                     :sources (sources/normalize-config-sources sources)
                                                      :tools (loop-env/check-tool-selection! tools)})
                   :host-exchange gateway-server/one-shot-host-exchange)]
         (try (loop-env/turn-off-extensions! env (loop-env/check-extension-selection! extensions))
@@ -1581,7 +1581,7 @@
                 comma-names)
 
         source-error
-        (try (workspace/normalize-config-sources sources)
+        (try (sources/normalize-config-sources sources)
              nil
              (catch clojure.lang.ExceptionInfo e (ex-message e)))]
 
@@ -2145,8 +2145,8 @@
   "Root one-shot run handler. Bind the configuration tiers that the flags choose
    before Vis reads any configuration."
   [parsed residual]
-  (binding [workspace/*config-sources*
-            (try (workspace/normalize-config-sources
+  (binding [sources/*config-sources*
+            (try (sources/normalize-config-sources
                    (:sources (check-launch-options (parse-run-args residual) (System/getenv))))
                  ;; `run-one-shot!` reports the bad value.
                  (catch clojure.lang.ExceptionInfo _ nil))]

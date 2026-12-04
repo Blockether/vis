@@ -18,6 +18,7 @@
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [taoensso.telemere :as tel]))
 
@@ -415,10 +416,10 @@
                   (get-in environment [:workspace :root])
                   workspace/*workspace-root*)
 
-              workspace/*config-sources*
+              sources/*config-sources*
               (if (contains? environment :config/sources)
                 (:config/sources environment)
-                workspace/*config-sources*)
+                sources/*config-sources*)
 
               workspace/*filesystem-roots*
               (workspace/env-filesystem-roots environment)]

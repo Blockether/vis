@@ -18,6 +18,7 @@
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.persistance.core :as store]
             [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [taoensso.telemere :as tel]))
 
@@ -170,7 +171,7 @@
    `root`, without [[*read-external?*]], or for a session that does not read the project
    tier."
   [root]
-  (if-not (and root *read-external?* (workspace/source-enabled? "project"))
+  (if-not (and root *read-external?* (sources/source-enabled? "project"))
     {}
     (util/scope-cached
       [::external-values root]
@@ -236,9 +237,9 @@
    reads the configuration tiers that it was created with, on every thread. A value in
    external storage is the project value of its key for every reader."
   [db {:keys [scope target-id root group-id]}]
-  (binding [workspace/*config-sources* (if (= scope "session")
+  (binding [sources/*config-sources* (if (= scope "session")
                                          (workspace/session-config-sources db target-id)
-                                         workspace/*config-sources*)]
+                                         sources/*config-sources*)]
     (let [global (merge (raw-toggles root (config/load-global-yaml-config-raw))
                         (raw-toggles root (config/load-global-config-raw)))
           project (when root (project-values root config/load-project-tiers-raw))]
@@ -702,10 +703,10 @@
 
 (defn source-enabled?
   "True when session `env` reads configuration tier `tier`. Without a session
-   environment, the bound `workspace/*config-sources*` decides."
+   environment, the bound `sources/*config-sources*` decides."
   [env tier]
   (let [sources
-        (if (contains? env :config/sources) (:config/sources env) workspace/*config-sources*)]
+        (if (contains? env :config/sources) (:config/sources env) sources/*config-sources*)]
     (or (nil? sources) (contains? sources tier))))
 
 (defn engine-mode

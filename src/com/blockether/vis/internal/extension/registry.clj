@@ -39,6 +39,7 @@
    lives in `com.blockether.vis.internal.extension.manifest`."
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [taoensso.telemere :as tel]))
 
@@ -296,7 +297,7 @@
         (get @project-providers root)
 
         bb-local
-        (when (workspace/source-enabled? "project") (get @babashka-providers root))
+        (when (sources/source-enabled? "project") (get @babashka-providers root))
 
         replaced
         (into (set extension-names) (:extension-names bb-local))

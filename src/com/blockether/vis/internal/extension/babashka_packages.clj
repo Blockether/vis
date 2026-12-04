@@ -12,6 +12,7 @@
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
@@ -85,7 +86,7 @@
    Their handlers load on use. Return the automation metadata for the scheduler."
   [root]
   (binding [workspace/*workspace-root* root
-            workspace/*config-sources* nil]
+            sources/*config-sources* nil]
     (let [rows (vec (when (some-> (runtime/adapter {:runtime-id "babashka"})
                                   runtime/descriptor
                                   :available)

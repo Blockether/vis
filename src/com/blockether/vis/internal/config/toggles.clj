@@ -42,7 +42,7 @@
        prior metadata; the live VALUE in `state` is left alone so a
        user override survives a reload."
   (:require [clojure.string :as str]
-            [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.toggle :as toggle-contract]
@@ -342,7 +342,7 @@
         (get @project-registry root)
 
         local
-        (when (and root (workspace/source-enabled? "project")) (get @babashka-toggles root))
+        (when (and root (sources/source-enabled? "project")) (get @babashka-toggles root))
 
         owners
         (into (set owners) (:owners local))
@@ -354,7 +354,7 @@
         (into #{} (map :id) registered)
 
         global
-        (when (workspace/source-enabled? "global") (get-in @babashka-toggles [nil :specs]))]
+        (when (sources/source-enabled? "global") (get-in @babashka-toggles [nil :specs]))]
 
     (into registered
           (remove #(claimed (:id %)))
@@ -368,7 +368,7 @@
         (get @project-registry root)
 
         local
-        (when (and root (workspace/source-enabled? "project")) (get @babashka-toggles root))
+        (when (and root (sources/source-enabled? "project")) (get @babashka-toggles root))
 
         owners
         (into (set owners) (:owners local))
@@ -379,7 +379,7 @@
     (or (some #(when (= id (:id %)) %) specs)
         (visible (get @registry id))
         (get-in local [:specs id])
-        (when (workspace/source-enabled? "global")
+        (when (sources/source-enabled? "global")
           (visible (get-in @babashka-toggles [nil :specs id]))))))
 
 ;; State ops
