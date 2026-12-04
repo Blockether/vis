@@ -41,11 +41,10 @@
   {:package descriptor :adapter (or adapter (process/make-adapter descriptor)) :digest digest})
 
 (defn- register-package-adapter!
-  [compiled id]
+  [id]
   (when-let [descriptor (packages/descriptor id)]
     (when (and (some #{"session"} (get descriptor "roles"))
-               (not (packages/operation-unavailable? descriptor :session))
-               (not (contains? compiled id)))
+               (not (packages/operation-unavailable? descriptor :session)))
       (locking runtime/*adapters*
         (let [current (get @runtime/*adapters* id)
               previous (::package (meta current))]
@@ -88,7 +87,7 @@
                             (throw t))))))]
 
            (doseq [descriptor (packages/descriptors)]
-             (register-package-adapter! adapters (get descriptor "id")))
+             (register-package-adapter! (get descriptor "id")))
            (reset! *boot-view* {:active (if candidate {runtime-id candidate} {})
                                 :store store
                                 :compiled adapters
@@ -170,7 +169,7 @@
     (if pin
       (or (when (and (string? pin) (re-matches #"[0-9a-f]{64}" pin)) (restore-variant! id pin))
           (packages/unavailable! id pin))
-      (or (register-package-adapter! (:compiled @*boot-view*) id)
+      (or (register-package-adapter! id)
           (do (runtime/require-available! id)
               (or (get-in @*boot-view* [:active id])
                   (let [adapter (runtime/adapter {:runtime-id id})]
@@ -208,11 +207,13 @@
 
           (doseq [descriptor descriptors]
             (if (some #{"session"} (get descriptor "roles"))
-              (register-package-adapter! nil (get descriptor "id"))
+              (register-package-adapter! (get descriptor "id"))
               ;; Keep the compiled session until the package declares the session role.
               (when-let [adapter (legacy/package-adapter descriptor)]
                 (runtime/register! adapter))))
-          (reset! *boot-view* {:store (artifact/root) :variants {}})))))
+          (reset! *boot-view* {:store (artifact/root)
+                               :compiled {(:id (runtime/descriptor legacy/adapter)) legacy/adapter}
+                               :variants {}})))))
 
 (def ^:private boot-catalog (delay (load-boot-catalog!)))
 
