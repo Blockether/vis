@@ -540,9 +540,13 @@
 (defn- sync-queue!
   "Persist the queue of `sid` when the registry write changed it."
   [sid before after]
-  (let [entry (get after sid)]
+  (let [entry (get after sid)
+        previous (get before sid)]
     (when (or (seq (::sent-receipts entry))
-              (not= (queue-slice (get before sid)) (queue-slice entry)))
+              (and (or (not (identical? (:turns previous) (:turns entry)))
+                       (not (identical? (:turn-order previous) (:turn-order entry)))
+                       (not= (:queue-paused previous) (:queue-paused entry)))
+                   (not= (queue-slice previous) (queue-slice entry))))
       (persist-queue! sid))))
 
 (defn- swap-session!

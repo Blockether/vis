@@ -48,6 +48,27 @@
 
 (wiring/install!)
 
+(defdescribe queue-neutral-append-test
+  (it "does not scan the turn order for a status-neutral append"
+      (let [sid "neutral-append"
+            order (mapv str (range 1000))
+            turns (zipmap order (repeat {:status "done" :position 1 :created_at 1}))
+            registry (atom {sid {:turn-order order :turns turns}})
+            scans (atom 0)
+            queue-slice @#'state/queue-slice]
+        (with-redefs-fn {#'state/registry registry
+                         #'journal/next-seq! (fn [_ n] (inc n))
+                         #'state/queue-slice (fn [entry]
+                                               (swap! scans inc)
+                                               (queue-slice entry))}
+          (fn []
+            (dotimes [_ 5]
+              (state/append-event! sid "block.output"
+                                   {:turn_id "0" :form_index 0 :stdout "more"}
+                                   {:store? false :mirror? false}))))
+        (expect (= 5 (get-in @registry [sid :next-seq])))
+        (expect (zero? @scans)))))
+
 (defdescribe sqlite-transcript-window-test
   (it "stitches SQL windows in display order and returns the same Unicode wire rows"
       (let [store (sqlite/db-open! :memory)]
