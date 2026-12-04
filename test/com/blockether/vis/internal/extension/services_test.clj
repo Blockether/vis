@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.extension.services-test
   (:require [clojure.java.io :as io]
+            [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.extension.services :as services]
             [lazytest.core :refer [defdescribe expect it]]))
 
@@ -29,3 +30,19 @@
                  (let [result (try (services/dispatch! "missing-service" nil {})
                                    (catch clojure.lang.ExceptionInfo e (ex-data e)))]
                    (expect (= :unknown-service (:error result))))))
+
+(defdescribe attachment-service
+  (it "reads a pending attachment from the calling block"
+      (binding [capture/*attachment-sink* (atom [])]
+        (let [row (services/dispatch! "attach" {"base64" "aGVsbG8=" "filename" "hello.txt"} {})
+              id (get row "id")]
+          (expect (= "hello.txt" (get row "filename")))
+          (expect (= id (:id (services/dispatch! "attachment-get" [id nil] {}))))
+          (expect (= [id] (mapv :id (services/dispatch! "attachment-list" "hello.txt" {}))))
+          (expect (= "aGVsbG8=" (services/dispatch! "attachment-read" [id nil] {})))))))
+
+(defdescribe contract-problems-service
+  (it "checks a named definition and the root"
+      (expect (= [] (services/dispatch! "contract-problems" ["common" "non_blank_string" "name"] {})))
+      (expect (seq (services/dispatch! "contract-problems" ["common" "non_blank_string" ""] {})))
+      (expect (seq (services/dispatch! "contract-problems" ["runtime-protocol" "#" {}] {})))))

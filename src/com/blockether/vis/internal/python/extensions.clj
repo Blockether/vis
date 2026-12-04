@@ -606,8 +606,6 @@
   ([label] (open-context! pyext/shared-key label))
   ([worker label] (open-context! worker label)))
 
-(def ^:private log-levels {"trace" :trace "debug" :debug "info" :info "warn" :warn "error" :error})
-
 (defn ^:no-doc sdk-request!
   "Run a gateway service with the access mode of the calling thread."
   [owner environment payload]
@@ -703,11 +701,9 @@
 (defn- contract-problems
   "The readable rule failures of the JSON text `payload` for one contract schema."
   [document definition payload]
-  (when-not (re-matches #"[a-z][a-z0-9_-]*" document)
-    (throw (ex-info "Unknown contract schema" {})))
-  (let [value (json/read-json payload :key-fn identity)
-        errors (contract-document/explain-json document definition value)]
-    (if errors (contract-document/explain-lines errors value) [])))
+  (services/dispatch! "contract-problems"
+                      [document (or definition "#") (wire/parse-json payload)]
+                      {}))
 
 (defn- host-sync-doors
   "The synchronous `__vis_host_*` callables an extension context receives as `{name fn}`.
@@ -898,10 +894,9 @@
     (put! g
           "__vis_host_log__"
           (fn [level msg & _]
-            (let [lvl (get log-levels (str level) :info)
-                  owner (or (extension/current-extension-id) (context-extension-name sess label))]
-              (tel/log! {:level lvl :id ::extension-log :data {:extension owner} :msg (str msg)}))
-            nil))
+            (services/dispatch! "log" [(str level) (str msg)]
+                                {:owner (or (extension/current-extension-id)
+                                            (context-extension-name sess label))})))
     (put! g
           "__vis_host_notify__"
           (fn [text level title duration-ms notice-id scope]

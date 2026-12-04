@@ -1,4 +1,4 @@
-{:total 1045
+{:total 1044
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/python/declaration.clj"
@@ -89,7 +89,7 @@
   "src/com/blockether/vis/internal/foundation/mpl_capture.clj" 5
   "src/com/blockether/vis/internal/foundation/pty.clj" 1
   "src/com/blockether/vis/internal/foundation/shell.clj" 24
-  "src/com/blockether/vis/internal/foundation/shim_attach.clj" 10
+  "src/com/blockether/vis/internal/foundation/shim_attach.clj" 9
   "src/com/blockether/vis/internal/foundation/shim_file.clj" 1
   "src/com/blockether/vis/internal/foundation/shim_ls.clj" 3
   "src/com/blockether/vis/internal/foundation/transcript.clj" 16

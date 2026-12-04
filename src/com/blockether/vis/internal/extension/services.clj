@@ -16,7 +16,6 @@
             [com.blockether.vis.internal.extension.aggregate :as aggregate]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.gateway.client :as gateway-client]
@@ -27,10 +26,8 @@
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [com.blockether.vis.internal.workspace.read-gate :as read-gate]
             [taoensso.telemere :as tel])
-  (:import [java.io BufferedInputStream File]
-           [java.net URLEncoder]
+  (:import [java.net URLEncoder]
            [java.nio.charset StandardCharsets]
            [java.nio.file FileVisitOption Files]
            [java.nio.file.attribute FileAttribute]
@@ -115,6 +112,8 @@
     "state-pop" (let [previous (state-get* key)]
                     (state-del!* key)
                     previous)))
+
+(def ^:private log-levels {"trace" :trace "debug" :debug "info" :info "warn" :warn "error" :error})
 
 (def ^:private notify-levels {"info" :info "success" :success "warn" :warn "error" :error})
 
@@ -649,45 +648,6 @@
   "Read the next signal from an extension bus queue, or nil after millis."
   [{:keys [^ArrayBlockingQueue queue]} millis]
   (.poll queue (long millis) TimeUnit/MILLISECONDS))
-
-(defn- attach-options
-  [environment payload]
-  (if-let [path (get payload "path")]
-    (let [{:keys [^File file refusal]}
-          (read-gate/readable-file environment (read-gate/env-root environment) path)
-          limit (long capture/*attachment-limit-bytes*)]
-
-      (when refusal (throw (ex-info (:message refusal) (dissoc refusal :message))))
-      (if (> (.length file) limit)
-        payload
-        (with-open [in (BufferedInputStream. (io/input-stream file))]
-          (let [data (.readNBytes in (int (inc limit)))]
-            (if (> (alength data) limit)
-              payload
-              (-> payload
-                  (dissoc "path")
-                  (update "filename" #(or % (.getName file)))
-                  (assoc "base64" (.encodeToString (Base64/getEncoder) data))))))))
-    payload))
-
-(defn- attachment-service
-  [op payload]
-  (let [doors (attach/extension-host-doors)]
-    (if (= "attachment-list" op)
-      (wire/parse-json ((doors "__vis_host_list_attachments__") payload))
-      (let [[target version] payload]
-        (case op
-          "attachment-get"
-          (-> ((doors "__vis_host_get_attachment__") target version)
-              wire/parse-json
-              wire/->engine
-              wire/->wire)
-
-          "attachment-read"
-          ((doors "__vis_host_read_attachment__") target version)
-
-          "attachment-show"
-          (vec ((doors "__vis_host_show_attachment__") target version)))))))
 
 (defn- caller-info
   [{:keys [session-id db-info] :as environment}]
@@ -1273,6 +1233,20 @@
       "ui-media"
       (apply guest-ui/media-reply payload)
 
+      "log"
+      (let [[level message] payload]
+        (tel/log! {:level (get log-levels level :info)
+                   :id ::extension-log :data {:extension owner} :msg message})
+        nil)
+
+      "contract-problems"
+      (let [[name definition value] payload]
+        (when-not (re-matches #"[a-z][a-z0-9_-]*" name)
+          (throw (ex-info "Unknown contract schema." {})))
+        (if-let [errors (document/explain-json name (when-not (= "#" definition) definition) value)]
+          (document/explain-lines errors value)
+          []))
+
       "env"
       (when (some #{payload} (get contract "env")) (config/extension-env-value payload))
 
@@ -1302,13 +1276,13 @@
         (.getPath dir))
 
       ("attachment-list" "attachment-get" "attachment-read" "attachment-show")
-      (attachment-service op payload)
+      (attach/attachment-service op payload)
 
       "attachment-upload"
       (upload-attachment! environment payload)
 
       "attach"
-      (get (attach/attach-print-reply (attach-options environment payload)) "value")
+      (get (attach/attach-source payload (dissoc payload "path" "base64")) "value")
 
       "caller"
       (caller-info environment)

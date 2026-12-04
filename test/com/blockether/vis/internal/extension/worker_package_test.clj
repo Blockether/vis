@@ -8,7 +8,10 @@
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
+            [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.persistance.sqlite.test-helpers :as sessions]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process-package-test :as fixture]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
@@ -440,6 +443,76 @@
                   (expect (= {"change" ["Hello" "Hi" "project"] "request" "Ada" "root" (str root)}
                              ((:run automation) env {"request" "Ada"})))))))
           (finally (worker/close! pool) (fs/delete-tree root)))))))
+
+(defdescribe
+  sdk-extension-services
+  (it
+    "uses host state, settings and pending attachments from a package tool"
+    (when-not (fs/windows?)
+      (let [root
+            (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-extension-services-"})))
+
+            pool
+            (worker/pool)
+
+            store
+            (db/db-create-connection! :memory)
+
+            sid
+            (sessions/store-session! store {:title "Service caller"})
+
+            env
+            {:runtime-id runtime-id :db-info store :session-id sid :workspace/root (str root)}
+
+            sink
+            (atom [])]
+
+        (try (spit (io/file root "notes.txt") "Read by the host.")
+             (binding [packages/*registry*
+                       (atom {})
+
+                       capture/*attachment-sink*
+                       sink
+
+                       config/*extension-getenv*
+                       {"VIS_PACKAGE_LABEL" "public" "VIS_PACKAGE_HIDDEN" "private"}]
+
+               (with-redefs [paths/extension-approvals-dir (constantly (str (io/file root
+                                                                                     "receipts")))]
+                 (stage-runtime! (io/file root "runtimes"))
+                 (let [source (.getParentFile (runtime-fixture/source-file
+                                                runtime-id
+                                                "test/fixtures/sdk-services/vis-extension.json"))
+                       row (install/install! {:source (str source)
+                                              :directory (io/file root "extensions")
+                                              :scope :project
+                                              :runtime runtime-id
+                                              :trust true})
+                       register! #(worker/register! pool
+                                                    {:scope :services
+                                                     :package-root (get row "path")
+                                                     :environment env
+                                                     :approved-install? true})
+                       entry (register!)]
+
+                   (expect (= {"enabled" false
+                               "label" "public"
+                               "private" "hidden"
+                               "bytes" "hello"
+                               "files" ["message.txt" "notes.txt"]
+                               "source" "Read by the host."
+                               "session" (str sid)}
+                              (worker/invoke-object! entry env "save" {"message" "hello"})))
+                   (expect (= ["message.txt" "notes.txt"] (mapv :filename @sink)))
+                   (worker/stop-scope! pool :services)
+                   (let [entry (register!)]
+                     (expect (= {"message" "hello" "items" [["count" 0]] "keys" []}
+                                (worker/invoke-object! entry env "load" {})))
+                     (expect (= {"message" "absent" "items" [] "keys" []}
+                                (worker/invoke-object! entry env "load" {})))))))
+             (finally (worker/close! pool)
+                      (db/db-dispose-connection! store)
+                      (fs/delete-tree root)))))))
 
 (defdescribe
   third-runtime-install

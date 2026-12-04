@@ -839,6 +839,61 @@
                      patch (assoc "patch_result" patch)
                      (true? judge) (assoc "validation_task" (validation-task! view_id))))))
 
+(defn- read-attachment
+  [target version]
+  (let [row
+        (locate-attachment "read_attachment" target version)
+
+        id
+        (:id row)]
+
+    (refuse-reference! "read_attachment" row)
+    (if-let [attachment (or (pending-by-id id)
+                            (read-outside row)
+                            (when-let [reader mpl-capture/*attachment-reader*]
+                              ((:read reader) (str id))))]
+      (:base64 attachment)
+      (throw (ex-info
+               (str "read_attachment: bytes unavailable for " (wire/json-str (str target)) ".")
+               {:type ::attachment-not-found})))))
+
+(defn- show-attachment
+  [target version]
+  (let [row
+        (locate-attachment "show_attachment" target version)
+
+        id
+        (:id row)]
+
+    (refuse-reference! "show_attachment" row)
+    (if-let [pending (or (pending-by-id id)
+                         ;; An outside image is not on the wire: `user` queues it.
+                         (some-> (read-outside row)
+                                 (assoc :audience "user")))]
+      (reinspect-pending pending)
+      (if-let [a (when-let [reader mpl-capture/*attachment-reader*]
+                   ((:reinspect reader) (str id)))]
+        [(str (:id a)) (str (:filename a)) (str (:media-type a)) (long (or (:size a) 0))]
+        (throw (ex-info
+                 (str "show_attachment: " (wire/json-str (:filename row)) " is not an image.")
+                 {:type ::not-an-image}))))))
+
+(defn attachment-service
+  "Read attachments owned by the active call, without a guest bridge."
+  [op payload]
+  (if (= "attachment-list" op)
+    (list-attachments payload)
+    (let [[target version] payload]
+      (case op
+        "attachment-get"
+        (locate-attachment "get_attachment" target version)
+
+        "attachment-read"
+        (read-attachment target version)
+
+        "attachment-show"
+        (show-attachment target version)))))
+
 (defn attach-bridge-bindings
   "Shared sandbox operations for attachments and apps. Failures use the standard tool error hook."
   []
@@ -878,54 +933,12 @@
                               'get_attachment
                               (fn [target version]
                                 (wire/json-str (locate-attachment "get_attachment" target version))))
-   "__vis_read_attachment__"
-   (attachment-read-tool
-     'read_attachment
-     (fn [target version]
-       (let [row
-             (doto (locate-attachment "read_attachment" target version)
-               (->> (refuse-reference! "read_attachment")))
-
-             id
-             (:id row)
-
-             attachment
-             (or (pending-by-id id)
-                 (read-outside row)
-                 (when-let [reader mpl-capture/*attachment-reader*]
-                   ((:read reader) (str id))))]
-
-         (if attachment
-           (:base64 attachment)
-           (throw (ex-info (str "read_attachment: bytes unavailable for " (wire/json-str (str target)) ".")
-                           {:type ::attachment-not-found}))))))
-   "__vis_reinspect_attachment__"
-   (attachment-read-tool
-     'show_attachment
-     (fn [target version]
-       (let [row
-             (doto (locate-attachment "show_attachment" target version)
-               (->> (refuse-reference! "show_attachment")))
-
-             id
-             (:id row)]
-
-         (if-let [pending (or (pending-by-id id)
-                              ;; An outside image is not on the wire: `user` queues it.
-                              (some-> (read-outside row)
-                                      (assoc :audience "user")))]
-           (reinspect-pending pending)
-           (if-let [a (when-let [reader mpl-capture/*attachment-reader*]
-                        ((:reinspect reader) (str id)))]
-             [(str (:id a)) (str (:filename a)) (str (:media-type a)) (long (or (:size a) 0))]
-             (throw (ex-info (str "show_attachment: " (wire/json-str (:filename row)) " is not an image.")
-                             {:type ::not-an-image})))))))})
+   "__vis_read_attachment__" (attachment-read-tool 'read_attachment read-attachment)
+   "__vis_reinspect_attachment__" (attachment-read-tool 'show_attachment show-attachment)})
 
 (defn ^:no-doc extension-host-doors
-  "The attachment doors of a Python extension, as `{guest-name fn}`. They are the
-   doors of the sandbox `attach` verbs under the names of the SDK host. They use
-   the bindings of the running `py3` block, so an extension tool
-   stores and reads the same artifacts as the block that calls it."
+  "Legacy SDK door names for the shared attachment operations.
+   The doors use the calling block's attachment store."
   []
   (let [bridge (attach-bridge-bindings)]
     {"__vis_host_attach__" (bridge "__vis_record_attachment__")

@@ -17,6 +17,7 @@
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.result :as result-schema]
             [com.blockether.vis.internal.extension.services :as services]
+            [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.extension.worker-transport :as transport]
@@ -328,7 +329,15 @@
   [{:keys [^ReentrantLock calls timeout-ms worker] :as entry} environment request dir secrets]
   (when (>= (long *call-depth*) 16)
     (throw (ex-info "The runtime extension call depth limit was reached." {})))
-  (let [paused (get *active-workers* worker)
+  (let [context
+        (cond-> {}
+          (:session-id environment) (assoc :session_id (str (:session-id environment)))
+          (or capture/*attachment-reader* capture/*attachment-sink*) (assoc :has_attachment_store true))
+
+        request
+        (update request :context merge context)
+
+        paused (get *active-workers* worker)
         active (when (identical? *exchange-thread* (Thread/currentThread)) paused)]
     (when (and paused (not active))
       (throw (ex-info "A nested worker call must run on its exchange thread." {})))

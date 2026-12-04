@@ -2169,7 +2169,7 @@
                                (let [answer (volatile! nil)
                                      {:keys [signals]} (tel/with-signals
                                                         (vreset! answer (run "first-session" first-probe "first")))
-                                     log (some #(when (= ::pyx/extension-log (:id %)) %) signals)]
+                                     log (some #(when (= ::services/extension-log (:id %)) %) signals)]
                                  (expect (= ["first-session" "first" true true] (:result @answer)) (pr-str @answer))
                                  (expect (= "sdk-first" (get-in log [:data :extension])) (pr-str log)))
                                (expect (= ["second-session" "second" true true]

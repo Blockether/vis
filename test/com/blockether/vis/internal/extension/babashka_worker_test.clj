@@ -1417,7 +1417,7 @@
     (it "refuses unknown and malformed service requests without restarting Babashka"
         (set-tool! identity
                    (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [op] (vis/*host-call* (keyword op) (when (= op \"log\") [\"info\" \"Hi\"])))"))
+                        " (defn greet [op] (vis/*host-call* (keyword op) nil))"))
         (let [entry
               (register!)
 
@@ -1427,7 +1427,7 @@
               invoke
               #(worker/invoke! entry {} "greet" [%])]
 
-          (doseq [op ["other" "log" "grant"]]
+          (doseq [op ["other" "grant"]]
             (expect (= "Unknown Vis extension service." (ex-message (error-of #(invoke op))))))
           (expect (= "Invalid payload for Vis extension service state-set."
                      (ex-message (error-of #(invoke "state-set")))))
