@@ -8,6 +8,7 @@ import {
 import { ActivityPanel } from './ActivityPanel';
 import { BUILD_RESULT, CLOJURE_TESTS, LINT_RESULT, NODE_TESTS, PYTHON_TESTS, REPL_RESULT } from '../dev/rich-activity';
 import shellGallery from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-shell.json';
+import cancelledGallery from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-cancelled.json';
 import { activityProjectionFromWire } from '../lib/activity';
 
 /**
@@ -141,6 +142,26 @@ export const ShellCommandsOpen: Story = {
     for (const row of context.canvasElement.querySelectorAll<HTMLElement>('[data-activity-row]')) {
       const toggle = within(row).queryAllByRole('button', { expanded: false })[0];
       if (toggle) await userEvent.click(toggle);
+    }
+  },
+};
+
+/**
+ * Cancelled rows exactly as the engine sends them (`activity-cancelled.json`,
+ * `cancelled-gallery-test/regenerate!`): a Task cancelled while its call ran, and a
+ * call that threw an interrupt. A settled test card stands above them for contrast.
+ */
+const CANCELLED = cancelledGallery.map(({ projection }) => activityProjectionFromWire(projection)!);
+
+export const CancelledRows: Story = {
+  args: { activity: [CLOJURE_TESTS, ...CANCELLED] },
+  play: async ({ canvasElement }) => {
+    for (const toggle of within(canvasElement).getAllByRole('button', { name: 'Expand Activity' })) {
+      await userEvent.click(toggle);
+    }
+    for (const group of canvasElement.querySelectorAll<HTMLElement>('[aria-label="Operation groups"] > *')) {
+      const shut = within(group).queryAllByRole('button', { expanded: false })[0];
+      if (shut && !shut.closest('[data-activity-row]')) await userEvent.click(shut);
     }
   },
 };

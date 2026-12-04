@@ -272,7 +272,6 @@
             (assoc :duration-ms 14200)
             (assoc-in [:presentation :headline] "Clojure tests")
             (assoc-in [:presentation :summary] "")
-            (assoc-in [:presentation :aside] "lazytest")
             (assoc-in [:presentation :content] [tally])
             (assoc-in [:presentation :sections 0 :content 0 :rows 1 :text] ":success\n:ready"))
 
@@ -287,7 +286,6 @@
          :evidence []
          :presentation {:headline "Build native"
                         :summary ""
-                        :aside "graalvm ce"
                         :content
                         [(update steps :steps into [{:id "link" :label "Link image" :tone "idle"}])
                          badges]}}

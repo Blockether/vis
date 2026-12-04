@@ -29,7 +29,6 @@ function run(id: string, operation: string, duration_ms: number, presentation: A
 
 export const CLOJURE_TESTS = run('clojure-tests', 'clj.run_tests', 14200, {
   headline: 'Clojure tests',
-  aside: 'lazytest',
   summary: '',
   verdict: 'failed',
   content: [{
@@ -43,7 +42,6 @@ export const CLOJURE_TESTS = run('clojure-tests', 'clj.run_tests', 14200, {
 
 export const PYTHON_TESTS = run('python-tests', 'py.run_tests', 2800, {
   headline: 'Python tests',
-  aside: 'pytest',
   summary: '',
   content: [
     { type: 'tally', segments: [{ label: 'passed', count: 128, tone: 'ok' }, { label: 'skipped', count: 3, tone: 'idle' }] },
@@ -53,7 +51,6 @@ export const PYTHON_TESTS = run('python-tests', 'py.run_tests', 2800, {
 
 export const NODE_TESTS = run('node-tests', 'js.run_tests', 630, {
   headline: 'Node tests',
-  aside: 'vitest',
   summary: '',
   verdict: 'failed',
   content: [{
@@ -66,7 +63,7 @@ export const NODE_TESTS = run('node-tests', 'js.run_tests', 630, {
 });
 
 export const LINT_RESULT = run('lint-result', 'clj.lint_code', 800, {
-  headline: 'Lint', aside: 'clj-kondo', summary: '', verdict: 'failed',
+  headline: 'Lint', summary: '', verdict: 'failed',
   content: [{ type: 'badge', badges: [
     { id: 'errors', label: '2 errors', tone: 'error' }, { id: 'warnings', label: '3 warnings', tone: 'warn' },
     { id: 'files', label: '41 files' },
@@ -85,7 +82,7 @@ export const LINT_RESULT = run('lint-result', 'clj.lint_code', 800, {
 });
 
 export const REPL_RESULT = run('repl-result', 'clj.repl_eval', 38, {
-  headline: 'Evaluate', aside: 'clojure · nrepl', summary: '', content: [
+  headline: 'Evaluate', summary: '', content: [
     { type: 'code', text: 'user=> (frequencies (map :status runs))', language: 'clojure' },
     { type: 'compare', rows: [
       { label: 'value', text: '{:passed 41 :failed 1 nil 3}', language: 'clojure', tone: 'ok' },
@@ -96,7 +93,7 @@ export const REPL_RESULT = run('repl-result', 'clj.repl_eval', 38, {
 });
 
 export const BUILD_RESULT = run('build-result', 'bash', 102000, {
-  headline: 'Build native', aside: 'graalvm ce 25', summary: '', content: [
+  headline: 'Build native', summary: '', content: [
     { type: 'steps', steps: [
       { id: 'compile', label: 'Compile Clojure', tone: 'ok', detail: '18 s' },
       { id: 'analysis', label: 'Analysis', tone: 'ok', detail: '41 203 types · 51 s' },

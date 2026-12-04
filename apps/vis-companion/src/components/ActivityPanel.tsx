@@ -847,13 +847,26 @@ function hasSharedDetail(block: ActivityContent): boolean {
 }
 
 /** The mark of a row: its state, and for a command the verdict of its exit code. */
-function stepTone(row: ActivityRow): 'running' | 'error' | 'ok' | 'idle' {
+function stepTone(row: ActivityRow): 'running' | 'error' | 'warn' | 'ok' | 'idle' {
   const verdict = row.presentation?.verdict;
   if (row.state === 'running') return 'running';
+  // A stop is not a failure: the work did not end, so it has no verdict to show.
+  if (row.state === 'cancelled') return 'warn';
   if (row.state === 'failed' || verdict === 'failed') return 'error';
   // A command without a verdict did not pass: it was stopped or still runs.
   const settled = row.presenter !== 'bash' || verdict === 'passed';
   return row.state === 'succeeded' && settled ? 'ok' : 'idle';
+}
+
+/** The error of a row. The interrupt that stopped a cancelled step is the stop itself, said by its mark. */
+function stepError(row: ActivityRow): ActivityTextEvidence | undefined {
+  if (row.state === 'cancelled') return undefined;
+  return row.evidence.find((item): item is ActivityTextEvidence => item.kind === 'error');
+}
+
+/** The word that a screen reader says for the mark of a row. */
+function stepWord(row: ActivityRow, tone: keyof typeof TONE_WORD): string {
+  return row.state === 'cancelled' ? 'Cancelled' : TONE_WORD[tone];
 }
 
 /** Why a command failed, on its own line under the closed row. */
@@ -882,12 +895,13 @@ function ActivityStep({
   const nested = depth > 0;
   const failed = row.state === 'failed';
   const running = row.state === 'running';
+  const cancelled = row.state === 'cancelled';
   // EVERY STEP OPENS SHUT — running, failed and grouped work too. A closed step is its
   // head line alone: the mark and the tone say how it went, and a press shows the rest.
   const [open, setOpen] = useState(false);
   const presentation = row.presentation;
   const lead = presentation?.headline ?? row.fallback?.headline ?? row.operation;
-  const error = row.evidence.find((item): item is ActivityTextEvidence => item.kind === 'error');
+  const error = stepError(row);
   const body = presentation && activityContentWithoutError(presentation.content, error?.text);
   // Keep the first tally visible without opening the details.
   const firstTally = body?.find((block) => block.type === 'tally');
@@ -1026,12 +1040,12 @@ function ActivityStep({
     </span>
   );
   // A command row wears its mark too: its verdict is the exit code, not the row state.
-  const marked = rich || row.presenter === 'bash';
+  const marked = rich || row.presenter === 'bash' || cancelled;
   const label = marked ? (
-    <span className={`flex min-w-0 max-w-full items-center gap-2 ${rich ? 'flex-auto' : ''}`}>
+    <span className="flex min-w-0 max-w-full items-center gap-2">
       <ToneMark tone={tone} className="size-4" />
       {name}
-      <span className="sr-only">, {TONE_WORD[tone]}</span>
+      <span className="sr-only">, {stepWord(row, tone)}</span>
     </span>
   ) : name;
   const detail = (
@@ -1109,9 +1123,6 @@ function ActivityStep({
       </div>
       {!open && running && terminal && terminal.lines.length > 0 && (
         <ActivityTerminal block={terminal} tail={ACTIVITY_TERMINAL_TAIL} />
-      )}
-      {row.state === 'cancelled' && (
-        <p className="pb-1 pl-3 text-meta text-dialog-hint">Cancelled</p>
       )}
       <Fold isOpen={open}>
         {() => (

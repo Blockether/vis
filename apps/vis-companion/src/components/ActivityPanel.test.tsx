@@ -520,7 +520,7 @@ describe('joined Activity operation groups', () => {
       document.querySelector<HTMLElement>('[data-activity-row="0:b"] [data-disclosure-toggle]')!,
     );
     expect(screen.getByText(/Permission denied/)).toBeVisible();
-    expect(screen.getByText('Cancelled')).toBeVisible();
+    expect(screen.getByText(', Cancelled')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Collapse Activity/ }));
     expect(screen.getByRole('button', { name: /Expand Activity/ }).textContent).toContain(
       '1 failed',

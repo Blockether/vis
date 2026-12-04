@@ -6589,8 +6589,9 @@
     :succeeded
     :ok
 
+    ;; A stop is not a failure: the work did not end, so it has no verdict to show.
     :cancelled
-    :idle
+    :warn
 
     :idle))
 
@@ -6902,7 +6903,9 @@
   (boolean (or (seq (activity-content-blocks (:content presentation)))
                (seq (presentation-sections row))
                (seq children)
-               (some #(contains? #{"diff" "error"} (activity-evidence-kind %)) evidence)
+               (some #(contains? (if (= :cancelled (activity-row-state row)) #{"diff"} #{"diff" "error"})
+                                 (activity-evidence-kind %))
+                     evidence)
                ;; Only a file is a path to open; a Task, a shell handle, a subagent or a Council
                ;; message is an engine reference.
                (and (empty? children)
@@ -7969,7 +7972,9 @@
 
                                                        summary-entry
                                                        (when presentation
-                                                         (if-let [error (:error-summary row)]
+                                                         ;; The interrupt of a cancelled row is the stop itself: its mark says it.
+                                                         (if-let [error (when-not (= :cancelled (activity-row-state row))
+                                                                          (:error-summary row))]
                                                            {:line (str/trim
                                                                     (str/replace error #"\s+" " "))}
                                                            (let [entry (activity-summary-entry
@@ -8074,7 +8079,9 @@
                                                        ;; A command row wears a state mark, as on the web: its mark says how the
                                                        ;; command ended, so the row needs no number and no exit code.
                                                        state-mark
-                                                       (when (and (= "bash" (:presenter row)) (not name-parts))
+                                                       (when (and (or (= "bash" (:presenter row))
+                                                                      (= :cancelled (activity-row-state row)))
+                                                                  (not name-parts))
                                                          (let [tone (activity-row-tone row)]
                                                            {:glyph (case tone :running "◉" :idle "◌" (get rich/tone-glyph tone "◌"))
                                                             :tone tone
@@ -8180,14 +8187,19 @@
                                                                 suffix
                                                                 width))
 
+                                                       ;; The interrupt of a cancelled row is the stop itself: its mark says it.
+                                                       cancelled?
+                                                       (= :cancelled (activity-row-state row))
+
                                                        error
-                                                       (first (filter #(= "error"
-                                                                          (activity-evidence-kind
-                                                                            %))
-                                                                      (:evidence row)))
+                                                       (when-not cancelled?
+                                                         (first (filter #(= "error"
+                                                                            (activity-evidence-kind
+                                                                              %))
+                                                                        (:evidence row))))
 
                                                        detail
-                                                       (activity-row-detail row state)
+                                                       (when-not cancelled? (activity-row-detail row state))
 
                                                        head
                                                        {:line (str activity-marker line)
