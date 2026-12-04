@@ -205,22 +205,32 @@
                          (str/replace "*" ".*"))
                      "$"))))
 
+;; Cache the compiled pattern, never the result of an egress decision.
+(def ^:private path-pattern
+  (util/bounded-memoize (fn [_policy pat] (glob->re pat))
+                        256 1048576 (fn [[policy pat] _]
+                                      (+ (util/string-chars policy) (count (str pat))))))
+
 (defn- path-matches?
-  [pat path]
-  (let [pat (or pat "*")]
-    (or (= pat "*") (= pat "**") (boolean (re-matches (glob->re pat) (str path))))))
+  [policy pat path]
+  (or (nil? pat) (= pat "*") (= pat "**")
+      (boolean (re-matches (path-pattern policy pat) (str path)))))
 
 (defn- rule-for-host
-  "The most specific rule whose host matches (longest host string wins, so an exact
-   host beats a `*` default)."
+  "The matching rule with the longest host string. The first rule wins a tie."
   [rules host]
-  (->> rules
-       (filter #(host-matches? (get % "host") host))
-       (sort-by #(count (str (get % "host"))) >)
-       first))
+  (loop [remaining (seq rules) best nil best-length -1]
+    (if remaining
+      (let [rule (first remaining)
+            pattern (get rule "host")
+            length (count (str pattern))]
+        (if (and (> length best-length) (host-matches? pattern host))
+          (recur (next remaining) rule length)
+          (recur (next remaining) best best-length)))
+      best)))
 
 (defn- method-path-ok?
-  [rule method path]
+  [policy rule method path]
   (let [methods
         (get rule "methods")
 
@@ -233,7 +243,7 @@
         (contains? methods method)
         (boolean (some (fn [a]
                          (and (or (= (get a "method") "*") (= (get a "method") method))
-                              (path-matches? (get a "path") path)))
+                              (path-matches? policy (get a "path") path)))
                        allow)))))
 
 (defn- port-ok?
@@ -256,7 +266,7 @@
                        {:allow? false :reason (str "port " port " not allowed for host " host)}
                        (nil? method) {:allow? true} ; CONNECT/SOCKS: host+port only
                        :else (let [m (str/upper-case (str method))]
-                               (if (or (nil? rule) (method-path-ok? rule m path))
+                               (if (or (nil? rule) (method-path-ok? policy rule m path))
                                  {:allow? true}
                                  {:allow? false
                                   :reason

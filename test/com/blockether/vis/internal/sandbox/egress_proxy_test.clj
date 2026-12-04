@@ -1183,3 +1183,57 @@
   (it "a Tier-2 filter would not see direct traffic, so it keeps the proxy as the only door"
       (expect (not (ep/loopback-direct? {:network-filters-fn (constantly [(fn [_]
                                                                             nil)])})))))
+
+(defdescribe egress-rule-cache-test
+  (it "keeps the first equal-length host rule and does not check shorter hosts again"
+      (let [wildcard {"host" "*.b" "methods" #{"POST"} "ports" #{443}}
+            exact {"host" "a.b" "methods" #{"GET"} "ports" #{80}}
+            rules [wildcard exact {"host" "*"}]
+            inspected (atom [])
+            host-matches? @#'ep/host-matches?]
+        (with-redefs [ep/host-matches? (fn [pattern host]
+                                        (swap! inspected conj pattern)
+                                        (host-matches? pattern host))]
+          (expect (= wildcard (#'ep/rule-for-host rules "a.b")))
+          (expect (= ["*.b"] @inspected)))
+        (expect (:allow? (ep/decide {:rules rules} "POST" "a.b" "/" 443)))
+        (expect (not (:allow? (ep/decide {:rules rules} nil "a.b" nil 80))))
+        (expect (:allow? (ep/decide {:rules [exact wildcard]} "GET" "a.b" "/" 80)))))
+  (it "reuses only the compiled pattern and reads the current deny and allow rules"
+      (let [domain (str (random-uuid) ".example")
+            glob "/v1/**/file?.json"
+            rule {"host" domain "allow" [{"method" "GET" "path" glob}]}
+            policy {:rules [rule]}
+            compiled (atom [])
+            glob->re @#'ep/glob->re]
+        (with-redefs [ep/glob->re (fn [pattern]
+                                  (swap! compiled conj pattern)
+                                  (glob->re pattern))]
+          (dotimes [_ 2]
+            (expect (:allow? (ep/decide policy "GET" domain "/v1/a/b/file1.json")))
+            (expect (not (:allow? (ep/decide policy "GET" domain "/v1/a/b/file1xjson"))))
+            (expect (not (:allow? (ep/decide policy "POST" domain "/v1/a/b/file1.json")))))
+          (expect (= [glob] @compiled))
+          (let [changed (assoc policy :allowed-domains [domain])]
+            (expect (:allow? (ep/decide changed "GET" domain "/v1/a/b/file1.json")))
+            (expect (= [glob glob] @compiled)))
+          (let [denied (assoc policy :denied-domains [domain])]
+            (dotimes [_ 2]
+              (expect (not (:allow? (ep/decide denied "GET" domain "/v1/a/b/file1.json")))))
+            (expect (= [glob glob] @compiled))))))
+  (it "evicts old path patterns when the cache fills"
+      (let [base (str "/cache-" (random-uuid) "/")
+            target (str base "*")
+            path (str base "leaf")
+            compiled (atom 0)
+            glob->re @#'ep/glob->re]
+        (with-redefs [ep/glob->re (fn [pattern]
+                                  (when (= target pattern) (swap! compiled inc))
+                                  (glob->re pattern))]
+          (dotimes [_ 2]
+            (expect (#'ep/path-matches? {} target path)))
+          (expect (= 1 @compiled))
+          (dotimes [i 256]
+            (#'ep/path-matches? {} (str base i) path))
+          (expect (#'ep/path-matches? {} target path))
+          (expect (= 2 @compiled))))))
