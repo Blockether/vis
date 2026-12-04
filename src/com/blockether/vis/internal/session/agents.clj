@@ -2497,10 +2497,13 @@
     router))
 
 (defn prompt
+  "The Council guide of the role of this session. `:prompt/audience` `:subagent` renders the
+   guide of a child for a session that is not one, as the prompt route of a subagent does."
   [env]
   (let [db (:db-info env)
-        sid (:session-id env)]
+        sid (:session-id env)
+        child? (or (= :subagent (:prompt/audience env)) (info db sid))]
     (when (enabled? db sid)
       (if (runtime/babashka-session? env)
-        (if (info db sid) bb-child-guide bb-lead-guide)
-        (if (info db sid) child-guide lead-guide)))))
+        (if child? bb-child-guide bb-lead-guide)
+        (if child? child-guide lead-guide)))))

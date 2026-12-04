@@ -859,6 +859,7 @@
             (throw (ex-info (str "Unknown prompt audience: " audience)
                             {:status 400 :type :invalid-audience :audience audience})))
         interactive? (if (some? interactive?) (boolean interactive?) (not= :cli (:channel environment)))
+        environment (assoc environment :prompt/audience (keyword audience))
         messages (assemble-stable-prompt-messages environment
                                                   {:system-prompt system-prompt
                                                    :active-extensions (active-extensions environment)

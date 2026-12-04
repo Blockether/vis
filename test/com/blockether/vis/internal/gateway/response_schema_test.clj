@@ -21,6 +21,7 @@
             [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.python :as python]
+            [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
@@ -755,4 +756,20 @@
             (expect (not (str/includes? (get-in body ["messages" 0 "parts" 0 "content"]) "Long step"))))
           (doseq [query ["runtime=nope" "audience=boss" "interactive=maybe"]]
             (let [{:keys [status]} (call handler :get (str "/v1/sessions/" sid "/prompt?" query))]
-              (expect (= 400 status) query)))))))
+              (expect (= 400 status) query))))))
+  (it "gives the subagent variant the Council guide of a child, as a spawned child gets it"
+      (let [council {:ext/name "test.council"
+                     :ext/engine {:ext.engine/alias 'council :ext.engine/builtin? true}
+                     :ext/prompt-fn agents/prompt}
+            env {:extensions (atom [council])}
+            guide (fn [audience]
+                    (->> (prompt/prompt-map env {:audience audience :session-context "session = {}"})
+                         (#(get % "messages"))
+                         (mapcat #(get % "parts"))
+                         (keep #(re-find #"## Council: \w+" (get % "content")))
+                         first))]
+        (with-redefs [prompt/active-extensions (constantly [council])
+                      agents/enabled? (constantly true)
+                      agents/info (constantly nil)]
+          (expect (= "## Council: lead" (guide "leader")))
+          (expect (= "## Council: child" (guide "subagent")))))))
