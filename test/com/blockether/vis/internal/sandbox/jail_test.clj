@@ -437,6 +437,12 @@
             run-owner
             @#'pj/run-owner
 
+            previous-owner
+            @run-owner
+
+            own-run
+            (str (.pid (ProcessHandle/current)) "-" (System/nanoTime))
+
             ;; pid 1 did not start at these epoch milliseconds: two runs that ended.
             task-run
             (str "1-" (System/nanoTime))
@@ -454,7 +460,8 @@
         (reset! run-owner nil)
         (try (System/setProperty "vis.runtime.dir" (.getPath task))
              ;; The record of the ended run is the one that a run in `task` writes.
-             (spit (io/file owners task-run) (slurp (io/file owners (pj/claim-owner!))))
+             (let [owner (with-redefs-fn {#'pj/process-owner (constantly own-run)} pj/claim-owner!)]
+               (spit (io/file owners task-run) (slurp (io/file owners owner))))
              (spit (io/file owners tmp-run) "")
              (System/setProperty "vis.runtime.dir" (.getPath (io/file home "gone")))
              (expect (= 0 (pj/start-owner-run!)))
@@ -462,7 +469,7 @@
              (expect (not (.exists in-tmp)) "a run without a task directory used /tmp")
              (expect (not-any? #{task-run tmp-run} (.list owners)))
              (expect (= 0 (pj/end-owner-run!)) "a stop ends its processes without its directory")
-             (finally (reset! run-owner nil)
+             (finally (reset! run-owner previous-owner)
                       (if previous-home
                         (System/setProperty "vis.home" previous-home)
                         (System/clearProperty "vis.home"))
