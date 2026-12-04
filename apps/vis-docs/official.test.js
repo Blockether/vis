@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { extensionContract } from './github.js';
 import { JSDOM } from 'jsdom';
 import { isOfficialExtension } from './web/discovery.js';
 import { cardsHTML, detailHTML, filters, previewHTML } from './web/render.js';
@@ -159,4 +161,14 @@ test('cards show the repository name and badge, then owner and version, then sta
   expect(downloads.nextElementSibling.textContent).toMatch(/^Updated /);
   const missing = JSDOM.fragment(cardsHTML([{ ...official, downloads: undefined }], filters()));
   expect(missing.querySelector('.card-downloads').textContent).toBe('0 downloads');
+});
+
+test('the Center accepts the shared v2 fixture and rejects its invalid variants', () => {
+  const fixtures = '../../packages/vis-contract/resources/vis-contract/fixtures/';
+  const valid = readFileSync(fixtures + 'extension-v2.json', 'utf8');
+  expect(extensionContract(valid).implementations.babashka.entry).toBe('babashka/extension.bb');
+  const invalid = JSON.parse(readFileSync(fixtures + 'extension-v2-invalid.json', 'utf8'));
+  for (const [label, descriptor] of Object.entries(invalid)) {
+    expect(() => extensionContract(JSON.stringify(descriptor)), label).toThrow('Invalid vis-extension.json');
+  }
 });

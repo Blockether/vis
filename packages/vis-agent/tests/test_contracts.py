@@ -54,6 +54,20 @@ def test_store_codec_accepts_the_engine_fixture():
     assert _contracts.problems("codec", None, {**value, "version": 2})
 
 
+def test_extension_package_v2_uses_the_shared_schema():
+    fixtures = (
+        Path(__file__).resolve().parents[2]
+        / "vis-contract/resources/vis-contract/fixtures"
+    )
+    valid = json.loads((fixtures / "extension-v2.json").read_text(encoding="utf-8"))
+    invalid = json.loads(
+        (fixtures / "extension-v2-invalid.json").read_text(encoding="utf-8")
+    )
+    assert _contracts.problems("extension", None, valid) == []
+    for label, descriptor in invalid.items():
+        assert _contracts.problems("extension", None, descriptor), label
+
+
 def test_native_preload_accepts_names_but_not_qualified_vars():
     assert _contracts.problems("native-preload", None, ["example.my-module"]) == []
     assert _contracts.problems("native-preload", None, ["example.my-module/start!"])

@@ -1,7 +1,7 @@
 # Greeting tools
 
 This example supplies the same greeting tool in Python and Babashka.
-`vis-extension.json` declares the tool and both runtime entries.
+`babashka/extension.bb` declares the tool. `vis-extension.json` is the package descriptor for Extension Center.
 
 To install the Python example from the Vis repository root, use:
 
@@ -17,10 +17,6 @@ no separate package upload is needed.
 After installation, start Vis or use `/reload`. Ask the agent to call
 `greeter.greet("Ada")`. The result is `Hello, Ada!`.
 
-To run the Babashka implementation directly, go to the `babashka` directory and run:
-
-```sh
-bb -e '(require (quote [vis-greeter.core :as greeter])) (greeter/greet "Ada")'
-```
-
+To install the Babashka example, select Babashka and run the same install command.
+After installation, start Vis or use `/reload` and call `(greeter/greet "Ada")` in a Babashka block.
 Both calls return `Hello, Ada!`. Review the implementation before you install it.

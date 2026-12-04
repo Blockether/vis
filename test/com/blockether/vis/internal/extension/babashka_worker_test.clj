@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.channel.events :as events]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.toggles :as toggles]
+            [com.blockether.vis.internal.extension.babashka-declaration :as babashka-declaration]
             [com.blockether.vis.internal.extension.babashka-worker :as worker]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
@@ -26,7 +27,7 @@
            [java.nio.file.attribute FileAttribute]
            [java.util Arrays]))
 
-(def ^:private greeter (io/file "apps/vis-docs/examples/vis-greeter"))
+(def ^:private greeter (io/file "test/resources/extensions/babashka-v1"))
 
 (defn- test-binary
   []
@@ -132,6 +133,60 @@
           (let [entry (register! {:package-root current})]
             (expect (str/includes? (:classpath entry) "babashka/src"))
             (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"]))))))
+    (it
+      "installs a Babashka-only declaration and binds a private grouped method"
+      (let [source
+            (io/file "test/resources/extensions/babashka-v2")
+
+            store
+            (io/file *package* "extensions")
+
+            current
+            (io/file store ".runtimes/babashka/vis-fixture/current")]
+
+        (with-redefs-fn {#'runtime/descriptors (constantly [{:id "babashka" :available true}])
+                         #'install/babashka-executable! (constantly @binary)}
+          (fn []
+            (with-bindings {#'install/*child-path* ""}
+              (install/install! {:source (str (.getCanonicalFile source))
+                                 :directory store
+                                 :scope :project
+                                 :runtime "babashka"
+                                 :trust true}))))
+        (let [{:keys [spec] :as entry}
+              (register! {:package-root current})
+
+              [plain grouped]
+              (extension/ext-symbols spec)]
+
+          (expect (= "Return a greeting." (:ext.symbol/doc grouped)))
+          (expect (= 'hello/greet (:ext.symbol/symbol grouped)))
+          (expect (= 'fixture/echo (:ext.symbol/symbol plain)))
+          (expect (= :generic (:ext.symbol/presenter grouped)))
+          (expect (= {:headline "Greet a person" :show-start false} (:ext.symbol/activity grouped)))
+          (expect (= "Hello, Ada!" (extension/invoke-symbol-wrapper spec grouped ["Ada"] {})))
+          (expect (= "Hello, Ada?" (worker/invoke! entry {} "hello.greet" ["Ada" {:mark "?"}])))
+          (expect (= "Ada" (worker/invoke! entry {} "echo" ["Ada"])))
+          (expect (= ::worker/unknown-tool
+                     (:type (ex-data (error-of #(worker/invoke! entry {} "public-helper" [])))))))))
+    (it "refuses a loaded declaration that changed its metadata or holds a macro"
+        (let [source
+              (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb")
+
+              entry
+              (io/file *package* "babashka/extension.bb")
+
+              contract
+              (babashka-declaration/read-file! source)]
+
+          (spit (io/file *package* "vis-extension.json") (wire/json-str contract))
+          (doseq [[from to message] [["Greet a person" "Greet a visitor" "does not match"]
+                                     ["(defn- greeting" "(defmacro greeting" "non-macro function"]]]
+            (spit entry (str/replace (slurp source) from to))
+            (let [e (error-of register!)]
+              (expect (= ::worker/registration (:type (ex-data e))))
+              (expect (str/includes? (ex-message e) message))
+              (expect (empty? @*pool*))))))
     (it "reports a missing var before registration"
         (set-tool! identity "(ns vis-greeter.core) (defn- greet [name] name)")
         (let [e (error-of register!)]

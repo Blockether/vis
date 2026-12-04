@@ -179,7 +179,7 @@ test('a failed repository check stays editable, retries, and a rejected submissi
   await start();
   fixture.controls.github = 'missing';
   review();
-  await vi.waitFor(() => expect($('#submit-status').textContent).toContain('extension.py'));
+  await vi.waitFor(() => expect($('#submit-status').textContent).toContain('vis-extension.json'));
   expect($('#submit-confirm').hidden).toBe(true);
   expect($('#repository-form').hidden).toBe(false);
   expect((await fixture.db.prepare('SELECT COUNT(*) AS n FROM submissions').first()).n).toBe(0);

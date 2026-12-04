@@ -1,9 +1,23 @@
 # Babashka extension tools
 
-Set `implementations.babashka.ns` in `vis-extension.json` to the namespace
-of your implementation. For a tool ID such as `greet_user`, define a public
-function named `greet-user` in that namespace. Vis checks that all declared
-functions exist before it adds the extension to the tool catalog.
+Put the export in the last form of `babashka/extension.bb`. See the
+[Greeter example](examples/vis-greeter/babashka/extension.bb) for a declaration
+with `:fn #'greet`. A tool can use a private function. If you omit `:doc`, Vis
+uses the function's docstring. Include a matching version 2 `vis-extension.json`
+when you publish the package in Extension Center. To generate the descriptor,
+run this command from a Vis checkout. Replace `/path/to/extension` with your
+package directory.
+
+```sh
+clojure -X com.blockether.vis.internal.extension.implementation/print-manifest! \
+  :directory '"/path/to/extension"' > /path/to/extension/vis-extension.json
+```
+
+The command writes JSON without loading the extension.
+
+Version 1 packages set `implementations.babashka.ns` in `vis-extension.json`.
+For a tool ID such as `greet_user`, that format needs a public `greet-user`
+function in the declared namespace.
 
 Vis passes required parameters by position in contract order. If the tool has
 optional parameters, Vis always passes one final map. It uses hyphenated

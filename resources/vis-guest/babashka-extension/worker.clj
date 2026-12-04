@@ -3,6 +3,7 @@
 
 (require '[cheshire.core :as json]
          '[clojure.string :as str]
+         '[com.blockether.vis.contract.extension-declaration :as declaration]
          '[vis.extension :as extension])
 
 (defn- wire-key
@@ -55,6 +56,23 @@
                                        {})))
                      [id v])))
             ids))))
+
+(defn- local-handler-info
+  [entry namespace v _tool]
+  (let [{:keys [name ns doc macro file]} (meta v)]
+    (when-not (and (var? v) (not macro) (fn? @v) (= namespace (str ns)) (= entry file))
+      (throw (ex-info "A declared handler must be a local Var that holds a non-macro function." {})))
+    {:name (str name) :doc doc}))
+
+(defn- load-declaration!
+  [entry contract]
+  (let [path (.getCanonicalPath (java.io.File. entry))
+        namespace (get-in contract ["implementations" "babashka" "ns"])
+        {:keys [handlers] realized :contract}
+        (declaration/project (load-file path) namespace (partial local-handler-info path namespace))]
+    (when-not (= contract realized)
+      (throw (ex-info "The loaded declaration does not match the installed descriptor." {})))
+    handlers))
 
 (defn- call-tool!
   [tools host-call id args options]
@@ -114,11 +132,13 @@
     (let [tools (atom {})]
       (loop []
 
-        (when-let [{:strs [op namespace ids id args options]} (receive!)]
+        (when-let [{:strs [op namespace ids entry contract id args options]} (receive!)]
           (case op
             "load"
             (reply! (fn []
-                      (reset! tools (load-tools! namespace ids))
+                      (reset! tools (if entry
+                                      (load-declaration! entry contract)
+                                      (load-tools! namespace ids)))
                       true))
 
             "call"

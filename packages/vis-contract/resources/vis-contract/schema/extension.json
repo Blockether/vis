@@ -2,12 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/extension.json",
   "title": "Extension package contract",
-  "description": "The registration data in vis-extension.json. Implementation files contain code, not shared declarations.",
+  "description": "The shared package descriptor for Python and Babashka extensions.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "contract_version": {
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "name": {
       "type": "string",
@@ -46,11 +49,7 @@
           "type": "string",
           "maxLength": 32768
         }
-      },
-      "required": [
-        "python",
-        "babashka"
-      ]
+      }
     },
     "settings": {
       "type": "array",
@@ -93,13 +92,25 @@
           "$ref": "#/$defs/python_implementation"
         },
         "babashka": {
-          "$ref": "#/$defs/babashka_implementation"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/babashka_implementation_v1"
+            },
+            {
+              "$ref": "#/$defs/babashka_implementation_v2"
+            }
+          ]
         }
       },
-      "required": [
-        "python",
-        "babashka"
-      ]
+      "minProperties": 1
+    },
+    "groups": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/tool_group"
+      },
+      "uniqueItems": true
     }
   },
   "required": [
@@ -108,7 +119,6 @@
     "version",
     "description",
     "category",
-    "prompts",
     "tools",
     "implementations"
   ],
@@ -275,7 +285,7 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/identifier",
-          "description": "The stable tool ID. Python uses this name. Babashka replaces underscores with hyphens and uses a public function in the declared namespace."
+          "description": "The stable tool ID within its namespace."
         },
         "doc": {
           "type": "string",
@@ -296,6 +306,15 @@
         },
         "tag": {
           "$ref": "symbol.json#/$defs/callable/properties/tag"
+        },
+        "handler": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_!?*+<>=.-]*$",
+          "description": "The local Babashka Var name in extension.bb."
+        },
+        "activity": {
+          "$ref": "activity.json#/$defs/declaration"
         }
       },
       "required": [
@@ -317,7 +336,29 @@
         "entry"
       ]
     },
-    "babashka_implementation": {
+    "tool_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "$ref": "#/$defs/identifier"
+        },
+        "methods": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/tool"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "namespace",
+        "methods"
+      ]
+    },
+    "babashka_implementation_v1": {
       "description": "Pass required parameters by position, in contract order. If the tool declares optional parameters, pass one final map with hyphenated keyword keys. Vis converts returned EDN data to JSON and checks the result schema. An ex-info exception becomes a tool error with its message.",
       "type": "object",
       "additionalProperties": false,
@@ -335,6 +376,199 @@
         "entry",
         "ns"
       ]
+    },
+    "babashka_implementation_v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "const": "babashka/extension.bb"
+        },
+        "ns": {
+          "type": "string",
+          "maxLength": 240,
+          "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$"
+        }
+      },
+      "required": [
+        "entry",
+        "ns"
+      ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "contract_version": {
+            "const": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "prompts"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "groups"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "prompts": {
+            "required": [
+              "python",
+              "babashka"
+            ]
+          },
+          "tools": {
+            "items": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "handler"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "activity"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "implementations": {
+            "required": [
+              "python",
+              "babashka"
+            ],
+            "properties": {
+              "babashka": {
+                "$ref": "#/$defs/babashka_implementation_v1"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "implementations": {
+                  "required": [
+                    "babashka"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "implementations": {
+                  "properties": {
+                    "babashka": {
+                      "$ref": "#/$defs/babashka_implementation_v2"
+                    }
+                  }
+                },
+                "tools": {
+                  "items": {
+                    "required": [
+                      "handler"
+                    ]
+                  }
+                },
+                "groups": {
+                  "items": {
+                    "properties": {
+                      "methods": {
+                        "items": {
+                          "required": [
+                            "handler"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "prompts": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "babashka"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "tools": {
+                  "items": {
+                    "not": {
+                      "required": [
+                        "handler"
+                      ]
+                    }
+                  }
+                },
+                "groups": {
+                  "items": {
+                    "properties": {
+                      "methods": {
+                        "items": {
+                          "not": {
+                            "required": [
+                              "handler"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "implementations": {
+                  "not": {
+                    "required": [
+                      "python"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "prompts": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "python"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
 }

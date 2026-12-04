@@ -32,6 +32,9 @@
         "pattern": "vis-guest/.*"
       },
       {
+        "pattern": "com/blockether/vis/contract/extension_declaration\\.clj"
+      },
+      {
         "pattern": "blockether/vis/.*\\.py$"
       },
       {

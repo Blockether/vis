@@ -132,9 +132,11 @@ in assets, source control, screenshots or client configuration.
 
 ## Repository submission and moderation
 
-1. Put `vis-extension.json` in the same project folder as `pyproject.toml`.
-   Use the [extension schema](https://vis.blockether.com/schema/extension.json) for the shared declarations.
-   Include `extension.py` for Python and `babashka/bb.edn` for Babashka.
+1. Put `vis-extension.json` in the project folder. Use the
+   [extension schema](https://vis.blockether.com/schema/extension.json).
+   For Python, include `pyproject.toml` and `extension.py`.
+   For Babashka in version 2, include `babashka/bb.edn` and `babashka/extension.bb`.
+   Version 2 can declare either runtime or both. Version 1 requires both.
    See the [Greeter example](examples/vis-greeter). Keep the project in a public GitHub repository.
    Set a canonical version such as `1.2.0` or `2.0.0rc1`, commit it, and publish a GitHub
    Release with the matching tag `vVERSION` or `PACKAGE-NAME/vVERSION`. A tag alone

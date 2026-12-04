@@ -1,5 +1,5 @@
 {
-  "contract_version": 1,
+  "contract_version": 2,
   "name": "vis-greeter",
   "version": "1.0.0",
   "description": "Small greeting tools for Vis.",
@@ -22,7 +22,8 @@
       ],
       "result": {
         "type": "string"
-      }
+      },
+      "handler": "greet"
     }
   ],
   "implementations": {
@@ -30,7 +31,7 @@
       "entry": "extension.py"
     },
     "babashka": {
-      "entry": "babashka/bb.edn",
+      "entry": "babashka/extension.bb",
       "ns": "vis-greeter.core"
     }
   }

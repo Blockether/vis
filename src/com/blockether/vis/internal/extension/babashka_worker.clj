@@ -7,10 +7,12 @@
             [clojure.walk :as walk]
             [com.blockether.skjema.core :as skjema]
             [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.extension-declaration :as declaration]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.context.loop :as loop]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
@@ -108,7 +110,10 @@
 
 ;; `sdk.bb` is the guest namespace `vis.extension`. The suffix keeps JVM AOT, which compiles
 ;; each `.clj` namespace under resources, away from this Babashka-only file.
-(def ^:private assets {"sdk.clj" "sdk.bb" "worker.clj" "worker.clj"})
+(def ^:private assets
+  {"sdk.clj" ["vis-guest/babashka-extension/sdk.bb"
+              "com/blockether/vis/contract/extension_declaration.clj"]
+   "worker.clj" ["vis-guest/babashka-extension/worker.clj"]})
 
 (defn- remove-assets!
   [dir]
@@ -124,10 +129,12 @@
         file
         #(str (io/file dir %))]
 
-    (try (doseq [[name resource] assets]
-           (with-open [src (io/input-stream (io/resource (str "vis-guest/babashka-extension/"
-                                                              resource)))]
-             (io/copy src (io/file dir name))))
+    (try (doseq [[name resources] assets]
+           (with-open [out (io/writer (io/file dir name) :encoding "UTF-8")]
+             (doseq [resource resources]
+               (with-open [src (io/reader (io/resource resource) :encoding "UTF-8")]
+                 (io/copy src out))
+               (.write out "\n"))))
          ;; Do not run package config, tasks, preloads, or dependency resolution at boot.
          (spit (file "bb.edn") "{}" :encoding "UTF-8")
          (let [argv
@@ -237,12 +244,6 @@
 
 (defn- kebab [id] (str/replace id "_" "-"))
 
-(defn- check-unique!
-  [label values]
-  (when-not (= (count values) (count (distinct values)))
-    (throw (ex-info (str "Duplicate " label " in the Babashka extension contract.")
-                    {:type ::contract}))))
-
 (defn- schema-documents
   [schema]
   (letfn [(refs [doc]
@@ -267,15 +268,13 @@
         (into {} (map (juxt #(get % "$id") identity)) (vals registry))))))
 
 (defn- compile-tool
-  [{:strs [id parameters result] :as tool}]
+  [{:strs [parameters result] :as tool}]
   (let [required
         (filterv #(get % "required") parameters)
 
         optional
         (filterv #(not (get % "required")) parameters)]
 
-    (check-unique! (str "parameter or alias for " id)
-                   (mapcat #(cons (get % "name") (get % "aliases")) parameters))
     {:tool tool
      :required required
      :optional optional
@@ -840,9 +839,11 @@
       (or @worker (throw (ex-info "The Babashka extension is closed." {:type ::closed})))
       (try (let [{:keys [value error]}
                  (exchange! process
-                            {:op "load"
-                             :namespace (get-in contract ["implementations" "babashka" "ns"])
-                             :ids (mapv #(get % "id") (get contract "tools"))}
+                            (if (= 2 (get contract "contract_version"))
+                              {:op "load" :entry declaration/entry :contract contract}
+                              {:op "load"
+                               :namespace (get-in contract ["implementations" "babashka" "ns"])
+                               :ids (mapv #(get % "id") (get contract "tools"))})
                             nil
                             startup-timeout-ms)]
              (when-not (true? value)
@@ -914,47 +915,76 @@
 
 (defn- registry-spec
   [{:keys [contract] :as entry}]
-  (let [{:strs [name alias description version category settings env skills tools]} contract]
-    {:ext/name name
-     :ext/description description
-     :ext/version version
-     :ext/kind category
-     :ext/source-nses ['com.blockether.vis.internal.extension.babashka-worker]
-     :ext/prompt-fn (get-in contract ["prompts" "babashka"])
-     :ext/toggles (mapv setting-spec settings)
-     :ext/env (mapv #(hash-map :name % :required? true) env)
-     :ext/engine
-     {:ext.engine/alias (symbol (kebab (or alias name)))
-      :ext.engine/symbols
-      (mapv
-        (fn [{:strs [id doc result] :as tool}]
-          (let [{:keys [required optional]} (get-in entry [:tools id])
-                argv (into ['env] (map #(symbol (kebab (get % "name")))) required)]
+  (let [{:strs [name alias description version category settings env skills prompts]}
+        contract
 
-            (assoc (extension/symbol-entry
-                     {:symbol (symbol (kebab id))
-                      :doc doc
-                      :arglists [(cond-> argv
-                                   (seq optional)
-                                   (conj 'options))]
-                      :fn (fn [environment & args]
-                            (extension/success {:result (invoke! entry environment id args)}))}
-                     (cond-> {:inject-env? true
-                              :tag (keyword (get-in entry [:tools id :tool "tag"] "observation"))
-                              :description doc
-                              :result "Data that satisfies the result schema in vis-extension.json."
-                              :on-error-fn extension/tool-failure-on-error}
-                       (seq optional)
-                       (assoc :params
-                         (mapv (fn [{:strs [name doc]}]
-                                 (cond-> {:name name}
-                                   (seq doc)
-                                   (assoc :note doc)))
-                               optional))))
-              :extension/result-schema result
-              :extension/tool-contract tool)))
-        tools)}
-     :extension/skills skills}))
+        alias
+        (kebab (or alias name))
+
+        grouped?
+        (seq (get contract "groups"))]
+
+    (cond-> {:ext/name name
+             :ext/description description
+             :ext/version version
+             :ext/kind category
+             :ext/source-nses ['com.blockether.vis.internal.extension.babashka-worker]
+             :ext/toggles (mapv setting-spec settings)
+             :ext/env (mapv #(hash-map :name % :required? true) env)
+             :ext/engine
+             {:ext.engine/alias (symbol alias)
+              :ext.engine/exact-symbol-names? (boolean grouped?)
+              :ext.engine/symbols
+              (mapv
+                (fn [[group {:strs [id doc result activity tag] :as tool}]]
+                  (let [rpc-id
+                        (declaration/tool-id group id)
+
+                        {:keys [required optional]}
+                        (get-in entry [:tools rpc-id])
+
+                        argv
+                        (into ['env] (map #(symbol (kebab (get % "name")))) required)
+
+                        sym
+                        (if grouped?
+                          (symbol (if group (kebab group) alias) (kebab id))
+                          (symbol (kebab id)))]
+
+                    (assoc (extension/symbol-entry
+                             {:symbol sym
+                              :doc doc
+                              :arglists [(cond-> argv
+                                           (seq optional)
+                                           (conj 'options))]
+                              :fn (fn [environment & args]
+                                    (extension/success {:result
+                                                        (invoke! entry environment rpc-id args)}))}
+                             (cond-> {:inject-env? true
+                                      :tag (keyword (or tag "observation"))
+                                      :description doc
+                                      :result "Data that satisfies the declared result schema."
+                                      :on-error-fn extension/tool-failure-on-error}
+                               activity
+                               (assoc :presenter
+                                 (keyword (get activity "presenter")) :activity
+                                 (cond-> {:show-start (get activity "show_start" true)}
+                                   (get activity "label")
+                                   (assoc :headline (get activity "label"))))
+
+                               (seq optional)
+                               (assoc :params
+                                 (mapv (fn [{:strs [name doc]}]
+                                         (cond-> {:name name}
+                                           (seq doc)
+                                           (assoc :note doc)))
+                                       optional))))
+                      :extension/result-schema result
+                      :extension/tool-contract tool)))
+                (declaration/tools contract))}
+             :extension/skills skills}
+      (get prompts "babashka")
+      (assoc :ext/prompt-fn (get prompts "babashka")))))
 
 (defn pool "Make the gateway-owned pool. Close it before gateway shutdown." [] (atom {}))
 
@@ -974,7 +1004,7 @@
         (.getCanonicalFile (io/file package-root))
 
         contract
-        (json/read-json (slurp (package-path root "vis-extension.json") :encoding "UTF-8"))
+        (implementation/validate! (implementation/read-manifest! root))
 
         name
         (get contract "name")
@@ -989,12 +1019,10 @@
                    (pos-int? startup-timeout-ms))
       (throw (ex-info "Give an owner scope, an absolute Babashka binary, and positive time limits."
                       {})))
-    (when-let [explanation (document/explain "extension" contract)]
-      (throw (ex-info (str "Invalid Babashka extension contract: "
-                           (document/explain-text explanation contract))
-                      {:type ::contract})))
-    (check-unique! "tool ID" (mapv #(get % "id") (get contract "tools")))
-    (check-unique! "setting ID" (mapv #(get % "id") (get contract "settings")))
+    (when (= 2 (get contract "contract_version"))
+      (implementation/regular-file! root
+                                    declaration/entry
+                                    "The installed Babashka entry is missing."))
     (let [classpath
           (package-classpath root (or classpath (prepared-classpath root) (raw-classpath root)))
 
@@ -1029,9 +1057,10 @@
                          :startup-timeout-ms startup-timeout-ms
                          :timeout-ms timeout-ms
                          :tools (into {}
-                                      (map (fn [tool]
-                                             [(get tool "id") (compile-tool tool)]))
-                                      (get contract "tools"))}
+                                      (map (fn [[group tool]]
+                                             [(declaration/tool-id group (get tool "id"))
+                                              (compile-tool tool)]))
+                                      (declaration/tools contract))}
                   entry (assoc entry :spec (extension/build-extension (registry-spec entry)))]
 
               (ensure-worker! entry)

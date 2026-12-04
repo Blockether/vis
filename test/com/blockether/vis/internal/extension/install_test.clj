@@ -15,7 +15,7 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private greeter (io/file "apps/vis-docs/examples/vis-greeter"))
+(def ^:private greeter (io/file "test/resources/extensions/babashka-v1"))
 (def ^:private attributes (make-array FileAttribute 0))
 (def ^:private sha (apply str (repeat 40 "a")))
 
@@ -45,6 +45,24 @@
       (with-redefs [runtime/descriptors (runtimes "python" "babashka")]
         (expect (= "extension.py" (get-in (implementation/select! greeter "python") [:implementation "entry"])))
         (expect (= "babashka/bb.edn" (get-in (implementation/select! greeter "babashka") [:implementation "entry"])))))
+  (it "rejects a v2 publication copy that differs from its script before preparing it"
+      (with-test-directory
+        (fn [directory]
+          (let [source
+                (io/file "apps/vis-docs/examples/vis-greeter")
+
+                project
+                (io/file directory "source")
+
+                target
+                (io/file directory "extensions")]
+
+            (#'install/copy-tree! (.toPath source) (.toPath project))
+            (edit-contract! project #(assoc % "description" "Not what the script declares."))
+            (with-redefs [runtime/descriptors (runtimes "babashka")]
+              (expect (str/includes? (message #(install/install! (request project target)))
+                                     "does not match babashka/extension.bb"))
+              (expect (not (.exists target))))))))
   (it "rejects an unavailable runtime, before touching the source"
       (with-redefs [runtime/descriptors (runtimes "python")]
         (expect (str/includes? (message #(install/install! {:source "absent" :runtime "babashka" :trust true}))
@@ -59,7 +77,7 @@
               (io/delete-file (io/file source "babashka/bb.edn"))
               (expect (str/includes? (message #(install/install! (request source target))) "no babashka entry"))
               (edit-contract! source #(update % "implementations" dissoc "babashka"))
-              (expect (str/includes? (message #(install/install! (request source target))) "no babashka implementation"))
+              (expect (str/includes? (message #(install/install! (request source target))) "does not match the extension schema"))
               (expect (not (.exists target))))))))
   (it "delegates a Python project without preparing Babashka"
       (with-test-directory

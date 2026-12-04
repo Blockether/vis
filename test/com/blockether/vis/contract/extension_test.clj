@@ -2,6 +2,8 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.internal.extension.babashka-declaration :as babashka]
+            [com.blockether.vis.internal.extension.implementation :as implementation]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (def ^:private greeter
@@ -10,6 +12,29 @@
 (defdescribe
   extension-test
   (it "accepts the dual-runtime example" (expect (document/valid? "extension" @greeter)))
+  (it "accepts Babashka-only and Python-only version 2 descriptors"
+      (let [fixture
+            (json/read-json (slurp (io/resource "vis-contract/fixtures/extension-v2.json")))
+
+            python-only
+            (-> fixture
+                (assoc "implementations" {"python" {"entry" "extension.py"}})
+                (update "tools"
+                        #(mapv (fn [tool]
+                                 (dissoc tool "handler"))
+                               %))
+                (dissoc "groups"))]
+
+        (expect (document/valid? "extension" fixture))
+        (expect (document/valid? "extension" python-only))
+        (expect (= fixture
+                   (babashka/read-file!
+                     (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb"))))))
+  (it "matches the Greeter publication copy to the Babashka declaration"
+      (expect (= @greeter
+                 (json/read-json (with-out-str (implementation/print-manifest!
+                                                 {:directory
+                                                  "apps/vis-docs/examples/vis-greeter"}))))))
   (it "accepts the install guide example and matches its Python package metadata"
       (let [example
             (io/file "packages/vis-agent/examples/greeter")
@@ -32,10 +57,13 @@
         (doseq [[_ {entry "entry"}] (get contract "implementations")]
           (expect (.isFile (io/file example entry))))))
   (it "rejects invalid extension contracts"
-      (let [cases (json/read-json (slurp (io/resource
-                                           "vis-contract/fixtures/extension-invalid.json")))]
-        (doseq [[label contract] cases]
-          (expect (not (document/valid? "extension" contract)) label))))
+      (doseq [fixture
+              ["extension-invalid.json" "extension-v2-invalid.json"]
+
+              [label contract]
+              (json/read-json (slurp (io/resource (str "vis-contract/fixtures/" fixture))))]
+
+        (expect (not (document/valid? "extension" contract)) label)))
   (it "accepts a tool with a shared result schema reference"
       (let [result {"$ref"
                     "https://vis.blockether.com/schema/language-result.json#/$defs/format_result"}]

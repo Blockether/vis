@@ -463,7 +463,7 @@ test.each([
   [
     'missing entrypoint',
     'plugins/greeting',
-    [{ name: 'pyproject.toml', type: 'file' }],
+    [{ name: 'pyproject.toml', type: 'file' }, { name: 'vis-extension.json', type: 'file' }],
     'extension.py',
   ],
   [
@@ -472,7 +472,8 @@ test.each([
     [{ name: 'pyproject.toml', type: 'file' }, { name: 'extension.py', type: 'file' }],
     'vis-extension.json',
   ],
-  ['missing Babashka entrypoint', 'plugins/greeting/babashka', [], 'babashka/bb.edn'],
+  ['missing Babashka config', 'plugins/greeting/babashka', [], 'babashka/bb.edn'],
+  ['missing Babashka script', 'plugins/greeting/babashka', [{ name: 'bb.edn', type: 'file' }], 'babashka/extension.bb'],
   [
     'Babashka entrypoint symlink',
     'plugins/greeting/babashka',
@@ -510,6 +511,21 @@ test.each([
     expect((await fixture.db.prepare('SELECT COUNT(*) AS n FROM submissions').first()).n).toBe(0);
   },
 );
+test('Center accepts Babashka without Python metadata or files', async () => {
+  delete fixture.controls.contract.implementations.python;
+  delete fixture.controls.contract.prompts.python;
+  fixture.controls.contents.set('plugins/greeting', [
+    { name: 'vis-extension.json', type: 'file' },
+    { name: 'babashka', type: 'dir' },
+  ]);
+  const response = await post('/api/preview');
+  expect(response.status).toBe(200);
+  const item = await response.json();
+  expect(item.manifest_url).toMatch(/vis-extension\.json$/);
+  expect(item.dependencies).toEqual([]);
+  expect(fixture.controls.requests.some((url) => url.includes('pyproject.toml'))).toBe(false);
+  expect((await post('/api/submissions', { revision: item.revision })).status).toBe(202);
+});
 test('Center rejects malformed JSON at the pinned release', async () => {
   const text = '{"contract_version":';
   fixture.controls.contents.set('plugins/greeting/vis-extension.json', {
@@ -523,7 +539,8 @@ test('Center rejects malformed JSON at the pinned release', async () => {
   expect((await response.json()).error).toContain('vis-extension.json is not valid JSON');
 });
 test.each([
-  ['missing runtime declaration', (c) => delete c.implementations.babashka, 'babashka'],
+  ['no runtime declaration', (c) => { delete c.prompts; c.tools = []; c.implementations = {}; }, '/implementations'],
+  ['missing handler', (c) => delete c.tools[0].handler, 'handler'],
   ['wrong entry path', (c) => (c.implementations.python.entry = 'other.py'), '/implementations/python/entry'],
   ['wrong package name', (c) => (c.name = 'other'), 'name must match'],
 ])('Center rejects a contract with %s', async (_label, change, message) => {

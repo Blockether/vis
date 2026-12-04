@@ -1455,9 +1455,11 @@
 
 (defn- tool-call-name
   [ext sym]
-  (if-let [alias (ext-alias-symbol ext)]
-    (str alias "/" sym)
-    (str sym)))
+  (if (namespace sym)
+    (str sym)
+    (if-let [alias (ext-alias-symbol ext)]
+      (str alias "/" sym)
+      (str sym))))
 
 (defn sym->py-name
   "Clojure tool/binding symbol -> a Python-LEGAL global name. Purely mechanical:

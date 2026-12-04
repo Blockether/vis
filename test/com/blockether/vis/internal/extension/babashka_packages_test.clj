@@ -20,16 +20,26 @@
 
 (defn- package-file
   []
-  (let [os ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
-        arch ({"aarch64" "arm64" "amd64" "x64"} (System/getProperty "os.arch"))
-        f (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
+  (let [os
+        ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
+
+        arch
+        ({"aarch64" "arm64" "amd64" "x64"} (System/getProperty "os.arch"))
+
+        f
+        (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
+
     (when (.isFile f) f)))
 
 (defn- copy-tree!
   [^File from ^File to]
-  (doseq [^File f (file-seq from)
+  (doseq [^File f
+          (file-seq from)
+
           :when (.isFile f)
-          :let [target (io/file to (str (.relativize (.toPath from) (.toPath f))))]]
+          :let [target
+                (io/file to (str (.relativize (.toPath from) (.toPath f))))]]
+
     (io/make-parents target)
     (io/copy f target)))
 
@@ -41,9 +51,11 @@
 
 (defn- owned-workers
   [scope]
-  (filter (fn [[[owner _] _]] (= owner scope)) @@@#'babashka-packages/workers))
+  (filter (fn [[[owner _] _]]
+            (= owner scope))
+          @@@#'babashka-packages/workers))
 
-(defn- install-greeter!
+(defn- install-package!
   [dir package]
   (with-bindings {#'install/*child-path* ""}
     (install/install! {:source (str package)
@@ -55,47 +67,65 @@
 (defdescribe
   babashka-session-packages
   (when-let [archive (package-file)]
-    (it "calls the tool of an installed Babashka package without Python, reloads it at the next turn, and stops its worker"
-        (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-packages-" (make-array FileAttribute 0)))
-              package (io/file dir "vis-greeter")
-              router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
-                                         :models [{:name "model"}]}])
-              python! (fn [& _] (throw (AssertionError. "A Babashka session must not load Python.")))]
-          (copy-tree! (io/file "apps/vis-docs/examples/vis-greeter") package)
-          (try
-            (binding [workspace/*workspace-root* (str dir)
-                      runtime/*adapters* (atom {"babashka" babashka/adapter})]
-              (runtime/install! babashka/adapter {:archive archive})
-              (with-redefs [python-extensions/ensure-python-extensions-loaded! python!
-                            python-extensions/install-package! python!]
-                (install-greeter! dir package)
-                (let [env (environment/create-environment
-                            router
-                            {:runtime-id "babashka" :db (str (io/file dir "session.db"))})
-                      scope (:babashka/scope env)]
-                  (try
-                    (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
-                    (expect (= "Hello, Ada!\n" (block! env "(println (greeter/greet \"Ada\"))")))
-                    (expect (= 1 (count (owned-workers scope))))
-                    (let [[_ entry] (first (owned-workers scope))
-                          sid (:session-id env)
-                          block "(println (greeter/greet \"Ada\"))"]
-                      (swap! environment/cache assoc sid (#'environment/new-cache-entry env))
-                      (doseq [file ["vis-extension.json" "pyproject.toml"]]
-                        (let [f (io/file package file)]
-                          (spit f (str/replace (slurp f) "1.0.0" "1.0.1"))))
-                      (let [f (io/file package "babashka/src/vis_greeter/core.clj")]
-                        (spit f (str/replace (slurp f) "Hello" "Welcome")))
-                      (install-greeter! dir package)
-                      (expect (= "Hello, Ada!\n" (environment/with-turn-lock sid #(block! % block))))
-                      (python-extensions/announce-reload!)
-                      (expect (= "Welcome, Ada!\n" (environment/with-turn-lock sid #(block! % block))))
-                      (expect (true? @(:closed? entry)))
-                      (let [[_ current] (first (owned-workers scope))]
-                        (environment/dispose-environment! env)
-                        (expect (empty? (owned-workers scope)))
-                        (expect (true? @(:closed? current)))))
-                    (finally (swap! environment/cache dissoc (:session-id env))
-                             (environment/dispose-environment! env)
-                             (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env))))))))
-            (finally (checkpoint/delete-tree! dir)))))))
+    (it
+      "calls the tool of an installed Babashka package without Python, reloads it at the next turn, and stops its worker"
+      (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-packages-"
+                                                          (make-array FileAttribute 0)))
+            package (io/file dir "vis-greeter")
+            bb-only (io/file dir "vis-fixture")
+            router (svar/make-router [{:id :lmstudio
+                                       :api-key "test"
+                                       :base-url "http://127.0.0.1:1234/v1"
+                                       :models [{:name "model"}]}])
+            python! (fn [& _]
+                      (throw (AssertionError. "A Babashka session must not load Python.")))]
+
+        (copy-tree! (io/file "apps/vis-docs/examples/vis-greeter") package)
+        (copy-tree! (io/file "test/resources/extensions/babashka-v2") bb-only)
+        (try
+          (binding [workspace/*workspace-root* (str dir)
+                    runtime/*adapters* (atom {"babashka" babashka/adapter})]
+
+            (runtime/install! babashka/adapter {:archive archive})
+            (with-redefs [python-extensions/ensure-python-extensions-loaded! python!
+                          python-extensions/install-package! python!]
+
+              (install-package! dir package)
+              (install-package! dir bb-only)
+              (let [env (environment/create-environment router
+                                                        {:runtime-id "babashka"
+                                                         :db (str (io/file dir "session.db"))})
+                    scope (:babashka/scope env)]
+
+                (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+                     (expect (= "Hello, Ada!\n" (block! env "(println (greeter/greet \"Ada\"))")))
+                     (expect (= "Hello, Ada?\n"
+                                (block! env "(println (hello/greet \"Ada\" {:mark \"?\"}))")))
+                     (expect (= 2 (count (owned-workers scope))))
+                     (let [[_ entry] (first (filter #(= "vis-greeter" (second (key %)))
+                                                    (owned-workers scope)))
+                           sid (:session-id env)
+                           block "(println (greeter/greet \"Ada\"))"]
+
+                       (swap! environment/cache assoc sid (#'environment/new-cache-entry env))
+                       (doseq [file ["babashka/extension.bb" "vis-extension.json" "pyproject.toml"]]
+                         (let [f (io/file package file)]
+                           (spit f (str/replace (slurp f) "1.0.0" "1.0.1"))))
+                       (let [f (io/file package "babashka/extension.bb")]
+                         (spit f (str/replace (slurp f) "Hello" "Welcome")))
+                       (install-package! dir package)
+                       (expect (= "Hello, Ada!\n"
+                                  (environment/with-turn-lock sid #(block! % block))))
+                       (python-extensions/announce-reload!)
+                       (expect (= "Welcome, Ada!\n"
+                                  (environment/with-turn-lock sid #(block! % block))))
+                       (expect (true? @(:closed? entry)))
+                       (let [current (mapv val (owned-workers scope))]
+                         (environment/dispose-environment! env)
+                         (expect (empty? (owned-workers scope)))
+                         (expect (every? #(true? @(:closed? %)) current))))
+                     (finally (swap! environment/cache dissoc (:session-id env))
+                              (environment/dispose-environment! env)
+                              (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
+                                                                                  env))))))))
+          (finally (checkpoint/delete-tree! dir)))))))

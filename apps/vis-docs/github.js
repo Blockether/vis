@@ -337,10 +337,6 @@ export async function inspectRepository(source, env, guard) {
   const regular = (files, name) =>
     Array.isArray(files) &&
     files.some((e) => e.name === name && e.type === 'file' && !e.submodule_git_url);
-  assert(
-    regular(entries, 'pyproject.toml') && regular(entries, 'extension.py'),
-    'pyproject.toml and extension.py must be files in the selected folder; set Project folder for a monorepo.',
-  );
   assert(regular(entries, 'vis-extension.json'), 'Add vis-extension.json to the selected folder.');
   const prefix = subdirectory ? subdirectory + '/' : '';
   async function textFile(path) {
@@ -366,17 +362,31 @@ export async function inspectRepository(source, env, guard) {
       throw new RequestError(path + ' must be UTF-8.');
     }
   }
-  const metadata = manifestMetadata(await textFile('pyproject.toml'));
   const contract = extensionContract(await textFile('vis-extension.json'));
-  for (const key of ['name', 'version', 'description', 'category'])
-    assert(contract[key] === metadata[key], `vis-extension.json ${key} must match pyproject.toml.`);
-  const babashkaEntry = contract.implementations.babashka.entry;
-  const [folder, filename] = babashkaEntry.split('/');
-  assert(
-    entries.some((entry) => entry.name === folder && entry.type === 'dir') &&
-      regular(await contents(prefix + folder), filename),
-    `Babashka needs a regular file at ${babashkaEntry}.`,
-  );
+  const { python, babashka } = contract.implementations;
+  let metadata;
+  if (python) {
+    assert(
+      regular(entries, 'pyproject.toml') && regular(entries, python.entry),
+      'pyproject.toml and extension.py must be files in the selected folder; set Project folder for a monorepo.',
+    );
+    metadata = manifestMetadata(await textFile('pyproject.toml'));
+    for (const key of ['name', 'version', 'description', 'category'])
+      assert(contract[key] === metadata[key], `vis-extension.json ${key} must match pyproject.toml.`);
+  } else {
+    const { name, version, description, category } = contract;
+    metadata = {
+      name, version, description, category, tags: [], requires_python: '',
+      dependencies: [], source_paths: [], skills: [],
+    };
+  }
+  if (babashka) {
+    const files = entries.some((entry) => entry.name === 'babashka' && entry.type === 'dir')
+      ? await contents(prefix + 'babashka')
+      : [];
+    for (const path of new Set(['babashka/bb.edn', babashka.entry]))
+      assert(regular(files, path.split('/')[1]), `Babashka needs a regular file at ${path}.`);
+  }
   const skills = (contract.skills ?? []).map(skillPath);
   assert(new Set(skills).size === skills.length, 'vis-extension.json repeats a skills directory.');
   assert(
@@ -387,7 +397,7 @@ export async function inspectRepository(source, env, guard) {
   const version = releaseVersion(metadata.version);
   assert(
     ['v' + metadata.version, metadata.name + '/v' + metadata.version].includes(release.tag_name),
-    'Release tag must match project.version: vVERSION or PACKAGE-NAME/vVERSION.',
+    'Release tag must match the package version: vVERSION or PACKAGE-NAME/vVERSION.',
   );
   Object.assign(metadata, version, {
     release_tag: release.tag_name,
@@ -420,7 +430,7 @@ export async function inspectRepository(source, env, guard) {
     subdirectory,
     revision: sha,
     source_url: repository_url + '/tree/' + sha + (subdirectory ? '/' + encoded(subdirectory) : ''),
-    manifest_url: repository_url + '/blob/' + sha + '/' + encoded(prefix + 'pyproject.toml'),
+    manifest_url: repository_url + '/blob/' + sha + '/' + encoded(prefix + (python ? 'pyproject.toml' : 'vis-extension.json')),
     readme_url: readme
       ? repository_url + '/blob/' + sha + '/' + encoded(prefix + readme.name)
       : null,
