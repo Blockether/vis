@@ -71,8 +71,8 @@
                 locator "extension.py#opaque/../value"
                 seen (atom [])]
             (edit-contract! source #(assoc % "implementations" {"toy-extension" locator}))
-            (binding [packages/*registry* (atom {"toy-extension" {"roles" ["extension"]}
-                                                "session-only" {"roles" ["session"]}})]
+            (binding [packages/*registry* (atom {"toy-extension" {"1.0.0" {"version" "1.0.0" "roles" ["extension"]}}
+                                                "session-only" {"1.0.0" {"version" "1.0.0" "roles" ["session"]}}})]
               (with-redefs [packages/tool! (fn [id op data _]
                                              (swap! seen conj [id op (get data "implementation")])
                                              (case op
