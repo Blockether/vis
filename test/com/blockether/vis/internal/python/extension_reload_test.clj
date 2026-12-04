@@ -12,6 +12,14 @@
 
 (def ^:private stop-worker! worker/stop-worker!)
 
+(def ^:private fixture-declaration
+  {"contract_version" 2
+   "runtime" "python"
+   "name" "fixture"
+   "description" "Test snapshot retention."
+   "tools" []
+   "implementations" {"python" {"entry" "extension.py"}}})
+
 (set-ns-context!
   [(around-each [f]
      (with-redefs-fn {#'pyx/session-contexts (atom {})
@@ -28,7 +36,7 @@
                       #'worker/close-session! (constantly nil)
                       #'pyx/callable-site (constantly {:identity :fixture})
                       #'pyx/session-callable (constantly :fixture)
-                      #'pyx/evaluate-extension! (constantly {})}
+                      #'pyx/evaluate-extension! (constantly fixture-declaration)}
        f))])
 
 (defn- with-entry
@@ -47,7 +55,7 @@
   "Resolve the session's callable without starting a Python process."
   []
   (try (#'pyx/session-call-target "fixture" {:python-context ::sandbox} ::source identity)
-       (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
+       (catch clojure.lang.ExceptionInfo e (or (:type (ex-data e)) (throw e)))))
 
 (defn- retire-source!
   "Remove the old loader entry and retire its registration."
