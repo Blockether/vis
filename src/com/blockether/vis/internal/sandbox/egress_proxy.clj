@@ -205,16 +205,15 @@
                          (str/replace "*" ".*"))
                      "$"))))
 
-;; Cache the compiled pattern, never the result of an egress decision.
+;; Cache only the glob string and its pattern. A live policy can hold session callbacks.
 (def ^:private path-pattern
-  (util/bounded-memoize (fn [_policy pat] (glob->re pat))
-                        256 1048576 (fn [[policy pat] _]
-                                      (+ (util/string-chars policy) (count (str pat))))))
+  (util/bounded-memoize (fn [glob] (glob->re glob))
+                        256 1048576 (fn [[glob] _] (count glob)) first))
 
 (defn- path-matches?
-  [policy pat path]
+  [pat path]
   (or (nil? pat) (= pat "*") (= pat "**")
-      (boolean (re-matches (path-pattern policy pat) (str path)))))
+      (boolean (re-matches (path-pattern (str pat)) (str path)))))
 
 (defn- rule-for-host
   "The matching rule with the longest host string. The first rule wins a tie."
@@ -230,7 +229,7 @@
       best)))
 
 (defn- method-path-ok?
-  [policy rule method path]
+  [rule method path]
   (let [methods
         (get rule "methods")
 
@@ -243,7 +242,7 @@
         (contains? methods method)
         (boolean (some (fn [a]
                          (and (or (= (get a "method") "*") (= (get a "method") method))
-                              (path-matches? policy (get a "path") path)))
+                              (path-matches? (get a "path") path)))
                        allow)))))
 
 (defn- port-ok?
@@ -266,7 +265,7 @@
                        {:allow? false :reason (str "port " port " not allowed for host " host)}
                        (nil? method) {:allow? true} ; CONNECT/SOCKS: host+port only
                        :else (let [m (str/upper-case (str method))]
-                               (if (or (nil? rule) (method-path-ok? policy rule m path))
+                               (if (or (nil? rule) (method-path-ok? rule m path))
                                  {:allow? true}
                                  {:allow? false
                                   :reason

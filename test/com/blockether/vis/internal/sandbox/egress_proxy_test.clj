@@ -1201,7 +1201,10 @@
         (expect (:allow? (ep/decide {:rules [exact wildcard]} "GET" "a.b" "/" 80)))))
   (it "reuses only the compiled pattern and reads the current deny and allow rules"
       (let [domain (str (random-uuid) ".example")
-            glob "/v1/**/file?.json"
+            prefix (str "/cache-" (random-uuid))
+            glob (str prefix "/**/file?.json")
+            allowed-path (str prefix "/a/b/file1.json")
+            denied-path (str prefix "/a/b/file1xjson")
             rule {"host" domain "allow" [{"method" "GET" "path" glob}]}
             policy {:rules [rule]}
             compiled (atom [])
@@ -1210,17 +1213,16 @@
                                   (swap! compiled conj pattern)
                                   (glob->re pattern))]
           (dotimes [_ 2]
-            (expect (:allow? (ep/decide policy "GET" domain "/v1/a/b/file1.json")))
-            (expect (not (:allow? (ep/decide policy "GET" domain "/v1/a/b/file1xjson"))))
-            (expect (not (:allow? (ep/decide policy "POST" domain "/v1/a/b/file1.json")))))
+            (let [env (atom [])
+                  live (assoc policy :network-filters-fn (fn [] @env))]
+              (expect (:allow? (ep/decide live "GET" domain allowed-path)))
+              (expect (not (:allow? (ep/decide live "GET" domain denied-path))))
+              (expect (not (:allow? (ep/decide live "POST" domain allowed-path))))))
           (expect (= [glob] @compiled))
-          (let [changed (assoc policy :allowed-domains [domain])]
-            (expect (:allow? (ep/decide changed "GET" domain "/v1/a/b/file1.json")))
-            (expect (= [glob glob] @compiled)))
           (let [denied (assoc policy :denied-domains [domain])]
             (dotimes [_ 2]
-              (expect (not (:allow? (ep/decide denied "GET" domain "/v1/a/b/file1.json")))))
-            (expect (= [glob glob] @compiled))))))
+              (expect (not (:allow? (ep/decide denied "GET" domain allowed-path)))))
+            (expect (= [glob] @compiled))))))
   (it "evicts old path patterns when the cache fills"
       (let [base (str "/cache-" (random-uuid) "/")
             target (str base "*")
@@ -1231,9 +1233,9 @@
                                   (when (= target pattern) (swap! compiled inc))
                                   (glob->re pattern))]
           (dotimes [_ 2]
-            (expect (#'ep/path-matches? {} target path)))
+            (expect (#'ep/path-matches? target path)))
           (expect (= 1 @compiled))
           (dotimes [i 256]
-            (#'ep/path-matches? {} (str base i) path))
-          (expect (#'ep/path-matches? {} target path))
+            (#'ep/path-matches? (str base i) path))
+          (expect (#'ep/path-matches? target path))
           (expect (= 2 @compiled))))))
