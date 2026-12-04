@@ -220,6 +220,17 @@
         (expect (some #(str/includes? (:detail %) "history_id=? AND sequence>?") plan))
         (expect (= (db/db-activity-page store sid aid {:after (get-in page [:history :next-after]) :limit 2})
                    (db/db-activity-page store sid aid {:q "Read record" :after (get-in page [:history :next-after]) :limit 2}))))
+      (let [query! sqlite/query!
+            batches (atom [])
+            page (with-redefs [sqlite/query! (fn [store query]
+                                              (let [rows (query! store query)]
+                                                (when (= :activity_invocation (:from query))
+                                                  (swap! batches conj (count rows)))
+                                                rows))]
+                   (db/db-activity-page store sid aid {:q "Outcome 299" :limit 2}))]
+        (expect (= [(last ids)] (mapv :id (:rows page))))
+        (expect (= 300 (reduce + @batches)))
+        (expect (= [32 268] @batches)))
       ;; A search page holds the first matches across keyset reads.
       (let [found (mapv :id (:rows (db/db-activity-page store sid aid {:q "Record 2"})))]
         (expect (< 11 (count found)))

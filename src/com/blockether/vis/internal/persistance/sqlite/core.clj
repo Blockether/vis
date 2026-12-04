@@ -240,7 +240,7 @@
   (activity-search-text? (:rows (activity/presentation (assoc activity/empty-state :rows [row])))
                          needle))
 
-(def ^:private ^:const activity-search-chunk-rows
+(def ^:private activity-search-chunk-rows
   "Most stored rows that one search task decodes and matches."
   256)
 
@@ -375,18 +375,29 @@
            :order-by [[:sequence :asc]]
            :limit limit}))
 
-(def ^:private activity-search-read-size 32)
+(def ^:private activity-search-first-read 32)
+(def ^:private activity-search-max-read 1024)
+
+(defn- activity-search-rows
+  "Read more rows on demand. Only the reader uses the snapshot connection."
+  [db history cursor]
+  (lazy-seq
+    (let [batch (activity-page-rows db history cursor activity-search-max-read)]
+      (if (= (count batch) activity-search-max-read)
+        (concat batch (activity-search-rows db history (:sequence (peek batch))))
+        batch))))
 
 (defn- activity-search-page
-  "Find up to `limit` matches and one extra on the same read snapshot."
+  "Find up to `limit` matches and one extra on the same read snapshot.
+   Finish the small first batch before reading more. For sparse searches,
+   keep the decode tasks full across SQL batches."
   [db history after q limit]
-  (loop [cursor after
-         found []]
-    (let [batch (activity-page-rows db history cursor activity-search-read-size)
-          matches (into found (activity-search-records batch q (- (long limit) (count found))))]
-      (if (or (< (count batch) activity-search-read-size) (< (long limit) (count matches)))
-        matches
-        (recur (:sequence (peek batch)) matches)))))
+  (let [batch (activity-page-rows db history after activity-search-first-read)
+        found (activity-search-records batch q limit)]
+    (if (or (< (count batch) activity-search-first-read) (< limit (count found)))
+      found
+      (into found (activity-search-records (activity-search-rows db history (:sequence (peek batch)))
+                                           q (- (long limit) (count found)))))))
 
 (def ^:private activity-first-records-sql
   "The visible records of each history up to one past the page row limit, in order.
