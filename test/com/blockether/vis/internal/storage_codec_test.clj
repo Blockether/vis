@@ -2,6 +2,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.storage-codec :as codec]
             [com.blockether.vis.internal.zstd :as zstd]
             [lazytest.core :refer [defdescribe expect it]])
@@ -38,23 +39,34 @@
                        frame
                        (codec/encode value)
 
-                       raw
-                       (json/read-json (String. ^bytes (zstd/decompress frame 5 Integer/MAX_VALUE)
-                                                StandardCharsets/UTF_8))
+                       text
+                       (String. ^bytes (zstd/decompress frame 5 Integer/MAX_VALUE) StandardCharsets/UTF_8)
 
                        fixture
-                       (json/read-json (slurp (io/resource
-                                                "vis-contract/fixtures/storage-codec.json")))
+                       (slurp (io/resource "vis-contract/fixtures/storage-codec.json"))
 
                        restored
                        (codec/decode frame)]
 
                    (expect (codec/framed? frame))
-                   (expect (document/valid? "codec" raw))
-                   (expect (= fixture raw))
+                   (expect (document/valid? "codec" (json/read-json text)))
+                   (expect (= fixture (str text "\n")))
                    (expect (= (codec/json-document value) (codec/json-document restored)))
                    (expect (= (meta value) (meta restored)))
                    (expect (Arrays/equals ^bytes (get-in value [:context "bytes"])
                                           ^bytes (get-in restored [:context "bytes"])))
                    (expect (= (:collections value) (:collections restored)))
-                   (expect (= (:status value) (:status restored))))))
+                   (expect (= (:status value) (:status restored)))))
+              (it "serializes each nested sort key once without changing the order"
+                  (let [items (mapv (fn [n] [n {"nested" [n "x"]}]) (range 64))
+                        writer wire/canonical-json-str
+                        calls (atom 0)]
+                    (doseq [value [(set items) (zipmap items (reverse items))]]
+                      (let [encoded (with-redefs [wire/canonical-json-str (fn [x] (swap! calls inc) (writer x))]
+                                      (codec/json-document value))
+                            tagged (get (json/read-json encoded) "value")
+                            entries (get tagged "value")]
+                        (expect (= 65 @calls))
+                        (expect (= (vec (sort-by writer entries)) entries))
+                        (expect (= value (codec/decode (codec/encode value))))
+                        (reset! calls 0))))))

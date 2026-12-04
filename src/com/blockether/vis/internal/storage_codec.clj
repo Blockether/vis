@@ -34,6 +34,16 @@
 
 (declare pack-value unpack-value)
 
+(defn- sort-packed
+  "Sort packed items by JSON. Compute the key of each item once."
+  [pack items]
+  (if (< (count items) 2)
+    (mapv pack items)
+    (->> items
+         (map (fn [item] (let [packed (pack item)] [(wire/canonical-json-str packed) packed])))
+         (sort-by first)
+         (mapv second))))
+
 (defn- pack-map
   [m]
   (let [pairs
@@ -57,11 +67,7 @@
         (if (and (empty? keywords) (not (contains? object "$vis")))
           object
           (tagged "map" {"keys" (sort keywords) "object" object})))
-      (tagged "entries"
-              (vec (sort-by wire/canonical-json-str
-                            (map (fn [[k v]]
-                                   [(pack-value k) (pack-value v)])
-                                 m)))))))
+      (tagged "entries" (sort-packed (fn [[k v]] [(pack-value k) (pack-value v)]) m)))))
 
 (defn- pack-value
   [x]
@@ -101,7 +107,7 @@
         (sorted? x) (tagged (if (set? x) "sorted-set" "sorted-map")
                             (if (set? x) (mapv pack-value x) (pack-map x)))
         (map? x) (pack-map x)
-        (set? x) (tagged "set" (vec (sort-by wire/canonical-json-str (map pack-value x))))
+        (set? x) (tagged "set" (sort-packed pack-value x))
         (vector? x) (mapv pack-value x)
         (sequential? x) (tagged "list" (mapv pack-value x))
         :else (throw (ex-info (str "Value has no store codec: " (.getName (class x)))
