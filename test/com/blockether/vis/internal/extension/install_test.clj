@@ -235,6 +235,33 @@
                 (expect (= "1.0.0" (get (install/change-babashka! :rollback repository (assoc options :version "1.0.0")) "version")))
                 (expect (= [sha next-sha sha] @requests))
                 (expect (empty? (install/installed "python" target)))))))))
+  (it "selects a bare repository slug even when a local checkout has the same path"
+      (let [^Path root (.toPath (.getCanonicalFile (io/file ".")))
+            owner (Files/createTempDirectory root "vis-slug-" attributes)]
+        (try
+          (let [local (copy-greeter! (io/file (.toFile owner) "greeter"))
+                slug (str (.getFileName owner) "/greeter")
+                repository (str "https://github.com/" slug)
+                listing (str "https://vis.blockether.com/extensions/" slug)
+                release {"repository_url" repository "subdirectory" "" "revision" sha
+                         "name" "vis-greeter" "version" "1.0.0" "prerelease" false}
+                opts (assoc (request local (io/file (.toFile owner) "installed")) :runtime "python")]
+            (with-redefs-fn {#'runtime/descriptors (runtimes "python")
+                             #'install/catalog-releases! (fn [url folder]
+                                                          (expect (= [repository ""] [url folder]))
+                                                          [release])
+                             #'install/checkout! (fn [_ _ path]
+                                                   (doseq [name ["vis-extension.json" "extension.py"]]
+                                                     (io/copy (io/file greeter name) (io/file path name))))
+                             #'python/install-package! (fn [source args] [source (:revision args)])}
+              (fn []
+                (doseq [source [slug repository listing]]
+                  (expect (= [repository sha] (install/install! (assoc opts :source source))) source))
+                (expect (= [(.getCanonicalPath local) nil]
+                           (install/install! (assoc opts :source (str "./" slug)))))
+                (expect (= "Select a revision or version only for GitHub sources."
+                           (message #(install/install! (assoc opts :source (str "./" slug) :revision sha))))))))
+          (finally (#'install/delete-tree! owner)))))
   (it "verifies an approved release before the Python installer receives its commit"
       (with-test-directory
         (fn [directory]

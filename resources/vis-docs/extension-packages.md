@@ -278,8 +278,8 @@ The steps below use the default Python runtime.
    ```
 
    You can also pass `./greeter/vis-extension.json` or `./greeter/pyproject.toml`. For a local
-   relative path, start with `./`. To select GitHub without ambiguity, use the full HTTPS repository
-   URL.
+   relative path, start with `./`. A bare `owner/repository` selects GitHub even if a local directory
+   has the same path.
 
 2. Run `vis-agent extension list` from your project directory. The list shows `vis-greeter` at
    version `1.0.0`.

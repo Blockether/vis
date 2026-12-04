@@ -392,6 +392,10 @@
 
 (defdescribe
   extension-install-command-test
+  (it "explains how to select a local checkout instead of a GitHub slug"
+      (let [help (with-out-str (#'main/fast-help-dispatched? false ["extension" "install" "--help"]))]
+        (expect (str/includes? help "owner/repository"))
+        (expect (str/includes? help "Start a local relative path with ./"))))
   (it
     "passes string-keyed CLI arguments to the package installer"
     ;; Native installation rejected --trust because keyword destructuring discarded parsed flags.

@@ -43,20 +43,37 @@
     (and (string? value) (document/valid? "extension" "relative_path" value)) value
     :else (fail! "Use a portable project folder inside the repository.")))
 
+(def ^:private listing-prefix "https://vis.blockether.com/extensions/")
+(def ^:private repository-pattern
+  #"(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100})(?:/(.*))?")
+
+(defn- repository-name
+  [repo]
+  (let [name (some-> repo (str/replace #"\.git$" ""))]
+    (when (and (seq name) (not (#{"." ".."} name))) name)))
+
+(defn- remote-source?
+  [source]
+  (or (str/starts-with? source listing-prefix)
+      (str/starts-with? source "https://github.com/")
+      (let [[_ _ repo suffix] (re-matches repository-pattern source)]
+        ;; A bare slug is never a local path, even if a directory exists.
+        (and (repository-name repo) (re-matches #"/*" (or suffix ""))))))
+
 (defn- repository-source!
   [source subdirectory]
-  (let [source (if (str/starts-with? source "https://vis.blockether.com/extensions/")
+  (let [source (if (str/starts-with? source listing-prefix)
                  (let [^URI uri (try (URI/create source)
                                 (catch IllegalArgumentException _ (fail! "Use a valid Extension Center listing URL.")))]
                    (when (or (.getRawQuery uri) (.getRawFragment uri) (re-find #"(?i)%2f" (.getRawPath uri)))
                      (fail! "Use an Extension Center listing without a query or fragment."))
                    (subs (.getPath uri) (count "/extensions/")))
                  source)
-        [_ owner repo suffix] (re-matches #"(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100})(?:/(.*))?" source)
-        repo (some-> repo (str/replace #"\.git$" ""))
+        [_ owner repo suffix] (re-matches repository-pattern source)
+        repo (repository-name repo)
         folder (folder! (some-> suffix (str/replace #"/+$" "")))
         explicit (folder! subdirectory)]
-    (when-not (and owner (seq repo) (not (#{"." ".."} repo)))
+    (when-not repo
       (fail! "Use a GitHub owner/repository or Extension Center listing."))
     (when (and (seq folder) (seq explicit) (not= folder explicit))
       (fail! "Name the project folder once, in the source or with --subdirectory."))
@@ -418,11 +435,12 @@
     (fail! "Use a full lowercase Git commit SHA."))
   (when (and revision version) (fail! "Choose --revision or --version, not both."))
   (when-not (and (string? source) (not (str/blank? source))) (fail! "Give an extension source."))
-  (let [input (.getCanonicalFile (io/file (paths/expand-home source)))
-        destination (.getCanonicalFile (io/file (or override-directory (directory scope))))
-        local (cond (.isDirectory input) input
-                    (and (.isFile input) (#{"vis-extension.json" "pyproject.toml"} (.getName input)))
-                    (.getParentFile input))
+  (let [destination (.getCanonicalFile (io/file (or override-directory (directory scope))))
+        local (when-not (remote-source? source)
+                (let [input (.getCanonicalFile (io/file (paths/expand-home source)))]
+                  (cond (.isDirectory input) input
+                        (and (.isFile input) (#{"vis-extension.json" "pyproject.toml"} (.getName input)))
+                        (.getParentFile input))))
         [repository folder] (if local [nil (folder! subdirectory)] (repository-source! source subdirectory))
         _ (when (and local (or revision version)) (fail! "Select a revision or version only for GitHub sources."))
         release (when (and repository (not revision)) (approved-release! repository folder version))

@@ -2971,7 +2971,7 @@
      :kind :positional
      :type :string
      :required true
-     :doc "Catalog identifier owner/repository[/folder], HTTPS URL, vis-extension.json or directory."}
+     :doc "Catalog identifier owner/repository[/folder], HTTPS URL, vis-extension.json or directory. Start a local relative path with ./"}
     {:name "trust"
      :kind :flag
      :type :boolean
