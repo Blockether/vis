@@ -14,14 +14,12 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.services :as services]
-            [com.blockether.vis.internal.extension.worker-protocol-test :as protocol-test]
             [com.blockether.vis.internal.loop.iteration :as iteration]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.gateway.client :as gateway-client]
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -38,19 +36,7 @@
 
 (def ^:private greeter (io/file "test/resources/extensions/babashka-v1"))
 
-(defn- test-binary
-  []
-  (let [name (if (str/starts-with? (System/getProperty "os.name") "Windows") "bb.exe" "bb")]
-    (if-let [archive (runtime-fixture/archive "babashka")]
-      (let [adapter (runtime/new-variant babashka/adapter nil)]
-        (io/file (runtime/install! adapter {:archive archive}) name))
-      (some (fn [dir]
-              (let [file (io/file dir name)]
-                (when (and (.isAbsolute file) (.canExecute file)) file)))
-            (str/split (or (System/getenv "PATH") "")
-                       (re-pattern (java.util.regex.Pattern/quote File/pathSeparator)))))))
-
-(def ^:private binary (delay (test-binary)))
+(def ^:private archive (runtime-fixture/pinned-archive "babashka"))
 
 (defn- install-fixture!
   [source store]
@@ -122,10 +108,10 @@
           (get (document/schema-document "extension-host") "x-vis-services")
 
           {:strs [bind services]}
-          (json/read-json (slurp (runtime-fixture/source-file "babashka" "src/extension-services.json")))
+          (json/read-json (slurp (runtime-fixture/pinned-source-file "babashka" "src/extension-services.json")))
 
           sdk
-          (slurp (runtime-fixture/source-file "babashka" "src/extension_sdk.bb"))
+          (slurp (runtime-fixture/pinned-source-file "babashka" "src/extension_sdk.bb"))
 
           actual
           (into #{} (map second) (re-seq #"\(call! :([a-z-]+)\b" sdk))
@@ -149,8 +135,8 @@
 (defdescribe
   babashka-worker
   (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
-    (it "has the staged Babashka binary" (expect (some? @binary))))
-  (when @binary
+    (it "has the staged Babashka binary" (expect (some? archive))))
+  (when archive
     (around-each [f]
                  (let [tmp (.toFile (Files/createTempDirectory "vis-test-bb-ext-"
                                                                (make-array FileAttribute 0)))]
@@ -158,7 +144,7 @@
                              *package* tmp
                              packages/*registry* (atom {})]
 
-                     (try (#'protocol-test/stage-runtime! tmp @binary)
+                     (try (packages/register! (runtime-fixture/unpack! archive (io/file tmp "runtime")))
                           (doseq [path ["vis-extension.json" "babashka/bb.edn"
                                         "babashka/src/vis_greeter/core.clj"]]
                             (let [file (io/file tmp path)]

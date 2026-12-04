@@ -105,7 +105,7 @@
                     python/install-package! (fn [& _] (throw (AssertionError. "Unexpected legacy call")))]
         (expect (str/includes? (message #(install/install! {:source "absent" :runtime "python" :trust true}))
                                "not available for extensions"))))
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it "refuses paths that leave the package during the confined files operation"
         (with-test-directory
           (fn [directory]
@@ -165,7 +165,7 @@
                 (expect (not (.exists (io/file scope "1.1.0"))))
                 (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
                 (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it "prepares a cold Maven dependency through the install proxy"
         (with-test-directory
           (fn [directory]

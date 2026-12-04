@@ -217,7 +217,7 @@
     (try
       ;; Use the staged executable with the pinned guest sources.
       (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
-        (io/copy (runtime-fixture/source-file "babashka" (str "src/" source)) (io/file installed source)))
+        (io/copy (runtime-fixture/pinned-source-file "babashka" (str "src/" source)) (io/file installed source)))
       (spit sample-file "first\nsecond\nthird\n")
       (with-redefs [guest/handler (fn [ctx tool]
                                   (if (= "fixture_error" tool)
@@ -279,8 +279,8 @@
 (defdescribe contract-frames
   (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
     (it "has the staged executable for this host"
-        (expect (some? (runtime-fixture/archive "babashka")))))
-  (when-let [archive (runtime-fixture/archive "babashka")]
+        (expect (some? (runtime-fixture/pinned-archive "babashka")))))
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it "accepts the frames that a Babashka worker and the host exchange"
         (let [outbound (atom [])
               inbound (atom [])]
@@ -447,7 +447,7 @@
 
 (defdescribe
   scoped-babashka-tools
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it
       "applies session access to grep roots and files in the sandbox"
       (with-scoped-search
@@ -457,7 +457,7 @@
 
             (try
               (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
-                (io/copy (runtime-fixture/source-file "babashka" (str "src/" source))
+                (io/copy (runtime-fixture/pinned-source-file "babashka" (str "src/" source))
                          (io/file installed source)))
               (let [context (runtime/start! adapter {:environment env :bindings bindings})]
                 (try

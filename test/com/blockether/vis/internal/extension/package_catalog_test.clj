@@ -59,7 +59,7 @@
 
 (defdescribe
   babashka-session-packages
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it "binds installed Babashka contributions before a session starts"
         (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-catalog-"
                                                            (make-array FileAttribute 0)))

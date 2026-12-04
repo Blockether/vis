@@ -20,7 +20,7 @@
            [java.nio.file.attribute FileAttribute]))
 
 (defn- executable []
-  (if-let [archive (runtime-fixture/archive "babashka")]
+  (if-let [archive (runtime-fixture/pinned-archive "babashka")]
     (let [adapter (runtime/new-variant babashka/adapter nil)]
       (io/file (runtime/install! adapter {:archive archive}) "bb"))
     (some (fn [dir]
@@ -35,7 +35,7 @@
     (doseq [name ["bb.edn" "vis-runtime.json" "package_tool.clj"
                   "extension_worker.clj" "extension_bindings.clj"
                   "extension_sdk.bb" "extension_ui.bb"]]
-      (io/copy (runtime-fixture/source-file "babashka"
+      (io/copy (runtime-fixture/pinned-source-file "babashka"
                                               (case name
                                                 "vis-runtime.json" name
                                                 "extension_ui.bb" (str "generated/" name)

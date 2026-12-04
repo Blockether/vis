@@ -663,13 +663,13 @@
                (checkpoint/delete-tree! root)))))
 
 (defdescribe file-primitives
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it "runs the shared file primitives with one raw request per Babashka call"
         (check-raw-file-primitives! archive))))
 
 (defdescribe
   babashka-sdk
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it "keeps the shared file cases in the Babashka sandbox"
         (check-file-cases! archive))
     (it "reads the same windows as Python with one call per Babashka window"
@@ -845,7 +845,7 @@
                (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
 
 (defdescribe log-window-parity
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it "reads byte-equal shell log windows in both guests"
         (let [dir (.toFile (Files/createTempDirectory "vis-log-windows-" (make-array FileAttribute 0)))
               router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"

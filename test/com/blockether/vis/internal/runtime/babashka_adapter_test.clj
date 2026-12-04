@@ -130,7 +130,7 @@
 
 (defdescribe
   adapter-wire
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
     (it "exchanges structured callbacks and keeps tool errors separate from transport errors"
         (let [text "a\n\"\\é"
               requests (atom [])
