@@ -1422,7 +1422,7 @@
 ;; clamp lives in `attachment-audience`, the one funnel every gate reads.
 (defdescribe
   human-only-documents-test
-  "PDF, HTML and CSV attachments are for the human, whatever audience was asked for."
+  "PDF and HTML are for people only. A model-only table stays private."
   (it "names the document media types and ignores charset parameters"
       (expect (attachments/human-only-media-type? "application/pdf"))
       (expect (attachments/human-only-media-type? "text/html"))
@@ -1445,6 +1445,13 @@
       (expect (attachments/hidden-from-model? {:media-type "text/html" :audience "model"}))
       (expect (not (attachments/hidden-from-user? {:media-type "application/pdf"
                                                    :audience "model"}))))
+  (it "names a model-only table instead of sending it as an image"
+      (doseq [media-type [" APPLICATION/X-CSV; charset=UTF-8" "text/tsv"]]
+        (let [attachment {:path "/tmp/table" :media-type media-type :audience "model"}
+              {:keys [attached skipped]} (attachments/wire-images [attachment] {:vision? true})]
+          (expect (attachments/hidden-from-user? attachment))
+          (expect (empty? attached))
+          (expect (:readable-blind? (first skipped))))))
   (it "names the document to the model instead of sending it, even with vision"
       (let [{:keys [attached skipped]}
             (attachments/wire-images

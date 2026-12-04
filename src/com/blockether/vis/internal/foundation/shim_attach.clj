@@ -877,8 +877,7 @@
    "__vis_get_attachment__" (attachment-read-tool
                               'get_attachment
                               (fn [target version]
-                                (json/write-json-str
-                                  (locate-attachment "get_attachment" target version))))
+                                (wire/json-str (locate-attachment "get_attachment" target version))))
    "__vis_read_attachment__"
    (attachment-read-tool
      'read_attachment

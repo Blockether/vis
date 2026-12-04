@@ -1,5 +1,8 @@
 (ns com.blockether.vis.internal.runtime.guest-services-test
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.internal.foundation.mpl-capture :as mpl]
+            [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.runtime.guest-discovery :as discovery]
             [com.blockether.vis.internal.runtime.guest-display :as display]
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
@@ -126,6 +129,38 @@
                    (expect (str/includes? (get-in public ["returns" "description"] "")
                                           "line range"))
                    (expect (not-any? #(contains? public %) ["name" "signature"])))))
+
+(defdescribe
+  attachment-services
+  (it "returns the canonical descriptor keys to a runtime package"
+      (let [row (attach/attachment-descriptor {:id "stored-chart" :filename "chart.png" :media-type "image/png"})
+            handlers (into {} (map (juxt :id :handler)) (services/bindings (constantly {}) [] "example" nil))]
+        (binding [mpl/*attachment-reader* {:list (constantly [row])}]
+          (let [reply ((handlers "session.get_attachment") {"target" "stored-chart"})]
+            (expect (document/valid-json? "runtime" "guest_value" reply))
+            (expect (false? (get reply "is_pending")))
+            (expect (= "image/png" (get reply "media_type")))
+            (expect (not (contains? reply "is-pending")))))))
+  (it "keeps model-only table attachments readable without transcript text"
+      (let [handlers (into {} (map (juxt :id :handler)) (services/bindings (constantly {}) [] "example" nil))]
+        (doseq [[filename data] [["chart.csv" "Y29sLHZhbHVlCnJvdywxCg=="]
+                                 ["chart.tsv" "Y29sCXZhbHVlCnJvdwkxCg=="]]]
+          (binding [mpl/*attachment-sink* (atom [])
+                    mpl/*attachment-reader* nil]
+            (let [source {"base64" data}
+                  create (fn [options] ((handlers "session.attach") {"source" source "options" options}))
+                  reply (create {"filename" filename "audience" "model"})
+                  [recorded] (mpl/pending-attachments)
+                  target {"target" (:id recorded)}
+                  descriptor ((handlers "session.get_attachment") target)]
+              (expect (document/valid-json? "runtime" "print_envelope" reply))
+              (expect (= "model" (:audience recorded)))
+              (expect (= "model" (get-in reply ["value" "audience"])))
+              (expect (= "model" (get descriptor "audience")))
+              (expect (true? (get descriptor "is_pending")))
+              (expect (= data ((handlers "session.read_attachment") target)))
+              (expect (nil? (get reply "__vis_print__")))
+              (expect (str/includes? (get (create {"filename" filename}) "__vis_print__") "vis-table"))))))))
 
 (defdescribe
   discovery-services

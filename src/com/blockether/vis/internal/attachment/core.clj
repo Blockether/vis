@@ -1325,24 +1325,19 @@
    One word, three routes; there is no fourth and no second copy of this table."
   (set (get-in gateway-defs ["attachment_audience" "enum"])))
 
+(defn- base-media-type
+  [media-type]
+  (-> (str media-type) (str/split #";" 2) first str/trim str/lower-case))
+
 (defn human-only-media-type?
   "True when `media-type` names a file from [[human-only-media-types]]. Media-type
    parameters (`text/html; charset=utf-8`) are dropped before the lookup."
   [media-type]
-  (let [mt (-> (str media-type)
-               (str/trim)
-               (str/lower-case)
-               (str/split #";")
-               (first)
-               (str)
-               (str/trim))]
-    (contains? human-only-media-types mt)))
+  (contains? human-only-media-types (base-media-type media-type)))
 
 (defn model-blind-media-type?
-  "True when these bytes must never ride a request as an image block, whatever
-   audience the caller asked for: a [[human-only-media-type?]] file, or an
-   [[audio-media-type?]] recording. None is pixels, so the honest route is to keep
-   the bytes for the human and TELL the model the file is there."
+  "True for a [[human-only-media-type?]] file or an [[audio-media-type?]]
+   recording. Name the file to the model. Never send it as an image block."
   [media-type]
   (or (human-only-media-type? media-type) (audio-media-type? media-type)))
 
@@ -1360,10 +1355,14 @@
                       {:type ::invalid-audience :audience value})))))
 
 (defn attachment-audience
-  "The requested audience, or `user` for artifacts that the model cannot receive."
-  [attachment]
-  (let [audience (normalize-audience (:audience attachment))]
-    (if (model-blind-media-type? (:media-type attachment)) "user" audience)))
+  "Use `user` for media that cannot replay as an image. An explicit `model`
+   audience on a CSV or TSV file keeps it private and readable on demand."
+  [{:keys [audience media-type]}]
+  (let [audience (normalize-audience audience)
+        model-table? (when (= "model" audience)
+                       (let [base (base-media-type media-type)]
+                         (or (contains? csv-media-types base) (contains? tsv-media-types base))))]
+    (if (and (model-blind-media-type? media-type) (not model-table?)) "user" audience)))
 
 (defn hidden-from-model?
   "True when this attachment is for the HUMAN only (`audience=\"user\"`): shown in
@@ -1381,10 +1380,9 @@
   (= "user" (attachment-audience attachment)))
 
 (defn hidden-from-user?
-  "True when this attachment is for the MODEL only (`audience=\"model\"`): the
-   bytes ride the request and the human's transcript stays clean. The twin of
-   [[hidden-from-model?]], and the reason a run can gather evidence for itself
-   without burying the human in thumbnails it never asked to review."
+  "True when this attachment is for the model only (`audience=\"model\"`).
+   The human's transcript does not show it. Eligible images replay; the model
+   can open other files with `read_attachment`."
   [attachment]
   (= "model" (attachment-audience attachment)))
 
@@ -1693,15 +1691,15 @@
    with an imaging library instead of hunting for blocks that are not there.
 
    A HUMAN-ONLY row ([[hidden-from-model?]]) takes that same blind path even on a
-   vision model, and is checked FIRST: the caller asked for the bytes to stay
-   off the wire, and that beats every capability question."
+   vision model. The same applies to a media type that cannot replay as an image,
+   including a model-only CSV or TSV file."
   ([images] (wire-images images {}))
   ([images {:keys [vision?] :or {vision? true} :as opts}]
    (reduce
      (fn [acc {:keys [media-type] :as att}]
        (let [label (image-label att)]
          (cond
-           (hidden-from-model? att)
+           (or (hidden-from-model? att) (model-blind-media-type? media-type))
            (update acc
                    :skipped
                    conj

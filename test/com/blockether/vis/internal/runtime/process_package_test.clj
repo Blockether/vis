@@ -792,7 +792,11 @@
                        "print(next(page), [str(p) for p in page.pages(2)], page.all(1), sep='\\n')"
                        "del page" "image = attach('fixture.png', audience='user')"
                        "print(show_attachment(image)['filename'])"
+                       "assert get_attachment(image)['is_pending'] is True"
                        "print(get_attachment(image)['media_type'], len(read_attachment(image)))"
+                       "private = attach(b'Name,Count\\na,1\\n', 'private.csv', audience='model')"
+                       "assert get_attachment(private)['audience'] == 'model'"
+                       "assert read_attachment(private) == b'Name,Count\\na,1\\n'"
                        "print([row['filename'] for row in list_attachments('fixture.png')])"
                        "del image" "print(doc('show'))" "print(apropos('^show$'))"
                        "def a_helper(): return 42" "print(defs('a_helper'))" "try:"
@@ -849,7 +853,8 @@
               (expect (= (:stdout compiled) (:stdout packaged)))
               (expect (seq (:listing-view packaged)))
               (expect (= (:listing-view compiled) (:listing-view packaged)))
-              (expect (= ["fixture.png"] (mapv :filename (:attachments packaged))))
+              (expect (not (str/includes? (:stdout packaged) "vis-table")))
+              (expect (= ["fixture.png" "private.csv"] (mapv :filename (:attachments packaged))))
               (expect (= ["fixture.png"] (mapv :filename (:reinspect-attachments packaged))))
               (expect (= (images (:attachments compiled)) (images (:attachments packaged))))
               (expect (= (images (:reinspect-attachments compiled))

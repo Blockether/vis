@@ -6065,6 +6065,18 @@
             :audience "model"
             :size 10
             :base64 (b64 "MODEL-ONLY")}
+           {:kind "file"
+            :media-type "text/csv"
+            :filename "for-the-model.csv"
+            :audience "model"
+            :size 10
+            :base64 (b64 "MODEL-ONLY")}
+           {:kind "file"
+            :media-type "text/tab-separated-values"
+            :filename "for-the-model.tsv"
+            :audience "model"
+            :size 10
+            :base64 (b64 "MODEL-ONLY")}
            {:kind "image"
             :media-type "image/png"
             :filename "for-the-human.png"
