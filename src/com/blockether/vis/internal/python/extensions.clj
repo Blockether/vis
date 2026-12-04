@@ -511,6 +511,21 @@
        (sort)
        (vec)))
 
+(defn ^:no-doc sdk-state!
+  "Run a JSON KV operation for the current trusted extension."
+  [op {:strs [key value values]}]
+  (case op
+    "state-get" (state-get* key)
+    "state-set" (state-put!* key value)
+    "state-delete" (state-del!* key)
+    "state-keys" (state-keys*)
+    "state-items" (mapv (fn [k] [k (state-get* k)]) (state-keys*))
+    "state-update" (doseq [[k v] values] (state-put!* k v))
+    "state-clear" (do (aggregate/extension-delete-aggregate! (state-env) {:kind state-kind :scope :global}) nil)
+    "state-pop" (let [previous (state-get* key)]
+                    (state-del!* key)
+                    previous)))
+
 ;; Trusted extension context
 
 ;; Declared host environment (`vis.Extension(env=["NAME", ...])`)
@@ -818,7 +833,7 @@
                  "; pass the name py3 calls, such as `alias_name` or `alias.method`"))
              {:error :unknown-tool :tool tool})))
 
-(defn- call-tool!
+(defn ^:no-doc sdk-call-tool!
   "Run the tool `py3` binds as `tool` for a calling extension: a
    symbol by its name, or a handle of a sandbox shim through the
    `:ext.symbol/handles` of its door.
@@ -839,7 +854,10 @@
                           (:ext.symbol/binding entry))
                         usable)
           [ext entry arguments] (or (some (fn [[nm ext entry]]
-                                            (when (= tool nm) [ext entry python-host/call-args]))
+                                            (when (or (= tool nm)
+                                                       (= tool (str (extension/symbol-binding
+                                                                      ext (:ext.symbol/symbol entry)))))
+                                               [ext entry python-host/call-args]))
                                           named)
                                     (some (fn [[_ ext entry]]
                                             (when-let [handles (:ext.symbol/handles entry)]
@@ -849,7 +867,8 @@
                                     (throw (unknown-tool tool (map first named))))
           f (get (extension/wrap-extension ext session-env) (:ext.symbol/symbol entry))]
 
-      (binding [*suspended-contexts* (conj *suspended-contexts* sess)]
+      (binding [*suspended-contexts* (conj *suspended-contexts* sess)
+                 extension/*nested-tool-call?* true]
         (stringify-deep (apply f (arguments (plainify args) (plainify kwargs))))))))
 
 (defn- put!
@@ -895,7 +914,7 @@
             ""
             (str (.relativize root ^java.nio.file.Path project))))))))
 
-(defn- project-root-in
+(defn ^:no-doc project-root-in
   "Map an extension's project path onto a session root (#399)."
   [root project-path]
   (if (str/blank? project-path) root (str (io/file root project-path))))
@@ -1172,7 +1191,6 @@
             @loaded)
       label))
 
-
 (defn- callback-env
   "The env of an extension callback that the host starts later: the env at
    registration over `bound-session`, with session `sid` when one is given. Without a
@@ -1185,6 +1203,7 @@
 
       (nil? (:db-info merged))
       (assoc :db-info (persistance/db-shared-connection! (config/resolve-db-spec))))))
+
 (defn- call-session
   "The session of the call that runs now, as a string, or nil: the session of the
    current env, else the bound session. A global app has none."
@@ -1453,19 +1472,19 @@
     (put! g
           "__vis_host_state_get__"
           (fn [k]
-            (as-own-extension label #(state-get* k))))
+            (as-own-extension label #(sdk-state! "state-get" {"key" k}))))
     (put! g
           "__vis_host_state_put__"
           (fn [k v]
-            (as-own-extension label #(state-put!* k v))))
+            (as-own-extension label #(sdk-state! "state-set" {"key" k "value" v}))))
     (put! g
           "__vis_host_state_del__"
           (fn [k]
-            (as-own-extension label #(state-del!* k))))
+            (as-own-extension label #(sdk-state! "state-delete" {"key" k}))))
     (put! g
           "__vis_host_state_keys__"
           (fn []
-            (as-own-extension label state-keys*)))
+            (as-own-extension label #(sdk-state! "state-keys" nil))))
     (put! g
           "__vis_host_log__"
           (fn [level msg & _]
@@ -1484,7 +1503,7 @@
           "__vis_host_call_tool__"
           (fn [tool args kwargs]
             (let [tool (str tool)
-                  value (call-tool! sess tool args kwargs)]
+                  value (sdk-call-tool! sess tool args kwargs)]
               (if (= "bash" tool)
                 (admit-shell value "tool")
                 (python-host/seal-pages page-store (page-owner)
@@ -1498,7 +1517,7 @@
                 :language :python
                 :session (page-owner)
                 :page-store page-store
-                :python-tool (fn [tool args] (call-tool! sess tool args {}))}
+                :python-tool (fn [tool args] (sdk-call-tool! sess tool args {}))}
                request)))
     (put! g
           "__vis_host_shell__"

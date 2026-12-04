@@ -1647,6 +1647,8 @@
    runs later, after the block."
   nil)
 
+(def ^:dynamic ^:no-doc *nested-tool-call?* false)
+
 (defn current-extension-id
   []
   (some-> *current-extension*

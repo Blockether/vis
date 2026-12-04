@@ -1,0 +1,1170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/extension-host.json",
+  "title": "Trusted extension host services",
+  "description": "The host service table and the Babashka extension worker frames. Runtime mappings name SDK operations from sdk.json or host doors. A false mapping does not grant access. The Python gateway route and SDK catalogs own the wider route surface.",
+  "oneOf": [
+    {"$ref": "#/$defs/load_request"},
+    {"$ref": "#/$defs/call_request"},
+    {"$ref": "#/$defs/service_request"},
+    {"$ref": "#/$defs/reply"},
+    {"$ref": "#/$defs/error"}
+  ],
+  "x-vis-services": {
+    "grant": {
+      "payload": {"$ref": "#/$defs/grant_service/properties/payload"},
+      "result": {"$ref": "#/$defs/grant_service/properties/result"},
+      "runtime": {"python": {"declaration": "Extension.grant"}, "babashka": "declaration"},
+      "description": "Declare read or read-write paths for the extension jail. Python implements this as Extension grants."
+    },
+    "setting": {
+      "payload": {"$ref": "#/$defs/setting_service/properties/payload"},
+      "result": {"$ref": "#/$defs/setting_service/properties/result"},
+      "runtime": {"python": {"operations": ["Setting.get"], "doors": ["setting"]}, "babashka": true}
+    },
+    "env": {
+      "payload": {"$ref": "#/$defs/env_service/properties/payload"},
+      "result": {"$ref": "#/$defs/env_service/properties/result"},
+      "runtime": {"python": {"operations": ["context.env"], "doors": ["declare_env"]}, "babashka": true}
+    },
+    "host-env": {
+      "payload": {"$ref": "#/$defs/host-env_service/properties/payload"},
+      "result": {"$ref": "#/$defs/host-env_service/properties/result"},
+      "runtime": {"python": false, "babashka": true}
+    },
+    "hook-env": {
+      "payload": {"$ref": "#/$defs/hook-env_service/properties/payload"},
+      "result": {"$ref": "#/$defs/hook-env_service/properties/result"},
+      "runtime": {"python": {"operations": ["context.call_env"], "doors": ["call_env"]}, "babashka": true}
+    },
+    "caller": {
+      "payload": {"$ref": "#/$defs/caller_service/properties/payload"},
+      "result": {"$ref": "#/$defs/caller_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["Session.current"], "doors": ["bound_session"]},
+        "babashka": true
+      }
+    },
+    "workspace-root": {
+      "payload": {"$ref": "#/$defs/workspace-root_service/properties/payload"},
+      "result": {"$ref": "#/$defs/workspace-root_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["context.workspace_root"], "doors": ["workspace_root"]},
+        "babashka": true
+      }
+    },
+    "workspace-files": {
+      "payload": {"$ref": "#/$defs/workspace-files_service/properties/payload"},
+      "result": {"$ref": "#/$defs/workspace-files_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["context.workspace_files"], "doors": ["workspace_files"]},
+        "babashka": true
+      }
+    },
+    "project-root": {
+      "payload": {"$ref": "#/$defs/project-root_service/properties/payload"},
+      "result": {"$ref": "#/$defs/project-root_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["context.project_root"], "doors": ["project_root"]},
+        "babashka": true
+      }
+    },
+    "temp-dir": {
+      "payload": {"$ref": "#/$defs/temp-dir_service/properties/payload"},
+      "result": {"$ref": "#/$defs/temp-dir_service/properties/result"},
+      "runtime": {"python": false, "babashka": true}
+    },
+    "config": {
+      "payload": {"$ref": "#/$defs/config_service/properties/payload"},
+      "result": {"$ref": "#/$defs/config_service/properties/result"},
+      "runtime": {
+        "python": {
+          "operations": ["python.environment", "python.dependency_sync"],
+          "doors": ["python_environment", "python_dependency_sync"]
+        },
+        "babashka": true
+      },
+      "description": "Read python.environment or python.dependency_sync. The host rejects other keys."
+    },
+    "python-runtime": {
+      "payload": {"$ref": "#/$defs/python-runtime_service/properties/payload"},
+      "result": {"$ref": "#/$defs/python-runtime_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["python.runtime"], "doors": ["python_runtime"]},
+        "babashka": true
+      }
+    },
+    "state-dir": {
+      "payload": {"$ref": "#/$defs/state-dir_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-dir_service/properties/result"},
+      "runtime": {"python": false, "babashka": true}
+    },
+    "state-get": {
+      "payload": {"$ref": "#/$defs/state-get_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-get_service/properties/result"},
+      "runtime": {"python": {"operations": ["state.get"], "doors": ["state_get"]}, "babashka": true}
+    },
+    "state-set": {
+      "payload": {"$ref": "#/$defs/state-set_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-set_service/properties/result"},
+      "runtime": {"python": {"operations": ["state.set"], "doors": ["state_put"]}, "babashka": true}
+    },
+    "state-delete": {
+      "payload": {"$ref": "#/$defs/state-delete_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-delete_service/properties/result"},
+      "runtime": {"python": {"operations": ["state.delete"], "doors": ["state_del"]}, "babashka": true}
+    },
+    "state-keys": {
+      "payload": {"$ref": "#/$defs/state-keys_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-keys_service/properties/result"},
+      "runtime": {"python": {"operations": ["state.keys"], "doors": ["state_keys"]}, "babashka": true}
+    },
+    "state-items": {
+      "payload": {"$ref": "#/$defs/state-items_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-items_service/properties/result"},
+      "runtime": {"python": {"operations": ["state.items"]}, "babashka": true}
+    },
+    "state-clear": {
+      "payload": {"$ref": "#/$defs/state-clear_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-clear_service/properties/result"},
+      "runtime": {"python": {"operations": ["state.clear"]}, "babashka": true}
+    },
+    "state-pop": {
+      "payload": {"$ref": "#/$defs/state-pop_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-pop_service/properties/result"},
+      "runtime": {"python": {"operations": ["state.pop"]}, "babashka": true}
+    },
+    "state-update": {
+      "payload": {"$ref": "#/$defs/state-update_service/properties/payload"},
+      "result": {"$ref": "#/$defs/state-update_service/properties/result"},
+      "runtime": {"python": {"operations": ["state.update"]}, "babashka": true}
+    },
+    "tool-call": {
+      "payload": {"$ref": "#/$defs/tool-call_service/properties/payload"},
+      "result": {"$ref": "#/$defs/tool-call_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["tools.call", "tools.get"], "doors": ["call_tool"]},
+        "babashka": true
+      }
+    },
+    "ask": {
+      "payload": {"$ref": "#/$defs/ask_service/properties/payload"},
+      "result": {"$ref": "#/$defs/ask_service/properties/result"},
+      "runtime": {"python": false, "babashka": true},
+      "description": "Ask for one value or a confirmation. This Babashka compatibility service returns a masked answer only to the active call."
+    },
+    "ask-form": {
+      "payload": {"$ref": "#/$defs/ask-form_service/properties/payload"},
+      "result": {"$ref": "#/$defs/ask-form_service/properties/result"},
+      "runtime": {"python": {"operations": ["hitl.ask"], "doors": ["request_input"]}, "babashka": true}
+    },
+    "secret-reveal": {
+      "payload": {"$ref": "#/$defs/secret-reveal_service/properties/payload"},
+      "result": {"$ref": "#/$defs/secret-reveal_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["secrets.reveal"], "doors": ["reveal_secret"]},
+        "babashka": true
+      }
+    },
+    "secret-forget": {
+      "payload": {"$ref": "#/$defs/secret-forget_service/properties/payload"},
+      "result": {"$ref": "#/$defs/secret-forget_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["secrets.forget"], "doors": ["forget_secret"]},
+        "babashka": true
+      }
+    },
+    "attach": {
+      "payload": {"$ref": "#/$defs/attach_service/properties/payload"},
+      "result": {"$ref": "#/$defs/attach_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["Attachment.publish"], "doors": ["attach", "attach_reference"]},
+        "babashka": true
+      }
+    },
+    "attachment-list": {
+      "payload": {"$ref": "#/$defs/attachment-list_service/properties/payload"},
+      "result": {"$ref": "#/$defs/attachment-list_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["Attachment.list"], "doors": ["list_attachments"]},
+        "babashka": true
+      }
+    },
+    "attachment-get": {
+      "payload": {"$ref": "#/$defs/attachment-get_service/properties/payload"},
+      "result": {"$ref": "#/$defs/attachment-get_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["Attachment.get"], "doors": ["get_attachment"]},
+        "babashka": true
+      }
+    },
+    "attachment-read": {
+      "payload": {"$ref": "#/$defs/attachment-read_service/properties/payload"},
+      "result": {"$ref": "#/$defs/attachment-read_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["Attachment.read"], "doors": ["read_attachment"]},
+        "babashka": true
+      }
+    },
+    "attachment-show": {
+      "payload": {"$ref": "#/$defs/attachment-show_service/properties/payload"},
+      "result": {"$ref": "#/$defs/attachment-show_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["Attachment.show"], "doors": ["show_attachment"]},
+        "babashka": true
+      }
+    },
+    "process": {
+      "payload": {"$ref": "#/$defs/process_service/properties/payload"},
+      "result": {"$ref": "#/$defs/process_service/properties/result"},
+      "runtime": {"python": false, "babashka": true}
+    },
+    "shell": {
+      "payload": {"$ref": "#/$defs/shell_service/properties/payload"},
+      "result": {"$ref": "#/$defs/shell_service/properties/result"},
+      "runtime": {"python": {"operations": ["Bash"], "doors": ["jailed_shell"]}, "babashka": true}
+    },
+    "shell-attach": {
+      "payload": {"$ref": "#/$defs/shell-attach_service/properties/payload"},
+      "result": {"$ref": "#/$defs/shell-attach_service/properties/result"},
+      "runtime": {"python": {"operations": ["Bash.attach"], "doors": ["shell_task"]}, "babashka": true}
+    },
+    "shell-list": {
+      "payload": {"$ref": "#/$defs/shell-list_service/properties/payload"},
+      "result": {"$ref": "#/$defs/shell-list_service/properties/result"},
+      "runtime": {"python": {"operations": ["Bash.list"]}, "babashka": true}
+    },
+    "shell-wait": {
+      "payload": {"$ref": "#/$defs/shell-wait_service/properties/payload"},
+      "result": {"$ref": "#/$defs/shell-wait_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["Bash.wait", "Bash.poll"], "doors": ["shell_task"]},
+        "babashka": true
+      }
+    },
+    "shell-cancel": {
+      "payload": {"$ref": "#/$defs/shell-cancel_service/properties/payload"},
+      "result": {"$ref": "#/$defs/shell-cancel_service/properties/result"},
+      "runtime": {"python": {"operations": ["Bash.stop"], "doors": ["shell_task"]}, "babashka": true}
+    },
+    "shell-logs": {
+      "payload": {"$ref": "#/$defs/shell-logs_service/properties/payload"},
+      "result": {"$ref": "#/$defs/shell-logs_service/properties/result"},
+      "runtime": {"python": {"operations": ["Bash.logs"], "doors": ["shell_task"]}, "babashka": true}
+    },
+    "shell-send": {
+      "payload": {"$ref": "#/$defs/shell-send_service/properties/payload"},
+      "result": {"$ref": "#/$defs/shell-send_service/properties/result"},
+      "runtime": {"python": {"operations": ["Bash.type"], "doors": ["shell_task"]}, "babashka": true}
+    },
+    "notify": {
+      "payload": {"$ref": "#/$defs/notify_service/properties/payload"},
+      "result": {"$ref": "#/$defs/notify_service/properties/result"},
+      "runtime": {
+        "python": {
+          "operations": ["notify.info", "notify.success", "notify.warn", "notify.error"],
+          "doors": ["notify"]
+        },
+        "babashka": true
+      }
+    },
+    "speech": {
+      "payload": {"$ref": "#/$defs/speech_service/properties/payload"},
+      "result": {"$ref": "#/$defs/speech_service/properties/result"},
+      "runtime": {
+        "python": {
+          "operations": [
+            "speech.speak",
+            "speech.transcribe",
+            "Voice.list",
+            "Voice.create",
+            "Voice.update",
+            "Voice.delete"
+          ]
+        },
+        "babashka": true
+      }
+    },
+    "activity-publish": {
+      "payload": {"$ref": "#/$defs/activity-publish_service/properties/payload"},
+      "result": {"$ref": "#/$defs/activity-publish_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["activity.publish"], "doors": ["activity"]},
+        "babashka": false
+      }
+    },
+    "context-provider": {
+      "payload": {"$ref": "#/$defs/context-provider_service/properties/payload"},
+      "result": {"$ref": "#/$defs/context-provider_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["context.provider"], "doors": ["tool_call_provider"]},
+        "babashka": false
+      }
+    },
+    "context-detached": {
+      "payload": {"$ref": "#/$defs/context-detached_service/properties/payload"},
+      "result": {"$ref": "#/$defs/context-detached_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["context.is_detached"], "doors": ["is_detached"]},
+        "babashka": false
+      }
+    },
+    "live": {
+      "payload": {"$ref": "#/$defs/live_service/properties/payload"},
+      "result": {"$ref": "#/$defs/live_service/properties/result"},
+      "runtime": {"python": {"operations": [], "doors": ["live"]}, "babashka": false}
+    },
+    "log": {
+      "payload": {"$ref": "#/$defs/log_service/properties/payload"},
+      "result": {"$ref": "#/$defs/log_service/properties/result"},
+      "runtime": {"python": {"operations": [], "doors": ["log"]}, "babashka": false}
+    },
+    "contract-problems": {
+      "payload": {"$ref": "#/$defs/contract-problems_service/properties/payload"},
+      "result": {"$ref": "#/$defs/contract-problems_service/properties/result"},
+      "runtime": {"python": {"operations": [], "doors": ["contract_problems"]}, "babashka": false}
+    },
+    "page-call": {
+      "payload": {"$ref": "#/$defs/page-call_service/properties/payload"},
+      "result": {"$ref": "#/$defs/page-call_service/properties/result"},
+      "runtime": {"python": {"operations": [], "doors": ["page_call"]}, "babashka": false}
+    },
+    "session-read": {
+      "payload": {"$ref": "#/$defs/session-read_service/properties/payload"},
+      "result": {"$ref": "#/$defs/session-read_service/properties/result"},
+      "runtime": {"python": {"operations": [], "doors": ["read_session"]}, "babashka": false}
+    },
+    "bus-publish": {
+      "payload": {"$ref": "#/$defs/bus-publish_service/properties/payload"},
+      "result": {"$ref": "#/$defs/bus-publish_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["events.publish"], "doors": ["bus_publish"]},
+        "babashka": false
+      }
+    },
+    "bus-subscribe": {
+      "payload": {"$ref": "#/$defs/bus-subscribe_service/properties/payload"},
+      "result": {"$ref": "#/$defs/bus-subscribe_service/properties/result"},
+      "runtime": {
+        "python": {"operations": ["events.subscribe"], "doors": ["bus_subscribe"]},
+        "babashka": false
+      }
+    },
+    "attachment-upload": {
+      "payload": {"$ref": "#/$defs/attachment-upload_service/properties/payload"},
+      "result": {"$ref": "#/$defs/attachment-upload_service/properties/result"},
+      "runtime": {"python": {"operations": ["Attachment.upload"]}, "babashka": true}
+    },
+    "input-cancel": {
+      "payload": {"$ref": "#/$defs/input-cancel_service/properties/payload"},
+      "result": {"$ref": "#/$defs/input-cancel_service/properties/result"},
+      "runtime": {"python": {"operations": ["InputRequest.cancel"]}, "babashka": false},
+      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+    },
+    "speech-events": {
+      "payload": {"$ref": "#/$defs/speech-events_service/properties/payload"},
+      "result": {"$ref": "#/$defs/speech-events_service/properties/result"},
+      "runtime": {"python": {"operations": ["speech.events"]}, "babashka": false},
+      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+    },
+    "speech-model": {
+      "payload": {"$ref": "#/$defs/speech-model_service/properties/payload"},
+      "result": {"$ref": "#/$defs/speech-model_service/properties/result"},
+      "runtime": {"python": {"operations": ["speech.model"]}, "babashka": false},
+      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+    },
+    "speech-transcription-events": {
+      "payload": {"$ref": "#/$defs/speech-transcription-events_service/properties/payload"},
+      "result": {"$ref": "#/$defs/speech-transcription-events_service/properties/result"},
+      "runtime": {"python": {"operations": ["speech.transcription_events"]}, "babashka": false},
+      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+    },
+    "voice-sample": {
+      "payload": {"$ref": "#/$defs/voice-sample_service/properties/payload"},
+      "result": {"$ref": "#/$defs/voice-sample_service/properties/result"},
+      "runtime": {"python": {"operations": ["Voice.sample"]}, "babashka": false},
+      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+    },
+    "gateway-request": {
+      "payload": {"$ref": "#/$defs/gateway-request_service/properties/payload"},
+      "result": {"$ref": "#/$defs/gateway-request_service/properties/result"},
+      "runtime": {"python": {"doors": ["request"]}, "babashka": false},
+      "description": "The shared gateway catalog owns allowed extension routes and their request and response schemas."
+    }
+  },
+  "$defs": {
+    "load_request": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "load"},
+            "namespace": {"$ref": "common.json#/$defs/non_blank_string"},
+            "ids": {"type": "array", "items": {"$ref": "extension.json#/$defs/identifier"}}
+          },
+          "additionalProperties": false,
+          "required": ["op", "namespace", "ids"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "load"},
+            "entry": {"$ref": "extension.json#/$defs/relative_path"},
+            "contract": {"$ref": "extension.json#", "properties": {"contract_version": {"const": 2}}}
+          },
+          "additionalProperties": false,
+          "required": ["op", "entry", "contract"]
+        }
+      ]
+    },
+    "call_request": {
+      "type": "object",
+      "properties": {
+        "op": {"const": "call"},
+        "id": {"$ref": "common.json#/$defs/non_blank_string"},
+        "args": {"type": "array", "items": {}},
+        "options": {"type": "object"}
+      },
+      "additionalProperties": false,
+      "required": ["op", "id", "args"]
+    },
+    "service_request": {
+      "type": "object",
+      "properties": {"service": {"$ref": "common.json#/$defs/non_blank_string"}, "payload": {}},
+      "additionalProperties": false,
+      "required": ["service", "payload"]
+    },
+    "reply": {
+      "type": "object",
+      "properties": {"value": {}},
+      "additionalProperties": false,
+      "required": ["value"]
+    },
+    "error": {
+      "type": "object",
+      "properties": {"error": {"type": "string"}, "error_type": {"const": "unsupported"}},
+      "additionalProperties": false,
+      "required": ["error"]
+    },
+    "load_reply": {
+      "type": "object",
+      "properties": {"value": {"const": true}},
+      "additionalProperties": false,
+      "required": ["value"]
+    },
+    "call_reply": {"anyOf": [{"$ref": "#/$defs/reply"}, {"$ref": "#/$defs/error"}]},
+    "service_reply": {"anyOf": [{"$ref": "#/$defs/reply"}, {"$ref": "#/$defs/error"}]},
+    "grant_list": {"$ref": "extension.json#/properties/grants"},
+    "shell_snapshot": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/non_blank_string"},
+        "status": {"$ref": "common.json#/$defs/non_blank_string"},
+        "out": {"type": "string"},
+        "exit": {"type": ["integer", "null"]},
+        "command": {"type": ["string", "null"]},
+        "cwd": {"type": ["string", "null"]},
+        "pid": {"type": ["integer", "null"]}
+      },
+      "additionalProperties": true,
+      "required": ["id", "status"]
+    },
+    "attachment_descriptor": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/non_blank_string"},
+        "filename": {"type": ["string", "null"]},
+        "media_type": {"$ref": "common.json#/$defs/non_blank_string"},
+        "version": {"type": "integer"},
+        "kind": {"$ref": "common.json#/$defs/non_blank_string"},
+        "size": {"type": "integer", "minimum": 0},
+        "audience": {"$ref": "gateway.json#/$defs/attachment_audience"}
+      },
+      "additionalProperties": true,
+      "required": ["id", "media_type", "kind", "size", "audience"]
+    },
+    "attachment_target": {
+      "type": "array",
+      "minItems": 2,
+      "prefixItems": [
+        {"anyOf": [{"$ref": "common.json#/$defs/non_blank_string"}, {"type": "integer"}]},
+        {"type": ["integer", "null"]}
+      ],
+      "items": false
+    },
+    "secret_handle": {"$ref": "view.json#/$defs/secret_handle"},
+    "string_env": {"type": "object", "additionalProperties": {"type": ["string", "null"]}},
+    "grant_service": {
+      "type": "object",
+      "properties": {"payload": {"$ref": "#/$defs/grant_list"}, "result": {"type": "null"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "setting_service": {
+      "type": "object",
+      "properties": {"payload": {"$ref": "common.json#/$defs/non_blank_string"}, "result": {}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "env_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "common.json#/$defs/non_blank_string"},
+        "result": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "host-env_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "common.json#/$defs/non_blank_string"},
+        "result": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "hook-env_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "null"}, "result": {"$ref": "#/$defs/string_env"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "caller_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"type": "null"},
+        "result": {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/non_blank_string"},
+            "turn": {"type": "integer"},
+            "is_child": {"type": "boolean"}
+          },
+          "additionalProperties": false,
+          "required": ["session_id", "turn", "is_child"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "workspace-root_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "null"}, "result": {"type": ["string", "null"]}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "workspace-files_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"type": "null"},
+        "result": {
+          "anyOf": [
+            {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
+            {"type": "null"}
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "project-root_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "null"}, "result": {"type": ["string", "null"]}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "temp-dir_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "null"}, "result": {"$ref": "common.json#/$defs/non_blank_string"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "config_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "common.json#/$defs/non_blank_string"},
+        "result": {
+          "anyOf": [
+            {"$ref": "config.json#/$defs/python/properties/environment"},
+            {"$ref": "config.json#/$defs/python/properties/dependency_sync"}
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "python-runtime_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"type": "null"},
+        "result": {
+          "type": "object",
+          "properties": {
+            "launcher": {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
+            "python_executable": {"type": ["string", "null"]},
+            "uv_executable": {"type": ["string", "null"]},
+            "shared_packages": {"$ref": "common.json#/$defs/non_blank_string"}
+          },
+          "additionalProperties": false,
+          "required": ["launcher", "python_executable", "uv_executable", "shared_packages"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-dir_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "null"}, "result": {"$ref": "common.json#/$defs/non_blank_string"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-get_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "object",
+          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}},
+          "additionalProperties": false,
+          "required": ["key"]
+        },
+        "result": {}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-set_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "object",
+          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}, "value": {}},
+          "additionalProperties": false,
+          "required": ["key", "value"]
+        },
+        "result": {"type": "null"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-delete_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "object",
+          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}},
+          "additionalProperties": false,
+          "required": ["key"]
+        },
+        "result": {"type": "null"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-keys_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"type": "null"},
+        "result": {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-items_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"type": "null"},
+        "result": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "prefixItems": [{"$ref": "common.json#/$defs/non_blank_string"}, {}],
+            "items": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-clear_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "null"}, "result": {"type": "null"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-pop_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "object",
+          "properties": {"key": {"$ref": "common.json#/$defs/non_blank_string"}},
+          "additionalProperties": false,
+          "required": ["key"]
+        },
+        "result": {}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "state-update_service": {
+      "type": "object",
+      "properties": {"payload": {"$ref": "gateway.json#/$defs/sdk_state_update"}, "result": {"type": "null"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "tool-call_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 3,
+          "prefixItems": [
+            {"$ref": "common.json#/$defs/non_blank_string"},
+            {"type": "array", "items": {}},
+            {"type": "object"}
+          ],
+          "items": false
+        },
+        "result": {}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "ask_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "object",
+          "properties": {
+            "prompt": {"$ref": "common.json#/$defs/non_blank_string"},
+            "title": {"type": ["string", "null"]},
+            "is_masked": {"type": ["boolean", "null"]},
+            "is_confirmation": {"type": ["boolean", "null"]},
+            "timeout_ms": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+          },
+          "additionalProperties": false,
+          "required": ["prompt"]
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "status": {"enum": ["answered", "cancelled"]},
+            "value": {"type": ["string", "boolean", "null"]}
+          },
+          "additionalProperties": false,
+          "required": ["status"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "ask-form_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "gateway.json#/$defs/sdk_input_request"},
+        "result": {"$ref": "view.json#/$defs/answer"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "secret-reveal_service": {
+      "type": "object",
+      "properties": {"payload": {"$ref": "#/$defs/secret_handle"}, "result": {"type": ["string", "null"]}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "secret-forget_service": {
+      "type": "object",
+      "properties": {"payload": {"$ref": "#/$defs/secret_handle"}, "result": {"type": "boolean"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "attach_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "object",
+          "properties": {
+            "path": {"$ref": "common.json#/$defs/non_blank_string"},
+            "base64": {"$ref": "common.json#/$defs/non_blank_string"},
+            "filename": {"type": "string"},
+            "media_type": {"type": "string"},
+            "media_type_hint": {"type": "string"},
+            "kind": {"type": "string"},
+            "audience": {"$ref": "gateway.json#/$defs/attachment_audience"},
+            "label": {"type": "string"}
+          },
+          "additionalProperties": false,
+          "oneOf": [{"required": ["path"]}, {"required": ["base64"]}]
+        },
+        "result": {"$ref": "#/$defs/attachment_descriptor"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "attachment-list_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"type": ["string", "null"]},
+        "result": {"type": "array", "items": {"$ref": "#/$defs/attachment_descriptor"}}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "attachment-get_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "#/$defs/attachment_target"},
+        "result": {"$ref": "#/$defs/attachment_descriptor"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "attachment-read_service": {
+      "type": "object",
+      "properties": {"payload": {"$ref": "#/$defs/attachment_target"}, "result": {"type": "string"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "attachment-show_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "#/$defs/attachment_target"},
+        "result": {
+          "type": "array",
+          "minItems": 4,
+          "prefixItems": [
+            {"$ref": "common.json#/$defs/non_blank_string"},
+            {"type": "string"},
+            {"$ref": "common.json#/$defs/non_blank_string"},
+            {"type": "integer"}
+          ],
+          "items": false
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "process_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [
+            {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            {
+              "type": "object",
+              "properties": {
+                "dir": {"type": ["string", "null"]},
+                "timeout_secs": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+                "env": {"anyOf": [{"$ref": "#/$defs/string_env"}, {"type": "null"}]}
+              },
+              "additionalProperties": false
+            }
+          ],
+          "items": false
+        },
+        "result": {"$ref": "shell-result.json#/$defs/shell_result"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "shell_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [
+            {"type": "string"},
+            {
+              "type": "object",
+              "properties": {
+                "cwd": {"type": ["string", "null"]},
+                "env": {"anyOf": [{"$ref": "#/$defs/string_env"}, {"type": "null"}]},
+                "timeout_secs": {"type": "number", "minimum": 0},
+                "shell_id": {"type": ["string", "null"]},
+                "read_only": {
+                  "anyOf": [
+                    {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
+                    {"type": "null"}
+                  ]
+                },
+                "read_write": {
+                  "anyOf": [
+                    {"type": "array", "items": {"$ref": "common.json#/$defs/non_blank_string"}},
+                    {"type": "null"}
+                  ]
+                },
+                "stdin": {"enum": ["tty", null]},
+                "timeout": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]}
+              },
+              "additionalProperties": false
+            }
+          ],
+          "items": false
+        },
+        "result": {"$ref": "#/$defs/shell_snapshot"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "shell-attach_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "common.json#/$defs/non_blank_string"},
+        "result": {"anyOf": [{"$ref": "#/$defs/shell_snapshot"}, {"type": "null"}]}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "shell-list_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"type": "null"},
+        "result": {"type": "array", "items": {"$ref": "#/$defs/shell_snapshot"}}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "shell-wait_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [{"$ref": "common.json#/$defs/non_blank_string"}, {"type": "number", "minimum": 0}],
+          "items": false
+        },
+        "result": {"$ref": "#/$defs/shell_snapshot"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "shell-cancel_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "common.json#/$defs/non_blank_string"},
+        "result": {"type": "boolean"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "shell-logs_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [
+            {"$ref": "common.json#/$defs/non_blank_string"},
+            {
+              "type": "object",
+              "properties": {
+                "offset": {"type": "integer"},
+                "lines": {"type": "integer"},
+                "limit": {"type": "integer", "minimum": 1}
+              },
+              "additionalProperties": false
+            }
+          ],
+          "items": false
+        },
+        "result": {"$ref": "shell-result.json#/$defs/shell_result"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "shell-send_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [
+            {"$ref": "common.json#/$defs/non_blank_string"},
+            {"$ref": "gateway.json#/$defs/sdk_bash_input"}
+          ],
+          "items": false
+        },
+        "result": {"$ref": "shell-result.json#/$defs/shell_result"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "notify_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "object",
+          "properties": {
+            "text": {"$ref": "common.json#/$defs/non_blank_string"},
+            "level": {"enum": ["info", "success", "warn", "error"]},
+            "title": {"type": "string"},
+            "duration_ms": {"type": "integer"},
+            "notice_id": {"type": "string"},
+            "scope": {"enum": ["global", "session"]}
+          },
+          "additionalProperties": false,
+          "required": ["text"]
+        },
+        "result": {"type": "null"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "speech_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "enum": ["voices", "speak", "transcribe", "add-voice", "update-voice", "remove-voice"]
+            },
+            {"type": "object"}
+          ],
+          "items": false
+        },
+        "result": {
+          "anyOf": [
+            {"type": "object"},
+            {"type": "array", "items": {"type": "object"}},
+            {"type": "null"},
+            {"type": "boolean"}
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "activity-publish_service": {
+      "type": "object",
+      "properties": {"payload": {"$ref": "activity.json#"}, "result": {"type": "null"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "context-provider_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "null"}, "result": {"type": ["string", "null"]}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "context-detached_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "null"}, "result": {"type": "boolean"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "live_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "log_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [{"type": "string"}, {"type": "string"}],
+          "items": false
+        },
+        "result": {"type": "null"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "contract-problems_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "array",
+          "minItems": 3,
+          "prefixItems": [
+            {"$ref": "common.json#/$defs/non_blank_string"},
+            {"$ref": "common.json#/$defs/non_blank_string"},
+            {}
+          ],
+          "items": false
+        },
+        "result": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "page-call_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "session-read_service": {
+      "type": "object",
+      "properties": {
+        "payload": {"$ref": "common.json#/$defs/non_blank_string"},
+        "result": {"type": "object"}
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "bus-publish_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "bus-subscribe_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "attachment-upload_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "input-cancel_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "speech-events_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "speech-model_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "speech-transcription-events_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "voice-sample_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "gateway-request_service": {
+      "type": "object",
+      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    }
+  }
+}

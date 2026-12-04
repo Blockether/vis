@@ -1,0 +1,66 @@
+{
+  "valid_frames": [
+    {
+      "definition": "load_request",
+      "value": {"op": "load", "namespace": "vis-greeter.core", "ids": ["greet"]}
+    },
+    {"definition": "load_reply", "value": {"value": true}},
+    {
+      "definition": "call_request",
+      "value": {"op": "call", "id": "greet", "args": ["Ada"], "options": {"punctuation": "!"}}
+    },
+    {
+      "definition": "service_request",
+      "value": {"service": "state-set", "payload": {"key": "visits", "value": 2}}
+    },
+    {"definition": "service_reply", "value": {"value": null}},
+    {
+      "definition": "service_reply",
+      "value": {"error": "This session has no writable scratch directory.", "error_type": "unsupported"}
+    },
+    {"definition": "call_reply", "value": {"value": "Hello, Ada!"}},
+    {
+      "definition": "state-set_service",
+      "value": {"payload": {"key": "visits", "value": 2}, "result": null}
+    },
+    {
+      "definition": "ask-form_service",
+      "value": {
+        "payload": {
+          "title": "Details",
+          "nodes": [{"id": "name", "type": "plaintext"}, {"id": "pin", "type": "password"}]
+        },
+        "result": {
+          "is_submitted": true,
+          "reason": "submitted",
+          "request_id": "request",
+          "values": {"name": "Ada", "pin": "vis-secret:fixture"}
+        }
+      }
+    },
+    {
+      "definition": "grant_service",
+      "value": {
+        "payload": [{"path": "~/.m2", "mode": "read", "reason": "Read installed dependencies."}],
+        "result": null
+      }
+    }
+  ],
+  "invalid_frames": [
+    {
+      "definition": "call_request",
+      "value": {"op": "call", "id": "greet", "args": {"name": "Ada"}}
+    },
+    {"definition": "service_request", "value": {"service": "state-set"}},
+    {"definition": "reply", "value": {"error": "No tool.", "value": null}},
+    {"definition": "error", "value": {"error": "No tool.", "error_type": "other"}},
+    {
+      "definition": "state-set_service",
+      "value": {"payload": {"key": "visits"}, "result": null}
+    },
+    {
+      "definition": "ask-form_service",
+      "value": {"payload": {"title": "Details", "nodes": []}, "result": {"values": {}}}
+    }
+  ]
+}

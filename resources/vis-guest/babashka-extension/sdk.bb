@@ -1,9 +1,13 @@
 ;; The worker copies this resource as sdk.clj. The .bb suffix keeps it out of JVM AOT.
 #_{:clj-kondo/ignore [:namespace-name-mismatch]}
+
 (ns vis.extension
   "Host services for trusted Babashka extension tools."
-  (:require [clojure.string :as str])
-  (:import [java.util Base64]))
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str])
+  (:import [java.nio.file CopyOption Files LinkOption OpenOption StandardCopyOption]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]
+           [java.util Base64]))
 
 (def ^:dynamic ^:no-doc *host-call* nil)
 
@@ -122,3 +126,196 @@
   "Send a session notice. Options include :level, :title, and :duration-ms."
   ([text] (notify! text {}))
   ([text opts] (call! :notify (assoc opts :text text))))
+
+(defn workspace-files
+  "List absolute paths in the workspace that Git tracks or does not ignore."
+  []
+  (call! :workspace-files nil))
+
+(defn project-root
+  "Return the absolute path to the extension's project in the calling workspace."
+  []
+  (call! :project-root nil))
+
+(defn python-runtime
+  "Return the paths and launcher arguments for the Python runtime that Vis uses."
+  []
+  (speech-value (call! :python-runtime nil)))
+
+(defn state-get
+  "Read a value from the extension's persistent store, or return default."
+  ([key] (state-get key nil))
+  ([key default]
+   (let [value (call! :state-get {:key (name key)})]
+     (if (nil? value) default value))))
+
+(defn state-set!
+  "Set a JSON value in the extension's persistent store."
+  [key value]
+  (call! :state-set {:key (name key) :value value}))
+
+(defn state-delete!
+  "Remove a key from the extension's persistent store."
+  [key]
+  (call! :state-delete {:key (name key)}))
+
+(defn state-pop!
+  "Remove a key and return its value, or return default if the key is absent."
+  ([key] (state-pop! key nil))
+  ([key default]
+   (let [value (call! :state-pop {:key (name key)})]
+     (if (nil? value) default value))))
+
+(defn state-keys "List the keys in the extension's persistent store." [] (call! :state-keys nil))
+
+(defn state-items
+  "List key and value pairs in the extension's persistent store."
+  []
+  (call! :state-items nil))
+
+(defn state-clear!
+  "Remove all values from the extension's persistent store."
+  []
+  (call! :state-clear nil))
+
+(defn state-update!
+  "Store the given key and value pairs in the extension's persistent store."
+  [values]
+  (call! :state-update
+         {:values (into {}
+                        (map (fn [[k v]]
+                               [(name k) v]))
+                        values)}))
+
+(defn ask-form!
+  "Ask the caller to fill a form. Give :title and :nodes, and optional :timeout-ms.
+   Returns :is-submitted, :reason, :request-id and :values. Field IDs stay strings.
+   Password and one-time code fields return secret handles, not plaintext."
+  [opts]
+  (let [row (call! :ask-form opts)]
+    {:is-submitted (get row "is_submitted")
+     :reason (keyword (get row "reason"))
+     :request-id (get row "request_id")
+     :values (get row "values")}))
+
+(defn reveal-secret
+  "Read the plaintext behind an opaque handle, or nil if it is gone. Do not log it."
+  [handle]
+  (call! :secret-reveal handle))
+
+(defn forget-secret!
+  "Remove an opaque handle from the Vis secret cache."
+  [handle]
+  (call! :secret-forget handle))
+
+(defn- private-directory!
+  [path links]
+  (when (and path (not (Files/exists path links)))
+    (private-directory! (.getParent path) links)
+    (Files/createDirectory path
+                           (into-array FileAttribute
+                                       [(PosixFilePermissions/asFileAttribute
+                                          (PosixFilePermissions/fromString "rwx------"))]))))
+
+(defn write-secret-file!
+  "Replace a file with secret text. Only the owner can read the new file.
+   Requires a filesystem that supports POSIX permissions."
+  [path text]
+  (let [links
+        (make-array LinkOption 0)
+
+        path
+        (.toAbsolutePath (.toPath (io/file path)))
+
+        target
+        (if (Files/isSymbolicLink path) (.toRealPath path links) path)
+
+        dir
+        (.getParent target)]
+
+    (private-directory! dir links)
+    (let [tmp (Files/createTempFile dir
+                                    ".vis-secret-"
+                                    ".tmp"
+                                    (into-array FileAttribute
+                                                [(PosixFilePermissions/asFileAttribute
+                                                   (PosixFilePermissions/fromString
+                                                     "rw-------"))]))]
+      (try (Files/writeString tmp text (make-array OpenOption 0))
+           (Files/move tmp
+                       target
+                       (into-array CopyOption
+                                   [StandardCopyOption/ATOMIC_MOVE
+                                    StandardCopyOption/REPLACE_EXISTING]))
+           nil
+           (finally (Files/deleteIfExists tmp))))))
+
+(defn call-tool!
+  "Call an active tool in the current session by symbol or name, with args and optional options.
+   Returns its wire value. A tool cannot call back into a worker that is waiting for it."
+  ([tool args] (call-tool! tool args {}))
+  ([tool args opts]
+   (call! :tool-call [(if (keyword? tool) (subs (str tool) 1) (str tool)) args opts])))
+
+(defn- attachment-value
+  [row]
+  (cond-> (speech-value row)
+    (get row "kind")
+    (update :kind keyword)
+
+    (get row "audience")
+    (update :audience keyword)))
+
+(defn publish-attachment!
+  "Publish bytes or a file path and return a descriptor map. Options include
+   :filename, :media-type, :kind, :label and :audience."
+  ([source] (publish-attachment! source {}))
+  ([source opts]
+   (attachment-value (if (bytes? source) (attach-bytes! source opts) (attach-file! source opts)))))
+
+(defn upload-attachment!
+  "Stage bytes for use in a later turn in the calling session. Returns the upload ID and size."
+  [^bytes data {:keys [filename media-type]}]
+  (speech-value (call! :attachment-upload
+                       {:base64 (.encodeToString (Base64/getEncoder) data)
+                        :filename filename
+                        :media-type media-type})))
+
+(defn list-attachments
+  "List the descriptors for attachments in this session, optionally with one filename."
+  ([] (list-attachments nil))
+  ([filename] (mapv attachment-value (call! :attachment-list filename))))
+
+(defn get-attachment
+  "Read an attachment descriptor by ID or filename, with an optional version."
+  ([target] (get-attachment target nil))
+  ([target version] (attachment-value (call! :attachment-get [target version]))))
+
+(defn read-attachment
+  "Read the bytes of an attachment by ID or filename, with an optional version."
+  ([target] (read-attachment target nil))
+  ([target version]
+   (.decode (Base64/getDecoder) ^String (call! :attachment-read [target version]))))
+
+(defn show-attachment!
+  "Show an image attachment again in the current output."
+  ([target] (show-attachment! target nil))
+  ([target version]
+   (let [[id filename media-type size] (call! :attachment-show [target version])]
+     {:id id :filename filename :media-type media-type :size size})))
+
+(defn shell-list
+  "List the shells this extension owns in the current session."
+  []
+  (mapv shell-handle (call! :shell-list nil)))
+
+(defn shell-logs
+  "Read one page of output from an owned shell. Set :offset, :lines, or :limit.
+   Use :next-offset from the result to read the next page."
+  ([id] (shell-logs id {}))
+  ([id opts] (speech-value (call! :shell-logs [id opts]))))
+
+(defn shell-send!
+  "Send text to the input of an owned shell. Start the shell with :stdin :tty."
+  [id text]
+  (speech-value (call! :shell-send [id {:text text}])))

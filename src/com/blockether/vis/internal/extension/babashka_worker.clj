@@ -35,7 +35,8 @@
            [java.nio.file.attribute FileAttribute]
            [java.security MessageDigest]
            [java.util Base64 HexFormat UUID]
-           [java.util.concurrent CancellationException]))
+           [java.util.concurrent CancellationException]
+           [java.util.concurrent.locks ReentrantLock]))
 
 (set! *warn-on-reflection* true)
 
@@ -70,6 +71,7 @@
         ;; If the package config has been removed, the prepared list is sufficient.
         (let [config (package-path root "babashka/bb.edn")
               default-src (package-path root "babashka/src")]
+
           (if (and (.isDirectory default-src)
                    (not (some #{(.getPath default-src)} paths))
                    (.isFile config)
@@ -79,8 +81,12 @@
 
 (defn- raw-classpath
   [^File root]
-  (let [config (edn/read-string (slurp (package-path root "babashka/bb.edn") :encoding "UTF-8"))
-        paths (or (:paths config) ["src"])]
+  (let [config
+        (edn/read-string (slurp (package-path root "babashka/bb.edn") :encoding "UTF-8"))
+
+        paths
+        (or (:paths config) ["src"])]
+
     (when-not (and (map? config) (sequential? paths) (every? string? paths))
       (throw (ex-info "Invalid Babashka extension paths in bb.edn." {:type ::registration})))
     (when (or (seq (:deps config)) (seq (:pods config)))
@@ -199,9 +205,26 @@
     (.write out (int 10))
     (.flush out)))
 
+(def ^:private host-document "extension-host")
+
+(def ^:private service-table
+  (delay (get (document/schema-document host-document) "x-vis-services")))
+
+(defn- check-service-data!
+  [op spec phase data]
+  (let [definition (subs (get-in spec [phase "$ref"]) (count "#/$defs/"))]
+    (when-not (document/valid? host-document definition data)
+      (throw (ex-info (str "Invalid " phase " for Vis extension service " op ".") {})))))
+
 (defn- service-reply
   [service op payload]
-  (try {:value (service op payload)}
+  (try (let [spec (get @service-table op)]
+         (when-not (true? (get-in spec ["runtime" "babashka"]))
+           (throw (ex-info "Unknown Vis extension service." {})))
+         (check-service-data! op spec "payload" payload)
+         (let [result (service op payload)]
+           (check-service-data! op spec "result" result)
+           {:value result}))
        (catch InterruptedException t (throw t))
        (catch Exception t
          (cond-> {:error (or (ex-message t) "The Vis extension service failed.")}
@@ -210,20 +233,22 @@
 
 (defn- exchange-lines!
   [{:keys [in out]} request service]
+  (when-not (document/valid? host-document
+                             (if (= "load" (:op request)) "load_request" "call_request")
+                             request)
+    (throw (ex-info "Invalid Babashka extension request." {:type ::protocol})))
   (write-line! out request)
   (loop []
 
     (let [reply (read-line! in)]
-      (cond (and service (string? (get reply "service")))
+      (cond (and service (document/valid? host-document "service_request" reply))
             (do (write-line! out
                              (service-reply service (get reply "service") (get reply "payload")))
                 (recur))
-            (and (map? reply) (= 1 (count reply)) (contains? reply "value")) {:value (get reply
-                                                                                          "value")}
-            (and (map? reply)
-                 (string? (get reply "error"))
-                 (every? #{"error" "error_type"} (keys reply)))
-            {:error (get reply "error") :error-type (get reply "error_type")}
+            (document/valid? host-document (if (= "load" (:op request)) "load_reply" "reply") reply)
+            {:value (get reply "value")}
+            (document/valid? host-document "error" reply) {:error (get reply "error")
+                                                           :error-type (get reply "error_type")}
             :else (throw (ex-info "Invalid Babashka extension reply." {:type ::protocol}))))))
 
 (defn- exchange!
@@ -373,6 +398,25 @@
                   (assoc "base64" (.encodeToString (Base64/getEncoder) data))))))))
     payload))
 
+(defn- attachment-service
+  [op payload]
+  (let [doors (attach/extension-host-doors)]
+    (if (= "attachment-list" op)
+      (wire/parse-json ((doors "__vis_host_list_attachments__") payload))
+      (let [[target version] payload]
+        (case op
+          "attachment-get"
+          (-> ((doors "__vis_host_get_attachment__") target version)
+              wire/parse-json
+              wire/->engine
+              wire/->wire)
+
+          "attachment-read"
+          ((doors "__vis_host_read_attachment__") target version)
+
+          "attachment-show"
+          (vec ((doors "__vis_host_show_attachment__") target version)))))))
+
 (defn- caller-info
   [{:keys [session-id db-info] :as environment}]
   (when-not session-id (throw (ex-info "No session called this tool." {})))
@@ -485,14 +529,12 @@
 
 (defn- shell-grants
   [environment extension-name paths]
-  (if (seq paths)
+  (if (or (seq paths) (seq (extension/current-extension-grants)))
     (let [protected
           {:home (System/getProperty "user.home") :vis-home (config/config-dir)}
 
           declared
-          (if (contains? environment :shell/extension-grants)
-            (:shell/extension-grants environment)
-            (extension/current-extension-grants))]
+          (concat (:shell/extension-grants environment) (extension/current-extension-grants))]
 
       (assoc environment
         :shell/extension-grants
@@ -530,7 +572,8 @@
 
           result
           (-> (shell/jailed-shell env
-                                  (cond-> (assoc (select-keys opts ["cwd" "env"]) "command" command)
+                                  (cond-> (assoc (select-keys opts ["cwd" "env" "stdin" "timeout"])
+                                            "command" command)
                                     (some? (get opts "shell_id"))
                                     (assoc "id" (get opts "shell_id"))
 
@@ -579,6 +622,23 @@
         (wait-shell capability (wait-millis seconds))
         (throw (ex-info "This extension does not own that shell." {}))))
 
+    "shell-list"
+    (into []
+          (comp (filter (fn [[[sid _] _]]
+                          (= sid (:session-id environment))))
+                (keep (fn [[_ capability]]
+                        (try (shell/sdk-task-op capability "snapshot" {})
+                             (catch clojure.lang.ExceptionInfo e
+                               (when-not (= :bash-not-found (:sdk-error (ex-data e)))
+                                 (throw e)))))))
+          (sort-by (comp second key) @(:shells entry)))
+
+    ("shell-logs" "shell-send")
+    (let [[id opts] payload]
+      (if-let [capability (owned-shell entry environment id)]
+        (shell/sdk-task-op capability (if (= "shell-logs" op) "logs" "send") opts)
+        (throw (ex-info "This extension does not own that shell." {}))))
+
     "shell-cancel"
     (if-let [capability (owned-shell entry environment payload)]
       (shell/sdk-task-op capability "cancel" {})
@@ -599,6 +659,26 @@
                                   (str k "=" (URLEncoder/encode (str v) StandardCharsets/UTF_8))))
                               params))]
     (str "?" (str/join "&" parts))))
+
+(defn- upload-attachment!
+  [{:keys [session-id]} {:strs [base64 filename media_type]}]
+  (when-not session-id (throw (ex-info "Upload an attachment in a session." {})))
+  (let [path
+        (str "/v1/sessions/" session-id
+             "/attachments" (speech-query {"filename" filename "media_type" media_type}))
+
+        data
+        (.decode (Base64/getDecoder) ^String base64)
+
+        {:keys [status body]}
+        (gateway-client/request! :post path {:body data :as :string :raw-body? true})
+
+        result
+        (wire/parse-json body)]
+
+    (when-not (= 201 status)
+      (throw (ex-info (or (get-in result ["error" "message"]) "Cannot upload the attachment.") {})))
+    result))
 
 (defn- speech-id
   [id]
@@ -753,16 +833,19 @@
   [{:keys [contract state-dir] :as entry} environment call dir secrets op payload]
   (check-secret! secrets payload)
   (extension/with-context
-    {:env environment}
+    {:env environment :ext (:spec entry)}
     (case op
       "setting"
       (when-let [setting (some #(when (= payload (get % "id")) %) (get contract "settings"))]
         (extension/with-context {:ext (:spec entry)}
-          (python-extensions/resolve-extension-setting
-            (python-extensions/extension-setting-root (:setting-home-root entry))
-            (:ext/project-path (:spec entry))
-            (get contract "name") environment
-            payload (get setting "default"))))
+                                (python-extensions/resolve-extension-setting
+                                  (python-extensions/extension-setting-root (:setting-home-root
+                                                                              entry))
+                                  (:ext/project-path (:spec entry))
+                                  (get contract "name")
+                                  environment
+                                  payload
+                                  (get setting "default"))))
 
       "env"
       (when (some #{payload} (get contract "env")) (config/extension-env-value payload))
@@ -778,11 +861,27 @@
       "hook-env"
       (or (python-extensions/sdk-call-env environment) {})
 
+      ("state-get"
+       "state-set"
+       "state-delete"
+       "state-keys"
+       "state-items"
+       "state-pop"
+       "state-clear"
+       "state-update")
+      (python-extensions/sdk-state! op payload)
+
       "state-dir"
       (let [dir (.getCanonicalFile (io/file state-dir))]
         (when-not (or (.isDirectory dir) (.mkdirs dir))
           (throw (ex-info "Cannot make the extension state directory." {})))
         (.getPath dir))
+
+      ("attachment-list" "attachment-get" "attachment-read" "attachment-show")
+      (attachment-service op payload)
+
+      "attachment-upload"
+      (upload-attachment! environment payload)
 
       "attach"
       (get (attach/attach-print-reply (attach-options environment payload)) "value")
@@ -793,13 +892,43 @@
       "workspace-root"
       (workspace/workspace-root environment)
 
+      "workspace-files"
+      (some-> (workspace/workspace-root environment)
+              workspace/workspace-files)
+
+      "project-root"
+      (some-> (workspace/workspace-root environment)
+              (python-extensions/project-root-in (:ext/project-path (:spec entry))))
+
+      "python-runtime"
+      (python-runtime/locations)
+
       "temp-dir"
       (str (temp-dir! environment dir))
 
       "ask"
       (ask! (:session-id environment) payload secrets)
 
-      ("shell" "shell-wait" "shell-attach" "shell-cancel")
+      "ask-form"
+      (let [sid (:session-id environment)]
+        (when-not sid (throw (ex-info "Ask for input in a session." {})))
+        (wire/parse-json (view/request-json! (wire/json-str (assoc payload
+                                                              "session_id" (str sid))))))
+
+      "secret-reveal"
+      (when-let [secret (view/reveal-secret payload)]
+        (swap! secrets conj secret)
+        secret)
+
+      "secret-forget"
+      (view/forget-secret! payload)
+
+      "tool-call"
+      (let [[tool args kwargs] payload]
+        (when (= "bash" tool) (throw (ex-info "Use vis.extension/shell! to start a shell." {})))
+        (python-extensions/sdk-call-tool! (:calls entry) tool args kwargs))
+
+      ("shell" "shell-wait" "shell-attach" "shell-cancel" "shell-list" "shell-logs" "shell-send")
       (shell-service entry environment call op payload)
 
       "process"
@@ -809,10 +938,9 @@
       (speech-service payload)
 
       "notify"
-      (python-extensions/sdk-notify!
-        (get contract "name")
-        (:session-id environment)
-        (wire/->wire payload))
+      (python-extensions/sdk-notify! (get contract "name")
+                                     (:session-id environment)
+                                     (wire/->wire payload))
 
       (throw (ex-info "Unknown Vis extension service." {})))))
 
@@ -854,28 +982,32 @@
            (catch Throwable t (discard-worker! entry process) (throw t))))))
 
 (defn- invoke-worker!
-  [{:keys [calls timeout-ms] :as entry} environment request dir secrets]
-  (locking calls
-    (let [token (:cancel-token environment)]
-      (when (cancellation/cancelled? token) (throw (InterruptedException.)))
-      (let [process (ensure-worker! entry)
-            call (atom true)
-            stop! (fn []
-                    (reset! call false)
-                    (try (discard-worker! entry process)
-                         (finally (cancel-shells! entry #(identical? call (:call %))))))
-            dispose! (cancellation/on-cancel! token stop!)]
+  [{:keys [^ReentrantLock calls timeout-ms] :as entry} environment request dir secrets]
+  (if extension/*nested-tool-call?*
+    (when-not (.tryLock calls)
+      (throw (ex-info "The Babashka extension is busy; the nested tool call cannot wait." {})))
+    (.lockInterruptibly calls))
+  (try (let [token (:cancel-token environment)]
+         (when (cancellation/cancelled? token) (throw (InterruptedException.)))
+         (let [process (ensure-worker! entry)
+               call (atom true)
+               stop! (fn []
+                       (reset! call false)
+                       (try (discard-worker! entry process)
+                            (finally (cancel-shells! entry #(identical? call (:call %))))))
+               dispose! (cancellation/on-cancel! token stop!)]
 
-        (try (let [reply (exchange! process
-                                    request
-                                    (partial run-service entry environment call dir secrets)
-                                    timeout-ms)]
-               (when (cancellation/cancelled? token) (throw (InterruptedException.)))
-               reply)
-             (catch Throwable t
-               (stop!)
-               (if (cancellation/cancelled? token) (throw (InterruptedException.)) (throw t)))
-             (finally (reset! call false) (when dispose! (dispose!))))))))
+           (try (let [reply (exchange! process
+                                       request
+                                       (partial run-service entry environment call dir secrets)
+                                       timeout-ms)]
+                  (when (cancellation/cancelled? token) (throw (InterruptedException.)))
+                  reply)
+                (catch Throwable t
+                  (stop!)
+                  (if (cancellation/cancelled? token) (throw (InterruptedException.)) (throw t)))
+                (finally (reset! call false) (when dispose! (dispose!))))))
+       (finally (.unlock calls))))
 
 (defn invoke!
   "Call a registered tool. A dead worker starts again for the next call. A call
@@ -931,6 +1063,12 @@
              :ext/source-nses ['com.blockether.vis.internal.extension.babashka-worker]
              :ext/toggles (mapv setting-spec settings)
              :ext/env (mapv #(hash-map :name % :required? true) env)
+             :ext/grants (mapv #(security-policy/extension-grant name
+                                                                 %
+                                                                 {:home (System/getProperty
+                                                                          "user.home")
+                                                                  :vis-home (config/config-dir)})
+                               (get contract "grants"))
              :ext/engine
              {:ext.engine/alias (symbol alias)
               :ext.engine/exact-symbol-names? (boolean grouped?)
@@ -1051,7 +1189,7 @@
                          :state-dir (or state-dir (state-directory (or state-scope scope) name))
                          :worker (atom nil)
                          :closed? (atom false)
-                         :calls (Object.)
+                         :calls (ReentrantLock.)
                          :shell-origin (str "babashka-extension:" (UUID/randomUUID))
                          :shells (atom {})
                          :startup-timeout-ms startup-timeout-ms
@@ -1072,8 +1210,11 @@
   "Stop and forget the workers in `scope` whose package names are not in `keep-names`."
   [pool scope keep-names]
   (locking pool
-    (doseq [[[owner name :as key] entry] @pool
+    (doseq [[[owner name :as key] entry]
+            @pool
+
             :when (and (= owner scope) (not (contains? keep-names name)))]
+
       (swap! pool dissoc key)
       (stop-entry! entry)))
   nil)

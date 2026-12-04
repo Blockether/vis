@@ -68,6 +68,12 @@
       },
       "uniqueItems": true
     },
+    "grants": {
+      "type": "array",
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/grant"}
+    },
     "skills": {
       "type": "array",
       "maxItems": 64,
@@ -123,6 +129,16 @@
     "implementations"
   ],
   "$defs": {
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "mode", "reason"],
+      "properties": {
+        "path": {"$ref": "common.json#/$defs/non_blank_string"},
+        "mode": {"enum": ["read", "read_write"]},
+        "reason": {"$ref": "common.json#/$defs/non_blank_string"}
+      }
+    },
     "identifier": {
       "type": "string",
       "maxLength": 128,
