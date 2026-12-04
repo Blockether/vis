@@ -1114,6 +1114,11 @@
 
 (defn- active-children? [db owner] (boolean (seq (active-children db owner))))
 
+(defn active-child-ids
+  "The session ids of the children of `owner` that are queued, running or waiting."
+  [db owner]
+  (mapv #(str (:session_id %)) (active-children db owner)))
+
 ;; Regression, user report: a leader answered while child M1 still ran. The transcript shows a
 ;; team in the turn that started it, so the ended turn showed a running subagent.
 (defn running-children-error

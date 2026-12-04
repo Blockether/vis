@@ -8296,9 +8296,12 @@
         :not-queued
         {:error :not-queued :status status}))))
 
+(declare cancel-children!)
+
 (defn cancel-turn!
   "Fire the cancellation token of a running turn. Returns
-   `{:status \"cancelling\"}` or `{:error ...}`.
+   `{:status \"cancelling\"}` or `{:error ...}`. The stop of a leader turn also cancels each
+   active child of the leader.
 
    `source` is stamped on the token and logged. Every cancel reads downstream
    as one interrupt, so an unattributed cancel leaves a post mortem unable to
@@ -8340,7 +8343,17 @@
                      (let [db (lp/db-info)]
                        (when (agents/info db sid)
                          (persistance/db-agent-update! db sid {:status "cancelled"}))
-                       (some-> (:cancel-token turn) (cancellation/cancel! source)))
+                       (some-> (:cancel-token turn) (cancellation/cancel! source))
+                       ;; Regression, user report: a stop left each child that the leader did not
+                       ;; wait for at work. After the leader's token: no iteration starts a child.
+                       (when-not (agents/info db sid)
+                         (try (when-let [ids (seq (agents/active-child-ids db sid))]
+                                (cancel-children! {:db-info db :router (loop-router/get-router)}
+                                                  (str sid) (vec ids) :leader-stop))
+                              (catch Exception e
+                                (tel/log! {:level :warn
+                                           :id ::team-stop-failed
+                                           :data {:session-id sid :error-class (.getName (class e))}})))))
                      {:status "cancelling"})))))
 
 (defn cancel-session-turns!
@@ -9174,6 +9187,26 @@
       :session_id sid
       :effective "next_request")))
 
+(defn- cancel-children!
+  "Cancel the current attempt of each child in `ids`, children of `leader`. `source` names who
+   stopped them."
+  [env leader ids source]
+  (let [db (:db-info env)]
+    (doseq [id ids]
+      ;; Persist before cancelling: no new iteration starts. Only a later leader turn resumes it.
+      (persistance/db-agent-update! db id {:status "cancelled"})
+      (doseq [[tid turn] (:turns (session-entry id))
+              :when (= "queued" (:status turn))]
+
+        (delete-queued-turn! id tid))
+      (cancel-session-turns! id source))
+    ;; A child without a turn sends no turn event.
+    (broadcast-team! leader ids)
+    (doseq [id ids]
+      (agents/settle-task! env (agents/info db id))
+      ;; The tasks after a cancelled task are blocked.
+      (settle-after-end! db id))))
+
 (defn- cancel-child!
   [env opts]
   (let [db
@@ -9194,19 +9227,7 @@
              (not-any? #(contains? #{"queued" "running"} (:status %))
                        (vals (:turns (session-entry sid)))))
       {:session_id sid :status (:status child) :cancelled []}
-      (do (doseq [id ids]
-            ;; Persist before cancelling: no new iteration starts. Only a later leader turn resumes it.
-            (persistance/db-agent-update! db id {:status "cancelled"})
-            (doseq [[tid turn] (:turns (session-entry id))
-                    :when (= "queued" (:status turn))]
-
-              (delete-queued-turn! id tid))
-            (cancel-session-turns! id :agent-cancel))
-          ;; A child without a turn sends no turn event.
-          (broadcast-team! (:leader_id child) ids)
-          (agents/settle-task! env (agents/info db sid))
-          ;; The tasks after a cancelled task are blocked.
-          (settle-after-end! db sid)
+      (do (cancel-children! env (:leader_id child) ids :agent-cancel)
           {:session_id sid :status "cancelled" :cancelled ids}))))
 
 (defn- agent-files

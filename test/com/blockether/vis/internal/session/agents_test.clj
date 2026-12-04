@@ -2322,7 +2322,7 @@
 (defdescribe
   stopping-a-parent-arms-its-backstop-before-stopping-children-test
   (it
-    "stopping a parent arms its backstop and leaves an unawaited child running"
+    "stopping a parent arms its backstop, then stops a child that it does not wait for"
     (let [db
           (h/store)
 
@@ -2358,10 +2358,10 @@
                          (swap! armed conj sid))}
         (fn []
           (expect (= {:status "cancelling"} (gateway/cancel-turn! leader "parent-turn")))
-          (expect (= [leader] @armed))
-           (expect (cancellation/cancelled? token))
-           (expect (not (cancellation/cancelled? child-token)))
-           (expect (= "queued" (:status (agents/info db child)))))))))
+          (expect (= [leader child] @armed))
+          (expect (cancellation/cancelled? token))
+          (expect (cancellation/cancelled? child-token))
+          (expect (= "cancelled" (:status (agents/info db child)))))))))
 
 (defdescribe
   inactive-and-incomplete-delegations-do-not-allocate-children-test

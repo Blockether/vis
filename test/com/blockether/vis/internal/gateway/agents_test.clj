@@ -716,7 +716,8 @@
                   (task/cancel! leader id :turn :interrupt))
                 (await-count events 1)
                 (expect (= "cancelled" (get-in (task/status leader waiting) [:record :status])))
-                (expect (= :running (get-in (task/status leader background) [:task :state]))))
+                (expect (= :cancelled (get-in (task/status leader background) [:task :state]))
+                        "A stop of the leader also cancels a child that the leader does not wait for"))
                (doseq [[sid event] @events]
                  (expect (= leader sid))
                  (expect (document/valid-json?
@@ -725,7 +726,7 @@
                            (select-keys event ["team" "agents" "changes" "child_id"])))
                  (expect (= (= 1 (count (event-ids event))) (contains? event "child_id"))
                          "Only an event of one child names it"))
-                (expect (= {"active" 1 "total" 3} (get (second (peek @events)) "team")))
+                (expect (= {"active" 0 "total" 3} (get (second (peek @events)) "team")))
              (finally (state/remove-event-tap! ::spy) (reset! registry saved)))))))
 
 ;; With the client polls gone, these child changes reached no client: a model or routing-lock
