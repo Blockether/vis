@@ -41,6 +41,10 @@ REMOVED_DOC_NAMES = re.compile(
     r"(?<![\w./-])(?:(?:vis\.(?:shells|sessions|groups|models|attachments|views|notice|bus|log|ctx)\.|views\.(?:ask|open)\b|ctx\.workspace\.|blockether\.vis\.engine\b|LiveAttachment\.reply\b)|"
     r"(?:ShellFuture|GatewayClient|HttpLocalEngineClient|StdioEngineClient)\b)"
 )
+# The first-party repositories, each a directory under the home directory.
+# `.github/workflows/extension-publish.yml` publishes the same set; `FIRST_PARTY`
+# there repeats this list because a workflow cannot read this file and a script
+# cannot read a heredoc. `test_check_sdk.py` fails when the two lists drift.
 SIBLINGS = (
     "vis-graphify",
     "vis-music",
@@ -48,8 +52,10 @@ SIBLINGS = (
     "vis-reel",
     "vis-podcaster",
     "vis-decisions",
+    "vis-everystate",
     "spel",
     "vis-lang-clojure",
+    "vis-lang-interface",
     "vis-lang-python",
     "Projects/blockether/vis-lang-javascript",
 )
