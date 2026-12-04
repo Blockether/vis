@@ -124,18 +124,21 @@
             source [{:id "v2" :filename "chart.png" :version 2 :media-type "image/png"}
                     {:id "notes" :filename "notes.txt" :version 1}
                     {:id "v1" :filename "chart.png" :version 1 :media-type "image/png"}]]
-        (binding [mpl/*attachment-reader* {:list (constantly source)}]
-          (let [expected (mapv #(update-keys % (fn [k] (str/replace k "-" "_")))
-                                 (json/read-json (bridge "chart.png")))
-                decoded (atom 0)
-                read-json json/read-json]
-            (with-redefs [json/read-json (fn [& args] (swap! decoded inc) (apply read-json args))]
-              (let [actual (guest-list "chart.png")]
-                (expect (= ["v1" "v2"] (mapv #(get % "id") actual)))
-                (expect (= expected actual))
-                (expect (= "image/png" (get-in actual [0 "media_type"])))
-                (expect (= ["v2" "notes" "v1"] (mapv #(get % "id") (guest-list))))
-                (expect (zero? @decoded))))))))
+        ;; Another namespace can leave an outside source, such as MCP resources.
+        (with-redefs-fn {#'attach/outside-sources (atom (sorted-map))}
+          (fn []
+            (binding [mpl/*attachment-reader* {:list (constantly source)}]
+              (let [expected (mapv #(update-keys % (fn [k] (str/replace k "-" "_")))
+                                     (json/read-json (bridge "chart.png")))
+                    decoded (atom 0)
+                    read-json json/read-json]
+                (with-redefs [json/read-json (fn [& args] (swap! decoded inc) (apply read-json args))]
+                  (let [actual (guest-list "chart.png")]
+                    (expect (= ["v1" "v2"] (mapv #(get % "id") actual)))
+                    (expect (= expected actual))
+                    (expect (= "image/png" (get-in actual [0 "media_type"])))
+                    (expect (= ["v2" "notes" "v1"] (mapv #(get % "id") (guest-list))))
+                    (expect (zero? @decoded))))))))))
   (it "returns the gateway's typed version error and message"
       (let [door (get (attach/attach-bridge-bindings) "__vis_get_attachment__")]
         (binding [mpl/*attachment-reader* {:list (constantly [])}]
