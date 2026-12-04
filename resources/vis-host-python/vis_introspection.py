@@ -46,10 +46,10 @@ def install_shim_docs(namespace, pages):
         kinds[name] = "function"
 
 
-def _tables(namespace):
-    """The metadata tables the engine seeded, as plain dicts."""
+def _tables(namespace, columns):
+    """Read the requested host metadata as plain dicts."""
     out = {}
-    for key in ("docs", "calls", "sigs", "kinds", "keys", "results"):
+    for key in columns:
         table = namespace.get(f"__vis_{key}__")
         out[key] = dict(table) if isinstance(table, dict) else {}
     return out
@@ -83,11 +83,15 @@ def _names(namespace):
     return sorted(found)
 
 
-def _facts(namespace):
-    facts = _tables(namespace)
+def _facts(namespace, *, full_page):
+    columns = ("docs", "kinds")
+    if full_page:
+        columns += ("calls", "sigs", "keys", "results")
+    facts = _tables(namespace, columns)
     facts["names"] = _names(namespace)
     facts["def_docs"] = _called(namespace, "__vis_def_docs__")
-    facts["def_calls"] = _called(namespace, "__vis_def_calls__")
+    if full_page:
+        facts["def_calls"] = _called(namespace, "__vis_def_calls__")
     return facts
 
 
@@ -152,7 +156,7 @@ def install(namespace):
         reply = _ask(
             namespace,
             "__vis_apropos__",
-            [_facts(namespace), "" if pattern is None else str(pattern)],
+            [_facts(namespace, full_page=False), "" if pattern is None else str(pattern)],
         )
         items = []
         for row, text in zip(reply["value"], reply["row_displays"], strict=True):
@@ -168,7 +172,7 @@ def install(namespace):
         if name is None:
             name = getattr(target, "__name__", target)
         name = "" if name is None else str(name)
-        facts = _facts(namespace)
+        facts = _facts(namespace, full_page=True)
         return _ask(namespace, "__vis_doc__", [facts, name, _live_facts(namespace, name)])
 
     class item(namespace["__vis_AproposItem__"]):
