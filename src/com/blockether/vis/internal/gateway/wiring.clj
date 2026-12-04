@@ -9,7 +9,8 @@
 
    Slots receive Vars, so reloading a namespace during development keeps the
    wiring live."
-  (:require [com.blockether.vis.internal.config.scoped :as scoped]
+  (:require [com.blockether.vis.compat.compiled-extensions :as compiled-extensions]
+            [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.council.core :as council]
             [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -28,11 +29,8 @@
             [com.blockether.vis.internal.loop.router :as router]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.provider.service :as providers]
-            [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
-            [com.blockether.vis.internal.python.host :as python-host]
-            [com.blockether.vis.internal.python.test-runner :as test-runner]
-            [com.blockether.vis.internal.runtime.guest :as guest]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.session.model :as smodel]
@@ -44,23 +42,23 @@
   "Store the automations that an extension load declares, and delete those of removed
    extensions."
   [{:keys [project-root extensions removed complete?]}]
-  (try (let [babashka
+  (try (let [packages
              (package-catalog/sync-host-catalog! project-root)
 
-             python-names
+             loaded-names
              (into #{} (map :ext/name) extensions)
 
-             babashka
-             (remove #(python-names (:ext/name %)) babashka)
+             packages
+             (remove #(loaded-names (:ext/name %)) packages)
 
-             babashka-names
-             (into #{} (map :ext/name) babashka)]
+             package-names
+             (into #{} (map :ext/name) packages)]
 
          (automation/sync-extensions! (lp/db-info)
                                       project-root
-                                      (concat extensions babashka)
+                                      (concat extensions packages)
                                       (util/now-ms)
-                                      {:removed (remove babashka-names removed)
+                                      {:removed (remove package-names removed)
                                        :complete? complete?}))
        (catch Throwable t
          (tel/log! {:level :warn
@@ -68,10 +66,10 @@
                     :data {:root project-root :error (ex-message t)}}))))
 
 (defn sync-host-extensions!
-  "Publish installed Babashka contributions in `root` with the current Python catalog."
+  "Publish installed package contributions in `root` with the current extension catalog."
   [root]
   (sync-extension-automations! {:project-root root
-                                :complete? (empty? (python-extensions/load-failures root))
+                                :complete? (empty? (maintenance/invoke! :load-failures root))
                                 :extensions (filter #(= (if root "project" "global")
                                                         (:ext/source-scope %))
                                                     (extension/registered-extensions root))}))
@@ -124,11 +122,7 @@
     ;; Session settings take the thinking default of the provider that the session's
     ;; model choice names, also before the debounced write saves that choice.
     (scoped/set-session-model-fn! #'smodel/model-of)
-    (python-env/install-extension-hooks! {:net-probe-report #'python-extensions/net-probe-report
-                                          :close-session-contexts!
-                                          #'python-extensions/close-session-contexts!})
-    (python-host/install-page-handlers! #'guest/python-page-result #'guest/python-page-call)
-    (python-extensions/install-test-slash! #'test-runner/test-slash)
+    (compiled-extensions/install!)
     ;; Events tailed from sibling processes reach this registry, and the tailer
     ;; drains only the journals of sessions this process tracks.
     (journal/set-deliver-fn! #'state/ingest-mirrored-event!)

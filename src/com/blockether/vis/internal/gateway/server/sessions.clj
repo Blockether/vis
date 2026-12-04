@@ -17,7 +17,7 @@
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.view :as gw-view]
             [com.blockether.vis.internal.provider.service :as providers]
-            [com.blockether.vis.internal.python.extensions :as python-extensions]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.runtime :as session-runtime]
             [com.blockether.vis.internal.session.snapshot :as snapshot]
@@ -37,9 +37,15 @@
                    (extension/registered-extensions))
           packages)))
 
+(defn- session-command-catalog
+  []
+  (if (package-catalog/extension-runtime? (:runtime-id extension/*current-environment*))
+    (package-command-catalog)
+    (do (maintenance/invoke! :load-catalog)
+        (extension/registered-extensions))))
+
 (defn- slashes-handler
-  "GET /v1/sessions/:sid/slashes[?channel=web|tui] — load Python extensions in
-   the gateway on first demand, then resolve slash/template discovery in the active
+  "GET /v1/sessions/:sid/slashes[?channel=web|tui] — list commands and templates in the active
    session workspace. The omitted channel defaults to Companion's web catalog."
   [request]
   (if-let [sid (http/path-sid request)]
@@ -62,14 +68,9 @@
           (extension/with-context {:env {:session-id sid :workspace/root root
                                                          :runtime-id (state/session-runtime-id sid)}}
                                   (let [native (when (= :web channel) web-native-slashes)
-                                        commands
-                                        (if (package-catalog/extension-runtime? (:runtime-id extension/*current-environment*))
-                                          (slash/slash-palette channel
-                                                               native
-                                                               (mapcat :ext/slash-commands
-                                                                       (package-command-catalog)))
-                                          (do (python-extensions/ensure-python-extensions-loaded!)
-                                              (slash/slash-palette channel native)))]
+                                        commands (slash/slash-palette channel native
+                                                                       (mapcat :ext/slash-commands
+                                                                               (session-command-catalog)))]
 
                                     (http/json-response {:commands commands})))
           (http/error-response 400 :invalid-request "channel must be web or tui")))
@@ -77,8 +78,7 @@
     (http/session-404 (get-in request [:path-params :sid]))))
 
 (defn- keybindings-handler
-  "GET /v1/sessions/:sid/keybindings — load Python extensions in the gateway on
-   first demand, then list the TUI key bindings of the extensions of the session
+  "GET /v1/sessions/:sid/keybindings — list TUI key bindings of extensions in the session
    workspace, in extension order, then declaration order."
   [request]
   (if-let [sid (http/path-sid request)]
@@ -86,11 +86,7 @@
       (let [root (get info "root")]
         (extension/with-context {:env {:session-id sid :workspace/root root
                                                          :runtime-id (state/session-runtime-id sid)}}
-                                (let [bindings
-                                      (if (package-catalog/extension-runtime? (:runtime-id extension/*current-environment*))
-                                        (extension/extension-keybindings (package-command-catalog))
-                                        (do (python-extensions/ensure-python-extensions-loaded!)
-                                            (extension/keybindings)))]
+                                (let [bindings (extension/extension-keybindings (session-command-catalog))]
                                   (http/json-response {:keybindings bindings}))))
       (http/session-404 (get-in request [:path-params :sid])))
     (http/session-404 (get-in request [:path-params :sid]))))
@@ -122,10 +118,7 @@
                   (extension/with-context
                     {:env {:session-id sid :workspace/root (get info "root") :channel :tui
                            :runtime-id (state/session-runtime-id sid)}}
-                    (if-let [run! (if (package-catalog/extension-runtime? (:runtime-id extension/*current-environment*))
-                                    (extension/find-keybinding-fn (package-command-catalog) extension group key)
-                                    (do (python-extensions/ensure-python-extensions-loaded!)
-                                        (extension/run-keybinding-fn extension group key)))]
+                    (if-let [run! (extension/find-keybinding-fn (session-command-catalog) extension group key)]
                       (http/json-response
                         (try (run! {:key key :group group :channel :tui})
                              (catch Throwable t

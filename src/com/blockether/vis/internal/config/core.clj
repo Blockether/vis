@@ -69,7 +69,7 @@
 (defn db-path ^String [] (str (config-dir) "/vis.mdb"))
 
 (defn global-extensions-dir
-  "The global Python extension directory: JVM property `vis.extensions.dir`, then
+  "The global extension directory: JVM property `vis.extensions.dir`, then
    `VIS_EXTENSIONS_DIR`, then `~/.vis/extensions`. A benchmark harness points it at an
    empty directory, so the user's own extensions stay out of its measurements."
   ^java.io.File []
@@ -211,8 +211,8 @@
 
 (def ^java.io.PrintStream original-stderr
   "The process's REAL stderr, captured at load — before `init!` / `init-cli!` point
-   `System/err` at the log file. `vis-agent python` wires this into the CPython
-   Context so guest `sys.stderr` reaches the terminal instead of vis.log."
+   `System/err` at the log file. Standalone runtime commands use this stream to
+   send diagnostics to the terminal instead of vis.log."
   System/err)
 
 (defn route-svar-logs!
@@ -2940,7 +2940,7 @@
 ;;
 ;; `extension-env-status` is the ONE funnel — the extension host, the TUI's
 ;; env-var settings row and every builtin that reads a key go through it, so a
-;; variable resolves identically in Clojure, in Python and in the dialog that
+;; variable resolves the same way in each extension and in the dialog that
 ;; reports it. `child-environment-values` is that funnel applied to everything at
 ;; once: it is what every CHILD process of Vis is handed, so there is no second
 ;; list to keep in sync (`jail.env` used to be one, and could only ever re-admit
@@ -3035,8 +3035,8 @@
       {:name name :source :unset :value nil})))
 
 (defn extension-env-status
-  "Source and value metadata for variable `name`, for EVERY surface that resolves
-   one: the Python extension host, a Clojure extension, the TUI settings row.
+  "Source and value metadata for variable `name`. Extensions and the TUI settings
+   row use the same result.
 
    Order: an `environment:` declaration DECIDES — a declared name resolves from
    the source its own declaration names and from nowhere else. Otherwise the
@@ -3090,8 +3090,8 @@
   "`{\"NAME\" \"value\"}` handed to EVERY child process of Vis: the workspace's
    `.env`/`.env.local` with the `environment:` declarations overlaid on top.
 
-   The shell's subprocesses (confined or not), managed language processes and
-   Python extensions all read this one map, so a project variable, a keychain
+   Shell subprocesses, managed language processes and extensions all read this
+   map, so a project variable, a keychain
    item or a helper command reaches a tool the agent runs without the operator
    having exported anything into the shell that launched Vis.
 

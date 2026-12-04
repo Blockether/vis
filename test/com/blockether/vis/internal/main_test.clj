@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.main-test
-  (:require [charred.api :as json]
+  (:require [babashka.fs :as fs]
+            [charred.api :as json]
             [clojure.string :as str]
             [com.blockether.vis.internal.commandline :as commandline]
             [com.blockether.vis.internal.config.core :as config]
@@ -13,6 +14,7 @@
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.loop.trajectory :as trajectory]
             [com.blockether.vis.internal.main :as main]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.extension.install :as extension-install]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [com.blockether.vis.internal.foundation.mcp.cli :as mcp-cli]
@@ -23,6 +25,8 @@
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
+            [com.blockether.vis.internal.runtime.packages :as runtime-packages]
+            [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.config.toggles :as toggles]
@@ -1715,3 +1719,50 @@
                    (butlast err))
                 err)
         (expect (not-any? #(re-find #"java\.|clojure\.lang" %) err) err))))
+
+(defdescribe
+  runtime-command-test
+  (it "runs an installed Toy package without consuming any of its arguments"
+      {:skip (when (and (fs/windows?) (not (System/getenv "VIS_TOY_WORKER_EXE")))
+               "The Toy executable is not built on Windows.")}
+      (let [dir
+            (fs/create-temp-dir {:prefix "vis-runtime-cli-"})
+
+            out
+            (java.io.ByteArrayOutputStream.)
+
+            err
+            (java.io.ByteArrayOutputStream.)
+
+            exits
+            (atom [])]
+
+        (try (toy/install-cli! (str (fs/path dir "runtimes" "toy" "1.0.0")))
+             (with-bindings {#'runtime-packages/*registry* (atom {})}
+               (with-redefs [paths/vis-home
+                             (constantly (str dir))
+
+                             config/original-stdout
+                             (java.io.PrintStream. out)
+
+                             config/original-stderr
+                             (java.io.PrintStream. err)
+
+                             main/exit-process!
+                             #(swap! exits conj %)]
+
+                 (expect (str/includes? (commandline/render-tree (main/root-command))
+                                        "Print Toy arguments."))
+                 (expect (= {:own ["runtime"]
+                             :program ["toy" "--help" "--measure" "--gateway=" "a b" ""]}
+                            (#'main/runtime-program-split
+                             ["runtime" "toy" "--help" "--measure" "--gateway=" "a b" ""])))
+                 (main/-main "runtime" "toy" "--help" "--measure" "--gateway=" "a b" "")
+                 (expect (= [17] @exits))
+                 (expect (= "[--help][--measure][--gateway=][a b][]" (str out)))
+                 (expect (= "Toy command diagnostic" (str err)))
+                 (.reset out)
+                 (commandline/dispatch! (main/root-command) ["vis-agent" "runtime" "list"])
+                 (expect (= [17 0] @exits))
+                 (expect (= ["toy\t1.0.0\tToy"] (str/split-lines (str out))))))
+             (finally (fs/delete-tree dir))))))

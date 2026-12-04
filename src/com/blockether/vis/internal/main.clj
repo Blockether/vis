@@ -12,7 +12,7 @@
    Public entry point:
 
      (-main & args)   - invoked by the `:vis` alias / `bin/vis-agent`.
-                       Configures logging, initializes built-ins, loads Python extensions
+                       Configures logging, initializes built-ins, loads extensions
                        only for extension-dependent dispatches, redirects stderr to this
                        process's role/start-time/pid-stamped file under `~/.vis/logs/` for
                        any TTY-owning channel, then dispatches to the resolved
@@ -37,7 +37,6 @@
     [clojure.string :as str]
     [com.blockether.skjema.core :as skjema]
     [com.blockether.svar.core :as svar]
-    [com.blockether.vis.compat.standalone-cli :as standalone-cli]
     [com.blockether.vis.internal.commandline :as commandline]
     [com.blockether.vis.contract.config :as contract-config]
     [com.blockether.vis.internal.config.core :as config]
@@ -52,6 +51,7 @@
     [com.blockether.vis.internal.provider.catalog :as catalog]
     [com.blockether.vis.internal.provider.cli :as provider-cli]
     [com.blockether.vis.internal.runtime.activation :as runtime-activation]
+    [com.blockether.vis.internal.runtime.cli :as runtime-cli]
     [com.blockether.vis.internal.session.cli :as session-cli]
     [com.blockether.vis.internal.workspace.cli :as workspace-cli]
     [com.blockether.vis.internal.config.sources :as sources]
@@ -59,7 +59,6 @@
     [com.blockether.vis.internal.janitor :as janitor]
     [com.blockether.vis.internal.native-libs :as native-libs]
     [com.blockether.vis.internal.context.prompt :as prompt]
-    [com.blockether.vis.internal.python.runtime :as python-runtime]
     [com.blockether.vis.internal.error :as error]
     [com.blockether.vis.internal.extension.core :as extension]
     [com.blockether.vis.internal.extension.install :as extension-install]
@@ -175,7 +174,7 @@
    Options:
    - :name        - Agent name (string, default \"default\")
    - :description - What the agent does
-   - :constants   - Map of {symbol value} constants for the Python sandbox
+   - :constants   - Map of {symbol value} constants for the sandbox
    - :model       - Override default model selection
 
    The iteration loop runs until the model emits `:answer` or the
@@ -2245,10 +2244,6 @@
       (commandline/stdout! (str "No packages installed for " runtime ".")))
     rows))
 
-(defn- cli-python!
-  [_parsed residual]
-  (System/exit (standalone-cli/dispatch! residual)))
-
 ;;; ── Top-level binary built-ins (registry/register-cmd! direct) ─────────
 ;;
 ;; These are the binary's own parent commands. They live at the top of the command
@@ -2331,31 +2326,7 @@
      :cmd/doc "Inspect or run an extension-contributed CLI command."
      :cmd/usage "vis-agent extension <list|install|sync|versions|update|rollback|...> [args...]"
      :cmd/subcommands #(registry/registered-under ["extension"])} gateway-cli/command
-    gateway-cli/web-command mcp-cli/command
-    {:cmd/name "python"
-     :cmd/doc
-     "Run embedded Python, or pass commands unchanged to bundled uv: vis-agent python uv [ARGS...]"
-     :cmd/usage "vis-agent python [OPTS] [-V | -c CODE | -m MODULE | FILE.py | -] [ARG...]"
-     :cmd/examples
-     ["vis-agent python --shared -c \"import requests; print(requests.__version__)\""
-      "vis-agent python --shared -m pip install requests   # shared sandbox packages"
-      "vis-agent python --shared uv sync --all-groups --all-extras   # shared project dependencies"
-      "vis-agent python --shared uv add requests   # add to the project, install in shared packages"
-      "vis-agent python --shared uv run pytest tests/ -q   # run in embedded Python, shared packages"
-      "vis-agent python uv sync --project ./einmal --locked   # prepare extension dependencies"
-      "vis-agent python -m pytest tests/ -q   # module run as __main__"
-      "vis-agent python -m pytest tests/   # src layout inferred from project metadata"
-      "PYTHONPATH=extra vis-agent python -m pytest tests/   # merged with inferred roots"
-      "vis-agent python script.py --flag foo   # ARGs land in sys.argv"
-      "vis-agent python -c \"import os; print(os.environ['HOME'])\"   # env inherited"
-      "vis-agent python --no-env -c \"import os; print(dict(os.environ))\"   # scrubbed"
-      "vis-agent python --env FOO=bar -c \"import os; print(os.environ['FOO'])\""
-      "vis-agent python -c \"import sys; sys.exit(3)\"   # exit status 3, as with python"
-      "vis-agent python --version" "echo 'print(1 + 1)' | vis-agent python"
-      "vis-agent python   # interactive REPL"]
-     :cmd/owns-tty? true
-     :cmd/raw-args? true
-     :cmd/run-fn cli-python!}]]
+    gateway-cli/web-command mcp-cli/command]]
   (registry/register-cmd! spec))
 
 ;;; ── Domain-owned subcommands ──────────────────────────────────────────────────
@@ -2617,14 +2588,14 @@
 
 (defn- split-debug-flags
   "Split the debug flags of Vis out of `args`. Return `{:debug? bool :args [...]}`.
-   `python` gives each later word to Python or uv, and a word after a bare `--` is prompt
+   A runtime command owns its later words. A word after a bare `--` is prompt
    text or the argv of a child program, so a `-v` there asks Vis for nothing."
   [args]
   (let [[lead more]
         (split-with debug-flags args)
 
         [own tail]
-        (if (= "python" (first more)) [nil more] (split-with #(not= "--" %) more))]
+        (if (runtime-cli/command? (first more)) [nil more] (split-with #(not= "--" %) more))]
 
     {:debug? (boolean (or (seq lead) (some debug-flags own)))
      :args (into (vec (remove debug-flags own)) tail)}))
@@ -2688,7 +2659,8 @@
    without importing configured entrypoints."
   [args]
   (let [[command subcommand] args]
-    (or (contains? #{"set" "stdio" "python" "web" "gateway" "sessions" "projects" "speech" "decisions"
+    (or (runtime-cli/command? command)
+        (contains? #{"set" "stdio" "web" "gateway" "sessions" "projects" "speech" "decisions"
                      "automations"}
                    command)
         (and (= "extension" command)
@@ -2739,7 +2711,7 @@
    COMMANDS block it appends, so write rows WITHOUT a leading indent."
   (str/join
     "\n"
-    ["Vis - a coding agent that edits, runs and verifies code in your repo, with a persistent sandboxed Python REPL."
+    ["Vis - a coding agent that edits, runs and verifies code in your repo, with a persistent sandboxed runtime."
      "" "USAGE" (help-row "vis-agent -p [FLAGS] \"prompt\"" "Run one-shot agent work.")
      (help-row "vis-agent <command> [args...]" "Run a command.")
      (help-row "vis-agent <command> --help" "Show command help.")
@@ -2808,7 +2780,12 @@
    every call so newly registered extensions show up immediately."
   []
   (registry/command
-    {:cmd/name "vis-agent" :cmd/doc DEFAULT_DOC :cmd/subcommands #(registry/registered-under [])}))
+    {:cmd/name "vis-agent" :cmd/doc DEFAULT_DOC
+     :cmd/extra-sections [{:title "RUNTIME COMMANDS"
+                           :body #(str/join "\n" (map (fn [[token help]] (str "  " (help-row token help)))
+                                                       (runtime-cli/help-rows)))}]
+     :cmd/subcommands #(into (vec (registry/registered-under []))
+                             (map registry/command (runtime-cli/command-specs exit-process!)))}))
 
 ;; Pre-redirect stderr for TTY-owning channels
 ;;
@@ -2915,12 +2892,6 @@
       (when-not (seq unresolved)
         (let [{:keys [status]} (commandline/dispatch! root full-args)]
           (= :help status))))))
-
-(defn- shared-uv-run?
-  "True for `vis-agent python --shared uv run …`. Its command runs in the embedded Python,
-   so it needs the initialized process and not the early exit of the other uv commands."
-  [args]
-  (= ["python" "--shared" "uv" "run"] (vec (take 4 args))))
 
 (defn- unknown-command?
   "True when the user typed something the tree doesn't recognize.
@@ -3070,40 +3041,24 @@
                           :else
                           (recur (nnext remaining) kept (assoc options k (fnext remaining)))))))))
 
-(defn- python-program-split
-  "Split the raw `args` of a `python` invocation at the first token that Vis does not own.
-   Vis owns its global flags and the leading options of `python`. The next token selects the
-   Python program (`-c`, `-m`, FILE, `-`, `uv`) or asks for help or the version. It and each
-   later token belong to that program: a `--help`, `--measure` or `--gateway` there is not for
-   Vis. Return `{:own [...] :program [...]}`, or nil for another command. A leading option
-   that this function does not know starts the program, where `parse-python-cli-args` reads it."
+(defn- runtime-program-split
+  "Separate host flags from the argument tail of a runtime command."
   [args]
-  (loop [index
-         0
-
-         python?
-         false]
-
-    (let [arg
-          (nth args index nil)
-
-          [flag inline]
-          (some-> arg
-                  (str/split #"=" 2))
-
-          width
-          (cond (nil? arg) nil
-                (global-arg? arg) 1
-                (contains? root-value-flags flag) (if inline 1 2)
-                (not python?) (when (= "python" arg) 1)
-                (= "--env" flag) (if inline 1 2)
-                (contains? #{"--shared" "--no-network" "--no-env"} arg) 1)
-
-          index
-          (min (long index) (count args))]
-
-      (cond width (recur (+ index (long width)) (or python? (= "python" arg)))
-            python? {:own (subvec args 0 index) :program (subvec args index)}))))
+  (loop [index 0 command nil]
+    (let [arg (get args index)
+          [flag inline] (when arg (str/split arg #"=" 2))
+          {:strs [switches value_options] :as legacy} (get (runtime-cli/alias command) "legacy")
+          width (cond
+                  (nil? arg) nil
+                  (and command (not legacy)) nil
+                  (or (global-arg? arg) (and (nil? command) (debug-flags arg))) 1
+                  (contains? root-value-flags flag) (if inline 1 2)
+                  (nil? command) (when (runtime-cli/command? arg) 1)
+                  (some #{flag} value_options) (if inline 1 2)
+                  (some #{arg} switches) 1)]
+      (cond width (recur (+ index (long width)) (or command (when (runtime-cli/command? arg) arg)))
+            command (let [end (min index (count args))]
+                      {:own (subvec args 0 end) :program (subvec args end)})))))
 
 (defn- connect-gateway!
   "Point every gateway call of this invocation at the `--gateway` target. A missing
@@ -3216,21 +3171,16 @@
          (commandline/stderr! (str (ex-message e)
                                    " Vis does not start until it names a private directory."))
          (System/exit 1)))
-  ;; uv owns every following token, including help, version and child-program flags.
-  (when (= ["python" "uv"] (take 2 raw-args))
-    (System/exit (python-runtime/uv-command! (drop 2 raw-args))))
-  (when (and (= ["python" "--shared" "uv"] (take 3 raw-args)) (not (shared-uv-run? raw-args)))
-    (System/exit (try (python-runtime/uv-command! (drop 3 raw-args) {:shared? true})
-                      (catch Throwable t (commandline/stderr! (.getMessage t)) 1))))
+  (when-some [exit (runtime-cli/early-alias-exit raw-args)]
+    (System/exit exit))
   (system-trust/install!)
   (wiring/install!)
   (let [main-started
         (System/nanoTime)
 
-        ;; A Python program owns its selector and each later word: a `--help`, `--measure` or
-        ;; `--gateway` there is for the program, not for Vis.
+        ;; A runtime command owns the arguments after its selector.
         {:keys [own program]}
-        (python-program-split (vec raw-args))
+        (runtime-program-split (vec raw-args))
 
         measure?
         (startup-measure? (or own raw-args))
@@ -3281,7 +3231,7 @@
             (do (initialize-for-dispatch! measure? args)
                 (when measure? (summarize-startup-registries!))
                 (timed-startup! measure? "pre-redirect-stderr" #(pre-redirect-stderr! args))
-                (cli-python! {} (rest args)))
+                (exit-process! (runtime-cli/run! args)))
             (version-request? args) (println (str "vis-agent " (vis-version)))
             (root-help-request? args) (println (commandline/render-tree (root-command)))
             (fast-help-dispatched? measure? args) nil

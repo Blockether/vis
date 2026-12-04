@@ -73,7 +73,7 @@
                           " / " (fmt/format-bytes max-mem " "))}
            {:level :info :message (str "DB path: " db-path)}])))
 
-;; ::sandbox-deps - the Python sandbox's dependency surface actually RESOLVES
+;; ::sandbox-deps - the sandbox dependency surface actually RESOLVES
 
 (defn- shim-binding-map
   "A shim's host `:shim/bindings` — either the literal `{py-name -> fn}` map or
@@ -85,9 +85,8 @@
     (if (fn? b) (b) b)))
 
 (defn- inspect-shim
-  "Resolve ONE sandbox shim's dependencies WITHOUT starting a Python interpreter:
-   its `:shim/source` classpath resource (the Python file build.clj embeds via
-   `-H:IncludeResources=vis-host-python/.*`) and its host bindings. Never throws."
+  "Resolve ONE sandbox shim's dependencies WITHOUT starting a runtime worker:
+   its `:shim/source` classpath resource and its host bindings. Never throws."
   [shim]
   (let [nm
         (or (:shim/name shim) "(unnamed)")
@@ -110,16 +109,16 @@
      :ok? (and (nil? (:error src)) (nil? (:error bindings)))}))
 
 (defn- sandbox-shim-messages
-  "Sandbox DEPENDENCY check. Every extension-contributed Python shim (`ls`,
+  "Sandbox DEPENDENCY check. Every extension-contributed sandbox shim (`ls`,
    `attach`, ...) is advertised to the model in the system prompt, yet installation
-   is best-effort: `env-python/install-shims!` catches the failure, logs a
+   is best-effort: the runtime catches the failure, logs a
    warning nobody reads, and the sandbox comes up WITHOUT the host-backed door.
    The agent then discovers the hole in the middle of a turn. Two things break
    silently that way — a shim source that never made it onto the classpath / into
    the native image, and a host binding whose JVM library is absent — and both are
    what this check surfaces.
 
-   Static on purpose: no Python session is created, so the check costs
+   Static on purpose: no runtime session is created, so the check costs
    milliseconds and cannot itself wedge `vis-agent doctor`."
   [_environment]
   (let
@@ -155,11 +154,11 @@
        [{:level :error
          :message (str "Sandbox shim registry unavailable: " (:error shims))
          :remediation
-         "The Python sandbox starts with NO host-backed doors — `ls` and `attach` fail inside every turn. Report this build (`vis-agent --version`)."}]
+         "The sandbox starts with NO host-backed doors — `ls` and `attach` fail inside every turn. Report this build (`vis-agent --version`)."}]
        (empty? reports)
        [{:level :warn
          :message
-         "No Python sandbox shims registered — the sandbox has none of the `ls` / `attach` doors the system prompt advertises."
+         "No sandbox shims registered — the sandbox has none of the `ls` / `attach` doors the system prompt advertises."
          :remediation
          "Built-in shims register with the foundation extensions; a build without them is incomplete. Report this build (`vis-agent --version`)."}]
        :else
@@ -168,7 +167,7 @@
            :message (str (- (count reports) (count broken))
                          "/"
                          (count reports)
-                         " Python sandbox dependencies resolve ("
+                         " sandbox dependencies resolve ("
                          bridges
                          " host bridges, "
                          (fmt/format-bytes total-bytes " ")
@@ -330,7 +329,7 @@
                           "' is registered by an extension but has no :provider/detect-fn,"
                           " so it never enters the picker fleet and cannot be selected")
             :remediation (str
-                           "Add a non-interactive detect-fn (Python: detect_fn=...) that returns a"
+                           "Add a non-interactive detection function that returns a"
                            " credential or None, or declare '"
                            provider-id
                            "' under providers: in vis.yml."))

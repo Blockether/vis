@@ -1,0 +1,27 @@
+(ns com.blockether.vis.compat.compiled-extensions
+  "Maintenance bridge for compiled extensions. N5s removes this bridge."
+  (:require [com.blockether.vis.internal.python.env :as env]
+            [com.blockether.vis.internal.python.extensions :as extensions]
+            [com.blockether.vis.internal.python.host :as host]
+            [com.blockether.vis.internal.python.test-runner :as test-runner]
+            [com.blockether.vis.internal.runtime.guest :as guest]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]))
+
+(defn install-maintenance!
+  "Bind maintenance services for the compiled extension catalog."
+  []
+  (maintenance/install! {:evals #'extensions/evals-call
+                         :load-catalog #'extensions/ensure-python-extensions-loaded!
+                         :loaded #'extensions/loaded-python-extensions
+                         :load-failures #'extensions/load-failures
+                         :reload #'extensions/reload-python-extensions!
+                         :announce-reload #'extensions/announce-reload!}))
+
+(defn install!
+  "Bind maintenance services and connect the compiled extension callbacks."
+  []
+  (env/install-extension-hooks! {:net-probe-report #'extensions/net-probe-report
+                                 :close-session-contexts! #'extensions/close-session-contexts!})
+  (host/install-page-handlers! #'guest/python-page-result #'guest/python-page-call)
+  (extensions/install-test-slash! #'test-runner/test-slash)
+  (install-maintenance!))

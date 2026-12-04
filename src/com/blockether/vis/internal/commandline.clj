@@ -577,12 +577,12 @@
         (root-doc-block (:cmd/doc root))]
 
     (str/join "\n"
-              (remove nil?
-                [(when doc doc) (when doc "") (section "COMMANDS")
-                 (str/join "\n" (format-subcommand-lines children col-w)) ""
-                 (dim (str "Run \""
-                           (:cmd/name root)
-                           " <command> --help\" for more information about a command."))]))))
+              (concat (when doc [doc ""])
+                      (collect-extra-sections root)
+                      [(section "COMMANDS")
+                       (str/join "\n" (format-subcommand-lines children col-w)) ""
+                       (dim (str "Run \"" (:cmd/name root)
+                                 " <command> --help\" for more information about a command."))]))))
 
 ;; Top-level dispatch
 

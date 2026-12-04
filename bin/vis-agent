@@ -215,6 +215,8 @@ for arg in "$@"; do
   # reaches Vis verbatim — the one escape hatch the help promises must never eat
   # its own argument.
   if (( end_of_flags )); then args+=("$arg"); continue; fi
+  # The runtime package owns its raw argument tail.
+  if [[ "$command" == runtime ]]; then args+=("$arg"); continue; fi
   # After `python` and its leading options, the next word selects the Python program
   # or uv. It and every later word belong to that program, also a `--jfr` or `--measure`.
   if [[ "$command" == python ]]; then
@@ -232,7 +234,7 @@ for arg in "$@"; do
     case "$arg" in
       --runtime|--gateway|--gateway-token) option_value=1; args+=("$arg"); continue ;;
       --runtime=*|--gateway=*|--gateway-token=*) args+=("$arg"); continue ;;
-      --|--measure|--jfr|--jvm|--stream-trace) ;;
+      --|--measure|--jfr|--jvm|--stream-trace|--debug|--verbose|-v) ;;
       *) command="$arg" ;;
     esac
   fi

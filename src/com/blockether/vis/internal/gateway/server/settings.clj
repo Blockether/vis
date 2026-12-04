@@ -17,7 +17,7 @@
             [com.blockether.vis.internal.gateway.server.http :as http]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.python.extensions :as python-extensions]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.gateway.state :as state]))
 
@@ -290,7 +290,7 @@
       (paths/abbreviate-home (str path)))))
 
 (defn- extension-states
-  "Origin, file and load state of each Python extension where `target` runs, by section
+  "Origin, file and load state of each loaded extension where `target` runs, by section
    name. A file that failed before it ever loaded is named by its file."
   [target]
   (let [root
@@ -306,7 +306,7 @@
                       {:origin (origin project-root)
                        :path (extension-path root path)
                        :status "loaded"}]))
-              (python-extensions/loaded-python-extensions root))]
+              (maintenance/invoke! :loaded root))]
 
     (reduce (fn [states {:keys [file extension error stale? project-root]}]
               (update states
@@ -317,7 +317,7 @@
                        :status (if stale? "stale" "failed")
                        :error (str error)}))
             loaded
-            (python-extensions/load-failures root))))
+            (maintenance/invoke! :load-failures root))))
 
 (defn- one-thinking-control
   "Keep one thinking control: the three levels while simplified thinking modes are on,
@@ -553,7 +553,7 @@
 
         (http/json-response (let [{:keys [loaded failed scopes]}
                                   (binding [workspace/*workspace-root* root]
-                                    (python-extensions/reload-python-extensions!
+                                    (maintenance/invoke! :reload
                                       (when-not root {:global-only? true})))]
                               {"loaded" loaded
                                "failed" failed
@@ -566,7 +566,7 @@
                                               scopes)
                                ;; Every client gets this id in `extensions.reloaded`; the caller
                                ;; uses it to skip its own reload event.
-                               "reload_id" (python-extensions/announce-reload!)}))))))
+                               "reload_id" (maintenance/invoke! :announce-reload)}))))))
 
 (defn- apply-settings-handler
   "PATCH /v1/settings; apply one versioned owner batch, or write nothing."
