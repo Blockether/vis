@@ -7,6 +7,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.activity.block :as activity-block]
             [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.internal.python.env :as legacy-state]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
@@ -20,12 +21,14 @@
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.task :as task]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around defdescribe expect it set-ns-context!]])
   (:import (com.blockether.vispython Native Worker)
            (java.lang ProcessHandle)
            (java.nio.file CopyOption FileVisitOption Files LinkOption Path StandardCopyOption)
+           (java.util Base64)
            (java.util.spi ToolProvider)))
 
 (set! *warn-on-reflection* true)
@@ -884,3 +887,108 @@
               (expect (nil? (:activity compiled)))
                (expect (= (:activity compiled) (:activity package)))))
           (finally (fs/delete-tree work)))))))
+
+(defn- legacy-revision!
+  [sid literal spill-bytes omissions]
+  (get (checkpoint/stage!
+         sid
+         nil
+         legacy-state/snapshot-format
+         "helpers.py"
+         1024
+         (util/utf8
+           "import math\n\ndef saved():\n    return (lit, held, len(spilled), math.ceil(2.2))\n")
+         (fn [dir _ _]
+           (let [raw
+                 (byte-array spill-bytes)
+
+                 blob
+                 #(checkpoint/stage-blob! dir nil (* 32 1024 1024) %)]
+
+             {"inventory" {"saved" {"kind" "function"} "lit" {"kind" "variable"}}
+              "omissions" omissions
+              "literals" {"lit" (assoc (blob (util/utf8 (str "lit = " literal)))
+                                  "line" 2
+                                  "end_line" 2)}
+              "pickles"
+              {"held"
+               (blob
+                 (.decode
+                   (Base64/getDecoder)
+                   "gAWVLgAAAAAAAACMCGJ1aWx0aW5zlIwHY29tcGxleJSTlEdAAAAAAAAAAEdACAAAAAAAAIaUUpQu"))}
+              "spills" {"spilled" (assoc (blob raw)
+                                    "kind" "bytes"
+                                    "transport_digest" (checkpoint/digest-bytes
+                                                         "00000000000000000000000000000000"
+                                                         raw))}})))
+       "revision"))
+
+(defdescribe
+  legacy-migration
+  (it
+    "restores source, literals, pickles, and a spill above the inline limit; a fork restores partial history"
+    (with-session
+      (fn [environment]
+        (let [sid
+              (:session-id environment)
+
+              fork
+              (random-uuid)
+
+              fork-env
+              (environment! fork)
+
+              first
+              (legacy-revision! sid 3 2 {"lost" "Not saved."})
+
+              last
+              (legacy-revision! sid 7 (* 13 1024 1024) {})
+
+              format
+              (runtime/snapshot *adapter*)
+
+              read!
+              #(runtime/eval-block! *adapter*
+                                    %
+                                    "print(saved(), __vis_restore_report__['lost'].get('lost'))"
+                                    {:timeout-ms 10000})]
+
+          (try (checkpoint/write-catalog!
+                 sid
+                 {"schema" 1 "epoch" 0 "live" last "turns" {"first" first "last" last}})
+               (expect (= "(7, (2+3j), 13631488, 3) None\n" (:stdout (read! environment))))
+               (expect (= {} (get-in (live-state environment) [:manifest "omissions"])))
+               (runtime/replace-worker! *adapter* environment)
+               (expect (= "(7, (2+3j), 13631488, 3) None\n" (:stdout (read! environment))))
+               (checkpoint/fork! sid fork [["first" "copy"]] false format)
+               (expect (= "(3, (2+3j), 2, 3) not saved before the restart: Not saved.\n" (:stdout (read! fork-env))))
+               (expect (= {"lost" "Not saved."}
+                          (get-in (live-state fork-env) [:manifest "omissions"])))
+               (finally (runtime/close! *adapter* fork-env)
+                        (checkpoint/delete-tree! (checkpoint/snapshot-dir fork))))))))
+  (it "refuses an unlisted file without making the old revision unreadable"
+      (with-session
+        (fn [environment]
+          (let [sid
+                (:session-id environment)
+
+                rev
+                (legacy-revision! sid 1 4 {})
+
+                extra
+                (io/file (checkpoint/revision-dir sid rev) "extra.bin")
+
+                catalog
+                {"schema" 1 "epoch" 0 "live" rev}]
+
+            (checkpoint/write-catalog! sid catalog)
+            (spit extra "keep this old artifact")
+            (expect (= "unknown_state_artifact"
+                       (try (runtime/context environment)
+                            nil
+                            (catch clojure.lang.ExceptionInfo e (:worker-code (ex-data e))))))
+            (expect (= catalog (checkpoint/read-catalog sid)))
+            (expect (= "keep this old artifact" (slurp extra)))
+            (expect (string? (:source (checkpoint/read-state sid
+                                                             legacy-state/snapshot-format
+                                                             "helpers.py")))))))))

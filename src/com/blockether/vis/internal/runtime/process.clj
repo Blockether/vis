@@ -11,11 +11,12 @@
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
+            [com.blockether.vis.internal.runtime.state-transfer :as state-transfer]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
-            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.session.state-migration :as state-migration]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
   (:import (java.io BufferedInputStream
@@ -235,7 +236,9 @@
                       (fail! :runtime/protocol "The runtime reply does not match the request."))
                     (if fault?
                       (throw (ex-info (util/redact-secret-text (get-in frame ["error" "message"]))
-                                      {:type :runtime/worker-error :vis/user-error true}))
+                                      {:type :runtime/worker-error
+                                       :vis/user-error true
+                                       :worker-code (get-in frame ["error" "code"])}))
                       (let [value (get frame "value")]
                         (if result-definition (validate! result-definition value) value))))))))
 
@@ -783,8 +786,15 @@
         (capture [_ context] (capture! context))
         (restore! [_ context sid]
           (when (contains? format "format_id")
-            (when-let [saved (checkpoint/read-state sid format source-file)]
-              (restore-state! context saved))))
+            (let [request #(request! context %1 %2 %3 state-ms nil)]
+              (state-migration/restore! sid
+                                        format
+                                        source-file
+                                        (partial state-transfer/migrate! context request)
+                                        (fn [{:keys [transfer] :as saved}]
+                                          (if transfer
+                                            (state-transfer/restore! context request transfer)
+                                            (restore-state! context saved)))))))
         (core-section [_ _] core)
         (prompt-section [_ environment _]
           (or (when-let [context (runtime/context-if-built environment)]

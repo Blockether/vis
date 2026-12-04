@@ -147,7 +147,8 @@
 (defn collect-revisions! [sid catalog]
   (let [kept (into #{(get catalog "live")}
                    (concat (vals (get catalog "turns"))
-                           (map #(get % "revision") (get catalog "receipts"))))]
+                           (map #(get % "revision") (get catalog "receipts"))
+                           (get catalog "migration_backups")))]
     (doseq [f (.listFiles (io/file (snapshot-dir sid) "revisions"))
             :when (not (contains? kept (.getName ^java.io.File f)))]
       (delete-tree! f))))
@@ -326,23 +327,47 @@
     (String. (read-artifact (io/file dir file) size limit digest)
              java.nio.charset.StandardCharsets/UTF_8)))
 
-(defn- read-values [dir manifest]
-  (into {} (map (fn [[nm {digest "digest" size "size"}]]
-                  [nm (read-artifact (blob-file dir digest) size (* 16 1024 1024) digest)]))
+(def migration-limit (* 256 1024 1024))
+
+(defn- read-transfer
+  [dir {digest "digest" size "size"}]
+  (read-artifact (blob-file dir digest) size migration-limit digest))
+
+(defn- read-values
+  [dir manifest]
+  (into {}
+        (map (fn [[nm {digest "digest" size "size"}]]
+               [nm (read-artifact (blob-file dir digest) size (* 16 1024 1024) digest)]))
         (get manifest "values")))
+
+(defn read-revision-state
+  "Read verified data from an exact, pinned revision."
+  [sid rev format]
+  (when rev
+    (let [dir
+          (revision-dir sid rev)
+
+          manifest
+          (read-manifest sid rev format)]
+
+      (if-let [transfer (get manifest "transfer")]
+        {:transfer (read-transfer dir transfer) :manifest manifest}
+        (let [source-file (get-in manifest ["source" "path"])]
+          (when-not (and (string? source-file) (re-matches #"helpers\.[a-z0-9]+" source-file))
+            (throw (snapshot-fault :incompatible-source)))
+          {:source (read-source dir manifest source-file (* 4 1024 1024))
+           :values (read-values dir manifest)
+           :manifest manifest})))))
 
 (defn read-state
   "Read verified native source and opaque value blobs from one live manifest."
   [sid format source-file]
-  (second
-    (read-live sid
-      (fn [rev]
-        (when rev
-          (let [dir (revision-dir sid rev)
-                manifest (read-manifest sid rev format)]
-            {:source (read-source dir manifest source-file (* 4 1024 1024))
-             :values (read-values dir manifest)
-             :manifest manifest}))))))
+  (second (read-live sid
+                     (fn [rev]
+                       (when-let [state (read-revision-state sid rev format)]
+                         (when-not (= source-file (get-in state [:manifest "source" "path"]))
+                           (throw (snapshot-fault :incompatible-source)))
+                         state)))))
 
 (defn fork!
   "Copy the selected committed revisions while pinning both sessions. Call inside
@@ -363,29 +388,34 @@
               live (or live (when (and whole? (empty? refs) (empty? pruned)) (get source "live")))]
           (when (or (get source "deleted") (get target "deleted")) (throw (snapshot-fault :deleted)))
           (when (some (comp pruned str first) after) (throw (snapshot-fault :checkpoint-pruned)))
-          (try
-            (doseq [rev (distinct (keep identity (cons live (map last prefix))))]
-              (let [dir (revision-dir source-id rev)
-                    dst (revision-dir target-id rev)
-                    manifest (read-manifest source-id rev format)
-                    {file "path"} (get manifest "source")]
-                (when-not (and (string? file) (re-matches #"helpers\.[a-z0-9]+" file))
-                  (throw (snapshot-fault :incompatible-source)))
-                (read-source dir manifest file (* 4 1024 1024))
-                (doseq [[_ {size "size" digest "digest"}] (get manifest "values")]
-                  (let [blob (blob-file dir digest)]
-                    (read-artifact blob size (* 16 1024 1024) digest)
-                    (link-file! blob (blob-file dst digest))))
-                (link-file! (io/file dir file) (io/file dst file))
-                (link-file! (io/file dir "manifest.json") (io/file dst "manifest.json"))))
-            (let [catalog (-> target (dissoc "owner")
-                              (assoc "live" live "turns" (into {} (map #(subvec % 1)) prefix)))]
-              (write-catalog! target-id catalog)
-              (try (collect-revisions! target-id catalog) (catch Exception _ nil))
-              true)
-            (catch Exception e
-              (try (collect-revisions! target-id target) (catch Exception _ nil))
-              (throw e))))))))
+          (try (doseq [rev (distinct (keep identity (cons live (map last prefix))))]
+                 (let [dir (revision-dir source-id rev)
+                       dst (revision-dir target-id rev)
+                       manifest (read-manifest source-id rev format)
+                       {file "path"} (get manifest "source")]
+
+                   (when-not (and (string? file) (re-matches #"helpers\.[a-z0-9]+" file))
+                     (throw (snapshot-fault :incompatible-source)))
+                   (read-source dir manifest file (* 4 1024 1024))
+                   (doseq [[_ {size "size" digest "digest"}] (get manifest "values")]
+                     (let [blob (blob-file dir digest)]
+                       (read-artifact blob size (* 16 1024 1024) digest)
+                       (link-file! blob (blob-file dst digest))))
+                   (when-let [{digest "digest" :as transfer} (get manifest "transfer")]
+                     (read-transfer dir transfer)
+                     (link-file! (blob-file dir digest) (blob-file dst digest)))
+                   (link-file! (io/file dir file) (io/file dst file))
+                   (link-file! (io/file dir "manifest.json") (io/file dst "manifest.json"))))
+               (let [catalog (-> target
+                                 (dissoc "owner")
+                                 (assoc "live" live
+                                        "turns" (into {} (map #(subvec % 1)) prefix)))]
+                 (write-catalog! target-id catalog)
+                 (try (collect-revisions! target-id catalog) (catch Exception _ nil))
+                 true)
+               (catch Exception e
+                 (try (collect-revisions! target-id target) (catch Exception _ nil))
+                 (throw e))))))))
 
 (defn prune-turns!
   "Remove older turn references and collect revisions that no retained reference pins."

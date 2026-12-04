@@ -118,6 +118,9 @@
         {"$ref": "#/$defs/format_source_request"},
         {"$ref": "#/$defs/capture_request"},
         {"$ref": "#/$defs/restore_request"},
+        {"$ref": "#/$defs/state_chunk_request"},
+        {"$ref": "#/$defs/migrate_state_request"},
+        {"$ref": "#/$defs/restore_state_request"},
         {"$ref": "#/$defs/prompt_sections_request"}
       ]
     },
@@ -287,6 +290,78 @@
         "values": {"$ref": "#/$defs/checkpoint_values"}
       },
       "required": ["id", "op", "values"]
+    },
+    "state_chunk_request": {
+      "description": "Used by the migrate_state capability. A write at offset zero starts an upload only if there is no active upload. All later writes append at the next byte. Read the output of the last successful migration in chunks.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "state_chunk"},
+        "action": {"enum": ["read", "write"]},
+        "offset": {"type": "integer", "minimum": 0, "maximum": 268435455},
+        "size": {"type": "integer", "minimum": 1, "maximum": 786432},
+        "data": {"$ref": "#/$defs/state_chunk_data"}
+      },
+      "required": ["id", "op", "action", "offset"],
+      "if": {"properties": {"action": {"const": "write"}}},
+      "then": {"required": ["data"], "not": {"required": ["size"]}},
+      "else": {"required": ["size"], "not": {"required": ["data"]}}
+    },
+    "state_chunk_data": {"type": "string", "contentEncoding": "base64", "minLength": 4, "maxLength": 1048576, "pattern": "^[A-Za-z0-9+/]*={0,2}$(?![\\s\\S])"},
+    "state_chunk_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "offset": {"type": "integer", "minimum": 0, "maximum": 268435455},
+        "data": {"$ref": "#/$defs/state_chunk_data"}
+      },
+      "required": ["offset", "data"]
+    },
+    "migrate_state_request": {
+      "description": "Convert the uploaded flat ZIP of old artifacts. Only the worker reads the format-specific content. The worker must not replay old state in this operation.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "migrate_state"},
+        "seal": {"$ref": "#/$defs/state_seal"},
+        "from": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "runtime_id": {"$ref": "runtime-package.json#/$defs/runtime_id"},
+            "format_id": {"$ref": "#/$defs/name"},
+            "format_version": {"type": "integer", "minimum": 1}
+          },
+          "required": ["runtime_id", "format_id", "format_version"]
+        }
+      },
+      "required": ["id", "op", "from", "seal"]
+    },
+    "migrate_state_result": {
+      "description": "Size and SHA-256 of the opaque output available to read through state_chunk.",
+      "$ref": "#/$defs/state_seal"
+    },
+    "state_seal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {"type": "integer", "minimum": 1, "maximum": 268435456},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "required": ["size", "digest"]
+    },
+    "restore_state_request": {
+      "description": "Replay the uploaded opaque state from a successful migration. Consume the transfer on success or refusal.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "restore_state"},
+        "seal": {"$ref": "#/$defs/state_seal"}
+      },
+      "required": ["id", "op", "seal"]
     },
     "prompt_sections_request": {
       "type": "object",

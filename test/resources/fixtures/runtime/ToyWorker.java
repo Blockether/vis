@@ -10,6 +10,13 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.zip.ZipInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.regex.Pattern;
 
 // A protocol fixture, not a JSON parser. It reads only the known test fields.
@@ -23,6 +30,19 @@ public class ToyWorker {
         var match = Pattern.compile("\"id\"\\s*:\\s*(\\d+)").matcher(json);
         if (!match.find()) throw new IllegalArgumentException("No request ID");
         return Long.parseLong(match.group(1));
+    }
+
+    private static int number(String json, String key) {
+        var match = Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d+)").matcher(json);
+        if (!match.find()) throw new IllegalArgumentException("No " + key);
+        return Integer.parseInt(match.group(1));
+    }
+
+    private static void verifySeal(String frame, byte[] raw) throws Exception {
+        var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw));
+        if (raw.length != number(frame, "size") || !digest.equals(field(frame, "digest"))) {
+            throw new IllegalArgumentException("Bad seal");
+        }
     }
 
     private static void send(BufferedWriter out, String frame) throws Exception {
@@ -84,6 +104,8 @@ public class ToyWorker {
             var in = new BufferedReader(new InputStreamReader(Channels.newInputStream(socket), StandardCharsets.UTF_8));
             var out = new BufferedWriter(new OutputStreamWriter(Channels.newOutputStream(socket), StandardCharsets.UTF_8));
             var saved = "AAEC/w==";
+            var upload = new ByteArrayOutputStream();
+            byte[] converted = null;
             var service = "";
             var data = "unbound";
             Path extension = null;
@@ -96,7 +118,7 @@ public class ToyWorker {
                 switch (op) {
                     case "hello":
                         value = "{\"protocol_version\":" + (mismatch ? 2 : 1)
-                            + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\"]}";
+                            + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\",\"migrate_state\"]}";
                         break;
                     case "bind":
                         extension = Path.of(field(line, "package_dir"));
@@ -180,6 +202,41 @@ public class ToyWorker {
                     case "capture": value = "{\"values\":{\"saved\":\"" + saved
                                      + "\"},\"inventory\":{\"saved\":\"bytes\"},\"omissions\":{}}"; break;
                     case "restore": saved = field(line, "saved"); break;
+                    case "state_chunk":
+                        var offset = number(line, "offset");
+                        if (field(line, "action").equals("write")) {
+                            if (offset != upload.size()) throw new IllegalArgumentException("Bad offset");
+                            upload.writeBytes(Base64.getDecoder().decode(field(line, "data")));
+                        } else {
+                            var dataPart = Arrays.copyOfRange(converted, offset, offset + number(line, "size"));
+                            value = "{\"offset\":" + offset + ",\"data\":\"" + Base64.getEncoder().encodeToString(dataPart) + "\"}";
+                        }
+                        break;
+                    case "migrate_state":
+                        if (!field(line, "format_id").equals("old-toy")) throw new IllegalArgumentException("Bad format");
+                        converted = null;
+                        var revision = upload.toByteArray();
+                        verifySeal(line, revision);
+                        upload.reset();
+                        try (var zip = new ZipInputStream(new ByteArrayInputStream(revision))) {
+                            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                                if (entry.getName().equals("helpers.old")) converted = zip.readAllBytes();
+                                else if (!entry.getName().equals("manifest.json")) {
+                                    send(out, "{\"id\":" + id + ",\"error\":{\"code\":\"unknown_state_artifact\",\"message\":\"Unknown artifact.\"}}");
+                                    converted = null;
+                                    break;
+                                }
+                            }
+                        }
+                        if (converted == null) continue;
+                        var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(converted));
+                        value = "{\"size\":" + converted.length + ",\"digest\":\"" + hash + "\"}";
+                        break;
+                    case "restore_state":
+                        verifySeal(line, upload.toByteArray());
+                        saved = upload.toString(StandardCharsets.UTF_8);
+                        upload.reset();
+                        break;
                     case "stop": return;
                     default: throw new IllegalArgumentException("Unexpected operation: " + op);
                 }

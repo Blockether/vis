@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.activation :as activation]
+            [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
@@ -15,6 +16,7 @@
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [around around-each defdescribe expect it set-ns-context!]]))
 
 (set! *warn-on-reflection* true)
@@ -68,13 +70,18 @@
 (defdescribe
   root-slots
   (it "keeps an explicit read-only root inside a writable parent"
-      (let [parent (fs/absolutize "project")
-            child (str (.resolve parent "library"))
-            grants {:read-only-roots #{child} :write-roots [parent]}]
+      (let [^java.nio.file.Path parent
+            (fs/absolutize "project")
+
+            child
+            (str (.resolve parent "library"))
+
+            grants
+            {:read-only-roots #{child} :write-roots [parent]}]
 
         (expect (= "read-only" (get (#'process/root-slot grants ["library_path" child]) "mode")))
-        (expect (= "read-write" (get (#'process/root-slot grants ["project_root_path" (str parent)])
-                                    "mode"))))))
+        (expect (= "read-write"
+                   (get (#'process/root-slot grants ["project_root_path" (str parent)]) "mode"))))))
 
 (defdescribe
   network-request
@@ -378,3 +385,208 @@
                (finally (loop-env/dispose-environment! environment)
                         (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
                                                                             environment)))))))))
+
+(def ^:private old-format {"runtime_id" "toy" "format_id" "old-toy" "format_version" 1})
+
+(defn- old-revision!
+  [sid value omissions]
+  (get (checkpoint/stage! sid
+                          nil
+                          old-format
+                          "helpers.old"
+                          100
+                          (util/utf8 value)
+                          (fn [_ _ _]
+                            {"inventory" {"value" "text"} "omissions" omissions}))
+       "revision"))
+
+(defdescribe
+  checkpoint-migration
+  (it
+    "binds only the reviewed target after verifying the retained old artifact"
+    (let [store
+          (fs/file (fs/create-temp-dir {:prefix "vis-legacy-pin-"}))
+
+          target
+          (do (packages/register! *root*) (packages/descriptor "toy"))
+
+          pin
+          (str (get target "version") "/" (:digest target))
+
+          archive
+          (io/file store "original")
+
+          raw
+          (util/utf8 "old executable bytes")
+
+          digest
+          (util/sha256-hex raw)
+
+          failure
+          (fn [from to]
+            (try (activation/reviewed-migration-binding! "toy" from to)
+                 nil
+                 (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))]
+
+      (try
+        (reset! activation/*boot-view* {:store store})
+        (spit archive "old executable bytes")
+        (let [ref (artifact/claim! store "toy" digest archive)]
+          (artifact/pin! store ref)
+          (artifact/release! store ref)
+          (expect (= target (:package (activation/reviewed-migration-binding! "toy" digest pin))))
+          (expect (= :runtime-package-unavailable (failure (apply str (repeat 64 "0")) pin)))
+          (expect (= :runtime-package-unavailable (failure digest (str "0.1.0/" (:digest target)))))
+          (expect (= "old executable bytes" (slurp (:archive ref))))
+          (spit (:archive ref) "tampered")
+          (expect (= :runtime-package-unavailable (failure digest pin))))
+        (finally (fs/delete-tree store)))))
+  (it "uses the verified manifest basename when formats already match"
+      (with-worker
+        (fn [adapter _ context]
+          (let [sid
+                (random-uuid)
+
+                format
+                (runtime/snapshot adapter)
+
+                rev
+                (get (checkpoint/stage! sid
+                                        nil
+                                        format
+                                        "helpers.other"
+                                        100
+                                        (util/utf8 "same format")
+                                        (fn [_ _ _]
+                                          {"values" {}}))
+                     "revision")
+
+                catalog
+                {"schema" 1 "epoch" 0 "live" rev}]
+
+            (try (checkpoint/write-catalog! sid catalog)
+                 (runtime/restore! adapter context sid)
+                 (expect (= catalog (checkpoint/read-catalog sid)))
+                 (finally (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))))
+  (it
+    "migrates the live state and retained references once, without changing the old bytes"
+    (with-worker
+      (fn [adapter environment context]
+        (let [sid
+              (random-uuid)
+
+              fork
+              (random-uuid)]
+
+          (try
+            (let [first
+                  (old-revision! sid "aGVsbG8=" {"missing" "Not saved."})
+
+                  last
+                  (old-revision! sid "d29ybGQ=" {})
+
+                  old
+                  (checkpoint/revision-dir sid first)
+
+                  before
+                  (slurp (io/file old "manifest.json"))]
+
+              (checkpoint/write-catalog! sid
+                                         {"schema" 1
+                                          "epoch" 0
+                                          "live" last
+                                          "turns" {"first" first "last" last}
+                                          "receipts" [{"revision" first}]})
+              (let [owner (checkpoint/begin-snapshot! sid "old-run" "old-worker")]
+                (runtime/restore! adapter context sid)
+                (expect (= :unavailable
+                           (:status (checkpoint/publish! sid
+                                                         nil
+                                                         "old-worker"
+                                                         owner
+                                                         (fn [f]
+                                                           (f))
+                                                         true
+                                                         (constantly true)
+                                                         (fn [_]
+                                                           (throw (AssertionError.
+                                                                    "Stale capture ran")))
+                                                         (constantly nil))))))
+              (let [catalog
+                    (checkpoint/read-catalog sid)
+
+                    format
+                    (runtime/snapshot adapter)
+
+                    migrated-first
+                    (get-in catalog ["turns" "first"])]
+
+                (expect (= 1 (get catalog "epoch")))
+                (expect (= #{first last} (set (get catalog "migration_backups"))))
+                (expect (= migrated-first (get-in catalog ["receipts" 0 "revision"])))
+                (expect (= "restored:d29ybGQ=" (:stdout (result adapter environment "get"))))
+                (runtime/restore! adapter context sid)
+                (expect (= catalog (checkpoint/read-catalog sid)))
+                (checkpoint/fork! sid fork [["first" "copy"]] false format)
+                (runtime/restore! adapter context fork)
+                (expect (= "restored:aGVsbG8=" (:stdout (result adapter environment "get"))))
+                (expect (= {"missing" "Not saved."}
+                           (get-in (checkpoint/read-state fork format "helpers.txt")
+                                   [:manifest "omissions"])))
+                (checkpoint/prune-turns! sid ["first" "last"] 1)
+                (expect (= before (slurp (io/file old "manifest.json"))))
+                (expect (= "aGVsbG8=" (slurp (io/file old "helpers.old"))))))
+            (finally (doseq [id [sid fork]]
+                       (checkpoint/delete-tree! (checkpoint/snapshot-dir id)))))))))
+  (it "refuses an unknown old file and rolls back every staged revision"
+      (with-worker
+        (fn [adapter _ context]
+          (let [sid (random-uuid)]
+            (try
+              (let [[first last] (sort [(old-revision! sid "aGVsbG8=" {})
+                                        (old-revision! sid "d29ybGQ=" {})])
+                    catalog {"schema" 1 "epoch" 0 "live" first "turns" {"other" last}}
+                    extra (io/file (checkpoint/revision-dir sid last) "extra.bin")]
+
+                (spit extra "keep this old artifact")
+                (checkpoint/write-catalog! sid catalog)
+                (expect (= "unknown_state_artifact"
+                           (try (runtime/restore! adapter context sid)
+                                nil
+                                (catch clojure.lang.ExceptionInfo e (:worker-code (ex-data e))))))
+                (expect (= catalog (checkpoint/read-catalog sid)))
+                (expect (= #{first last}
+                           (set (.list (io/file (checkpoint/snapshot-dir sid) "revisions")))))
+                (expect (= "keep this old artifact" (slurp extra)))
+                (expect (string? (:source (checkpoint/read-state sid old-format "helpers.old")))))
+              (finally (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))))
+  (it "refuses a linked revision manifest before reading it"
+      (when-not (fs/windows?)
+        (with-worker
+          (fn [adapter _ context]
+            (let [sid
+                  (random-uuid)
+
+                  revision
+                  (old-revision! sid "aGVsbG8=" {})
+
+                  catalog
+                  {"schema" 1 "epoch" 0 "live" revision}
+
+                  manifest
+                  (io/file (checkpoint/revision-dir sid revision) "manifest.json")
+
+                  moved
+                  (io/file (checkpoint/snapshot-dir sid) "old-manifest.json")]
+
+              (try
+                (checkpoint/write-catalog! sid catalog)
+                (fs/move manifest moved)
+                (fs/create-sym-link manifest moved)
+                (expect (= :unknown-state-artifact
+                           (try (runtime/restore! adapter context sid)
+                                nil
+                                (catch clojure.lang.ExceptionInfo e (:snapshot-error (ex-data e))))))
+                (expect (= catalog (checkpoint/read-catalog sid)))
+                (expect (= revision (get (wire/parse-json (slurp moved)) "revision")))
+                (finally (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))))))

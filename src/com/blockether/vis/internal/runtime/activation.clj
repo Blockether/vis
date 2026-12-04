@@ -155,6 +155,21 @@
                       (packages/unavailable! id (:digest previous)))
                     {:adapter adapter})))))))
 
+(defn reviewed-migration-binding!
+  "Resolve an exact approved target without changing the saved pin. The caller
+   supplies the reviewed mapping, and only publishes it after state migration."
+  [id old-digest target-pin]
+  (let [[version digest] (package-pin target-pin)]
+    (when-not version (packages/unavailable! id target-pin))
+    (when-not (and (string? old-digest) (re-matches #"[0-9a-f]{64}" old-digest))
+      (packages/unavailable! id old-digest))
+    (let [store (or (:store @*boot-view*) (artifact/root))
+          ref (try (artifact/claim! store id old-digest nil)
+                   (catch Exception _ (packages/unavailable! id old-digest)))]
+
+      (try (package-binding (pinned-package! id version digest) nil)
+           (finally (artifact/release! store ref))))))
+
 (defn pin-session!
   "Retain the selected bytes before publishing the stored session row. Return the storage pin."
   [{:keys [digest package] :as ref}]

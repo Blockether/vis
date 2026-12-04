@@ -21,7 +21,9 @@
             [com.blockether.vis.internal.runtime.process :as process]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]
             [reitit.ring :as ring]
             [ring.core.protocols :as body]
@@ -351,6 +353,46 @@
           (run-session! handler first-session "toy_block" "source")
           (expect (= "1.0.0" (run-release! handler uri)))
           (expect (= 204 (:status (call handler :post (str uri "/release")))))
+          (let [sid
+                (get first-session "id")
+
+                catalog
+                (checkpoint/read-catalog sid)
+
+                prior
+                (get catalog "live")
+
+                format
+                {"runtime_id" "toy" "format_id" "old-toy" "format_version" 1}
+
+                rev
+                (get (checkpoint/stage! sid
+                                        nil
+                                        format
+                                        "helpers.old"
+                                        100
+                                        (util/utf8 "bWlncmF0ZWQ=")
+                                        (fn [_ _ _]
+                                          {"inventory" {} "omissions" {}}))
+                     "revision")]
+
+            (checkpoint/write-catalog! sid
+                                       (-> catalog
+                                           (assoc "live" rev)
+                                           (update "turns" #(update-vals % (constantly rev)))
+                                           (update "receipts"
+                                                   #(mapv (fn [row]
+                                                            (if (= prior (get row "revision"))
+                                                              (assoc row "revision" rev)
+                                                              row))
+                                                          %))))
+            (expect (= "restored:bWlncmF0ZWQ="
+                       (get (response! 200
+                                       "session_block"
+                                       (call handler :post (str uri "/run") {:code "get"}))
+                            "result")))
+            (expect (= [rev] (get (checkpoint/read-catalog sid) "migration_backups"))))
+          (expect (= 204 (:status (call handler :post (str uri "/release")))))
           (fs/copy-tree dir newer {:copy-attributes true})
           (package-release! newer "2.0.0")
           (restart-catalog!)
@@ -365,7 +407,11 @@
                 (get-in response [:body "session" "id"])]
 
             (expect (= 200 (:status response)) (pr-str response))
-            (try (expect (= "1.0.0" (run-release! handler (str "/v1/sessions/" child))))
+            (try (let [fork-uri (str "/v1/sessions/" child)]
+                   (expect (= "restored:bWlncmF0ZWQ="
+                              (get (response! 200 "session_block"
+                                              (call handler :post (str fork-uri "/run") {:code "get"})) "result")))
+                   (expect (= "1.0.0" (run-release! handler fork-uri))))
                  (finally (when child (loop/close! child)))))
           (let [restored
                 (response! 201
@@ -375,8 +421,40 @@
                 child
                 (get restored "id")]
 
-            (try (expect (= "1.0.0" (run-release! handler (str "/v1/sessions/" child))))
-                 (finally (when child (loop/close! child)))))
+            (try
+              (let [import-uri
+                    (str "/v1/sessions/" child)
+
+                    db
+                    (loop/db-info)
+
+                    old
+                    (persistence/db-get-session db (get first-session "id"))
+
+                    new
+                    (persistence/db-get-session db child)
+
+                    original
+                    (response! 200 "transcript" (call handler :get (str uri "/transcript")))
+
+                    transcript
+                    (response! 200 "transcript" (call handler :get (str import-uri "/transcript")))]
+
+                (expect (= ["toy" (str "1.0.0/" digest)]
+                           ((juxt :runtime-id :runtime-artifact-digest) new)))
+                (expect (= (str (:id old)) (get (:imported-from new) "session_id")))
+                (expect (= (get-in original ["turns" 0 "iterations" 0 "forms" 0 "src"])
+                           (get-in transcript ["turns" 0 "iterations" 0 "forms" 0 "src"])
+                           "set"))
+                (expect (nil? (get (checkpoint/read-catalog child) "live")))
+                (expect (= "restored:AAEC/w=="
+                           (get (response!
+                                  200
+                                  "session_block"
+                                  (call handler :post (str import-uri "/run") {:code "get"}))
+                                "result")))
+                (expect (= "1.0.0" (run-release! handler import-uri))))
+              (finally (when child (loop/close! child)))))
           (spit (io/file (str dir) "version.txt") "tampered")
           (expect-package-unavailable!
             (call handler :post (str uri "/run") {:code "package-version"})

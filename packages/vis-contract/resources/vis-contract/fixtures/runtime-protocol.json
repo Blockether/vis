@@ -1,5 +1,17 @@
 {
   "valid": {
+    "Start an opaque upload": {"definition": "state_chunk_request", "value": {"id": 12, "op": "state_chunk", "action": "write", "offset": 0, "data": "AQI="}},
+    "Read converted bytes": {"definition": "state_chunk_request", "value": {"id": 13, "op": "state_chunk", "action": "read", "offset": 0, "size": 2}},
+    "Convert a sealed revision": {
+      "definition": "migrate_state_request",
+      "value": {"id": 14, "op": "migrate_state", "from": {"runtime_id": "example", "format_id": "example/old", "format_version": 1}, "seal": {"size": 2, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}}
+    },
+    "Describe a converted revision": {
+      "definition": "migrate_state_result",
+      "value": {"size": 2, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}
+    },
+    "Return a chunk": {"definition": "state_chunk_result", "value": {"offset": 0, "data": "AQI="}},
+    "Replay converted bytes": {"definition": "restore_state_request", "value": {"id": 15, "op": "restore_state", "seal": {"size": 2, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}}},
     "Inspect a package with a declaration": {
       "definition": "inspect_request",
       "value": {
@@ -140,6 +152,8 @@
     }
   },
   "invalid": {
+    "A read must give a size": {"definition": "state_chunk_request", "rule": "required", "value": {"id": 16, "op": "state_chunk", "action": "read", "offset": 0}},
+    "One transfer is at most 256 MiB": {"definition": "migrate_state_result", "rule": "maximum", "value": {"size": 268435457, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}},
     "Rejected source cannot also have a replacement": {
       "definition": "check_source_result",
       "rule": "maxItems",
