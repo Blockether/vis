@@ -61,6 +61,15 @@
         (expect (not (document/valid? "runtime-protocol" "implementation" (str part "a#entry"))))
         (expect (not
                   (document/valid? "runtime-protocol" "implementation" (str "entry#" part "a"))))))
+  (it "uses the source bound for a replacement and still accepts a check-only reply"
+      (let [source (apply str (repeat 1048576 "a"))]
+        (expect (document/valid? "runtime-protocol" "check_source_result" {"problems" []}))
+        (expect (document/valid? "runtime-protocol"
+                                 "check_source_result"
+                                 {"problems" [] "source" source}))
+        (expect (not (document/valid? "runtime-protocol"
+                                      "check_source_result"
+                                      {"problems" [] "source" (str source "a")})))))
   (it "publishes the bind prompt byte limit and rejects an overlong string"
       (let [limit
             (get-in (document/schema-document "runtime-protocol")

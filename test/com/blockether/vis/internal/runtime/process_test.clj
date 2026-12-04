@@ -183,12 +183,34 @@
             (runtime/bind-tools! adapter context [] ["greet"])
             (expect (= "" (:value (result adapter environment "unbound"))))
             (expect (= 1 (count @calls)))))))
+  (it "checks a block before sending eval to the worker"
+      (with-worker
+        (fn [_ environment _]
+          (let [events
+                (atom [])
+
+                run!
+                #(execution/run-block! environment
+                                       %
+                                       {:timeout-ms 10000
+                                        :output-fn (fn [e]
+                                                     (swap! events conj e))})
+
+                refused
+                (run! "invalid")]
+
+            (expect (= ["Use a valid form."] (get-in refused [:error :data :problems])))
+            (expect (empty? @events))
+            (expect (not (contains? refused :snapshot)))
+            (let [repaired (run! "repair")]
+              (expect (= {:display-code "repair" :repaired-source "set" :auto-repaired true}
+                         (select-keys repaired [:display-code :repaired-source :auto-repaired])))
+              (expect (nil? (:error repaired))))
+            (expect (= "ChQe" (:value (run! "get"))))))))
   (it
-    "returns source diagnostics and restores opaque checkpoint bytes in a new worker"
+    "restores opaque checkpoint bytes in a new worker"
     (with-worker
       (fn [adapter environment context]
-        (expect (= "Use a valid form." (runtime/check-source adapter environment "invalid")))
-        (expect (nil? (runtime/check-source adapter environment "valid")))
         (expect (= {"runtime_id" "toy" "format_id" "toy/1" "format_version" 1}
                    (runtime/snapshot adapter)))
         (expect (:settled (result adapter environment "set")))

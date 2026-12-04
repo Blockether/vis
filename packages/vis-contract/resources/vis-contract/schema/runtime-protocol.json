@@ -348,10 +348,16 @@
     },
     "check_source_result": {
       "type": "object",
+      "description": "The check does not run the block. Each problem prevents evaluation. With no problems, evaluate the replacement source if present. Keep the submitted source for display.",
       "additionalProperties": false,
-      "maxProperties": 1,
-      "properties": {"problems": {"$ref": "#/$defs/problems"}},
-      "required": ["problems"]
+      "maxProperties": 2,
+      "properties": {
+        "problems": {"$ref": "#/$defs/problems"},
+        "source": {"$ref": "#/$defs/source"}
+      },
+      "required": ["problems"],
+      "if": {"required": ["source"]},
+      "then": {"properties": {"problems": {"maxItems": 0}}}
     },
     "format_source_result": {
       "type": "object",

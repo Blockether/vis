@@ -1375,7 +1375,8 @@
                              :repaired-source (:repaired-source execution)}
                       ;; Keep the runtime's display format separate from replayable source.
                       (not (runtime/python-session? environment))
-                      (assoc :display-code (runtime/format-source (runtime/adapter environment) code))
+                      (assoc :display-code (or (:display-code execution)
+                                              (runtime/format-source (runtime/adapter environment) code)))
 
                       ;; Render metadata is optional; `:code` remains the canonical source.
                       (seq segments)

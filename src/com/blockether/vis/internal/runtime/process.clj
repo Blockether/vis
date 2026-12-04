@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.runtime.process
   "Confined session workers that speak the runtime protocol."
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
@@ -412,6 +413,35 @@
           (= :runtime/worker-error type) {:message (ex-message e)}
           :else {:message "The runtime worker stopped or sent an invalid frame."})))
 
+(defn- source-error
+  [problems]
+  (let [problems (walk/postwalk #(if (string? %) (util/redact-secret-text %) %) problems)]
+    {:message (str/join "\n" (map #(if (string? %) % (get % "message")) problems))
+     :data {:problems problems}}))
+
+(defn- eval-source!
+  [context source timeout {:keys [block cancel-id] :as evaluation} ^ByteArrayOutputStream out]
+  (let [{:strs [stdout error value settled] :as reply}
+        (request! context
+                  "eval"
+                  {"block" block "source" source "limits" {"timeout_ms" timeout}}
+                  "eval_result"
+                  timeout
+                  evaluation)]
+    (cond-> {:stdout (if (empty? stdout) (.toString out StandardCharsets/UTF_8) stdout)
+             :settled settled}
+      (contains? reply "value")
+      (assoc :value value)
+
+      (and error (not @cancel-id))
+      (assoc :error {:message (util/redact-secret-text (get error "message"))})
+
+      @cancel-id
+      (assoc :error {:message "The runtime block was cancelled." :type :vis/interrupted})
+
+      (and (not settled) (not error) (not @cancel-id))
+      (assoc :error {:message "The runtime did not settle the block."}))))
+
 (defn- eval-block!
   [environment source {:keys [timeout-ms output-fn tool-event-fn] admitted :runtime/context}]
   (let [start
@@ -436,40 +466,43 @@
         #(hash-map :duration-ms (quot (- (System/nanoTime) start) 1000000) :lru {})]
 
     (binding [extension/*tool-event-sink* tool-event-fn]
-      (try (let [{:strs [stdout error value settled] :as reply}
-                 (request! context
-                           "eval"
-                           {"block" block "source" source "limits" {"timeout_ms" timeout}}
-                           "eval_result"
-                           timeout
-                           {:block block
-                            :cancel-id cancel-id
-                            :token (:cancel-token environment)
-                            :output! (fn [event]
-                                       (save-output! out event)
-                                       (when output-fn (output-fn event)))})]
-             (cond-> (assoc (result)
-                       :stdout (if (empty? stdout) (.toString out StandardCharsets/UTF_8) stdout)
-                       :settled settled)
-               (contains? reply "value")
-               (assoc :value value)
+      (try
+        (let [{replacement "source" problems "problems"} (when (contains? (:capabilities context)
+                                                                          "check_source")
+                                                           (request! context
+                                                                     "check_source"
+                                                                     {"source" source}
+                                                                     "check_source_result"
+                                                                     timeout
+                                                                     nil))
+              display (when (or (seq problems)
+                                replacement
+                                (not (contains? (:capabilities context) "format_source")))
+                        {:display-code source})
+              outcome (if (seq problems)
+                        {:settled true :source-rejected? true :error (source-error problems)}
+                        (eval-source! context
+                                      (or replacement source)
+                                      timeout
+                                      {:block block
+                                       :cancel-id cancel-id
+                                       :token (:cancel-token environment)
+                                       :output! (fn [event]
+                                                  (save-output! out event)
+                                                  (when output-fn (output-fn event)))}
+                                      out))]
 
-               (and error (not @cancel-id))
-               (assoc :error {:message (util/redact-secret-text (get error "message"))})
-
-               @cancel-id
-               (assoc :error {:message "The runtime block was cancelled." :type :vis/interrupted})
-
-               (and (not settled) (not error) (not @cancel-id))
-               (assoc :error {:message "The runtime did not settle the block."})))
-           (catch Exception e
-             (when (instance? InterruptedException e) (.interrupt (Thread/currentThread)))
-             (cond-> (assoc (result)
-                       :stdout (locking out (.toString out StandardCharsets/UTF_8))
-                       :error (block-error context cancel-id e)
-                       :settled false)
-               (= :runtime/timeout (:type (ex-data e)))
-               (assoc :timeout? true)))))))
+          (cond-> (merge (result) display outcome)
+            (and replacement (not= source replacement))
+            (assoc :auto-repaired true :repaired-source replacement)))
+        (catch Exception e
+          (when (instance? InterruptedException e) (.interrupt (Thread/currentThread)))
+          (cond-> (assoc (result)
+                    :stdout (locking out (.toString out StandardCharsets/UTF_8))
+                    :error (block-error context cancel-id e)
+                    :settled false)
+            (= :runtime/timeout (:type (ex-data e)))
+            (assoc :timeout? true)))))))
 
 (defn- capture!
   [context]
@@ -570,16 +603,8 @@
           (request-default! context "bind_data" {"slots" {(str name) (wire/->wire value)}} nil))
         (eval-block! [_ environment source options] (eval-block! environment source options))
         (cancel! [_ context _] (cancel-block! context))
-        (check-source [_ environment source]
-          (let [context (runtime/context environment)]
-            (when (contains? (:capabilities context) "check_source")
-              (when-let [problems (seq (get (request-default! context
-                                                              "check_source"
-                                                              {"source" source}
-                                                              "check_source_result")
-                                            "problems"))]
-                (util/redact-secret-text
-                  (str/join "\n" (map #(if (string? %) % (get % "message")) problems)))))))
+        ;; Check on the admitted connection, immediately before eval.
+        (check-source [_ _ _] nil)
         (format-source [adapter source]
           ;; Display formatting has no session argument. Run it with no session grants.
           (try (let [context (runtime/start! adapter {})]

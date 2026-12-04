@@ -129,8 +129,11 @@ public class ToyWorker {
                         value = "{\"stdout\":\"" + stdout + "\",\"value\":" + result + ",\"settled\":true}";
                         break;
                     case "check_source":
-                        value = field(line, "source").equals("invalid")
-                            ? "{\"problems\":[\"Use a valid form.\"]}" : "{\"problems\":[]}";
+                        value = switch (field(line, "source")) {
+                            case "invalid" -> "{\"problems\":[\"Use a valid form.\"]}";
+                            case "repair" -> "{\"problems\":[],\"source\":\"set\"}";
+                            default -> "{\"problems\":[]}";
+                        };
                         break;
                     case "format_source": value = "{\"source\":\"formatted\"}"; break;
                     case "prompt_sections": value = "{\"core\":\"Rules\",\"capabilities\":\"Live capabilities\"}"; break;

@@ -223,6 +223,45 @@
                          (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
                                                                              environment)))))))
           (finally (fs/delete-tree work))))))
+  (it "refuses invalid source without evaluation and runs only the corrected source"
+      (with-session
+        (fn [environment]
+          (let [source
+                "print('must not run')\nif True print(1)"
+
+                events
+                (atom [])
+
+                refused
+                (run-block! environment source {:output-fn #(swap! events conj %)})]
+
+            (expect (= "syntax_error" (get-in refused [:error :data :problems 0 "code"])))
+            (expect (= 2 (get-in refused [:error :data :problems 0 "data" "line"])))
+            (expect (= source (:display-code refused)))
+            (expect (empty? @events))
+            (expect (nil? (live-state environment))))
+          (let [source
+                "print(len([1, 2"
+
+                repaired
+                (run-block! environment source)]
+
+            (expect (nil? (:error repaired)) (pr-str repaired))
+            (expect (= {:display-code source
+                        :repaired-source (str source "\n]))")
+                        :auto-repaired true
+                        :stdout "2\n"}
+                       (select-keys repaired
+                                    [:display-code :repaired-source :auto-repaired :stdout])))))))
+  (it "protects a bound data name and keeps its value for the next block"
+      (with-session
+        (fn [environment]
+          (runtime/bind-data! *adapter* (runtime/context environment) 'fixture_slot 42)
+          (let [refused (run-block! environment "fixture_slot = 0\nprint('must not run')")]
+            (expect (= "protected_name" (get-in refused [:error :data :problems 0 "code"])))
+            (expect (nil? (:stdout refused)))
+            (expect (nil? (live-state environment))))
+          (expect (= "42\n" (:stdout (run-block! environment "print(fixture_slot)")))))))
   (it "streams both outputs without repeating them in the block result"
       (with-session
         (fn [environment]

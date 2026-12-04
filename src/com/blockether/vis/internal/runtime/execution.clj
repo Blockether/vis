@@ -80,7 +80,7 @@
                 publish-mode (cond discard? false
                                    (:error result) :partial
                                    :else true)
-                save (when persistent?
+                save (when (and persistent? (not (:source-rejected? result)))
                        (checkpoint/publish! sid turn-id generation owner
                          (partial cancellation/when-live! token) publish-mode
                          #(runtime/probe adapter environment) #(stage! adapter context sid %) (fn [] nil)))]

@@ -109,6 +109,11 @@
     },
     "Check block source": {"definition": "check_source_request", "value": {"id": 9, "op": "check_source", "source": "greet("}},
     "Report a source problem": {"definition": "check_source_result", "value": {"problems": ["Close the call."]}},
+    "Report a source problem with a position": {
+      "definition": "check_source_result",
+      "value": {"problems": [{"code": "syntax_error", "message": "Close the call.", "data": {"line": 1, "column": 6}}]}
+    },
+    "Accept corrected block source": {"definition": "check_source_result", "value": {"problems": [], "source": "greet()"}},
     "Format block source": {
       "definition": "format_source_request",
       "value": {"id": 10, "op": "format_source", "source": "greet( )"}
@@ -135,6 +140,11 @@
     }
   },
   "invalid": {
+    "Rejected source cannot also have a replacement": {
+      "definition": "check_source_result",
+      "rule": "maxItems",
+      "value": {"problems": ["Close the call."], "source": "greet()"}
+    },
     "Inspect requires a declaration": {
       "definition": "inspect_request",
       "rule": "required",
