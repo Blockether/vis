@@ -42,6 +42,12 @@
         "session_id": "6a29d65a-9333-4332-a0de-f0980901cc90"
       }
     },
+    "GET /v1/sessions/:sid/tasks/:task-id/log": {
+      "lines": [
+        "line 1",
+        "line 2"
+      ]
+    },
     "DELETE /v1/session-groups/:gid": {
       "group_id": "e9428c64-2fef-4f76-a4bc-7a2d893f535e",
       "scattered_session_ids": [

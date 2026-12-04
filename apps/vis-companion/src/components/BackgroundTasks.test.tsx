@@ -32,6 +32,7 @@ afterEach(() => {
 function mount(tasks: readonly BackgroundTask[], options: {
   cancelTask?: GatewayClient['cancelTask'];
   readTask?: GatewayClient['readTask'];
+  taskLog?: GatewayClient['taskLog'];
   views?: readonly LiveView[];
 } = {}) {
   let receive: (event: SseEvent) => void = () => {};
@@ -39,6 +40,7 @@ function mount(tasks: readonly BackgroundTask[], options: {
   const client = {
     cancelTask,
     readTask: options.readTask,
+    taskLog: options.taskLog ?? vi.fn(async () => null),
     streamSessionEvents: (_: Map<string, number>, next: typeof receive) => {
       receive = next;
       return vi.fn();
@@ -164,9 +166,10 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   key('ArrowUp');
   expect(selected()).toContainElement(screen.getByText('First'));
   key('x');
-  key('Enter');
+  await act(async () => key('Enter'));
   expect(cancelTask).not.toHaveBeenCalled();
   expect(onOpenView).not.toHaveBeenCalled();
+  expect(dialog()).toHaveTextContent('This task keeps no output.');
   chord('s');
   expect(within(dialog()).getByRole('alert')).toHaveTextContent('Stop 2 tasks?');
   await act(async () => key('Enter'));
@@ -246,8 +249,33 @@ it('uses Escape to leave the confirmation first and the popover second', () => {
   }
 });
 
+it('shows stop all only for more than one thing to stop', () => {
+  mount([row('t1', 'Watch files')]);
+  fireEvent.click(chip());
+  expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
+  key('Escape');
+  cleanups.splice(0).forEach((cleanup) => cleanup());
+  mount([row('t1', 'Watch files'), row('t2', 'Review', { kind: 'subagent' })]);
+  fireEvent.click(chip());
+  expect(within(dialog()).getByRole('button', { name: /stop all/ })).toBeEnabled();
+});
+
+it('shows the output of a Task without a view with Enter, and Escape goes back to the list', async () => {
+  const taskLog = vi.fn(async () => ['building', 'done']);
+  mount([row('t1', 'make', { kind: 'bash' })], { taskLog });
+  fireEvent.click(chip());
+  await act(async () => key('Enter'));
+  expect(taskLog).toHaveBeenCalledWith(sid, 't1');
+  expect(within(dialog()).getByLabelText('Output of make')).toHaveTextContent('building done');
+  key('Escape');
+  expect(within(dialog()).queryByLabelText('Output of make')).toBeNull();
+  expect(stop('make')).toBeInTheDocument();
+  key('Escape');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 it('does not stop work when Enter activates the No button', async () => {
-  const { cancelTask } = mount([row('t1', 'Watch files')]);
+  const { cancelTask } = mount([row('t1', 'Watch files'), row('t2', 'List files')]);
   fireEvent.click(chip());
   fireEvent.click(within(dialog()).getByRole('button', { name: /stop all/ }));
   within(dialog()).getByRole('button', { name: /no$/ }).focus();
@@ -301,7 +329,7 @@ it('does not bring back a Task that ends while a refusal refresh is in flight', 
   await act(async () => finish(task));
   expect(dialog()).toHaveTextContent('ended');
   expect(chip()).toHaveTextContent('0 in background');
-  expect(within(dialog()).getByRole('button', { name: /stop all/ })).toBeDisabled();
+  expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
   key('Escape');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByText(/in background/)).toBeNull();

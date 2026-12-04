@@ -285,10 +285,17 @@
    `:on-observed` gets the outcome each time a guest reads it."
   [session opts interrupt]
   (let [extra (merge (select-keys opts [:resource :snapshot :shell-snapshot :external-settlement? :admit :detach-reason
-                                             :on-observed])
+                                             :on-observed :logs])
                      {:manual? true :interrupt interrupt})
         [{:keys [id] :as row} ticket] (register! session opts extra)]
     {:row row :complete! (partial settle! session id ticket)}))
+
+(defn logs
+  "The output lines of a Task that keeps a log (`:logs` of `start-manual!`), newest last.
+   Nil when the Task keeps no log or the read fails."
+  [session id]
+  (when-let [f (get-in @sessions (conj (key-for session id) :logs))]
+    (try (vec (f)) (catch Throwable _ nil))))
 
 (defn resource-task
   "The newest Task row for a resource owned by this session, if any."

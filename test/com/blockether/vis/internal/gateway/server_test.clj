@@ -2872,6 +2872,26 @@
                 (expect (= 404 (first (request :get "invalid" "/tasks"))))))
             (finally
               (task/sweep! sid :session-close)
+              (journal/forget! sid))))))
+  (it "reads the output of a Task that keeps a log, null for one that keeps none"
+      (let [sid (random-uuid)
+            foreign (random-uuid)
+            router (rr/ring-handler ((rv 'router) nil []))
+            request (fn [session suffix]
+                      (let [response (router {:request-method :get
+                                              :uri (str "/v1/sessions/" session suffix)})]
+                        [(:status response) (wire/parse-json (:body response))]))]
+        (with-redefs [state/session-exists? #(contains? #{(str sid) (str foreign)} (str %))]
+          (try
+            (let [{logged :row} (task/start-manual! sid {:kind :bash :name "bash"
+                                                         :logs (constantly ["one" "two"])}
+                                                    (constantly nil))
+                  {silent :row} (task/start-manual! sid {:kind :mcp :name "server.read"} (constantly nil))]
+              (expect (= [200 {"lines" ["one" "two"]}] (request sid (str "/tasks/" (:id logged) "/log"))))
+              (expect (= [200 {"lines" nil}] (request sid (str "/tasks/" (:id silent) "/log"))))
+              (expect (= 404 (first (request foreign (str "/tasks/" (:id logged) "/log"))))))
+            (finally
+              (task/sweep! sid :session-close)
               (journal/forget! sid)))))))
 
 (defdescribe deleted-session-event-poll-test

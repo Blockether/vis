@@ -3152,6 +3152,10 @@ class TaskStatus(TypedDict):
     record: NotRequired[AgentsRecord]
 
 
+class TaskLog(TypedDict):
+    lines: list[str] | None
+
+
 class TaskCancel(TypedDict):
     requested: bool
     reason: NotRequired[Literal["already_ended", "already_requested"]]
@@ -5562,6 +5566,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/suggest": "SessionSuggestions",
     "GET /v1/sessions/:sid/tasks": "TaskList",
     "GET /v1/sessions/:sid/tasks/:task-id": "TaskStatus",
+    "GET /v1/sessions/:sid/tasks/:task-id/log": "TaskLog",
     "GET /v1/sessions/:sid/trajectory.json": "SessionAtif",
     "GET /v1/sessions/:sid/transcript": "TranscriptRecord",
     "GET /v1/sessions/:sid/turns": "TurnList",

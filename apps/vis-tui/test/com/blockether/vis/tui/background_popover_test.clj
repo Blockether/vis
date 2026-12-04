@@ -17,7 +17,7 @@
   "Measure the list for `rows` from state `st`, and keep what the modal keeps."
   [st rows]
   (let [geom (popover/measure (dock rows) st 110 28 100000)]
-    [(assoc st :held (:held geom) :sel (:sel geom)) geom]))
+    [(assoc st :held (:held geom) :sel (:sel geom) :stop-all? (:stop-all? geom)) geom]))
 
 (defn- y-of [{:keys [held top first]} id]
   (some (fn [[i e]] (when (= id (get-in e [:row "id"])) (+ (long top) 3 (- (long i) (long first)))))
@@ -62,6 +62,14 @@
       (let [[st] (open {} [(task 1)])]
         (expect (some? (second (open st []))))
         (expect (= 0 (get-in (second (open st [])) [:dock :count])))))
+  (it "shows the stop all row only for more than one thing to stop, or for its question"
+      (let [one (second (open {} [(task 1)]))
+            asked (second (open {:confirm? true} [(task 1)]))
+            two (second (open {} [(task 1) (task 2)]))]
+        (expect (false? (:stop-all? one)))
+        (expect (= (+ 2 (long (:h one))) (:h asked)))
+        (expect (:stop-all? two))
+        (expect (:stop-all? (second (open (assoc (first (open {} [(task 1) (task 2)])) :sel "t1") [(task 1)]))))))
   (it "shows only the chip on a narrow screen"
       (expect (nil? (popover/measure (dock [(task 1)]) {} 30 28 0)))))
 
@@ -83,19 +91,26 @@
         (expect (= [] (:do (press rows (:state asked) (key-of KeyType/Escape)))))))
   (it "opens the row's view with Enter and hides with Esc"
       (expect (= {:done [:open "v1"]} (press [(task 1)] {} (key-of KeyType/Enter))))
-      (expect (= {:done nil} (press [(task 1)] {} (key-of KeyType/Escape))))))
+      (expect (= {:done nil} (press [(task 1)] {} (key-of KeyType/Escape)))))
+  (it "shows the output of a row without a view with Enter"
+      (let [shell (assoc (task 1) "view_ids" [])]
+        (expect (= {:done [:log "s1" shell]} (press [shell] {} (key-of KeyType/Enter)))))))
 
 (defdescribe show-test
-  (it "paints the rows, their stop actions and the key line"
+  (it "paints the rows, their stop actions and the key line, and stop all for more than one row"
       (let [now (System/currentTimeMillis)
-            db {:session {:id "s1"}
-                :background-tasks {"s1" {:rows [(assoc (task 1) "session_id" "s1" "state" "running"
-                                                       "started_at" (- now 5000))]}}}
-            capture (with-redefs [state/app-db (atom db)]
-                      (cap/capture! {:cols 110 :rows 30 :keys [:esc]
-                                     :paint! (fn [{:keys [screen]}] (popover/show! screen false))}))
-            text (cap/frame-text capture 0)]
-        (expect (nil? (:error capture)))
-        (expect (str/includes? text "Background · 1"))
-        (expect (str/includes? text "job 1"))
-        (expect (str/includes? text "stop all")))))
+            row #(assoc (task %) "session_id" "s1" "state" "running" "started_at" (- now 5000))
+            text (fn [rows]
+                   (let [capture (with-redefs [state/app-db (atom {:session {:id "s1"}
+                                                                   :background-tasks {"s1" {:rows rows}}})]
+                                   (cap/capture! {:cols 110 :rows 30 :keys [:esc]
+                                                  :paint! (fn [{:keys [screen]}] (popover/show! screen false))}))]
+                     (expect (nil? (:error capture)))
+                     (cap/frame-text capture 0)))
+            one (text [(row 1)])
+            two (text [(row 1) (row 2)])]
+        (expect (str/includes? one "Background · 1"))
+        (expect (str/includes? one "job 1"))
+        (expect (not (str/includes? one "stop all")))
+        (expect (not (re-find #"\d+s\s+│" one)))
+        (expect (str/includes? two "stop all")))))

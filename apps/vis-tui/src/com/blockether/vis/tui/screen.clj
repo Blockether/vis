@@ -4389,13 +4389,30 @@
   [db cols key]
   (or (not (project-sidebar-locked? db cols)) (and (:help-open? db) (projects/help-key? db key))))
 
+(defn- task-output
+  "The output lines of Task `id` for the log viewer, or one line that says why there are none."
+  [sid id]
+  (try (let [lines (vis/task-log sid id)]
+         (cond (nil? lines) ["This task keeps no output."]
+               (empty? lines) ["No output yet."]
+               :else lines))
+       (catch Exception e
+         [(str "Could not read the output: " (or (ex-message e) (str e)))])))
+
 (defn- show-background-tasks!
   "Open the background list (C-x b b) or its stop all question (C-x b s) when the
-   session has background work; Enter on a row with a view opens the view."
+   session has background work. Enter on a row opens its view, else the output of its
+   Task, which follows the newest line."
   [screen confirm?]
   (when (state/background-task-dock @state/app-db)
-    (when-let [view-id (background-popover/show! screen confirm?)]
-      (state/dispatch [:live-view-reopen view-id]))))
+    (let [[op a b] (background-popover/show! screen confirm?)]
+      (case op
+        :open (state/dispatch [:live-view-reopen a])
+        :log (let [id (get b "id")
+                   fetch #(task-output a id)]
+               (dlg/log-view-dialog! screen (background-popover/label b) (fetch)
+                                     :refresh-fn fetch :tail? true :poll-ms 1000))
+        nil))))
 
 (defn- paint-agent-dock!
   "Paint the agent team frame of the session at `dock-top`, then the queue frame under it.

@@ -6604,6 +6604,16 @@ export class GatewayClient {
     }
   }
 
+  /** The tail of a Task's output, oldest first; null when the Task keeps no output. */
+  async taskLog(sid: string, id: string): Promise<readonly string[] | null> {
+    const { lines } = await this.request<{ lines: unknown }>(
+      'GET', `/v1/sessions/${encodeURIComponent(sid)}/tasks/${encodeURIComponent(id)}/log`,
+    );
+    if (lines === null) return null;
+    if (Array.isArray(lines) && lines.every((line): line is string => typeof line === 'string')) return lines;
+    throw new GatewayError(0, 'Unexpected Task output');
+  }
+
   // ── Queue (shared server-side backlog, same as the TUI) ─────────
   // A busy-time submitTurn is enqueued by the gateway and mirrored to every
   // channel via turn.queued/.updated/.deleted/.drained. These edit that backlog.

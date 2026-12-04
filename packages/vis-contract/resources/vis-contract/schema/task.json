@@ -104,6 +104,17 @@
           ]
         }
       },
+    "log": {
+      "type": "object",
+      "required": ["lines"],
+      "additionalProperties": false,
+      "properties": {
+        "lines": {
+          "description": "The tail of the Task output, oldest first. Null when the Task keeps no log.",
+          "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]
+        }
+      }
+    },
     "cancel": {
       "type": "object",
       "required": ["requested"],

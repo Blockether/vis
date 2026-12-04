@@ -2145,6 +2145,11 @@
   [sid id]
   (parsed-response! (request! :post (str (task-path sid id) "/cancel"))))
 
+(defn task-log
+  "Read the output lines of a Task, oldest first. Nil when the Task keeps no output."
+  [sid id]
+  (get (parsed-response! (request! :get (str (task-path sid id) "/log"))) "lines"))
+
 (defn get-task
   "Read one Task row, or return nil when it no longer exists."
   [sid id]

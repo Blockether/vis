@@ -1,6 +1,7 @@
 (ns com.blockether.vis.tui.background-popover
   "The background list over the footer chip (C-x b b): what runs, how long it runs and a
    stop action for each row, and stop all (C-x b s) for these rows and the subagents.
+   Enter opens the view of a row, else the output of its Task.
    Geometry and keys are pure functions of data; only `paint!` and `show!` touch the screen."
   (:require [clojure.string :as str]
             [com.blockether.vis.tui.dialogs :as dlg]
@@ -20,8 +21,13 @@
   40)
 
 (def ^:private ^:const chrome-rows
-  "Band, two separators, the stop all row, a separator, the key line and the border."
-  8)
+  "Band, two separators, the key line and the border; the stop all row adds two rows."
+  6)
+
+(defn- stop-all-row?
+  "Show the stop all row: it asks its question, or it stops more than one thing."
+  [confirm? live agents]
+  (or confirm? (> (+ (long live) (count agents)) 1)))
 
 (defn label
   "What the row runs: the contract label, else the name without its turn prefix."
@@ -63,10 +69,12 @@
   "Where the list stands: its bottom on `footer-row`, at the right edge. `dock` gives the
    running rows (nil when none runs); the list holds the rows of `st` that ended.
    Nil when no row is held or the screen is too narrow."
-  [dock {:keys [sel] :as st} cols footer-row now]
+  [dock {:keys [sel confirm?] :as st} cols footer-row now]
   (let [cols (long cols)
-        chrome (long chrome-rows)
-        held (hold (:held st) (:rows dock) now)]
+        held (hold (:held st) (:rows dock) now)
+        ;; Once shown, the row stays until the list hides: the rows above it keep their lines.
+        stop-all? (or (:stop-all? st) (stop-all-row? confirm? (count (remove :ended-at held)) (:agents dock)))
+        chrome (+ (long chrome-rows) (if stop-all? 2 0))]
     (when (and (seq held) (>= cols (long min-cols)))
       (let [total (long (count held))
             w (long (min (long box-width) (- cols 2)))
@@ -80,7 +88,7 @@
                 :agents (or (:agents dock) [])
                 :pending (or (:pending dock) #{})
                 :live-view-ids (or (:live-view-ids dock) #{})}
-         :held held :sel (get-in held [index :row "id"])
+         :held held :sel (get-in held [index :row "id"]) :stop-all? stop-all?
          :index index :first first-row :n n :w w :h (+ chrome n)
          :left (- right w -1) :right right :top (- bottom (+ chrome n) -1) :inner (- w 2)}))))
 
@@ -109,9 +117,10 @@
 
 (defn on-key
   "The next popover state and the effect of `key`: {:state s :do [effect ...]} or {:done v}.
-   An effect is [:cancel sid id] or [:stop-all sid]; {:done [:open view-id]} opens a view.
-   A row that ended keeps its place and takes no action."
-  [{:keys [confirm? chord] :as st} key {:keys [dock held index first n left right top h] :as geom}]
+   An effect is [:cancel sid id] or [:stop-all sid]; {:done [:open view-id]} opens a view and
+   {:done [:log sid row]} shows the output of the Task of `row`. A row that ended keeps its
+   place and cannot stop."
+  [{:keys [confirm? chord] :as st} key {:keys [dock held index first n left right top h stop-all?] :as geom}]
   (let [{:keys [sid pending]} dock
         live? (fn [i] (and (get held i) (not (:ended-at (get held i)))))
         row (get-in held [index :row])
@@ -130,7 +139,7 @@
           (not= MouseActionType/CLICK_DOWN (.getActionType m)) {:state st :do []}
           (or (< x (long left)) (> x (long right)) (< y (long top)) (>= y (+ (long top) (long h)))) {:done nil}
           confirm? {:state st :do []}
-          (and (= y (+ (long top) 4 (long n))) (<= (long sx) x (+ (long sx) (count a))))
+          (and stop-all? (= y (+ (long top) 4 (long n))) (<= (long sx) x (+ (long sx) (count a))))
           (keep (cond-> st (not (idle? dock)) (assoc :confirm? true)) [])
           :else
           (if-let [i (some #(when (= y (row-y geom %)) %) (range first (+ (long first) (long n))))]
@@ -160,12 +169,12 @@
           (keep st (when (stoppable? index) [[:cancel sid (get row "id")]]))
           (= k KeyType/Enter) (if-let [v (and (live? index) (some (:live-view-ids dock) (get row "view_ids")))]
                                 {:done [:open v]}
-                                (keep st []))
+                                (if row {:done [:log sid row]} (keep st [])))
           :else (keep st []))))))
 
 (defn paint!
   "Draw the list for `geom`. `now` sets the run times."
-  [g {:keys [confirm?]} {:keys [dock held index first n w h left right top inner] :as geom} now]
+  [g {:keys [confirm?]} {:keys [dock held index first n w h left right top inner stop-all?] :as geom} now]
   (when geom
     (let [{:keys [pending] running :count} dock
           sel-bg (t/mix-color t/dialog-bg t/header-active-tab-accent 0.12)
@@ -198,8 +207,6 @@
           (if on? (p/styled g [p/BOLD] (p/put-str! g (+ (long left) 2) y text)) (p/put-str! g (+ (long left) 2) y text)))
         (p/set-colors! g t/dialog-hint bg)
         (p/put-str! g (- (long right) 20) y (p/pad-left age 7))
-        (p/set-colors! g t/dialog-border bg)
-        (p/put-str! g (- (long right) 11) y "│")
         (if (= stop "stop")
           (do (p/set-colors! g (if on? t/code-error-fg t/dialog-fg) bg)
               (p/styled g [p/UNDERLINE p/BOLD] (p/put-str! g (- (long right) (count stop)) y stop)))
@@ -207,24 +214,28 @@
               (p/put-str! g (- (long right) (count stop)) y stop))))
       (p/set-colors! g t/dialog-border t/dialog-bg)
       (p/draw-separator! g left right (+ (long top) 3 (long n)))
-      (let [y (+ (long top) 4 (long n))]
-        (if confirm?
-          (let [q (scope dock)]
-            (p/set-colors! g t/code-error-fg t/dialog-bg)
-            (p/styled g [p/BOLD] (p/put-str! g (+ (long left) 1 (quot (- (long inner) (count q)) 2)) y q)))
-          (let [[x a b] (stop-all-span geom)]
-            (if (idle? dock)
-              (do (p/set-colors! g t/dialog-hint t/dialog-bg) (p/put-str! g x y a))
-              (do (p/set-colors! g t/code-error-fg t/dialog-bg)
-                  (p/styled g [p/UNDERLINE p/BOLD] (p/put-str! g x y a))))
-            (p/set-colors! g t/dialog-hint t/dialog-bg)
-            (p/put-str! g (+ (long x) (count a)) y b))))
-      (p/set-colors! g t/dialog-border t/dialog-bg)
-      (p/draw-separator! g left right (+ (long top) 5 (long n)))
-      (dlg/draw-hint-bar! g left (+ (long top) 6 (long n)) inner
+      (when stop-all?
+        (let [y (+ (long top) 4 (long n))]
+          (if confirm?
+            (let [q (scope dock)]
+              (p/set-colors! g t/code-error-fg t/dialog-bg)
+              (p/styled g [p/BOLD] (p/put-str! g (+ (long left) 1 (quot (- (long inner) (count q)) 2)) y q)))
+            (let [[x a b] (stop-all-span geom)]
+              (if (idle? dock)
+                (do (p/set-colors! g t/dialog-hint t/dialog-bg) (p/put-str! g x y a))
+                (do (p/set-colors! g t/code-error-fg t/dialog-bg)
+                    (p/styled g [p/UNDERLINE p/BOLD] (p/put-str! g x y a))))
+              (p/set-colors! g t/dialog-hint t/dialog-bg)
+              (p/put-str! g (+ (long x) (count a)) y b))))
+        (p/set-colors! g t/dialog-border t/dialog-bg)
+        (p/draw-separator! g left right (+ (long top) 5 (long n))))
+      (dlg/draw-hint-bar! g left (+ (long top) (if stop-all? 6 4) (long n)) inner
                           (if confirm?
                             [["Enter" "yes"] ["Esc" "no"]]
-                            [["↑↓" "select"] ["x" "stop"] ["Enter" "open"] ["Esc" "hide"]]))
+                            (let [row (get-in held [index :row])
+                                  view? (and (not (:ended-at (get held index)))
+                                             (some (:live-view-ids dock) (get row "view_ids")))]
+                              [["↑↓" "select"] ["x" "stop"] ["Enter" (if view? "open" "output")] ["Esc" "hide"]])))
       nil)))
 
 (defn- run-effects! [effects]
@@ -237,7 +248,7 @@
   "Open the list over the footer chip; `confirm?` opens it on the stop all question. The
    list holds its rows and its place until Esc hides it: a row that ends stays as `ended`,
    and the bottom stays on the footer row of the open time until the screen size changes.
-   Return the view ID to open, or nil."
+   Return [:open view-id], [:log sid row] or nil."
   [^TerminalScreen screen confirm?]
   (let [result (dlg/run-modal!
                  screen
@@ -254,6 +265,7 @@
                   :reconcile (fn [st geom]
                                (if geom
                                  (assoc st :held (:held geom) :sel (:sel geom) :pin (:pin geom)
+                                        :stop-all? (:stop-all? geom)
                                         :sid (get-in geom [:dock :sid]))
                                  st))
                   ;; Repaint when a row, a stop request or a second of run time changes.
@@ -270,4 +282,4 @@
                               (if (dlg/modal-input-pending? screen)
                                 (dlg/read-modal-key! screen)
                                 (do (Thread/sleep 100) nil)))})]
-    (when (and (vector? result) (= :open (first result))) (second result))))
+    (when (and (vector? result) (#{:open :log} (first result))) result)))

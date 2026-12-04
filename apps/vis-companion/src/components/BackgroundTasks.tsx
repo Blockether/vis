@@ -23,7 +23,12 @@ const STOP_ALL = 'background-stop-all';
 const toggleChord = chordLabel(KEYMAP_VERBS.find((verb) => verb.id === TOGGLE)!);
 const stopAllChord = chordLabel(KEYMAP_VERBS.find((verb) => verb.id === STOP_ALL)!);
 
-const KEYS: readonly [string, string][] = [['ArrowDown', 'select'], ['x', 'stop'], ['Enter', 'open'], ['Escape', 'hide']];
+const keys = (enter: string): readonly [string, string][] => [['ArrowDown', 'select'], ['x', 'stop'], ['Enter', enter], ['Escape', 'hide']];
+
+// Read the output of an open Task this often.
+const OUTPUT_POLL_MS = 1000;
+
+
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -104,6 +109,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
   const [held, setHeld] = useState<readonly HeldRow[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [confirming, setConfirming] = useState(false);
+  const [output, setOutput] = useState<BackgroundTask | null>(null);
   const chipId = useId();
   const content = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -113,6 +119,8 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
   const clock = useClock(isOpen);
   const running = isOpen ? held.flatMap(({ task, endedAt }) => endedAt === undefined ? [task] : []) : tasks;
   const canStopAll = running.length + agents.length > 0;
+  // A row has its own stop: stop all is for more than one thing, or for its question.
+  const showStopAll = confirming || running.length + agents.length > 1;
 
   useLayoutEffect(() => {
     if (!menu) return;
@@ -145,6 +153,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
       setSelectedId(rows[0]?.task.id);
       setMenu(at);
     }
+    setOutput(null);
     setConfirming(confirm);
   }
 
@@ -155,6 +164,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
     }
     setHeld([]);
     setSelectedId(undefined);
+    setOutput(null);
     setMenu(null);
   }
 
@@ -200,6 +210,10 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
     onOpenView(view);
   }
 
+  const viewIds = new Set(views.map((item) => item.id));
+  const hasView = (task: BackgroundTask) => task.view_ids.some((id) => viewIds.has(id));
+  const outputEnded = output ? held.find(({ task }) => task.id === output.id)?.endedAt !== undefined : false;
+
   const scope = `Stop ${count(running.length, 'task')}${agents.length ? ` and ${count(agents.length, 'agent')}` : ''}?`;
 
   useEffect(() => {
@@ -210,7 +224,10 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
       if (target?.closest('[role="dialog"]') && !content.current?.contains(target)) return;
       // Enter on a button activates that button, including the No button.
       if (event.key === 'Enter' && target?.closest('button') && content.current?.contains(target)) return;
-      if (confirming) {
+      if (output) {
+        if (event.key === 'Escape') setOutput(null);
+        else return;
+      } else if (confirming) {
         if (event.key === 'Enter') {
           if (!event.repeat) stopAll();
         } else if (event.key === 'Escape') setConfirming(false);
@@ -221,10 +238,10 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
         if (current >= 0) setSelectedId(held[(current + step + held.length) % held.length].task.id);
       } else if (event.key === 'x' || event.key === 'Enter') {
         const row = held.find(({ task }) => task.id === currentId);
-        if (row && row.endedAt === undefined) {
-          if (event.key === 'Enter') openView(row.task);
-          else if (!event.repeat) void cancel(row.task);
-        }
+        if (row && event.key === 'Enter') {
+          if (row.endedAt === undefined && hasView(row.task)) openView(row.task);
+          else setOutput(row.task);
+        } else if (row && row.endedAt === undefined && !event.repeat) void cancel(row.task);
       } else if (event.key === 'Escape') dismiss();
       else return;
       event.preventDefault();
@@ -235,6 +252,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
   });
 
   const total = running.length;
+  const current = held.find(({ task }) => task.id === currentId);
   return (
     <>
       <MetaButton
@@ -257,74 +275,142 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
             <MenuHeading tone="accent">
               <span className="flex justify-between gap-3"><span>Background · {total}</span><span>{toggleChord}</span></span>
             </MenuHeading>
-            {held.map(({ task, endedAt }) => {
-              const ended = endedAt !== undefined;
-              const isCurrent = !confirming && task.id === currentId;
-              const cancelling = pending.has(task.id) || !!task.cancel_reason;
-              const view = !ended && views.find((item) => task.view_ids.includes(item.id));
-              return (
-                <div key={task.id} className={ended ? '[&_.truncate]:text-dialog-hint' : undefined}>
-                  <MenuItem
-                    title={label(task)}
-                    isCurrent={isCurrent}
-                    onSelect={() => view ? openView(task) : setSelectedId(task.id)}
-                    action={
-                      <span className="flex shrink-0 items-center gap-2 font-mono text-meta text-dialog-hint">
-                        <span className="w-[9ch] truncate text-right tabular-nums">{elapsed(task.started_at, endedAt ?? clock)}</span>
-                        <span className="flex w-[10ch] justify-end">
-                          {ended
-                            ? <span className="pr-px">ended</span>
-                            : (
-                              <Button variant="quiet" density="inline" className="px-0" aria-label={`Stop ${label(task)}`}
-                                aria-keyshortcuts={isCurrent ? 'x' : undefined} disabled={cancelling} onClick={() => void cancel(task)}>
-                                <span className={`underline underline-offset-2 ${isCurrent ? 'text-err-ink' : 'text-dialog-foreground'}`}>
-                                  {cancelling ? 'stopping…' : 'stop'}
-                                </span>
-                              </Button>
-                            )}
-                        </span>
-                      </span>
-                    }
-                  />
-                </div>
-              );
-            })}
-            {error && <MenuNote><span role="alert">{error}</span></MenuNote>}
-            <div className="-mt-px flex justify-center border-t border-edge-strong px-3 py-2 font-mono text-meta">
-              {confirming
-                ? <span role="alert" className="font-bold text-err-ink">{scope}</span>
-                : (
-                  <Button variant="quiet" density="inline" className="gap-1.5 px-0" disabled={!canStopAll} onClick={() => setConfirming(true)}>
-                    <span className={canStopAll ? 'font-bold text-err-ink underline underline-offset-2' : 'font-bold text-dialog-hint'}>stop all</span>
-                    <span className="hidden font-normal text-dialog-hint mouse:inline">({stopAllChord})</span>
-                  </Button>
-                )}
-            </div>
-            {confirming && (
-              <div className="flex items-center justify-center gap-4 border-t border-edge-strong px-3 py-2 font-mono text-meta">
-                <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" disabled={!canStopAll} onClick={stopAll}>
-                  <KeyCap keyName="Enter" isPointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
-                </Button>
-                <span aria-hidden="true" className="hidden text-dialog-hint mouse:inline">·</span>
-                <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" onClick={() => setConfirming(false)}>
-                  <KeyCap keyName="Escape" isPointerOnly size="text" /><span className="underline underline-offset-2">no</span>
-                </Button>
-              </div>
+            {output ? <TaskOutput client={client} sid={sid} task={output} ended={outputEnded} /> : (
+              <>
+                {held.map(({ task, endedAt }) => {
+                  const ended = endedAt !== undefined;
+                  const isCurrent = !confirming && task.id === currentId;
+                  const cancelling = pending.has(task.id) || !!task.cancel_reason;
+                  const view = !ended && views.find((item) => task.view_ids.includes(item.id));
+                  return (
+                    <div key={task.id} className={ended ? '[&_.truncate]:text-dialog-hint' : undefined}>
+                      <MenuItem
+                        title={label(task)}
+                        isCurrent={isCurrent}
+                        onSelect={() => view ? openView(task) : setSelectedId(task.id)}
+                        action={
+                          <span className="flex shrink-0 items-center gap-2 font-mono text-meta text-dialog-hint">
+                            <span className="w-[9ch] truncate text-right tabular-nums">{elapsed(task.started_at, endedAt ?? clock)}</span>
+                            <span className="flex w-[10ch] justify-end">
+                              {ended
+                                ? <span className="pr-px">ended</span>
+                                : (
+                                  <Button variant="quiet" density="inline" className="px-0" aria-label={`Stop ${label(task)}`}
+                                    aria-keyshortcuts={isCurrent ? 'x' : undefined} disabled={cancelling} onClick={() => void cancel(task)}>
+                                    <span className={`underline underline-offset-2 ${isCurrent ? 'text-err-ink' : 'text-dialog-foreground'}`}>
+                                      {cancelling ? 'stopping…' : 'stop'}
+                                    </span>
+                                  </Button>
+                                )}
+                            </span>
+                          </span>
+                        }
+                      />
+                    </div>
+                  );
+                })}
+                {error && <MenuNote><span role="alert">{error}</span></MenuNote>}
+                <ListFooter showStopAll={showStopAll} confirming={confirming} canStopAll={canStopAll} scope={scope}
+                  enter={enterAction(current, hasView)} onAsk={() => setConfirming(true)} onYes={stopAll} onNo={() => setConfirming(false)} />
+              </>
             )}
-            {!confirming && <p className="hidden flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1 border-t border-edge-strong px-3 py-2 font-mono text-meta text-dialog-hint mouse:flex">
-              {KEYS.map(([key, action], index) => (
-                <Fragment key={key}>
-                  {index > 0 && <span aria-hidden="true">·</span>}
-                  <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-                    {key === 'ArrowDown' ? <span><KeyCap keyName="ArrowUp" size="text" /><KeyCap keyName="ArrowDown" size="text" /></span> : <KeyCap keyName={key} size="text" />}
-                    <span className="italic">{action}</span>
-                  </span>
-                </Fragment>
-              ))}
-            </p>}
           </div>
         </Menu>
       )}
+    </>
+  );
+}
+
+type FooterProps = {
+  showStopAll: boolean; confirming: boolean; canStopAll: boolean; scope: string; enter: string;
+  onAsk: () => void; onYes: () => void; onNo: () => void;
+};
+
+// Stop all, its question and the key line under the rows.
+function ListFooter({ showStopAll, confirming, canStopAll, scope, enter, onAsk, onYes, onNo }: FooterProps) {
+  return (
+    <>
+      {showStopAll && <div className="-mt-px flex justify-center border-t border-edge-strong px-3 py-2 font-mono text-meta">
+        {confirming
+          ? <span role="alert" className="font-bold text-err-ink">{scope}</span>
+          : (
+            <Button variant="quiet" density="inline" className="gap-1.5 px-0" disabled={!canStopAll} onClick={onAsk}>
+              <span className={canStopAll ? 'font-bold text-err-ink underline underline-offset-2' : 'font-bold text-dialog-hint'}>stop all</span>
+              <span className="hidden font-normal text-dialog-hint mouse:inline">({stopAllChord})</span>
+            </Button>
+          )}
+      </div>}
+      {confirming && (
+        <div className="flex items-center justify-center gap-4 border-t border-edge-strong px-3 py-2 font-mono text-meta">
+          <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" disabled={!canStopAll} onClick={onYes}>
+            <KeyCap keyName="Enter" isPointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
+          </Button>
+          <span aria-hidden="true" className="hidden text-dialog-hint mouse:inline">·</span>
+          <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" onClick={onNo}>
+            <KeyCap keyName="Escape" isPointerOnly size="text" /><span className="underline underline-offset-2">no</span>
+          </Button>
+        </div>
+      )}
+      {!confirming && <p className={`${showStopAll ? '' : '-mt-px'} hidden flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1 border-t border-edge-strong px-3 py-2 font-mono text-meta text-dialog-hint mouse:flex`}>
+        {keys(enter).map(([key, action], index) => (
+          <Fragment key={key}>
+            {index > 0 && <span aria-hidden="true">·</span>}
+            <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+              {key === 'ArrowDown' ? <span><KeyCap keyName="ArrowUp" size="text" /><KeyCap keyName="ArrowDown" size="text" /></span> : <KeyCap keyName={key} size="text" />}
+              <span className="italic">{action}</span>
+            </span>
+          </Fragment>
+        ))}
+      </p>}
+    </>
+  );
+}
+
+// Enter opens the view of a running row, else the output of its Task.
+function enterAction(row: HeldRow | undefined, hasView: (task: BackgroundTask) => boolean): string {
+  return row && row.endedAt === undefined && hasView(row.task) ? 'open' : 'output';
+}
+
+// The output of one Task, newest line in view, read again each second while the Task runs.
+function TaskOutput({ client, sid, task, ended }: { client: GatewayClient; sid: string; task: BackgroundTask; ended: boolean }) {
+  const [lines, setLines] = useState<readonly string[] | null>();
+  const [failed, setFailed] = useState(false);
+  const end = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => client.taskLog(sid, task.id).then(
+      (next) => { if (live) { setLines(next); setFailed(false); } },
+      () => { if (live) setFailed(true); },
+    );
+    void read();
+    if (ended) return () => { live = false; };
+    const timer = window.setInterval(() => void read(), OUTPUT_POLL_MS);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [client, sid, task.id, ended]);
+  useLayoutEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'end' });
+  }, [lines]);
+  const name = label(task);
+  return (
+    <>
+      <div className="border-b border-edge-strong px-3 py-2 font-mono text-ui font-bold text-white">
+        <span className="block truncate" title={name}>{name}</span>
+      </div>
+      {failed && <MenuNote><span role="alert">Could not read the output.</span></MenuNote>}
+      {lines === undefined && !failed && <MenuNote>Reading the output…</MenuNote>}
+      {lines === null && <MenuNote>This task keeps no output.</MenuNote>}
+      {lines?.length === 0 && <MenuNote>No output yet.</MenuNote>}
+      {!!lines?.length && (
+        <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all px-3 py-2 font-mono text-meta text-dialog-foreground">
+          {lines.join('\n')}
+          <span ref={end} />
+        </pre>
+      )}
+      <p className="hidden flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1 border-t border-edge-strong px-3 py-2 font-mono text-meta text-dialog-hint mouse:flex">
+        <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+          <KeyCap keyName="Escape" size="text" /><span className="italic">back</span>
+        </span>
+      </p>
     </>
   );
 }

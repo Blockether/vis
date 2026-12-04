@@ -1360,6 +1360,14 @@
          (when bridge (try ((:stop bridge)) (catch Throwable _ nil)))
          (resources/unregister! session id))))))
 
+(defn- log-lines
+  "The tail of the log `file` of shell `id`, as lines."
+  [id file]
+  (-> (shell-log/read-chunk id file)
+      :text
+      normalize-terminal-output
+      str/split-lines))
+
 (defn- shell-resource-fns
   "Resource callbacks retain only identity and a path, not process/output state."
   [session id task-id exit-atom file]
@@ -1373,11 +1381,7 @@
                     (try (.join pump 3000) (catch InterruptedException _ nil))))))
    :alive-fn (fn []
                (identical? exit-atom (:exit (bg-entry session id))))
-   :logs-fn (fn []
-              (-> (shell-log/read-chunk id file)
-                  :text
-                  normalize-terminal-output
-                  str/split-lines))
+   :logs-fn #(log-lines id file)
    :health-fn (fn []
                 (let [entry (bg-entry session id)]
                   (cond (not (identical? exit-atom (:exit entry))) :down
@@ -1717,6 +1721,7 @@
            :origin python-host/*task-origin*
            :guest? (= "tool" (env-origin env))
            :shell-snapshot #(or @final (let [current (live-process-snapshot id entry)] (or @final current)))
+           :logs (when log-path #(log-lines id (io/file log-path)))
            :on-observed #(report-end! env owner reported (:snapshot %))
            :guest-data {:generation generation :snapshot snapshot :shell-origin (env-origin env)}}
           (fn [_] (stop-bg-generation! session id exit)))]

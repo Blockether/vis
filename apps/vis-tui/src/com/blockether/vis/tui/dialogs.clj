@@ -2840,8 +2840,9 @@
                   buffer (e.g. logs from a background Bash command) can be re-pulled in place.
    - :tail?       start pinned to the newest line and re-follow the bottom on
                   refresh (log-tail behaviour); scrolling up releases the pin.
+   - :poll-ms     with `:refresh-fn`, also refresh after each `poll-ms` without input.
    Returns nil after close."
-  [^TerminalScreen screen title lines & {:keys [refresh-fn tail?]}]
+  [^TerminalScreen screen title lines & {:keys [refresh-fn tail? poll-ms]}]
   (with-modal-background
     screen
     (let [lines*
@@ -2963,7 +2964,12 @@
           (.setCursorPosition screen nil)
           (frame/refresh! screen)
           (let [key
-                (read-modal-key! screen)
+                (if (and poll-ms refresh-fn)
+                  (loop [waited 0]
+                    (cond (modal-input-pending? screen) (read-modal-key! screen)
+                          (>= waited (long poll-ms)) nil
+                          :else (do (Thread/sleep 50) (recur (+ waited 50)))))
+                  (read-modal-key! screen))
 
                 wheel
                 (ScrollBar/wheelStep ^KeyStroke key)
@@ -2973,7 +2979,8 @@
                   (reset! follow false)
                   (swap! scroll #(p/clamp (f %) 0 max-scroll)))]
 
-            (cond (nil? key) (recur)
+            (cond (nil? key) (do (when (and poll-ms refresh-fn) (reset! lines* (vec (refresh-fn))))
+                                     (recur))
                   wheel (do (move! #(+ (long %) (long wheel))) (recur))
                   (instance? MouseAction key)
                   (let [^ScrollBar$DragResult drag

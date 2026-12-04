@@ -3841,6 +3841,7 @@
       "GET /v1/sessions/:sid/speech/jobs/:job-id/audio",
       "GET /v1/sessions/:sid/suggest",
       "GET /v1/sessions/:sid/tasks",
+      "GET /v1/sessions/:sid/tasks/:task-id/log",
       "GET /v1/sessions/:sid/trajectory.json",
       "GET /v1/sessions/:sid/turns/:tid/attachments",
       "GET /v1/sessions/:sid/turns/:tid/attachments/:aid",

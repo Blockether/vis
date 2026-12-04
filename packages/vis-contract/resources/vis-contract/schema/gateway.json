@@ -4895,6 +4895,27 @@
     {
       "audience": "sdk",
       "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "response_schema": "task_log",
+          "tag": "observation",
+          "summary": "Read task output",
+          "description": "Read the tail of the output of one Task, for example a bash process. The lines are null when the Task keeps no output. An unknown Task returns 404.",
+          "section": "Tasks",
+          "statuses": {
+            "200": {
+              "description": "The output lines, oldest first, or null."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/tasks/:task-id/log"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "post": {
           "request": "none",
           "response": "json",
@@ -18768,6 +18789,9 @@
     },
     "task_cancel": {
       "$ref": "task.json#/$defs/cancel"
+    },
+    "task_log": {
+      "$ref": "task.json#/$defs/log"
     },
     "task_event_payload": {
       "type": "object",

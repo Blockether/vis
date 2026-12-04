@@ -29,6 +29,9 @@
           :cancel (if-let [result (task/cancel-result! session task-id :person)]
                      (http/json-response result)
                      (task-404))
+          :log (if (task/wire-state session task-id)
+                 (http/json-response {:lines (task/logs session task-id)})
+                 (task-404))
           :acknowledge (if (task/wire-state session task-id)
                          (http/json-response {:acknowledged (boolean (task/acknowledge! session task-id))})
                          (task-404)))))))
@@ -37,5 +40,6 @@
   "Handlers for the session Task routes."
   {[:get "/v1/sessions/:sid/tasks"] (task-handler :list)
    [:get "/v1/sessions/:sid/tasks/:task-id"] (task-handler :read)
+   [:get "/v1/sessions/:sid/tasks/:task-id/log"] (task-handler :log)
    [:post "/v1/sessions/:sid/tasks/:task-id/cancel"] (task-handler :cancel)
    [:post "/v1/sessions/:sid/tasks/:task-id/acknowledge"] (task-handler :acknowledge)})
