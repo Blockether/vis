@@ -27,6 +27,7 @@
             [com.blockether.vis.internal.workspace.core :as workspace])
   (:import [java.io File]
            [java.nio.file Files LinkOption]
+           [java.nio.file.attribute BasicFileAttributes]
            [java.time ZoneId ZonedDateTime]
            [java.time.format DateTimeFormatter]))
 
@@ -132,15 +133,36 @@
           (Files/isSymbolicLink path) (contains? @listing entry-name)
           :else (= entry-name (.getName (.getCanonicalFile f))))))
 
-(defn- present-markers
+(defn- probe-markers
   "The names of `marker-names` that are top-level entries of `cwd`, or nil when
    `cwd` is not a directory. Checks each name, so a large directory without
    linked markers is never listed."
-  [cwd]
-  (let [root (File. (str cwd))]
-    (when (.isDirectory root)
-      (let [listing (delay (set (.list root)))]
-        (into #{} (filter #(exact-entry? root listing %)) marker-names)))))
+  [^File root]
+  (let [listing (delay (set (.list root)))]
+    (into #{} (filter #(exact-entry? root listing %)) marker-names)))
+
+(defonce ^:private marker-cache (atom {}))
+
+(def ^:private ^"[Ljava.nio.file.LinkOption;" follow-links (make-array LinkOption 0))
+
+(defn- present-markers
+  "Reuse marker names while the directory is unchanged. Check again within one second
+   even on file systems with coarse timestamps. Keep at most 128 roots."
+  [^File root]
+  (let [^BasicFileAttributes attrs (Files/readAttributes (.toPath root) BasicFileAttributes follow-links)]
+    (when (.isDirectory attrs)
+      (let [now (System/nanoTime)
+            version [(.fileKey attrs) (.lastModifiedTime attrs)]
+            cached (get @marker-cache root)]
+        (if (and (= version (:version cached))
+                 (< (- now (long (:at cached))) 1000000000))
+          (:names cached)
+          (let [names (probe-markers root)]
+            (swap! marker-cache
+                   (fn [cache]
+                     (assoc (if (or (< (count cache) 128) (contains? cache root)) cache {})
+                       root {:version version :at now :names names})))
+            names))))))
 
 (defn- project-kind
   "Detect project shape from the top-level marker names in `names`."
@@ -165,7 +187,7 @@
   ;; we no longer surface a boolean `:agents-md?` here — the model sees
   ;; the actual rules instead of a stale hint.
   (try (let [cwd
-             (.getPath (workspace/cwd))
+             (workspace/cwd)
 
              names
              (or (try (present-markers cwd) (catch Throwable _ nil)) #{})

@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.view.sink-test
   (:require [babashka.fs :as fs]
             [charred.api :as json]
+            [clojure.java.io :as io]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.view.sink :as sink]
             [lazytest.core :refer [defdescribe expect it]]))
@@ -45,3 +46,49 @@
               (sink/app-index "session")
               (sink/index-app! "session" (assoc a :view-id "lost-tail"))
               (expect (= ["a" "b"] (:ids (sink/app-index "session"))))))))))
+
+(defdescribe
+  page-notes-test
+  (it "does not decode notes again until another writer replaces the file"
+      (with-records
+        (fn []
+          (let [read-json json/read-json
+                decodes (atom 0)
+                file (#'sink/page-notes-file "session")]
+            (with-redefs [json/read-json (fn [& args]
+                                          (swap! decodes inc)
+                                          (apply read-json args))]
+              (expect (= [] (sink/page-notes "session")))
+              (sink/note-page! "session" {:id "a" :agent-note "first"})
+              (reset! decodes 0)
+              (dotimes [_ 10] (expect (= ["first"] (mapv :agent-note (sink/page-notes "session")))))
+              (expect (zero? @decodes))
+              (let [other (io/file (.getParentFile ^java.io.File file) "other.json")]
+                (spit other (wire/json-str [{:id "a" :agent-note "other"}]))
+                (fs/move other file {:replace-existing true}))
+              (expect (= ["other"] (mapv :agent-note (sink/page-notes "session"))))
+              (expect (= 1 @decodes))
+              (spit file "invalid-json")
+              (expect (= [] (sink/page-notes "session")))
+              (sink/note-page! "session" {:id "b" :agent-note "fixed"})
+              (expect (= ["fixed"] (mapv :agent-note (sink/page-notes "session"))))))))))
+
+(defdescribe
+  page-note-updates-test
+  (it "keeps the newest notes and serializes concurrent updates in one session"
+      (with-records
+        (fn []
+          (doseq [i (range 10)]
+            (sink/note-page! "session" {:id (str i) :agent-note "note"}))
+          (expect (= (mapv str (range 2 10)) (mapv :id (sink/page-notes "session"))))
+          (let [start (promise)
+                write (fn [sid id] (future @start (sink/note-page! sid {:id id :agent-note id})))
+                a (write "session" "a")
+                b (write "session" "b")
+                c (write "other" "c")]
+            (deliver start true)
+            (doseq [task [a b c]] @task)
+            (let [notes (mapv :id (sink/page-notes "session"))]
+              (expect (= (mapv str (range 4 10)) (subvec notes 0 6)))
+              (expect (= #{"a" "b"} (set (subvec notes 6)))))
+            (expect (= ["c"] (mapv :id (sink/page-notes "other")))))))))

@@ -114,6 +114,30 @@
                                        (get (env-digest/base-digest nil) "project")))))))))
 
 (defdescribe
+  marker-cache-test
+  (it "does not probe marker names again until the root changes"
+      (with-tmp-root*
+        (fn [^java.io.File root]
+          (let [probes (atom 0)
+                exact? @#'env-digest/exact-entry?]
+            (binding [workspace/*workspace-root* (.getCanonicalPath root)]
+              (with-redefs-fn {#'env-digest/exact-entry? (fn [& args]
+                                                           (swap! probes inc)
+                                                           (apply exact? args))}
+                (fn []
+                  (expect (= {"kind" "single"} (get (env-digest/base-digest nil) "project")))
+                  (expect (pos? @probes))
+                  (reset! probes 0)
+                  (expect (= {"kind" "single"} (get (env-digest/base-digest nil) "project")))
+                  (expect (zero? @probes))
+                  (spit (java.io.File. root "go.mod") "")
+                  ;; Force a distinct directory timestamp on coarse file systems.
+                  (expect (.setLastModified root (- (System/currentTimeMillis) 2000)))
+                  (expect (= {"kind" "single" "primary_language" "go"}
+                             (get (env-digest/base-digest nil) "project")))
+                  (expect (pos? @probes))))))))))
+
+(defdescribe
   session-env-merges-extension-contributions-test
   (it "deep-merges `\"session_env\"` slices coming from extension `:ext/ctx-fn`"
       (with-redefs [agents/instructions

@@ -402,7 +402,7 @@
    drops the oldest page."
   8)
 
-(defonce ^:private page-notes-lock (Object.))
+(defonce ^:private page-notes-cache (file-cache))
 
 (defn- page-notes-file
   "The notes that the HTML pages of session `session-id` keep for the model."
@@ -414,17 +414,21 @@
    holds `:id`, `:title` and `:agent-note`. A file that does not parse is logged
    and reads as no notes."
   [session-id]
-  (let [file (page-notes-file session-id)]
-    (if-not (.isFile file)
-      []
-      (try (let [notes (wire/->engine (json/read-json (slurp file)))]
-             (if (sequential? notes) (filterv map? notes) []))
-           (catch Exception e
-             (tel/log! {:level :warn
-                        :id ::page-notes-unreadable
-                        :data {:session-id (str session-id) :file (str file) :error (ex-message e)}
-                        :msg "Vis skipped the unreadable page notes of a session"})
-             [])))))
+  (let [file (page-notes-file session-id)
+        lock (file-lock file)]
+    (locking lock
+      (cached-file page-notes-cache file
+                   (fn [version]
+                     (if-not version
+                       []
+                       (try (let [notes (wire/->engine (json/read-json (slurp file)))]
+                              (if (sequential? notes) (filterv map? notes) []))
+                            (catch Exception e
+                              (tel/log! {:level :warn
+                                         :id ::page-notes-unreadable
+                                         :data {:session-id (str session-id) :file (str file) :error (ex-message e)}
+                                         :msg "Vis skipped the unreadable page notes of a session"})
+                              []))))))))
 
 (defn note-page!
   "Keep `note`, a map of `:id`, `:title` and `:agent-note`, as the note of one
@@ -435,30 +439,27 @@
    [[page-note-limit]] pages keep a note. The file is replaced atomically, so a
    crash keeps the older file whole, and the same call twice gives the same file."
   [session-id {:keys [id title agent-note]}]
-  (locking page-notes-lock
-    (let [file
-          (page-notes-file session-id)
-
-          others
-          (filterv #(not= id (:id %)) (page-notes session-id))
-
-          notes
-          (if (str/blank? agent-note)
-            others
-            (vec (take-last page-note-limit
-                            (conj others {:id id :title title :agent-note (str/trim agent-note)}))))
-
-          tmp
-          (io/file (.getParentFile file) (str "page-notes." (util/now-ms) ".tmp"))]
-
-      (io/make-parents file)
-      (spit tmp (wire/json-str notes))
-      (Files/move (.toPath tmp)
-                  (.toPath file)
-                  (into-array java.nio.file.CopyOption
-                              [java.nio.file.StandardCopyOption/REPLACE_EXISTING
-                               java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
-      notes)))
+  (let [file (page-notes-file session-id)
+        lock (file-lock file)]
+    (locking lock
+      (let [others (filterv #(not= id (:id %)) (page-notes session-id))
+            notes (if (str/blank? agent-note)
+                    others
+                    (vec (take-last page-note-limit
+                                    (conj others {:id id :title title :agent-note (str/trim agent-note)}))))]
+        (io/make-parents file)
+        (let [tmp (Files/createTempFile (.toPath (.getParentFile file))
+                                        "page-notes." ".tmp"
+                                        (make-array java.nio.file.attribute.FileAttribute 0))]
+          (try (spit (.toFile tmp) (wire/json-str notes))
+               (let [version (file-version (.toFile tmp))]
+                 (Files/move tmp
+                             (.toPath file)
+                             (into-array java.nio.file.CopyOption
+                                         [java.nio.file.StandardCopyOption/REPLACE_EXISTING
+                                          java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
+                 (cache-value! page-notes-cache file version notes))
+               (finally (Files/deleteIfExists tmp))))))))
 
 (defn- owned-file
   "The last pictures of every extension-owned view, one JSON array."
