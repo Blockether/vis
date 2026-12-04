@@ -187,7 +187,11 @@
               (when (.exists root) (packages/discover! root))]
 
           (doseq [descriptor descriptors]
-            (register-package-adapter! nil (get descriptor "id")))
+            (if (some #{"session"} (get descriptor "roles"))
+              (register-package-adapter! nil (get descriptor "id"))
+              ;; Keep the compiled session until the package declares the session role.
+              (when-let [adapter (legacy/package-adapter descriptor)]
+                (runtime/register! adapter))))
           (reset! *boot-view* {:store (artifact/root) :variants {}})))))
 
 (def ^:private boot-catalog (delay (load-boot-catalog!)))
