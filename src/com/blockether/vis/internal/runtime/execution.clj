@@ -17,7 +17,7 @@
       (checkpoint/stage! sid previous (runtime/snapshot adapter) source-file (* 4 1024 1024)
                          (util/utf8 source)
         (fn [dir prior _]
-          (when (> (reduce + 0 (map alength (vals values))) (* 128 1024 1024))
+          (when (> (reduce + 0 (map #(alength ^bytes %) (vals values))) (* 128 1024 1024))
             (throw (checkpoint/snapshot-fault :artifact-size)))
           {"values" (into {} (map (fn [[nm raw]]
                                    [nm (checkpoint/stage-blob! dir prior (* 16 1024 1024) raw)])) values)
@@ -72,10 +72,17 @@
           (let [result (if (cancellation/cancelled? token)
                          {:error {:message "Runtime block cancelled"}}
                          (runtime/eval-block! adapter environment source (assoc options :runtime/context context)))
-                discard? (or (:timeout? result) (:error result) (cancellation/cancelled? token))
+                discard? (or (:timeout? result)
+                             (false? (:settled result))
+                             (and (:error result) (not (:settled result)))
+                             (= :vis/interrupted (get-in result [:error :type]))
+                             (cancellation/cancelled? token))
+                publish-mode (cond discard? false
+                                   (:error result) :partial
+                                   :else true)
                 save (when persistent?
                        (checkpoint/publish! sid turn-id generation owner
-                         (partial cancellation/when-live! token) (not discard?)
+                         (partial cancellation/when-live! token) publish-mode
                          #(runtime/probe adapter environment) #(stage! adapter context sid %) (fn [] nil)))]
             (when (and context (or discard? (cancellation/cancelled? token)))
               (runtime/replace-worker! adapter environment))

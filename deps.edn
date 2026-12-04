@@ -27,7 +27,7 @@
         com.blockether/svar {:mvn/version "0.7.254"}
         ;; The embedded CPython the sandbox runs; the per-platform interpreter comes from that
         ;; repository's release archive. A fresh checkout needs `clojure -X:deps prep`.
-        com.blockether/vis-python-runtime {:git/sha "605045670e690232824e87298ab583ec5f48a474"
+        com.blockether/vis-python-runtime {:git/sha "604760fd4e8dc369e02f68872a32ab778cff4bbc"
                                            :git/url
                                            "https://github.com/Blockether/vis-python-runtime.git"}
         com.cnuernber/charred {:mvn/version "1.042"}

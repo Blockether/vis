@@ -95,6 +95,17 @@ public class ToyWorker {
                                 for (var n = 0; n < 3000; n++) out.write(chunk);
                                 out.flush();
                                 return;
+                            case "settle":
+                                var cancel = in.readLine();
+                                if (!field(cancel, "op").equals("cancel") || !field(cancel, "call").equals(block)) {
+                                    throw new IllegalArgumentException("Expected cancel for the active block");
+                                }
+                                send(out, "{\"id\":" + id(cancel) + ",\"value\":{}}");
+                                send(out, "{\"event\":\"output\",\"block\":\"" + block
+                                     + "\",\"stream\":\"stderr\",\"data\":\" unwind\"}");
+                                value = "{\"stdout\":\"\",\"settled\":true}";
+                                send(out, "{\"id\":" + id + ",\"value\":" + value + "}");
+                                continue;
                             case "hang":
                                 // Accept the control frame but do not finish the block.
                                 in.readLine();
@@ -111,6 +122,7 @@ public class ToyWorker {
                                 break;
                             case "data": result = "\"" + data + "\""; break;
                             case "set": saved = "ChQe"; break;
+                            case "set-large": saved = "QUFB".repeat(350_000); break;
                             case "get": result = "\"" + saved + "\""; break;
                         }
                         String stdout = source.equals("get") ? "restored:" + saved : "hello";

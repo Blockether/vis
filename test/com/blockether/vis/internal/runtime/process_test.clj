@@ -243,6 +243,35 @@
                (expect (= "ChQe" (:value (result adapter other "get"))))
                (finally (runtime/close! adapter other)
                         (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))))
+  (it "accepts a checkpoint blob beyond the generic reply value limit"
+      (when-not (fs/windows?)
+        (with-worker (fn [adapter environment context]
+                       (expect (:settled (result adapter environment "set-large")))
+                       (let [raw (get-in (runtime/capture adapter context) [:values "saved"])]
+                         (expect (= 1050000 (alength ^bytes raw)))
+                         (expect (= 65 (aget ^bytes raw 1049999))))))))
+  (it "waits for the eval reply and retains output from the cancel unwind"
+      (when-not (fs/windows?)
+        (with-worker
+          (fn [adapter environment context]
+            (let [ready
+                  (promise)
+
+                  worker
+                  (cancellation/worker-future "test-graceful-cancel"
+                                              #(result adapter
+                                                       environment
+                                                       "settle"
+                                                       {:output-fn (fn [_]
+                                                                     (deliver ready true))}))]
+
+              (expect (true? (deref ready 5000 nil)))
+              (runtime/cancel! adapter context false)
+              (let [answer (deref worker 5000 nil)]
+                (expect (:settled answer))
+                (expect (= "begin unwind" (:stdout answer)))
+                (expect (= :vis/interrupted (get-in answer [:error :type]))))
+              (expect (not (.isAlive ^Process (:process context)))))))))
   (it "kills and reaps a worker at the deadline"
       (with-worker (fn [adapter environment context]
                      (let [answer (result adapter environment "hang" {:timeout-ms 300})]

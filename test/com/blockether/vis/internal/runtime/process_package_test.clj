@@ -9,10 +9,13 @@
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
+            [lazytest.core :refer [around defdescribe expect it set-ns-context!]])
   (:import (com.blockether.vispython Native Worker)
            (java.nio.file CopyOption FileVisitOption Files LinkOption Path StandardCopyOption)
            (java.util.spi ToolProvider)))
@@ -96,28 +99,69 @@
           :encoding
           "UTF-8")))
 
-(set-ns-context! [(around-each [run]
-                               (binding [activation/*boot-view*
-                                         (atom nil)
+(def ^:dynamic ^:private *adapter* nil)
 
-                                         runtime/*adapters*
-                                         (atom {})]
+(set-ns-context! [(around [run]
+                          (if (fs/windows?)
+                            (run)
+                            (let [root (fs/file (fs/create-temp-dir {:prefix "vis-real-runtime-"}))]
+                              (try (stage! root)
+                                   (expect (= "python" (get (packages/read-descriptor! root) "id")))
+                                   (let [file (io/file root "vis-runtime.json")]
+                                     (spit file
+                                           (wire/json-str (assoc (wire/parse-json (slurp file))
+                                                            "id" "n5-package"))))
+                                   (binding [packages/*registry* (atom {})]
+                                     (binding [*adapter* (process/make-adapter (packages/register!
+                                                                                 root))]
+                                       (run)))
+                                   (finally (fs/delete-tree root))))))])
 
-                                 (with-bindings {#'packages/*registry* (atom {})} (run))))])
+(defn- environment!
+  [sid]
+  (let [adapter *adapter*]
+    {:runtime-id "n5-package"
+     :session-id sid
+     :environment-id (str (random-uuid))
+     :runtime/adapter adapter
+     :runtime/retired? (atom false)
+     :runtime/guest (atom nil)
+     :runtime/guest-factory
+     (fn []
+       (let [context (runtime/start! adapter {})]
+         (try (runtime/restore! adapter context sid)
+              context
+              (catch Throwable t (runtime/cancel! adapter context false) (throw t)))))}))
+
+(defn- with-session
+  [f]
+  (when-not (fs/windows?)
+    (let [sid
+          (random-uuid)
+
+          environment
+          (environment! sid)]
+
+      (try (f environment)
+           (finally (runtime/close! *adapter* environment)
+                    (checkpoint/delete-tree! (checkpoint/snapshot-dir sid)))))))
+
+(defn- run-block!
+  ([environment code] (run-block! environment code {}))
+  ([environment code options]
+   (execution/run-block! environment code (merge {:timeout-ms 10000} options))))
+
+(defn- live-state
+  [environment]
+  (checkpoint/read-state (:session-id environment) (runtime/snapshot *adapter*) "helpers.txt"))
 
 (defdescribe
   real-session-package
   (it
     "starts a full session and calls its host tools from the staged package"
     (when-not (fs/windows?)
-      (let [root
-            (fs/file (fs/create-temp-dir {:prefix "vis-real-runtime-"}))
-
-            work
+      (let [work
             (fs/file (fs/create-temp-dir {:prefix "vis-real-workspace-"}))
-
-            id
-            (str "n5-" (random-uuid))
 
             router
             (svar/make-router [{:id :lmstudio
@@ -126,52 +170,179 @@
                                 :models [{:name "fixture"}]}])]
 
         (try
-          (stage! root)
-          (expect (= "python" (get (packages/read-descriptor! root) "id")))
-          (let [file (io/file root "vis-runtime.json")]
-            (spit file (wire/json-str (assoc (wire/parse-json (slurp file)) "id" id))))
-          (packages/register! root)
           (spit (io/file work "fixture.txt") "First package marker\nSecond package marker\n")
-          (let [environment
-                (binding [workspace/*workspace-root* (str work)]
-                  (loop-env/create-environment router {:db :memory :runtime-id id}))
+          (binding [activation/*boot-view*
+                    (atom nil)
 
-                adapter
-                (runtime/adapter environment)
+                    runtime/*adapters*
+                    (atom {})]
 
-                run!
-                #(execution/run-block! environment % {:timeout-ms 10000})]
+            (let [environment
+                  (binding [workspace/*workspace-root* (str work)]
+                    (loop-env/create-environment router {:db :memory :runtime-id "n5-package"}))
 
-            (try
-              (expect (= id (:runtime-id environment)))
-              (expect (= "ephemeral" (:persistence (runtime/descriptor adapter))))
-              (goals/set-goal! (:db-info environment) (:session-id environment) "Test goal" 5)
-              (let
-                [answer
-                 (run!
-                   (str
-                     "print(update_goal('complete')['goal_status'])\n"
-                     "print(grep(query='package marker', paths=['fixture.txt'], limit=1, context=0))"))]
-                (expect (:settled answer) (pr-str answer))
-                (expect (nil? (:error answer)) (pr-str answer))
-                (expect (str/starts-with? (:stdout answer) "complete\n") (pr-str answer))
-                (expect (str/includes? (:stdout answer) "First package marker") (pr-str answer))
-                (expect (not (str/includes? (:stdout answer) "Second package marker"))
-                        (pr-str answer)))
-              (let [fault (run! "update_goal('invalid')")]
-                (expect (:settled fault) (pr-str fault))
-                (expect (str/includes? (get-in fault [:error :message] "")
-                                       "VisToolError: tool_failed:")
-                        (pr-str fault)))
-              (runtime/bind-data! adapter
-                                  (runtime/context environment)
-                                  'fixture_slot
-                                  {"seen" ["bound data"]})
-              (let [answer (run! "print(fixture_slot['seen'][0])")]
-                (expect (= {:stdout "bound data\n" :settled true}
-                           (select-keys answer [:stdout :settled :error]))))
-              (let [answer (run! "print('bash' in globals(), 'attach' in globals())")]
-                (expect (= {:stdout "False False\n" :settled true}
-                           (select-keys answer [:stdout :settled :error]))))
-              (finally (loop-env/dispose-environment! environment))))
-          (finally (fs/delete-tree root) (fs/delete-tree work)))))))
+                  adapter
+                  (runtime/adapter environment)
+
+                  run!
+                  (partial run-block! environment)]
+
+              (try
+                (expect (= "n5-package" (:runtime-id environment)))
+                (expect (= "persistent" (:persistence (runtime/descriptor adapter))))
+                (goals/set-goal! (:db-info environment) (:session-id environment) "Test goal" 5)
+                (let
+                  [answer
+                   (run!
+                     (str
+                       "print(update_goal('complete')['goal_status'])\n"
+                       "print(grep(query='package marker', paths=['fixture.txt'], limit=1, context=0))"))]
+                  (expect (:settled answer) (pr-str answer))
+                  (expect (nil? (:error answer)) (pr-str answer))
+                  (expect (str/starts-with? (:stdout answer) "complete\n") (pr-str answer))
+                  (expect (str/includes? (:stdout answer) "First package marker") (pr-str answer))
+                  (expect (not (str/includes? (:stdout answer) "Second package marker"))
+                          (pr-str answer)))
+                (let [fault (run! "update_goal('invalid')")]
+                  (expect (:settled fault) (pr-str fault))
+                  (expect (str/includes? (get-in fault [:error :message] "")
+                                         "VisToolError: tool_failed:")
+                          (pr-str fault)))
+                (runtime/bind-data! adapter
+                                    (runtime/context environment)
+                                    'fixture_slot
+                                    {"seen" ["bound data"]})
+                (let [answer (run! "print(fixture_slot['seen'][0])")]
+                  (expect (= {:stdout "bound data\n" :settled true}
+                             (select-keys answer [:stdout :settled :error]))))
+                (let [answer (run! "print('bash' in globals(), 'attach' in globals())")]
+                  (expect (= {:stdout "False False\n" :settled true}
+                             (select-keys answer [:stdout :settled :error]))))
+                (finally (loop-env/dispose-environment! environment)
+                         (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
+                                                                             environment)))))))
+          (finally (fs/delete-tree work))))))
+  (it "streams both outputs without repeating them in the block result"
+      (with-session
+        (fn [environment]
+          (let [events
+                (atom [])
+
+                answer
+                (run-block! environment
+                            "import sys; print(6 * 7); print('ready', file=sys.stderr)"
+                            {:output-fn #(swap! events conj %)})]
+
+            (expect (= "persistent" (:persistence (runtime/descriptor *adapter*))))
+            (expect (= {:stdout "42\nready\n" :settled true}
+                       (select-keys answer [:stdout :settled :error])))
+            (expect (= {"stdout" "42\n" "stderr" "ready\n"}
+                       (update-vals (group-by #(get % "stream") @events)
+                                    #(apply str
+                                       (map (fn [event]
+                                              (get event "data"))
+                                            %)))))))))
+  (it
+    "restores helpers, typed values and the largest spill in a new worker"
+    (with-session
+      (fn [environment]
+        (let [sid
+              (:session-id environment)
+
+              max-size
+              (dec (* 12 1024 1024))
+
+              answer
+              (run-block! environment
+                          (str "from threading import Lock\n"
+                               "seed = bytearray(range(3))\n"
+                               "def add(x): return x + sum(seed)\n"
+                               "gate = Lock()\n"
+                               "large = b'x' * "
+                               max-size
+                               "\n"
+                               "oversize = b'y' * "
+                               (inc max-size)))
+
+              state
+              (live-state environment)
+
+              original
+              ^Process (:process (runtime/context environment))
+
+              other
+              (environment! sid)]
+
+          (try
+            (expect (nil? (:error answer)))
+            (expect (= :partial (get-in answer [:snapshot :status])))
+            (expect (= #{"gate" "oversize"} (set (keys (get-in answer [:snapshot :omissions])))))
+            (expect (= {"add" "function" "large" "variable" "seed" "variable"}
+                       (select-keys (get-in state [:manifest "inventory"]) ["add" "large" "seed"])))
+            (expect (= (inc max-size) (alength ^bytes (get-in state [:values "large"]))))
+            (expect (bytes? (get-in state [:values "seed"])))
+            (runtime/close! *adapter* environment)
+            (expect (not (.isAlive original)))
+            (let [restored
+                  (run-block! other "print(add(10), len(large), large[-1], 'gate' in globals())")]
+              (expect (= (str "13 " max-size " 120 False\n") (:stdout restored)))
+              (expect (nil? (:error restored))))
+            (finally (runtime/close! *adapter* other)))))))
+  (it "can restore the partial state of a settled block error"
+      (with-session
+        (fn [environment]
+          (let [answer (run-block! environment "number = 11; raise ValueError('ordinary failure')")]
+            (expect (:settled answer))
+            (expect (str/includes? (get-in answer [:error :message]) "ordinary failure"))
+            (expect (= :partial (get-in answer [:snapshot :status])))
+            (runtime/replace-worker! *adapter* environment)
+            (expect (= "11\n" (:stdout (run-block! environment "print(number)"))))))))
+  (it "keeps cancel output but restores the last committed state before the next block"
+      (with-session
+        (fn [environment]
+          (expect (= :committed (get-in (run-block! environment "number = 7") [:snapshot :status])))
+          (let [context
+                (runtime/context environment)
+
+                ready
+                (promise)
+
+                token
+                (cancellation/cancellation-token)
+
+                answer
+                (cancellation/worker-future "package-cancel-test"
+                                            #(run-block!
+                                               (assoc environment :cancel-token token)
+                                               (str "number = 99\ntry:\n print('running')\n"
+                                                    " while True: pass\nfinally:\n print('unwind')")
+                                               {:output-fn (fn [event]
+                                                             (when (= "running" (get event "data"))
+                                                               (deliver ready true)))}))]
+
+            (expect (true? (deref ready 5000 nil)))
+            (cancellation/cancel! token)
+            (let [out (deref answer 5000 nil)]
+              (expect (:settled out))
+              (expect (= :vis/interrupted (get-in out [:error :type])))
+              (expect (str/includes? (:stdout out) "running"))
+              (expect (str/includes? (:stdout out) "unwind")))
+            (expect (not (.isAlive ^Process (:process context))))
+            (expect (= "7\n" (:stdout (run-block! environment "print(number)"))))))))
+  (it "kills an overdue block and restores the last committed state"
+      (with-session
+        (fn [environment]
+          (expect (= :committed (get-in (run-block! environment "number = 5") [:snapshot :status])))
+          (let [context
+                (runtime/context environment)
+
+                answer
+                (run-block! environment
+                            "number = 0\nprint('start')\nwhile True: pass"
+                            {:timeout-ms 700})]
+
+            (expect (:timeout? answer))
+            (expect (false? (:settled answer)))
+            (expect (str/includes? (:stdout answer) "start"))
+            (expect (not (.isAlive ^Process (:process context))))
+            (expect (= "5\n" (:stdout (run-block! environment "print(number)")))))))))

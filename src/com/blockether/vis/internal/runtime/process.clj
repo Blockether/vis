@@ -35,6 +35,10 @@
 
 (def ^:private request-ms 5000)
 
+(def ^:private state-ms 15000)
+
+(def ^:private cancel-ms 250)
+
 (def ^:private source-file "helpers.txt")
 
 (def ^:private no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
@@ -85,29 +89,15 @@
   (when channel (try (.close channel) (catch IOException _ nil))))
 
 (defn- finish!
-  [{:keys [^Process process socket close! stop-reason stop-lock serial active request-worker tools]
+  [{:keys [^Process process socket close! stop-reason stop-lock serial
+           request-worker tools]
     :as context} reason]
   (locking stop-lock
     (when (compare-and-set! stop-reason nil reason)
-      (try (when (and socket (.isAlive process) (#{:cancelled :closed} reason))
-             ;; Give the worker a short chance to receive the control frame. It need not reply.
-             (let [block
-                   @active
-
-                   cancel?
-                   (and (= reason :cancelled) block)
-
-                   op
-                   (if cancel? "cancel" "stop")
-
-                   write
-                   (cancellation/worker-future "runtime-stop"
-                                               #(send! context
-                                                       (str op "_request")
-                                                       (cond-> {"id" (swap! serial inc) "op" op}
-                                                         cancel?
-                                                         (assoc "call" block))))]
-
+      (try (when (and socket (.isAlive process) (= :closed reason))
+             (let [write (cancellation/worker-future
+                           "runtime-stop"
+                           #(send! context "stop_request" {"id" (swap! serial inc) "op" "stop"}))]
                (try (wait-for! write 75)
                     (catch Exception _ nil)
                     (finally (.cancel ^Future write true)))))
@@ -122,10 +112,31 @@
                                   (close-channel! (.getErrorStream process))
                                   (close!))))))))
 
+(defn- cancel-block!
+  [{:keys [active serial stop-reason] :as context}]
+  (if-let [{:keys [block sent worker-ready cancel-id]} @active]
+    (locking cancel-id
+      (when-not @stop-reason
+        (let [id (reset! cancel-id (swap! serial inc))
+              unwind (cancellation/worker-future
+                       "runtime-cancel"
+                       #(do @sent
+                            (send! context "cancel_request" {"id" id "op" "cancel" "call" block})
+                            @@worker-ready))]
+
+          (try (wait-for! unwind cancel-ms)
+               (catch InterruptedException _ (.interrupt (Thread/currentThread)))
+               (catch Exception _ nil)
+               ;; Even a settled cancel can have changed globals. Retire the worker.
+               (finally (.cancel ^Future unwind true) (finish! context :cancelled))))))
+    (finish! context :cancelled)))
+
 (defn- host-result
-  [{:keys [stop-reason tools]} {:keys [block token]} {:strs [call service payload]}]
+  [{:keys [stop-reason tools]} {:keys [block token cancel-id]} {:strs [call service payload]}]
   (let [handler (and (= block call)
                      (not @stop-reason)
+                     (not (some-> cancel-id
+                                  deref))
                      (not (cancellation/cancelled? token))
                      (get @tools service))]
     (if-not handler
@@ -138,7 +149,8 @@
              {"error" {"code" "tool_failed" "message" "The host tool call failed."}})))))
 
 (defn- reply!
-  [{:keys [in reverse-id] :as context} id result-definition {:keys [block output!] :as evaluation}]
+  [{:keys [in reverse-id] :as context} id result-definition
+   {:keys [block output! cancel-id] :as evaluation}]
   (loop [messages 0]
     (when (= 4096 messages)
       (fail! :runtime/protocol "The runtime sent too many frames for one request."))
@@ -160,8 +172,15 @@
                        (if (contains? result "error") "error" "reply")
                        (assoc result "id" call-id)))
               (recur (inc messages)))
+            (and cancel-id (= @cancel-id (get frame "id")) (some? @cancel-id))
+            (do (validate! (if (contains? frame "error") "error" "reply") frame)
+                (recur (inc messages)))
             :else (let [fault? (contains? frame "error")]
-                    (validate! (if fault? "error" "reply") frame)
+                    ;; An operation-specific schema can allow larger values than a generic reply.
+                    (validate! (if fault? "error" "reply")
+                               (if (and result-definition (not fault?) (contains? frame "value"))
+                                 (assoc frame "value" nil)
+                                 frame))
                     (when-not (= id (get frame "id"))
                       (fail! :runtime/protocol "The runtime reply does not match the request."))
                     (if fault?
@@ -178,8 +197,20 @@
     (let [id
           (swap! serial inc)
 
+          sent
+          (promise)
+
+          worker-ready
+          (promise)
+
+          evaluation
+          (when evaluation
+            (assoc evaluation
+              :sent sent
+              :worker-ready worker-ready))
+
           _
-          (reset! active (:block evaluation))
+          (reset! active evaluation)
 
           worker
           (cancellation/worker-future "runtime-request"
@@ -189,11 +220,14 @@
                                                        (assoc fields
                                                          "id" id
                                                          "op" op))
+                                                (deliver sent true)
                                                 (reply! context id result-definition evaluation)))]
 
       (reset! request-worker worker)
+      (deliver worker-ready worker)
       (when @stop-reason (.cancel ^Future worker true))
       (try (wait-for! worker timeout-ms)
+           (catch InterruptedException e (cancel-block! context) (throw e))
            (catch Exception e
              (when-not (= :runtime/worker-error (:type (ex-data e))) (finish! context :failed))
              (throw e))
@@ -360,10 +394,9 @@
                             rows))))))
 
 (defn- save-output!
-  [^ByteArrayOutputStream out {:strs [stream data]}]
-  (when (= "stdout" stream)
-    (let [bytes (util/utf8 data)]
-      (locking out (.write out bytes 0 (min (alength bytes) (- output-limit (.size out))))))))
+  [^ByteArrayOutputStream out {:strs [data]}]
+  (let [bytes (util/utf8 data)]
+    (locking out (.write out bytes 0 (min (alength bytes) (- output-limit (.size out)))))))
 
 (defn- block-error
   [context e]
@@ -393,6 +426,9 @@
         out
         (ByteArrayOutputStream.)
 
+        cancel-id
+        (atom nil)
+
         context
         (or admitted (runtime/context environment))
 
@@ -407,20 +443,24 @@
                            "eval_result"
                            timeout
                            {:block block
+                            :cancel-id cancel-id
                             :token (:cancel-token environment)
                             :output! (fn [event]
                                        (save-output! out event)
                                        (when output-fn (output-fn event)))})]
              (cond-> (assoc (result)
-                       :stdout stdout
+                       :stdout (if (empty? stdout) (.toString out StandardCharsets/UTF_8) stdout)
                        :settled settled)
                (contains? reply "value")
                (assoc :value value)
 
-               error
+               (and error (not @cancel-id))
                (assoc :error {:message (util/redact-secret-text (get error "message"))})
 
-               (and (not settled) (not error))
+               @cancel-id
+               (assoc :error {:message "The runtime block was cancelled." :type :vis/interrupted})
+
+               (and (not settled) (not error) (not @cancel-id))
                (assoc :error {:message "The runtime did not settle the block."})))
            (catch Exception e
              (when (instance? InterruptedException e) (.interrupt (Thread/currentThread)))
@@ -434,7 +474,7 @@
 (defn- capture!
   [context]
   (let [{:strs [source values inventory omissions]}
-        (request-default! context "capture" {} "capture_result")]
+        (request! context "capture" {} "capture_result" state-ms nil)]
     (try {:source (or source "")
           :source-file source-file
           :inventory inventory
@@ -446,13 +486,14 @@
 
 (defn- restore-state!
   [context {:keys [source values]}]
-  (request-default! context
-                    "restore"
-                    (cond-> {"values" (update-vals values
-                                                   #(.encodeToString (Base64/getEncoder) ^bytes %))}
-                      (some? source)
-                      (assoc "source" source))
-                    nil))
+  (request! context
+            "restore"
+            (cond-> {"values" (update-vals values #(.encodeToString (Base64/getEncoder) ^bytes %))}
+              (some? source)
+              (assoc "source" source))
+            nil
+            state-ms
+            nil))
 
 (defn- prompt-sections!
   [context facts]
@@ -528,7 +569,7 @@
         (bind-data! [_ context name value]
           (request-default! context "bind_data" {"slots" {(str name) (wire/->wire value)}} nil))
         (eval-block! [_ environment source options] (eval-block! environment source options))
-        (cancel! [_ context _] (finish! context :cancelled))
+        (cancel! [_ context _] (cancel-block! context))
         (check-source [_ environment source]
           (let [context (runtime/context environment)]
             (when (contains? (:capabilities context) "check_source")
