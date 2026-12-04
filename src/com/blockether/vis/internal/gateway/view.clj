@@ -22,7 +22,6 @@
             [com.blockether.vis.contract.app :as app]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.internal.channel.events :as channel-events]
-            [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.loop :as lp]
@@ -258,15 +257,10 @@
           (assoc ops at (update prior k into (get op k)))
           :else (conj ops op))))
 
-(defn global-listed?
-  "Whether the person lets the surfaces list global apps: setting `apps_global`."
-  []
-  (not (false? (toggles/value-of "apps_global"))))
-
 (defn- publish-global!
-  "Offer one event of a global app on the fleet stream, when global apps show."
+  "Offer one event of a global app on the fleet stream."
   [type payload]
-  (when (global-listed?) (state/publish-fleet-event! type payload)))
+  (state/publish-fleet-event! type payload))
 
 (declare chars-above?)
 
@@ -980,16 +974,14 @@
 (defn global-apps
   "The global apps, oldest first. A closed app stays listed until it is archived;
    with `archived?`, only the archived apps. With `summary?`, each app comes without
-   its body. Empty while `apps_global` is off."
+   its body."
   ([] (global-apps false false))
   ([archived?] (global-apps archived? false))
   ([archived? summary?]
-   (if (global-listed?)
-     (into []
-           (comp (filter #(= (boolean archived?) (boolean (:is-archived %))))
-                 (map (if summary? summary identity)))
-           (view/global-apps))
-     [])))
+   (into []
+         (comp (filter #(= (boolean archived?) (boolean (:is-archived %))))
+               (map (if summary? summary identity)))
+         (view/global-apps))))
 
 (defn global-app-of
   "Global app `view-id`, open or closed, else nil. A session view never answers

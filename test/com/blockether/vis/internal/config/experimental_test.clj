@@ -59,7 +59,7 @@
         ;; Apps, Sounds and Voice stand in General, not in sections of their own.
         (expect (empty? (filter #(#{"apps" "sounds" "voice"} (get % "id")) groups)))
         (expect (every? (set (map #(get % "id") general))
-                        ["apps_inline" "sounds" "speech_model_idle_unload"])))
+                        ["sounds" "speech_model_idle_unload"])))
       (toggles/hydrate-from-config! {"toggles" {"subagents" "on"}})
       (expect (toggles/enabled? "subagents"))
       (expect (= {"subagents" true} (select-keys (toggles/snapshot) ["subagents"])))))

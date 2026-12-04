@@ -105,8 +105,7 @@
 
 (defn effective-surfaces
   "The surfaces that a reader of app `view` gets. `setting` answers the value of a
-   setting id, or nil when the setting does not exist. `apps_inline` and
-   `apps_session` turn a surface off for every app. The app's own settings win
+   setting id, or nil when the setting does not exist. The app's own settings win
    over what the app declared."
   [view setting]
   (let [declared
@@ -126,10 +125,8 @@
         session
         (own-value "_session" (:session declared))]
 
-    {:inline (and (not (false? (setting "apps_inline"))) (true? inline))
-     :session (if (false? (setting "apps_session"))
-                "off"
-                (if (some #{session} session-surfaces) session (:session surface-defaults)))}))
+    {:inline (true? inline)
+     :session (if (some #{session} session-surfaces) session (:session surface-defaults))}))
 
 (def scopes
   "Who an app can belong to: its session, or no session at all."

@@ -24,7 +24,6 @@
                                :scopes ["global"]
                                :owner :vis
                                :group :apps
-                               :parent "apps_inline"
                                :persist? true})
     (toggles/register-toggle! {:id (str k "_session")
                                :label (str title ": session apps")
@@ -35,7 +34,6 @@
                                :scopes ["global"]
                                :owner :vis
                                :group :apps
-                               :parent "apps_session"
                                :persist? true})))
 
 (defn shown

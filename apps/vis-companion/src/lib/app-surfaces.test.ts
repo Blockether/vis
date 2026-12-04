@@ -135,9 +135,6 @@ describe('app surfaces on the wire', () => {
 
   // A save of these settings must make the clients read the apps again.
   it('knows the settings that move apps', () => {
-    expect(isAppSurfaceSetting('apps_inline')).toBe(true);
-    expect(isAppSurfaceSetting('apps_session')).toBe(true);
-    expect(isAppSurfaceSetting('apps_global')).toBe(true);
     expect(isAppSurfaceSetting('app_sdk_board_session')).toBe(true);
     expect(isAppSurfaceSetting('app_sdk_board_inline')).toBe(true);
     expect(isAppSurfaceSetting('reasoning_effort')).toBe(false);

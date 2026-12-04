@@ -21,13 +21,6 @@
                    (app/effective-surfaces
                      {:extension "demo" :key "board" :surfaces {:inline true :session "sidebar"}}
                      {"app_demo_board_inline" false "app_demo_board_session" "chat"}))))
-    (it "turns a surface off for every app when its main setting is off"
-        (expect (= {:inline false :session "off"}
-                   (app/effective-surfaces {:extension "demo" :key "board"}
-                                           {"apps_inline" false
-                                            "apps_session" false
-                                            "app_demo_board_inline" true
-                                            "app_demo_board_session" "chat"}))))
     (it "keeps the declaration of an app that has no settings"
         (expect (= {:inline false :session "chat"}
                    (app/effective-surfaces {:surfaces {:inline false :session "chat"}} {})))))

@@ -143,10 +143,5 @@ export function appFrameStep(
 
 /** A setting that changes the surfaces of apps, so the apps must be read again. */
 export function isAppSurfaceSetting(id: string): boolean {
-  return (
-    id === 'apps_inline' ||
-    id === 'apps_session' ||
-    id === 'apps_global' ||
-    /^app_[a-z0-9_]+_(?:inline|session)$/.test(id)
-  );
+  return /^app_[a-z0-9_]+_(?:inline|session)$/.test(id);
 }

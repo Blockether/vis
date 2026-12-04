@@ -3103,12 +3103,7 @@
                                      (nil? (get % "session_id")))
                                @frames)
                          "the fleet stream carries the open of the global app")
-                 (binding [toggles/*persist-writes* false]
-                   (toggles/set-value! "apps_global" false))
-                 (expect (= [] (listed)) "the person turned global apps off")
-                 (finally (binding [toggles/*persist-writes* false]
-                            (toggles/set-value! "apps_global" true))
-                          (state/unsubscribe-fleet! sub)
+                 (finally (state/unsubscribe-fleet! sub)
                           (hi/close-live! view-id))))))))
   (it "never reads a session app through the global routes"
       (recorded
