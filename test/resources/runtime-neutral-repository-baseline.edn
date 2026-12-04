@@ -1,4 +1,4 @@
-{:total 8055
+{:total 7954
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -680,28 +680,23 @@
   "test/com/blockether/vis/internal/extension/services_test.clj" 2
   "test/com/blockether/vis/internal/extension/worker_package_test.clj" 1
   "test/com/blockether/vis/internal/extension/worker_protocol_test.clj" 16
-  "test/com/blockether/vis/internal/foundation/core_test.clj" 14
-  "test/com/blockether/vis/internal/foundation/editing/core_test.clj" 25
-  "test/com/blockether/vis/internal/foundation/environment/languages_test.clj" 1
-  "test/com/blockether/vis/internal/foundation/harness/discovery_test.clj" 1
-  "test/com/blockether/vis/internal/foundation/housekeeping_test.clj" 96
-  "test/com/blockether/vis/internal/foundation/introspection_test.clj" 64
-  "test/com/blockether/vis/internal/foundation/mcp/client_test.clj" 9
-  "test/com/blockether/vis/internal/foundation/mcp/core_test.clj" 48
-  "test/com/blockether/vis/internal/foundation/mcp/serve_test.clj" 1
+  "test/com/blockether/vis/internal/foundation/editing/core_test.clj" 13
+  "test/com/blockether/vis/internal/foundation/housekeeping_test.clj" 95
+  "test/com/blockether/vis/internal/foundation/introspection_test.clj" 34
+  "test/com/blockether/vis/internal/foundation/mcp/client_test.clj" 1
+  "test/com/blockether/vis/internal/foundation/mcp/core_test.clj" 42
   "test/com/blockether/vis/internal/foundation/sandbox_shim_contract_test.clj" 17
-  "test/com/blockether/vis/internal/foundation/shell_test.clj" 54
+  "test/com/blockether/vis/internal/foundation/shell_test.clj" 46
   "test/com/blockether/vis/internal/foundation/shim_attach_test.clj" 24
   "test/com/blockether/vis/internal/foundation/shim_file_test.clj" 18
   "test/com/blockether/vis/internal/foundation/shim_ls_test.clj" 24
-  "test/com/blockether/vis/internal/foundation/tool_errors_test.clj" 5
-  "test/com/blockether/vis/internal/foundation/transcript_test.clj" 1
+  "test/com/blockether/vis/internal/foundation/tool_errors_test.clj" 4
   "test/com/blockether/vis/internal/gateway/client_test.clj" 3
   "test/com/blockether/vis/internal/gateway/diagnostics_test.clj" 1
   "test/com/blockether/vis/internal/gateway/discovery_test.clj" 1
   "test/com/blockether/vis/internal/gateway/extension_startup_test.clj" 17
   "test/com/blockether/vis/internal/gateway/extensions_reload_event_test.clj" 3
-  "test/com/blockether/vis/internal/gateway/response_schema_test.clj" 25
+  "test/com/blockether/vis/internal/gateway/response_schema_test.clj" 11
   "test/com/blockether/vis/internal/gateway/sdk_routes_test.clj" 1
   "test/com/blockether/vis/internal/gateway/server/evals_test.clj" 1
   "test/com/blockether/vis/internal/gateway/server/settings_edit_test.clj" 6
@@ -766,7 +761,7 @@
   "test/com/blockether/vis/internal/runtime/guest_ui_test.clj" 5
   "test/com/blockether/vis/internal/runtime/process_package_coordination_test.clj" 7
   "test/com/blockether/vis/internal/runtime/process_package_prompt_test.clj" 2
-  "test/com/blockether/vis/internal/runtime/process_package_test.clj" 14
+  "test/com/blockether/vis/internal/runtime/process_package_test.clj" 11
   "test/com/blockether/vis/internal/sandbox/jail_test.clj" 15
   "test/com/blockether/vis/internal/sandbox/network_guard_test.clj" 17
   "test/com/blockether/vis/internal/sandbox/policy_test.clj" 13
