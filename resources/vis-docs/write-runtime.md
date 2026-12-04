@@ -133,8 +133,11 @@ Set `settled` to `true` when the block has finished.
 ### Stop or cancel the worker
 
 The gateway sends `stop` when it closes the worker. For a block in progress, `cancel.call` names
-that block. Handle these messages without blocking. The gateway closes the connection and
-terminates the worker without waiting for a reply. The `eval` with source `wait` starts a second example run.
+that block. Handle these messages without blocking. A reply to `cancel` does not finish the block.
+Send the `eval` reply when the block finishes. The gateway waits up to 250 ms for that reply before
+it terminates the worker.
+
+The `eval` with source `wait` starts a second example run.
 
 ```json
 {"id":5,"op":"stop"}

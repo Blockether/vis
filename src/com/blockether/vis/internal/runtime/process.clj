@@ -399,7 +399,7 @@
     (locking out (.write out bytes 0 (min (alength bytes) (- output-limit (.size out)))))))
 
 (defn- block-error
-  [context e]
+  [context cancel-id e]
   (let [reason
         @(:stop-reason context)
 
@@ -407,7 +407,7 @@
         (:type (ex-data e))]
 
     (cond (= :runtime/timeout type) {:message "The runtime block timed out."}
-          (or (= :cancelled reason) (instance? InterruptedException e))
+          (or @cancel-id (= :cancelled reason) (instance? InterruptedException e))
           {:message "The runtime block was cancelled." :type :vis/interrupted}
           (= :runtime/worker-error type) {:message (ex-message e)}
           :else {:message "The runtime worker stopped or sent an invalid frame."})))
@@ -466,7 +466,7 @@
              (when (instance? InterruptedException e) (.interrupt (Thread/currentThread)))
              (cond-> (assoc (result)
                        :stdout (locking out (.toString out StandardCharsets/UTF_8))
-                       :error (block-error context e)
+                       :error (block-error context cancel-id e)
                        :settled false)
                (= :runtime/timeout (:type (ex-data e)))
                (assoc :timeout? true)))))))
