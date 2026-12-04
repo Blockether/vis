@@ -354,7 +354,7 @@ export function ProjectFolderSheet({
       icon={<ProjectsIcon className="size-4" />}
       title={`${entry.name}/`}
       meta={entryMeta(entry)}
-      badge={knownRoots.has(entry.path) ? 'project' : entry.is_repo ? 'git' : undefined}
+      badge={knownRoots.has(entry.path) ? 'project' : undefined}
       isNavigation
       onSelect={() => enter(entry.path)}
     />
