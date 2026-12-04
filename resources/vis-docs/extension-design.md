@@ -550,7 +550,7 @@ ext = Extension(
 ext.tool(check_nesting, activity=activity.Activity(
     label="Check code nesting", show_start=False, render=present_nesting
 ))
-ext.hook(when="after", op=["patch", "py3"])(after_edit)
+ext.hook(when="after", op="py3")(after_edit)
 ```
 
 The callback scans all current `src/**/*.py` files each time, not the text of the tool call. So it

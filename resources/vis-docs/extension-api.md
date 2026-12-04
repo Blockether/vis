@@ -288,12 +288,25 @@ The reader exits after the first matching signal.
 ## Op hooks
 
 Use `@ext.hook(when="before", op=...)` or `@ext.hook(when="after", op=...)`.
-Use one operation name or a sequence of names. An after hook with `is_async=True` does not delay the result.
-A hook receives the operation record with `op` and `args`.
+Use one operation name or a sequence of names. An operation is `py3`, the name of a tool of the
+session, or the gate `fs_access`. `py3` runs when the whole block returns. An after hook with
+`is_async=True` does not delay the result. A hook receives the operation record with `op` and
+`args`.
+
+A `py3` after hook sees every write of its block. It does not see a write from a process that the
+block started, or from a block that Vis cancelled.
 
 Return `hooks.block(reason, hint=...)` from a before hook to refuse the operation.
 Use `hooks.repair(source, notes=...)` to supply replacement source with a list of reasons.
 These replies need an active callback.
+
+### Ask before a path is used
+
+The gate `fs_access` is asked before the host file tools touch a path. Register a before hook with
+`op="fs_access"`. Its arguments are the tool `operation`, such as `edit`, and the `path`.
+
+The gate reaches the host file tools only. An `open(path, "w")` inside a Python block stays bounded
+by the sandbox roots, and the gate does not see it.
 
 ### Add environment variables to a tool call
 
