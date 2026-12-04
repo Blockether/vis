@@ -12,7 +12,6 @@
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
-            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
   (:import [java.io File IOException InputStream]
@@ -201,8 +200,6 @@
 (defn- runtime-package!
   [id]
   (or (packages/descriptor id)
-      (when-let [adapter (runtime/adapter {:runtime-id id})]
-        (packages/register! (runtime/install! adapter nil)))
       (fail! "Install the runtime package first.")))
 
 (defn- ensure-directory!
