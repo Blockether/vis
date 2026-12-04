@@ -18,6 +18,10 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 - The Companion relay has no device-token store and accepts no OAuth callbacks.
 - GraalVM CE from `.graalvm-version` through `bin/require-graalvm`. Never Oracle GraalVM.
 - `apps/vis-docs/` is the public Extension Center, never a `doc()` page.
+- The gateway (`src/com/blockether/vis/internal/`) and `packages/vis-contract/` are runtime-neutral. Knowledge of
+  one runtime (Python, Babashka, a later one) lives in that runtime: dependency and classpath rules, entry files,
+  handler binding, language rules, prompt text. A runtime id is an open string. The gateway does not interpret
+  data under it. No runtime depends on another. The present debt only goes down (`runtime_neutral_test.clj`).
 
 ## Decide
 - Request changes files -> verify, commit only its changes, push to `main`. Analysis-only, preview or
