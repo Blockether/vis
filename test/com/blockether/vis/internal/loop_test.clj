@@ -13021,7 +13021,7 @@
                                                       "print('watched to the end')\n"))]
                              ;; 4s of watching under a 3s wall: without the hold this is `Timeout (3s)`.
                              ;; The delay is a variable, so the literal-sleep floor cannot lift the wall.
-                             (expect (nil? (:timeout? result)))
+                             (expect (false? (:timeout? result)))
                              (expect (some? (re-find #"watched to the end" (str (:stdout result)))))
                              (expect (= 1 (count left)))))
                        (it "closes a view the block never closed, so no pane outlives its run"
