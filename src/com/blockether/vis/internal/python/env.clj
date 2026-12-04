@@ -1709,9 +1709,9 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                  (let [session (python-context-if-built environment)]
                    (if (and session (not (python-context-disposed? session)))
                      (dispose-python-context! session)
-                     ;; A replacement can still be cold when the session closes.
+                     ;; A replacement can still be cold. Stop only the shells that its retired worker kept.
                      (when-let [sid (:session-id environment)]
-                       (task/sweep! sid :worker-death)))))]
+                       (task/sweep-retired! sid)))))]
     (if-let [slot (:python-sandbox environment)]
       (locking slot (with-context-lifecycle! environment close!))
       (with-context-lifecycle! environment close!))))

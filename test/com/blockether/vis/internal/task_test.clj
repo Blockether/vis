@@ -219,6 +219,24 @@
           (expect (nil? (task/state sid (:id row))))
           (finally (task/sweep! sid :session-close))))))
 
+(defdescribe cold-dispose-sweep-test
+  (it "keeps an SDK shell and stops a shell that a retired worker kept"
+      (let [sid (str (random-uuid))
+            retired (atom true)
+            shell! (fn [id]
+                     (:row (task/start-manual! sid {:kind :bash :name id :guest-data {:generation id}} (fn [_]))))
+            kept (binding [task/*admission* retired] (shell! "kept"))
+            sdk (shell! "sdk")
+            environment {:session-id sid
+                         :python-sandbox (atom (delay (throw (ex-info "must stay cold" {}))))
+                         :python-context-retired-atom (atom false)}]
+        (try
+          (task/close-admission! retired)
+          (python-env/dispose-sandbox! environment)
+          (expect (= :running (:state (task/state sid (:id sdk)))))
+          (expect (= :cancelled (:state (task/wire-state sid (:id kept)))))
+          (finally (task/sweep! sid :session-close))))))
+
 (defdescribe planned-worker-sweep-test
   (it "keeps prior shells, releases their waits and refuses late work from the old context"
       (let [sid (str (random-uuid))

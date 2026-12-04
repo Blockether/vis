@@ -679,48 +679,64 @@
                  entry))
              entry (:waiters entry)))
 
+(defn- sweep-where!
+  "Remove the session's Tasks that `keep-entry` does not keep, and request stop.
+   `keep-entry` answers the entry to keep, or nil."
+  [session reason admission keep-entry]
+  (let [sid (str session)
+        entries (locking sessions
+                  (let [_ (when admission (reset! admission false))
+                        held (get-in @sessions [sid :entries])
+                        ;; Session close drops the registry, so it must stop every entry.
+                        kept (when (= reason :worker-death)
+                               (into {} (keep (fn [[id entry]]
+                                                (when-let [entry (keep-entry id entry)] [id entry]))) held))
+                        entries (sort-by :number (vals (apply dissoc held (keys kept))))
+                        ended-at (System/currentTimeMillis)
+                        ended (into [] (comp (filter running?)
+                                             (map #(stage-end!
+                                                     (update % :row assoc :state :cancelled :ended-at ended-at
+                                                             :cancel-reason reason :view-ids [])))) entries)]
+                    (if (= reason :session-close)
+                      (swap! sessions dissoc sid)
+                      (when (contains? @sessions sid)
+                        (swap! sessions update sid
+                               #(cond-> (dissoc % :entries :detach-notices)
+                                  (seq kept) (assoc :entries kept)
+                                  ;; A Task that ended before keeps its receipt, like one that ends now.
+                                  (and (= reason :worker-death) (seq entries))
+                                  (update :swept-receipts keep-swept-receipts
+                                          (concat (remove running? entries) ended))))))
+                    (doseq [entry ended]
+                      (publish-row! sid "task.ended" entry))
+                    entries))]
+    (doseq [{:keys [interrupt signal waiters views row release-activity]} entries]
+      (doseq [{:keys [release]} (vals waiters)] (when release (release)))
+      (deliver signal true)
+      (close-views! views {:reason :interrupted})
+      (when release-activity (release-activity {:state :cancelled}))
+      (when (and interrupt (= :running (:state row)))
+        (cancellation/worker-future "vis-task-sweep"
+          (fn [] (interrupt :interrupt)))))
+    (mapv #(assoc (:row %) :cancel-reason reason) entries)))
+
 (defn sweep!
   "Remove the session's Tasks and request stop. A late outcome cannot recreate them.
    Only a planned replacement supplies the shell IDs from before its block."
   ([session reason] (sweep! session reason nil nil))
   ([session reason prior-shells admission]
-   (let [sid (str session)
-         entries (locking sessions
-                   (let [_ (when admission (reset! admission false))
-                         held (get-in @sessions [sid :entries])
-                         ;; Session close drops the registry, so it must stop every entry.
-                         kept (when (= reason :worker-death)
-                                (into {} (keep (fn [[id entry]]
-                                                 (when (or (and admission
-                                                                (or (:admission entry) (running-shell? entry))
-                                                                (not (identical? admission (:admission entry))))
-                                                           (and (contains? prior-shells id) (running-shell? entry)))
-                                                   [id (release-waiters! entry admission)]))) held))
-                         entries (sort-by :number (vals (apply dissoc held (keys kept))))
-                         ended-at (System/currentTimeMillis)
-                         ended (into [] (comp (filter running?)
-                                              (map #(stage-end!
-                                                      (update % :row assoc :state :cancelled :ended-at ended-at
-                                                              :cancel-reason reason :view-ids [])))) entries)]
-                     (if (= reason :session-close)
-                       (swap! sessions dissoc sid)
-                       (when (contains? @sessions sid)
-                         (swap! sessions update sid
-                                #(cond-> (dissoc % :entries :detach-notices)
-                                   (seq kept) (assoc :entries kept)
-                                   ;; A Task that ended before keeps its receipt, like one that ends now.
-                                   (and (= reason :worker-death) (seq entries))
-                                   (update :swept-receipts keep-swept-receipts
-                                           (concat (remove running? entries) ended))))))
-                     (doseq [entry ended]
-                       (publish-row! sid "task.ended" entry))
-                     entries))]
-     (doseq [{:keys [interrupt signal waiters views row release-activity]} entries]
-       (doseq [{:keys [release]} (vals waiters)] (when release (release)))
-       (deliver signal true)
-       (close-views! views {:reason :interrupted})
-       (when release-activity (release-activity {:state :cancelled}))
-       (when (and interrupt (= :running (:state row)))
-         (cancellation/worker-future "vis-task-sweep"
-           (fn [] (interrupt :interrupt)))))
-     (mapv #(assoc (:row %) :cancel-reason reason) entries))))
+   (sweep-where! session reason admission
+                 (fn [id entry]
+                   (when (or (and admission
+                                  (or (:admission entry) (running-shell? entry))
+                                  (not (identical? admission (:admission entry))))
+                             (and (contains? prior-shells id) (running-shell? entry)))
+                     (release-waiters! entry admission))))))
+
+(defn sweep-retired!
+  "Stop the Tasks of Python contexts that admit no more Tasks. Keep the other Tasks,
+   for example the shells that an SDK client started."
+  [session]
+  (sweep-where! session :worker-death nil
+                (fn [_ entry]
+                  (when-not (some-> (:admission entry) deref false?) entry))))
