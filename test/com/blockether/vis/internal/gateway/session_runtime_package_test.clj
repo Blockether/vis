@@ -13,6 +13,7 @@
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.loop :as loop]
+            [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as persistence]
@@ -233,6 +234,25 @@
               (expect (= "42"
                          (get-in (call handler :post (str uri "/run") {:code "print(answer)"})
                                  [:body "result"]))))))))))
+
+(defdescribe reload-runtime-package
+  (it "closes an idle stale worker and restores its state on the next block"
+      (with-runtime-package!
+        toy/descriptor
+        toy/install!
+        (fn [handler _ create!]
+          (let [sid (get (create! {:runtime_id (get toy/descriptor "id")}) "id")
+                uri (str "/v1/sessions/" sid "/run")]
+            (expect (= 200 (:status (call handler :post uri {:code "set"}))))
+            (let [k (environment/cache-key sid)
+                  {:keys [environment policy-epoch]} (get @environment/cache k)
+                  ^Process process (:process (runtime/context-if-built environment))]
+              (expect (.isAlive process))
+              (.set ^java.util.concurrent.atomic.AtomicLong policy-epoch -1)
+              (environment/dispose-reloaded-sandbox! k)
+              (expect (not (.isAlive process)))
+              (expect (= "restored:ChQe"
+                         (get-in (call handler :post uri {:code "get"}) [:body "result"])))))))))
 
 (defdescribe
   user-runtime-package

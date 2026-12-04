@@ -23,7 +23,6 @@
             [com.blockether.vis.internal.loop.cache-warmer :as cache-warmer]
             [com.blockether.vis.internal.loop.compaction :as compaction]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.loop.transcript :as transcript]
             [com.blockether.vis.internal.persistance.codec :as codec]
@@ -1082,10 +1081,14 @@
   cache
   (atom {}))
 
+;; A reload advances entries with unchanged policy. Entries with changed policy
+;; close when idle and rebuild on the next turn.
+(defonce policy-reload-epoch (atom 0))
+
 (defn policy-stale?
   [entry]
   (boolean (when-let [^java.util.concurrent.atomic.AtomicLong epoch (:policy-epoch entry)]
-             (< (.get epoch) (long @python-exec/policy-reload-epoch)))))
+             (< (.get epoch) (long @policy-reload-epoch)))))
 
 (defn- policy-unchanged?
   "True when the reloaded configuration gives `entry` the same sandbox policy. An env
@@ -1128,10 +1131,9 @@
     (when (and lock (not (.isHeldByCurrentThread lock)) (.tryLock lock))
       (try (let [cur (get @cache k)]
              (when (and (identical? lock (:lock cur)) (policy-stale? cur))
-               (env/log-sandbox-stop! (:session-id (:environment cur))
-                                      :settings-change
-                                      settings-change-detail)
-               (env/dispose-sandbox! (:environment cur))))
+               (let [environment (:environment cur)]
+                 (env/log-sandbox-stop! (:session-id environment) :settings-change settings-change-detail)
+                 (runtime/close! (runtime/adapter environment) environment))))
            (catch Throwable t
              (tel/log! :error ["gateway: reload failed to dispose sandbox" (str k) (ex-message t)]))
            (finally (.unlock lock))))))
@@ -1143,7 +1145,7 @@
    releases its lock. The next turn rebuilds the environment from the reloaded
    configuration."
   []
-  (let [epoch (swap! python-exec/policy-reload-epoch inc)]
+  (let [epoch (swap! policy-reload-epoch inc)]
     (doseq [[k entry] @cache]
       (if (policy-unchanged? entry)
         (advance-policy-epoch! entry epoch)
@@ -1477,7 +1479,7 @@
    :last-active (java.util.concurrent.atomic.AtomicLong. (util/now-ms))
    ;; The `/reload` epoch this env was built under. `send!` recycles the entry
    ;; when a later `/reload` has bumped `policy-reload-epoch` past this stamp.
-   :policy-epoch (java.util.concurrent.atomic.AtomicLong. (long @python-exec/policy-reload-epoch))})
+   :policy-epoch (java.util.concurrent.atomic.AtomicLong. (long @policy-reload-epoch))})
 
 (defn touch-entry!
   "Bump `entry`'s `:last-active` stamp to now so the reaper treats it as warm.
@@ -2439,7 +2441,7 @@
            ;; Restamp to the current epoch: the fresh env carries the latest
            ;; security-policy snapshot, so it is no longer reload-stale.
            :policy-epoch (java.util.concurrent.atomic.AtomicLong.
-                           (long @python-exec/policy-reload-epoch))))
+                           (long @policy-reload-epoch))))
        ;; A teardown failure must not take the swap down, but it must not vanish
        ;; either: an unreported failure leaks a worker nobody can find.
        (try (binding [python-worker/*keep-children?* true]
@@ -2490,9 +2492,8 @@
   "Drop `entry` from the cache, but only while it is still `k`'s entry.
 
    The abandoned turn may still own the lock, so full environment disposal remains
-   unsafe. Its Python interpreter is now a separate process, however: retire that
-   process without entering it as soon as cache ownership moves on. The stale host
-   thread may linger, but its Python heap and worker capacity do not."
+   unsafe. Stop the worker as soon as cache ownership moves on. The stale host
+   thread can stay live, but its worker does not."
   [k entry]
   (loop []
 
@@ -2500,10 +2501,7 @@
       (cond (not (identical? entry (get m k))) false
             (compare-and-set! cache m (dissoc m k))
             (do (let [environment (:environment entry)]
-                  (if (runtime/direct-block? environment)
-                    (python-exec/retire-python-context-once! (env/python-context-if-built environment)
-                                                             environment :environment-detached nil)
-                    (runtime/close! (runtime/adapter environment) environment)))
+                  (runtime/detach-guest! environment))
                 true)
             :else (recur)))))
 

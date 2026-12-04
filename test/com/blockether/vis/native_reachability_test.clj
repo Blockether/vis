@@ -151,7 +151,7 @@
   (it "compiles the git work tree lookup and the busy-block CPU sample without Reflector"
       (expect (= []
                  (reflective-classes '[com.blockether.vis.internal.workspace.git
-                                       com.blockether.vis.internal.loop.python-exec])))))
+                                       com.blockether.vis.internal.runtime.worker-lifecycle])))))
 
 (defdescribe
   onnx-runtime-jni-reachability-test

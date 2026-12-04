@@ -2,7 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.python.env :as env]
@@ -268,11 +268,11 @@
                     #'env/prune-turn-states! (constantly nil)
                     #'ctx-loop/session-snapshot (constantly nil)
                     #'jail/live-jail (constantly nil)
-                    #'python-exec/retire-python-context-once! (constantly nil)
+                    #'direct-exec/retire-python-context-once! (constantly nil)
                     #'env/renew-python-sandbox! (constantly nil)
-                    #'python-exec/run-python-code (constantly {:timeout? true :error {:type :timeout}})
+                    #'direct-exec/run-python-code (constantly {:timeout? true :error {:type :timeout}})
                     #'env/snapshot-guest-value (fn [sid expr] (swap! captures inc) ((capture "tainted") sid expr))}]
-        (with-redefs-fn redefs #(expect (:timeout? (python-exec/execute-code environment "pass"))))
+        (with-redefs-fn redefs #(expect (:timeout? (direct-exec/execute-code environment "pass"))))
         (expect (zero? @captures))))
 
   (it "reports a restore deleted while replay was in flight"

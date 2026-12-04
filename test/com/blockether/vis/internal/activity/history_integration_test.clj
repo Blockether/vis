@@ -5,7 +5,7 @@
             [com.blockether.vis.internal.activity.event :as event]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.resources :as resources]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.python.env :as env]
@@ -94,7 +94,7 @@
                         {:stdout "done"})]
 
           (let [result
-                (#'python-exec/run-python-code
+                (#'direct-exec/run-python-code
                  pc
                  "pass"
                  :env
@@ -124,7 +124,7 @@
         (tpc/with-own [pc {}]
                       (let
                         [result
-                         (#'python-exec/run-python-code
+                         (#'direct-exec/run-python-code
                           pc
                           "for i in range(160):\n    ls('test/resources/list-fixture')\nprint('done')"
                           :env
@@ -158,7 +158,7 @@
         (tpc/with-own
           [pc (extension/builtin-sandbox-bindings (constantly env)) nil {:session-id sid}]
           (let [result
-                (#'python-exec/run-python-code
+                (#'direct-exec/run-python-code
                  pc
                  (str "sh = bash('printf first; sleep 0.2; printf second', wait=30)\n"
                       "r = sh\n"
@@ -247,7 +247,7 @@
                                                                   (sink edge))]
                             (extension/invoke-symbol-wrapper ext sym [{}] {})))
                         {:stdout (if (deref terminal-seen 5000 false) "done" "Timed out")})]
-          (let [result (#'python-exec/run-python-code
+          (let [result (#'direct-exec/run-python-code
                         pc
                         "pass"
                         :env
@@ -301,7 +301,7 @@
                                                   (doseq [n [145 146]]
                                                     (emit-operation! ctx n "comparison-1")))
                                                 {:stdout "saved"})]
-                                  (let [result (#'python-exec/run-python-code
+                                  (let [result (#'direct-exec/run-python-code
                                                 pc
                                                 "pass"
                                                 :env
@@ -344,7 +344,7 @@
                           {:stdout "work completed"})]
 
             (let [result
-                  (#'python-exec/run-python-code pc "pass" :env {:db-info store :session-id sid})]
+                  (#'direct-exec/run-python-code pc "pass" :env {:db-info store :session-id sid})]
               (expect (= "work completed" (:stdout result)))
               (expect (= :activity/persistence (get-in result [:error :type])))))))))
 
@@ -368,7 +368,7 @@
                                                    (assoc :error original-error)))]
 
               (let [result
-                    (#'python-exec/run-python-code pc "pass" :env {:db-info store :session-id sid})]
+                    (#'direct-exec/run-python-code pc "pass" :env {:db-info store :session-id sid})]
                 (expect (= "work completed" (:stdout result)))
                 (expect (nil? (:activity result)))
                 (if original-error

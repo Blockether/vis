@@ -53,7 +53,7 @@
     [com.blockether.vis.internal.python.worker-peer :as worker-peer]
     [com.blockether.vis-python-runtime :as runtime]
     [com.blockether.vis.internal.loop.environment :as loop-env]
-    [com.blockether.vis.internal.loop.python-exec :as python-exec]
+    [com.blockether.vis.test-direct-execution :as direct-exec]
     [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
     [com.blockether.vis.internal.loop :as lp]
     [com.blockether.vis.internal.loop.turn :as turn]
@@ -4807,7 +4807,7 @@ ext.hook(when='before', op=['py3', 'patch', 'shell'])(before)
 
             (try (loop-env/sync-active-extension-symbols! env [ext])
                  (let [result
-                       (#'python-exec/run-python-code ctx "raise ValueError(\"boom\"" :env env)]
+                       (#'direct-exec/run-python-code ctx "raise ValueError(\"boom\"" :env env)]
                    (expect (= :python/runtime (get-in result [:error :data :phase])))
                    (expect (str/includes? (get-in result [:error :message]) "ValueError: boom"))
                    (expect (true? (:auto-repaired result)))
@@ -4873,7 +4873,7 @@ ext.hook(when='after', op=['py3'])(after)
                      "print('observed')"
 
                      result
-                     (#'python-exec/run-python-code ctx code :env env)
+                     (#'direct-exec/run-python-code ctx code :env env)
 
                      state
                      (snapshot)]
@@ -4901,7 +4901,7 @@ ext.hook(when='after', op=['py3'])(after)
                           "raise ValueError('after the write')")
 
                      result
-                     (#'python-exec/run-python-code ctx code :env env)
+                     (#'direct-exec/run-python-code ctx code :env env)
 
                      state
                      (snapshot)]
@@ -4916,7 +4916,7 @@ ext.hook(when='after', op=['py3'])(after)
                           ", 'w') as f:\n" "    f.write('must not run')")
 
                      result
-                     (#'python-exec/run-python-code ctx code :env env)]
+                     (#'direct-exec/run-python-code ctx code :env env)]
 
                  (expect (str/includes? (or (get-in result [:error :message]) "")
                                         "Use the reviewed write operation."))
@@ -5050,7 +5050,7 @@ ext.hook(when='before', op=['envtool/start'])(before)
 
             (try (loop-env/sync-active-extension-symbols! env exts)
                  (let [result
-                       (#'python-exec/run-python-code ctx code :env env)
+                       (#'direct-exec/run-python-code ctx code :env env)
 
                        scratch
                        {"TMPDIR" (str ext-dir) "VIS_SESSION_TMPDIR" (str ext-dir)}
@@ -5155,7 +5155,7 @@ ext.hook(when='before', op=['guarded'])(before)
                               provider (assoc :tool-call/provider provider))]
                     ;; Like a turn: the symbols sync once, without the provider of a call.
                     (try (loop-env/sync-active-extension-symbols! (dissoc env :tool-call/provider) exts)
-                         (let [result (#'python-exec/run-python-code ctx code :env env)]
+                         (let [result (#'direct-exec/run-python-code ctx code :env env)]
                            (or (get-in result [:error :message]) (:stdout result)))
                          (finally (ep/dispose-python-context! ctx)))))
 
@@ -5193,7 +5193,7 @@ ext.hook(when='before', op=['guarded'])(before)
                      :active-extensions (atom exts)
                      :workspace-atom (atom ws)}
                 run (fn [e code]
-                      (let [result (#'python-exec/run-python-code ctx code :env e)]
+                      (let [result (#'direct-exec/run-python-code ctx code :env e)]
                         (or (get-in result [:error :message]) (:stdout result))))]
             (try (with-redefs-fn {(requiring-resolve 'com.blockether.vis.internal.view.sink/views-dir)
                                   (constantly (io/file root "views"))}
@@ -5257,7 +5257,7 @@ ext.hook(when='before', op="
                                     :active-extensions (atom exts)}]
 
                            (try (loop-env/sync-active-extension-symbols! env exts)
-                                (let [result (#'python-exec/run-python-code
+                                (let [result (#'direct-exec/run-python-code
                                               ctx
                                               "print(await nst.repl_start()); print(await flat())"
                                               :env
@@ -5387,7 +5387,7 @@ ext.hook(when='before', op=['nst.repl_start', 'nst/repl_start', 'nst.repl_strat'
                    :active-extensions (atom [])
                    :activity/on-snapshot #(swap! snapshots conj %)}
                   report #(get ((:ext/ctx-fn ext) env) "code_quality")
-                  run-block #(#'python-exec/run-python-code ctx % :env env)
+                  run-block #(#'direct-exec/run-python-code ctx % :env env)
                   check-activity
                   (fn [summary evidence]
                     (reset! snapshots [])
@@ -5465,7 +5465,7 @@ ext.hook(when='before', op=['nst.repl_start', 'nst/repl_start', 'nst.repl_strat'
                      :activity/on-snapshot #(swap! snapshots conj %)}
                 run-report (fn []
                              (reset! snapshots [])
-                             (#'python-exec/run-python-code
+                             (#'direct-exec/run-python-code
                               ctx
                               (str "report = await read_ci_report("
                                    (json-text (str file))
@@ -5475,7 +5475,7 @@ ext.hook(when='before', op=['nst.repl_start', 'nst/repl_start', 'nst.repl_strat'
 
             (try (loop-env/sync-active-extension-symbols! env extensions)
                  (let [help
-                       (#'python-exec/run-python-code ctx "print(doc('read_ci_report'))" :env env)]
+                       (#'direct-exec/run-python-code ctx "print(doc('read_ci_report'))" :env env)]
                    (expect (nil? (:error help)) (pr-str help))
                    (expect (str/includes? (:stdout help) "Read a local CI summary")))
                  (doseq [[passed failed summary] [[42 1 "42 passed · 1 failed"]
@@ -9064,7 +9064,7 @@ ext.app(placement='global', key='where', title='Where', icon='review')(open_wher
                          (expect (:is-accepted (human-input/action! view-id {:action "activate" :node-id "go"})))
                          (loop-env/sync-active-extension-symbols! env [ext])
                           (let [result (with-sdk-gateway store
-                                         #(#'python-exec/run-python-code ctx "print(await where())" :env env))]
+                                         #(#'direct-exec/run-python-code ctx "print(await where())" :env env))]
                            (expect (nil? (:error result)) (pr-str result))
                            ;; One subscriber: the global app in the shared worker.
                            (expect (= "1" (str/trim (str (:stdout result)))) (pr-str result)))
@@ -9726,7 +9726,7 @@ ext.tool(confirm, activity=vis.activity.Activity(label='Confirm', show_start=Fal
                                                       ::interactive-hook
                                                       (fn [_])))
         (try (loop-env/sync-active-extension-symbols! env exts)
-             (#'python-exec/run-python-code ctx "print(await start())" :env env)
+             (#'direct-exec/run-python-code ctx "print(await start())" :env env)
              (finally (run! future-cancel answering)
                       (doseq [chan [:tui :app]]
                         (channel-events/remove-channel-event-listener! chan ::interactive-hook))
@@ -12091,7 +12091,7 @@ def catalog_probe(names: list[str], signature: str):
             ext (registered "task-watch")
             env {:python-context ctx :session-id sid :extensions (atom [ext])
                  :active-extensions (atom []) :task-view-home home}
-            block (fn [code] (#'python-exec/run-python-code ctx code :env env))
+            block (fn [code] (#'direct-exec/run-python-code ctx code :env env))
             pictures (fn [] (filter #(= sid (:session-id %)) (human-input/live-views)))]
         (try
           (loop-env/sync-active-extension-symbols! env [ext])
@@ -12237,7 +12237,7 @@ def catalog_probe(names: list[str], signature: str):
     (binding [rt/*eval-timeout-ms* watchdog-budget-ms]
       ;; A source-code timeout heuristic must not hide this regression.
       (expect (= watchdog-budget-ms (rt/eval-timeout-ms-for-code watchdog-budget-ms code)))
-      (#'python-exec/run-python-code ctx code :env env :tool-event-fn tool-event-fn))))
+      (#'direct-exec/run-python-code ctx code :env env :tool-event-fn tool-event-fn))))
 
 (defn- probe-count
   "The number of observations that the shared probe has returned until now."

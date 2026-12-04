@@ -7,6 +7,7 @@
     [com.blockether.vis.test-python-context :as tpc]
     [com.blockether.vis.test-temp :as test-temp]
     [com.blockether.vis.internal.foundation.shell :as shell]
+    [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
     [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
     [com.blockether.vis.internal.gateway.resources :as resources]
     [com.blockether.vis.test-provider-policies :as policies]
@@ -30,7 +31,7 @@
     [com.blockether.vis.internal.loop.environment :as loop-env]
     [com.blockether.vis.internal.loop.errors :as loop-errors]
     [com.blockether.vis.internal.loop.iteration :as iteration]
-    [com.blockether.vis.internal.loop.python-exec :as python-exec]
+    [com.blockether.vis.test-direct-execution :as direct-exec]
     [com.blockether.vis.internal.context.renderer :as ctx-renderer]
     [com.blockether.vis.internal.runtime.block-execution :as block-execution]
     [com.blockether.vis.internal.runtime.execution :as runtime-execution]
@@ -3682,7 +3683,7 @@
                (with-redefs [rt/MIN_EVAL_TIMEOUT_MS
                              300
 
-                             python-exec/INTERRUPT_UNWIND_MS
+                             direct-exec/INTERRUPT_UNWIND_MS
                              500]
 
                  (f))))
@@ -3730,7 +3731,7 @@
             {:python-context-retired-atom retired}]
 
         (try (let [result (binding [rt/*eval-timeout-ms* 400]
-                            ((deref #'python-exec/run-python-code)
+                            ((deref #'direct-exec/run-python-code)
                               pc
                               "while True:\n    pass"
                               :env
@@ -3743,7 +3744,7 @@
                ;; ...and the interrupt did not retire or poison the context.
                (expect (false? @retired))
                (expect (= "42"
-                          (clojure.string/trim (str (:stdout ((deref #'python-exec/run-python-code)
+                          (clojure.string/trim (str (:stdout ((deref #'direct-exec/run-python-code)
                                                                pc
                                                                "print(40 + 2)"
                                                                :env
@@ -3757,16 +3758,16 @@
       (tpc/with-own
         [pc {}]
         (let [environment {:python-context-retired-atom (atom false)}]
-          (try (#'python-exec/run-python-code pc "import asyncio, time\ndelay = 5" :env environment)
+          (try (#'direct-exec/run-python-code pc "import asyncio, time\ndelay = 5" :env environment)
                (doseq [sleep-call ["await asyncio.sleep(delay)" "time.sleep(delay)"]]
                  (let [result (binding [rt/*eval-timeout-ms* 350]
-                                (#'python-exec/run-python-code pc sleep-call :env environment))]
+                                (#'direct-exec/run-python-code pc sleep-call :env environment))]
                    (expect (true? (:timeout? result)))
                    (expect (false? @(:python-context-retired-atom environment)))
                    (expect
                      (= "ready\n"
                         (:stdout
-                          (#'python-exec/run-python-code pc "print('ready')" :env environment))))))
+                          (#'direct-exec/run-python-code pc "print('ready')" :env environment))))))
                (finally (env/dispose-python-context! pc)))))))
 
 (defdescribe
@@ -3792,11 +3793,11 @@
           env/run-python-block]
 
       (try
-        (#'python-exec/run-python-code pc "print('ready')" :env environment)
+        (#'direct-exec/run-python-code pc "print('ready')" :env environment)
         ;; Retired from outside a timed-out block, as a detached environment is.
         (expect
           (true?
-            (python-exec/retire-python-context-once! pc environment :environment-detached nil)))
+            (direct-exec/retire-python-context-once! pc environment :environment-detached nil)))
         (expect (true? @retired))
         (expect (false? (env/context-enterable? environment)))
         (with-redefs [env/run-python-block (fn [context code & args]
@@ -3855,7 +3856,7 @@
         (expect
           (nil?
             (:error
-              (python-exec/execute-code
+              (direct-exec/execute-code
                 environment
                 (str "assert project_root_path.is_absolute()\n"
                       "def saved_helper(root=project_root_path, path=session['workspace']['root']):\n"
@@ -3863,7 +3864,7 @@
                       "    return 'restored'\nscratch = 1\nhandle = (n for n in range(3))")))))
         (let [timeout
               (binding [rt/*eval-timeout-ms* 1000]
-                (python-exec/execute-code
+                (direct-exec/execute-code
                   environment
                   "import select\nprint('before native wait')\nselect.select([], [], [], 10)"))]
           (expect (true? (:timeout? timeout)))
@@ -3871,7 +3872,7 @@
           (expect (nil? (get-in timeout [:error :type]))))
         (expect (false? @(:python-context-retired-atom environment)))
         (expect (env/context-enterable? environment))
-        (let [after (python-exec/execute-code
+        (let [after (direct-exec/execute-code
                       environment
                       "print(saved_helper(), scratch, 'handle' in globals())")]
           (expect (nil? (:error after)) (pr-str after))
@@ -3989,7 +3990,7 @@
                                           (range)
                                           codes)})]
 
-        (try (expect (nil? (:error (#'python-exec/execute-code environment "print('ready')"))))
+        (try (expect (nil? (:error (#'direct-exec/execute-code environment "print('ready')"))))
              (let [result (binding [rt/*eval-timeout-ms* 1000]
                             (with-redefs [svar/session-capability (constantly nil)
                                           toggles/enabled? (constantly false)
@@ -4049,7 +4050,7 @@
             calls (atom 0)
             requests (atom [])]
 
-        (try (expect (nil? (:error (python-exec/execute-code
+        (try (expect (nil? (:error (direct-exec/execute-code
                                      environment
                                      "handle = (n for n in range(3))\nprint('ready')"))))
              (let [result
@@ -4175,7 +4176,7 @@
                  (tpc/with-own
                    [pc {}]
                    (try (let [result (binding [rt/*eval-timeout-ms* 500]
-                                       ((deref #'python-exec/run-python-code)
+                                       ((deref #'direct-exec/run-python-code)
                                          pc
                                          "print('fetched 1')\nwhile True:\n    pass"))]
                           (expect (true? (:timeout? result)))
@@ -4191,7 +4192,7 @@
         [pc {}]
         (try (let [result (with-redefs-fn {#'env/read-json (fn [_]
                                                              (throw (ex-info "outcome lost" {})))}
-                            #((deref #'python-exec/run-python-code) pc "print('fetched 1')"))]
+                            #((deref #'direct-exec/run-python-code) pc "print('fetched 1')"))]
                (expect (some? (:error result)))
                (expect (some? (re-find #"fetched 1" (str (:stdout result))))))
              (finally (try (env/dispose-python-context! pc) (catch Throwable _ nil)))))))
@@ -4254,7 +4255,7 @@
             listing
             (fn [roots]
               (str (:stdout
-                     ((deref #'python-exec/run-python-code) pc code :env (env-with roots)))))]
+                     ((deref #'direct-exec/run-python-code) pc code :env (env-with roots)))))]
 
         (try
           ;; The path is genuinely outside what confinement grants by itself...
@@ -4303,7 +4304,7 @@
             #(let
                [result
                 (binding [rt/*eval-timeout-ms* 400]
-                  ((deref #'python-exec/run-python-code)
+                  ((deref #'direct-exec/run-python-code)
                     pc
                     "print('python-only')\ngrep({'query': 'org.clojure', 'paths': ['deps.edn']})\nwhile True:\n    pass"
                     :tool-event-fn
@@ -4374,7 +4375,7 @@
                                                              :outcome :succeeded
                                                              :result 1)))
                             {:stdout "done"}))]
-            (let [result (#'python-exec/run-python-code
+            (let [result (#'direct-exec/run-python-code
                           pc
                           "pass"
                           :env
@@ -4431,7 +4432,7 @@
                                                                :result {})))
                               {:stdout (str observed)})))]
             (let [result
-                  (#'python-exec/run-python-code pc "pass" :env {:activity/on-snapshot snapshot!})]
+                  (#'direct-exec/run-python-code pc "pass" :env {:activity/on-snapshot snapshot!})]
               (expect (= "true" (:stdout result)))
               (expect (nil? (:error result)))))))))
 
@@ -4447,7 +4448,7 @@
                                  result (shell/run-argv environment
                                                         ["bash" "-c"
                                                          "printf '%s\\n%s\\n' \"$TMPDIR\" \"$VIS_SESSION_TMPDIR\""])
-                                 outcome (python-exec/execute-code
+                                 outcome (direct-exec/execute-code
                                            environment
                                            (str "import os, tempfile\n"
                                                 "with tempfile.NamedTemporaryFile() as f:\n"
@@ -9092,7 +9093,7 @@
 
         err
         (fn [expr]
-          (#'python-exec/literal-code-block-error @ctx expr))]
+          (#'direct-exec/literal-code-block-error @ctx expr))]
 
     (it "a bare string program is rejected and points at native answering, not :answer/:code"
         (let [m (err "\"just prose\"")]
@@ -10740,7 +10741,7 @@
   (with-redefs [loop-env/cache
                 (atom {})
 
-                python-exec/policy-reload-epoch
+                loop-env/policy-reload-epoch
                 (atom 0)]
 
     (let [id
@@ -10866,7 +10867,7 @@
              (it "does not expose resource_stop in the sandbox"
                  (let [environment (loop-env/create-environment ::router {:db :memory})]
                    (try (let [result
-                              (python-exec/execute-code
+                              (direct-exec/execute-code
                                 environment
                                 "print('resource_stop' in globals(), 'fold_session' in globals())")]
                           (expect (nil? (:error result)) (pr-str result))
@@ -10878,7 +10879,7 @@
                  (with-redefs [loop-env/cache
                                (atom {})
 
-                               python-exec/policy-reload-epoch
+                               loop-env/policy-reload-epoch
                                (atom 0)]
 
                    (let [environment
@@ -10901,7 +10902,7 @@
       (with-redefs [loop-env/cache
                     (atom {})
 
-                    python-exec/policy-reload-epoch
+                    loop-env/policy-reload-epoch
                     (atom 0)]
 
         (let [environments
@@ -10924,7 +10925,7 @@
       (with-redefs [loop-env/cache
                     (atom {})
 
-                    python-exec/policy-reload-epoch
+                    loop-env/policy-reload-epoch
                     (atom 0)
 
                     env/context-enterable?
@@ -12771,7 +12772,7 @@
                           #(remove before (hi/open-live-ids))]
 
                       (try [(binding [rt/*eval-timeout-ms* rt/MIN_EVAL_TIMEOUT_MS]
-                              ((deref #'python-exec/run-python-code) pc code)) (vec (left))]
+                              ((deref #'direct-exec/run-python-code) pc code)) (vec (left))]
                            (finally (doseq [view-id (left)]
                                       (hi/close-live! view-id))
                                     (try (env/dispose-python-context! pc)
@@ -12825,7 +12826,7 @@
                 (fn [session name]
                   (python-runtime/install-sync-tool! session name)))
               (let [result
-                    (#'python-exec/run-python-code pc (open-a-view) :env environment)
+                    (#'direct-exec/run-python-code pc (open-a-view) :env environment)
 
                     owner
                     (:owner (hi/live-view @opened))]
@@ -12896,7 +12897,7 @@
                                                (fn [pc name]
                                                  (python-runtime/install-sync-tool! pc name)))
               (try
-                (reset! b-work (future (#'python-exec/run-python-code
+                (reset! b-work (future (#'direct-exec/run-python-code
                                         b-pc
                                         (str "__vis_test_wait__()\n"
                                              b-code
@@ -12906,7 +12907,7 @@
                 (expect (= true (deref b-started 10000 ::timeout)))
                 (reset! a-work
                   (future
-                    (#'python-exec/run-python-code
+                    (#'direct-exec/run-python-code
                      a-pc
                      (str
                        a-code
@@ -12985,7 +12986,7 @@
                           (when (< n 400) (Thread/sleep 10) (recur (inc n))))))]
 
           (try [(binding [rt/*eval-timeout-ms* rt/MIN_EVAL_TIMEOUT_MS]
-                  ((deref #'python-exec/run-python-code) pc code :env {:cancel-token token}))
+                  ((deref #'direct-exec/run-python-code) pc code :env {:cancel-token token}))
                 (vec (left))]
                (finally (deref stopper 5000 nil)
                         (doseq [view-id (left)]
@@ -13329,7 +13330,7 @@
    provenance a tool artifact also has, and a user image omits it rather than
    carrying nils."
   (it "gives a tool artifact its turn id, not only its iteration"
-      (let [d (python-exec/attachment-descriptor {:id "a1"
+      (let [d (shim-attach/attachment-descriptor {:id "a1"
                                                   :source :tool
                                                   :filename "chart.png"
                                                   :version 2
@@ -13348,7 +13349,7 @@
         ;; A descriptor is metadata: the payload never rides along.
         (expect (nil? (:base64 d)))))
   (it "gives a user image the same turn id and no tool grain"
-      (let [d (python-exec/attachment-descriptor {:id "u1"
+      (let [d (shim-attach/attachment-descriptor {:id "u1"
                                                   :source :user
                                                   :filename "photo.png"
                                                   :version 1
@@ -14776,7 +14777,7 @@
           (atom [])
 
           execute
-          python-exec/execute-code]
+          direct-exec/execute-code]
 
       (try (with-redefs [svar/session-capability
                          (constantly nil)
@@ -14786,7 +14787,7 @@
                            (merge {:api-usage {:input-tokens 100 :output-tokens 1} :tokens {}}
                                   (nth replies (dec (swap! asked inc)))))
 
-                         python-exec/execute-code
+                         direct-exec/execute-code
                          (fn [env & args]
                            (swap! seen conj (:tool-call/provider env))
                            (apply execute env args))]
@@ -14997,7 +14998,7 @@
       ;; Only the guest is fake. Tool-call bookkeeping, the DB and request assembly are real.
       (with-redefs [svar/session-capability (constantly nil)
                     com.blockether.vis.internal.python.env/python-context (constantly nil)
-                    python-exec/literal-code-block-error (constantly nil)
+                    direct-exec/literal-code-block-error (constantly nil)
                     runtime-execution/run-block!
                     (fn [_ source _] {:stdout source :duration-ms 0})]
         (scenario environment requests turn! new-turn!))

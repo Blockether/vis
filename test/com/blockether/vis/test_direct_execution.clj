@@ -1,11 +1,5 @@
-(ns com.blockether.vis.internal.loop.python-exec
-  "Execution of one model-written block in the session's persistent Python
-   interpreter.
-
-   Rejects blocks that are not code, runs a block with timing and Activity
-   reporting, interrupts and unwinds a runaway block, and retires a worker that
-   does not unwind. `policy-reload-epoch` counts `/reload`s; an environment built
-   under an older epoch is replaced unless the reload left its policy unchanged."
+(ns com.blockether.vis.test-direct-execution
+  "Compatibility fixture for tests of the direct session execution path."
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
@@ -42,18 +36,18 @@
     (boolean (and (seq lines) (every? markdown-fence-line? lines)))))
 
 (defn- comment-only-block?
-  [python-context ^String expr]
-  (try (zero? (long (env/count-top-level-forms python-context (str/trim expr))))
+  [guest-context ^String expr]
+  (try (zero? (long (env/count-top-level-forms guest-context (str/trim expr))))
        (catch Throwable _ false)))
 
 (defn literal-code-block-error
-  [python-context expr]
+  [guest-context expr]
   (cond
     (bare-string-code-block? expr)
     "Your py3 code is just a bare string literal. To ANSWER, reply with plain text and DON'T call py3 — never pass a quoted string as the program."
     (markdown-fence-block? expr)
     "A Markdown fence (` ```… `) leaked into your py3 code. Pass ONLY executable Python statements — no fence markers."
-    (comment-only-block? python-context expr)
+    (comment-only-block? guest-context expr)
     "Your py3 code is only `#` comments with no executable statement. Add a statement to run, or reply with plain text instead of calling py3."))
 
 ;; The engine is full-Python: a block's source is the program verbatim and
@@ -66,11 +60,11 @@
    `Type: message` text and goes through env/map-python-error (proper
    :python/syntax|runtime|host phase + location); anything else falls back to
    extension/ex->op-error."
-  [python-context e code cancel-token]
+  [guest-context e code cancel-token]
   (if (cancellation/cancelled? cancel-token)
     {:message "Python execution was interrupted" :type :vis/interrupted}
     (try (if (= "com.blockether.vispython.VisPythonException" (.getName (class e)))
-           (env/map-python-error python-context (ex-message e) code)
+           (env/map-python-error guest-context (ex-message e) code)
            (extension/ex->op-error e {:form-source code}))
          (catch Throwable _ {:message (or (ex-message e) (.getName (class e)))}))))
 
@@ -87,43 +81,43 @@
   2000)
 
 (defn- interrupt-guest!
-  "Cancel whatever is EXECUTING in `python-context` right now, at a bytecode
+  "Cancel whatever is EXECUTING in `guest-context` right now, at a bytecode
    boundary. Protocol failures propagate: unlike a normal false reply, they mean
    the session worker itself cannot be trusted or reused."
-  [python-context stop-awaited?]
-  (boolean (when python-context
+  [guest-context stop-awaited?]
+  (boolean (when guest-context
              (if stop-awaited?
-               (env/interrupt-guest! python-context)
-               (env/interrupt-guest! python-context false)))))
+               (env/interrupt-guest! guest-context)
+               (env/interrupt-guest! guest-context false)))))
 
 (defn- retire-python-context-under-lock!
   "Kill one abandoned environment's Python process at most once. Process teardown
    does not enter the interpreter, so it is safe even while the turn thread still
    owns the environment lock."
-  [python-context environment reason error]
+  [guest-context environment reason error]
   (let [retired
         (:python-context-retired-atom environment)
 
         first-retirement?
         (if retired (compare-and-set! retired false true) true)]
 
-    (when (and python-context first-retirement?)
+    (when (and guest-context first-retirement?)
       (let [discarded? (contains? #{:discarded-invocation :unconfirmed-unwind} reason)
             detail (cond (= :rss-limit reason) "the worker exceeded its RSS limit"
                          discarded? "the gateway stopped its Python process to discard the changes from an unsuccessful block"
                          :else (str "its Python process did not stop (" reason "), so the gateway killed it"))]
         (env/log-sandbox-stop! (:session-id environment) :worker-retired detail)
         (try (case reason
-               :discarded-invocation (env/retire-python-context! python-context detail false (::block environment))
-               :unconfirmed-unwind (env/retire-python-context! python-context "block unwind was not confirmed" true
+               :discarded-invocation (env/retire-python-context! guest-context detail false (::block environment))
+               :unconfirmed-unwind (env/retire-python-context! guest-context "block unwind was not confirmed" true
                                                                  (::block environment))
-               :rss-limit (env/retire-python-context! python-context detail false)
-               (env/retire-python-context! python-context))
+               :rss-limit (env/retire-python-context! guest-context detail false)
+               (env/retire-python-context! guest-context))
              (catch Throwable _ nil))
         (tel/log! {:level :warn
                    :id ::python-worker-retired
                    :error error
-                   :data {:python-context python-context :reason reason}}
+                   :data {:python-context guest-context :reason reason}}
                   (cond (= :rss-limit reason) "Retired the worker after it exceeded its RSS limit."
                         discarded? "Retired the Python process to discard block changes"
                         :else "Python execution did not stop; retired its session process"))))
@@ -131,28 +125,28 @@
 
 (defn retire-python-context-once!
   "Stop the old context before another call can dispose or replace it."
-  [python-context environment reason error]
+  [guest-context environment reason error]
   (let [retire! (fn []
-                  (let [first? (retire-python-context-under-lock! python-context environment reason error)]
+                  (let [first? (retire-python-context-under-lock! guest-context environment reason error)]
                     (when (= :environment-detached reason)
-                      (python-host/forget-session! python-context))
+                      (python-host/forget-session! guest-context))
                     first?))]
     (env/with-context-lifecycle! environment
       (fn []
         (when (or (not (:python-sandbox environment))
-                  (= python-context (env/python-context-if-built environment)))
+                  (= guest-context (env/python-context-if-built environment)))
           (retire!))))))
 
 (defn- retire-python-worker!
-  [python-context exec-future environment reason error]
-  (retire-python-context-once! python-context environment reason error)
+  [guest-context exec-future environment reason error]
+  (retire-python-context-once! guest-context environment reason error)
   (try (.cancel ^java.util.concurrent.Future exec-future true) (catch Throwable _ nil))
   false)
 
 (defn- watch-python-unwind!
   "Reclaim a worker unless both the block and its actual guest calls unwind.
    A cancelled host future is not proof that its trusted extension left C."
-  [python-context exec-future environment pending-replies await-unwind?]
+  [guest-context exec-future environment pending-replies await-unwind?]
   (cancellation/worker-future
     "vis-python-interrupt-unwind"
     (fn []
@@ -166,7 +160,7 @@
                                       (catch InterruptedException error (throw error))
                                       (catch Throwable _ (not await-unwind?))))
                                (cons exec-future pending-replies))
-               (retire-python-worker! python-context
+               (retire-python-worker! guest-context
                                       exec-future
                                       environment
                                       :interrupt-unwind-timeout
@@ -178,17 +172,17 @@
    plane. A normal false is the race where the block already finished. A worker
    that cannot answer, or cannot unwind an accepted interrupt, is killed and its
    environment retired so later work gets one fresh process."
-  [python-context exec-future environment & {:keys [await-unwind?] :as options}]
+  [guest-context exec-future environment & {:keys [await-unwind?] :as options}]
   (let [stop-awaited?
         (get options :stop-awaited? (not await-unwind?))
 
         pending-replies
-        (env/pending-guest-replies python-context stop-awaited?)
+        (env/pending-guest-replies guest-context stop-awaited?)
 
         landed?
-        (try (interrupt-guest! python-context stop-awaited?)
+        (try (interrupt-guest! guest-context stop-awaited?)
              (catch Throwable t
-               (retire-python-worker! python-context
+               (retire-python-worker! guest-context
                                       exec-future
                                       environment
                                       :interrupt-control-timeout
@@ -197,7 +191,7 @@
     ;; A false reply with no pending calls can also mean the block has not sent
     ;; its request yet. On the wall, do not cancel the caller before this wait.
     (when (or await-unwind? landed? (seq pending-replies))
-      (let [unwind (watch-python-unwind! python-context exec-future environment
+      (let [unwind (watch-python-unwind! guest-context exec-future environment
                                         pending-replies await-unwind?)]
         ;; A timeout must settle retirement before another block or model request.
         ;; User cancellation keeps its non-blocking control path.
@@ -212,7 +206,7 @@
    A block that unwinds in Python returns its normal captured stdout. Code parked
    inside C cannot return before its worker is retired, so the runtime also mirrors
    each write to the host and this drains that fallback after the wait."
-  [python-context exec-future]
+  [guest-context exec-future]
   (or (try (let [result
                  (.get ^java.util.concurrent.Future exec-future
                        (long INTERRUPT_UNWIND_MS)
@@ -223,7 +217,7 @@
 
              (when (and (string? out) (seq out)) out))
            (catch Throwable _ nil))
-      (env/take-partial-block-stdout! python-context)))
+      (env/take-partial-block-stdout! guest-context)))
 
 (defn- timeout-error
   "The error of a block that reached its time limit. The model reads that the stop
@@ -268,8 +262,6 @@
       (= :retired python-state)
       (assoc :type ::env/context-retired))))
 
-(def attachment-descriptor shim-attach/attachment-descriptor)
-
 (defn- envelope-with-task-notices
   [envelope]
   (let [ended (for [{:keys [id name]} (:task-ended-notices envelope)]
@@ -285,7 +277,7 @@
       (update :stdout #(str/join "\n" (concat ended (when-not (str/blank? %) [%]) detached))))))
 
 (defn- evaluate
-  [python-context code env]
+  [guest-context code env]
   (let [guest-error?
         (volatile! false)
 
@@ -295,7 +287,7 @@
           (dissoc env :tool-call/provider)
           (fn [{:keys [code]}]
             (vreset! guest-error? false)
-            (let [out (env/run-python-block python-context
+            (let [out (env/run-python-block guest-context
                                             code
                                             {:form-cap (:form-cap env)
                                              :origin (select-keys extension/*op-hook-context*
@@ -318,19 +310,19 @@
       (assoc ::settled-guest-error? true))))
 
 (defn- timed-out
-  [python-context worker env timeout-ms]
+  [guest-context worker env timeout-ms]
   (let [retired-before?
         (some? (env/retired-context-error env))
 
         _
-        (interrupt-block! python-context worker env :await-unwind? true)
+        (interrupt-block! guest-context worker env :await-unwind? true)
 
         retired?
         (some? (env/retired-context-error env))
 
         ;; Read the print buffer before renewal disposes it.
         out
-        (unwound-stdout python-context worker)
+        (unwound-stdout guest-context worker)
 
         token
         (:cancel-token env)
@@ -352,7 +344,7 @@
       (assoc :stdout out))))
 
 (defn- run-python-code
-  [python-context code & {:keys [tool-event-fn env]}]
+  [guest-context code & {:keys [tool-event-fn env]}]
   (let [token
         (:cancel-token env)
 
@@ -360,7 +352,7 @@
         (long (rt/eval-timeout-ms-for-code rt/*eval-timeout-ms* code))
 
         error
-        #(python-op-error python-context % code token)]
+        #(python-op-error guest-context % code token)]
 
     (block-execution/run-block!
       env
@@ -368,32 +360,19 @@
        :timeout-ms timeout-ms
        :tool-event-fn tool-event-fn
        :attachment-reader (shim-attach/session-reader env)
-       :evaluate #(try (evaluate python-context code env)
+       :evaluate #(try (evaluate guest-context code env)
                        (catch Throwable e {:lru {} :forms [] :error (error e)}))
-       :cancel! #(interrupt-block! python-context % env)
+       :cancel! #(interrupt-block! guest-context % env)
        :watch! #(lifecycle/watch-block! (:runtime/on-busy env)
-                                 (env/python-context-pid python-context)
-                                 (env/session-worker-pid python-context)
+                                 (env/python-context-pid guest-context)
+                                 (env/session-worker-pid guest-context)
                                  % timeout-ms (:runtime/rss-breached? env))
        :on-error
        (fn [worker cause]
-         (interrupt-block! python-context worker env :stop-awaited? (cancellation/cancelled? token))
+         (interrupt-block! guest-context worker env :stop-awaited? (cancellation/cancelled? token))
          {:lru {} ::unconfirmed-unwind? true :error (error cause)})
-       :on-timeout #(timed-out python-context % env timeout-ms)
-       :recover-output #(unwound-stdout python-context %)})))
-
-(defonce
-  ^{:doc
-    "Monotonic `/reload` epoch. Every `/reload` bumps it (via a reload hook).
-   The hook reads the policy of each live env again. An env with the same policy
-   takes the new epoch and keeps its sandbox (#408). For the other envs, stale idle
-   sandboxes close immediately and busy ones close after their turn. The next turn
-   rebuilds the immutable security-policy snapshot from the freshly-reloaded vis.yml.
-   The snapshot drives the Python session, egress proxy, and process jail at
-   env-creation time, so it can only change by rebuilding the env, never by an
-   in-place reseat."}
-  policy-reload-epoch
-  (atom 0))
+       :on-timeout #(timed-out guest-context % env timeout-ms)
+       :recover-output #(unwound-stdout guest-context %)})))
 
 (defonce ^:private snapshot-turn-runs (java.util.WeakHashMap.))
 
@@ -412,13 +391,13 @@
   [{:keys [session-id] :as environment}]
   (lifecycle/admit-block! environment ::env/context-retired #(env/refresh-worker-grant! environment)
     (fn []
-      (let [python-context (env/python-context environment)
+      (let [guest-context (env/python-context environment)
             sandbox-ns (env/sandbox-ns environment)
             opts (get-in environment [:sandbox-caps :network])
             granted (process-jail/live-jail session-id nil)]
         (when-let [policy-fn (:filesystem-policy-fn opts)]
           (env/refresh-confinement!
-            python-context
+            guest-context
             #(get (policy-fn) :read-write)
             (cond-> (select-keys opts [:jail-enabled? :write-limited? :write-rules])
               granted
@@ -428,9 +407,9 @@
         ;; Replace any shadow binding with the current read-only context snapshot.
         (perf/timed :exec/bind-ctx
                     (when-let [snap (ctx-loop/session-snapshot environment)]
-                      (env/bind-ctx! python-context (ctx-renderer/project-ctx snap)
+                      (env/bind-ctx! guest-context (ctx-renderer/project-ctx snap)
                                      (System/getProperty "user.home") (mcp/guest-catalogs environment))))
-        [python-context sandbox-ns]))))
+        [guest-context sandbox-ns]))))
 
 (defn execute-code
   "Run a single :code block through the Python sandbox.
@@ -445,15 +424,15 @@
    that caching them is not worth the correctness footgun."
   [environment code & {:keys [timeout-ms tool-event-fn]}]
   (binding [rt/*rlm-context* (merge rt/*rlm-context* {:rlm-phase :execute-code})]
-    (let [[python-context] (admit-python-block! environment)
+    (let [[guest-context] (admit-python-block! environment)
            rss-breached? (atom false)
-           worker-pid (env/session-worker-pid python-context)
+           worker-pid (env/session-worker-pid guest-context)
            environment (assoc environment ::block (task/call-id) :runtime/rss-breached? rss-breached?)
            sid (:session-id environment)
           token (:cancel-token environment)
           turn-id (:session-turn-id (ctx-loop/read-turn-state environment))
           owner (when-not (cancellation/cancelled? token)
-                  (env/begin-snapshot! python-context sid (snapshot-turn-run token)))
+                  (env/begin-snapshot! guest-context sid (snapshot-turn-run token)))
           start-time (util/now-ms)
           folds-before (long (or (get (some-> (:ctx-atom environment)
                                               deref)
@@ -464,8 +443,8 @@
                  ;; errors via env/run-python-block.
                  (if timeout-ms
                    (binding [rt/*eval-timeout-ms* (rt/clamp-eval-timeout-ms timeout-ms)]
-                     (run-python-code python-context code :tool-event-fn tool-event-fn :env environment))
-                   (run-python-code python-context code :tool-event-fn tool-event-fn :env environment))
+                     (run-python-code guest-context code :tool-event-fn tool-event-fn :env environment))
+                   (run-python-code guest-context code :tool-event-fn tool-event-fn :env environment))
                  (catch Throwable e
                    {:lru {}
                     :error (try (extension/ex->op-error e {:form-source code})
@@ -485,7 +464,7 @@
                        (env/retired-context-error environment)
                        (and (:error exec) (not settled-guest-error?)))
           save (perf/timed :exec/persist-defs
-                           (env/checkpoint-session-turn! python-context
+                           (env/checkpoint-session-turn! guest-context
                                                          sid
                                                          turn-id
                                                          owner
@@ -502,22 +481,22 @@
       (let [cancelled? (cancellation/cancelled? token)]
         (when (and (or discard? cancelled?)
                    (:python-sandbox-factory environment)
-                   (= python-context (env/python-context-if-built environment)))
+                   (= guest-context (env/python-context-if-built environment)))
           ;; A cancelled wait can finish before the guest or its unwind watcher.
           ;; Only that wait marks the unwind as unconfirmed. A cancelled block that
           ;; returned its outcome has unwound, so its stop is planned.
           (let [reason (if (::unconfirmed-unwind? exec)
                          :unconfirmed-unwind
                          :discarded-invocation)]
-            (retire-python-context-once! python-context environment reason nil))
+            (retire-python-context-once! guest-context environment reason nil))
           (env/renew-python-sandbox! environment (partial cancellation/when-live! token)))
         (when-not (or discard? cancelled?)
           ;; Keep this block's shells if the worker exits between blocks.
-          (python-host/note-prior-shells! python-context)
+          (python-host/note-prior-shells! guest-context)
           (when (:python-sandbox-factory environment)
             (lifecycle/rollover! worker-pid rss-breached? save
               (fn []
-                (when (retire-python-context-once! python-context environment :rss-limit nil)
+                (when (retire-python-context-once! guest-context environment :rss-limit nil)
                   (env/renew-python-sandbox! environment (partial cancellation/when-live! token))))))))
       (when (:first-turn? save)
         (env/prune-turn-states!
@@ -542,12 +521,3 @@
 
         (pos? folds)
         (assoc :vis/fold-count folds)))))
-
-;; get-locals (read sandbox vars)
-
-(defn get-locals
-  "User-defined sandbox vars surface. Live-vars introspection is cosmetic-off
-   for the Python engine (the agent uses its own Python scope + stdlib), so this
-   returns an empty map. Kept as a stable seam for the trailer/renderer callers."
-  [_environment]
-  {})

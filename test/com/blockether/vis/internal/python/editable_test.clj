@@ -9,7 +9,6 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.loop.environment :as loop-env]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defn- entry-source
@@ -200,8 +199,8 @@
                                   (throw (ex-info "Unexpected reinstall" {})))
                                 loop-env/cache (atom {id (#'loop-env/new-cache-entry
                                                           {:python-context first-context})})
-                                python-exec/policy-reload-epoch (atom
-                                                                  @python-exec/policy-reload-epoch)]
+                                loop-env/policy-reload-epoch (atom
+                                                                  @loop-env/policy-reload-epoch)]
 
                     (expect (= {:loaded 1 :failed 0 :changed? true}
                                (select-keys (reload! false) [:loaded :failed :changed?])))

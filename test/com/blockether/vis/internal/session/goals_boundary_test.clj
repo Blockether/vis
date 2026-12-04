@@ -5,7 +5,7 @@
             [com.blockether.vis.internal.council.core :as council]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.iteration :as iteration]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.core :as foundation]
@@ -102,10 +102,10 @@
       (let [env (environment)
             requests (atom 0)
             executions (atom [])
-            execute @#'python-exec/execute-code]
+            execute @#'direct-exec/execute-code]
 
         (try
-          (with-redefs [python-exec/execute-code (fn [& args]
+          (with-redefs [direct-exec/execute-code (fn [& args]
                                                    (swap! executions conj (second args))
                                                    (apply execute args))
                         svar/ask-code!

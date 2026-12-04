@@ -9,7 +9,7 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.loop.environment :as loop-env]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
@@ -469,7 +469,7 @@ print(worker_value)"))))
                    (with-redefs [loop-env/cache
                                  (atom {})
 
-                                 python-exec/policy-reload-epoch
+                                 loop-env/policy-reload-epoch
                                  (atom 0)]
 
                      (let [id
@@ -525,7 +525,7 @@ print(worker_value)"))))
                 entry (#'loop-env/new-cache-entry {:session-id owner :python-context session})]
             (try
               (with-redefs [loop-env/cache (atom {owner entry})
-                            python-exec/policy-reload-epoch (atom 0)
+                            loop-env/policy-reload-epoch (atom 0)
                             loop-env/policy-unchanged? (constantly true)]
                 (dotimes [_ 2] (hook))
                 (expect (= :running (:state (:task (task/status owner (:id handle))))))
@@ -1276,7 +1276,7 @@ print(worker_value)"))))
 (defn- assert-trusted-cancellation
   [native-wait?]
   ;; A short unwind window keeps the test fast; the guest sleep below still outlives it.
-  (with-redefs-fn {#'python-exec/INTERRUPT_UNWIND_MS 300}
+  (with-redefs-fn {#'direct-exec/INTERRUPT_UNWIND_MS 300}
     (fn []
       (with-worker-context
         (fn [session]
@@ -1343,7 +1343,7 @@ print(worker_value)"))))
                                            (or (zero? remaining) (realized? execution)) false
                                            :else (do (Thread/sleep 10) (recur (dec remaining)))))
                                    (true? (deref entered 5000 false))))
-                         (expect (true? (#'python-exec/interrupt-block!
+                         (expect (true? (#'direct-exec/interrupt-block!
                                          session
                                          execution
                                          {:python-context-retired-atom retired})))
@@ -1739,7 +1739,7 @@ print(worker_value)"))))
                               #'env/retire-python-context! (fn [session]
                                                              (swap! stopped conj session))}
                (fn []
-                 (expect (false? ((deref #'python-exec/interrupt-block!)
+                 (expect (false? ((deref #'direct-exec/interrupt-block!)
                                    "broken-session"
                                    exec-task
                                    {:python-context-retired-atom retired})))
@@ -1759,13 +1759,13 @@ print(worker_value)"))))
             exec-task
             (future @release-task)]
 
-        (try (with-redefs-fn {#'python-exec/INTERRUPT_UNWIND_MS 25
+        (try (with-redefs-fn {#'direct-exec/INTERRUPT_UNWIND_MS 25
                               #'env/interrupt-guest! (fn [_]
                                                        true)
                               #'env/retire-python-context! (fn [session]
                                                              (deliver stopped session))}
                (fn []
-                 (expect (true? ((deref #'python-exec/interrupt-block!)
+                 (expect (true? ((deref #'direct-exec/interrupt-block!)
                                   "stuck-native-session"
                                   exec-task
                                   {:python-context-retired-atom retired})))
@@ -1827,7 +1827,7 @@ print(worker_value)"))))
                      (cond (.exists marker) true
                            (or (zero? remaining) (realized? execution)) false
                            :else (do (Thread/sleep 10) (recur (dec remaining))))))
-           (expect (true? ((deref #'python-exec/interrupt-block!)
+           (expect (true? ((deref #'direct-exec/interrupt-block!)
                             session
                             execution
                             {:python-context-retired-atom retired})))
@@ -1884,7 +1884,7 @@ print(worker_value)"))))
                      (cond (.exists marker) true
                            (or (zero? remaining) (realized? execution)) false
                            :else (do (Thread/sleep 10) (recur (dec remaining))))))
-           (expect (true? ((deref #'python-exec/interrupt-block!)
+           (expect (true? ((deref #'direct-exec/interrupt-block!)
                             session
                             execution
                             {:python-context-retired-atom retired}
@@ -1937,7 +1937,7 @@ print(worker_value)"))))
                               #'env/retire-python-context! (fn [session]
                                                              (swap! stopped conj session))}
                (fn []
-                 (expect (false? ((deref #'python-exec/interrupt-block!)
+                 (expect (false? ((deref #'direct-exec/interrupt-block!)
                                    "healthy-session"
                                    exec-task
                                    {:python-context-retired-atom retired})))
@@ -2304,7 +2304,7 @@ print(worker_value)"))))
                          :python-sandbox-factory make
                          :python-context-retired-atom (atom false)}]
         (try
-          (let [first-block (python-exec/execute-code environment
+          (let [first-block (direct-exec/execute-code environment
                               "keep = task_watch('kept')\ncancel = task_watch('cancel')")
                 old (env/python-context environment)]
             (expect (some? (get-in first-block [:snapshot :revision])) (pr-str first-block))
@@ -2314,11 +2314,11 @@ print(worker_value)"))))
                                              ;; A confirmed Python exception keeps partial state.
                                              ;; Discard this block because its reply cannot be read.
                                              (if (= code payload) "{}" reply)))}
-                           #(python-exec/execute-code environment payload))]
+                           #(direct-exec/execute-code environment payload))]
               (expect (str/includes? (get-in failed [:error :message]) "did not return a block result"))
               (expect (= :refused (get-in failed [:snapshot :status])))
               (expect (not (worker/worker-live? old))))
-            (let [next-block (python-exec/execute-code environment
+            (let [next-block (direct-exec/execute-code environment
                                "import asyncio
 assert asyncio.all_tasks() == {keep, cancel}
 assert not keep.done() and not cancel.done()
@@ -2377,7 +2377,7 @@ except LookupError as error:
                              :python-context-retired-atom (atom false)}]
             (env/set-python-bindings! session [{:sym 'task-watch :task? true :val (fn [] @finish)}])
             (try
-              (let [value (python-exec/execute-code environment
+              (let [value (direct-exec/execute-code environment
                                                     "kept_value = 42\njob = task_watch()\nraise ValueError('Expected test error')")]
                 (expect (str/includes? (get-in value [:error :message]) "Expected test error"))
                 (expect (worker/worker-live? session))
@@ -2385,7 +2385,7 @@ except LookupError as error:
                 (expect (= :partial (get-in value [:snapshot :status])))
                 (expect (some? (get-in value [:snapshot :revision])))
                 (deliver finish 7)
-                (expect (= "42 7\n" (:stdout (python-exec/execute-code environment "print(kept_value, await job)")))))
+                (expect (= "42 7\n" (:stdout (direct-exec/execute-code environment "print(kept_value, await job)")))))
               (finally (deliver finish 7)))))))
   (it "reports a discarded block without capturing hang evidence when the host fails"
       (with-worker-context
@@ -2401,7 +2401,7 @@ except LookupError as error:
                 (tel/with-signals
                   (with-redefs [env/run-python-block (fn [& _]
                                                       (throw (ex-info "Expected host error" {})))]
-                    (python-exec/execute-code environment "pass")))
+                    (direct-exec/execute-code environment "pass")))
                 stops (filter #(= ::env/sandbox-stopped (:id %)) signals)]
             (expect (str/includes? (get-in value [:error :message]) "Expected host error"))
             (expect (= :refused (get-in value [:snapshot :status])))

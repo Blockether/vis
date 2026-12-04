@@ -11,7 +11,7 @@
             [com.blockether.vis.internal.sandbox.jail-native :as runtime]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.sandbox.jail :as pj]
             [com.blockether.vis.internal.sandbox.policy :as security-policy])
@@ -995,7 +995,7 @@
                                  nil)
                                {:python-context policy})))}
             run (fn []
-                  (try (python-exec/execute-code environment "pass")
+                  (try (direct-exec/execute-code environment "pass")
                        (catch clojure.lang.ExceptionInfo e (:test (ex-data e)))))]
         @old
         (try (pj/own-grants! sid owner)

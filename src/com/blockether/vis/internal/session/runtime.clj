@@ -31,7 +31,9 @@
   (prepare-direct-environment [adapter environment request]
     "Add a lazy guest for a compatibility adapter that owns its own block lifecycle.")
   (run-direct-block! [adapter environment source options]
-    "Run a compatibility adapter that owns its own block lifecycle."))
+    "Run a compatibility adapter that owns its own block lifecycle.")
+  (detach-direct-guest! [adapter environment]
+    "Stop the compatibility guest while an abandoned turn can still hold its lock."))
 
 (defprotocol StagedCheckpoint
   (stage-checkpoint! [adapter context sid previous legacy!]
@@ -95,6 +97,14 @@
 
 (defn direct-block? [environment]
   (satisfies? DirectBlockExecution (adapter environment)))
+
+(defn detach-guest!
+  "Stop the guest of an abandoned turn without disposing its environment."
+  [environment]
+  (let [guest (adapter environment)]
+    (if (satisfies? DirectBlockExecution guest)
+      (detach-direct-guest! guest environment)
+      (close! guest environment))))
 
 (defn python-session? [environment]
   (= python-id (or (:runtime-id environment) python-id)))

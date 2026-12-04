@@ -3,7 +3,7 @@
   (:require [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.foundation.workspace-ctx :as workspace-ctx]
             [com.blockether.vis.internal.loop.environment :as loop-env]
-            [com.blockether.vis.internal.loop.python-exec :as exec]
+            [com.blockether.vis.test-direct-execution :as exec]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as extensions]
             [com.blockether.vis.internal.python.format :as fmt]
@@ -95,6 +95,9 @@
       (prompt-section [_ _ extensions] (surface/sandbox-section extensions))
       (provider-tool [_] (surface/provider-tool))
     runtime/DirectBlockExecution
+      (detach-direct-guest! [_ environment]
+        (exec/retire-python-context-once! (env/python-context-if-built environment)
+                                         environment :environment-detached nil))
       (prepare-direct-environment [this environment request]
         (prepare-environment this environment request))
       (run-direct-block! [_ environment source options]

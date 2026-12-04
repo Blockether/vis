@@ -11,7 +11,7 @@
             [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.loop.environment :as loop-env]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
@@ -2292,7 +2292,7 @@
                          #(delay (let [ctx (py-ctx {:session-id sid} {:worker? true})]
                                     (ep/restore-session-defs! ctx sid)
                                     {:python-context ctx}))}
-            run! #(python-exec/execute-code environment %1 :timeout-ms %2)
+            run! #(direct-exec/execute-code environment %1 :timeout-ms %2)
             pid (fn [id] (get-in (#'shell/bg-entry sid id) [:proc :pid]))]
         (reset! slot ((:python-sandbox-factory environment)))
         (try
@@ -2347,7 +2347,7 @@
 (defn- shown-verdicts
   "Run one block and answer the verdict of each Bash row in its Activity."
   [ctx sid code]
-  (let [result (#'python-exec/run-python-code ctx code :env {:python-context ctx :session-id sid})]
+  (let [result (#'direct-exec/run-python-code ctx code :env {:python-context ctx :session-id sid})]
     (mapv #(get-in % ["presentation" "verdict"]) (get (wire/->wire (:activity result)) "rows"))))
 
 (defdescribe shell-activity-end-test
@@ -2877,7 +2877,7 @@
                [result
                 (with-redefs [rt/MIN_EVAL_TIMEOUT_MS 1000]
                   (binding [rt/*eval-timeout-ms* 1000]
-                    (#'python-exec/run-python-code
+                    (#'direct-exec/run-python-code
                      c
                      "sh = await bash('sleep 2; echo done', wait=30)\nprint(sh['out'].strip())\n"
                      :env

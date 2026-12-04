@@ -1,5 +1,5 @@
 (ns com.blockether.vis.internal.loop.sandbox-grant-epoch-test
-  (:require [com.blockether.vis.internal.loop.python-exec :as python-exec]
+  (:require [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
@@ -49,12 +49,12 @@
                          (when (= 1 (count sync)) (after-audit! sid publish!))))
                      #'env/begin-snapshot! (fn [& _]
                                              (when after-admission! (after-admission! publish!)))
-                     #'python-exec/run-python-code (fn [context & _]
+                     #'direct-exec/run-python-code (fn [context & _]
                                                      (swap! dispatches conj
                                                        [context (current-rules)])
                                                      {})}
       (fn []
-        (let [error (try (python-exec/execute-code environment "pass")
+        (let [error (try (direct-exec/execute-code environment "pass")
                          nil
                          (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))]
           {:syncs @syncs :dispatches @dispatches :error error})))))

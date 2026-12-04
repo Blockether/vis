@@ -1,7 +1,7 @@
 (ns com.blockether.vis.internal.loop.python-exec-test
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.python.worker :as worker]
@@ -9,7 +9,7 @@
 
 (set-ns-context!
   [(around-each [f]
-     (with-redefs-fn {#'python-exec/INTERRUPT_UNWIND_MS 50} f))])
+     (with-redefs-fn {#'direct-exec/INTERRUPT_UNWIND_MS 50} f))])
 
 (defn- failed-block
   [end!]
@@ -28,8 +28,8 @@
                                                      (end! token retired?)
                                                      {:stdout "Output before failure"
                                                       :error {:message "Python error"}})
-                     #'python-exec/interrupt-block! (constantly true)}
-      #(let [result (#'python-exec/run-python-code (Object.) "pass" :env env)]
+                     #'direct-exec/interrupt-block! (constantly true)}
+      #(let [result (#'direct-exec/run-python-code (Object.) "pass" :env env)]
          {:result (select-keys result [:stdout :error]) :observed @observed}))))
 
 (defdescribe detached-sandbox-retirement-test
@@ -45,7 +45,7 @@
         (try
           (expect (true? (deref building 5000 false)))
           (with-redefs [python-env/retire-python-context! #(deliver stopped %)]
-            (let [retire (future (python-exec/retire-python-context-once!
+            (let [retire (future (direct-exec/retire-python-context-once!
                                    old environment :environment-detached nil))]
               (try
                 (expect (true? (deref retire 1000 ::blocked)))
@@ -75,11 +75,11 @@
            #'python-env/checkpoint-session-turn! (fn [_ _ _ _ _ mode] (swap! saved conj mode) nil)
            #'python-env/retire-python-context! (fn [& _] (reset! value nil) (reset! stopped true))}
           (fn []
-            (expect (= "ValueError" (get-in (python-exec/execute-code environment "x = 42\nraise ValueError()")
+            (expect (= "ValueError" (get-in (direct-exec/execute-code environment "x = 42\nraise ValueError()")
                                           [:error :message])))
             (expect (not @stopped))
             (expect (= [:partial] @saved))
-            (expect (= "42" (:stdout (python-exec/execute-code environment "print(x)")))))))))
+            (expect (= "42" (:stdout (direct-exec/execute-code environment "print(x)")))))))))
 
 (defdescribe after-hook-lifecycle-test
   (it "does not run an after hook when the turn is cancelled or the context is retired"
@@ -151,7 +151,7 @@
              (deliver reply {:error {:message "Worker stopped"}}))}
           (fn []
             (try
-              (expect (:timeout? (#'python-exec/run-python-code session "pass" :env env)))
+              (expect (:timeout? (#'direct-exec/run-python-code session "pass" :env env)))
               (expect (realized? sent))
               (expect (= [session] @stops))
               (expect (realized? reply))
@@ -178,7 +178,7 @@
            #'python-env/checkpoint-session-turn! (constantly nil)
            #'python-env/pending-guest-replies (fn [& _] [reply])
            #'python-env/interrupt-guest! (constantly true)
-           #'python-exec/watch-python-unwind!
+           #'direct-exec/watch-python-unwind!
            (fn [_ _ _ pending _] (reset! watched pending))
            #'python-env/retire-python-context!
            (fn
@@ -187,7 +187,7 @@
               (swap! stops conj [(if capture-hang? :capture-hang :skip-hang) (realized? reply)])))}
           (fn []
             (try
-              (expect (= :vis/interrupted (get-in (python-exec/execute-code env "pass") [:error :type])))
+              (expect (= :vis/interrupted (get-in (direct-exec/execute-code env "pass") [:error :type])))
               (expect (= [reply] @watched))
               (expect (= [[:capture-hang false]] @stops))
               (finally (deliver reply {})))))))
@@ -212,7 +212,7 @@
              ([_] (swap! stops conj :capture-hang))
              ([_ _ capture-hang? _] (swap! stops conj (if capture-hang? :capture-hang :skip-hang))))}
           (fn []
-            (expect (= :vis/interrupted (get-in (python-exec/execute-code env "pass") [:error :type])))
+            (expect (= :vis/interrupted (get-in (direct-exec/execute-code env "pass") [:error :type])))
             (expect (= [:skip-hang] @stops))))))
   (it "does not replace a retired sandbox when cancellation wins renewal"
       (let [session "cancel-before-renew"
@@ -229,7 +229,7 @@
         (with-redefs-fn
           {#'rt/await-wall (fn [execution _ timeout _] (await-gate execution) timeout)
            #'python-env/run-python-block (constantly {})
-           #'python-exec/interrupt-block! (fn [& _] (reset! retired true))
+           #'direct-exec/interrupt-block! (fn [& _] (reset! retired true))
            #'python-env/dispose-python-context! (constantly nil)
            #'python-env/renew-python-sandbox!
            (fn [& args]
@@ -237,7 +237,7 @@
              (cancellation/cancel! token)
              (apply renew! args))}
           (fn []
-            (expect (:timeout? (#'python-exec/run-python-code session "pass" :env env)))
+            (expect (:timeout? (#'direct-exec/run-python-code session "pass" :env env)))
             (expect (cancellation/cancelled? token))
             (expect (zero? @factory-calls))
             (expect (identical? old @(:python-sandbox env)))
@@ -249,9 +249,9 @@
         (with-redefs-fn
           {#'rt/await-wall (fn [execution _ timeout _] (await-gate execution) timeout)
            #'python-env/run-python-block (constantly {})
-           #'python-exec/interrupt-block! (constantly nil)}
+           #'direct-exec/interrupt-block! (constantly nil)}
           (fn []
-            (let [message (get-in (#'python-exec/run-python-code session "pass" :env env)
+            (let [message (get-in (#'direct-exec/run-python-code session "pass" :env env)
                                   [:error :message])]
               (expect (str/includes? message "Vis discarded the changes of this block") message)
               (expect (not (str/includes? message "Python state is kept.")) message)))))))
