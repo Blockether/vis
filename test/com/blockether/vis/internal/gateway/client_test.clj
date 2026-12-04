@@ -13,7 +13,7 @@
             [com.blockether.vis.internal.gateway.discovery :as discovery]
             [com.blockether.vis.internal.paths :as paths])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
-           [java.io ByteArrayInputStream ByteArrayOutputStream]
+           [java.io ByteArrayInputStream ByteArrayOutputStream File]
            [java.lang ProcessHandle]
            [java.net InetSocketAddress]
            [java.nio.charset StandardCharsets]
@@ -469,6 +469,40 @@
               (expect (= 200 (:status response)))
               (expect (identical? opened (:body response)))
               (expect @refused-closed?)))))))
+
+(defdescribe retry-binary-request-body
+  (it "resends every byte of a file, byte array or stream after a startup refusal"
+      (let [received (atom [])
+            target "/v1/upload"
+            payload (byte-array [0 1 -1])
+            error (.getBytes ^String (wire/json-str (gateway-contract/error-body :store-starting "Starting" nil))
+                             StandardCharsets/UTF_8)
+            audio (File/createTempFile "vis-test-upload" ".wav" (paths/temp-dir))
+            server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+        (try
+          (Files/write (.toPath audio) payload (make-array java.nio.file.OpenOption 0))
+          (.createContext server
+                          "/"
+                          (reify HttpHandler
+                            (handle [_ exchange]
+                              (try
+                                (if (= "/readyz" (.getPath (.getRequestURI exchange)))
+                                  (.sendResponseHeaders exchange 200 -1)
+                                  (let [body (with-open [in (.getRequestBody exchange)] (vec (.readAllBytes in)))]
+                                    (if (= 1 (count (swap! received conj body)))
+                                      (do (.sendResponseHeaders exchange 503 (alength error))
+                                          (with-open [out (.getResponseBody exchange)] (.write out error)))
+                                      (.sendResponseHeaders exchange 202 -1))))
+                                (finally (.close exchange))))))
+          (.start server)
+          (with-redefs-fn {(rv 'ensure-client!) (constantly "lease")
+                           (rv 'ensure-gateway!) (constantly {:host "127.0.0.1" :port (.getPort (.getAddress server))})}
+            (fn []
+              (doseq [body [audio payload (ByteArrayInputStream. payload)]]
+                (reset! received [])
+                (expect (= 202 (:status (client/request! :post target {:body body :raw-body? true}))))
+                (expect (= [(vec payload) (vec payload)] @received)))))
+          (finally (.stop server 0) (.delete audio))))))
 
 (defdescribe binary-request-body-is-not-json-encoded
              (it "binary request body is not json encoded"

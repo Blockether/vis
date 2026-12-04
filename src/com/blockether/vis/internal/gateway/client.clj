@@ -28,6 +28,8 @@
            (java.lang ProcessBuilder$Redirect)
            (java.net InetAddress NetworkInterface URI URLEncoder)
            (java.nio.charset StandardCharsets)
+           (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)
            (java.util.concurrent TimeUnit)
            (java.util.concurrent.locks ReentrantLock)))
 
@@ -301,11 +303,10 @@
     (bytes? body) (String. ^bytes body StandardCharsets/UTF_8)
     :else body))
 
-(defn- gw-send!
-  [entry method path {:keys [raw-body? timeout-ms] request-body :body :as opts}]
+(defn- send-replayable!
+  [entry method path {:keys [timeout-ms] :as opts}]
   (let [{:keys [status body] :as response} (send-http! entry method path opts)]
-    (if (and (= 503 status) (not= "/readyz" path)
-             (not (and raw-body? (instance? InputStream request-body))))
+    (if (and (= 503 status) (not= "/readyz" path))
       (let [stream? (instance? InputStream body)
             body (if stream? (BufferedInputStream. ^InputStream body) body)]
         (if (and (= "store-starting" (get-in (wire/parse-json (start-error-body body)) ["error" "type"]))
@@ -315,6 +316,19 @@
               (send-http! entry method path opts))
           (assoc response :body body)))
       response)))
+
+(defn- gw-send!
+  [entry method path {:keys [raw-body? body] :as opts}]
+  (if (and raw-body? (instance? InputStream body))
+    ;; The HTTP client consumes the stream. Stage it once to replay it without
+    ;; keeping the entire upload in memory.
+    (with-open [^InputStream in body]
+      (let [file (Files/createTempFile (.toPath (paths/temp-dir))
+                                       "vis-gateway-upload" ".bin" (make-array FileAttribute 0))]
+        (try (with-open [out (io/output-stream (.toFile file))] (io/copy in out))
+             (send-replayable! entry method path (assoc opts :body file))
+             (finally (Files/deleteIfExists file)))))
+    (send-replayable! entry method path opts)))
 
 (defn- note-handshake!
   "Record the daemon's advertised version contract from a `/healthz` body — the
@@ -1313,8 +1327,9 @@
    `method` may be a keyword or string. `opts` accepts `:body`, `:as`,
    `:timeout-ms`, additional `:headers`, and `:raw-body?`. A body is JSON-encoded
    by default; `:raw-body? true` sends a file, byte array or InputStream for binary
-   routes. When the store is starting, wait for readiness before one retry. An
-   InputStream cannot be sent again; use a file or byte array if it must retry.
+   routes. A raw InputStream is closed after use and copied to a temporary file
+   so the upload can be sent again. When the store is starting, wait for
+   readiness before one retry.
    Gateway-owned authentication and protocol headers cannot be overridden. Return
    the raw non-throwing response map."
   ([method path] (request! method path {}))

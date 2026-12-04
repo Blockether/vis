@@ -1122,7 +1122,7 @@ def test_rejected_client_manifest_does_not_leave_a_session(
             description="An invalid client extension.",
             env=["PRIVATE_SETTING"],
         )
-        message = "Invalid client extension field: env"
+        message = r"invalid_client_extension\): A client extension cannot declare env\."
     else:
         extension = vis.Extension("sdk-fixture", description="A conflicting extension.")
         message = "client_extension_conflict"

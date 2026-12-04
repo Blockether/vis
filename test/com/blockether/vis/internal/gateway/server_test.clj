@@ -2074,9 +2074,12 @@
                   (str/split path #"\?" 2)
 
                   response
-                  (app (merge {:request-method method :uri uri :query-string query}
-                              (when-let [body (:body opts)]
-                                (if (:raw-body? opts) {:body body} (json-body body)))))
+                  (let [request {:request-method method :uri uri :query-string query}
+                        body (:body opts)]
+                    (if (:raw-body? opts)
+                      (with-open [in (io/input-stream body)]
+                        (app (assoc request :body in)))
+                      (app (merge request (when (some? body) (json-body body))))))
 
                   out
                   (java.io.ByteArrayOutputStream.)]
