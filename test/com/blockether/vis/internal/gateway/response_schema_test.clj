@@ -9,6 +9,7 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.gateway.server :as server]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.view :as gateway-view]
@@ -716,3 +717,42 @@
                   (doseq [ref (vals (:active @activation/*boot-view*))]
                     (artifact/release! store ref))
                   (checkpoint/delete-tree! dir)))))))))
+
+(defdescribe
+  session-prompt-route-test
+  (it "answers the system prompt part by part, with an owner for each part"
+      (let [sid (str (random-uuid))
+            kernel {:ext/name "test.kernel"
+                    :ext/engine {:ext.engine/alias 'kernel :ext.engine/builtin? true}
+                    :ext/prompt-fn (constantly "Kernel rules.")}
+            demo {:ext/name "test.demo"
+                  :ext/engine {:ext.engine/alias 'demo}
+                  :ext/prompt-fn (constantly "Demo guidance.")
+                  :ext/leader-prompt-fn (constantly "Only the leader reads this.")}
+            env {:extensions (atom [kernel demo])}
+            seen (atom [])
+            handler (app)]
+        (with-redefs [prompt/active-extensions (constantly [kernel demo])
+                      state/prompt-map (fn [_ opts]
+                                         (swap! seen conj opts)
+                                         (prompt/prompt-map env (assoc opts :session-context "session = {}")))]
+          (let [{:keys [status body]} (call handler :get (str "/v1/sessions/" sid "/prompt"))
+                parts (mapcat #(get % "parts") (get body "messages"))
+                owners (set (map #(get % "owner") parts))]
+            (expect (= 200 status))
+            (expect (document/valid-json? "gateway" (declared :get "/v1/sessions/:sid/prompt") body)
+                    (pr-str (document/explain "gateway" "session_prompt" body)))
+            (expect (= ["system-prompt" "turn-system-context" "session-context"]
+                       (remove #{"project-instructions"} (map #(get % "tag") (get body "messages")))))
+            (expect (every? owners ["runtime:python" "extension:test.kernel" "extension:test.demo" "session"]))
+            (expect (= "leader" (get body "audience")))
+            (expect (some #(and (= "extension:test.demo" (get % "owner")) (= "leader" (get % "audience"))) parts)))
+          (let [{:keys [status body]} (call handler :get (str "/v1/sessions/" sid "/prompt?audience=subagent&interactive=false"))]
+            (expect (= 200 status))
+            (expect (= ["subagent" false] [(get body "audience") (get body "interactive")]))
+            (expect (not-any? #(str/includes? (get % "content") "Only the leader")
+                              (mapcat #(get % "parts") (get body "messages"))))
+            (expect (not (str/includes? (get-in body ["messages" 0 "parts" 0 "content"]) "Long step"))))
+          (doseq [query ["runtime=nope" "audience=boss" "interactive=maybe"]]
+            (let [{:keys [status]} (call handler :get (str "/v1/sessions/" sid "/prompt?" query))]
+              (expect (= 400 status) query)))))))

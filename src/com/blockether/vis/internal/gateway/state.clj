@@ -33,6 +33,8 @@
     [com.blockether.vis.internal.session.goals :as goals]
     [com.blockether.vis.internal.session.agents :as agents]
     [com.blockether.vis.internal.context.loop :as ctx-loop]
+    [com.blockether.vis.internal.context.prompt :as prompt]
+    [com.blockether.vis.internal.context.renderer :as ctx-renderer]
     [com.blockether.vis.internal.bus :as bus]
     [com.blockether.vis.internal.gateway.journal :as journal]
     [com.blockether.vis.internal.gateway.turn-archive :as turn-archive]
@@ -2826,6 +2828,18 @@
   (when (lp/by-id sid)
     (when-let [env (lp/env-for sid)]
       (ctx-loop/session-snapshot env))))
+
+(defn prompt-map
+  "The stable system prompt of session `sid` as wire data, see `prompt/prompt-map`.
+   It renders the same session block and turn rules that the next turn sends.
+   nil when the session does not exist."
+  [sid opts]
+  (when (lp/by-id sid)
+    (when-let [env (lp/env-for sid)]
+      (prompt/prompt-map env
+                         (assoc opts
+                           :system-prompt (goals/system-prompt env)
+                           :session-context (ctx-loop/render-block! env ctx-renderer/render-ctx-static))))))
 
 (defn- emit-context-updated!
   "Append post-turn utilization only if the session has a live environment.

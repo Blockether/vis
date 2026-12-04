@@ -945,6 +945,29 @@
     (http/json-response snapshot)
     (http/session-404 (get-in request [:path-params :sid]))))
 
+(defn- prompt-handler
+  "GET /v1/sessions/:sid/prompt — the stable system prompt of the session, part by part,
+   with the owner of each part. `runtime`, `audience` and `interactive` select a variant."
+  [request]
+  (let [query (:query-params request)
+        interactive (get query "interactive")]
+    (if-let [sid (http/path-sid request)]
+      (cond
+        (and interactive (not (#{"true" "false"} interactive)))
+        (http/public-error-response 400 :invalid-query "interactive must be true or false")
+
+        :else
+        (try (if-let [prompt (state/prompt-map sid {:runtime-id (not-empty (get query "runtime"))
+                                                    :audience (not-empty (get query "audience"))
+                                                    :interactive? (some-> interactive (= "true"))})]
+               (http/json-response prompt)
+               (http/session-404 (get-in request [:path-params :sid])))
+             (catch clojure.lang.ExceptionInfo e
+               (if (= 400 (:status (ex-data e)))
+                 (http/public-error-response 400 (:type (ex-data e)) (ex-message e))
+                 (throw e)))))
+      (http/session-404 (get-in request [:path-params :sid])))))
+
 (defn- req-rid
   "Resource id from the request. It rides as the `rid` QUERY PARAM (not a path
    segment) because resource ids can embed absolute paths (e.g. an nREPL id
@@ -1191,6 +1214,7 @@
    [:post "/v1/sessions/:sid/release"] release-session-handler
    [:get "/v1/sessions/:sid/alert"] session-alert-handler
    [:get "/v1/sessions/:sid/context"] context-handler
+   [:get "/v1/sessions/:sid/prompt"] prompt-handler
    [:get "/v1/sessions/:sid/resources"] resources-handler
    [:post "/v1/sessions/:sid/resources/stop"] resource-stop-handler
    [:get "/v1/sessions/:sid/resources/logs"] resource-logs-handler

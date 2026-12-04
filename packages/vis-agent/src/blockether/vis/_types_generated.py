@@ -2735,6 +2735,49 @@ TurnCancel: TypeAlias = TurnCancelSuccess | TurnCancelRefusal
 SessionContext: TypeAlias = dict[str, JSONValue]
 
 
+class SessionPromptRuntime(TypedDict):
+    id: str
+    display_name: str
+    tool_name: str
+
+
+class SessionPromptPart(TypedDict):
+    id: str
+    owner: str
+    label: str
+    path: NotRequired[str]
+    audience: NotRequired[Literal["leader", "subagent"]]
+    content: str
+    chars: int
+    lines: int
+    tokens: int
+    digest: str
+
+
+class SessionPromptMessagesItem(TypedDict):
+    tag: str
+    role: str
+    parts: list[SessionPromptPart]
+    chars: int
+    lines: int
+    tokens: int
+    digest: str
+
+
+class SessionPrompt(TypedDict):
+    """The stable system messages of one session, part by part."""
+
+    runtime: SessionPromptRuntime
+    runtimes: list[str]
+    audience: Literal["leader", "subagent"]
+    interactive: bool
+    messages: list[SessionPromptMessagesItem]
+    chars: int
+    lines: int
+    tokens: int
+    digest: str
+
+
 class SessionInspectSessionForkedFrom(TypedDict):
     session_id: str
     turn_id: str | None
@@ -5544,6 +5587,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link": "AttachmentLink",
     "GET /v1/sessions/:sid/keybindings": "KeybindingList",
     "GET /v1/sessions/:sid/model": "SessionModelRecord",
+    "GET /v1/sessions/:sid/prompt": "SessionPrompt",
     "GET /v1/sessions/:sid/resources": "SessionResources",
     "GET /v1/sessions/:sid/resources/logs": "SessionResourceLogs",
     "GET /v1/sessions/:sid/seq": "SessionSeq",

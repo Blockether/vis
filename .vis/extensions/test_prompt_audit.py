@@ -1,0 +1,99 @@
+"""Tests for prompt_audit — a fake prompt route and the real loopback server."""
+
+import importlib.util
+import json
+import os
+import urllib.request
+
+import pytest
+
+_MODULE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_audit.py")
+_spec = importlib.util.spec_from_file_location("prompt_audit", _MODULE_PATH)
+audit = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(audit)
+
+
+def raw(runtime="python", audience="leader", interactive=True, core="Core rules.", extra=True):
+    """One answer of GET /v1/sessions/:sid/prompt."""
+    parts = [{"owner": f"runtime:{runtime}", "label": "Vis core system prompt", "content": core}]
+    if extra and audience == "leader":
+        parts.append({"owner": "extension:demo", "label": "Extension: demo (leader)", "content": "Lead.", "audience": "leader"})
+    for p in parts:
+        p.update(chars=len(p["content"]), lines=1, tokens=len(p["content"]) // 2, digest=str(abs(hash(p["content"])) % 10**16).zfill(16), id="x")
+    return {
+        "runtime": {"id": runtime, "display_name": runtime.title(), "tool_name": "py3"},
+        "runtimes": ["python", "babashka"],
+        "audience": audience,
+        "interactive": interactive,
+        "messages": [{"tag": "system-prompt", "role": "system", "parts": parts, "chars": 1, "lines": 1, "tokens": 1, "digest": "0" * 16}],
+        "chars": 10, "lines": 1, "tokens": 5, "digest": "1" * 16,
+    }
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A blank audit folder and a prompt route that answers `raw`."""
+    monkeypatch.setattr(audit, "_home", lambda: tmp_path)
+    core = {"text": "Core rules."}
+    monkeypatch.setattr(audit, "_raw_prompt", lambda r, a, i: raw(r or "python", a or "leader", True if i is None else i, core["text"]))
+    monkeypatch.setattr(audit, "_SERVER", None)
+    return core
+
+
+def test_snapshots_cover_each_runtime_and_role(home):
+    snaps = audit.PromptAudit().snapshots()
+    assert [s.variant for s in snaps] == [
+        "python/leader/interactive", "python/subagent/interactive",
+        "babashka/leader/interactive", "babashka/subagent/interactive",
+    ]
+    assert snaps[0].by_owner() == {"runtime:python": 5, "extension:demo": 2}
+    assert {p.status for s in snaps for p in s.parts} == {"new"}
+
+
+def test_accept_then_drift_names_the_changed_part(home):
+    pa = audit.PromptAudit()
+    pa.accept("first audit")
+    assert all(d.is_clean for d in pa.drift())
+    home["text"] = "Core rules, longer."
+    drift = pa.drift()[0]
+    assert drift.changed == ("runtime:python | Vis core system prompt",)
+    assert pa.snapshot().parts[0].status == "changed"
+
+
+def test_decision_goes_stale_when_its_text_changes_and_resolve_closes_it(home):
+    pa = audit.PromptAudit()
+    d = pa.decide("runtime:python | Vis core system prompt", "rewrite", " shorter ")
+    assert (d.verdict, d.note, d.by) == ("rewrite", "shorter", "agent")
+    assert not pa.decisions()[0].stale
+    home["text"] = "Other."
+    assert pa.decisions()[0].stale
+    pa.resolve(d.id, "done in abc1234")
+    assert pa.decisions() == ()
+    assert pa.decisions(open_only=False)[0].resolved == "done in abc1234"
+    with pytest.raises(ValueError):
+        pa.decide("runtime:python | Vis core system prompt", "maybe")
+
+
+def test_page_reads_state_and_writes_a_human_decision(home):
+    page = audit.PromptAudit().open()
+    base, token = page.url.split("/?t=")
+
+    def call(path, body=None, tok=token):
+        req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(),
+                                     headers={"X-Audit-Token": tok, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, r.read()
+
+    status, html = call("/")
+    assert status == 200 and b"Prompt audit" in html
+    state = json.loads(call("/api/state")[1])
+    assert len(state["variants"]) == 4 and state["decisions"] == []
+    call("/api/decision", {"variant": "babashka/leader/interactive", "key": "extension:demo | Extension: demo (leader)",
+                           "verdict": "cut", "note": "not for bb"})
+    (row,) = audit.PromptAudit().decisions()
+    assert (row.by, row.verdict, row.variant) == ("human", "cut", "babashka/leader/interactive")
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        call("/api/state", tok="wrong")
+    assert refused.value.code == 403
+    assert audit._ctx() == {"prompt_audit": {"open_decisions": 1, "read": "prompt_audit.decisions()"}}
+    audit._SERVER.httpd.shutdown()

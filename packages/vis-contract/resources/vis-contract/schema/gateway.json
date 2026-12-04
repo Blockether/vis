@@ -4567,6 +4567,66 @@
           "request": "none",
           "response": "json",
           "extension": "background",
+          "response_schema": "session_prompt",
+          "parameters": [
+            {
+              "name": "runtime",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "description": "The id of a registered runtime whose prompt to render. Absent uses the runtime of the session. A runtime that is not available answers 400."
+            },
+            {
+              "name": "audience",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "leader",
+                  "subagent"
+                ],
+                "default": "leader"
+              },
+              "description": "The role whose extension prompts to render. `subagent` is the prompt of a child that starts without a handoff."
+            },
+            {
+              "name": "interactive",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              },
+              "description": "Keep or remove the rules for a person who reads progress notes. Absent uses the channel of the session."
+            }
+          ],
+          "tag": "observation",
+          "summary": "Read the system prompt",
+          "description": "Read the stable system messages that the next request of the session sends, before the conversation. Each message has its parts, and each part has its owner, its size, a digest and its text. The gateway restores the session runtime if necessary.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The system prompt of the session, part by part."
+            },
+            "400": {
+              "description": "The runtime is not available, or a selector is not valid."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/prompt"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
           "response_schema": "session_inspect",
           "parameters": [
             {
@@ -18621,6 +18681,183 @@
         "session"
       ],
       "additionalProperties": false
+    },
+    "session_prompt": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The stable system messages of one session, part by part.",
+      "required": [
+        "runtime",
+        "runtimes",
+        "audience",
+        "interactive",
+        "messages",
+        "chars",
+        "lines",
+        "tokens",
+        "digest"
+      ],
+      "properties": {
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "display_name",
+            "tool_name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "display_name": {
+              "type": "string"
+            },
+            "tool_name": {
+              "type": "string"
+            }
+          }
+        },
+        "runtimes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The runtimes that this gateway can render."
+        },
+        "audience": {
+          "type": "string",
+          "enum": [
+            "leader",
+            "subagent"
+          ]
+        },
+        "interactive": {
+          "type": "boolean"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tag",
+              "role",
+              "parts",
+              "chars",
+              "lines",
+              "tokens",
+              "digest"
+            ],
+            "properties": {
+              "tag": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/session_prompt_part"
+                }
+              },
+              "chars": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lines": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{16}$"
+              }
+            }
+          }
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        }
+      }
+    },
+    "session_prompt_part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "label",
+        "content",
+        "chars",
+        "lines",
+        "tokens",
+        "digest"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The tag of the message and the position of the part, such as `system-prompt/0`."
+        },
+        "owner": {
+          "type": "string",
+          "description": "Who writes the part: `runtime:<id>`, `extension:<name>`, `project`, `session`, `turn`, `config`, `file`, `custom` or `unknown`."
+        },
+        "label": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "The file that the part comes from, when there is one."
+        },
+        "audience": {
+          "type": "string",
+          "enum": [
+            "leader",
+            "subagent"
+          ],
+          "description": "Present when only this role gets the part."
+        },
+        "content": {
+          "type": "string"
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "An o200k_base estimate."
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "The first 16 hex digits of the SHA-256 of the text."
+        }
+      }
     },
     "session_context": {
       "type": "object"

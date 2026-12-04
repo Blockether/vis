@@ -1322,6 +1322,24 @@ class Routes:
         return response.json()
 
     @_sync_route
+    def get_session_prompt(
+        self,
+        session_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.SessionPrompt]:
+        """GET /v1/sessions/:sid/prompt — json response."""
+        response = yield _request(
+            "GET",
+            "/v1/sessions/:sid/prompt",
+            path={"sid": session_id},
+            query=query,
+            timeout=timeout,
+        )
+        return response.json()
+
+    @_sync_route
     def get_session_inspect(
         self,
         session_id: str,

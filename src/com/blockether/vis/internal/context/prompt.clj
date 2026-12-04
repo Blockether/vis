@@ -368,11 +368,15 @@
                    (str "You are "
                         (if workspace-root (config/agent-name workspace-root) (config/agent-name))
                         ". " (runtime/session-core-section environment interactive?)))
-          extras (into []
-                       (comp (filter string?) (remove str/blank?))
-                       (into [addendum cfg-prompt] (:appends files)))]
+          extra-parts (into []
+                            (filter #(util/non-blank-string? (:content %)))
+                            (into [{:owner "turn" :label "Turn rules (goal, voice)" :content addendum}
+                                   {:owner "config" :label "Config system_prompt" :content cfg-prompt}]
+                                  (map #(hash-map :owner "file" :label "APPEND_SYSTEM.md" :content %))
+                                  (:appends files)))
+          extras (mapv :content extra-parts)]
 
-      {:base base :replaced? (boolean (or file-replace cfg-replace?)) :extras extras})))
+      {:base base :replaced? (boolean (or file-replace cfg-replace?)) :extras extras :extra-parts extra-parts})))
 
 (defn build-system-prompt
   "Core system prompt + optional caller addendum + config prompt +
@@ -488,16 +492,17 @@
                                               (keep identity
                                                     [header primary-body added-body nested-body])))
              :parts (cond-> (mapv (fn [f]
-                                    {:label (str (if (= :project (:scope f)) "Main " "Workspace ")
+                                    {:owner "project"
+                                     :label (str (if (= :project (:scope f)) "Main " "Workspace ")
                                                  (agents/source-file-name (:source f)))
                                      :path (paths/abbreviate-home (:path f))
                                      :content (:content f)})
                                   files)
                       (util/non-blank-string? added-body)
-                      (conj {:label "Linked filesystem guidance index" :content added-body})
+                      (conj {:owner "project" :label "Linked filesystem guidance index" :content added-body})
 
                       (util/non-blank-string? nested-body)
-                      (conj {:label "Extension project guidance index" :content nested-body}))}))))
+                      (conj {:owner "project" :label "Extension project guidance index" :content nested-body}))}))))
     (catch Throwable t
       (tel/log! {:level :warn :id ::project-instructions-error :data {:error (ex-message t)}}
                 "project-instructions-block read failed")
@@ -632,7 +637,8 @@
               (try (let [result (call-extension-callback ext f environment)]
                      (when (util/non-blank-string? result)
                        (when-let [body (extension-prompt-fragment ext result)]
-                         (cond-> {:label (str (if (extension/ext-builtin? ext)
+                         (cond-> {:owner (str "extension:" (:ext/name ext))
+                                  :label (str (if (extension/ext-builtin? ext)
                                                 "Built-in tools and rules"
                                                 (str "Extension: " (extension-prompt-id ext)))
                                               (when audience (str " (" (name audience) ")")))
@@ -712,7 +718,8 @@
       {:content (prompt-block "turn-system-context" (str/join "\n\n" blocks))
        :parts (cond-> (vec (:parts extensions))
                 (util/non-blank-string? shims)
-                (conj {:label (str "Sandbox and " (:display-name (runtime/session-descriptor environment)) " runtime")
+                (conj {:owner (str "runtime:" (:id (runtime/session-descriptor environment)))
+                       :label (str "Sandbox and " (:display-name (runtime/session-descriptor environment)) " runtime")
                        :content shims}))})))
 
 (defn- stable-prompt-message
@@ -761,7 +768,7 @@
                                :system-prompt system-prompt
                                :workspace-root (get-in environment [:workspace :root])
                                ;; A one-shot `:cli` run is not interactive (see `session.agents`).
-                               :interactive? (not= :cli (:channel environment))})
+                               :interactive? (get opts :interactive? (not= :cli (:channel environment)))})
 
         core-content
         (str/join "\n\n" (into [(:base core-blocks)] (:extras core-blocks)))
@@ -770,12 +777,13 @@
         (prompt-block "system-prompt" core-content)
 
         core-parts
-        (cond-> [{:label
-                  (if (:replaced? core-blocks) "Custom system prompt" "Vis core system prompt")
+        (cond-> [{:owner (if (:replaced? core-blocks)
+                           "custom"
+                           (str "runtime:" (:id (runtime/session-descriptor environment))))
+                  :label (if (:replaced? core-blocks) "Custom system prompt" "Vis core system prompt")
                   :content (:base core-blocks)}]
           (seq (:extras core-blocks))
-          (conj {:label "Custom prompt additions"
-                 :content (str/join "\n\n" (:extras core-blocks))}))
+          (into (:extra-parts core-blocks)))
 
         project-block
         (project-instructions-block environment active-extensions)
@@ -800,8 +808,84 @@
                   (with-meta m {::parts (:parts turn-system-block)}))
                 (when-let [m (stable-prompt-message session-context-block)]
                   (with-meta m
-                    {::parts [{:label "Session and environment context"
+                    {::parts [{:owner "session"
+                               :label "Session and environment context"
                                :content session-context-block}]}))]))))
+
+(defn- message-tag
+  "The `;; -- TAG --` name of a stable message, lowercase. The fenced session block has no tag."
+  [content]
+  (or (some-> (re-find #"^;; -- ([A-Z0-9-]+) --" content)
+              second
+              str/lower-case)
+      "session-context"))
+
+(defn- prompt-text-stats
+  [s]
+  {"chars" (count s)
+   "lines" (count (str/split-lines s))
+   "tokens" (long (svar/count-tokens "unknown" s {:tokenizer "o200k_base"}))
+   "digest" (subs (util/sha256-hex s) 0 16)})
+
+(defn prompt-map
+  "The stable system messages of `environment` as wire data: each message with its parts,
+   and each part with its owner, size, digest and text. This is the provider prefix the
+   loop sends, without the conversation.
+
+   Options select a variant. `:runtime-id` renders the prompt of another registered
+   runtime, `:audience` is `\"leader\"` or `\"subagent\"`, `:interactive?` keeps or removes
+   the progress-note rule, and `:session-context` is the rendered `session = {…}` block.
+   A subagent variant is the prompt of a child that starts without a handoff."
+  [environment {:keys [runtime-id audience interactive? session-context system-prompt]}]
+  (let [own-id (or (:runtime-id environment) runtime/python-id)
+        runtime-id (or runtime-id own-id)
+        environment (if (= runtime-id own-id)
+                      environment
+                      (if-let [adapter (get @runtime/*adapters* runtime-id)]
+                        (assoc environment :runtime-id runtime-id :runtime/adapter adapter)
+                        (throw (ex-info (str "Session runtime is not available: " runtime-id)
+                                        {:status 400 :type :runtime-unavailable :runtime-id runtime-id}))))
+        audience (or audience "leader")
+        _ (when-not (#{"leader" "subagent"} audience)
+            (throw (ex-info (str "Unknown prompt audience: " audience)
+                            {:status 400 :type :invalid-audience :audience audience})))
+        interactive? (if (some? interactive?) (boolean interactive?) (not= :cli (:channel environment)))
+        messages (assemble-stable-prompt-messages environment
+                                                  {:system-prompt system-prompt
+                                                   :active-extensions (active-extensions environment)
+                                                   :session-context session-context
+                                                   :subagent? (= "subagent" audience)
+                                                   :interactive? interactive?})
+        rows (mapv (fn [message]
+                     (let [tag (message-tag (:content message))]
+                       (merge {"tag" tag
+                               "role" (:role message)
+                               "parts" (vec (map-indexed
+                                              (fn [i {:keys [owner label path content] part-audience :audience}]
+                                                (cond-> (merge {"id" (str tag "/" i)
+                                                                "owner" (or owner "unknown")
+                                                                "label" label
+                                                                "content" content}
+                                                               (prompt-text-stats content))
+                                                  path (assoc "path" path)
+                                                  part-audience (assoc "audience" (name part-audience))))
+                                              (filter #(util/non-blank-string? (:content %))
+                                                      (::parts (meta message)))))}
+                              (prompt-text-stats (:content message)))))
+                   messages)
+        descriptor (runtime/session-descriptor environment)
+        whole (str/join "\n\n" (map :content messages))]
+    (merge {"runtime" {"id" (:id descriptor)
+                       "display_name" (:display-name descriptor)
+                       "tool_name" (:tool-name descriptor)}
+            "runtimes" (vec (keep #(when (and (:available %) (or (= (:id %) own-id)
+                                                                (contains? @runtime/*adapters* (:id %))))
+                                     (:id %))
+                                  (runtime/descriptors)))
+            "audience" audience
+            "interactive" interactive?
+            "messages" rows}
+           (prompt-text-stats whole))))
 
 (defn- root-guidance-estimate
   "Disk-only estimate; never contributes to sent-message totals or model read status."
