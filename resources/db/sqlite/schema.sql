@@ -200,8 +200,7 @@ CREATE TABLE session_agent (
   -- adds the task that ended before it, so a failed task stays visible. NULL = no earlier task.
   runs             TEXT CHECK (runs IS NULL OR json_valid(runs)),
   -- The time in ms of the tasks that ended. The write that ends a task adds its time, so a reader
-  -- adds only the time of a task that runs. A store from before this column gets it from runs and
-  -- finished_at (column-fills in migration.clj).
+  -- adds only the time of a task that runs.
   worked_ms        INTEGER NOT NULL DEFAULT 0 CHECK (worked_ms >= 0),
   -- The leader turns in which the agent worked, oldest first, as a JSON array of turn ids: the
   -- turn that started it, then the turn of each follow-up task. NULL = only team_id.
@@ -693,8 +692,7 @@ CREATE TABLE request_roots (
 );
 
 -- Turn counts and reply times for the session lists, across all states of a soul.
--- Each trigger refreshes only the affected session. The migration fills older
--- stores before they read the table. Keep both results equal to the transcript.
+-- Each trigger refreshes only the affected session.
 CREATE TABLE session_turn_stats (
   session_soul_id TEXT PRIMARY KEY NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   turn_count INTEGER NOT NULL DEFAULT 0,
@@ -1143,8 +1141,7 @@ CREATE INDEX idx_attachment_compaction_pending
 --
 -- What a player shows of a stored recording before it reads one byte of it:
 -- its length and the loudness bars of its waveform. The attachment compactor
--- writes the row when it makes the recording small. A separate table, so that
--- no older store builds `session_attachment` again to add two columns.
+-- writes the row when it makes the recording small.
 -- =============================================================================
 CREATE TABLE session_attachment_audio (
   attachment_id             TEXT PRIMARY KEY NOT NULL
