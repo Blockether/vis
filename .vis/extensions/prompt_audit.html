@@ -19,7 +19,7 @@ button { padding:0 10px; font-weight:700; background:transparent; cursor:pointer
 button.primary { background:var(--button-bg); color:var(--button-fg); border-color:var(--button-bg) } button:disabled { opacity:.4; cursor:default }
 button.on { background:var(--fg); color:var(--bg); border-color:var(--fg) }
 main { padding:20px 24px 80px }
-h2 { font-size:11px; font-weight:700; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; margin:28px 0 8px }
+h2 { display:flex; justify-content:space-between; font-size:11px; font-weight:700; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; margin:28px 14px 8px 0 }
 .bar { display:flex; height:10px } .bar div { margin-right:1px }
 .total { display:flex; align-items:baseline; gap:10px; margin-bottom:8px }
 .total > b { font-size:17px; line-height:24px } .total .sp { flex:1 }
@@ -27,7 +27,7 @@ h2 { font-size:11px; font-weight:700; color:var(--dim); text-transform:uppercase
 .part { border-bottom:1px solid var(--code-border) } .part:first-child { border-top:1px solid var(--code-border) }
 .row { display:flex; gap:12px; align-items:center; min-height:44px; padding:10px 14px 10px 12px; cursor:pointer; border-left:3px solid var(--c) }
 .row:hover { background:var(--hover) } .row .t { font-weight:700 } .row .o { flex:1 } .row .s { font-size:11px }
-.changed { color:var(--err) } .new { color:var(--footer-warning) }
+.changed { color:var(--err) } .differs { color:var(--footer-warning) } .new { color:var(--footer-warning) }
 .body { display:none; padding:4px 14px 18px 15px } .part.open .body { display:block }
 .md { padding:2px 14px 4px 0; line-height:22px; max-width:110ch }
 .md > :first-child { margin-top:4px }
@@ -51,7 +51,7 @@ table { width:100%; border-collapse:collapse; font-size:11px } td { padding:4px 
   <div id="bar" class="bar"></div>
   <div id="sum" class="dim" style="font-size:11px;margin-top:6px"></div>
   <div id="openBox"><h2>Open decisions</h2><table id="open"></table></div>
-  <h2>Parts in send order</h2><div id="parts"></div>
+  <div id="parts"></div>
 </main>
 <script>
 const TOKEN = new URLSearchParams(location.search).get('t');
@@ -64,15 +64,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const fmt = n => Number(n).toLocaleString('en-US');
 let state = null, current = null, rows = []; const opened = new Set();
 
-// One row per prompt section: a part for one role continues the part of the same owner before it.
-function merge(parts) {
-  const out = [];
-  for (const p of parts) {
-    const last = out[out.length - 1];
-    if (last && p.audience && last.owner === p.owner) { last.tokens += p.tokens; last.sections.push(p); if (p.status !== 'same') last.status = p.status; }
-    else out.push({ key: p.key, owner: p.owner, label: p.label, tokens: p.tokens, status: p.status, sections: [p] });
-  }
-  return out;
+// A part is shared when the other role of this runtime gets the same text.
+function sharing(p) {
+  const [runtime, role] = current.variant.split('/'), otherRole = role === 'leader' ? 'subagent' : 'leader';
+  const other = state.variants.find(v => v.variant.startsWith(`${runtime}/${otherRole}/`));
+  const twin = other && other.parts.find(x => x.key === p.key);
+  return { role, otherRole, kind: !other ? 'shared' : !twin ? 'only' : twin.digest === p.digest ? 'shared' : 'differs' };
 }
 
 // Markdown: fences, headings, lists, paragraphs, inline code, bold, http links.
@@ -124,17 +121,35 @@ function render() {
   $('legend').innerHTML = Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, t]) => `<span><i style="background:var(--o-${k})"></i>${k} <b>${fmt(t)}</b></span>`).join('');
   $('openBox').style.display = open.length ? '' : 'none';
   $('open').innerHTML = open.map(d => `<tr><td><b>${esc(d.verdict)}</b></td><td>${esc(d.key)}${d.stale ? ' <span class="changed">changed since</span>' : ''}<div class="dim">${esc(d.note)}</div></td><td class="num"><button onclick="resolveD('${d.id}')">Close</button></td></tr>`).join('');
-  rows = merge(parts);
-  $('parts').innerHTML = rows.map((p, i) => {
-    const decs = state.decisions.filter(d => p.sections.some(s => s.key === d.key) && !d.resolved);
+  const tagged = parts.map(p => ({ ...p, share: sharing(p) }));
+  const shared = tagged.filter(p => p.share.kind === 'shared'), own = tagged.filter(p => p.share.kind !== 'shared');
+  const { role, otherRole } = sharing(parts[0]);
+  // Parts of one owner next to each other in one group are one section of the prompt.
+  const join = list => list.reduce((out, p) => {
+    const last = out[out.length - 1];
+    if (last && last.owner === p.owner && p.audience) {
+      out[out.length - 1] = { ...last, tokens: last.tokens + p.tokens, content: `${last.content}\n\n${p.content}`,
+        status: last.status !== 'same' ? last.status : p.status, share: last.share.kind === 'differs' ? last.share : p.share };
+    } else out.push(p);
+    return out;
+  }, []);
+  shared.splice(0, shared.length, ...join(shared)); own.splice(0, own.length, ...join(own));
+  rows = [...shared, ...own];
+  const sum = list => fmt(list.reduce((n, p) => n + p.tokens, 0));
+  const row = (p, i) => {
+    const decs = state.decisions.filter(d => d.key === p.key && !d.resolved);
     const status = audited && p.status !== 'same' ? `<span class="s ${p.status}">${p.status}</span>` : '';
+    const differs = p.share.kind === 'differs' ? `<span class="s differs">differs for ${esc(otherRole)}</span>` : '';
+    const label = p.label.replace(` (${p.audience})`, '');
     return `<div class="part ${opened.has(p.key) ? 'open' : ''}" style="--c:${color(p.owner)}">
-      <div class="row" onclick="toggle(${i})"><span class="t">${esc(p.label)}</span>${status}<span class="s dim o">${esc(p.owner)}</span><span class="num" style="width:60px">${fmt(p.tokens)}</span></div>
-      <div class="body"><div class="md">${opened.has(p.key) ? p.sections.map(s => (s.audience ? `<div class="only">${esc(s.audience)} only</div>` : '') + md(s.content)).join('') : ''}</div>
+      <div class="row" onclick="toggle(${i})"><span class="t">${esc(label)}</span>${differs}${status}<span class="s dim o">${esc(p.owner)}</span><span class="num" style="width:60px">${fmt(p.tokens)}</span></div>
+      <div class="body"><div class="md">${opened.has(p.key) ? md(p.content) : ''}</div>
         ${decs.map(d => `<div class="dec"><b>${esc(d.verdict)}</b> ${esc(d.note)}</div>`).join('')}
         <div class="decide"><input id="n${i}" placeholder="What should change?" onkeydown="if(event.key==='Enter')save(${i}, 'rewrite')">
           <button onclick="save(${i}, 'cut')">Cut</button><button class="primary" onclick="save(${i}, 'rewrite')">Save</button></div></div></div>`;
-  }).join('');
+  };
+  const group = (title, list, from) => list.length ? `<h2><span>${title}</span><span class="num">${sum(list)}</span></h2><div>${list.map((p, k) => row(p, from + k)).join('')}</div>` : '';
+  $('parts').innerHTML = group(`Shared with ${otherRole}`, shared, 0) + group(`Only ${role}`, own, shared.length);
 }
 const notes = () => Object.fromEntries([...document.querySelectorAll('.decide input')].map(e => [e.id, e.value]));
 const rerender = () => { const n = notes(); render(); Object.entries(n).forEach(([id, v]) => { if ($(id)) $(id).value = v; }); };
