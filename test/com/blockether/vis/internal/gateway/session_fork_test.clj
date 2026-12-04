@@ -283,11 +283,14 @@
 
                ;; Turn 1 left `helper` at 1, turn 2 changed it to 2. A later block wrote
                ;; 3 to the live snapshot, after the fork point.
-               (doseq [[tid n] (map vector turn-ids [1 2])]
-                 (io/make-parents (paths/sandbox-turns-dir sid) "x")
-                 (spit (io/file (paths/sandbox-turns-dir sid) (str tid ".py"))
-                       (str "def helper():\n    return " n "\n")))
-               (spit (paths/sandbox-defs-file sid) "def helper():\n    return 3\n")
+               (let [stage! (fn [n]
+                              (let [code (str "def helper():\n    return " n "\n")]
+                                (get (checkpoint/stage! sid nil python-env/snapshot-format "helpers.py"
+                                                        1024 (.getBytes code "UTF-8") (constantly {}))
+                                     "revision")))
+                     turns (zipmap (map str turn-ids) (map stage! [1 2]))]
+                 (checkpoint/write-catalog! sid (assoc (checkpoint/read-catalog sid)
+                                                  "turns" turns "live" (stage! 3))))
                (with-redefs [lp/db-info (constantly store)]
                  (let [at-first (get (state/fork-session! sid (first turn-ids)) "id")
                        whole (get (state/fork-session! sid nil) "id")

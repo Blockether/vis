@@ -36,7 +36,6 @@
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
-            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
             [com.blockether.vis.internal.runtime.python :as python-runtime]
@@ -911,7 +910,7 @@
                          :session-id session-id
                          :runtime-id runtime-id
                          :runtime/adapter guest-adapter
-                         :runtime/artifact (dissoc runtime-binding :adapter :upgrade-from)
+                         :runtime/artifact (dissoc runtime-binding :adapter)
                          :session/scratch scratch
                          :session/scratch-release! (:release! @scratch-lease)
                          :grant-owner grant-owner
@@ -1096,9 +1095,6 @@
           ;; fully decorated session before create-environment returns.
           (reset! environment-atom final-env)
           (swap! state-atom assoc :environment final-env)
-          (when-let [from (:upgrade-from runtime-binding)]
-            (when (checkpoint/live-format? session-id from)
-              (runtime/context final-env)))
           final-env))
       (catch Throwable t
         ;; Best-effort: a teardown must never replace the real failure with its own.

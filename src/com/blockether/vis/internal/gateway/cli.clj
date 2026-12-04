@@ -144,13 +144,6 @@
   (let [{:strs [status pid host port db clients running_turns require_token] :as m}
         (gateway-client/status)]
     (cond
-      (= "migrating" status)
-      (let [{:strs [rows_done rows_total]} (get m "migration")]
-        (commandline/stdout! (str "gateway migrating pid=" pid " db=" db
-                                  (if (some? rows_total)
-                                    (str " rows=" rows_done "/" rows_total)
-                                    " (preparing store update)"))))
-
       (= "running" status)
       (let [peer (get m "protocol")]
         (commandline/stdout!

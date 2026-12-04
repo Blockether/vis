@@ -28,7 +28,7 @@
 (defdescribe
   prompt-cache-retention-test
   (it
-    "clears only expired checkpoints, backfills old rows, and observes the batch limit"
+    "clears only expired checkpoints and observes the batch limit"
     (let [store
           (h/store)
 
@@ -68,13 +68,10 @@
       (doseq [[sid value] [[old-expired expired] [old-fresh fresh] [new-expired expired]
                            [new-fresh fresh]]]
         (persistance/db-set-session-prompt-cache-state! store sid value))
-      (statement! store
-                  ["UPDATE session_state SET prompt_cache_expires_at = NULL WHERE id IN (?, ?)"
-                   (str old-expired) (str old-fresh)])
       (expect (= 1 (pass! now 1)))
       (expect (nil? (read-cache old-expired)))
       (expect (= expired (read-cache new-expired)))
-      (expect (= 2 (pass! now 16)))
+      (expect (= 1 (pass! now 16)))
       (expect (nil? (read-cache new-expired)))
       (expect (= fresh (read-cache old-fresh) (read-cache new-fresh)))
       (expect (nil? (pass! now 16)))
@@ -193,7 +190,7 @@
 (defdescribe
   running-activity-index-test
   (it
-    "replaces the full index on reopen and uses the partial index in both running queries"
+    "uses the partial index in both running queries"
     (let [root
           (test-temp/temp-dir "vis-running-index")
 
@@ -204,14 +201,6 @@
           (atom [])]
 
       (with-redefs [janitor/submit! #(swap! queued conj %)]
-        (let [old (persistance/db-create-connection! path)]
-          (try
-            (statement! old ["DROP INDEX idx_activity_invocation_running"])
-            (statement!
-              old
-              ["CREATE INDEX idx_activity_invocation_running
-                                   ON activity_invocation(history_id, state, sequence)"])
-            (finally (persistance/db-dispose-connection! old))))
         (let [store (persistance/db-create-connection! path)]
           (try
             (expect (some #(= [:sqlite-prune] (take 1 (:id %))) @queued))

@@ -22,7 +22,6 @@
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.storage :as attachment-storage]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [honey.sql :as sql]
             [lazytest.core :refer [defdescribe it expect]]
@@ -758,9 +757,7 @@
   [store table]
   (set (map :name (jdbc/execute! (:datasource store) [(str "PRAGMA table_info(" table ")")]))))
 
-(def ^:private migration-checksum-mismatch? (private-core-fn "migration-checksum-mismatch?"))
 
-(def ^:private maybe-wrap-db-open-error (private-core-fn "maybe-wrap-db-open-error"))
 
 (defdescribe
   sqlite-extension-aggregate-test
@@ -1271,71 +1268,13 @@
                                                             :index-data {:path "nonexistent.clj"}})]
         (expect (= 0 (count none)))))))
 
-(defdescribe
-  sqlite-bootstrap-error-normalization-test
-  (it
-    "matches Flyway checksum text at top level"
-    (expect
-      (true?
-        (migration-checksum-mismatch?
-          (ex-info
-            "Validate failed: Migrations have failed validation\nMigration checksum mismatch for migration version 1"
-            {})))))
-  (it "matches Flyway checksum text in a nested cause"
-      (let [cause
-            (ex-info "Migration checksum mismatch for migration version 1" {})
 
-            e
-            (ex-info "wrapper" {} cause)]
-
-        (expect (true? (migration-checksum-mismatch? e)))))
-  (it "wraps checksum mismatch as :vis/user-error with actionable guidance"
-      (let [root
-            (ex-info "Migration checksum mismatch for migration version 1" {})
-
-            e
-            (maybe-wrap-db-open-error root)]
-
-        (expect (instance? clojure.lang.ExceptionInfo e))
-        (expect (true? (:vis/user-error (ex-data e))))
-        (expect (= :vis/db-migration-checksum-mismatch (:type (ex-data e))))
-        (expect (= root (.getCause ^Throwable e)))
-        (expect (not (str/includes? (.getMessage ^Throwable e) "remove ~/.vis/vis.mdb")))))
-  (it "leaves unrelated bootstrap failures untouched"
-      (let [e (ex-info "x" {})]
-        (expect (identical? e (maybe-wrap-db-open-error e))))))
-
-(defdescribe
-  migration-repair-self-heal-test
-  (it "a drifted V1 checksum self-heals through Flyway repair and preserves rows"
-      (let [root
-            (fs/create-temp-dir {:prefix "vis-repair-"})
-
-            dir
-            (str (fs/path root "store"))
-
-            s1
-            (persistance/db-create-connection! dir)]
-
-        (try
-          (jdbc/execute! (:datasource s1) ["CREATE TABLE repair_probe (id INTEGER)"])
-          (jdbc/execute! (:datasource s1) ["INSERT INTO repair_probe (id) VALUES (42)"])
-          ;; Force the exact validation failure that used to wedge gateway
-          ;; startup. Repair must touch only Flyway metadata, never this row.
-          (jdbc/execute! (:datasource s1)
-                         ["UPDATE flyway_schema_history SET checksum = -999 WHERE version = '1'"])
-          (persistance/db-dispose-connection! s1)
-          (let [s2 (persistance/db-create-connection! dir)]
-            (try (expect (= 1 (raw-count s2 :repair_probe)))
-                 (expect (= 42 (:id (first (raw-query s2 {:select [:id] :from [:repair_probe]})))))
-                 (finally (persistance/db-dispose-connection! s2))))
-          (finally (fs/delete-tree root))))))
 
 (defdescribe
   db-store-stale-identity-test
   ;; Regression (hs_err_pid48027, gateway SIGBUS inside `NativeDB.step`):
   ;; the staleness snapshot carried the db file's SIZE and MTIME. SQLite
-  ;; rewrites `vis.db` in place on every WAL checkpoint, so ORDINARY write
+  ;; rewrites `store.db` in place on every WAL checkpoint, so ORDINARY write
   ;; traffic moved both and the store looked "replaced" forever after.
   ;; `db-shared-connection!` answers a stale store by closing the
   ;; process-wide Hikari pool - underneath in-flight queries - and opening
@@ -1358,7 +1297,7 @@
                               ["INSERT INTO churn (v) VALUES (?)" (str/join (repeat 400 "x"))]))
              (jdbc/execute! (:datasource s) ["PRAGMA wal_checkpoint(TRUNCATE)"])
              ;; The file grew and its mtime moved; the inode did not.
-             (expect (< 4096 (fs/size (fs/path dir "vis.db"))))
+             (expect (< 4096 (fs/size (fs/path dir "store.db"))))
              (expect (false? (boolean (sqlite-core/db-store-stale? s dir))))
              (finally (persistance/db-dispose-connection! s) (fs/delete-tree root)))))
   (it "reports stale when the file at the same path is a different inode"
@@ -1374,9 +1313,9 @@
         (try (expect (false? (boolean (sqlite-core/db-store-stale? s dir))))
              ;; `rm -rf ~/.vis/vis.mdb` + a fresh file at the same pathname:
              ;; identity moved, and a reopen is the right answer.
-             (fs/delete (fs/path dir "vis.db"))
+             (fs/delete (fs/path dir "store.db"))
              (expect (true? (boolean (sqlite-core/db-store-stale? s dir))))
-             (fs/create-file (fs/path dir "vis.db"))
+             (fs/create-file (fs/path dir "store.db"))
              (expect (true? (boolean (sqlite-core/db-store-stale? s dir))))
              (finally (persistance/db-dispose-connection! s) (fs/delete-tree root)))))
   ;; Every `db-info` call asks with the opened path. Two canonical-path syscalls
@@ -1495,19 +1434,19 @@
                        s1
                        (persistance/db-create-connection! dir)]
 
-                   (try (fs/delete-if-exists (fs/path dir "vis.db-shm"))
-                        (fs/delete-if-exists (fs/path dir "vis.db-wal"))
-                        (fs/delete (fs/path dir "vis.db"))
+                   (try (fs/delete-if-exists (fs/path dir "store.db-shm"))
+                        (fs/delete-if-exists (fs/path dir "store.db-wal"))
+                        (fs/delete (fs/path dir "store.db"))
                         (expect (true? (boolean (sqlite-core/db-store-stale? s1 dir))))
                         (let [s2 (persistance/db-create-connection! dir)]
                           (try (expect (not (identical? (:datasource s1) (:datasource s2))))
                                (expect (= 1 (count (jdbc/execute! (:datasource s2) ["SELECT 1"]))))
-                               (expect (fs/exists? (fs/path dir "vis.db")))
+                               (expect (fs/exists? (fs/path dir "store.db")))
                                (finally (persistance/db-dispose-connection! s2))))
                         (finally (persistance/db-dispose-connection! s1) (fs/delete-tree root))))))
 
 ;; hs_err_pid61432: POSIX locks belong to the process, so a file tool that opened
-;; `vis.db-shm` released sqlite's wal-index locks. The pool registers its files as
+;; `store.db-shm` released sqlite's wal-index locks. The pool registers its files as
 ;; held for exactly as long as a connection may hold those locks.
 (defdescribe
   disk-pool-held-files-test
@@ -1525,7 +1464,7 @@
             (persistance/db-create-connection! dir)
 
             files
-            (mapv #(str (fs/path dir %)) ["vis.db" "vis.db-wal" "vis.db-shm" "vis.db-journal"])]
+            (mapv #(str (fs/path dir %)) ["store.db" "store.db-wal" "store.db-shm" "store.db-journal"])]
 
         (try (expect (every? paths/held-file? files))
              (persistance/db-dispose-connection! s1)
@@ -1549,231 +1488,14 @@
               #(try (persistance/db-create-connection! dir) nil (catch Throwable t t)))]
 
         (try (expect (some? failure))
-             (expect (not (paths/held-file? (str (fs/path dir "vis.db")))))
+             (expect (not (paths/held-file? (str (fs/path dir "store.db")))))
              (finally (fs/delete-tree root))))))
 
-(defdescribe
-  migration-additive-column-top-up-test
-  (it
-    "a store created by an OLDER canonical V1 gains the new V1 columns on reopen"
-    (let [root
-          (fs/create-temp-dir {:prefix "vis-topup-"})
-
-          dir
-          (str (fs/path root "store"))
-
-          s1
-          (persistance/db-create-connection! dir)]
-
-      (try
-        (expect (contains? (table-columns s1 "session_attachment") "audience"))
-        (expect (contains? (table-columns s1 "session_state") "prompt_cache_state"))
-        ;; Rewind this store to an OLDER shape of the same canonical V1: the
-        ;; table exists, its Flyway history is intact, but it predates the
-        ;; columns V1 has grown since. That is exactly what a `~/.vis` database
-        ;; created before the in-place V1 edit looks like.
-        (jdbc/execute! (:datasource s1) ["DROP TABLE session_attachment"])
-        (jdbc/execute! (:datasource s1)
-                       ["CREATE TABLE session_attachment (id TEXT PRIMARY KEY NOT NULL)"])
-        (jdbc/execute! (:datasource s1) ["DROP INDEX idx_session_state_prompt_cache_expiry"])
-        (doseq [column ["prompt_cache_state" "prompt_cache_expires_at"]]
-          (jdbc/execute! (:datasource s1) [(str "ALTER TABLE session_state DROP COLUMN " column)]))
-        (doseq [suffix ["ai" "bd" "bu" "au"]]
-          (jdbc/execute! (:datasource s1) [(str "DROP TRIGGER trg_transcript_request_fts_" suffix)]))
-        (jdbc/execute! (:datasource s1) ["DROP TABLE transcript_request_fts"])
-        (jdbc/execute! (:datasource s1) ["DROP VIEW transcript_request_text"])
-        (doseq [table ["council_ping" "council_entry"]]
-          (jdbc/execute! (:datasource s1) [(str "DROP TABLE " table)]))
-        (doseq [column ["council_input" "council_publications" "user_input" "llm_assistant_raw"
-                        "presentation_content" "presentation_status" "presentation_repair"]]
-          (jdbc/execute! (:datasource s1)
-                         [(str "ALTER TABLE session_turn_iteration DROP COLUMN " column)]))
-        (jdbc/execute! (:datasource s1) ["CREATE TABLE topup_probe (id INTEGER)"])
-        (jdbc/execute! (:datasource s1) ["INSERT INTO topup_probe (id) VALUES (7)"])
-        (persistance/db-dispose-connection! s1)
-        (let [s2 (persistance/db-create-connection! dir)]
-          (try
-            (let [cols (table-columns s2 "session_attachment")]
-              ;; Defaulted / nullable columns are added back from V1's own DDL.
-              (expect (contains? cols "audience"))
-              (expect (contains? cols "kind"))
-              (expect (contains? cols "tool_call_id"))
-              (expect (contains? cols "view_id"))
-              ;; Activity belongs to the form, never to an attachment: the
-              ;; retired columns must not come back through the top-up.
-              (expect (not (contains? cols "classification")))
-              (expect (not (contains? cols "activity_anchor")))
-              ;; NOT NULL without a DEFAULT is not addable in SQLite: left alone
-              ;; rather than failing the open.
-              (expect (not (contains? cols "media_type"))))
-            (expect (every? (table-columns s2 "session_state")
-                            ["prompt_cache_state" "prompt_cache_expires_at"]))
-            (expect (every? (table-columns s2 "session_turn_iteration")
-                            ["council_input" "council_publications" "user_input" "llm_assistant_raw"
-                             "presentation_content" "presentation_status" "presentation_repair"]))
-            (expect (contains? (table-columns s2 "council_entry") "thread_id"))
-            (expect (contains? (table-columns s2 "council_ping") "activation_id"))
-            (expect
-              (=
-                3
-                (count
-                  (jdbc/execute!
-                    (:datasource s2)
-                    ["SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_council_%'"]))))
-            ;; Purely additive: unrelated tables and rows are untouched.
-            (expect (= 1 (raw-count s2 :topup_probe)))
-            (finally (persistance/db-dispose-connection! s2))))
-        (finally (fs/delete-tree root))))))
 
 ;; A store from before `session_agent.worked_ms` has the times of a child only in `runs` and
 ;; `finished_at`. Without the fill, each ended child of an old session shows no time.
-(defdescribe
-  migration-column-fill-test
-  (it
-    "a store from before worked_ms gets the time of the ended tasks of each child on reopen"
-    (let [root
-          (fs/create-temp-dir {:prefix "vis-fill-"})
 
-          dir
-          (str (fs/path root "store"))
 
-          s1
-          (persistance/db-create-connection! dir)
-
-          leader
-          (h/store-session! s1 {:channel :api})
-
-          agent
-          (fn [extra]
-            (let [child (str (h/store-session! s1 {:channel :api}))]
-              (sqlite-core/execute! s1
-                                    {:insert-into :session_agent
-                                     :values [(merge {:session_id child
-                                                      :parent_id (str leader)
-                                                      :leader_id (str leader)
-                                                      :team_id "team"
-                                                      :task "check"
-                                                      :depth 1
-                                                      :inherited_turns 0
-                                                      :spawn_key child
-                                                      :spawn_fingerprint "f"
-                                                      :checkpoint (byte-array 0)
-                                                      :created_at 1000}
-                                                     extra)]})
-              child))
-
-          resumed
-          (agent {:status "completed"
-                  :runs "[{\"start\":1000,\"end\":61000,\"status\":\"failed\"}]"
-                  :resumed_at 90000
-                  :finished_at 120000})
-
-          running
-          (agent {:status "running"})]
-
-      ;; Cross-check 2026-11-22: a store that already kept team clocks counted the queue as work.
-      ;; The clock of a team with only a queued agent ran on after the reopen.
-      (agent {:status "queued" :team_id "queue"})
-      (sqlite-core/execute!
-        s1
-        {:insert-into :session_team
-         :values [{:leader_id (str leader) :turn_id "queue" :worked_ms 0 :busy_since 1000}]})
-      (try (jdbc/execute! (:datasource s1) ["ALTER TABLE session_agent DROP COLUMN worked_ms"])
-           (jdbc/execute! (:datasource s1) ["ALTER TABLE session_agent DROP COLUMN started_at"])
-           (jdbc/execute! (:datasource s1) ["PRAGMA user_version = 6"])
-           (persistance/db-dispose-connection! s1)
-           ;; Cross-check 2026-11-22: a client read the old clock before the janitor ran the store
-           ;; rewrites. The open itself must store the clocks again, so no janitor runs here.
-           (let [s2 (with-redefs-fn
-                      {(requiring-resolve
-                         'com.blockether.vis.internal.persistance.sqlite.maintenance/vacuum-async!)
-                       (fn [& _])}
-                      #(persistance/db-create-connection! dir))]
-             (try (expect (= 90000 (:worked_ms (persistance/db-agent-info s2 resumed))))
-                  (expect (= 0 (:worked_ms (persistance/db-agent-info s2 running))))
-                  (expect (= 1000 (:busy_since (persistance/db-agent-info s2 running)))
-                          "A task of an older store started at its hand-off")
-                  (expect (= #{"team"} (set (keys (persistance/db-team-clocks s2 (str leader)))))
-                          "A team with only a queued agent has no clock")
-                  (finally (persistance/db-dispose-connection! s2))))
-           (finally (fs/delete-tree root))))))
-
-(defn- activity-schema-names
-  [store]
-  (set (map :sqlite_master/name
-            (jdbc/execute!
-              (:datasource store)
-              [(str "SELECT name FROM sqlite_master WHERE type IN ('table', 'index') "
-                    "AND name LIKE '%activity_%' AND name NOT LIKE 'sqlite_autoindex_%'")]))))
-
-(defdescribe
-  migration-activity-table-top-up-test
-  ;; Release readiness for #212: a `~/.vis` database created before the durable
-  ;; Activity storage existed has no `activity_history` / `activity_invocation`
-  ;; tables, and the column top-up skips tables that do not exist. The open path
-  ;; must install the newly added V1 tables and their indexes, or every tool
-  ;; event on an upgraded store fails with `no such table`.
-  (it
-    "a store created by a pre-Activity canonical V1 gains both Activity tables and indexes on reopen"
-    (let [root
-          (fs/create-temp-dir {:prefix "vis-activity-topup-"})
-
-          dir
-          (str (fs/path root "store"))
-
-          s1
-          (persistance/db-create-connection! dir)
-
-          expected
-          #{"activity_history" "activity_invocation" "idx_activity_history_session"
-            "idx_activity_invocation_running"}]
-
-      (try (expect (= expected (activity-schema-names s1)))
-           ;; Rewind this store to the shape it had before Activity storage was added:
-           ;; Flyway history intact, both tables (and with them their indexes) absent.
-           (doseq [table ["activity_invocation" "activity_history"]]
-             (jdbc/execute! (:datasource s1) [(str "DROP TABLE " table)]))
-           (expect (empty? (activity-schema-names s1)))
-           (persistance/db-dispose-connection! s1)
-           (let [s2 (persistance/db-create-connection! dir)]
-             (try (expect (= expected (activity-schema-names s2)))
-                  ;; The upgraded store serves normal Activity writes and reads.
-                  (let [sid (h/store-session! s2 {})
-                        aid (str (random-uuid))
-                        ctx (event/context)
-                        inv (event/invocation ctx nil)
-                        details {:operation :read-record
-                                 :presenter :generic
-                                 :args [{:path "record-1"}]
-                                 :activity {:headline "Read record"}}]
-
-                    (persistance/db-activity-apply! s2 sid aid (event/start-event ctx inv details))
-                    (persistance/db-activity-apply!
-                      s2
-                      sid
-                      aid
-                      (event/content-event ctx
-                                           inv
-                                           details
-                                           {"headline" "Read record"
-                                            "summary" "Record 1"
-                                            "content" [{"type" "text" "text" "Record 1"}]}))
-                    (persistance/db-activity-apply! s2
-                                                    sid
-                                                    aid
-                                                    (event/terminal-event
-                                                      ctx
-                                                      inv
-                                                      (assoc details
-                                                        :outcome :succeeded
-                                                        :started-at-ms (System/currentTimeMillis))))
-                    (let [page (persistance/db-activity-page s2 sid aid {})]
-                      (expect (= [(:invocation-id inv)] (mapv :id (:rows page))))
-                      (expect (= ["succeeded"] (mapv :state (:rows page))))
-                      (expect (= 1 (raw-count s2 :activity_history)))
-                      (expect (= 1 (raw-count s2 :activity_invocation)))))
-                  (finally (persistance/db-dispose-connection! s2))))
-           (finally (fs/delete-tree root))))))
 
 (defn- write-long-activity!
   "Write one finished Activity invocation whose output is far above the search limit."
@@ -1817,40 +1539,6 @@
                                         :error (ex-info "Disk quota reached" {}))))
     (:invocation-id inv)))
 
-(def ^:private rewrite-older-store! (private-core-fn "rewrite-older-store!"))
-
-(defn- user-version [store] (:user_version (first (raw-query store {:raw "PRAGMA user_version"}))))
-
-(defn- rewrite-count "The number of store rewrites that a new open runs." [] (count @#'sqlite-core/store-rewrites))
-
-(defn- rewrite-index
-  "The position of the store rewrite `rewrite-var` in the store rewrites."
-  [rewrite-var]
-  (.indexOf ^java.util.List @#'sqlite-core/store-rewrites @rewrite-var))
-
-(defn- rewind-store!
-  "Mark each store rewrite from `rewrite-var` on as not done."
-  [store rewrite-var]
-  (jdbc/execute! (:datasource store) [(str "PRAGMA user_version = " (rewrite-index rewrite-var))]))
-
-(defn- add-older-search-column!
-  "Build `activity_invocation` again with the NOT NULL `search_text` column of older stores."
-  [store]
-  (jdbc/with-transaction
-    [tx (:datasource store)]
-    (jdbc/execute! tx ["ALTER TABLE activity_invocation RENAME TO activity_invocation_older"])
-    (jdbc/execute! tx
-                   [(str "CREATE TABLE activity_invocation ("
-                         " history_id TEXT NOT NULL REFERENCES activity_history(id) ON DELETE CASCADE,"
-                         " id TEXT NOT NULL, sequence INTEGER NOT NULL, state TEXT NOT NULL,"
-                         " visible INTEGER NOT NULL, payload BLOB NOT NULL, search_text TEXT NOT NULL,"
-                         " PRIMARY KEY (history_id, id), UNIQUE (history_id, sequence))")])
-    (jdbc/execute! tx
-                   [(str "INSERT INTO activity_invocation"
-                         " SELECT history_id, id, sequence, state, visible, payload, 'older text'"
-                         " FROM activity_invocation_older")])
-    (jdbc/execute! tx ["DROP TABLE activity_invocation_older"])))
-
 (defn- searched-ids
   [store sid aid q]
   (mapv :id (:rows (persistance/db-activity-page store sid aid {:q q}))))
@@ -1876,40 +1564,7 @@
         (expect (= [id] (searched-ids s sid aid "DISK quota")))
         (expect (= [id] (searched-ids s sid aid "tail-marker")))
         (expect (= [] (searched-ids s sid aid "not in any text")))))
-  (it "writes to an older store, then drops its search text once"
-      (let [s
-            (h/store)
-
-            sid
-            (h/store-session! s {})
-
-            aid
-            (str (random-uuid))
-
-            id
-            (write-long-activity! s sid aid)
-
-            _
-            (add-older-search-column! s)
-
-            other
-            (str (random-uuid))
-
-            other-id
-            (write-long-activity! s sid other)]
-
-        (expect (= ["older text" ""]
-                   (mapv :search_text
-                         (raw-query s
-                                    {:select [:search_text]
-                                     :from [:activity_invocation]
-                                     :order-by [[:rowid :asc]]}))))
-        (rewind-store! s #'sqlite-core/drop-activity-search-text!)
-        (rewrite-older-store! (:datasource s))
-        (expect (= (rewrite-count) (user-version s)))
-        (expect (not (contains? (table-columns s "activity_invocation") "search_text")))
-        (expect (= [id] (searched-ids s sid aid "tail-marker")))
-        (expect (= [other-id] (searched-ids s sid other "disk quota"))))))
+)
 
 (defn- stored-forms
   [store]
@@ -1944,29 +1599,7 @@
         (h/store-iteration! s {:session-turn-id tid :status :done :code "cat('b')" :forms two})
         (expect (= [[{:scope nil :tag :observation}] two] (stored-forms s)))
         (expect (= [one two] (read-forms s tid)))))
-  (it "drops the source copy of an older store once"
-      (let [s
-            (h/store)
-
-            sid
-            (h/store-session! s {})
-
-            tid
-            (persistance/db-store-session-turn! s {:parent-session-id sid :user-request "forms"})
-
-            one
-            [{:scope nil :tag :observation :src "cat('a')"}]]
-
-        (h/store-iteration! s {:session-turn-id tid :status :done :code "cat('a')" :forms one})
-        ;; Older Vis versions kept a second copy of the source in the forms.
-        (jdbc/execute! (:datasource s)
-                       ["UPDATE session_turn_iteration SET tool_calls = ?"
-                        (storage-codec/encode one)])
-        (rewind-store! s #'sqlite-core/drop-code-form-sources!)
-        (rewrite-older-store! (:datasource s))
-        (expect (= (rewrite-count) (user-version s)))
-        (expect (= [[{:scope nil :tag :observation}]] (stored-forms s)))
-        (expect (= [one] (read-forms s tid))))))
+)
 
 (defn- stored-healths
   [store]
@@ -2001,29 +1634,7 @@
         (expect (every? #(and (:roots-digest %) (not (contains? % :roots))) (stored-healths s)))
         (expect (= [health health] (mapv :request-health (persistance/db-list-session-turn-iterations s tid))))
         (expect (= (:roots health) (get-in (persistance/db-session-usage-stats s (str sid)) [:health :roots])))))
-  (it "stores the root lists of an older store once"
-      (let [s
-            (h/store)
-
-            sid
-            (h/store-session! s {})
-
-            tid
-            (persistance/db-store-session-turn! s {:parent-session-id sid :user-request "roots"})
-
-            health
-            {:budget-tokens 200000 :roots [{:path "/work/linked"}]}]
-
-        (dotimes [_ 2]
-          (h/store-iteration! s {:session-turn-id tid :code "" :tokens {"input" 100 "output" 1}}))
-        ;; Older Vis versions kept the root list in each request health.
-        (jdbc/execute! (:datasource s) ["UPDATE session_turn_iteration SET request_health = ?" (storage-codec/encode health)])
-        (rewind-store! s #'sqlite-core/store-request-roots-once!)
-        (rewrite-older-store! (:datasource s))
-        (expect (= (rewrite-count) (user-version s)))
-        (expect (= 1 (raw-count s :request_roots)))
-        (expect (not-any? #(contains? % :roots) (stored-healths s)))
-        (expect (= [health health] (mapv :request-health (persistance/db-list-session-turn-iterations s tid)))))))
+)
 
 (defn- store-activity-iteration!
   "Store one iteration whose two forms carry Activity: one with a saved history, one without."
@@ -2094,41 +1705,7 @@
                        :forms
                        first
                        :activity))))))
-  (it
-    "drops a stored copy only when the history gives back the same rows"
-    (let [s
-          (h/store)
-
-          sid
-          (h/store-session! s {})
-
-          aid
-          (str (random-uuid))
-
-          _
-          (write-long-activity! s sid aid)
-
-          {:keys [tid snapshot orphan]}
-          (store-activity-iteration! s sid aid)
-
-          grouped
-          (assoc snapshot :rows [{:id "group" :children (:rows snapshot)}])
-
-          older
-          [{:scope nil :tag :observation :src "cat('a')" :activity snapshot}
-           {:scope nil :tag :observation :src "cat('b')" :activity orphan}
-           {:scope nil :tag :observation :src "cat('c')" :activity grouped}]]
-
-      ;; Rewind this store to the shape that older Vis versions wrote.
-      (jdbc/execute! (:datasource s)
-                     ["UPDATE session_turn_iteration SET tool_calls = ?" (storage-codec/encode older)])
-      (jdbc/execute! (:datasource s) ["PRAGMA user_version = 1"])
-      (rewrite-older-store! (:datasource s))
-      (expect (= (rewrite-count) (user-version s)))
-      (expect (= [{:history {:id aid}} orphan grouped] (stored-activities s)))
-      (expect (= [snapshot orphan grouped]
-                 (mapv :activity
-                       (:forms (first (persistance/db-list-session-turn-iterations s tid)))))))))
+)
 
 (def ^:private multiprocess-child-code
   "(require '[com.blockether.vis.internal.persistance.core :as persistance])
@@ -2141,7 +1718,7 @@
            s       (persistance/db-create-connection! dir)]
        (try
          ;; Both children must finish opening before either writes. This makes one
-         ;; concise test cover concurrent first-open migrations and cross-JVM writes.
+         ;; concise test cover concurrent first-open schema creation and cross-JVM writes.
          (spit marker \"ready\")
           ;; Outlast the parent's wait for the SLOWER sibling. A child that gave
           ;; up first would exit while the parent still waited, and the run failed
@@ -2242,7 +1819,7 @@
 (defdescribe
   sqlite-multiprocess-write-test
   (it
-    "serializes concurrent first-open migrations and writes across two JVMs"
+    "serializes concurrent first-open schema creation and writes across two JVMs"
     (let [dir
           (fs/create-temp-dir {:prefix "vis-db-multiprocess-"})
 
@@ -2284,58 +1861,6 @@
                           (when (.isAlive child) (.destroyForcibly child))))))
         (finally (fs/delete-tree dir))))))
 
-(defdescribe
-  sqlite-same-jvm-migration-lock-test
-  (it "serializes the migration lock across THREADS of one JVM (no OverlappingFileLockException)"
-      ;; Regression for concurrent session creation: a `FileLock` is JVM-WIDE,
-      ;; so two THREADS of this process racing `with-migration-lock!` on the same
-      ;; dir threw `OverlappingFileLockException` instead of blocking.
-      ;; The in-process monitor makes them queue — no error, and the critical
-      ;; section is held by at most one thread at a time.
-      (let [with-migration-lock!
-            (private-core-fn "with-migration-lock!")
-
-            dir
-            (str (fs/create-temp-dir {:prefix "vis-db-same-jvm-lock-"}))
-
-            n
-            16
-
-            start
-            (CountDownLatch. 1)
-
-            done
-            (CountDownLatch. n)
-
-            active
-            (java.util.concurrent.atomic.AtomicInteger. 0)
-
-            overlap
-            (java.util.concurrent.atomic.AtomicBoolean. false)
-
-            errors
-            (java.util.concurrent.ConcurrentLinkedQueue.)
-
-            run-one
-            (fn []
-              (try (.await start)
-                   (with-migration-lock! dir
-                                         (fn []
-                                           (when (> (.incrementAndGet active) 1)
-                                             (.set overlap true))
-                                           (Thread/sleep 3)
-                                           (.decrementAndGet active)))
-                   (catch Throwable t (.add errors t))
-                   (finally (.countDown done))))]
-
-        (try (dotimes [_ n]
-               (.start (Thread. ^Runnable run-one)))
-             (.countDown start)
-             (expect (.await done 30 TimeUnit/SECONDS))
-             ;; No thread saw a lock error (the crash), and the section was exclusive.
-             (expect (zero? (count errors)))
-             (expect (false? (.get overlap)))
-             (finally (fs/delete-tree dir))))))
 
 (defdescribe
   sqlite-transaction-mode-test
@@ -3618,7 +3143,7 @@
       ;; SOURCE keeps all three turns — untouched.
       (expect (= ["Q1" "Q2" "Q3"] (mapv :user-request (persistance/db-list-session-turns s cid))))
       ;; FORK got exactly the first two, in order.
-      (expect (= ["Q1" "Q2"] (mapv :user_request fork-turns)))
+      (expect (= ["Q1" "Q2"] (mapv (comp storage-codec/decode :user_request) fork-turns)))
       ;; It is a brand-new session soul (a fresh soul id, not the source soul).
       (expect (some? fork-state))
       (expect (not= (str fork-state) (str cid)))
@@ -4014,7 +3539,7 @@
             (storage-codec/decode (:ctx row))]
 
         (expect (= "done" (:status row)))
-        (expect (str/includes? (:content_json row) "kept answer"))
+        (expect (str/includes? (storage-codec/decode (:content_json row)) "kept answer"))
         (expect (= {"session_title" "kept title"
                     "runtime" (vec (repeat (count runtime) marker))
                     "keys" {marker "kept value"}}
@@ -4663,137 +4188,15 @@
           (expect (= "(+ 1 1)" (:code iteration)))
           (expect (= "2\n" (:stdout form)))))))
 
-(defn- log-schema-names
-  "Names of the `log` table and its indexes in the store's schema."
-  [store]
-  (mapv :name (raw-query store {:select [:name] :from :sqlite_master :where [:= :tbl_name "log"]})))
 
-(defdescribe
-  log-table-drop-test
-  (it "drops the log table and its indexes that an older store kept"
-      (let [s
-            (h/store)
 
-            ds
-            (:datasource s)]
-
-        (jdbc/execute! ds ["CREATE TABLE log (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL)"])
-        (jdbc/execute! ds ["CREATE INDEX idx_log_created ON log(created_at)"])
-        (jdbc/execute! ds ["PRAGMA user_version = 2"])
-        (rewrite-older-store! ds)
-        (expect (= (rewrite-count) (user-version s)))
-        (expect (= [] (log-schema-names s))))))
-
-(defn- improve-schema-names
-  "Names of the removed Improve tables and their indexes in the store's schema."
-  [store]
-  (mapv :name
-        (raw-query store
-                   {:select [:name]
-                    :from :sqlite_master
-                    :where [:in :tbl_name ["improve" "improve_record"]]})))
 
 ;; Older stores kept neither the leader turns of a follow-up task nor a team clock. The gateway
 ;; found the turns from the turn times at each read, and each client joined the work of the
 ;; agents at each paint. Without the rewrite, an old team shows no time and an old follow-up task
 ;; is missing in the block of its turn.
-(defdescribe
-  agent-teams-rewrite-test
-  (it
-    "gives the agents of an older store their leader turns, and each team its clock"
-    (let [s
-          (h/store)
 
-          leader
-          (str (h/store-session! s {:channel :api}))
 
-          turn!
-          (fn [at]
-            (let [turn (str (persistance/db-store-session-turn!
-                              s
-                              {:parent-session-id leader :user-request "Go" :status :done}))]
-              (sqlite-core/execute!
-                s
-                {:update :session_turn_soul :set {:created_at at} :where [:= :id turn]})
-              turn))
-
-          first-turn
-          (turn! 1000)
-
-          ping-turn
-          (turn! 100000)
-
-          child
-          (str (h/store-session! s {:channel :api}))]
-
-      (sqlite-core/execute! s
-                            {:insert-into :session_agent
-                             :values [{:session_id child
-                                       :parent_id leader
-                                       :leader_id leader
-                                       :team_id first-turn
-                                       :task "check"
-                                       :depth 1
-                                       :inherited_turns 0
-                                       :spawn_key child
-                                       :spawn_fingerprint "f"
-                                       :checkpoint (byte-array 0)
-                                       :created_at 2000
-                                       :status "completed"
-                                       :runs
-                                       "[{\"start\":2000,\"end\":62000,\"status\":\"failed\"}]"
-                                       :resumed_at 150000
-                                       ;; The column fill of an older store: the hand-off.
-                                       :started_at 150000
-                                       :finished_at 180000}]})
-      (jdbc/execute! (:datasource s) ["PRAGMA user_version = 5"])
-      (rewrite-older-store! (:datasource s))
-      (expect (= [first-turn ping-turn] (:turn_ids (persistance/db-agent-info s child))))
-      (expect (= {first-turn {:worked_ms 90000} ping-turn {:worked_ms 90000}}
-                 (persistance/db-team-clocks s leader)))
-      (rewrite-older-store! (:datasource s))
-      (expect (= {first-turn {:worked_ms 90000} ping-turn {:worked_ms 90000}}
-                 (persistance/db-team-clocks s leader))
-              "A second open changes nothing"))))
-
-(defdescribe improve-table-drop-test
-             (it "drops the Improve tables and their indexes that an older store kept"
-                 (let [s
-                       (h/store)
-
-                       ds
-                       (:datasource s)]
-
-                   (jdbc/execute! ds ["CREATE TABLE improve (entry_id INTEGER PRIMARY KEY)"])
-                   (jdbc/execute! ds ["CREATE INDEX idx_improve_entry ON improve(entry_id)"])
-                   (jdbc/execute! ds
-                                  [(str "CREATE TABLE improve_record (id INTEGER PRIMARY KEY,"
-                                        " entry_id INTEGER REFERENCES improve(entry_id))")])
-                   (jdbc/execute! ds ["PRAGMA user_version = 3"])
-                   (rewrite-older-store! ds)
-                   (expect (= (rewrite-count) (user-version s)))
-                   (expect (= [] (improve-schema-names s))))))
-
-(defdescribe council-machine-table-drop-test
-             (it "drops the council_machine table of the removed Council Rooms"
-                 (let [s
-                       (h/store)
-
-                       ds
-                       (:datasource s)]
-
-                   (jdbc/execute! ds
-                                  [(str "CREATE TABLE council_machine (id INTEGER PRIMARY KEY,"
-                                        " name TEXT NOT NULL, updated_at INTEGER NOT NULL)")])
-                   (jdbc/execute! ds ["INSERT INTO council_machine VALUES (1, 'desk', 0)"])
-                   (jdbc/execute! ds ["PRAGMA user_version = 4"])
-                   (rewrite-older-store! ds)
-                   (expect (= (rewrite-count) (user-version s)))
-                   (expect (= []
-                              (raw-query s
-                                         {:select [:name]
-                                          :from :sqlite_master
-                                          :where [:= :tbl_name "council_machine"]}))))))
 
 ;; ─── projects (cross-channel) + movable project sessions + ownership (V6/V7) ───
 
@@ -4913,21 +4316,6 @@
       ;; the workspace follows the folder
       (expect (= {:repo-id "vis-new" :root "/new/vis"} (ws trunk)))
       (expect (= {:repo-id "x" :root "/old/x"} (ws other)))))
-  (it "names a path-named project by its folder when the store opens"
-      (let [s
-            (h/store)
-
-            legacy
-            (persistance/db-create-project! s {:name "/old/vis" :workspace-root "/old/vis"})
-
-            named
-            (persistance/db-create-project! s {:name "Main app" :workspace-root "/old/app"})
-
-            _
-            ((private-core-fn "install-schema!") (:datasource s))]
-
-        (expect (= "vis" (:name (persistance/db-get-project s (:id legacy)))))
-        (expect (= "Main app" (:name (persistance/db-get-project s (:id named)))))))
   (it
     "keeps project sessions MOVABLE via project_position"
     (let [s
@@ -6275,13 +5663,12 @@
 
 (defdescribe
   usage-tool-rollup-is-decoded-once-test
-  "Tool and fold counts come from each iteration's Nippy `tool_calls` BLOB. A turn
+  "Tool and fold counts come from each iteration's compressed `tool_calls` BLOB. A turn
    start and every companion session-row expand read them, and a thaw of the whole
    history cost ~200 ms on a 2 900-call session. The writer stores the counts in
-   columns. A row from an earlier Vis has NULL counts: one read thaws it, writes the
-   counts back, and no later read thaws it again."
+   columns, so a usage read does not decode tool calls."
   (it
-    "sums stored counts and thaws a row without counts only one time"
+    "sums stored counts without decoding tool calls"
     (let [s
           (h/store)
 
@@ -6340,72 +5727,12 @@
         (expect (= 3 (:fold-count u)))
         (expect (= 3 (folds)))
         (expect (= 0 @decodes)))
-      ;; A row that an earlier Vis wrote has no counts.
-      (raw-query s
-                 {:update :session_turn_iteration
-                  :set {:tool_call_count nil :tool_failure_count nil :fold_count nil}
-                  :where [:= :id (str old-id)]})
-      (let [u (stats)]
-        (expect (= [6 2 3] [(:tool-call-count u) (:tool-failure-count u) (:fold-count u)]))
-        (expect (= 1 @decodes))
-        (expect (= u (stats)))
-        (expect (= 3 (folds)))
-        (expect (= 1 @decodes)))
       (expect (= [{:tool_call_count 3 :tool_failure_count 1 :fold_count 2}]
                  (raw-query s
                             {:select [:tool_call_count :tool_failure_count :fold_count]
                              :from [:session_turn_iteration]
-                             :where [:= :id (str old-id)]})))))
-  (it
-    "counts a row that another reader fills while this read runs"
-    (let [s
-          (h/store)
+                             :where [:= :id (str old-id)]}))))))
 
-          sid
-          (h/store-session! s {:channel :api :title "race"})
-
-          tid
-          (persistance/db-store-session-turn! s {:parent-session-id (str sid) :user-request "one"})
-
-          id
-          (h/store-iteration! s
-                              {:session-turn-id tid
-                               :status :done
-                               :code "fold"
-                               :forms [{:vis/tool-name "fold" :vis/fold-count 5}]})
-
-          query-var
-          (resolve 'com.blockether.vis.internal.persistance.sqlite.core/query!)
-
-          query
-          @query-var
-
-          filled?
-          (atom false)]
-
-      (raw-query s
-                 {:update :session_turn_iteration
-                  :set {:tool_call_count nil :tool_failure_count nil :fold_count nil}
-                  :where [:= :id (str id)]})
-      (expect (= 5
-                 (with-redefs-fn {query-var (fn [db q]
-                                              (let [rows (query db q)]
-                                                ;; The other reader writes the counts back
-                                                ;; after the first statement of this read.
-                                                (when (compare-and-set! filled? false true)
-                                                  (raw-query s
-                                                             {:update :session_turn_iteration
-                                                              :set {:tool_call_count 1
-                                                                    :tool_failure_count 0
-                                                                    :fold_count 5}
-                                                              :where [:= :id (str id)]}))
-                                                rows))}
-                   #(persistance/db-session-fold-count s (str sid)))))
-      (expect (true? @filled?)))))
-
-;; Regression, issue #38: the usage card reported only the surviving summary
-;; after a broader fold superseded earlier breadcrumbs, not every successful
-;; fold in the transcript.
 (defdescribe
   usage-fold-count-reads-transcript-test
   "Folds are a whole-session usage fact, so the count comes from engine-recorded
@@ -6747,7 +6074,7 @@
           (long (private-core-fn "wal-size-limit-bytes"))
 
           wal
-          (fs/path dir "vis.db-wal")
+          (fs/path dir "store.db-wal")
 
           chunk
           (* 256 1024)
@@ -6791,8 +6118,9 @@
             (persistance/db-store-session-turn! s {:parent-session-id sid :user-request "one"})
             (expect (= 1 (get-in (persistance/db-session-turn-stats s) [(str sid) :turn-count])))
             (persistance/db-list-sessions s :all)
-            (with-open [other (java.sql.DriverManager/getConnection
-                                (str "jdbc:sqlite:" dir "/vis.db"))]
+            (with-open [other (.getConnection ^javax.sql.DataSource
+                                                ((private-core-fn "raw-sqlite-datasource")
+                                                 (str "jdbc:sqlite:" dir "/store.db") true))]
               (jdbc/execute! other
                              ["UPDATE session_soul SET claimed_at = 1 WHERE id = ?" (str sid)])
               (jdbc/execute! other ["UPDATE session_state SET title = 'renamed elsewhere'"])
@@ -7120,30 +6448,3 @@
           (expect (= 300 (:last-request-tokens (usage fork t4))))
           (tokens! t4 700)
           (expect (= {:last-request-tokens 700 :last-request-turn-id t4} (usage fork "none")))))))
-
-(defdescribe council-workspace-id-migration-test
-  (it "keeps Council entries and pings when a stored or returning workspace gets its JSON group"
-      (let [store (h/store)
-            known "/tmp/workspace with spaces/known"
-            returning "/tmp/workspace with spaces/returning"
-            legacy (fn [root] (str "workspace:" (util/sha256-hex (pr-str ["local" root]))))
-            add-workspace! (fn [root]
-                             (persistance/db-workspace-insert! store {:root root :repo-id "repo"}))]
-        (add-workspace! known)
-        (doseq [[entry root] [[1 known] [2 returning]]]
-          (let [old-id (legacy root)]
-            (raw-query store {:insert-into :council_entry
-                              :values [{:id entry :group_id old-id :author_sid "sender"
-                                        :activation_id "run" :title "Task" :content "Check"
-                                        :created_at 1 :idempotency_key (str entry) :fingerprint "old"}]})
-            (raw-query store {:insert-into :council_ping
-                              :values [{:entry_id entry :group_id old-id :recipient_sid "recipient"
-                                        :activation_id "run"}]})))
-        (let [entries #(raw-query store {:select [:group_id] :from :council_entry :order-by [:id]})
-              pings #(raw-query store {:select [:group_id] :from :council_ping :order-by [:entry_id]})
-              current #(persistance/council-workspace-id "local" %)]
-          ((private-core-fn "store-council-workspaces!") (:datasource store))
-          (expect (= [{:group_id (current known)} {:group_id (legacy returning)}] (entries) (pings)))
-          (add-workspace! returning)
-          ((private-core-fn "store-council-workspaces!") (:datasource store))
-          (expect (= [{:group_id (current known)} {:group_id (current returning)}] (entries) (pings)))))))

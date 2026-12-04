@@ -1,6 +1,5 @@
 (ns com.blockether.vis.internal.gateway.host-recovery-test
-  (:require [clojure.java.io :as io]
-            [clojure.string :as str]
+  (:require
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.activity.block :as block]
             [com.blockether.vis.internal.activity.event :as event]
@@ -14,9 +13,7 @@
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.test-temp :as test-temp]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
-  (:import [java.util.concurrent Future TimeUnit]
-           [org.flywaydb.core Flyway]
-           [org.sqlite SQLiteDataSource]))
+  (:import [java.util.concurrent Future TimeUnit]))
 
 (set-ns-context!
   [(around-each [f]
@@ -136,27 +133,3 @@
               (expect (empty? (ps/db-task-intents db)))))
           (finally (swap! @#'state/registry dissoc sid)
                    (swap! @#'task/sessions dissoc sid))))))
-
-(defdescribe host-recovery-schema-upgrade-test
-  (it "opens an older V1 store and adds Task intents and Activity owners"
-      (let [dir (test-temp/temp-dir "host-recovery-old-schema")
-            file (io/file dir "vis.db")
-            prior (-> (slurp (io/resource "db/sqlite/migration/V1__schema.sql"))
-                      (str/replace "  host_task_number INTEGER NOT NULL DEFAULT 0,\n" "")
-                      (str/replace #"(?s)-- Keep the last Task row.*?PRIMARY KEY \(session_id, task_id\)\n\);\n\n" "")
-                      (str/replace ",\n  owner_pid INTEGER,\n  owner_started_at INTEGER\n);\nCREATE INDEX idx_activity_history_session"
-                                   "\n);\nCREATE INDEX idx_activity_history_session"))
-            ds (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" file)))]
-        (spit (io/file dir "V1__schema.sql") prior)
-        (-> (Flyway/configure)
-            (.dataSource ds)
-            (.locations (into-array String [(str "filesystem:" dir)]))
-            (.mixed true)
-            (.load)
-            (.migrate))
-        (let [db (ps/db-create-connection! (str dir))]
-          (try (let [sid (str (h/store-session! db {:channel :api}))]
-                 (expect (= 1 (ps/db-task-reserve! db sid dead-owner 1 (fn [n] {:id (str "t" n)}))))
-                 (expect (= [{:id "t1"}] (mapv :payload (ps/db-task-intents db))))
-                 (expect (empty? (ps/db-activity-running-owners db))))
-               (finally (ps/db-dispose-connection! db)))))))

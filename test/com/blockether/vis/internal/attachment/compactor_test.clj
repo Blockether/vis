@@ -7,8 +7,6 @@
             [com.blockether.vis.internal.attachment.image-convert :as image-convert]
             [com.blockether.vis.internal.attachment.storage :as as]
             [com.blockether.vis.internal.persistance.core :as persistance]
-            [com.blockether.vis.internal.persistance.sqlite.core :as sqlite-core]
-            [com.blockether.vis.internal.persistance.sqlite.migration :as migration]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [lazytest.core :refer [defdescribe expect it]])
   (:import (java.io ByteArrayOutputStream DataOutputStream)
@@ -302,57 +300,9 @@
 
         (expect (= {:rows 1 :more? true} (compactor/drain! s 0)))
         (expect (= {:rows 1 :more? false} (compactor/drain! s)))))
-  (it "compacts the payloads that an older store kept without a codec"
-      (let [s
-            (h/store)
-
-            _
-            (stored-turn! s [["text/html" page]])
-
-            ds
-            (:datasource s)
-
-            rewrites
-            @#'sqlite-core/store-rewrites]
-
-        (h/raw-query s {:update :session_attachment :set {:compaction_pending 0}})
-        (h/raw-query s
-                     {:raw (str "PRAGMA user_version = "
-                                (.indexOf ^java.util.List rewrites
-                                          @#'sqlite-core/queue-attachment-compaction!))})
-        (#'sqlite-core/rewrite-older-store! ds)
-        (expect (= {:rows 1 :more? false} (compactor/drain! s)))
-        (expect (= "zstd" (:storage_codec (first (rows s)))))))
-  (it "queues again a compressible payload that a native build left raw, and no picture"
-      (let [s
-            (h/store)
-
-            _
-            (stored-turn! s [["text/html" page] ["image/png" (gradient-png)]])
-
-            rewrites
-            @#'sqlite-core/store-rewrites]
-
-        (h/raw-query s {:update :session_attachment :set {:compaction_pending 0}})
-        (h/raw-query s
-                     {:raw (str "PRAGMA user_version = "
-                                (.indexOf ^java.util.List rewrites @#'sqlite-core/requeue-unpacked-attachments!))})
-        (#'sqlite-core/rewrite-older-store! (:datasource s))
-        (expect (= {"text/html" 1 "image/png" 0}
-                   (into {}
-                         (map (juxt :media_type :compaction_pending))
-                         (h/raw-query s
-                                      {:select [:media_type :compaction_pending] :from :session_attachment}))))))
   (it "stores the length of the bytes as the size, not the size that the caller declared"
-      (let [s
-            (h/store)
-
-            cid
-            (h/store-session! s {:channel :cli})
-
-            rewrites
-            @#'sqlite-core/store-rewrites]
-
+      (let [s (h/store)
+            cid (h/store-session! s {:channel :cli})]
         (persistance/db-store-session-turn!
           s
           {:parent-session-id cid
@@ -361,52 +311,7 @@
                           :media-type "audio/wav"
                           :size 50331649
                           :base64 (.encodeToString (Base64/getEncoder) (ascii "RIFF!"))}]})
-        (expect (= [5] (mapv :size_bytes (h/raw-query s {:select [:size_bytes] :from :session_attachment}))))
-        ;; An older writer kept the declared size.
-        (h/raw-query s {:update :session_attachment :set {:size_bytes 50331649}})
-        (h/raw-query s
-                     {:raw (str "PRAGMA user_version = "
-                                (.indexOf ^java.util.List rewrites @#'sqlite-core/store-attachment-lengths!))})
-        (#'sqlite-core/rewrite-older-store! (:datasource s))
         (expect (= [5] (mapv :size_bytes (h/raw-query s {:select [:size_bytes] :from :session_attachment}))))))
-  (it "moves the payload of an older store to the last column and keeps each row"
-      (let [s
-            (h/store)
-
-            columns
-            #(mapv :name (h/raw-query s {:raw "SELECT name FROM pragma_table_info('session_attachment')"}))
-
-            indexes
-            #(set (map :name
-                       (h/raw-query s
-                                    {:raw (str "SELECT name FROM sqlite_master WHERE type = 'index'"
-                                               " AND tbl_name = 'session_attachment' AND sql IS NOT NULL")})))
-
-            held
-            (indexes)
-
-            rewrites
-            @#'sqlite-core/store-rewrites
-
-            due
-            (.indexOf ^java.util.List rewrites @#'sqlite-core/move-attachment-bytes-last!)]
-
-        ;; An older store: a column that SQLite added after the payload.
-        (h/raw-query s {:raw "ALTER TABLE session_attachment DROP COLUMN reference"})
-        (h/raw-query s {:raw "ALTER TABLE session_attachment ADD COLUMN reference TEXT"})
-        (stored-turn! s [["text/html" page]])
-        (h/raw-query s {:update :session_attachment :set {:reference "[FILE #1]"}})
-        (expect (= "reference" (peek (columns))))
-        (h/raw-query s {:raw (str "PRAGMA user_version = " due)})
-        (with-redefs-fn {#'migration/reorder-space? (constantly false)}
-          #(#'sqlite-core/rewrite-older-store! (:datasource s)))
-        (expect (= "reference" (peek (columns))))
-        (expect (= due (:user_version (first (h/raw-query s {:raw "PRAGMA user_version"})))))
-        (#'sqlite-core/rewrite-older-store! (:datasource s))
-        (expect (= "bytes" (peek (columns))))
-        (expect (= held (indexes)))
-        (expect (= "[FILE #1]" (:reference (first (h/raw-query s {:select [:reference] :from :session_attachment})))))
-        (expect (Arrays/equals ^bytes page (read-back s (:id (first (rows s))))))))
   (it "keeps bytes that changed while the compactor worked on them"
       (let [s
             (h/store)
@@ -468,35 +373,4 @@
         (expect (Arrays/equals memo (read-back s id)))
         (expect (= ["audio/mpeg" 2.0 [5]]
                    ((juxt :media-type :duration :peaks) (persistance/db-read-attachment s id))))))
-  (it "lets a recording that an older compactor kept wait for one more pass"
-      (let [s (h/store)
-            memo (ascii (apply str (repeat 4096 "memo")))
-            _ (stored-turn! s [["audio/mp4" memo] ["text/html" page]])]
-        (h/raw-query s {:update :session_attachment :set {:compaction_pending 0}})
-        (h/raw-query s
-                     {:raw (str "PRAGMA user_version = "
-                                (.indexOf ^java.util.List @#'sqlite-core/store-rewrites
-                                          @#'sqlite-core/queue-unmeasured-recordings!))})
-        (#'sqlite-core/rewrite-older-store! (:datasource s))
-        (expect (= {"audio/mp4" 1 "text/html" 0}
-                   (into {}
-                         (map (juxt :media_type :compaction_pending))
-                         (h/raw-query s
-                                      {:select [:media_type :compaction_pending]
-                                       :from :session_attachment})))))))
-
-(defdescribe
-  upload-kind-rewrite-test
-  (it "gives each file that a person sent in an older store its own kind"
-      (let [s (h/store)
-            memo (ascii (apply str (repeat 4096 "memo")))
-            _ (stored-turn! s [["audio/mp4" memo] ["application/pdf" page] ["image/png" page]])]
-        (h/raw-query s
-                     {:raw (str "PRAGMA user_version = "
-                                (.indexOf ^java.util.List @#'sqlite-core/store-rewrites
-                                          @#'sqlite-core/store-upload-kinds!))})
-        (#'sqlite-core/rewrite-older-store! (:datasource s))
-        (expect (= {"audio/mp4" "file" "application/pdf" "doc" "image/png" "image"}
-                   (into {}
-                         (map (juxt :media_type :kind))
-                         (h/raw-query s {:select [:media_type :kind] :from :session_attachment})))))))
+)

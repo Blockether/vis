@@ -371,7 +371,7 @@ import sys
 from pathlib import Path
 args = sys.argv[1:]
 root = Path(os.environ['VIS_DB_PATH'])
-with sqlite3.connect((root / 'vis.db').as_uri() + '?mode=ro', uri=True) as db:
+with sqlite3.connect((root / 'store.db').as_uri() + '?mode=ro', uri=True) as db:
     assert db.execute('select count(*) from session_turn_soul').fetchone() == (16,)
 assert Path(os.environ['VIS_HOME']).parent == root.parent
 assert 'VIS_GATEWAY_URL' not in os.environ

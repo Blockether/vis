@@ -1,7 +1,7 @@
 (ns com.blockether.vis.internal.session.snapshot
   "The `.vissnap` session snapshot file (#405). Any program can read the JSON manifest and payload.
 
-   Layout, format version 2:
+   Layout, format version 3:
 
      magic        8 bytes, `VISSNAP` and a zero byte
      version      4 bytes, big-endian
@@ -18,7 +18,6 @@
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.session.runtime :as session-runtime]
             [com.blockether.vis.internal.util :as util]
-            [com.blockether.vis.internal.persistance.sqlite.legacy-codec :as legacy-codec]
             [com.blockether.vis.internal.storage-codec :as storage-codec])
   (:import (java.nio ByteBuffer)
            (java.nio.charset StandardCharsets)
@@ -28,7 +27,7 @@
 
 (def ^:private magic (.getBytes "VISSNAP\u0000" StandardCharsets/US_ASCII))
 
-(def ^:const format-version 2)
+(def ^:const format-version 3)
 
 (def ^:private ^:const header-bytes "Magic, version and manifest length." 16)
 
@@ -232,8 +231,9 @@
     (when (> version (long format-version))
       (throw (ex-info (str "This session snapshot needs a newer Vis: format version " version)
                       {:type :session/unsupported-version :format-version version})))
-    (when-not (or (= 1 version) (= format-version version))
-      (invalid! (str "Unsupported session snapshot format version " version)))
+    (when (< version (long format-version))
+      (throw (ex-info "This session snapshot is too old for this Vis."
+                      {:type :session/unsupported-version :format-version version})))
     (when (or (neg? length)
               (> length (long max-manifest-bytes))
               (> (+ (long header-bytes) length) (alength data)))
@@ -290,7 +290,7 @@
   (when (> (alength data) (long (max-bytes)))
     (throw (ex-info "The session snapshot exceeds the size limit"
                     {:type :session/snapshot-too-large :bytes (alength data) :limit (max-bytes)})))
-  (let [{:keys [manifest offset version]}
+  (let [{:keys [manifest offset]}
         (parts data)
 
         payload
@@ -298,9 +298,7 @@
 
     (when-not (= (get manifest "payload_sha256") (util/sha256-hex payload))
       (invalid! "The session snapshot payload does not match its digest"))
-    (let [tree (try (if (= 1 version)
-                      (legacy-codec/read-snapshot payload)
-                      (storage-codec/decode payload (max-bytes)))
+    (let [tree (try (storage-codec/decode payload (max-bytes))
                     (catch Exception e
                       (throw (ex-info "The session snapshot payload is damaged or has an unknown value"
                                       {:type :session/invalid-snapshot} e))))]

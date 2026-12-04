@@ -10,7 +10,8 @@
 
 (defn- write-json [value] (json/write-json-str value :escape-slash false :escape-unicode false))
 
-(defn- json-value
+(defn normalize
+  "Convert a value to plain JSON types without changing its meaning."
   [x]
   (cond (map? x) (reduce-kv (fn [m k v]
                               (let [key (object-key k)]
@@ -18,14 +19,14 @@
                                   (throw (ex-info "Two object keys have the same JSON spelling"
                                                   {:type
                                                    :persistance/aggregate-json-key-conflict})))
-                                (assoc m key (json-value v))))
+                                (assoc m key (normalize v))))
                             (sorted-map)
                             x)
         (set? x) (->> x
-                      (map json-value)
+                      (map normalize)
                       (sort-by write-json)
                       vec)
-        (sequential? x) (mapv json-value x)
+        (sequential? x) (mapv normalize x)
         (or (keyword? x) (symbol? x) (char? x) (uuid? x)) (->kw x)
         (or (and (float? x) (not (Double/isFinite (double x)))) (ratio? x))
         (throw (ex-info "This number has no exact JSON representation"
@@ -37,7 +38,7 @@
 (defn encode
   "Write JSON with plain keyword names and sorted object keys."
   [value]
-  (write-json (json-value value)))
+  (write-json (normalize value)))
 
 (defn decode
   "Read JSON without changing strings to keywords."

@@ -265,13 +265,7 @@
       (expect (old-revision? (read-back! "cut" "cut-reader" (constantly nil))))
       (expect (old-revision? (read-back! "cut-fork" "cut-fork-reader" (constantly nil)))))
 
-  (it "restores legacy source and spills before the first new save"
-      (let [dir (io/file (paths/sandbox-spill-dir "legacy"))
-            [{:keys [name kind size digest]}] (:spill (snapshot "old"))]
-        (paths/spit-private! (paths/sandbox-defs-file "legacy") (:text (snapshot "old")))
-        (paths/spit-private! (io/file dir "index.json")
-                             (util/json-str {name {"kind" kind "size" size "digest" digest}}))
-        (paths/spit-private! (io/file dir (str digest ".bin")) "old")
-        (expect (old-revision? (read-back! "legacy" "restore-legacy" (constantly nil))))
-        (io/delete-file (paths/sandbox-defs-file "legacy"))
-        (expect (old-revision? (read-back! "legacy" "restore-import" (constantly nil)))))))
+  (it "does not restore or convert old source files"
+      (paths/spit-private! (paths/sandbox-defs-file "legacy") (:text (snapshot "old")))
+      (expect (nil? (env/restore-session-defs! "restore-legacy" "legacy")))
+      (expect (nil? (get (checkpoint/read-catalog "legacy") "live")))))

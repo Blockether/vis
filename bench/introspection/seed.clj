@@ -7,7 +7,7 @@
             [com.blockether.vis.internal.content :as content]
             [com.blockether.vis.internal.persistance.core :as ps]
             [com.blockether.vis.internal.persistance.sqlite.core :as sql]
-            [taoensso.nippy :as nippy]))
+            [com.blockether.vis.internal.storage-codec :as storage-codec]))
 
 (def sid "10200000-0000-4000-8000-000000000001")
 (def peer "10200000-0000-4000-8000-000000000002")
@@ -71,12 +71,12 @@
              :llm_assistant_prose (if (= i 3) final "Draft verdict: provisional-reject")
              :input_tokens 500 :input_regular_tokens 400 :input_cache_read_tokens 100 :output_tokens 40
              :request_health (when (and (= kind "block") (= n 2) (= i 2))
-                               (nippy/freeze {:counted-projection :prepared-request
+                               (storage-codec/encode {:counted-projection :prepared-request
                                               :estimated-input-tokens 490
                                               :breakdown [{:label "Vis core system prompt" :tokens 300}
                                                           {:label "Built-in tools and rules" :tokens 190}]}))
              :code (if (= i 3) "" "print('verification generated')")
-             :tool_calls (when (< i 3) (nippy/freeze [{:src "print('verification generated')"
+             :tool_calls (when (< i 3) (storage-codec/encode [{:src "print('verification generated')"
                                                        :tool-name "py3" :stdout body :success? true}]))}))))
 
 (def ^:private long-answer? (= "long" (System/getenv "VIS_BENCH_ANSWER")))

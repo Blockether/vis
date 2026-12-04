@@ -65,7 +65,6 @@
           adapter (get compiled id)]
       (or (when (= digest (get-in active [id :digest])) (get active id))
           (get variants [id digest])
-          (get-in @*boot-view* [:upgrades [id digest]])
           (when (satisfies? runtime/ArtifactVariants adapter)
             (let [ref (artifact/claim! store id digest nil)]
               (try
@@ -77,17 +76,11 @@
                 (catch Throwable t
                   (try (artifact/release! store ref)
                        (catch Throwable release (.addSuppressed t release)))
-                  (if (= :runtime/legacy-package (:type (ex-data t)))
-                    (when-let [selected (get active id)]
-                      (let [ready (assoc selected :upgrade-from babashka/legacy-state-format)]
-                        (swap! *boot-view* assoc-in [:upgrades [id digest]] ready)
-                        ready))
-                    (throw t))))))))))
+                   (throw t)))))))))
 
 (defn session-binding!
   "Resolve the pin of an existing session or select a binding for a new session.
-   Replace a legacy Babashka worker with the current worker. Keep the durable pin
-   as a way to identify old sessions. Digests do not cross the public API."
+   Digests do not cross the public API."
   [id digest]
   (if digest
     (or (restore-variant! id digest)

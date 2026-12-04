@@ -11,7 +11,6 @@ import {
   type ReactNode,
 } from 'react';
 import type { GatewayConn } from '../lib/types';
-import { storeMigrationText } from '../lib/store-migration';
 import { useClock } from '../lib/clock';
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import { parsePairing, parsePairingUrl } from '../lib/pairing';
@@ -89,7 +88,7 @@ const PROBE_INTERVAL_MS = 6000;
  */
 const HEALTH_FRESH_MS = PROBE_INTERVAL_MS + PROBE_TIMEOUT_MS;
 
-export type GwState = 'checking' | 'online' | 'offline' | 'auth' | 'migrating';
+export type GwState = 'checking' | 'online' | 'offline' | 'auth';
 
 export interface GwHealth {
   state: GwState;
@@ -131,9 +130,7 @@ async function probeOnce(conn: GatewayConn): Promise<{ state: GwState; why?: str
   const ctrl = new AbortController();
   const deadline = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
   try {
-    const health = await new GatewayClient(conn).health(ctrl.signal);
-    if (health.status === 'migrating')
-      return { state: 'migrating', why: storeMigrationText(health.migration) };
+    await new GatewayClient(conn).health(ctrl.signal);
     return { state: 'online' };
   } catch (e) {
     if (e instanceof GatewayError) {
@@ -293,8 +290,6 @@ function healthView(h?: GwHealth): GwHealthView {
         why,
         textClass: 'text-dialog-hint',
       };
-    case 'migrating':
-      return { state, label: why ?? 'Updating store', textClass: 'text-dialog-hint' };
     case 'offline':
       return {
         state,
@@ -761,7 +756,7 @@ export function MachineRows({
                     {!isOnline && (
                       <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
                         <Text variant="meta" tone="inherit">
-                          ({hv.state === 'migrating' ? hv.label : hv.label.toLowerCase()})
+                          ({hv.label.toLowerCase()})
                         </Text>
                       </span>
                     )}

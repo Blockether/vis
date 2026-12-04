@@ -453,7 +453,7 @@ class VisAgent(BaseAgent):
             evidence = capture(
                 session_id,
                 home,
-                runtime / "vis.mdb" / "vis.db",
+                runtime / "vis.mdb" / "store.db",
                 include_handoff=self.include_handoff_evidence,
             )
             (self.logs_dir / TASK_EVIDENCE_FILE).write_text(json.dumps(evidence) + "\n")

@@ -461,7 +461,7 @@
 ;; (`extension/*current-environment*`, installed by `extension/with-context`);
 ;; a context without :db-info (outside a session, or a session whose env
 ;; carries none) falls back to the process-wide shared DB connection (the same
-;; vis.db sessions use) — all :global scope needs. The store writes values as JSON.
+;; the session store uses) — all :global scope needs. The store writes values as JSON.
 
 (def ^:private state-kind "py-state")
 

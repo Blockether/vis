@@ -3,7 +3,6 @@
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.persistance.sqlite.core :as sqlite]
-            [com.blockether.vis.internal.persistance.sqlite.migration :as migration]
             [com.blockether.vis.test-temp :as test-temp]
             [lazytest.core :refer [defdescribe expect it]]
             [next.jdbc :as jdbc]
@@ -91,27 +90,6 @@
         (expect (= small (cache [nil :b] nil))))))
 
 (defdescribe settled-turn-row-revisions
-  (it "does not replay the Activity rows the store janitor removed"
-      (let [store (h/store)
-            ds (:datasource store)
-            sid (h/store-session! store {:channel :api})
-            env {:session-id sid :db-info store}
-            turn (start-turn! store sid)
-            step (add-step! store turn "output")
-            aid (str (random-uuid))
-            page {:rows [{:name "old row"}]}
-            forms [{:stdout "output" :activity (assoc page :history {:id aid})}]
-            rows #(get-in (into {} (transcript/prior-turn-trailer env nil nil []))
-                          [(str step) :forms-vec 0 :activity :rows])]
-        (db/db-update-session-turn! store turn {:status :done})
-        (jdbc/execute! ds ["UPDATE session_turn_iteration SET tool_calls = ? WHERE id = ?"
-                           (storage-codec/encode forms) (str step)])
-        (expect (= (:rows page) (rows)))
-        (with-redefs-fn {#'sqlite/activity-first-pages (fn [_ _] {aid page})}
-          #(#'sqlite/drop-stored-activity-rows! ds))
-        (expect (nil? (get-in (db/db-list-iterations store [step] {:activity? false})
-                             [(str step) :forms 0 :activity :rows])))
-        (expect (nil? (rows)))))
   (it "reads an in-place edit to an already cached iteration"
       (let [store (h/store)
             sid (h/store-session! store {:channel :api})
@@ -123,7 +101,7 @@
         (db/db-update-session-turn! store turn {:status :done})
         (expect (= "print(1)" (source)))
         (jdbc/execute! (:datasource store) ["UPDATE session_turn_iteration SET code = ? WHERE id = ?"
-                                            "print(2)" (str step)])
+                                            (storage-codec/encode "print(2)") (str step)])
         (expect (= "print(2)" (source)))))
   (it "does not reuse a deleted iteration even when its ID and rowid are reused"
       (let [store (h/store)
@@ -143,50 +121,6 @@
                                 :values [(assoc row :tool_calls (storage-codec/encode [{:stdout "replacement"}]))]})
         (expect (= "replacement" (output))))))
 
-(defdescribe settled-turn-revision-repair
-  (it "rebuilds a legacy revision table and removes retired triggers"
-      (let [store (h/store)
-            ds (:datasource store)
-            sid (h/store-session! store {:channel :api})
-            turn (start-turn! store sid)]
-        (doseq [operation ["insert" "update" "delete"]]
-          (jdbc/execute! ds [(str "DROP TRIGGER trg_session_turn_replay_revision_" operation)]))
-        (jdbc/execute! ds ["DROP TABLE session_turn_replay_revision"])
-        (jdbc/execute! ds ["CREATE TABLE session_turn_replay_revision (turn_state_id TEXT PRIMARY KEY, revision TEXT NOT NULL)"])
-        (jdbc/execute! ds [(str "CREATE TRIGGER trg_session_turn_replay_revision_retired "
-                               "AFTER UPDATE ON session_turn_iteration BEGIN SELECT 1; END")])
-        (migration/migrate! ds ["classpath:db/sqlite/migration"])
-        (let [revisions #(jdbc/execute! ds ["SELECT id, revision FROM session_turn_replay_revision ORDER BY id"])
-              seed (revisions)]
-          (expect (= 1 (count seed)))
-          (expect (= -1 (:session_turn_replay_revision/id (first seed))))
-          (expect (empty? (jdbc/execute! ds ["SELECT name FROM sqlite_master WHERE name = ?"
-                                           "trg_session_turn_replay_revision_retired"])))
-          (migration/migrate! ds ["classpath:db/sqlite/migration"])
-          (expect (= seed (revisions)))
-          (add-step! store turn "fresh step")
-          (expect (= 2 (count (revisions)))))))
-  (it "changes the seed when migration restores a missing revision trigger"
-      (let [store (h/store)
-            ds (:datasource store)
-            sid (h/store-session! store {:channel :api})
-            env {:session-id sid :db-info store}
-            turn (start-turn! store sid)
-            step (add-step! store turn "output")
-            source #(get-in (into {} (transcript/prior-turn-trailer env nil nil []))
-                            [(str step) :forms-vec 0 :src])]
-        (db/db-update-session-turn! store turn {:status :done})
-        ;; Simulate an untouched iteration from before this migration.
-        (jdbc/execute! ds ["DELETE FROM session_turn_replay_revision WHERE id <> -1"])
-        (expect (= "print(1)" (source)))
-        (jdbc/execute! ds ["DROP TRIGGER trg_session_turn_replay_revision_update"])
-        (jdbc/execute! ds ["UPDATE session_turn_iteration SET code = ? WHERE id = ?"
-                           "print(2)" (str step)])
-        (migration/migrate! ds ["classpath:db/sqlite/migration"])
-        (expect (= "print(2)" (source)))
-        (jdbc/execute! ds ["UPDATE session_turn_iteration SET code = ? WHERE id = ?"
-                           "print(3)" (str step)])
-        (expect (= "print(3)" (source))))))
 
 (defdescribe settled-turn-cache-map-key-limit
   (it "counts strings nested in map keys toward the per-turn limit"
@@ -238,7 +172,7 @@
                              (fn [tx ids]
                                (let [metadata (read-meta tx ids)]
                                  (jdbc/execute! ds ["UPDATE session_turn_iteration SET code = ? WHERE id IN (?, ?)"
-                                                    "print(2)" (str hit) (str miss)])
+                                                    (storage-codec/encode "print(2)") (str hit) (str miss)])
                                  metadata))
                              db/db-list-iterations
                              (fn [tx ids opts]

@@ -3,10 +3,10 @@
             [com.blockether.vis.internal.persistance.core :as ps]
             [com.blockether.vis.internal.persistance.sqlite.core :as sql]
             [com.blockether.vis.internal.session.agents]
-            [taoensso.nippy :as nippy]))
+            [com.blockether.vis.internal.storage-codec :as storage-codec]))
 
 (defn- request [row]
-  (let [health (nippy/thaw (:request_health row))]
+  (let [health (storage-codec/decode (:request_health row))]
     (when (number? (:estimated-input-tokens health))
       {:projection (:counted-projection health)
        :input (:estimated-input-tokens health)

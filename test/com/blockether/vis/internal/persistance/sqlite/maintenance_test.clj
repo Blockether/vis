@@ -1,6 +1,5 @@
 (ns com.blockether.vis.internal.persistance.sqlite.maintenance-test
-  "The space reclaim: an old store gets one converting rewrite, and each later
-   freelist goes back in short chunks that writers can pass."
+  "Free pages go back in short chunks that writers can pass."
   (:require [com.blockether.vis.internal.janitor :as janitor]
             [com.blockether.vis.internal.persistance.sqlite.maintenance :as maintenance]
             [lazytest.core :refer [defdescribe expect it]]
@@ -17,7 +16,11 @@
         (.getAbsolutePath f)]
 
     (.delete f)
-    [path (doto (org.sqlite.SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" path)))]))
+    (let [ds (doto (org.sqlite.SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" path)))]
+      (with-open [conn (.getConnection ds) stmt (.createStatement conn)]
+        (.executeUpdate stmt "PRAGMA auto_vacuum = INCREMENTAL")
+        (.executeUpdate stmt "CREATE TABLE vacuum_fixture (id INTEGER PRIMARY KEY)"))
+      [path ds])))
 
 (defn- exec!
   [^javax.sql.DataSource ds ^String sql]
@@ -61,7 +64,7 @@
 
 (defn- cleanup!
   [^String path]
-  (doseq [suffix ["" "-wal" "-shm" ".vacuum"]]
+  (doseq [suffix ["" "-wal" "-shm"]]
     (try (.delete (File. (str path suffix))) (catch Throwable _ nil))))
 
 (defdescribe free-space-test
@@ -77,64 +80,19 @@
                           (expect (> (double free-bytes) (* 0.5 (double (long file-bytes))))))
                         (finally (cleanup! path))))))
 
-(defdescribe new-store-test
-             (it "gives a new store incremental vacuum and never rewrites a store with tables"
-                 (let [[path ds]
-                       (wal-store)
-
-                       [old-path old-ds]
-                       (wal-store)]
-
-                   (try (maintenance/use-incremental-vacuum! ds)
-                        (expect (= 2 (:auto-vacuum (maintenance/free-space ds))))
-                        (fill! old-ds 10)
-                        (maintenance/use-incremental-vacuum! old-ds)
-                        (expect (zero? (long (:auto-vacuum (maintenance/free-space old-ds)))))
-                        (finally (cleanup! path) (cleanup! old-path))))))
-
 (defdescribe compact-store-is-left-alone-test
-             (it "a store with nothing to reclaim is never rewritten and leaves no marker"
+             (it "leaves a store with nothing to reclaim alone"
                  (let [[path ds] (temp-store)]
                    (try (fill! ds 200)
                         (let [report (maintenance/maybe-vacuum! ds path {:min-free-bytes 1024})]
                           (expect (false? (:is-vacuumed report)))
-                          (expect (= :compact (:reason report)))
-                          (expect (not (.isFile (File. (str path ".vacuum"))))))
+                          (expect (= :compact (:reason report))))
                         (finally (cleanup! path))))))
 
 (defn- free-pages ^long [ds] (long (:freelist-count (maintenance/free-space ds))))
 
 (defdescribe
   vacuum-test
-  (it "converts an old store with one rewrite, then reclaims each new freelist without one"
-      (let [[path ds]
-            (temp-store)
-
-            opts
-            {:min-free-bytes 1024}]
-
-        (try (fill! ds 2000)
-             (exec! ds "DELETE FROM bulk")
-             (let [before
-                   (.length (File. path))
-
-                   report
-                   (maintenance/maybe-vacuum! ds path opts)]
-
-               (expect (= :vacuumed (:reason report)))
-               ;; The FILE gave the space back, not just the freelist.
-               (expect (< (.length (File. path)) before))
-               (expect (zero? (free-pages ds)))
-               (expect (= 2 (:auto-vacuum (maintenance/free-space ds)))))
-             ;; A new freelist goes back at once, and no full rewrite blocks the writers.
-             (fill! ds 2000)
-             (exec! ds "DELETE FROM bulk")
-             (with-redefs-fn {#'maintenance/vacuum! (fn [_]
-                                                      (throw (ex-info "Full rewrite" {})))}
-               #(expect (= :vacuumed (:reason (maintenance/maybe-vacuum! ds path opts)))))
-             (expect (zero? (free-pages ds)))
-             (expect (not (.exists (File. (str path ".vacuum")))))
-             (finally (cleanup! path)))))
   (it "gives the janitor back after each slice and frees the rest in later passes"
       (let [[path ds]
             (temp-store)
@@ -142,8 +100,7 @@
             opts
             {:min-free-bytes 1024 :slice-ms 0}]
 
-        (try (maintenance/use-incremental-vacuum! ds)
-             (fill! ds 3000)
+        (try (fill! ds 3000)
              (exec! ds "DELETE FROM bulk")
              (let [free
                    (free-pages ds)
@@ -161,45 +118,14 @@
              (finally (cleanup! path))))))
 
 (defdescribe
-  vacuum-disk-space-test
-  (it "leaves a reclaimable store due when there is too little disk space"
-      (let [[path ds] (temp-store)]
-        (try (fill! ds 200)
-             (exec! ds "DELETE FROM bulk")
-             (let [{:keys [file-bytes freelist-count]} (maintenance/free-space ds)
-                   report (maintenance/maybe-vacuum! ds
-                                                     path
-                                                     {:min-free-bytes 1024
-                                                      :usable-space (constantly file-bytes)})]
-
-               (expect (= :low-disk (:reason report)))
-               (expect (= file-bytes (:usable-bytes report)))
-               (expect (= (* 2 file-bytes) (:required-bytes report)))
-               (expect (= freelist-count (:freelist-count (maintenance/free-space ds))))
-               (expect (not (.exists (File. (str path ".vacuum"))))))
-             (finally (cleanup! path)))))
-  (it "does not lock a store that is too large to rewrite inside the busy timeout"
-      (let [[path ds] (temp-store)]
-        (try (fill! ds 200)
-             (exec! ds "DELETE FROM bulk")
-             (let [{:keys [file-bytes freelist-count]} (maintenance/free-space ds)
-                   report (maintenance/maybe-vacuum! ds
-                                                     path
-                                                     {:min-free-bytes 1024
-                                                      :max-file-bytes (dec (long file-bytes))})]
-
-               (expect (= :too-large (:reason report)))
-               (expect (= freelist-count (:freelist-count (maintenance/free-space ds))))
-               (expect (not (.exists (File. (str path ".vacuum"))))))
-             (finally (cleanup! path)))))
+  vacuum-wal-test
   (it "reclaims an incremental store of any size in chunks, without a full rewrite"
       (let [[path ds] (temp-store)]
-        (try (maintenance/use-incremental-vacuum! ds)
-             (fill! ds 3000)
+        (try (fill! ds 3000)
              (exec! ds "DELETE FROM bulk")
              (let [before (.length (File. path))
                    report
-                   (maintenance/maybe-vacuum! ds path {:min-free-bytes 1024 :max-file-bytes 1})]
+                   (maintenance/maybe-vacuum! ds path {:min-free-bytes 1024})]
 
                (expect (= :vacuumed (:reason report)))
                (expect (zero? (long (:freelist-count (maintenance/free-space ds)))))
@@ -235,7 +161,7 @@
                (fill! ds 200)
                (exec! ds "DELETE FROM bulk WHERE id > 10")
                (expect (pos? (.length wal)))
-               (with-redefs-fn {#'maintenance/vacuum! (fn [_]
+               (with-redefs-fn {#'maintenance/incremental-vacuum! (fn [& _]
                                                         (throw (ex-info "Vacuum failed" {})))}
                  #(expect (= :failed
                              (:reason (maintenance/maybe-vacuum! ds path {:min-free-bytes 1024})))))
@@ -299,63 +225,10 @@
 
 (defdescribe
   queued-vacuum-test
-  (it "reclaims the space on the janitor, after the rewrite of the store"
-      (let [[path ds]
-            (temp-store)
-
-            freelist-at-rewrite
-            (atom nil)]
-
-        (try (fill! ds 2000)
-             (exec! ds "DELETE FROM bulk")
-             (let [before
-                   (.length (File. path))
-
-                   lines
-                   (janitor-lines path
-                                  #(maintenance/vacuum-async! ds
-                                                              path
-                                                              {:delay-ms 0
-                                                               :min-free-bytes 1024
-                                                               :before (fn []
-                                                                         (reset! freelist-at-rewrite
-                                                                           (:freelist-count
-                                                                             (maintenance/free-space
-                                                                               ds))))}))]
-
-               (expect (pos? (long @freelist-at-rewrite)))
-               (expect (< (.length (File. path)) before))
-               (expect (= [[::janitor/ran :vacuumed]]
-                          (mapv (juxt :id (comp :reason :result :data)) lines))))
-             (finally (cleanup! path)))))
-  (it "truncates the WAL after a rewrite even when the store does not need a vacuum"
-      (let [[path ^javax.sql.DataSource ds]
-            (wal-store)
-
-            wal
-            (File. (str path "-wal"))]
-
-        (try (with-open [keeper (.getConnection ds)]
-               (with-open [st (.createStatement keeper)]
-                 (.executeUpdate st "CREATE TABLE bulk (id INTEGER PRIMARY KEY, payload BLOB)"))
-               (fill! ds 200)
-               (expect (pos? (.length wal)))
-               (expect (empty? (janitor-lines path
-                                              #(maintenance/vacuum-async! ds
-                                                                          path
-                                                                          {:delay-ms 0
-                                                                           :before (fn []
-                                                                                     (fill! ds 1)
-                                                                                     true)}))))
-               (expect (zero? (.length wal))))
-             (finally (cleanup! path)))))
   ;; Each test store and each short command closes its store before the delay ends.
   (it "leaves a store that closed in the delay alone, without a line"
       (let [[path ds]
-            (temp-store)
-
-            rewrites
-            (atom 0)]
+            (temp-store)]
 
         (try (fill! ds 2000)
              (exec! ds "DELETE FROM bulk")
@@ -368,11 +241,8 @@
                                                               path
                                                               {:delay-ms 0
                                                                :min-free-bytes 1024
-                                                               :open? (constantly false)
-                                                               :before (fn []
-                                                                         (swap! rewrites inc))}))]
+                                                               :open? (constantly false)}))]
 
-               (expect (zero? (long @rewrites)))
                (expect (= before (.length (File. path))))
                (expect (empty? lines)))
              (finally (cleanup! path)))))

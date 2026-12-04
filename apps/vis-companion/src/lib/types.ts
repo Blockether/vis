@@ -1079,15 +1079,8 @@ export interface GatewayProtocol {
   version?: string;
 }
 
-export interface StoreMigration {
-  rows_done: number;
-  rows_total: number | null;
-}
-
-/** `GET /healthz` — always open, so it answers even for a rejected client. */
 export interface GatewayHealth {
   status?: string;
-  migration?: StoreMigration;
   id?: string;
   protocol?: GatewayProtocol;
   /** Name that the operator gave this machine. Absent without a name. */

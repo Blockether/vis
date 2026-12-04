@@ -1,6 +1,5 @@
 (ns worker
   (:require [cheshire.core :as json]
-            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [vis])
@@ -265,31 +264,10 @@
   [{:strs [source values]}]
   (doseq [[nm raw] values]
     (intern guest (symbol nm) (decode-value raw 0 (volatile! 100000))))
-  (if (str/starts-with? source "{\"forms\":")
-    (binding [*ns* guest]
-      (doseq [form (get (json/parse-string source) "forms")]
-        (eval-form (decode-value form 0 (volatile! 100000)))))
-    ;; Old checkpoints keep the helper definitions as guest source text.
-    (read-block source eval-form))
+  (binding [*ns* guest]
+    (doseq [form (get (json/parse-string source) "forms")]
+      (eval-form (decode-value form 0 (volatile! 100000)))))
   nil)
-
-(defn- migrate-value
-  [^String encoded]
-  (try (with-open [r (PushbackReader. (StringReader. (String. (.decode (Base64/getDecoder) encoded) "UTF-8")))]
-         (let [opts {:eof eof}
-               value (edn/read opts r)]
-           (when (and (not (identical? eof value)) (identical? eof (edn/read opts r)))
-             (captured-value value))))
-       (catch Exception _ nil)))
-
-(defn- migrate-checkpoint
-  [values]
-  (reduce-kv (fn [state name encoded]
-               (if-let [[data] (migrate-value encoded)]
-                 (assoc-in state ["values" name] data)
-                 (assoc-in state ["omissions" name] "not_serializable")))
-             {"values" {} "omissions" {}}
-             values))
 
 (def ^:private sdk-state (atom :new))
 
@@ -323,9 +301,6 @@
 
     "restore"
     (restore! code)
-
-    "migrate_checkpoint"
-    (migrate-checkpoint code)
 
     (throw (ex-info "Unknown worker operation." {:op op}))))
 

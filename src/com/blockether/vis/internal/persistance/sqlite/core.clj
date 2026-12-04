@@ -1,6 +1,6 @@
 (ns ^{:clj-kondo/config '{:linters {:unused-public-var {:level :off}}}}
     com.blockether.vis.internal.persistance.sqlite.core
-  "SQLite store - V1 schema implementation.
+  "SQLite store.
 
    Implements the persistence facade's `Store` protocol: `backend`, at the end
    of this file, hands the facade every op through `store-implementation`,
@@ -8,7 +8,7 @@
    `:unused-public-var` for the whole file. The call surface is verified
    through the storage facade tests.
 
-   Tables (V1__schema.sql):
+   Tables (schema.sql):
      session_soul, session_state,
      session_turn_soul, session_turn_state,
      session_turn_iteration, llm_routing_event,
@@ -32,7 +32,7 @@
             [clojure.walk :as walk]
             [com.blockether.vis.internal.persistance.sqlite.aggregate-json :as aggregate-json]
             [com.blockether.vis.internal.persistance.sqlite.maintenance :as maintenance]
-            [com.blockether.vis.internal.persistance.sqlite.migration :as migration]
+            [com.blockether.vis.internal.persistance.sqlite.schema :as schema]
             [com.blockether.vis.internal.attachment.codec :as attachment-codec]
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.storage :as attachment-storage]
@@ -46,10 +46,10 @@
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
             [com.blockether.vis.internal.storage-codec :as storage-codec])
-  (:import (com.zaxxer.hikari HikariConfig HikariDataSource HikariPoolMXBean SQLExceptionOverride
+  (:import (com.blockether.vis.store StoreDataSource)
+           (com.zaxxer.hikari HikariConfig HikariDataSource HikariPoolMXBean SQLExceptionOverride
                               SQLExceptionOverride$Override)
-           (java.io File RandomAccessFile)
-           (java.nio.channels FileLock)
+           (java.io File)
            (java.nio.file Files FileSystems LinkOption Paths)
            (java.nio.file.attribute FileAttribute PosixFilePermissions)
            (java.sql SQLException)
@@ -66,20 +66,10 @@
 (defonce ^:private sqlite-write-lock (Object.))
 
 (defn- run-statement!
-  "Run the statement thunk `run`. On a shared-cache memory store, hold the Vis write lock.
-   There, a writer that overlaps a reader or another writer fails at once with
-   SQLITE_LOCKED, and the busy timeout does not wait. WAL-backed files keep concurrent
-   statements.
-
-   A statement that names a column or a table the store does not have fails with
-   `migration/newer-store-error` when a newer Vis migrated the store (#455)."
+  "Serialize statements on a shared-cache memory store. On disk, WAL and SQLite's
+   busy timeout manage concurrent statements."
   [db-info run]
-  (try (if (= :memory (:mode db-info)) (locking sqlite-write-lock (run)) (run))
-       (catch SQLException e
-         (throw (or (when (re-find #"no such (column|table)" (str (ex-message e)))
-                      (try (migration/newer-store-error (ds db-info) e)
-                           (catch Throwable t (.addSuppressed e t) nil)))
-                    e)))))
+  (if (= :memory (:mode db-info)) (locking sqlite-write-lock (run)) (run)))
 
 (defn- query-sql!
   [db-info statement]
@@ -117,22 +107,32 @@
 
 (defn query-one! [db-info q] (first (query! db-info q)))
 
-(defn execute! [db-info q] (run-statement! db-info #(jdbc/execute! (ds db-info) (sql/format q))))
+(def ^:private encoded-text-columns
+  {:session_turn_soul [:user_request]
+   :session_turn_state [:content_json]
+   :session_turn_iteration [:code :llm_thinking :llm_assistant_prose :llm_assistant_raw]
+   :session_attachment [:transcription]
+   :council_entry [:content]})
 
-(defn- ->segments-json
-  "Timed transcript lines as the JSON its column holds, or nil when a recording has
-   none: `{:start :end :text}` per line, in seconds, which is what a player needs to
-   highlight the sentence that is sounding and to seek to one somebody clicked."
-  [segments]
-  (when (seq segments) (->json (mapv #(select-keys % [:start :end :text]) segments))))
-
-(defn- <-segments-json
-  "The column back as `{:start :end :text}` lines. `<-json` never keywordizes, so the
-   keys are restored HERE rather than at every read site."
+(defn- decode-text-value
+  "Read imported text or decode a frame from a raw store row."
   [value]
-  (not-empty (some->> value
-                      <-json
-                      (mapv #(update-keys % keyword)))))
+  (if (string? value) value (storage-codec/decode value)))
+
+(defn- encode-text-values [columns row]
+  (reduce (fn [row col]
+            (if-let [text (get row col)]
+              (if (string? text) (assoc row col (storage-codec/encode text)) row)
+              row))
+          row columns))
+
+(defn execute! [db-info q]
+  (let [columns (get encoded-text-columns (or (:insert-into q) (:update q)))
+        statement (cond-> q
+                    (and columns (map? (first (:values q))))
+                    (update :values #(mapv (partial encode-text-values columns) %))
+                    (and columns (:set q)) (update :set (partial encode-text-values columns)))]
+    (run-statement! db-info #(jdbc/execute! (ds db-info) (sql/format statement)))))
 
 (defn- ->blob
   "Serialize a value to a versioned JSON frame for a BLOB column."
@@ -143,6 +143,11 @@
   "Read the value in a BLOB column."
   [^bytes bs]
   (storage-codec/decode bs))
+
+(defn- ->segments
+  "Store the start, end and text of each timed transcript line."
+  [segments]
+  (when (seq segments) (->blob (mapv #(select-keys % [:start :end :text]) segments))))
 
 ;; Error translation + bootstrap error normalization
 
@@ -165,32 +170,6 @@
           (>= (count acc) 16) (reverse acc)
           :else (recur (conj acc cur) (.getCause cur) (conj seen cur)))))
 
-(def ^:private migration-checksum-mismatch-user-message
-  (str "Database schema mismatch: the canonical V1 history could not be auto-repaired. "
-       "Flyway repair normally realigns checksum and consolidated-migration metadata while "
-       "preserving every application row; no database content was deleted."))
-
-(defn- migration-checksum-mismatch?
-  "True when any throwable in the causal chain looks like Flyway's
-   migration checksum validation failure."
-  [^Throwable e]
-  (boolean (some (fn [^Throwable t]
-                   (let [^String m (or (ex-message t) "")]
-                     (or (.contains m "Migration checksum mismatch")
-                         (.contains m "Migrations have failed validation"))))
-                 (causal-chain e))))
-
-(defn- maybe-wrap-db-open-error
-  "Normalize known SQLite bootstrap failures into caller-facing user
-   errors. Unknown failures pass through unchanged so fatal startup
-   behavior remains unchanged."
-  [^Throwable e]
-  (if (migration-checksum-mismatch? e)
-    (ex-info migration-checksum-mismatch-user-message
-             {:vis/user-error true :type :vis/db-migration-checksum-mismatch}
-             e)
-    e))
-
 (defn- sqlite-cantopen-message?
   "True when any link in the cause chain looks like a SQLite open failure."
   [^Throwable e]
@@ -211,7 +190,7 @@
           (paths/vis-home)
 
           dbpath
-          (str home "/vis.mdb/vis.db")
+          (str home "/vis.mdb/store.db")
 
           dbdir
           (str home "/vis.mdb")
@@ -231,29 +210,6 @@
           "The file is missing - likely deleted while Vis was running. Restart Vis to recreate it."
           (not (.canWrite dirf)) (str "The directory " dbdir " is not writable by this process.")
           :else "The handle was lost mid-session. Restart Vis to reconnect.")))))
-
-;; Schema install
-;;
-;; The Flyway runner and canonical V*__schema.sql files live in this
-;; package under
-;; `resources/db/sqlite/migration/`. We only point Flyway at that
-;; classpath location. No schema DDL or repair DDL lives in Clojure.
-;; The runner repairs drifted checksums and history left by V2+ files that were
-;; consolidated back into the single canonical V1, and additively tops up columns
-;; a store created by an older canonical V1 is missing (the DDL text still comes
-;; from V1__schema.sql); it never recreates the DB.
-
-(def ^:private MIGRATIONS "classpath:db/sqlite/migration")
-
-(def ^:private project-folder-name-sql
-  "Name each project that carries its whole folder path as its name by the last
-   path segment. A project that a person named keeps its name."
-  "UPDATE project
-   SET name = substr(workspace_root,
-                     length(rtrim(workspace_root, replace(workspace_root, '/', ''))) + 1)
-   WHERE name = workspace_root
-     AND trim(substr(workspace_root,
-                     length(rtrim(workspace_root, replace(workspace_root, '/', ''))) + 1)) <> ''")
 
 (def ^:private activity-search-id-keys
   "Presentation keys whose values are opaque identifiers, not text that a person searches."
@@ -334,51 +290,6 @@
     (into []
           (comp cat (take (inc (long limit))))
           (if (next chunks) (pmap matches chunks) (map matches chunks)))))
-
-(defn- activity-search-column?
-  "True while an older store still has `activity_invocation.search_text`. The column is
-   NOT NULL, so a new row gives it an empty text until `drop-activity-search-text!` drops it."
-  [db-info]
-  (boolean (seq (query-sql! db-info
-                            [(str
-                               "SELECT 1 AS present FROM pragma_table_info('activity_invocation')"
-                               " WHERE name = 'search_text'")]))))
-
-(def ^:private activity-search-blank-sql
-  "Empty the search text of the invocations in one rowid range."
-  (str "UPDATE activity_invocation SET search_text = '' "
-       "WHERE rowid > ? AND rowid <= ? AND search_text <> ''"))
-
-(def ^:private activity-search-blank-rows
-  "Rowids in one short transaction of the search text rewrite."
-  2000)
-
-(defn- drop-activity-search-text!
-  "Drop `activity_invocation.search_text`. Activity search matches the decoded payloads
-   of one history, so the plain copy of each presentation is not necessary: it held
-   2.4 GB of a 17 GB store. The text is emptied first in short transactions, so the
-   DROP that builds the table again holds the write lock for seconds, not for a minute.
-   Answer `:low-disk` when there is no space for that copy."
-  [^DataSource ds]
-  (let [db-info {:datasource ds :conn ds}]
-    (when (activity-search-column? db-info)
-      (let [top (long (or (:top (jdbc/execute-one!
-                                  ds
-                                  ["SELECT max(rowid) AS top FROM activity_invocation"]
-                                  {:builder-fn rs/as-unqualified-lower-maps}))
-                          0))]
-        (loop [after 0]
-          (when (< after top)
-            (let [to (+ after (long activity-search-blank-rows))]
-              (jdbc/execute! ds [activity-search-blank-sql after to])
-              (recur to)))))
-      (migration/drop-column! ds MIGRATIONS "activity_invocation" "search_text"))))
-
-(defn- retired-store-rewrite!
-  "A store rewrite that a later rewrite made unnecessary. It keeps its place in
-   `store-rewrites`, so the count in `PRAGMA user_version` keeps its meaning."
-  [_ds]
-  nil)
 
 (defn- form-with-activity-reference
   "`form` with only the id of its durable Activity history. The history holds the
@@ -539,57 +450,6 @@
                   (update :forms #(mapv hydrate %))))
               iterations)))))
 
-(def ^:private activity-rows-batch-sql
-  "The next batch of iterations with tool calls after a rowid, for the Activity row rewrite."
-  "SELECT rowid AS row_id, tool_calls FROM session_turn_iteration
-   WHERE rowid > ? AND tool_calls IS NOT NULL ORDER BY rowid LIMIT 200")
-
-(def ^:private activity-rows-update-sql
-  "Replace the tool calls of one iteration unless another write changed them."
-  "UPDATE session_turn_iteration SET tool_calls = ? WHERE rowid = ? AND tool_calls = ?")
-
-(defn- drop-stored-activity-rows!
-  "Drop the copy of Activity rows that older stores kept inside each iteration's tool calls.
-   A form keeps its copy unless its history gives back the same rows: older Vis versions
-   grouped and shortened rows differently. Each batch commits, so an interrupted rewrite
-   continues at the next open."
-  [^DataSource ds]
-  (let [opts
-        {:builder-fn rs/as-unqualified-lower-maps}
-
-        db-info
-        {:datasource ds :conn ds}
-
-        stored-aid
-        (fn [form]
-          (when (and (map? form) (contains? (:activity form) :rows))
-            (some-> (get-in form [:activity :history :id])
-                    str)))]
-
-    (loop [after 0]
-      (let [rows (jdbc/execute! ds [activity-rows-batch-sql after] opts)]
-        (when (seq rows)
-          (let [decoded (mapv #(assoc % :forms (<-blob (:tool_calls %))) rows)
-                aids (into [] (comp (mapcat :forms) (keep stored-aid) (distinct)) decoded)
-                pages (if (seq aids) (activity-first-pages db-info aids) {})
-                replayable (fn [form]
-                             (let [aid (stored-aid form)]
-                               (if (and aid
-                                        (contains? pages aid)
-                                        (= (get-in form [:activity :rows]) (:rows (get pages aid))))
-                                 (form-with-activity-reference form)
-                                 form)))
-                changed (keep (fn [{:keys [row_id tool_calls forms]}]
-                                (let [kept (mapv replayable forms)]
-                                  (when (not= kept forms) [(->blob kept) row_id tool_calls])))
-                              decoded)]
-
-            (when (seq changed)
-              (jdbc/with-transaction [tx ds]
-                                     (with-open [ps (jdbc/prepare tx [activity-rows-update-sql])]
-                                       (jdbc/execute-batch! ps (vec changed))))))
-          (recur (:row_id (peek rows))))))))
-
 (defn- store-request-roots!
   "`health` with its root list stored once in `request_roots` and named by its digest.
    Each request of a session repeats the same list: it was 61% of the request health."
@@ -639,91 +499,6 @@
         (mapv
           #(cond-> % (:request-health %) (update :request-health health-with-roots roots-by-digest))
           iterations)))))
-
-(def ^:private request-health-batch-sql
-  "The next batch of iterations with request health after a rowid."
-  (str "SELECT rowid AS row_id, request_health FROM session_turn_iteration "
-       "WHERE rowid > ? AND request_health IS NOT NULL ORDER BY rowid LIMIT 500"))
-
-(def ^:private request-health-update-sql
-  "Replace the request health of one iteration unless another write changed it."
-  "UPDATE session_turn_iteration SET request_health = ? WHERE rowid = ? AND request_health = ?")
-
-(defn- store-request-roots-once!
-  "Store the root list of each older request health once, in `request_roots`. Each
-   batch commits, so an interrupted rewrite continues at the next open."
-  [^DataSource ds]
-  (let [opts {:builder-fn rs/as-unqualified-lower-maps}]
-    (loop [after 0]
-      (let [rows (jdbc/execute! ds [request-health-batch-sql after] opts)]
-        (when (seq rows)
-          (jdbc/with-transaction [tx ds]
-                                 (let [db-info {:datasource tx :conn tx}]
-                                   (doseq [{:keys [row_id request_health]} rows
-                                           :let [health (<-blob request_health)]
-                                           :when (seq (:roots health))]
-
-                                     (jdbc/execute! tx
-                                                    [request-health-update-sql
-                                                     (->blob (store-request-roots! db-info health))
-                                                     row_id request_health]))))
-          (recur (:row_id (peek rows))))))))
-
-(def ^:private form-source-batch-sql
-  "The next batch of iterations with tool calls after a rowid, with their code."
-  (str "SELECT rowid AS row_id, code, tool_calls FROM session_turn_iteration "
-       "WHERE rowid > ? AND tool_calls IS NOT NULL ORDER BY rowid LIMIT 200"))
-
-(defn- drop-code-form-sources!
-  "Drop the source of each single form that repeats its iteration `code`, and store the
-   tool calls of older stores with zstd: some had no compression or LZ4. Each batch
-   commits, so an interrupted rewrite continues at the next open."
-  [^DataSource ds]
-  (let [opts {:builder-fn rs/as-unqualified-lower-maps}]
-    (loop [after 0]
-      (let [rows (jdbc/execute! ds [form-source-batch-sql after] opts)]
-        (when (seq rows)
-          (let [changed (keep (fn [{:keys [row_id code tool_calls]}]
-                                (let [forms (<-blob tool_calls)
-                                      kept (forms-without-code-source forms code)
-                                      data (->blob kept)]
-
-                                  (when (or (not= kept forms)
-                                            (< (alength ^bytes data) (alength ^bytes tool_calls)))
-                                    [data row_id tool_calls])))
-                              rows)]
-            (when (seq changed)
-              (jdbc/with-transaction [tx ds]
-                                     (with-open [ps (jdbc/prepare tx [activity-rows-update-sql])]
-                                       (jdbc/execute-batch! ps (vec changed))))))
-          (recur (:row_id (peek rows))))))))
-
-(defn- drop-log-table!
-  "Drop the `log` table of older stores. Diagnostics go only to the log files in
-   `~/.vis/logs/`. Each index is dropped in its own statement, so that no one write
-   holds the database lock for long."
-  [^DataSource ds]
-  (doseq [{:keys [name]} (jdbc/execute!
-                           ds
-                           [(str "SELECT name FROM sqlite_master"
-                                 " WHERE type = 'index' AND tbl_name = 'log' AND sql IS NOT NULL")]
-                           {:builder-fn rs/as-unqualified-lower-maps})]
-    (jdbc/execute! ds [(str "DROP INDEX IF EXISTS \"" name "\"")]))
-  (jdbc/execute! ds ["DROP TABLE IF EXISTS log"]))
-
-(defn- drop-improve-tables!
-  "Drop the `improve_record` and `improve` tables of older stores. The Improve workflow
-   is removed. Each table is dropped in its own statement, so that no one write holds
-   the database lock for long."
-  [^DataSource ds]
-  (jdbc/execute! ds ["DROP TABLE IF EXISTS improve_record"])
-  (jdbc/execute! ds ["DROP TABLE IF EXISTS improve"]))
-
-(defn- drop-council-machine-table!
-  "Drop the `council_machine` table of older stores. It held the machine name of the removed
-   Council Rooms."
-  [^DataSource ds]
-  (jdbc/execute! ds ["DROP TABLE IF EXISTS council_machine"]))
 
 ;; Team clocks
 ;;
@@ -868,189 +643,6 @@
                 {:delete-from :session_team
                  :where [:and [:= :leader_id leader] [:in :turn_id stale]]}))))
 
-(defn- store-agent-teams!
-  "Give each subagent of an older store its leader turns (`turn_ids`), then each team its clock.
-   Older stores kept neither: the gateway found the turns of a follow-up task from the turn times
-   at each read. One transaction; a row that already has its turns stays as it is."
-  [^DataSource ds]
-  (jdbc/with-transaction
-    [tx ds]
-    (let [db-info
-          {:datasource tx :conn tx}
-
-          marks
-          (memoize (fn [leader]
-                     (mapv (juxt :created_at :id)
-                           (query! db-info
-                                   {:select [:ts.id :ts.created_at]
-                                    :from [[:session_turn_soul :ts]]
-                                    :join [[:session_state :st] [:= :st.id :ts.session_state_id]]
-                                    :where [:= :st.session_soul_id leader]
-                                    :order-by [[:ts.created_at :asc] [:ts.position :asc]]}))))]
-
-      (doseq [{:keys [session_id leader_id team_id runs resumed_at]}
-              (query! db-info
-                      {:select [:session_id :leader_id :team_id :runs :resumed_at]
-                       :from :session_agent
-                       :where [:and [:= :turn_ids nil] [:<> :runs nil]]})
-
-              :let [turns
-                    (derived-turn-ids (marks leader_id)
-                                      team_id
-                                      (task-starts (<-json runs) resumed_at))]
-              :when (next turns)]
-
-        (execute! db-info
-                  {:update :session_agent
-                   :set {:turn_ids (->json turns)}
-                   :where [:and [:= :session_id session_id] [:= :turn_ids nil]]}))
-      (doseq [{:keys [leader_id]} (query! db-info
-                                          {:select-distinct [:leader_id] :from :session_agent})]
-        (refresh-teams! db-info leader_id)))))
-
-(defn- store-team-clocks!
-  "Store the clock of each team again. A store from before `session_agent.started_at` kept
-   clocks that counted the time in the queue as work. One transaction."
-  [^DataSource ds]
-  (jdbc/with-transaction [tx ds]
-                         (let [db-info {:datasource tx :conn tx}]
-                           (doseq [{:keys [leader_id]} (query! db-info
-                                                               {:select-distinct [:leader_id]
-                                                                :from :session_agent})]
-                             (refresh-teams! db-info leader_id)))))
-
-(defn- queue-attachment-compaction!
-  "Let each stored payload of at least `attachment-codec/min-bytes` wait for one
-   compaction. A store from before the storage codec compacted only images, so its
-   other payloads were never compressed."
-  [^DataSource ds]
-  (jdbc/execute! ds
-                 [(str "UPDATE session_attachment SET compaction_pending = 1 "
-                       "WHERE bytes IS NOT NULL AND storage_codec = ? AND length(bytes) >= ?")
-                  attachment-codec/raw (long attachment-codec/min-bytes)]))
-
-(defn- move-attachment-bytes-last!
-  "Build `session_attachment` again with `bytes` as its last column. In an older store
-   each column after the payload BLOB made a read of the row metadata read the whole
-   payload: on a 3.4 GB store, one scan of `created_at` read 3.4 GB in 20 s."
-  [^DataSource ds]
-  (migration/reorder-table! ds MIGRATIONS "session_attachment"))
-
-(defn- requeue-unpacked-attachments!
-  "Let each stored `raw` payload that is not a PNG or a JPEG wait for one more
-   compaction. A native build of the first storage codec failed its zstd check
-   after it took the row, so a compressible payload stayed `raw`. A PNG or a JPEG
-   kept its own result, because its zstd frame did not save enough to be checked.
-   Another pass costs one zstd frame for each payload."
-  [^DataSource ds]
-  (jdbc/execute! ds
-                 [(str "UPDATE session_attachment SET compaction_pending = 1 "
-                       "WHERE bytes IS NOT NULL AND storage_codec = ? AND length(bytes) >= ? "
-                       "AND COALESCE(media_type, '') NOT IN ('image/png', 'image/jpeg')")
-                  attachment-codec/raw (long attachment-codec/min-bytes)]))
-
-(defn- store-attachment-lengths!
-  "Give each stored `raw` payload its byte length as its size. An older writer kept the
-   size that the caller declared, so a row could claim 48 MiB for five bytes and a
-   size check refused it. A `zstd` row got its size from its bytes already."
-  [^DataSource ds]
-  (jdbc/execute! ds
-                 [(str "UPDATE session_attachment SET size_bytes = length(bytes) "
-                       "WHERE bytes IS NOT NULL AND storage_codec = ? "
-                       "AND size_bytes IS NOT length(bytes)") attachment-codec/raw]))
-
-(defn- queue-unmeasured-recordings!
-  "Let each stored `raw` recording that has no duration and waveform wait for one more
-   compaction. A compactor before [[com.blockether.vis.internal.attachment.audio-compact]]
-   kept a recording as it arrived, so a client loaded all of it before it showed a player."
-  [^DataSource ds]
-  (jdbc/execute! ds
-                 [(str "UPDATE session_attachment SET compaction_pending = 1 "
-                       "WHERE bytes IS NOT NULL AND storage_codec = ? AND length(bytes) >= ? "
-                       "AND media_type LIKE 'audio/%' "
-                       "AND id NOT IN (SELECT attachment_id FROM session_attachment_audio)")
-                  attachment-codec/raw (long attachment-codec/min-bytes)]))
-
-(defn- store-upload-kinds!
-  "Give each file that a person sent its own kind. An older store wrote the kind
-   image for every file that a person sent, also for a recording or a PDF."
-  [^DataSource ds]
-  (doseq [{:keys [id media_type]}
-          (jdbc/execute! ds
-                         [(str "SELECT id, media_type FROM session_attachment "
-                               "WHERE kind = 'image' AND session_turn_iteration_id IS NULL "
-                               "AND tool_call_id IS NULL AND media_type NOT LIKE 'image/%'")]
-                         {:builder-fn rs/as-unqualified-lower-maps})]
-    (jdbc/execute! ds
-                   ["UPDATE session_attachment SET kind = ? WHERE id = ?"
-                    (attachments/stored-kind media_type) id])))
-
-(declare sqlite-write-tx!)
-
-(defn- store-council-workspaces! [ds]
-  (sqlite-write-tx! {:datasource ds}
-                    #(migration/migrate-council-workspaces! (:conn %))))
-
-(def ^:private store-rewrites
-  "One-time data rewrites of older stores, in order. `PRAGMA user_version` counts the
-   rewrites that a store has already done. Append new rewrites; never reorder them."
-  [retired-store-rewrite! drop-stored-activity-rows! drop-log-table! drop-improve-tables!
-   drop-council-machine-table! store-agent-teams! store-team-clocks! queue-attachment-compaction!
-   move-attachment-bytes-last! requeue-unpacked-attachments! store-attachment-lengths!
-   drop-activity-search-text! store-request-roots-once! drop-code-form-sources!
-   queue-unmeasured-recordings! store-upload-kinds! store-council-workspaces!])
-
-(defn- rewrites-done
-  "The count of the store rewrites that this store has already done."
-  ^long [^DataSource ds]
-  (long (:user_version (jdbc/execute-one! ds
-                                          ["PRAGMA user_version"]
-                                          {:builder-fn rs/as-unqualified-lower-maps}))))
-
-(defn- rewrite-older-store!
-  "Run each store rewrite that this store has not done yet, and record each one.
-   A rewrite that needs more disk space stays due. A stopped run starts again at
-   the next open. Return true if at least one rewrite completed."
-  [^DataSource ds]
-  (let [done (rewrites-done ds)]
-    (loop [n done]
-      (if-let [rewrite! (get store-rewrites n)]
-        (if (= :low-disk (rewrite! ds))
-          (> n done)
-          (let [next-n (inc n)]
-            (jdbc/execute! ds [(str "PRAGMA user_version = " next-n)])
-            (recur next-n)))
-        (> n done)))))
-
-(defn- install-schema!
-  ([ds] (install-schema! ds {}))
-  ([^DataSource ds opts]
-   (migration/migrate! ds MIGRATIONS opts)
-   ;; The store rewrites run later, in the janitor. A client reads the team clocks before that,
-   ;; so the open stores them again itself: no reader gets a clock that counts the queue.
-   (when (<= (rewrites-done ds) (.indexOf ^java.util.List store-rewrites store-team-clocks!))
-     (store-team-clocks! ds))
-   ;; Council readers must see the new group IDs before the janitor runs.
-   (when (<= (rewrites-done ds) (.indexOf ^java.util.List store-rewrites store-council-workspaces!))
-     (store-council-workspaces! ds))
-   ;; Projects show their name, never their path: rename the path-named ones once.
-   (jdbc/execute! ds [project-folder-name-sql])))
-
-(defn- claim-store!
-  "Claim the store directory `dir` for this process, and answer true when another
-   process already holds it. Do not claim a shared store if its values first
-   need an update. A store that this process claimed before also reads as held:
-   its first open already updated the store format."
-  [ds ^String dir]
-  (let [f
-        (File. dir)
-
-        shared?
-        (and (= :held (paths/claim-state f)) (migration/shared-store? ds))]
-
-    (paths/claim-dir! f)
-    shared?))
-
 ;; Connection management
 ;;
 ;; xerial's `SQLiteConnectionPoolDataSource` is a JNDI-shaped façade
@@ -1074,7 +666,7 @@
    SQLite's default `journal_size_limit` is -1: a checkpoint hands the WAL pages
    back to the database but NEVER gives the FILE back, so one oversized
    transaction leaves the sidecar at its high-water mark for the life of the
-   store. Measured on a developer machine: a 112.5 MB `vis.db-wal` holding 156
+   store. Measured on a developer machine: a 112.5 MB `store.db-wal` holding 156
    live frames (624 KB) — 99% of the file was space nothing could reclaim.
 
    With a limit set, SQLite truncates the sidecar back to it on the first commit
@@ -1117,21 +709,22 @@
 
    The returned object is what we hand to Hikari as its underlying
    DataSource; callers should NOT call `getConnection` on this directly."
-  ^DataSource [^String url]
+  ^DataSource [^String url wal?]
   (ensure-native-temp-dir!)
   (let [cfg
         (doto (SQLiteConfig.)
-          (.setJournalMode SQLiteConfig$JournalMode/WAL)
           (.setSynchronous SQLiteConfig$SynchronousMode/NORMAL)
           (.setTransactionMode SQLiteConfig$TransactionMode/IMMEDIATE)
           (.enforceForeignKeys true)
           (.setBusyTimeout 30000)
           (.setJournalSizeLimit (int wal-size-limit-bytes)))
 
-        ds
-        (SQLiteDataSource. cfg)]
+        _ (when wal? (.setJournalMode cfg SQLiteConfig$JournalMode/WAL))
 
-    (.setUrl ds url)
+        ds (StoreDataSource. cfg (reify java.util.function.Function
+                                   (apply [_ data] (storage-codec/decode data))))]
+
+    (.setUrl ^SQLiteDataSource ds url)
     ds))
 
 (def ^:private pool-max-size
@@ -1205,64 +798,12 @@
               (.setExceptionOverride (ended-transaction-override)))]
     (HikariDataSource. cfg)))
 
-(def ^:private ^String DB_FILENAME "vis.db")
+(def ^:private ^String DB_FILENAME "store.db")
 
 (def ^:private ^AtomicLong pool-counter
   ;; Monotonic suffix so multiple envs alive in the same JVM get
   ;; distinct pool names (and thread names) instead of colliding.
   (AtomicLong.))
-
-(def ^:private ^String DB_MIGRATION_LOCK_FILENAME "vis.db.migrate.lock")
-
-(defn- close-lock-resources!
-  [{:keys [^FileLock lock ^java.nio.channels.FileChannel channel ^RandomAccessFile raf]}]
-  (doseq [close! [#(when lock (.release lock)) #(when channel (.close channel))
-                  #(when raf (.close raf))]]
-    (try (close!) (catch Throwable _ nil))))
-
-(def ^:private ^java.util.concurrent.ConcurrentHashMap migration-monitors
-  "Per-canonical-dir IN-PROCESS mutex. A `FileLock` is JVM-WIDE: two threads of
-   the SAME process locking the same region throw `OverlappingFileLockException`
-   instead of blocking (the lock coordinates ACROSS processes, not within one).
-   Gateway warm-pool workers can race a foreground purpose-built session; both
-   open the disk env and reach `with-migration-lock!` on the same path at once
-   (for example, rapid consecutive session creation). Serialize same-JVM callers
-   BEFORE the cross-process file lock so they queue instead of colliding."
-  (java.util.concurrent.ConcurrentHashMap.))
-
-(defn- migration-monitor
-  ^java.util.concurrent.locks.ReentrantLock [^String canonical-dir]
-  (or (.get ^java.util.concurrent.ConcurrentHashMap migration-monitors canonical-dir)
-      (let [m
-            (java.util.concurrent.locks.ReentrantLock.)
-
-            prev
-            (.putIfAbsent ^java.util.concurrent.ConcurrentHashMap migration-monitors
-                          canonical-dir
-                          m)]
-
-        (or prev m))))
-
-(defn- with-migration-lock!
-  "Serialize Flyway across JVMs (the cross-process file lock) AND within this JVM
-   (the in-process monitor). The file lock alone is not enough: it is JVM-WIDE,
-   so two threads of THIS process racing it throw `OverlappingFileLockException`
-   rather than blocking — the in-process monitor makes same-JVM callers queue.
-   Allows the database itself to stay multiprocess-open for normal SQLite WAL
-   writes."
-  [^String canonical-dir f]
-  (let [^java.util.concurrent.locks.ReentrantLock monitor (migration-monitor canonical-dir)]
-    (.lock monitor)
-    (try (let [lock-file (File. canonical-dir ^String DB_MIGRATION_LOCK_FILENAME)
-               raf (RandomAccessFile. lock-file "rw")
-               channel (.getChannel raf)
-               lock (try (.lock channel)
-                         (catch Throwable t
-                           (close-lock-resources! {:channel channel :raf raf})
-                           (throw t)))]
-
-           (try (f) (finally (close-lock-resources! {:lock lock :channel channel :raf raf}))))
-         (finally (.unlock monitor)))))
 
 (def ^:private POOL_DRAIN_TIMEOUT_MS 5000)
 
@@ -1303,7 +844,7 @@
        (catch Throwable _ nil)))
 
 (defonce ^:private disk-pools
-  ;; canonical `vis.db` path -> {:pool HikariDataSource :refs long :file-key :holder}
+  ;; canonical `store.db` path -> {:pool HikariDataSource :refs long :file-key :holder}
   (atom {}))
 
 (defonce ^:private disk-pools-monitor (Object.))
@@ -1391,25 +932,18 @@
   (when holder (paths/release-held-files! holder)))
 
 (defn- open-disk-pool!
-  "Fresh pool over `file`, schema installed under the cross-process migration
-   lock (a new store first gets `auto_vacuum=INCREMENTAL`), then the space
-   reclaim handed to the janitor (`maintenance/vacuum-async!`, off the open
-   path). Closes the pool if the migration fails so a failed open leaks
-   nothing."
+  "Open a pool, check the schema, and schedule maintenance off the open path."
   ^HikariDataSource [^String path ^String file]
-  (let [raw
-        (raw-sqlite-datasource (str "jdbc:sqlite:" file))
+  (let [url (str "jdbc:sqlite:" file)
+        ;; Check the file before setting WAL or starting maintenance.
+        _ (schema/install! (raw-sqlite-datasource url false))
+        raw (raw-sqlite-datasource url true)
 
         pool
         (pooled-datasource raw (str "vis-rlm-disk-" (.incrementAndGet ^AtomicLong pool-counter)))]
 
-    (try (with-migration-lock! path
-                               #(do (maintenance/use-incremental-vacuum! pool)
-                                    (install-schema! pool {:shared? (claim-store! pool path)})))
-         (maintenance/vacuum-async! pool
-                                    file
-                                    {:before #(rewrite-older-store! pool)
-                                     :open? #(not (.isClosed pool))})
+    (try (paths/claim-dir! (File. path))
+         (maintenance/vacuum-async! pool file {:open? #(not (.isClosed pool))})
          (queue-store-prune! pool file)
          pool
          (catch Throwable t (try (.close pool) (catch Throwable _ nil)) (throw t)))))
@@ -1426,7 +960,7 @@
    shorter than the region being written.
 
    The wal-index node is PER PROCESS, not per connection (`lsof` on a live
-   gateway: 17 descriptors on `vis.db`, ONE on `vis.db-shm`). When a process'
+   gateway: 17 descriptors on `store.db`, ONE on `store.db-shm`). When a process'
    connection count for the file drops to ZERO, sqlite purges that node and
    drops its DMS lock; the next opener takes the DMS lock exclusively and
    TRUNCATES `-shm` to zero before rebuilding it. Anything still holding the
@@ -1508,11 +1042,16 @@
 
 (defn- open-sqlite-at-dir
   [^String dir]
-  ;; Forward slashes for the JDBC URL, the `File` ops and the migration lock
+  ;; Forward slashes for the JDBC URL, the `File` ops and the file key
   ;; alike, whatever separators the canonical path came back with.
   (let [path (paths/unixify (.getCanonicalPath (File. dir)))]
     (.mkdirs (File. path))
     (let [file (str path "/" DB_FILENAME)
+          current (File. file)
+          old (File. path "vis.db")
+          _ (when (and (.exists old) (.exists current) (Files/isSameFile (.toPath old) (.toPath current)))
+              (throw (ex-info "The store.db path points to the old vis.db. Use a new store directory."
+                              {:vis/user-error true :type :persistance/older-schema})))
           pool (acquire-disk-pool! path file)]
 
       {:datasource pool
@@ -1535,12 +1074,12 @@
         (str "vis_mem_" (.incrementAndGet ^AtomicLong mem-counter))
 
         raw
-        (raw-sqlite-datasource (str "jdbc:sqlite:file:" db-name "?mode=memory&cache=shared"))
+        (raw-sqlite-datasource (str "jdbc:sqlite:file:" db-name "?mode=memory&cache=shared") false)
 
         pool
         (pooled-datasource raw (str "vis-rlm-mem-" (.incrementAndGet ^AtomicLong pool-counter)))]
 
-    (install-schema! pool)
+    (schema/install! pool)
     {:datasource pool
      :conn pool
      :path nil
@@ -1559,7 +1098,7 @@
    gets recreated while nREPL survives).
 
    Size and mtime used to be part of this snapshot, and they made the check
-   LIE: SQLite rewrites `vis.db` in place on every WAL checkpoint, so
+   LIE: SQLite rewrites `store.db` in place on every WAL checkpoint, so
    ORDINARY write traffic moved both while the inode never changed.
    `db-store-stale?` then answered true for the rest of the process, and the
    facade responds to a stale store by disposing it and opening a new one -
@@ -1580,8 +1119,7 @@
 
 (defn db-open!
   [db-spec]
-  (try
-    (cond (nil? db-spec) nil
+  (cond (nil? db-spec) nil
           (= :memory db-spec) (open-sqlite-mem)
           ;; `:owned? true` for both memory and persistent: we built the
           ;; Hikari pool ourselves, so we own its lifecycle. An un-closed
@@ -1593,7 +1131,7 @@
           (map? db-spec)
           (cond (or (:datasource db-spec) (:conn db-spec))
                 (let [ds (or (:datasource db-spec) (:conn db-spec))]
-                  (install-schema! ds)
+                  (schema/install! ds)
                   {:datasource ds
                    :conn ds
                    :path nil
@@ -1609,14 +1147,7 @@
                                                           :opened-path (:path db-spec)))
                 :else (throw (ex-info "Invalid db-spec map"
                                       {:type :vis/invalid-db-spec :db-spec db-spec})))
-          :else (throw (ex-info "Invalid db-spec" {:type :vis/invalid-db-spec :db-spec db-spec})))
-    (catch Throwable e
-      ;; A checksum drift from an in-place migration edit is self-healed
-      ;; NON-DESTRUCTIVELY inside `migration/migrate!` (Flyway `repair` realigns
-      ;; the recorded checksums, preserving all rows), so it should not reach
-      ;; here. If some other bootstrap failure surfaces, normalize it into a
-      ;; clean caller-facing error — never delete the store.
-      (throw (maybe-wrap-db-open-error e)))))
+          :else (throw (ex-info "Invalid db-spec" {:type :vis/invalid-db-spec :db-spec db-spec}))))
 
 (defn db-close!
   "Idempotent dispose. Releases our reference on the per-file Hikari pool when
@@ -1816,20 +1347,12 @@
         (fn [tx-info]
           (execute! tx-info
                     {:insert-into :workspace
-                     :values [(cond-> {:id ws-id
-                                       :repo_id repo-id
-                                       :root root
-                                       :label label
-                                       :state (->kw (or state :active))
-                                       :created_at now}
-                                ;; While an older Vis has the store open, the retired
-                                ;; `repo_root` stays, and it takes no NULL (#455).
-                                (seq (query-sql! tx-info
-                                                 [(str
-                                                    "SELECT 1 FROM pragma_table_info('workspace')"
-                                                    " WHERE name = 'repo_root'")]))
-                                (assoc :repo_root root))]})
-          (migration/recover-council-workspace! (:conn tx-info) root)
+                     :values [{:id ws-id
+                                :repo_id repo-id
+                                :root root
+                                :label label
+                                :state (->kw (or state :active))
+                                :created_at now}]})
           (row->workspace (query-one! tx-info
                                       {:select [:*] :from :workspace :where [:= :id ws-id]})))))))
 
@@ -2221,59 +1744,19 @@
                         state))))
 
 (defn- prune-prompt-cache-batch!
-  "Clear up to `limit` expired checkpoints. Backfill old rows in a smaller batch."
+  "Clear up to `limit` expired checkpoints."
   [db now limit]
-  (let
-    [legacy
-     (query-sql!
-       db
-       ["SELECT id, prompt_cache_state FROM session_state
-                         WHERE prompt_cache_state IS NOT NULL AND prompt_cache_expires_at IS NULL
-                         ORDER BY rowid LIMIT ?"
-        (min 4 (long limit))])
-
-     ;; Read and decode old checkpoints without holding the write lock.
-     backfill
-     (mapv (fn [{:keys [id prompt_cache_state]}]
-             [id prompt_cache_state
-              (try (prompt-cache-expiry (<-blob prompt_cache_state)) (catch Exception _ 0))])
-           legacy)
-
-     expired
-     (query-sql!
-       db
-       ["SELECT id FROM session_state
-                         WHERE prompt_cache_state IS NOT NULL AND prompt_cache_expires_at <= ?
-                         ORDER BY prompt_cache_expires_at LIMIT ?"
-        now (- limit (count backfill))])]
-
-    (when (or (seq backfill) (seq expired))
-      (sqlite-write-tx!
-        db
-        (fn [tx]
-          (doseq [[id blob expiry] backfill]
-            (if (<= (long expiry) (long now))
-              (query-sql!
-                tx
-                ["UPDATE session_state
-                                               SET prompt_cache_state = NULL
-                                               WHERE id = ? AND prompt_cache_expires_at IS NULL
-                                               AND prompt_cache_state = ?"
-                 id blob])
-              (query-sql!
-                tx
-                ["UPDATE session_state
-                                               SET prompt_cache_expires_at = ?
-                                               WHERE id = ? AND prompt_cache_expires_at IS NULL
-                                               AND prompt_cache_state = ?"
-                 expiry id blob])))
-          (when (seq expired)
-            (execute! tx
-                      {:update :session_state
-                       :set (prompt-cache-columns nil)
-                       :where [:and [:in :id (mapv :id expired)]
-                               [:<= :prompt_cache_expires_at now]]}))))
-      (+ (count backfill) (count expired)))))
+  (when-let [expired (seq (query-sql! db
+                            ["SELECT id FROM session_state
+                              WHERE prompt_cache_state IS NOT NULL AND prompt_cache_expires_at <= ?
+                              ORDER BY prompt_cache_expires_at LIMIT ?"
+                             now limit]))]
+    (sqlite-write-tx! db
+      (fn [tx]
+        (execute! tx {:update :session_state
+                      :set (prompt-cache-columns nil)
+                      :where [:and [:in :id (mapv :id expired)] [:<= :prompt_cache_expires_at now]]})))
+    (count expired)))
 
 (defn db-resolve-session-id
   [db-info selector]
@@ -2452,7 +1935,7 @@
   "SQL for the later Council entries of turn `alias` as one JSON array, in arrival order."
   [alias]
   (str "(SELECT json_group_array(json_object('entry-id', id, 'thread-id', COALESCE(thread_id, id), "
-       "'content', content, 'title', title, 'author-session-id', author_sid, 'source', source, "
+       "'content', vis_text(content), 'title', title, 'author-session-id', author_sid, 'source', source, "
        "'reply-required', reply_required = 1)) "
        "FROM (SELECT later.* FROM session_turn_council_entry tce "
        "JOIN council_entry later ON later.id = tce.council_entry_id "
@@ -2597,7 +2080,7 @@
   (when-let [id (:council_entry_id row)]
     (let [entry {:entry-id id
                  :thread-id (or (:council_thread_id row) id)
-                 :content (:council_content row)
+                 :content (<-blob (:council_content row))
                  :title (:council_title row)
                  :author-session-id (:council_author_sid row)
                  :source (:council_source row)
@@ -2963,9 +2446,7 @@
 ;;
 ;; TOOL and FOLD counts come from the JSON `tool_calls` BLOB. The writer stores
 ;; them in `tool_call_count`, `tool_failure_count` and `fold_count` with the BLOB,
-;; so a usage read is one SUM. A row from an earlier Vis has NULL counts: the
-;; reader thaws its BLOB one time and writes the counts back. The counts are
-;; derived data, so a lost or skipped write-back only costs a thaw again.
+;; so a usage read is one SUM without decoding any row.
 
 (def ^:private empty-tally {:tools {} :folds 0 :failures 0})
 
@@ -3003,69 +2484,17 @@
      :tool_failure_count (long (:failures tally))
      :fold_count (long (:folds tally))}))
 
-(defn- write-back-tally-columns!
-  "Store counts of rows that had none. Best effort: a read-only or busy store keeps NULL."
-  [db-info rows]
-  (when (seq rows)
-    (try (run-statement!
-           db-info
-           #(jdbc/with-transaction [tx (ds db-info)]
-              (jdbc/execute-batch!
-                tx
-                (str "UPDATE session_turn_iteration SET tool_call_count = ?, "
-                     "tool_failure_count = ?, fold_count = ? WHERE id = ? AND fold_count IS NULL")
-                (mapv (fn [{:keys [id tool_call_count tool_failure_count fold_count]}]
-                        [tool_call_count tool_failure_count fold_count id])
-                      rows)
-                {})))
-         (catch Throwable _ nil))))
-
 (defn- usage-tally
-  "`{:calls n :failures n :folds n}` over the iteration rows of the scope `join`/`where`.
-   Sums the stored counts. Thaws only rows with NULL counts, in chunks of 200, and
-   writes their counts back."
+  "Sum the tool, failure and fold counts in the iteration scope."
   [db-info join where]
-  (let [scope
-        {:from [[:session_turn_iteration :qti]]
-         :join (into [[:session_turn_state :sts] [:= :sts.id :qti.session_turn_state_id]] join)}
-
-        ;; ONE statement, so the sums and the NULL rows come from one snapshot. With
-        ;; two, a concurrent write-back between them hid a row from both.
-        stored
-        (query-one! db-info
-                    (assoc scope
-                      :select [[[:sum [:case [:<> :qti.fold_count nil] :qti.tool_call_count]] :calls]
-                               [[:sum [:case [:<> :qti.fold_count nil] :qti.tool_failure_count]]
-                                :failures] [[:sum :qti.fold_count] :folds]
-                               [[:group_concat
-                                 [:case [:and [:= :qti.fold_count nil] [:<> :qti.tool_calls nil]]
-                                  :qti.id]] :missing]]
-                      :where where))
-
-        missing
-        (if-let [ids (:missing stored)] (str/split ids #",") [])
-
-        counted
-        (into []
-              (mapcat (fn [chunk]
-                        (map (fn [row]
-                               (assoc (tally-columns (<-blob (:tool_calls row))) :id (:id row)))
-                             (query! db-info
-                                     {:select [:qti.id :qti.tool_calls]
-                                      :from [[:session_turn_iteration :qti]]
-                                      :where [:in :qti.id (vec chunk)]}))))
-              (partition-all 200 missing))]
-
-    (write-back-tally-columns! db-info counted)
-    (reduce (fn [acc row]
-              (-> acc
-                  (update :calls + (:tool_call_count row))
-                  (update :failures + (:tool_failure_count row))
-                  (update :folds + (:fold_count row))))
-            {:calls (long (or (:calls stored) 0))
-             :failures (long (or (:failures stored) 0))
-             :folds (long (or (:folds stored) 0))}
-            counted)))
+  (let [row (query-one! db-info
+                        {:select [[[:sum :qti.tool_call_count] :calls]
+                                  [[:sum :qti.tool_failure_count] :failures]
+                                  [[:sum :qti.fold_count] :folds]]
+                         :from [[:session_turn_iteration :qti]]
+                         :join (into [[:session_turn_state :sts] [:= :sts.id :qti.session_turn_state_id]] join)
+                         :where where})]
+    (update-vals row #(long (or % 0)))))
 
 (defn db-session-fold-count
   "Successful fold operations in the current chain of session `session-id`.
@@ -3154,7 +2583,7 @@
    TOOL and FOLD counts come from each iteration's JSON `tool_calls` BLOB:
    tools are keyed by `:vis/tool-name`; `:vis/fold-count` records successful fold
    operations independently of stdout. The writer stores them in count columns,
-   so `usage-tally` sums them and thaws only rows from an earlier Vis. It is still
+   so `usage-tally` sums them without decoding the tool calls. It is still
    an ON-DEMAND single-session read and never part of `list-sessions`.
 
    Only the TOTALS survive the blob pass: per-tool and per-error rankings had no
@@ -3224,7 +2653,7 @@
                            :order-by [[:ts.created_at :desc]]
                            :limit 1})
 
-              ;; Stored counts; only rows from an earlier Vis thaw a BLOB.
+              ;; Read the counts without decoding the tool calls.
               counts
               (usage-tally db-info join where)
 
@@ -4741,7 +4170,7 @@
                                                   ;; the way in - see the column's comment in V1.
                                                   :transcription (not-empty (str (:transcription att)))
                                                   ;; ...and the timed lines they were spoken in.
-                                                  :transcription_segments (->segments-json
+                                                  :transcription_segments (->segments
                                                                             (:transcription-segments att))
                                                   :created_at now}
                                                  payload)]})
@@ -4920,10 +4349,10 @@
              :audience (attachments/normalize-audience (:audience row))
              ;; TRANSCRIPTION: what a recording SAYS. Present only for audio, and only when
              ;; something could read it; every other row carries nil rather than "".
-             :transcription (not-empty (str (:transcription row)))
+             :transcription (not-empty (<-blob (:transcription row)))
              ;; ...and WHERE each line of them is spoken, so a player can follow the
              ;; transcript it shows. Absent when the engine reported no times.
-             :transcription-segments (<-segments-json (:transcription_segments row))
+             :transcription-segments (<-blob (:transcription_segments row))
              :storage-uri (:storage_uri row)
              :size (long (or (:size_bytes row) (when bs (alength bs)) 0))
              :base64 (when bs (.encodeToString (java.util.Base64/getEncoder) bs))}
@@ -4966,7 +4395,7 @@
                 (let [id (str (:id row))
                       status (get statuses id)]
                   (cond-> (merge row (get found id))
-                    (and status (str/blank? (:transcription row)))
+                    (and status (str/blank? (<-blob (:transcription row))))
                     (assoc :transcription-status status))))
               rows)))))
 
@@ -5807,7 +5236,7 @@
                                       :version (or (:version att) (next-version (:filename att)))
                                       :audience (attachments/normalize-audience (:audience att))
                                       :transcription (not-empty (str (:transcription att)))
-                                      :transcription_segments (->segments-json
+                                      :transcription_segments (->segments
                                                                 (:transcription-segments att))
                                       :created_at now}
                                      (attachment-live-view-cols att)
@@ -5858,8 +5287,8 @@
               [:and [:= :session_turn_soul_id (->ref session-turn-soul-id)]
                [:= :session_turn_iteration_id nil] [:= :queued_turn_id nil] [:= :position position]]
 
-              segments-json
-              (->segments-json segments)
+              encoded-segments
+              (->segments segments)
 
               row
               (query-one! tx-info
@@ -5869,13 +5298,14 @@
 
           (when row
             {:changed
-             (when (or (not= (str transcription) (:transcription row))
-                       (and segments-json (not= segments-json (:transcription_segments row))))
+             (when (or (not= (str transcription) (<-blob (:transcription row)))
+                       (and encoded-segments (not (java.util.Arrays/equals ^bytes encoded-segments
+                                                                          ^bytes (:transcription_segments row)))))
                (execute! tx-info
                          {:update :session_attachment
                           :set (cond-> {:transcription (str transcription)}
-                                 segments-json
-                                 (assoc :transcription_segments segments-json))
+                                 encoded-segments
+                                 (assoc :transcription_segments encoded-segments))
                           :where where})
                ;; A prefix captured before these words existed cannot replay them.
                ;; Rebuild the next request from durable history in every session state.
@@ -6209,7 +5639,7 @@
            :type :turn
            :session-state-id (->uuid (:session_state_id row))
            :position (:position row)
-           :user-request (:user_request row)
+           :user-request (<-blob (:user_request row))
            :request-kind (->kw-back (:request_kind row))
            :status (->kw-back (:status row))
            :created-at (->date (:soul_created_at row))
@@ -6233,8 +5663,8 @@
     (assoc :council
       (turn-council-entry row))
 
-    (:content_json row)
-    (assoc :content (json/read-json (:content_json row)))
+    (contains? row :content_json)
+    (assoc :content (if-let [text (<-blob (:content_json row))] (json/read-json text) []))
 
     ;; First-class structured terminal error (JSON BLOB) for a failed turn —
     ;; channels render the error CARD from this instead of re-deriving it.
@@ -6450,9 +5880,7 @@
                            :from :activity_history
                            :where [:= :id old-s]}]})
               (execute! tx-info
-                        (let [columns (cond-> [:id :sequence :state :visible :payload]
-                                        (activity-search-column? tx-info)
-                                        (conj :search_text))]
+                        (let [columns [:id :sequence :state :visible :payload]]
                           {:insert-into [[:activity_invocation (into [:history_id] columns)]
                                          {:select (into [[[:lift new-id]]] columns)
                                           :from :activity_invocation
@@ -7015,8 +6443,9 @@
                          ") VALUES ("
                          (str/join ", " (repeat (count columns) "?"))
                          ")")
+          text-columns (get encoded-text-columns table)
           params (mapv (fn [row]
-                         (mapv row columns))
+                         (mapv (encode-text-values text-columns row) columns))
                        rows)]
 
       (run-statement! tx-info
@@ -7136,12 +6565,14 @@
                             (assoc :status
                               (normalize-status :interrupted) :prior_outcome
                               "cancelled" :content_json
-                              (->json (conj (vec (<-json (:content_json state)))
+                              (->json (conj (vec (<-json (some-> (:content_json state) decode-text-value)))
                                             (notice new-turn-id)))))]}))
     (insert-rows! tx-info
                   :session_turn_iteration
                   (mapv (fn [it]
-                          (let [history-id-map (copy-histories! (<-blob (:tool_calls it)))]
+                          (let [forms (<-blob (:tool_calls it))
+                                history-id-map (copy-histories! forms)
+                                it (if (contains? it :fold_count) it (merge it (tally-columns forms)))]
                             (assoc it
                               :id (get iter-id-map (:id it))
                               :session_turn_state_id new-ts-id
@@ -7627,8 +7058,7 @@
 
 (defn- fit-snapshot-rows
   "The snapshot `sessions` and `council` with each row cut to the `columns` of its table in
-   this store, `{table #{column}}`. An older store keeps the columns that a later V1 dropped,
-   so its rows carry columns that a fresh store does not have. Attachments keep
+   this store, `{table #{column}}`. Attachments keep
    `:bytes_sha256`, which names their payload."
   [{:keys [sessions council]} columns]
   (let [fit
@@ -7857,23 +7287,8 @@
                                         :leader_id (get ids (:leader_id agent))
                                         :team_id (get turn-ids team team)
                                         :turn_ids (when (next turns) (->json turns)))]})
-                  ;; A snapshot from before worked_ms: the row gets the time of its ended tasks.
-                  (when-not (contains? agent :worked_ms)
-                    (execute! tx-info
-                              {:update :session_agent
-                               :set {:worked_ms
-                                     [:raw (migration/column-fill "session_agent" "worked_ms")]}
-                               :where [:= :session_id (get ids (:id soul))]}))
-                  ;; A snapshot from before started_at: a task started at its hand-off.
-                  (when-not (contains? agent :started_at)
-                    (execute! tx-info
-                              {:update :session_agent
-                               :set {:started_at
-                                     [:raw (migration/column-fill "session_agent" "started_at")]}
-                               :where [:= :session_id (get ids (:id soul))]}))
-                  ;; No process runs the task of the snapshot. The fills above read its status
-                  ;; as the snapshot had it.
-                  (execute! tx-info
+                  ;; No process runs the task of the snapshot.
+                   (execute! tx-info
                             {:update :session_agent
                              :set {:status "failed"}
                              :where [:and [:= :session_id (get ids (:id soul))]
@@ -8022,10 +7437,10 @@
              :status (->kw-back (:status row))
              :created-at (->date (:created_at row))}
       (some? (:code row))
-      (assoc :code (:code row))
+      (assoc :code (<-blob (:code row)))
 
       (some? forms-vec)
-      (assoc :forms (forms-with-code-source forms-vec (:code row)))
+      (assoc :forms (forms-with-code-source forms-vec (<-blob (:code row))))
 
       (:council_input row)
       (assoc :council-input (<-blob (:council_input row)))
@@ -8046,7 +7461,7 @@
       (assoc :llm-full-duration-ms (:llm_full_duration_ms row))
 
       (some? (:llm_thinking row))
-      (assoc :thinking (:llm_thinking row))
+      (assoc :thinking (<-blob (:llm_thinking row)))
 
       (some? (:presentation_content row))
       (assoc :presentation-content (<-blob (:presentation_content row)))
@@ -8058,10 +7473,10 @@
       (assoc :presentation-repair (<-blob (:presentation_repair row)))
 
       (some? (:llm_assistant_raw row))
-      (assoc :assistant-prose (:llm_assistant_raw row))
+      (assoc :assistant-prose (<-blob (:llm_assistant_raw row)))
 
-      (and (nil? (:llm_assistant_raw row)) (not (str/blank? (str (:llm_assistant_prose row)))))
-      (assoc :assistant-prose (:llm_assistant_prose row))
+      (and (nil? (:llm_assistant_raw row)) (not (str/blank? (<-blob (:llm_assistant_prose row)))))
+      (assoc :assistant-prose (<-blob (:llm_assistant_prose row)))
 
       (some? (:finished_at row))
       (assoc :finished-at (->date (:finished_at row)))
@@ -8428,11 +7843,11 @@
         (first (query-sql!
                  db-info
                  [(str
-                    "SELECT i.llm_assistant_prose FROM session_turn_iteration AS i "
+                    "SELECT vis_text(i.llm_assistant_prose) AS llm_assistant_prose FROM session_turn_iteration AS i "
                     "INNER JOIN session_turn_state AS s ON s.id = i.session_turn_state_id "
                     "WHERE s.session_turn_soul_id = ? AND s.version = "
                     "(SELECT MAX(version) FROM session_turn_state WHERE session_turn_soul_id = ?) "
-                    "AND i.llm_assistant_prose <> '' ORDER BY i.position DESC LIMIT 1") turn-id
+                    "AND vis_text(i.llm_assistant_prose) <> '' ORDER BY i.position DESC LIMIT 1") turn-id
                   turn-id]))))))
 
 (defn db-latest-session-notes
@@ -8453,10 +7868,10 @@
                   "FROM chain c JOIN session_turn_soul q ON q.session_state_id = c.id "
                   "WHERE q.created_at >= c.since AND EXISTS (SELECT 1 FROM session_turn_state s "
                   "WHERE s.session_turn_soul_id = q.id)) "
-                  "SELECT sid, (SELECT i.llm_assistant_prose FROM session_turn_iteration i "
+                  "SELECT sid, (SELECT vis_text(i.llm_assistant_prose) FROM session_turn_iteration i "
                   "WHERE i.session_turn_state_id = (SELECT s.id FROM session_turn_state s "
                   "WHERE s.session_turn_soul_id = latest.id ORDER BY s.version DESC LIMIT 1) "
-                  "AND i.llm_assistant_prose <> '' ORDER BY i.position DESC LIMIT 1) AS prose "
+                  "AND vis_text(i.llm_assistant_prose) <> '' ORDER BY i.position DESC LIMIT 1) AS prose "
                   "FROM latest WHERE rank = 1")
              (wire/json-str earliest-by-session)]))))
 
@@ -8513,9 +7928,9 @@
              :aggregate_key (aggregate-json/encode (:aggregate-key opts))
              :kind (aggregate-json/encode (:kind opts))
              :index_data (->json (:index-data opts))
-             :content (if (= aggregate-json/python-state-kind (->kw (:kind opts)))
-                        (aggregate-json/encode (:content opts))
-                        (->blob (:content opts)))
+             :content (->blob (cond-> (:content opts)
+                                 (= aggregate-json/python-state-kind (->kw (:kind opts)))
+                                 aggregate-json/normalize))
              :session_soul_id (some-> (:session-soul-id opts)
                                       ->ref)
              :session_state_id (some-> (:session-state-id opts)
@@ -8580,9 +7995,7 @@
        :kind kind
        :scope scope
        :index-data (<-json (:index_data row))
-       :content (if (= aggregate-json/python-state-kind kind)
-                  (aggregate-json/decode (:content row))
-                  (<-blob (:content row)))
+       :content (<-blob (:content row))
        :created-at (->date (:created_at row))
        :updated-at (->date (:updated_at row))})))
 
@@ -9064,7 +8477,7 @@
                      :thread_id (or (:thread_id row) (:id row))
                      :group_id (:group_id row)
                      :author_session_id (:author_sid row)
-                     :content (:content row)
+                     :content (<-blob (:content row))
                      :created_at (:created_at row)
                      :source (:source row)
                      :ping (mapv :recipient_sid (get pings (:id row)))}
@@ -9293,8 +8706,8 @@
         (query! db
                 {:select [[:e.id :entry_id] [[:coalesce :e.thread_id :e.id] :thread_id] :e.group_id
                           [:e.author_sid :author_session_id] :e.created_at :e.source :e.source_ref
-                          :e.reply_required :e.reply_to [[:substr :e.content 1 1025] :content]
-                          [[:raw "length(CAST(e.content AS BLOB))"] :content_bytes]]
+                          :e.reply_required :e.reply_to [[:substr [:vis_text :e.content] 1 1025] :content]
+                          [[:raw "length(CAST(vis_text(e.content) AS BLOB))"] :content_bytes]]
                  :from [[:council_ping :p]]
                  :join [[:council_entry :e] [:= :e.id :p.entry_id]]
                  :where [:and [:= :p.recipient_sid sid] [:= :p.group_id gid]
@@ -9483,9 +8896,7 @@
                          :where [:and [:= :history_id aid] [:= :id (:id row)]]})
               (execute! tx
                         {:insert-into :activity_invocation
-                         :values [(cond-> record
-                                    (activity-search-column? tx)
-                                    (assoc :search_text ""))]}))
+                         :values [record]}))
             (execute! tx
                       {:update :activity_history
                        :set {:metadata (->blob (dissoc state :rows))

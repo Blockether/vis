@@ -103,7 +103,7 @@
       ;; share `chat/render-answer`, which dispatches via the
       ;; `:channel/messages-renderer-fn` registered by `channel-tui.core`.
       ;;
-      ;; Normal persisted answers are Nippy-frozen canonical IR; the
+      ;; Normal persisted answers are stored as canonical IR; the
       ;; legacy/string terminal-answer fallback is covered below.
       (with-redefs [db-info
                     (fn []

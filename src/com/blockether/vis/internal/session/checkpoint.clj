@@ -302,12 +302,6 @@
       (when (get catalog "deleted") (throw (snapshot-fault :deleted)))
       [(get catalog "epoch") (read! (get catalog "live"))])))
 
-(defn live-format?
-  "Whether the current live revision matches a state format."
-  [sid format]
-  (when (.isFile (snapshot-catalog-file sid))
-    (second (read-live sid (fn [rev] (when rev (manifest-matches? (load-manifest sid rev) rev format)))))))
-
 (defn read-source
   "Read and verify a single native source file in a pinned revision."
   [dir manifest source-file limit]
@@ -334,50 +328,6 @@
             {:source (read-source dir manifest source-file (* 4 1024 1024))
              :values (read-values dir manifest)
              :manifest manifest}))))))
-
-(defn- stage-migration!
-  [sid rev manifest target source-file convert!]
-  (let [dir (revision-dir sid rev)
-        source (read-source dir manifest source-file (* 4 1024 1024))
-        {:strs [values omissions]} (convert! (read-values dir manifest))]
-    (stage! sid nil target source-file (* 4 1024 1024) (util/utf8 source)
-      (fn [dest _ _]
-        (when (> (reduce + 0 (map alength (vals values))) (* 128 1024 1024))
-          (throw (snapshot-fault :artifact-size)))
-        {"inventory" (get manifest "inventory")
-         "omissions" (merge (update-vals (get manifest "omissions" {}) (constantly "not_serializable")) omissions)
-         "values" (update-vals values #(stage-blob! dest nil (* 16 1024 1024) %))}))))
-
-(defn migrate!
-  "Convert old opaque values through convert!, then replace the live and turn
-   references in one catalog write. Return the new manifest for the live state."
-  [sid from to source-file convert!]
-  (when (.isFile (snapshot-catalog-file sid))
-    (with-snapshot-lock sid
-      (let [catalog (read-catalog sid)
-            live (get catalog "live")
-            turns (get catalog "turns")
-            receipts (get catalog "receipts")
-            revisions (distinct (keep identity (concat [live] (vals turns) (map #(get % "revision") receipts))))]
-        (when (get catalog "deleted") (throw (snapshot-fault :deleted)))
-        (let [staged (volatile! {})]
-          (try
-            (doseq [rev revisions
-                    :let [manifest (load-manifest sid rev)]
-                    :when (manifest-matches? manifest rev from)]
-              (vswap! staged assoc rev (stage-migration! sid rev manifest to source-file convert!)))
-            (when (seq @staged)
-              (let [remap #(get-in @staged [% "revision"] %)
-                    updated (cond-> (dissoc catalog "owner")
-                              live (update "live" remap)
-                              turns (update "turns" update-vals remap)
-                              receipts (update "receipts" (fn [rows] (mapv #(update % "revision" remap) rows))))]
-                (write-catalog! sid updated)
-                (try (collect-revisions! sid updated) (catch Exception _ nil))
-                (get @staged live)))
-            (catch Exception e
-              (try (collect-revisions! sid catalog) (catch Exception _ nil))
-              (throw e))))))))
 
 (defn fork!
   "Copy the selected committed revisions while pinning both sessions. Call inside

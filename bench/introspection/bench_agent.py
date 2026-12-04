@@ -145,7 +145,7 @@ class InspectionAgent(VisAgent):
         db_dir = runtime / "vis.mdb"
         if sid is None:
             return
-        evidence = capture(sid, runtime / "home", db_dir / "vis.db",
+        evidence = capture(sid, runtime / "home", db_dir / "store.db",
                            include_handoff=self.include_handoff_evidence)
         (self.logs_dir / FILE).write_text(json.dumps(evidence) + "\n", encoding="utf-8")
         # The collector sees only the just-finished trial's DB; never copy it.

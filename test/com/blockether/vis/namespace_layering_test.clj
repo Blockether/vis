@@ -99,7 +99,7 @@
     ;; The agent loop.
     [loop [loop runtime.python]]
     ;; The gateway daemon, including the wiring that fills upward slots.
-    [gateway [gateway state-migration]]
+    [gateway [gateway]]
     ;; Process entrypoints.
     [entrypoints [main doctor commandline]]])
 

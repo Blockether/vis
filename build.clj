@@ -790,26 +790,6 @@
 
     (filterv #(.exists (io/file %)) dirs)))
 
-(defn- write-migration-indexes!
-  "Flyway discovers migrations by LISTING its classpath location dir — which
-   native-image can't do. For every `**/migration/` dir of `.sql` we copied,
-   write an `_index.json` of filenames so the SQLite backend can find each file
-   by its exact path."
-  [class-dir]
-  (let [sql
-        (->> (file-seq (io/file class-dir))
-             (filter #(and (.isFile ^java.io.File %)
-                           (str/ends-with? (.getName ^java.io.File %) ".sql")
-                           (str/includes? (str %) "/migration/"))))
-
-        by-dir
-        (group-by #(.getParentFile ^java.io.File %) sql)]
-
-    (doseq [[^java.io.File dir files] by-dir]
-      (let [names (vec (sort (map #(.getName ^java.io.File %) files)))]
-        (spit (io/file dir "_index.json") (json/write-json-str names))
-        (println "Migration index:" (str (io/file dir "_index.json")) "->" names)))))
-
 (defn- prepare-native-classes!
   "AOT-compile every engine namespace into `native-class-dir`,
    copy all resources. Shared by `uber` and
@@ -838,8 +818,6 @@
 
       (b/delete {:path (.getPath f)})
       (println "Swept agent-state dir from class-dir:" (.getPath f)))
-    ;; index Flyway migrations so they're discoverable without dir listing
-    (write-migration-indexes! native-class-dir)
     ;; `vis/VERSION` resource: what `vis-agent --version` prints and the gateway
     ;; advertises. The repo-root VIS_VERSION file is the ONLY version source, so
     ;; its contents ship verbatim. Which build produced an artifact is the image

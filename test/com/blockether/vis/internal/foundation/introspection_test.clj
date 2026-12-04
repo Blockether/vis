@@ -700,7 +700,7 @@
                   s
                   {:session-turn-id turn
                    :code "(v/tool \"echo hi\")"
-                   ;; Nippy `:forms` (keyword-keyed) alongside `<-json` LLM maps
+                   ;; Stored `:forms` (keyword-keyed) alongside `<-json` LLM maps
                    ;; (string-keyed) — the mixed shape the verb must fully stringify.
                    :forms [{:scope "t1/i1/f1"
                             :tag :observation

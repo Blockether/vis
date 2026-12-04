@@ -381,7 +381,7 @@
                             body (note-handshake! (parse-json-body (:body response)))]
 
                         (boolean (and (= 200 (:status response))
-                                      (contains? #{"ok" "migrating"} (get body "status"))
+                                      (= "ok" (get body "status"))
                                       ;; A local daemon must prove our registry secret matched.
                                       (or (true? (get body "secret_match"))
                                           (and remote? (str/blank? (str secret)))))))

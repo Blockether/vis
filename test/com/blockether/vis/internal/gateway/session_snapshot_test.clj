@@ -17,8 +17,6 @@
             [next.jdbc.result-set :as rs]
             [clojure.walk :as walk]
             [com.blockether.vis.internal.storage-codec :as storage-codec]
-            [com.blockether.vis.internal.util :as util]
-            [taoensso.nippy :as nippy]
             [reitit.ring :as reitit]))
 
 (defn- temp-dir [prefix] (.getCanonicalPath (test-temp/temp-dir prefix)))
@@ -87,7 +85,7 @@
        (jdbc/execute-one!
          ds
          ["INSERT INTO council_entry (group_id, author_sid, activation_id, title, content, created_at, idempotency_key, fingerprint) VALUES (?,?,?,?,?,?,?,?) RETURNING id"
-          "g1" author "a1" "Status" "Seed is fine" 1 (str "key-" author) "fp"]
+          "g1" author "a1" "Status" (storage-codec/encode "Seed is fine") 1 (str "key-" author) "fp"]
          {:builder-fn rs/as-unqualified-maps})
        :id)]
 
@@ -204,7 +202,7 @@
                (str (random-uuid)) tid 2 "image/png" "same.png" 30
                (.getBytes (str "TOKEN=" secret) "UTF-8") 1])
             (entry! store sid sid)
-            (jdbc/execute! (:datasource store) ["UPDATE council_entry SET content = ?" secret])
+            (jdbc/execute! (:datasource store) ["UPDATE council_entry SET content = ?" (storage-codec/encode secret)])
             (let
               [plain
                (state/export-session sid)
@@ -592,29 +590,12 @@
                           (expect (= :session/snapshot-too-large
                                      (error-type #(state/export-session sid)))))))))))
 
-(defrecord Foreign [a])
 
 (defn- recoded
   "Snapshot `data` again with its tree changed by `f`."
   [data f]
   (snapshot/encode (f (:tree (snapshot/decode data))) {:vis-version "test" :now 1}))
 
-(defn- version-one
-  "Build a legacy snapshot from the same tree and replace its manifest digest."
-  [data tree]
-  (let [^bytes payload (nippy/freeze tree)
-        head (assoc (snapshot/info data)
-               "format_version" 1
-               "payload_sha256" (util/sha256-hex payload))
-        ^bytes manifest (.getBytes (wire/json-str head) java.nio.charset.StandardCharsets/UTF_8)
-        ^bytes magic (.getBytes "VISSNAP\u0000" java.nio.charset.StandardCharsets/US_ASCII)]
-    (-> (java.nio.ByteBuffer/allocate (int (+ 16 (alength manifest) (alength payload))))
-        (.put magic)
-        (.putInt 1)
-        (.putInt (alength manifest))
-        (.put manifest)
-        (.put payload)
-        (.array))))
 
 (defn- session-count [store] (count (rows store ["SELECT id FROM session_soul"])))
 
@@ -631,41 +612,14 @@
                           (expect (= :session/unsupported-version
                                      (error-type #(state/import-session! data {}))))
                           (expect (= 1 (session-count store))))))))
-    (it "converts a version 1 snapshot before importing its rows"
-        (with-store
-          (fn [store]
-            (let [sid (session! store "Version one")
-                  tid (turn! store sid "ask" :success)
-                  _ (ps/db-store-iteration! store {:session-turn-id tid :code "print(1)"
-                                                    :forms [{:src "print(1)" :stdout "1"}]})
-                  data (state/export-session sid)
-                  tree (:tree (snapshot/decode data))
-                  path [:sessions 0 :turns 0 :iterations 0 :tool_calls]
-                  original (storage-codec/decode (get-in tree path))
-                  legacy (version-one data (assoc-in tree path (nippy/freeze original)))
-                  restored (:tree (snapshot/decode legacy))]
-              (expect (= 1 (get (snapshot/info legacy) "format_version")))
-              (expect (= original (storage-codec/decode (get-in restored path))))
-              (state/import-session! legacy {})
-              (expect (= 2 (session-count store)))))))
-    (it "refuses a record or a Java class that Nippy does not allow"
-        (with-store
-          (fn [store]
-            (let [sid
-                  (session! store "Trunk talk")
-
-                  _
-                  (turn! store sid "ask" :success)
-
-                  data
-                  (state/export-session sid)]
-
-              (doseq [value [(->Foreign 1) (java.util.concurrent.atomic.AtomicLong. 5)]]
-                (expect (= :session/invalid-snapshot
-                           (error-type #(state/import-session!
-                                          (version-one data (assoc (:tree (snapshot/decode data)) :extra value))
-                                          {})))))
-              (expect (= 1 (session-count store)))))))
+    (it "refuses an older format version before writing rows"
+        (with-store (fn [store]
+                      (let [sid (session! store "Old format")
+                            ^bytes data (state/export-session sid)]
+                        (aset-byte data 11 (byte (dec snapshot/format-version)))
+                        (expect (= :session/unsupported-version
+                                   (error-type #(state/import-session! data {}))))
+                        (expect (= 1 (session-count store)))))))
     (it
       "refuses a repeated session, a cycle and a root with a parent"
       (with-store
@@ -732,72 +686,6 @@
                            (rows store
                                  ["SELECT setting_id, value FROM session_setting WHERE owner_id = ?"
                                   new-id]))))))))
-    ;; A snapshot from before `session_agent.worked_ms` has the times of a child only in `runs`
-    ;; and `finished_at`. Without the fill, each ended child of the restored session shows no time.
-    (it
-      "gives a child of a snapshot from before worked_ms the time of its ended tasks"
-      (with-store
-        (fn [store]
-          (let [sid
-                (session! store "Leader")
-
-                team
-                (turn! store sid "spawn" :success)
-
-                cid
-                (child! store sid team "completed")]
-
-            (jdbc/execute!
-              (:datasource store)
-              ["UPDATE session_agent SET runs = ?, resumed_at = ?, finished_at = ? WHERE session_id = ?"
-               "[{\"start\":1,\"end\":60001,\"status\":\"failed\"}]" 90001 120001 cid])
-            (let
-              [older
-               (fn []
-                 (recoded (state/export-session sid)
-                          (fn [tree]
-                            (update tree
-                                    :sessions
-                                    (fn [ss]
-                                      (mapv #(update %
-                                                     :agent
-                                                     (fn [a]
-                                                       (some-> a
-                                                               (dissoc :worked_ms :started_at))))
-                                            ss))))))
-
-               new-root
-               (get (state/import-session! (older) {}) "id")
-
-               ;; A child that was cancelled in the queue started no work.
-               idle-root
-               (do
-                 (jdbc/execute!
-                   (:datasource store)
-                   ["UPDATE session_agent SET status = 'cancelled', started_at = NULL WHERE session_id = ?"
-                    cid])
-                 (get (state/import-session! (state/export-session sid) {}) "id"))
-
-               ;; Cross-check 2026-11-22: the import ended a queued child before it filled the
-               ;; start, so the child got the start of a task that never ran.
-               queued-root
-               (do (jdbc/execute! (:datasource store)
-                                  ["UPDATE session_agent SET status = 'queued' WHERE session_id = ?"
-                                   cid])
-                   (get (state/import-session! (older) {}) "id"))
-
-               times
-               (fn [root]
-                 (rows store
-                       ["SELECT worked_ms, started_at FROM session_agent WHERE parent_id = ?"
-                        root]))]
-
-              (expect (= [{:worked_ms 90000 :started_at 90001}] (times new-root))
-                      "A task of an older snapshot started at its hand-off")
-              (expect (= [nil] (mapv :started_at (times idle-root)))
-                      "A task without an iteration stays without a start")
-              (expect (= [nil] (mapv :started_at (times queued-root)))
-                      "A queued task of an older snapshot did not start"))))))
     (it "restores a child alone as an independent session"
         (with-store
           (fn [store]

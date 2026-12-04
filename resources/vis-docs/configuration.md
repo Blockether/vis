@@ -1343,14 +1343,19 @@ read [Private links](private-links.md).
 
 ## Database
 
-Vis stores sessions in SQLite. It resolves the location in this order: the `--db` flag,
-`VIS_DB_PATH`, `db_spec`, then `~/.vis/vis.mdb`. `--db :memory` uses an in-memory database.
+Vis stores sessions in `store.db` in the database directory. Vis selects the directory in this
+order: the `--db` flag, `VIS_DB_PATH`, `db_spec`, then `~/.vis/vis.mdb`. `--db :memory` uses an
+in-memory database.
 
 ```yaml
 db_spec:
   backend: sqlite
-  path: /somewhere/else/vis.db
+  path: /somewhere/else/vis.mdb
 ```
+
+A previous installation may have a `vis.db` file. Vis leaves that file unchanged and starts with
+an empty `store.db`. Vis does not copy sessions from `vis.db`. Vis refuses a `store.db` file with
+an incompatible schema version.
 
 ## Grep
 

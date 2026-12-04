@@ -4,7 +4,7 @@
 
    SQLite is the one backend Vis ships. Its namespace loads on the first store
    operation, not with this facade (see `sqlite`), so commands that never touch
-   the store skip ~480 ms of JDBC/Hikari/Flyway class loading on a cold JVM.
+   the store skip ~480 ms of JDBC/Hikari class loading on a cold JVM.
    Every `Store` op forwards to that backend, which hands the facade its
    implementation through `store-implementation`: a backend missing an op fails
    to compile.

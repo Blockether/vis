@@ -200,9 +200,6 @@
       "glob": "META-INF/services/javax.xml.stream.XMLInputFactory"
     },
     {
-      "glob": "META-INF/services/org.flywaydb.core.extensibility.Plugin"
-    },
-    {
       "glob": "META-INF/services/org.slf4j.spi.SLF4JServiceProvider"
     },
     {
@@ -236,19 +233,10 @@
       "glob": "db/callback"
     },
     {
-      "glob": "db/sqlite/migration"
-    },
-    {
-      "glob": "db/sqlite/migration/V1__schema.sql"
-    },
-    {
-      "glob": "db/sqlite/migration/_index.json"
-    },
-    {
       "glob": "models.dev.json"
     },
     {
-      "glob": "org/flywaydb/core/internal/version.txt"
+      "glob": "db/sqlite/schema.sql"
     },
     {
       "glob": "sqlite-jdbc.properties"
@@ -261,30 +249,6 @@
     },
     {
       "glob": "taoensso.encore.signals.level-aliases.edn"
-    },
-    {
-      "glob": "taoensso.nippy.freeze-serializable-allowlist-add"
-    },
-    {
-      "glob": "taoensso.nippy.freeze-serializable-allowlist-base"
-    },
-    {
-      "glob": "taoensso.nippy.pack-unsigned"
-    },
-    {
-      "glob": "taoensso.nippy.serializable-whitelist-add"
-    },
-    {
-      "glob": "taoensso.nippy.serializable-whitelist-base"
-    },
-    {
-      "glob": "taoensso.nippy.target-release"
-    },
-    {
-      "glob": "taoensso.nippy.thaw-serializable-allowlist-add"
-    },
-    {
-      "glob": "taoensso.nippy.thaw-serializable-allowlist-base"
     },
     {
       "glob": "taoensso.telemere.ct-filters"

@@ -152,18 +152,6 @@
       },
       "required": ["id", "op", "session", "code"]
     },
-    "request_migrate_checkpoint": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Convert old checkpoint blobs in the guest. The host passes the stored bytes without reading their format.",
-      "properties": {
-        "id": {"type": "integer", "minimum": 1},
-        "op": {"$ref": "#/$defs/operation_name", "const": "migrate_checkpoint"},
-        "session": {"type": "string", "minLength": 1},
-        "code": {"type": "object", "additionalProperties": {"$ref": "#/$defs/base64_bytes"}}
-      },
-      "required": ["id", "op", "session", "code"]
-    },
     "request_run_block": {
       "type": "object",
       "additionalProperties": false,
@@ -191,7 +179,6 @@
         {"$ref": "#/$defs/request_bind_data"},
         {"$ref": "#/$defs/request_capture"},
         {"$ref": "#/$defs/request_restore"},
-        {"$ref": "#/$defs/request_migrate_checkpoint"},
         {"$ref": "#/$defs/request_run_block"}
       ]
     },
@@ -293,24 +280,6 @@
       },
       "required": ["id", "value"]
     },
-    "reply_migrate_checkpoint": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Return a JSON value or a reason for omission for each input name. Do not send old data back.",
-      "properties": {
-        "id": {"type": "integer", "minimum": 1},
-        "value": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/checkpoint_value"}},
-            "omissions": {"type": "object", "additionalProperties": {"const": "not_serializable"}}
-          },
-          "required": ["values", "omissions"]
-        }
-      },
-      "required": ["id", "value"]
-    },
     "reply_run_block": {
       "type": "object",
       "additionalProperties": false,
@@ -340,7 +309,6 @@
       "oneOf": [
         {"$ref": "#/$defs/reply_runtime_features"},
         {"$ref": "#/$defs/reply_capture"},
-        {"$ref": "#/$defs/reply_migrate_checkpoint"},
         {"$ref": "#/$defs/reply_run_block"},
         {"$ref": "#/$defs/reply_ack"},
         {"$ref": "#/$defs/reply_error"}

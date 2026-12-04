@@ -74,8 +74,6 @@
     [com.blockether.vis.internal.gateway.stdio :as stdio]
     [com.blockether.vis.internal.python.runtime :as python-runtime]
     [com.blockether.vis.internal.paths :as paths]
-    [com.blockether.vis.internal.persistance.migration-progress :as migration-progress]
-    [com.blockether.vis.internal.state-migration :as state-migration]
     [com.blockether.vis.internal.runtime.activation :as runtime-activation]
     [com.blockether.vis.internal.janitor :as janitor]
     [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
@@ -401,7 +399,7 @@
 
 (defn- status-map
   []
-  (let [{:keys [port host db require-token? managed? migration]}
+  (let [{:keys [port host db require-token? managed?]}
         @instance/server-state
 
         {:keys [gateway-client-leases gateway-sse-clients gateway-client-registrations-total
@@ -412,9 +410,7 @@
         machine-name
         (config/machine-name)]
 
-    (cond-> {:status (cond migration "migrating"
-                           @instance/server-state "running"
-                           :else "stopped")
+    (cond-> {:status (if @instance/server-state "running" "stopped")
              :id (instance/gateway-instance-id db host port)
              :protocol (protocol/handshake)
              :pid (discovery/current-pid)
@@ -433,9 +429,6 @@
              :running_turns (running-turn-count)
              ;; The speech models in memory, their sizes and the limit (#448).
              :speech_models (speech-residency/status)}
-      migration
-      (assoc :migration migration)
-
       ;; A gateway without a name omits the key, so an old client sees no change.
       machine-name
       (assoc :machine_name machine-name))))
@@ -514,7 +507,7 @@
    serving: that is \"I closed the TUI, finish in the background\"."
   []
   (when (and @instance/server-state
-             (not (:migration @instance/server-state))
+             (not (:starting? @instance/server-state))
              (idle-shutdown-eligible?)
              (zero? (long (client-count))))
     (cond (zero? (long (running-turn-count))) :idle
@@ -1324,10 +1317,9 @@
         status
         (status-map)]
 
-    (http/json-response (if (and (:migration status) (= "/readyz" (:uri request))) 503 200)
-                        (cond-> (assoc status :secret_match (= token supplied))
-                          (not (:migration status))
-                          (assoc :status "ok")))))
+    (if (and (:starting? @instance/server-state) (= "/readyz" (:uri request)))
+      (http/error-response 503 :gateway-starting "The gateway is starting.")
+      (http/json-response (assoc status :status "ok" :secret_match (= token supplied))))))
 
 (defn- touch-client-lease!
   "Record that the client holding `client-id` was seen NOW.
@@ -1394,7 +1386,7 @@
                                   :leases (count (:clients after))}))
     (let [status (status-map)]
       (http/json-response (cond-> {:client_id client-id :status status}
-                            (not (:migration status))
+                            (not (:starting? @instance/server-state))
                             (assoc :extensions (extension-startup-status)))))))
 
 (defn- client-register-handler
@@ -1437,7 +1429,7 @@
   ;; (`vis-agent gateway stop --if-idle`, the TUI, a health probe) also revives a
   ;; reaper that died, so the answer describes a daemon that can still act on it.
   (let [status (status-map)]
-    (if (:migration status)
+    (if (:starting? @instance/server-state)
       (http/json-response status)
       (do (ensure-idle-reaper!)
           (http/json-response (assoc status :extensions (extension-startup-status)))))))
@@ -2111,22 +2103,16 @@
         (if multipart? (mp-handler request) (handler request))))))
 
 (defn- wrap-store-readiness
-  "Protect the store during startup without hiding the daemon or its progress."
+  "Wait for the store to open before serving requests that need it."
   [handler]
   (fn [{:keys [uri request-method] :as request}]
-    (let [migration (:migration @instance/server-state)]
-      (if (and migration
+    (let [starting? (:starting? @instance/server-state)]
+      (if (and starting?
                (not (contains? #{[:get "/healthz"] [:get "/readyz"] [:get "/v1/admin/status"]
                                  [:post "/v1/clients"]}
                                [request-method uri]))
                (not (and (= :delete request-method) (str/starts-with? uri "/v1/clients/"))))
-        (http/error-response
-          503
-          :store-migrating
-          (if-let [total (:rows_total migration)]
-            (str "Updating the gateway store: " (:rows_done migration) "/" total " rows.")
-            "Preparing the gateway store update.")
-          :migration migration)
+        (http/error-response 503 :store-starting "The gateway store is starting.")
         (handler request)))))
 
 (defn- wrap-client-lease
@@ -2602,7 +2588,6 @@
   ([{:keys [port host token-file require-token? db managed? advertise]}]
    (when @instance/server-state
      (throw (ex-info "gateway already running" {:type :gateway/already-running})))
-   (state-migration/migrate!)
    ;; A stop drains this process. A new start in the same process must run turns.
    (runtime-activation/activate-boot-catalog!)
    (state/end-drain!)
@@ -2671,7 +2656,7 @@
          (reset! instance/server-state {:token token
                                         :require-token? require-token?
                                         :managed? (boolean managed?)
-                                        :migration {:rows_done 0 :rows_total nil}
+                                        :starting? true
                                         :started-at-ms (util/now-ms)})
 
          _
@@ -2706,7 +2691,7 @@
        (tel/log! :warn ["gateway: binding to non-loopback host" host]))
      (reset! instance/server-state
        {:server server
-        :migration {:rows_done 0 :rows_total nil}
+        :starting? true
         :port bound-port
         :host host
         :advertise advertise
@@ -2732,8 +2717,7 @@
      ;; Jetty reserved the control-plane port before it started. Start the optional
      ;; forward proxy and reserve its port too.
      (proxy-api/sync!)
-     (try (binding [migration-progress/*report!* #(swap! instance/server-state assoc :migration %)]
-            (state/warm-db!))
+     (try (state/warm-db!)
           (finish-db-startup! db host bound-port)
           (catch Throwable t
             (try (stop!) (catch Throwable stop-error (.addSuppressed t stop-error)))
@@ -2755,7 +2739,7 @@
      (try (state/settle-waiting-children!)
           (catch Throwable t
             (tel/log! :warn ["gateway: waiting-child settlement failed" (ex-message t)])))
-     (swap! instance/server-state dissoc :migration)
+     (swap! instance/server-state dissoc :starting?)
      (when managed? (ensure-idle-reaper!))
      (tel/log! :info
                ["gateway: listening" (str host ":" bound-port)

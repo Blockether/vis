@@ -1611,15 +1611,6 @@ class DocsSearchIndex(TypedDict):
     pages: list[DocsSearchIndexPagesItem]
 
 
-class StoreMigration(TypedDict):
-    """Committed progress of the store update. The total is null until the gateway
-    counts the rows.
-    """
-
-    rows_done: int
-    rows_total: int | None
-
-
 class Handshake(TypedDict):
     protocol: int
     min_client: int
@@ -1632,12 +1623,9 @@ ConfigMachineName: TypeAlias = str
 
 
 class Health(TypedDict):
-    """The gateway ID, protocol and optional machine name. A gateway that updates its
-    store includes migration progress.
-    """
+    """The gateway ID, protocol and optional machine name."""
 
-    status: Literal["ok", "migrating"]
-    migration: NotRequired[StoreMigration]
+    status: Literal["ok"]
     id: str
     protocol: Handshake
     machine_name: NotRequired[ConfigMachineName]
@@ -1706,8 +1694,7 @@ class ProtocolInfo(TypedDict):
 class GatewayStatus(TypedDict):
     """The gateway status map. The engine adds fields."""
 
-    status: NotRequired[Literal["running", "stopped", "migrating"]]
-    migration: NotRequired[StoreMigration]
+    status: NotRequired[Literal["running", "stopped"]]
     id: NotRequired[str | None]
     pid: NotRequired[int | None]
     port: NotRequired[int | None]

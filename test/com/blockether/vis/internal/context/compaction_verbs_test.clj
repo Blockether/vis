@@ -26,7 +26,7 @@
             [clojure.string :as str]
             [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [defdescribe expect it]]
-            [taoensso.nippy :as nippy]))
+            [com.blockether.vis.internal.storage-codec :as storage-codec]))
 
 (def ^:private compaction-verbs (var-get #'compaction/compaction-verbs))
 
@@ -69,7 +69,7 @@
               context (atom {"session_turn" issued "engine_iter_universe" scopes})
               checkpoint (atom nil)
               fold (get (#'compaction/fold-verbs context nil
-                                                 #(reset! checkpoint (nippy/freeze %)))
+                                                 #(reset! checkpoint (storage-codec/encode %)))
                         'fold-session)
               request {:turn/boundary :request :turn/position 1}
               answer {:turn/boundary :answer :turn/position 1}
@@ -78,7 +78,7 @@
           (fold "t1" "whole")
           (swap! context assoc "session_turn" 3)
           (fold scopes "fine")
-          (let [saved (get (nippy/thaw @checkpoint) "session_summaries")
+          (let [saved (get (storage-codec/decode @checkpoint) "session_summaries")
                 items (into [[0 request]]
                             (concat (apply trailer scopes)
                                     [[(inc n) answer]]

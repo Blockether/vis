@@ -432,7 +432,7 @@
   "True when `f` names a file this process holds OS locks on, such as a live SQLite
    database with its `-wal` and `-shm` companions. POSIX record locks belong to the
    PROCESS, not to a descriptor: closing ANY descriptor of the file drops every
-   lock the process holds on it. One read of a live `vis.db-shm` by a file tool
+   lock the process holds on it. One read of a live `store.db-shm` by a file tool
    therefore releases SQLite's wal-index locks; the next process to open the
    database then truncates the `-shm` this process still has mapped, and its next
    write dies with SIGBUS. Code that opens user-chosen files must refuse or skip

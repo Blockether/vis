@@ -439,24 +439,11 @@
               (->> ["authorization" "x-api-key"]
                    (mapcat #(get headers %))
                    (map #(str/trim (str/replace (str %) #"(?i)^bearer" "")))
-                   (remove str/blank?))
-
-              migration-logs
-              (->> (file-seq (io/file dir ".vis/logs"))
-                   (filter #(and (.isFile ^File %) (str/ends-with? (.getName ^File %) ".log")))
-                   (mapcat #(str/split-lines (slurp %)))
-                   (filter #(str/includes? % "org.flywaydb."))
-                   vec)]
+                   (remove str/blank?))]
 
           (expect (= 0 exit) output)
-          (expect (.isFile (io/file dir "sessions" "vis.db")))
+          (expect (.isFile (io/file dir "sessions" "store.db")))
           (expect (str/includes? output "hello world") output)
-          ;; Indexed SQL must migrate a fresh native store without Flyway
-          ;; trying to enumerate resource: URLs for Java migrations.
-          (expect (some #(str/includes? % "Successfully applied 1 migration") migration-logs)
-                  (pr-str migration-logs))
-          (expect (not-any? #(str/includes? % "Unable to scan location") migration-logs)
-                  (pr-str migration-logs))
           ;; Without this the test would also pass on a machine whose own
           ;; ~/.vis holds a real credential, and would prove nothing.
           (expect (seq requests) (str "the binary never called the configured provider:\n" output))

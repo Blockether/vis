@@ -2,16 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/store.json",
   "$defs": {
-    "migration_index": {
-      "description": "SQL file names from the build. The files are in the same directory as the index.",
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "pattern": "^[A-Za-z0-9_.-]+\\.sql$"
-      }
-    },
     "aggregate_identifiers": {
       "description": "Decoded JSON from the extension_aggregate identifier columns. Encode object keys in sorted order before storing or comparing identifiers.",
       "type": "object",

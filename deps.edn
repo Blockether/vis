@@ -13,6 +13,7 @@
         ;; ONNX Runtime, sherpa-onnx and tokenizers come with the Java model runners;
         ;; `clojure -X:deps prep` compiles them.
         com.blockether/vis-inference {:local/root "packages/vis-inference"}
+        com.blockether/vis-store-jdbc {:local/root "packages/vis-store-jdbc"}
         babashka/fs {:mvn/version "0.5.34"}
         babashka/process {:mvn/version "0.6.25"}
         com.blockether/anomaly {:mvn/version "1.0.1"}
@@ -40,7 +41,6 @@
         com.github.seancorfield/next.jdbc {:mvn/version "1.3.1118"}
         com.google.zxing/core {:mvn/version "3.5.4"}
         io.airlift/aircompressor {:mvn/version "0.27"}
-        com.taoensso/nippy {:mvn/version "3.8.0"}
         com.taoensso/telemere {:mvn/version "1.2.1"}
         ;; Version must match com.taoensso/telemere.
         com.taoensso/telemere-slf4j {:mvn/version "1.2.1"}
@@ -71,15 +71,8 @@
         org.commonmark/commonmark {:mvn/version "0.29.0"}
         org.commonmark/commonmark-ext-gfm-strikethrough {:mvn/version "0.29.0"}
         org.commonmark/commonmark-ext-gfm-tables {:mvn/version "0.29.0"}
-        ;; The session store's migration runner. Flyway 10.x split the SQLite driver out of
-        ;; flyway-core; without it Flyway does not recognize a `jdbc:sqlite:` URL.
-        org.flywaydb/flyway-core {:mvn/version "12.11.0"}
-        org.flywaydb/flyway-database-nc-sqlite {:mvn/version "12.11.0"}
-        org.xerial/sqlite-jdbc {:mvn/version "3.54.1.0"}
         org.yamlstar/yamlstar {:mvn/version "0.1.21"}
-        ring/ring-core {:mvn/version "1.15.5"}
-        ;; CVE pin over Flyway's tools.jackson jackson-databind 3.1.4 (CVE-2026-59889).
-        tools.jackson.core/jackson-databind {:mvn/version "3.2.4"}}
+        ring/ring-core {:mvn/version "1.15.5"}}
  :aliases
  {:antq {:deps {com.github.liquidz/antq {:mvn/version "RELEASE"}} :main-opts ["-m" "antq.core"]}
    ;; Regenerates audit/README.md (network required); `--check` only compares. Clojure CLI only.

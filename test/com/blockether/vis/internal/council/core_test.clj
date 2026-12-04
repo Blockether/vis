@@ -962,11 +962,9 @@
                        (.delete ^java.io.File child))))))))
 
 (defdescribe
-  existing-store-reply-column-upgrade-test
+  existing-store-reply-test
   (it
-    "existing store reply column upgrade"
-    ;; #190: reopening an older Council schema must preserve history and repair
-    ;; nullable foreign keys before reads or publications hydrate existing pings.
+    "keeps Council replies and foreign keys after reopen"
     (with-council
       (let [file
             (.toFile (java.nio.file.Files/createTempDirectory
@@ -992,9 +990,6 @@
                 request
                 (publish w {:content "Existing request" :ping [b] :reply_required true})]
 
-            (jdbc/execute! (:datasource db) ["ALTER TABLE council_ping DROP COLUMN reply_entry_id"])
-            ;; Before required replies shipped, pings had neither of these columns.
-            (jdbc/execute! (:datasource db) ["ALTER TABLE council_ping DROP COLUMN state"])
             (ps/db-dispose-connection! db)
             (let [reopened (ps/db-create-connection! path)]
               (try
@@ -1039,7 +1034,7 @@
                                (set (map :entry_id (:pending_replies batch)))))
                     (doseq [pending [request required]]
                       (let [reply (publish receiver
-                                           {:content "Reply after upgrade"
+                                           {:content "Reply after reopen"
                                             :reply_to (:entry_id pending)})]
                         (expect (= (:entry_id pending) (:reply_to reply) (:thread_id reply)))
                         (expect (= [a] (:ping reply)))
@@ -1389,8 +1384,8 @@
         [(str
            "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 100000) "
            "INSERT INTO council_entry (group_id, author_sid, activation_id, source, thread_id, content, created_at, idempotency_key, fingerprint) "
-           "SELECT group_id, author_sid, activation_id, source, id, 'continuation', created_at, 'reference-' || x, fingerprint FROM council_entry, n WHERE id = ?")
-         (:entry_id root)])
+           "SELECT group_id, author_sid, activation_id, source, id, ?, created_at, 'reference-' || x, fingerprint FROM council_entry, n WHERE id = ?")
+         (storage-codec/encode "continuation") (:entry_id root)])
       (dotimes [_ 10]
         (ordinary-write))
       (let [baseline
@@ -1975,8 +1970,8 @@
            [(str
               "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 50) "
               "INSERT INTO council_entry (group_id, author_sid, activation_id, source, thread_id, content, created_at, idempotency_key, fingerprint) "
-              "SELECT group_id, author_sid, activation_id, source, id, 'continuation', created_at, 'sparse-test-' || x, fingerprint FROM council_entry, n WHERE id = ?")
-            (:entry_id dense)])
+              "SELECT group_id, author_sid, activation_id, source, id, ?, created_at, 'sparse-test-' || x, fingerprint FROM council_entry, n WHERE id = ?")
+            (storage-codec/encode "continuation") (:entry_id dense)])
 
          reply
          (publish w {:content "Late reply" :thread_id (:entry_id sparse) :ping [(second ids)]})

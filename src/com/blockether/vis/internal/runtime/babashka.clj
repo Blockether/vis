@@ -39,9 +39,6 @@
 (def ^:private state-format
   {"runtime_id" "babashka" "format_id" "vis-babashka-json" "format_version" 1})
 
-(def ^:no-doc legacy-state-format
-  {"runtime_id" "babashka" "format_id" "vis-babashka-edn" "format_version" 1})
-
 (def ^:private source-file "helpers.clj")
 
 (defn- executable-name
@@ -189,7 +186,6 @@
          :tools (atom {})
          :language :clojure
          :features (atom nil)
-         :migration-omissions (atom nil)
          :mcp-bindings (atom {})
          :page-store (pages/new-store)
          :catalog-rows (atom nil)
@@ -268,11 +264,8 @@
     (swap! output assoc call out)
     (swap! active assoc call (with-meta invoke {:cancel-token token}))
     (try (let [block-context (guest/block-context (assoc context :environment environment))
-               reply (request! context "run_block" source limit call deadline block-context)
-               omitted (first (reset-vals! (:migration-omissions context) nil))]
+               reply (request! context "run_block" source limit call deadline block-context)]
            (cond-> (assoc (result) :stdout (get reply "stdout" (stdout)))
-             (seq omitted) (update :stdout #(str % (when (seq %) "\n")
-                                                  "Runtime snapshot partial: missing " (str/join ", " (sort omitted)) ".\n"))
              (get reply "error") (assoc :error {:message (get-in reply ["error" "message"])})))
          (catch Exception e
            (let [timeout? (= :vis/python-worker-timeout (:type (ex-data e)))
@@ -292,13 +285,6 @@
                   (swap! output dissoc call)
                   (task/leave-block! sid call)
                   (task/take-detach-notices! sid call)))))
-
-(defn- migrate-values!
-  [context values]
-  (let [encoder (Base64/getEncoder)
-        {:strs [values omissions]} (request! context "migrate_checkpoint"
-                                             (update-vals values #(.encodeToString encoder ^bytes %)) 5000)]
-    {"values" (update-vals values #(util/utf8 (wire/json-str %))) "omissions" omissions}))
 
 (defn- make-adapter
   []
@@ -355,10 +341,6 @@
            :omissions omissions
            :values (update-vals values #(util/utf8 (wire/json-str %)))}))
       (restore! [_ context sid]
-        (when-let [{:strs [omissions]}
-                   (checkpoint/migrate! sid legacy-state-format state-format source-file
-                                        (partial migrate-values! context))]
-          (reset! (:migration-omissions context) (keys omissions)))
         (when-let [{:keys [source values]} (checkpoint/read-state sid state-format source-file)]
           (request! context "restore"
                     {"source" source "values" (update-vals values #(json/read-json (String. ^bytes % StandardCharsets/UTF_8)))}

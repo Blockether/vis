@@ -350,7 +350,7 @@
                                                   :client-min-gateway gateway-contract/minimum-gateway-protocol
                                                   :client-version (release-version)
                                                   :client-name client-label})]
-           (when-not (and (= 200 status) (contains? #{"ok" "migrating"} (get body "status")))
+           (when-not (and (= 200 status) (= "ok" (get body "status")))
              (throw (ex-info "gateway is unavailable"
                              {:type :gateway/unavailable :http-status status})))
            (when-not (:is-compatible verdict)
@@ -358,23 +358,6 @@
                              {:type :gateway/incompatible :verdict verdict})))
            (report-newer-gateway! verdict)
            (reset! target-checked? true)))))))
-
-(defn await-store!
-  "Report progress while the gateway updates its store. Reuse a healthy, compatible
-   response for the handshake. Leave connection errors to the first real request."
-  [report!]
-  (let [entry (or @target* (configure! {}))]
-    (loop [previous ::initial]
-      (when-let [[status body :as probe] (try (health-probe entry) (catch Exception _ nil))]
-        (if (and (= 200 status) (= "migrating" (get body "status")))
-          (let [migration (get body "migration")]
-            (when (not= migration previous)
-              (report! (if-let [total (get migration "rows_total")]
-                         (str "Updating the gateway store: " (get migration "rows_done") "/" total " rows.")
-                         "Preparing the gateway store update.")))
-            (Thread/sleep 1000)
-            (recur migration))
-          (try (check-target! entry probe) (catch clojure.lang.ExceptionInfo _ nil)))))))
 
 (defn- target!
   []

@@ -52,8 +52,7 @@
 
    The map key is the LOCAL plan tag used inside the persisted auth file
    (`:coding` / `:token`); `:provider-id` is the svar/vis catalog id surfaced to
-   the rest of the system. Keep the local tag stable so a future schema upgrade
-   skips a file-key migration.
+   the rest of the system. Keep the local tag stable.
 
    `:env-keys` is plan-specific and matches the models.dev `env` entry for the
    same slug. Keep the two credentials separate so one plan never silently

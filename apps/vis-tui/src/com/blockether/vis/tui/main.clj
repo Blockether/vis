@@ -149,5 +149,4 @@
           (:version opts) (print-line! (version))
           (:check-audio opts) (check-audio!)
           :else (do (vis/configure! {:url gateway :token gateway-token})
-                    (vis/await-store! print-line!)
                     (screen/channel-main screen-args)))))

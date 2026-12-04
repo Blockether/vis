@@ -277,7 +277,7 @@
      Python analog: the bridge marshals strings, numbers, booleans and
      collections, so anything else would cross as an opaque host handle.
      Stringify so the rendered ctx and the live dict both read as plain str.
-   - `java.util.Date` is what nippy hands back for every persisted `#inst`
+   - `java.util.Date` represents persisted `#inst` values
      (session/turn created_at) and it is NOT a Temporal, so the Temporal
      branch misses it and it would reach the bridge as an unconvertible
      host object (session 9c829d10, `list_sessions()`). ISO-8601 string
@@ -2468,17 +2468,6 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
 
 (def ^:private spill-max-bytes "Cap on the spill files of ONE session together." (* 128 1024 1024))
 
-(defn- spill-index
-  "The `{name {\"kind\" … \"digest\" … \"size\" …}}` index of spill directory `dir`,
-   `{}` when it has none."
-  [dir]
-  (let [f (io/file dir "index.json")]
-    (or (when (.isFile f)
-          (try (let [m (json/read-json (slurp f))]
-                 (when (map? m) m))
-               (catch Throwable _ nil)))
-        {})))
-
 (defn- apply-snapshot-delta
   "Rebuild snapshot text from `base` and delta `ops`. A `[start end]` op copies that
    part of `base`, and a string op is new text. Answers nil when an op does not fit
@@ -2526,7 +2515,10 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   {"runtime_id" "python" "format_id" "vis-python" "format_version" 1})
 
 (defn- read-manifest [sid rev]
-  (checkpoint/read-manifest sid rev snapshot-format))
+  (let [manifest (checkpoint/read-manifest sid rev snapshot-format)]
+    (when (get manifest "legacy_source")
+      (throw (checkpoint/snapshot-fault :incompatible-source)))
+    manifest))
 
 (defn capture-snapshot [session sid]
   (let [held (get @last-session-defs sid)
@@ -2674,29 +2666,10 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                           (io/file (paths/sandbox-turns-dir (str sid)))
                           (io/file (checkpoint/snapshot-dir sid) "revisions")]))))
 
-(defn- live-defs
-  "The snapshot file and spill directory of `session-id`."
-  [session-id]
-  [(io/file (paths/sandbox-defs-file (str session-id)))
-   (io/file (paths/sandbox-spill-dir (str session-id)))])
-
 (defn- turn-file-base
   "The file name of the state of the turn `turn-id`, without its extension."
   [turn-id]
   (.replaceAll (str turn-id) "[^A-Za-z0-9_.-]" "_"))
-
-(defn- turn-defs
-  "The snapshot file and spill directory of `session-id` at the turn `turn-id`. The id
-   names the state, because turn positions repeat after a fork under the same session.
-   The id is reduced to a safe file name."
-  [session-id turn-id]
-  (let [dir
-        (paths/sandbox-turns-dir (str session-id))
-
-        base
-        (turn-file-base turn-id)]
-
-    [(io/file dir (str base ".py")) (io/file dir (str base ".spill"))]))
 
 (defn checkpoint-session-turn!
   "Capture Python state and let the host publish the admitted revision."
@@ -2802,31 +2775,6 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
     (checkpoint/link-file! (io/file source "manifest.json") (io/file target "manifest.json"))
     rev))
 
-(declare read-legacy)
-
-(defn- import-legacy-capture! [sid {:keys [source spills]}]
-  (when source
-    (let [rev (str (random-uuid))
-          dir (checkpoint/revision-dir sid rev)
-          raw (util/utf8 source)
-          entries (into {}
-                        (map (fn [[nm {:keys [raw kind error]}]]
-                               (when error (throw (checkpoint/snapshot-fault :legacy-value)))
-                               [nm (assoc (checkpoint/stage-blob! dir nil spill-value-max-bytes raw) "kind" kind)]))
-                        spills)]
-      (paths/spit-private! (io/file dir "helpers.py") raw :fsync? false)
-      (paths/spit-private! (io/file dir "manifest.json")
-                           (util/json-str {"runtime_id" "python" "format_id" "vis-python" "format_version" 1
-                                           "revision" rev "legacy_source" true
-                                           "source" {"path" "helpers.py" "encoding" "utf-8"
-                                                     "size" (alength raw) "digest" (util/sha256-hex raw)}
-                                           "spills" entries "inventory" (saved-inventory {} {} {} entries {})})
-                           :fsync? false)
-      rev)))
-
-(defn- import-legacy! [sid files]
-  (some->> (apply read-legacy files) (import-legacy-capture! sid)))
-
 (defn fork-session-defs!
   "Copy the retained prefix into the fork, then publish its references together.
    The two session locks pin the selected source revisions through the copy."
@@ -2839,12 +2787,9 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
               target (checkpoint/read-catalog fork-id)
               refs (get source "turns")
               pruned (set (get source "pruned"))
-              prefix (vec (keep (fn [[from to]]
-                                  (if-let [rev (get refs (str from))]
-                                    [from to rev]
-                                    (let [files (turn-defs source-id from)]
-                                      (when (.isFile ^java.io.File (first files)) [from to files]))))
-                                turn-ids))
+              prefix (into [] (keep (fn [[from to]]
+                                      (when-let [rev (get refs (str from))]
+                                        [from to rev]))) turn-ids)
               selected (first (peek prefix))
               after (if selected (next (drop-while #(not= selected (first %)) turn-ids)) turn-ids)]
           (when (or (get source "deleted") (get target "deleted"))
@@ -2852,17 +2797,12 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
           (when (some (comp pruned str first) after)
             (throw (checkpoint/snapshot-fault :checkpoint-pruned)))
           (try
-            (let [copied (mapv (fn [[_ to rev]]
-                                 [(str to) (if (string? rev)
-                                             (copy-revision! source-id fork-id rev)
-                                             (import-legacy! fork-id rev))]) prefix)
+            (let [copied (mapv (fn [[_ to rev]] [(str to) (copy-revision! source-id fork-id rev)])
+                               prefix)
                   live (or (second (peek copied))
-                           (when (and whole? (empty? refs) (empty? pruned)
-                                      (not-any? #(re-matches #".*\D.*\.py" %)
-                                                (.list (io/file (paths/sandbox-turns-dir (str source-id))))))
-                             (if-let [rev (get source "live")]
-                               (copy-revision! source-id fork-id rev)
-                               (import-legacy! fork-id (live-defs source-id)))))
+                           (when (and whole? (empty? refs) (empty? pruned))
+                             (when-let [rev (get source "live")]
+                               (copy-revision! source-id fork-id rev))))
                   catalog (-> target (assoc "live" live "turns" (into {} copied))
                               (dissoc "owner"))]
               (checkpoint/write-catalog! fork-id catalog)
@@ -2887,8 +2827,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   (let [dir (checkpoint/revision-dir sid revision)
         manifest (read-manifest sid revision)
         {size "size" digest "digest" path "path" encoding "encoding"} (get manifest "source")]
-    {:legacy? (true? (get manifest "legacy_source"))
-     :source (try
+    {:source (try
                (when-not (= ["helpers.py" "utf-8"] [path encoding])
                  (throw (checkpoint/snapshot-fault :incompatible-source)))
                (String. (checkpoint/read-artifact (io/file dir path) size session-defs-max-bytes digest)
@@ -2906,20 +2845,8 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
      :spills (read-values dir (get manifest "spills") spill-value-max-bytes spill-max-bytes)
      :omissions (get manifest "omissions")}))
 
-(defn- read-legacy [^java.io.File source dir]
-  (when (.isFile source)
-    (with-open [^java.io.InputStream stream (io/input-stream source)]
-      (let [raw (.readNBytes stream (int (inc (long session-defs-max-bytes))))]
-        (when (> (alength raw) (long session-defs-max-bytes))
-          (throw (checkpoint/snapshot-fault :artifact-size)))
-        {:legacy? true
-         :source (String. raw java.nio.charset.StandardCharsets/UTF_8)
-         :spills (read-values dir (spill-index dir) spill-value-max-bytes spill-max-bytes)}))))
-
-(defn- restore-source [{:keys [source literals pickles omissions spills legacy?]}]
-  (if legacy?
-    source
-    (let [source (if (seq literals)
+(defn- restore-source [{:keys [source literals pickles omissions spills]}]
+  (let [source (if (seq literals)
                    (str/join "\n"
                      (reduce (fn [lines {:keys [raw] start "line" end "end_line"}]
                                (if raw
@@ -2936,7 +2863,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                        pickles)
           lost (merge omissions (zipmap (keys spills) (repeat "spill was not restored")))]
       (str source "\n__vis_values__ = " (ctx->python-str values)
-           "\n__vis_unsaved__ = " (ctx->python-str lost) "\n"))))
+           "\n__vis_unsaved__ = " (ctx->python-str lost) "\n")))
 
 (defn- restore-spills! [session spills names]
   (reduce
@@ -2967,32 +2894,23 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                         (concat (mapcat report [:functions :classes :variables :imports]) (keys lost)))})))
 
 (defn restore-session-defs!
-  "Restore exactly one revision. Pin its bytes before entering the guest. The old
-   source and spill format remains readable until the first manifest is published."
+  "Restore exactly one revision. Pin its bytes before entering the guest."
   [session sid]
   (when (and session sid)
     (try
       (let [[epoch captured]
-            (checkpoint/read-live sid #(if % (read-revision sid %) (apply read-legacy (live-defs sid))))]
+            (checkpoint/read-live sid #(when % (read-revision sid %)))]
         (when captured
-          (let [{:keys [legacy? spills pickles literals]} captured
-                early (when-not legacy? (restore-spills! session spills (keys spills)))
+          (let [{:keys [spills pickles literals]} captured
+                {:keys [restored lost]} (restore-spills! session spills (keys spills))
                 n (guest-value session (str "__vis_restore_defs__(" (python-runtime/source-string (restore-source captured)) ")"))
                 report (guest-value session "__vis_restore_report__")
-                {:keys [restored lost]} (or early (restore-spills! session spills (map name (keys (:lost report)))))
                 failures (into lost (keep (fn [[nm item]] (when-let [error (:error item)] [nm error])))
                                (concat pickles literals))]
             (checkpoint/with-snapshot-lock sid
               (let [catalog (checkpoint/read-catalog sid)]
                 (when-not (= epoch (get catalog "epoch"))
-                  (throw (checkpoint/snapshot-fault :deleted)))
-                ;; Import only a complete legacy read. Do not replace a save or an
-                ;; invocation admitted while the old bytes were replaying.
-                (when (and legacy? (number? n) (empty? failures)
-                           (not (or (get catalog "owner") (get catalog "live"))))
-                  (try (let [rev (import-legacy-capture! sid captured)]
-                         (checkpoint/write-catalog! sid (assoc catalog "live" rev)))
-                       (catch Exception _ nil))))
+                  (throw (checkpoint/snapshot-fault :deleted))))
               (store-restore-report! session report restored failures)
               (when (number? n) (long n))))))
       (catch Exception e
