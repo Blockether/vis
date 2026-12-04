@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Read a commit message from a file, or from standard input with no arguments.
+set -euo pipefail
+
+if (( $# > 1 )); then
+  echo "Usage: $0 [message-file]" >&2
+  exit 2
+fi
+
+if (( $# == 1 )); then
+  message=$(git stripspace < "$1")
+else
+  message=$(git stripspace)
+fi
+subject=${message%%$'\n'*}
+
+# The hook and CI identify merges from Git, not from the subject.
+case "$subject" in
+  'fixup! '?*|'squash! '?*) exit 0 ;;
+esac
+
+revert='^Revert ".+"$'
+if [[ $subject =~ $revert ]] &&
+  grep -Eq '^This reverts commit ([[:xdigit:]]{40}|[[:xdigit:]]{64})(\.$|,)' <<<"$message"; then
+  exit 0
+fi
+
+format='^[a-z][a-z0-9-]*\([a-z0-9][-a-z0-9._/]*\): [^[:space:]](.*[^[:space:]])?$'
+if [[ ! $subject =~ $format ]] || (( ${#subject} >= 72 )); then
+  echo 'Use type(scope): summary. Keep the subject under 72 characters.' >&2
+  exit 1
+fi
+
+trailers=$(git -c trailer.separators=: interpret-trailers --parse <<<"$message")
+uuid='^Vis-Session: [[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$'
+count=0
+valid=0
+while IFS= read -r trailer; do
+  if [[ $trailer == [Vv][Ii][Ss]-[Ss][Ee][Ss][Ss][Ii][Oo][Nn]:* ]]; then
+    count=$((count + 1))
+    if [[ $trailer =~ $uuid ]]; then
+      valid=1
+    fi
+  fi
+done <<<"$trailers"
+
+if (( count != 1 || valid != 1 )); then
+  echo 'Add exactly one Vis-Session: trailer with a bare UUID.' >&2
+  exit 1
+fi

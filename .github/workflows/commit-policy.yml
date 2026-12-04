@@ -1,0 +1,31 @@
+name: Commit policy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # A branch creation or deletion has no before/after range.
+    if: ${{ !github.event.created && !github.event.deleted }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check commits in the push
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        shell: bash
+        run: |
+          commits=$(git rev-list --no-merges "$BEFORE..$AFTER")
+          [[ -n "$commits" ]] || exit 0
+          while IFS= read -r commit; do
+            echo "Check $commit"
+            git show -s --format=%B "$commit" | bin/check-commit-message
+          done <<<"$commits"

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# To enable the hook, run: git config core.hooksPath .githooks
+set -euo pipefail
+
+if git rev-parse --quiet --verify MERGE_HEAD >/dev/null; then
+  exit 0
+fi
+
+# Git puts the verbose diff below its scissors line. Do not check that text.
+scissors=$(printf '%s\n' '------------------------ >8 ------------------------' | git stripspace --comment-lines)
+while IFS= read -r line || [[ -n "$line" ]]; do
+  [[ $line != "$scissors" ]] || break
+  printf '%s\n' "$line"
+done < "$1" | git stripspace --strip-comments | bin/check-commit-message
