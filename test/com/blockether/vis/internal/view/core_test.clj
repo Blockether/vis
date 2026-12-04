@@ -2732,6 +2732,40 @@
                  (expect (empty? (hi/adopt-open-views! "session-A" "A-next")))
                  (finally (hi/close-live! (:id a)) (hi/close-live! (:id b)))))))))
 
+(defdescribe
+  iteration-view-adoption-test
+  (it "keeps the registry unchanged when none of the views need a home"
+      (let [entry {:kind :live :session-id "other"}
+            entries (into {} (map #(vector (str %) entry)) (range 1000))
+            registry (atom entries)]
+
+        (with-redefs-fn {#'hi/pending registry}
+          (fn []
+            (expect (empty? (hi/adopt-open-views! "session" "iteration")))
+            (expect (identical? entries @registry))))))
+  (it "answers the IDs that the committed registry adopted without rechecking the owner"
+      (let [reads (atom 0)
+            owner (reify clojure.lang.IDeref
+                    (deref [_] (= 1 (swap! reads inc))))
+            registry (atom {"ended" {:kind :live :session-id "session" :block-owner owner}
+                            "task" {:kind :live :session-id "session" :task-owner "task"}
+                            "app" {:kind :live :session-id "session" :is-app true}})]
+
+        (with-redefs-fn {#'hi/pending registry}
+          (fn []
+            (expect (= ["ended"] (hi/adopt-open-views! "session" "iteration")))
+            (expect (= "iteration" (get-in @registry ["ended" :late-home])))
+            (expect (= 1 @reads))))))
+  (it "does not report a view that closes before adoption commits"
+      (let [registry (atom {})
+            owner (reify clojure.lang.IDeref
+                    (deref [_] (swap! registry dissoc "closed") true))]
+        (reset! registry {"closed" {:kind :live :session-id "session" :block-owner owner}})
+        (with-redefs-fn {#'hi/pending registry}
+          (fn []
+            (expect (empty? (hi/adopt-open-views! "session" "iteration")))
+            (expect (empty? @registry)))))))
+
 (defdescribe live-view-human-stop-test
              ;; Regression: a model loop around a watch tool opened the view again after each human
              ;; stop, in the same block, and the person's note never reached the model.

@@ -4266,18 +4266,21 @@
 
           [before after]
           (swap-vals! pending
-                      (fn [entries]
-                        (into {}
-                              (map (fn [[id entry]]
-                                     [id
-                                      (if (eligible? entry) (assoc entry :late-home home) entry)]))
-                              entries)))]
+                       (fn [entries]
+                         (reduce-kv (fn [acc id entry]
+                                      (if (eligible? entry)
+                                        (assoc acc id (assoc entry :late-home home))
+                                        acc))
+                                    entries
+                                    entries)))]
 
-      (->> before
-           (keep (fn [[id entry]]
-                   (when (and (eligible? entry) (= home (:late-home (get after id)))) id)))
-           sort
-           vec))))
+      (if (identical? before after)
+        []
+        (->> after
+             (keep (fn [[id entry]]
+                     (when-not (identical? entry (get before id)) id)))
+             sort
+             vec)))))
 
 (defn close-abandoned!
   "Close live views opened by `block-owner` with `ending`.
