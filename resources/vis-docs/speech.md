@@ -94,6 +94,24 @@ When you remove a voice, Vis deletes its recording. You cannot remove a built-in
 Send a 16-bit PCM WAV recording. The engine returns the text and its time segments. Use
 `parakeet-local` for all recordings. It decodes a long recording in parts.
 
+## Model licences
+
+`THIRD_PARTY_MODELS.md` in the repository lists the licence, the author and the download
+source of every model. The manifest `resources/vis-models/manifest.json` pins each download.
+
+- Vis exports the Pocket TTS checkpoint from Kyutai. Vis does not ship the k2-fsa ONNX
+  bundle, because its README and its licence give different terms.
+- The Pocket reference clips come from Kyutai. The Jean and the Cosette clip have
+  noncommercial terms, so Vis does not ship them. The `clip-text` field gives the words of a
+  reference clip.
+- Each quality level of Piper is a separate model. Vis does not ship Lessac, because its
+  licence permits research only. Vis does not ship LibriTTS, because this engine sends no
+  speaker ID. Vis downloads the Ryan voice from its publisher when you ask for it, and ships
+  no Ryan sample.
+- The comparison samples are not part of the model files. One comparison uses one sentence
+  for all of its samples. The Pocket reference clips can use other sentences, because they
+  give a voice for cloning.
+
 ## See also
 
 - To speak, transcribe, and manage voices from Python or with HTTP requests, read [Speech
