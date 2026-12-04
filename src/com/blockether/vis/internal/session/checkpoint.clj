@@ -41,11 +41,7 @@
   `(with-defs-lock ~sid
      (let [dir# ^java.io.File (snapshot-dir ~sid)]
        (paths/create-private-dirs! dir#)
-       (with-open [channel# (java.nio.channels.FileChannel/open
-                              (.toPath (io/file dir# "lock"))
-                              (into-array java.nio.file.OpenOption
-                                          [java.nio.file.StandardOpenOption/CREATE
-                                           java.nio.file.StandardOpenOption/WRITE]))
+       (with-open [channel# (paths/open-private-lock! (.toPath (io/file dir# "lock")))
                    pin# (.lock ^java.nio.channels.FileChannel channel#)]
          ~@body))))
 

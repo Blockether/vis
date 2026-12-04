@@ -11,10 +11,11 @@
            [java.nio.file AtomicMoveNotSupportedException CopyOption FileAlreadyExistsException
             Files InvalidPathException LinkOption OpenOption Path Paths StandardCopyOption
             StandardOpenOption]
-           [java.nio.file.attribute FileAttribute PosixFilePermission PosixFilePermissions]
+           [java.nio.file.attribute AclEntry AclEntryFlag AclEntryPermission AclEntryType
+            AclFileAttributeView FileAttribute PosixFilePermission PosixFilePermissions]
            [java.time Instant LocalDate ZoneOffset]
            [java.time.format DateTimeFormatter DateTimeParseException]
-           [java.util Locale]
+           [java.util EnumSet Locale Set]
            [java.util.regex Pattern]))
 
 (defn unixify
@@ -333,21 +334,60 @@
   ^String [session-id]
   (str (sandbox-defs-dir) "/" (.replaceAll (str session-id) "[^A-Za-z0-9_.-]" "_") ".turns"))
 
-(defn- owner-only
-  "A file attribute array that creates a file or directory with POSIX `mode`."
-  [^String mode]
-  (into-array FileAttribute
-              [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString mode))]))
+(defn- existing-parent
+  ^Path [^Path path]
+  (let [opts (make-array LinkOption 0)]
+    (loop [dir (.toAbsolutePath path)]
+      (if (or (nil? (.getParent dir)) (Files/exists dir opts)) dir (recur (.getParent dir))))))
+
+(defn- owner-acl
+  [^Path path directory?]
+  (let [user
+        (.lookupPrincipalByName (.getUserPrincipalLookupService (.getFileSystem path))
+                                (System/getProperty "user.name"))
+
+        entry
+        (-> (AclEntry/newBuilder)
+            (.setType AclEntryType/ALLOW)
+            (.setPrincipal user)
+            (.setPermissions ^Set (EnumSet/allOf AclEntryPermission)))]
+
+    (when directory?
+      (.setFlags entry ^Set #{AclEntryFlag/FILE_INHERIT AclEntryFlag/DIRECTORY_INHERIT}))
+    (reify
+      FileAttribute
+        (name [_] "acl:acl")
+        (value [_] [(.build entry)]))))
+
+(defn- private-attributes
+  [^Path path directory?]
+  (let [store (Files/getFileStore (existing-parent path))]
+    (into-array FileAttribute
+                [(cond (.supportsFileAttributeView store "posix")
+                       (PosixFilePermissions/asFileAttribute
+                         (PosixFilePermissions/fromString (if directory? "rwx------" "rw-------")))
+                       (.supportsFileAttributeView store AclFileAttributeView)
+                       (owner-acl path directory?)
+                       :else (throw (ex-info "The file system does not support private paths."
+                                             {:type :vis/private-attributes-unavailable
+                                              :path (str path)})))])))
 
 (defn create-private-dirs!
-  "Create `dir` and its missing parents owner-only (700). An existing directory keeps its mode."
+  "Create `dir` and its missing parents for the owner only. Do not change existing directories."
   ^Path [dir]
-  (Files/createDirectories (.toPath (File. (str dir))) (owner-only "rwx------")))
+  (let [^Path path (if (instance? Path dir) dir (.toPath (File. (str dir))))]
+    (Files/createDirectories path (private-attributes path true))))
+
+(defn open-private-lock!
+  "Open a lock file for writing. If it does not exist, create it for the owner only."
+  ^FileChannel [^Path path]
+  (FileChannel/open path
+                    ^Set #{StandardOpenOption/CREATE StandardOpenOption/WRITE}
+                    (private-attributes (.getParent (.toAbsolutePath path)) false)))
 
 (defn spit-private!
-  "Write `content`, a string or a byte array, to `path` atomically as an owner-only
-   (600) file. This is the one writer for files that hold a secret. A failure keeps
-   the previous file and leaves no temporary file. A symbolic link path writes its
+  "Write `content`, a string or a byte array, to `path` atomically in an owner-only
+   file. A failure keeps the previous file and leaves no temporary file. A symbolic link path writes its
    target. Missing parent directories are created owner-only. A filesystem without
    atomic moves gets a plain replace unless `:atomic?` is true.
 
@@ -369,7 +409,7 @@
 
     (create-private-dirs! dir)
     (try
-      (Files/createFile tmp (owner-only "rw-------"))
+      (Files/createFile tmp (private-attributes dir false))
       (with-open [ch (FileChannel/open tmp (into-array OpenOption [StandardOpenOption/WRITE]))]
         (let [buf (ByteBuffer/wrap (if (bytes? content)
                                      ^bytes content

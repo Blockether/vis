@@ -276,6 +276,11 @@
           (or (when (= "proxy" network) (:worker-proxy-port base)) (:proxy-port base)))]
 
     (cond-> (dissoc base :disabled? :net-enabled?)
+      ;; A disabled host jail lists ambient workspace paths, not package grants.
+      ;; The Windows worker uses its private copy and never needs those paths.
+      (and (:disabled? base) (str/starts-with? (System/getProperty "os.name") "Windows"))
+      (dissoc :allow-read :allow-read-write)
+
       (not (:write-limited? base))
       (update :deny-write (fnil into []) (:allow-read base))
 
@@ -352,8 +357,8 @@
                      :session
                      {:control_socket control-socket :scratch_dir scratch-dir :package_dir root})
               _ (.bind listener (UnixDomainSocketAddress/of ^Path control-socket))
-              deadline (+ (System/nanoTime) (* startup-ms 1000000))
               ^Process process (package-process/spawn! prepared argv {:work? true})
+              deadline (+ (System/nanoTime) (* startup-ms 1000000))
               context (vreset! resources
                                {:process process
                                 :close! close!

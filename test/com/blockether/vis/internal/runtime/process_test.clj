@@ -10,6 +10,7 @@
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
             [com.blockether.vis.internal.sandbox.jail :as jail]
+            [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -169,6 +170,14 @@
                      (expect (.exists (io/file (str (:scratch-dir context)) "scratch")))
                      (runtime/close! adapter environment)
                      (expect (not (.isAlive ^Process (:process context)))))))
+  (it "starts the worker protocol deadline after the host launches the process"
+      (let [spawn! package-process/spawn!]
+        (with-redefs-fn {#'process/startup-ms 3000
+                         #'package-process/spawn! (fn [& args]
+                                                   (Thread/sleep 3100)
+                                                   (apply spawn! args))}
+          #(with-worker (fn [adapter environment _]
+                          (expect (runtime/probe adapter environment)))))))
   (it "refuses a worker with a different protocol version"
       (let [marker (io/file *root* "mismatch")]
         (try (spit marker "")
