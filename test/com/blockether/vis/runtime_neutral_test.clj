@@ -10,11 +10,19 @@
   (:import [java.io File]
            [java.nio ByteBuffer]
            [java.nio.charset CharacterCodingException StandardCharsets]
-           [java.nio.file Files]))
+           [java.nio.file Files NoSuchFileException]
+           [java.security MessageDigest]
+           [java.util HexFormat]))
 
 (def ^:private baseline-file "test/resources/runtime-neutral-baseline.edn")
 
 (def ^:private repository-baseline-file "test/resources/runtime-neutral-repository-baseline.edn")
+
+(def ^:private history-file "test/resources/runtime-neutral-history.edn")
+
+(def ^:private history-paths
+  (sorted-set "CHANGELOG.md" "apps/vis-companion/CHANGELOG.md"
+              "audit/SECURITY-FINDINGS.md" "audit/README.md"))
 
 (def ^:private roots
   "The neutral code and data, with the file names that count."
@@ -24,7 +32,7 @@
 (def ^:private runtime-word #"(?i)babashka|bb\.edn|python|pyproject")
 
 (def ^:private repository-exempt-paths
-  #{"runtimes.lock" "audit/README.md" "CHANGELOG.md" baseline-file repository-baseline-file})
+  #{"runtimes.lock" baseline-file repository-baseline-file history-file})
 
 ;; These exact namespaces and dependency coordinates name host libraries, not a runtime.
 (def ^:private host-library
@@ -95,10 +103,97 @@
 (defn- scan-repository
   "The runtime names and word counts in the other tracked files."
   []
-  (record-debt (remove #(or (repository-exempt-paths %) (in-neutral-roots? %)) (tracked-paths))
+  (record-debt (remove #(or (repository-exempt-paths %) (history-paths %) (in-neutral-roots? %))
+                 (tracked-paths))
                true))
 
 (defn- baseline [path] (edn/read-string (slurp path :encoding "UTF-8")))
+
+(defn- history-entry
+  [text]
+  (let [digest
+        (MessageDigest/getInstance "SHA-256")
+
+        hex
+        (HexFormat/of)]
+
+    (reduce
+      (fn [entry ^String line]
+        (let [n (word-count line)]
+          (if (pos? n)
+            (-> entry
+                (update :words + n)
+                (update
+                  :lines
+                  conj
+                  (.formatHex hex (.digest digest (.getBytes line StandardCharsets/UTF_8)) 0 8)))
+            entry)))
+      {:words 0 :lines []}
+      (str/split (or text "") #"\n"))))
+
+(defn- history-text
+  [path]
+  (let [file (.toPath (io/file path))]
+    (when (Files/isSymbolicLink file)
+      (throw (ex-info "A history file must not be a symbolic link." {:path path})))
+    (try (Files/readString file StandardCharsets/UTF_8) (catch NoSuchFileException _ nil))))
+
+(defn- scan-history
+  []
+  (into (sorted-map)
+        (map (fn [path]
+               [path (update (history-entry (history-text path)) :lines #(vec (sort %)))])
+             history-paths)))
+
+(defn- history-violations
+  [allowed present]
+  (vec (for [[path {:keys [words lines]}]
+             present
+
+             :let [old
+                   (get allowed path)
+
+                   limits
+                   (frequencies (:lines old))]
+             :when (or (> words (get old :words 0))
+                       (some (fn [[line n]]
+                               (> n (get limits line 0)))
+                             (frequencies lines)))]
+
+         path)))
+
+(defn- check-history!
+  [allowed present]
+  (let [paths (history-violations allowed present)]
+    (when (seq paths)
+      (throw (ex-info (str "History has new lines with runtime names: " (str/join ", " paths))
+                      {:paths paths})))))
+
+(defn- write-history!
+  [path record]
+  (spit path
+        (str "{"
+             (str/join "\n "
+                       (for [[file {:keys [words lines]}] record]
+                         (str (pr-str file)
+                              "\n {:words "
+                              words
+                              "\n  :lines ["
+                              (str/join "\n          " (map pr-str lines))
+                              "]}")))
+             "}\n")
+        :encoding
+        "UTF-8"))
+
+(defn- lower-history!
+  [path present]
+  (check-history! (baseline path) present)
+  (write-history! path present))
+
+(defn regenerate-history!
+  "Record removed history lines. This cannot record new or changed lines."
+  ([] (regenerate-history! {}))
+  ([_] (lower-history! history-file (scan-history))))
 
 (defn- new-runtime-files [allowed present] (vec (remove (set allowed) present)))
 
@@ -180,7 +275,9 @@
 (defn regenerate-all!
   "Record a move or a removal without more debt across both scopes."
   ([] (regenerate-all! {}))
-  ([_] (refresh-baselines! baseline-file repository-baseline-file (scan) (scan-repository))))
+  ([_]
+   (check-history! (baseline history-file) (scan-history))
+   (refresh-baselines! baseline-file repository-baseline-file (scan) (scan-repository))))
 
 (defn- failure-message
   [offenders]
@@ -225,6 +322,83 @@
         (expect (= (:total allowed) (reduce + (vals (:files allowed)))))
         (expect (empty? violations) (failure-message violations)))))
 
+(defdescribe runtime-neutral-history-test
+             (it "does not add lines with runtime names to the history files"
+                 (let [present (scan-history)]
+                   (println (str "Runtime-neutral history (not product debt): "
+                                 (reduce + (map :words (vals present)))
+                                 " words on "
+                                 (reduce + (map (comp count :lines) (vals present)))
+                                 " lines."))
+                   (check-history! (baseline history-file) present))))
+
+(def ^:private runtime-example "python")
+
+(defn- history-example
+  [& labels]
+  {"CHANGELOG.md" (history-entry (str/join "\n" (map #(str % " " runtime-example) labels)))})
+
+(defdescribe
+  history-check-test
+  (it "rejects an added line with a runtime name"
+      (expect (= ["CHANGELOG.md"]
+                 (history-violations (history-example "Old line")
+                                     (history-example "Old line" "New line")))))
+  (it "rejects a new line even when an old line goes away"
+      (expect (= ["CHANGELOG.md"]
+                 (history-violations (history-example "Old line") (history-example "New line")))))
+  (it "rejects a second copy of an allowed line"
+      (expect (= ["CHANGELOG.md"]
+                 (history-violations (history-example "First line" "Second line")
+                                     (history-example "First line" "First line")))))
+  (it "allows line removal or a missing file"
+      (let [old (history-example "First line" "Second line")]
+        (expect (empty? (history-violations old (history-example "First line"))))
+        (expect (empty? (history-violations old (history-example))))))
+  (it "does not apply the history record to files outside the exact path list"
+      (let [copy "audit/old/README.md"]
+        (with-redefs [tracked-paths (constantly ["audit/README.md" copy])
+                      text-content (constantly runtime-example)
+                      history-text (constantly runtime-example)]
+
+          (expect (= {copy 1} (:files (scan-repository))))
+          (expect (not (contains? (scan-history) copy))))))
+  (it "rejects a renamed history file as new product debt"
+      (let [old-path
+            "audit/SECURITY-FINDINGS.md"
+
+            new-path
+            "audit/OLD-FINDINGS.md"]
+
+        (with-redefs [tracked-paths
+                      (constantly [new-path])
+
+                      text-content
+                      {new-path runtime-example}
+
+                      history-text
+                      (constantly nil)]
+
+          (expect (empty? (history-violations {old-path (history-entry runtime-example)}
+                                              (scan-history))))
+          (expect (= [(str new-path ": 1 > 0")] (higher-counts {} (:files (scan-repository))))))))
+  (it "can lower the history record but cannot add a line again"
+      (let [file
+            (File/createTempFile "runtime-neutral-history-" ".edn")
+
+            old
+            (history-example "First line" "Second line")
+
+            smaller
+            (history-example "First line")]
+
+        (try (write-history! file old)
+             (lower-history! file smaller)
+             (expect (= smaller (baseline file)))
+             (expect (throws? clojure.lang.ExceptionInfo #(lower-history! file old)))
+             (expect (= smaller (baseline file)))
+             (finally (Files/delete (.toPath file)))))))
+
 (defdescribe
   host-library-test
   (it "does not count the exact host namespaces or coordinates"
@@ -254,41 +428,48 @@
                         (expect (= (assoc moved :total 1) (baseline file)))
                         (finally (Files/delete (.toPath file)))))))
 
-(defdescribe
-  distribution-data-test
-  (it "does not count the default ID but counts other values and keys"
-      (expect (= 2
-                 (content-count
-                   distribution-file
-                   "{\"runtime\":\"python\",\"alias\":{\"runtime\":\"python\"},\"python\":0}")))))
+(defdescribe distribution-data-test
+             (it "does not count the default ID but counts other values and keys"
+                 (expect (= 2
+                            (content-count distribution-file
+                                           (charred/write-json-str {"runtime" runtime-example
+                                                                    "alias" {"runtime" "python"}
+                                                                    "python" 0}))))))
 
 (defdescribe
   regenerate-all-test
-  (it "records a move out of the gateway and contract but refuses the reverse"
-      (let [neutral
-            (File/createTempFile "runtime-neutral-" ".edn")
+  (it
+    "records a move out of the gateway and contract but refuses the reverse"
+    (let [neutral
+          (File/createTempFile "runtime-neutral-" ".edn")
 
-            other
-            (File/createTempFile "runtime-neutral-other-" ".edn")
+          other
+          (File/createTempFile "runtime-neutral-other-" ".edn")
 
-            empty-scan
-            {:files {} :runtime-files []}
+          empty-scan
+          {:files {} :runtime-files []}
 
-            one-word
-            (assoc-in empty-scan [:files "probe.txt"] 1)]
+          one-word
+          (assoc-in empty-scan [:files "probe.txt"] 1)]
 
-        (try (write-baseline! neutral one-word)
-             (write-baseline! other empty-scan)
-             (refresh-baselines! neutral other empty-scan one-word)
-             (expect (= (assoc empty-scan :total 0) (baseline neutral)))
-             (expect (= (assoc one-word :total 1) (baseline other)))
-             (expect (throws? clojure.lang.ExceptionInfo
-                              #(refresh-baselines! neutral
-                                                   other
-                                                   empty-scan
-                                                   (assoc-in one-word [:files "probe.txt"] 2))))
-             (expect (throws? clojure.lang.ExceptionInfo
-                              #(refresh-baselines! neutral other one-word empty-scan)))
-             (expect (= (assoc empty-scan :total 0) (baseline neutral)))
-             (expect (= (assoc one-word :total 1) (baseline other)))
-             (finally (Files/delete (.toPath neutral)) (Files/delete (.toPath other)))))))
+      (try (write-baseline! neutral one-word)
+           (write-baseline! other empty-scan)
+           (refresh-baselines! neutral other empty-scan one-word)
+           (expect (= (assoc empty-scan :total 0) (baseline neutral)))
+           (expect (= (assoc one-word :total 1) (baseline other)))
+           (expect (throws? clojure.lang.ExceptionInfo
+                            #(refresh-baselines! neutral
+                                                 other
+                                                 empty-scan
+                                                 (assoc-in one-word [:files "probe.txt"] 2))))
+           (expect (throws? clojure.lang.ExceptionInfo
+                            #(refresh-baselines! neutral other one-word empty-scan)))
+           (expect (throws? clojure.lang.ExceptionInfo
+                            #(refresh-baselines! neutral
+                                                 other
+                                                 empty-scan
+                                                 (assoc one-word
+                                                   :runtime-files [(str runtime-example ".txt")]))))
+           (expect (= (assoc empty-scan :total 0) (baseline neutral)))
+           (expect (= (assoc one-word :total 1) (baseline other)))
+           (finally (Files/delete (.toPath neutral)) (Files/delete (.toPath other)))))))
