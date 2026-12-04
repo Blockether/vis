@@ -284,6 +284,10 @@
       (or (seq ended) (seq detached))
       (update :stdout #(str/join "\n" (concat ended (when-not (str/blank? %) [%]) detached))))))
 
+(defn- evaluate
+  [python-context code env]
+  (let [guest-error?
+        (volatile! false)
 
         result
         (extension/invoke-operation

@@ -833,7 +833,7 @@
    Return the reply with string keys."
   [id operation request
    {:keys [read write network session-token placeholders trusted? timeout-ms max-output-bytes]}]
-  (let [{:keys [runtime-dir] :as verified}
+  (let [verified
         (let [descriptor (or (descriptor id) (refuse! (str "Register runtime " id " first.")))]
           (require-operation! descriptor :package)
           (verify! descriptor))
