@@ -2726,7 +2726,7 @@ def echo(value: str) -> Reply:
 
 (defdescribe
   package-bind-grants-test
-  (it "gives only the installed package's jailed child its bind grant"
+  (it "requires approval for a new bind grant and confines an already declared grant"
       (let [store (ps/db-create-connection! :memory)
             dir (temp-dir)
             outside (.toFile (Files/createTempDirectory (.toPath (io/file (System/getProperty "user.home")))
@@ -2754,10 +2754,27 @@ def echo(value: str) -> Reply:
                          "    return result['out'] if result['exit'] == 0 else 'denied'\n"))
         (try
           (let [result (pyx/reload-python-extensions! {:dirs [(str snapshot)]})]
-            (expect (= 1 (:failed result)))
-            (expect (str/includes? (:error (first (pyx/load-failures))) "--trust")))
+            (expect (zero? (:failed result)))
+            (expect (empty? (:ext/grants (registered "vis-bind-fixture")))))
           (Files/createSymbolicLink (.toPath current) (.getFileName (.toPath snapshot))
                                     (make-array FileAttribute 0))
+          (let [result (pyx/reload-python-extensions! {:dirs [(str dir)]})
+                ext (registered "vis-bind-fixture")]
+            (expect (zero? (:failed result)))
+            (expect (empty? (:ext/grants ext)))
+            (with-sdk-gateway store
+              (fn []
+                (let [env {:db-info store :session-id (db-test/store-session! store {:channel :api})
+                           :workspace {:root (.getCanonicalPath dir)}}]
+                  (with-redefs [lp/env-for (constantly env)
+                                config/load-config-raw (constantly {"jail" {"enabled" true}})]
+                    (binding [extension/*current-environment* env]
+                      (expect (= "denied" (:result ((symbol-fn ext 'echo)
+                                                     (.getCanonicalPath (io/file allowed "tool.txt"))))))))))))
+          (let [file (io/file snapshot "vis-extension.json")]
+            (spit file (json-text (assoc (json/read-json (slurp file))
+                                         "grants" [{"path" (.getCanonicalPath allowed)
+                                                    "mode" "read" "reason" "Read the toolchain."}]))))
           (let [result (pyx/reload-python-extensions! {:dirs [(str dir)]})
                 ext (registered "vis-bind-fixture")]
             (expect (= 0 (:failed result)) (pr-str (pyx/load-failures)))

@@ -256,6 +256,30 @@
     (.getAbsolutePath (File. (expand-home setting)))
     (str (System/getProperty "user.home") "/.vis")))
 
+(defn extension-approvals-dir
+  "Return the host-only extension approval catalog path."
+  ^String []
+  (.getPath (File. (.getCanonicalFile (File. (vis-home))) "extension-approvals")))
+
+(defn ensure-extension-approvals-dir!
+  "Create the host catalog. A confinement layer that binds paths needs it to exist."
+  ^Path []
+  (let [dir (.toPath (File. (extension-approvals-dir)))
+        attrs (make-array FileAttribute 0)
+        no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+    (Files/createDirectories (.getParent dir) attrs)
+    (try (Files/createDirectory dir
+                                (if (contains? (.supportedFileAttributeViews (.getFileSystem dir)) "posix")
+                                  (into-array FileAttribute
+                                              [(PosixFilePermissions/asFileAttribute
+                                                 (PosixFilePermissions/fromString "rwx------"))])
+                                  attrs))
+         (catch FileAlreadyExistsException _))
+    (when-not (and (Files/isDirectory dir no-follow)
+                   (= dir (.toRealPath dir (make-array LinkOption 0))))
+      (throw (ex-info "The approval catalog must be a directory, not a link." {:vis/user-error true})))
+    dir))
+
 (defn logs-dir
   "Root for diagnostic logs and reports: the `vis.logs.dir` system property, else
    `~/.vis/logs`. Writers use UTC date directories below it. This dedicated root

@@ -54,3 +54,15 @@
                        "core.txt" "Use the Toy rules."
                        "capabilities.txt" "Static capabilities"}]
     (spit (io/file dir path) text :encoding "UTF-8")))
+
+(defn install-extension!
+  "Write the Toy package with both worker roles."
+  [dir]
+  (install! dir)
+  (let [command ["jre/bin/java" "-cp" "${runtime_dir}" "ToyWorker"]]
+    (spit (io/file dir "vis-runtime.json")
+          (wire/json-str (-> descriptor
+                           (update "roles" conj "extension")
+                           (assoc-in ["commands" "package"] command)
+                           (assoc-in ["commands" "extension"]
+                                     (into command ["${control_socket}" "${scratch_dir}" "${runtime_dir}"])))))))

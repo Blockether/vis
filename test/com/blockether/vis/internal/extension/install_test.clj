@@ -7,6 +7,7 @@
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.worker-protocol-test :as protocol-test]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.extensions :as python]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
@@ -25,8 +26,11 @@
 (def ^:private sha (apply str (repeat 40 "a")))
 
 (defn- with-test-directory [f]
-  (let [directory (Files/createTempDirectory "vis-install-test-" attributes)]
-    (try (f (.toFile directory)) (finally (#'install/delete-tree! directory)))))
+  (let [directory (.toRealPath (Files/createTempDirectory "vis-install-test-" attributes)
+                               (make-array java.nio.file.LinkOption 0))]
+    (try (with-redefs [paths/extension-approvals-dir (constantly (str (.resolve directory "receipts")))]
+           (f (.toFile directory)))
+         (finally (#'install/delete-tree! directory)))))
 
 (defn- copy-greeter! ^File [^File destination]
   (#'install/copy-tree! (.toPath ^File greeter) (.toPath destination))
@@ -241,9 +245,9 @@
                              #'config/prepare-extension-save identity
                              #'config/save-extension-declaration! (fn [& args] (apply @save! args))
                              #'config/extension-package-scopes (fn [] [{:scope "project" :directory target :packages @specs}])
-                             #'packages/descriptor (constantly {"roles" ["extension"]})
+                             #'packages/descriptor (fn [id] (when (= id "babashka") {"roles" ["extension"]}))
                              #'packages/tool! (fake-package-tool (fn [{:strs [snapshot]}]
-                                                                   (swap! prepare conj (.getName (io/file snapshot)))))}
+                                                                   (swap! prepare conj (get (json/read-json (slurp (io/file snapshot "vis-extension.json"))) "version"))))}
               (fn []
                 (let [result (install/install! (assoc opts :save true))]
                   (expect (= "vis.yml" (get result "saved_config")))
@@ -251,6 +255,11 @@
                 (expect (= ["1.0.0"] (mapv #(get % "version") (install/installed "babashka" target))))
                 (expect (= ["9.0.0"] (mapv #(get % "version") (install/installed "python" target))))
                 (expect (= ["current"] (mapv #(get % "status") (install/sync-babashka! {:trust true}))))
+                (#'install/delete-tree! (.toPath (io/file (paths/extension-approvals-dir))))
+                (expect (= ["would-update"] (mapv #(get % "status") (install/sync-babashka! {:dry-run true}))))
+                (expect (nil? (install/approved-install "babashka" (first (install/installed "babashka" target)))))
+                (expect (= ["installed"] (mapv #(get % "status") (install/sync-babashka! {:trust true}))))
+                (expect (install/approved-install "babashka" (first (install/installed "babashka" target))))
                 (edit-contract! source #(assoc % "version" "1.1.0"))
                 (let [previous @save!]
                   (reset! save! (fn [& _] (implementation/refuse! "YAML changed." {})))
@@ -261,7 +270,7 @@
                 (expect (empty? (install/installed "babashka" target)))
                 (expect (.isDirectory (io/file bb-package "1.0.0")))
                 (expect (= ["would-install"] (mapv #(get % "status") (install/sync-babashka! {:dry-run true}))))
-                (expect (= ["1.0.0" "1.1.0"] @prepare))
+                (expect (= ["1.0.0" "1.0.0" "1.1.0"] @prepare))
                 (expect (= ["installed"] (mapv #(get % "status") (install/sync-babashka! {:trust true}))))
                 (reset! specs {})
                 (expect (= ["would-prune"] (mapv #(get % "status") (install/sync-babashka! {:dry-run true :prune true}))))

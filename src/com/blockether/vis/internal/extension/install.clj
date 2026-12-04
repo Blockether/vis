@@ -7,6 +7,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.paths :as paths]
@@ -306,7 +307,7 @@
     reply))
 
 (defn- stage-package!
-  [id ^Path stage ^Path snapshot ^File project ^File entry receipt source request]
+  [id ^Path stage ^File project ^File entry receipt source request]
   (let [{:keys [contract json?]} source
         prepared (.resolve stage "snapshot")
         base (.toPath (.getParentFile entry))
@@ -325,15 +326,15 @@
     (when-not (= (select-keys source [:contract :json?]) (implementation/source! (.toFile prepared)))
       (fail! "The declaration changed during install. Install the package again."))
     (spit (.toFile (.resolve prepared "receipt.json")) (wire/json-str receipt) :encoding "UTF-8")
-    (move! prepared snapshot)))
+    prepared))
 
 (defn- prepare-package!
-  [id descriptor ^Path snapshot ^Path stage request trusted?]
+  [id descriptor ^Path snapshot ^Path stage request review]
   (let [out (Files/createDirectory (.resolve stage "out") attributes)
         cache (Files/createDirectory (.resolve stage "cache") attributes)
         reply (package-tool! id :prepare
                              (assoc request "snapshot" (str snapshot) "out_dir" (str out) "cache_dir" (str cache))
-                             {:read [snapshot] :write [out cache] :trusted? trusted?
+                             {:read [snapshot] :write [out cache] :trusted? (true? (get review "trust"))
                               :network (some-> (get-in descriptor ["sandbox" "network" "prepare"])
                                                keyword)})
         payload (wire/json-str (get reply "prepared"))
@@ -362,6 +363,7 @@
         declaration (cond-> {"source" (or repository (.getPath project))}
                       revision (assoc "revision" revision)
                       (and repository (seq folder)) (assoc "subdirectory" folder))
+        descriptor (runtime-package! id)
         saved (paths/with-claim-lock
                 scope
                 (fn []
@@ -387,23 +389,30 @@
                     (let [stage (Files/createTempDirectory package-path ".stage-" attributes)
                           changed? (volatile! false)
                           owner-changed? (volatile! false)
-                          created? (volatile! false)]
+                          created? (volatile! false)
+                          recorded (volatile! nil)]
                       (try
-                        (when-not existing?
-                          (let [descriptor (runtime-package! id)
-                                request {"implementation" implementation}
+                        (when-not (and existing? (approval/receipt id descriptor snapshot))
+                          (let [request {"implementation" implementation}
                                 inspect (package-tool! id :inspect
                                                        (assoc request "root" (str project) "declaration" contract)
                                                        {:read [project]})]
                             (when-let [problems (seq (get inspect "problems"))]
                               (fail! (str/join "\n" problems)))
-                            (stage-package! id stage snapshot project entry receipt source request)
-                            (vreset! created? true)
-                            (prepare-package! id descriptor snapshot stage request trusted?)))
-                        (when (and existing?
-                                   (not-any? #(Files/isRegularFile (.resolve snapshot ^String %) no-follow)
-                                             ["prepared.json" "classpath.json"]))
-                          (fail! "The installed snapshot has no prepared data."))
+                            (let [staged (stage-package! id stage project entry receipt source request)
+                                  review (approval/review! id descriptor snapshot staged contract revision trusted?)
+                                  prepared (if existing?
+                                             staged
+                                             (do (move! staged snapshot)
+                                                 (vreset! created? true)
+                                                 snapshot))]
+                              (prepare-package! id descriptor prepared stage request review)
+                              (let [digest (approval/digest! prepared)]
+                                (when-not (= descriptor (packages/descriptor id))
+                                  (fail! "The runtime package changed during install. Install again."))
+                                (when (and existing? (not= digest (approval/digest! snapshot)))
+                                  (fail! "The installed snapshot differs from the reviewed package. Install an approved new version."))
+                                (vreset! recorded (approval/record! review digest))))))
                         (when (not= previous (.getFileName snapshot))
                           (point! stage current (.getFileName snapshot))
                           (vreset! changed? true))
@@ -417,6 +426,7 @@
                             (if previous-owner (point! stage owner previous-owner) (Files/deleteIfExists owner)))
                           (when @changed?
                             (if previous (point! stage current previous) (Files/deleteIfExists current)))
+                          (when-let [^Path receipt @recorded] (Files/deleteIfExists receipt))
                           (when @created? (delete-tree! snapshot))
                           (throw t))
                         (finally (delete-tree! stage)))))))]
@@ -433,10 +443,14 @@
       (fail! "The selected project folder must be inside the source."))
     project))
 
+(defn- legacy-runtime?
+  [id]
+  (and (= id runtime/python-id) (nil? (packages/descriptor id))))
+
 (defn check-runtime!
   "Refuse a runtime that cannot prepare extension packages."
   [runtime]
-  (if (= runtime runtime/python-id)
+  (if (legacy-runtime? runtime)
     (runtime/require-available! runtime)
     (implementation/check-runtime! runtime)))
 
@@ -460,7 +474,8 @@
         _ (when (and local (or revision version)) (fail! "Select a revision or version only for GitHub sources."))
         release (when (and repository (not revision)) (approved-release! repository folder version))
         commit (or revision (get release "revision"))
-        plan (when (and (not= runtime runtime/python-id) save) (config/prepare-extension-save {:project (= scope :project)}))
+        legacy? (legacy-runtime? runtime)
+        plan (when (and (not legacy?) save) (config/prepare-extension-save {:project (= scope :project)}))
         temporary (when repository (Files/createTempDirectory "vis-extension-" attributes))]
     (try
       (let [project (if local
@@ -476,7 +491,7 @@
         (when (and release (not= (select-keys release ["name" "version"])
                                  (select-keys (:contract selected) ["name" "version"])))
           (fail! "The package contract does not match the reviewed release."))
-        (if (= runtime runtime/python-id)
+        (if legacy?
           (python/install-package! (or repository (.getPath project))
                                             {:directory (.getPath destination) :trust true :save save
                                              :project (= scope :project) :revision commit
@@ -503,7 +518,7 @@
       (when-let [version (pointer-version current)]
         (let [^Path snapshot (.resolve folder ^Path version)
               receipt (snapshot-data snapshot)
-              package-worker? (not= runtime runtime/python-id)]
+              package-worker? (not (legacy-runtime? runtime))]
           (when (if package-worker? receipt (.isFile (io/file (.toFile snapshot) "extension.py")))
             (merge {"name" name "version" (str version)} receipt
                    {"path" (str snapshot) "mode" (if (get receipt "repository_url") "github" "source")}
@@ -514,11 +529,16 @@
   "List active package pointers in the selected store. Do not load either implementation."
   [runtime ^File destination]
   (let [destination (.getCanonicalFile destination)
-        store (if (= runtime runtime/python-id) destination (runtime-store destination runtime))]
+        store (if (legacy-runtime? runtime) destination (runtime-store destination runtime))]
     (->> (some-> store .listFiles)
          (keep #(installed-package runtime %))
          (sort-by #(get % "name"))
          vec)))
+
+(defn approved-install
+  "Return a valid installer receipt for this installed package, or nil."
+  [id {:strs [path]}]
+  (approval/receipt id (packages/descriptor id) (.toPath (io/file path))))
 
 (defn- active-babashka
   [^File destination source subdirectory]
@@ -615,19 +635,20 @@
                         :else (not refresh))))))))
 
 (defn- sync-babashka-package!
-  [directory scope name {:strs [source subdirectory revision version] :as spec} active
+  [id directory scope name {:strs [source subdirectory revision version] :as spec} active
    {:keys [trust refresh dry-run]}]
   (let [row {"scope" scope "name" name}
         version (when-not (= "latest" version) version)]
     (try
       (cond
-        (and (get active "managed") (reusable? spec active refresh))
+        (and (get active "managed") (reusable? spec active refresh)
+             (approved-install id active))
         (assoc row "status" "current" "version" (get active "version"))
 
         dry-run (assoc row "status" (if active "would-update" "would-install"))
 
         :else (-> (install! {:source source :subdirectory subdirectory :revision revision :version version
-                             :runtime "babashka" :scope (keyword scope) :directory directory :trust trust
+                             :runtime id :scope (keyword scope) :directory directory :trust trust
                              :managed true :expected-name name :expected (get active "version" "")})
                   (select-keys ["version"])
                   (merge row {"status" "installed"})))
@@ -644,11 +665,12 @@
   (into []
         (mapcat
           (fn [{:keys [scope directory packages]}]
-            (let [destination (.getCanonicalFile (io/file directory))
-                  store (runtime-store destination "babashka")
-                  active (into {} (map (juxt #(get % "name") identity)) (installed "babashka" destination))]
+            (let [id "babashka"
+                  destination (.getCanonicalFile (io/file directory))
+                  store (runtime-store destination id)
+                  active (into {} (map (juxt #(get % "name") identity)) (installed id destination))]
               (concat
-                (map (fn [[name spec]] (sync-babashka-package! destination scope name spec (get active name) opts))
+                (map (fn [[name spec]] (sync-babashka-package! id destination scope name spec (get active name) opts))
                      (sort-by key packages))
                 (when prune
                   (for [[name row] (sort-by key active)

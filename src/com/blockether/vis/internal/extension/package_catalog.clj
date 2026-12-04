@@ -36,10 +36,15 @@
   ;; The project package replaces a global package with the same name.
   (reduce (fn [packages {:keys [directory scope]}]
             (reduce (fn [packages id]
-                      (reduce (fn [packages {:strs [name path]}]
-                                (assoc packages name {:package-root path :runtime-id id
-                                                      :state-scope [scope directory]
-                                                      :approved-install? true}))
+                      (reduce (fn [packages {:strs [name path] :as row}]
+                                (if (install/approved-install id row)
+                                  (assoc packages name {:package-root path :runtime-id id
+                                                        :state-scope [scope directory]
+                                                        :approved-install? true})
+                                  (do (tel/log! {:level :warn :id ::approval-required
+                                                 :data {:name name :path path}
+                                                 :msg "Review the extension and install or sync it with --trust."})
+                                      packages)))
                               packages
                               (install/installed id (io/file directory))))
                     packages ids))

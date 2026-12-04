@@ -88,6 +88,9 @@
 
         (when (or (nil? (.getParent resolved)) (covers? home) (covers? vis-home))
           (refuse "covers the filesystem root, the home directory or the Vis home"))
+        (let [catalog (Paths/get (paths/extension-approvals-dir) (make-array String 0))]
+          (when (or (.startsWith resolved catalog) (.startsWith catalog resolved))
+            (refuse "covers the host-only extension approval catalog")))
         {:path (str (.normalize declared))
          :mode (if (= "read" mode) :read :read-write)
          :reason (str/trim reason)}))))

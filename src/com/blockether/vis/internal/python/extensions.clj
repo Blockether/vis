@@ -3861,8 +3861,8 @@ __import__('vis_sdk').load()
         (tel/log!
           {:level :debug :id ::manifest-write-failed :data {:file path :error (ex-message t)}})))))
 
-(defn- installed-entry?
-  "True for an entry reached through the package install pointer."
+(defn- relative-install-pointer?
+  "True for a relative version link. Use it for source identity, not approval."
   [^File entry]
   (let [parent (.getParentFile entry)]
     (boolean
@@ -3967,12 +3967,12 @@ __import__('vis_sdk').load()
            (throw (ex-info (str "No Extension in " (.getName f))
                            {:type ::no-registration :file path})))
          (let [reply (:bind-reply initialized)
-               spec (-> (registration->spec ctx (declaration/with-bind-grants! reg reply (installed-entry? f)))
+               spec (-> (registration->spec ctx (declaration/with-bind-grants! reg reply false {:omit-unapproved? true}))
                         (declaration/with-bind-prompt (extension/prompt-key (get reg "prompt_audience"))
                                                       "python" (get reply "prompt")))
                _ (when descriptor
                    (implementation/check-callback-coverage!
-                     descriptor (.getParentFile (.getCanonicalFile f)) (installed-entry? f)
+                     descriptor (.getParentFile (.getCanonicalFile f)) (relative-install-pointer? f)
                      (get-in initialized [:sealed "runtime"]) (set (get reply "bound"))))
                ;; #399: a glob entry never replaces another file's extension by name.
                _ (when-let [owner (when claimed (claimed (:ext/name spec)))]
@@ -4184,7 +4184,7 @@ __import__('vis_sdk').load()
                                              (catch Throwable _ ::unreadable-source))
                                         (if error ::invalid-sources (code-sha-for roots))]))
                                    files)
-                             [::preparation preparation-failures (mapv installed-entry? files)]))
+                             [::preparation preparation-failures]))
 
          prepared
          (atom {})]
@@ -4263,7 +4263,6 @@ __import__('vis_sdk').load()
              {:sha sha
               :code-sha source-sha
               :plan (plan-inputs (get plans f))
-               :installed? (installed-entry? f)
               :environment (when-let [project (:project (get plans f))]
                              (try (shared-environment? project-root project)
                                   (catch Throwable _ ::unknown-environment)))

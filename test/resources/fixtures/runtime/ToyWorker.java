@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 public class ToyWorker {
     private static String field(String json, String key) {
         var match = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
-        return match.find() ? match.group(1) : "";
+        return match.find() ? match.group(1).replace("\\/", "/") : "";
     }
 
     private static long id(String json) {
@@ -41,7 +41,34 @@ public class ToyWorker {
         }
     }
 
+    private static void extensionPackage(String op) throws Exception {
+        var in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        var request = in.readLine();
+        var root = Path.of(field(request, op.equals("prepare") ? "snapshot" : "root"));
+        var entry = field(request, "implementation");
+        String contents;
+        try {
+            if (!entry.equals("greet.txt")) throw new IOException("Expected greet.txt.");
+            contents = Files.readString(root.resolve(entry));
+        } catch (IOException error) {
+            System.out.printf("{\"ok\":false,\"error\":{\"code\":\"no-entry\",\"message\":\"%s: %s\"}}%n", op, error);
+            return;
+        }
+        System.out.println(switch (op) {
+            case "inspect" -> "{\"ok\":true,\"problems\":[]}";
+            case "files" -> "{\"ok\":true,\"paths\":[\"greet.txt\"]}";
+            case "prepare" -> contents.equals("refuse")
+                ? "{\"ok\":false,\"error\":{\"code\":\"refused\",\"message\":\"Preparation refused.\"}}"
+                : "{\"ok\":true,\"prepared\":{\"ready\":true},\"artifacts\":[]}";
+            default -> throw new IllegalArgumentException("Unexpected operation: " + op);
+        });
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length == 1) {
+            extensionPackage(args[0]);
+            return;
+        }
         if (args.length == 3 && args[2].equals("echo")) {
             testBoundary(Path.of(args[0]), Path.of(args[1]));
             var in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -59,6 +86,7 @@ public class ToyWorker {
             var saved = "AAEC/w==";
             var service = "";
             var data = "unbound";
+            Path extension = null;
             long reverseID = 0;
             String line;
             while ((line = in.readLine()) != null) {
@@ -69,6 +97,14 @@ public class ToyWorker {
                     case "hello":
                         value = "{\"protocol_version\":" + (mismatch ? 2 : 1)
                             + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\"]}";
+                        break;
+                    case "bind":
+                        extension = Path.of(field(line, "package_dir"));
+                        value = "{\"bound\":[\"greet\"],\"grants\":[{\"path\":\"" + extension
+                            + "\",\"mode\":\"read\",\"reason\":\"Read the greeting.\"}]}";
+                        break;
+                    case "call":
+                        value = "\"" + Files.readString(extension.resolve("greet.txt")) + "\"";
                         break;
                     case "bind_tools":
                         var added = field(line, "tool");

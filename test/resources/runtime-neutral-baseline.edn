@@ -1,4 +1,4 @@
-{:total 1504
+{:total 1498
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -80,7 +80,7 @@
   "src/com/blockether/vis/internal/extension/callbacks.clj" 6
   "src/com/blockether/vis/internal/extension/client.clj" 2
   "src/com/blockether/vis/internal/extension/core.clj" 96
-  "src/com/blockether/vis/internal/extension/install.clj" 39
+  "src/com/blockether/vis/internal/extension/install.clj" 33
   "src/com/blockether/vis/internal/extension/manifest.clj" 2
   "src/com/blockether/vis/internal/extension/provider_callbacks.clj" 15
   "src/com/blockether/vis/internal/extension/registry.clj" 3

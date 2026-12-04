@@ -74,38 +74,47 @@
   (security-policy/extension-grant name grant
                                    {:home (System/getProperty "user.home") :vis-home (config/config-dir)}))
 
+(defn- approve-bind-grant!
+  [name {:strs [mode reason] :as grant} {:keys [path] :as checked} approved-install? omit-unapproved?]
+  (if approved-install?
+    (do (when-not (.exists (io/file path))
+          (refuse! (str "Extension '" name "' grant path does not exist: " (wire/json-str path))
+                   {:extension name :grant checked}))
+        grant)
+    (let [message (str "Extension '" name "' requested " mode " for " (wire/json-str path)
+                       " (" reason "). Review the source and install it with --trust.")
+          data {:type ::approval-required :extension name :grant checked}]
+      (if omit-unapproved?
+        (do (tel/log! {:level :warn :id ::approval-required :data data :msg message}) nil)
+        (refuse! message data)))))
+
 (defn with-bind-grants!
   "Validate the bind reply and add grants covered by the package install approval."
-  [contract reply approved-install?]
-  (when (some? reply)
-    (when-not (document/valid? "runtime-protocol" "bind_result" reply)
-      (refuse! "Invalid bind reply from the extension." {}))
-    (when-let [prompt (get reply "prompt")]
-      (when (> (alength (.getBytes ^String prompt java.nio.charset.StandardCharsets/UTF_8)) 16384)
-        (refuse! "The runtime prompt exceeds 16 KiB." {}))))
-  (if-let [requested (seq (get reply "grants"))]
-    (let [name (get contract "name")
-          declared (get contract "grants")
-          permission (juxt :path :mode)
-          approved (into #{} (map (comp permission (partial checked-grant name))) declared)
-          added (into []
-                      (keep (fn [{:strs [mode reason] :as grant}]
-                              (let [{:keys [path] :as checked} (checked-grant name grant)]
-                                (when-not (contains? approved (permission checked))
-                                  (when-not approved-install?
-                                    (refuse! (str "Extension '" name "' requested " mode " for " (wire/json-str path)
-                                                  " (" reason "). Review the source and install it with --trust.")
-                                             {:extension name :grant checked}))
-                                  (when-not (.exists (io/file path))
-                                    (refuse! (str "Extension '" name "' grant path does not exist: " (wire/json-str path))
-                                             {:extension name :grant checked}))
-                                  grant))))
-                      requested)]
-      (when (seq added)
-        (tel/log! {:level :info :id ::bind-grants :data {:extension name :grants added}
-                   :msg "Extension requested filesystem grants at bind."}))
-      (assoc contract "grants" (into (vec declared) (distinct added))))
-    contract))
+  ([contract reply approved-install?]
+   (with-bind-grants! contract reply approved-install? nil))
+  ([contract reply approved-install? {:keys [omit-unapproved?]}]
+   (when (some? reply)
+     (when-not (document/valid? "runtime-protocol" "bind_result" reply)
+       (refuse! "Invalid bind reply from the extension." {}))
+     (when-let [prompt (get reply "prompt")]
+       (when (> (alength (.getBytes ^String prompt java.nio.charset.StandardCharsets/UTF_8)) 16384)
+         (refuse! "The runtime prompt exceeds 16 KiB." {}))))
+   (if-let [requested (seq (get reply "grants"))]
+     (let [name (get contract "name")
+           declared (get contract "grants")
+           permission (juxt :path :mode)
+           approved (into #{} (map (comp permission (partial checked-grant name))) declared)
+           added (into []
+                       (keep (fn [grant]
+                               (let [checked (checked-grant name grant)]
+                                 (when-not (contains? approved (permission checked))
+                                   (approve-bind-grant! name grant checked approved-install? omit-unapproved?)))))
+                       requested)]
+       (when (seq added)
+         (tel/log! {:level :info :id ::bind-grants :data {:extension name :grants added}
+                    :msg "Extension requested filesystem grants at bind."}))
+       (assoc contract "grants" (into (vec declared) (distinct added))))
+     contract)))
 
 (defn checked-bound!
   "Check the exported IDs. Every declared tool must be present."

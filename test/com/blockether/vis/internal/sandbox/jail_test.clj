@@ -10,6 +10,7 @@
             [lazytest.core :refer [defdescribe expect it throws-with-msg? throws?]]
             [com.blockether.vis.internal.sandbox.jail-native :as runtime]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.sandbox.jail :as pj]
@@ -54,8 +55,8 @@
 
                    (expect (some #{java-home} (:read-only sent)))
                    (expect (not (some #{java-home} (:read-write sent))))
-                   (expect (= [denied] (:deny-read sent)))
-                   (expect (= [java-home denied] (:deny-write sent))))))
+                   (expect (= [denied (paths/extension-approvals-dir)] (:deny-read sent)))
+                   (expect (= [java-home denied (paths/extension-approvals-dir)] (:deny-write sent))))))
 
 (defdescribe
   runtime-policy-value
@@ -68,8 +69,8 @@
                                   :deny-exec ["/usr/bin/curl"]})]
         (expect (= ["/ws" "/ws2" "/cache"] (:read-write p)))
         (expect (= ["/ro"] (:read-only p)))
-        (expect (= ["/ws/protected" "/ws/secret"] (:deny-write p)))
-        (expect (= ["/ws/secret"] (:deny-read p)))
+        (expect (= ["/ws/protected" "/ws/secret" (paths/extension-approvals-dir)] (:deny-write p)))
+        (expect (= ["/ws/secret" (paths/extension-approvals-dir)] (:deny-read p)))
         (expect (= ["/usr/bin/curl"] (:deny-exec p)))
         (expect (false? (:keychain? p)))))
   (it "deny rules travel beside the paths the snapshot expanded (#263)"
@@ -77,10 +78,10 @@
                                   :deny-read-rules ["/ws/**/.env"]
                                   :deny-write ["/ws/vendor"]
                                   :deny-write-rules ["/ws/vendor"]})]
-        (expect (= ["/ws/a/.env" "/ws/**/.env"] (:deny-read p)))
+        (expect (= ["/ws/a/.env" "/ws/**/.env" (paths/extension-approvals-dir)] (:deny-read p)))
         ;; #420: a read rule also closes writes, as the host tools do. Before, a jailed
         ;; child could append to a file under a read rule.
-        (expect (= ["/ws/vendor" "/ws/a/.env" "/ws/**/.env"] (:deny-write p)))))
+        (expect (= ["/ws/vendor" "/ws/a/.env" "/ws/**/.env" (paths/extension-approvals-dir)] (:deny-write p)))))
   (it "a failing roots-fn grants nothing rather than everything"
       (expect (= [] (:read-write (pj/runtime-policy {:roots-fn #(throw (ex-info "boom" {}))})))))
   (it "egress: the session proxy when one is up, else open or off"
@@ -1032,3 +1033,16 @@
             (pj/rule-covers? (str prefix i) target))
           (expect (pj/rule-covers? target target))
           (expect (= 2 @compiled))))))
+
+(defdescribe extension-approval-catalog-boundary
+  (it "keeps the approval catalog out of host file tools and child grants"
+      (let [catalog (paths/extension-approvals-dir)
+            receipt (str catalog "/receipt.json")
+            child (pj/runtime-policy {:allow-read-write [catalog]})]
+        (expect (some #{catalog} (:deny-read child)))
+        (expect (some #{catalog} (:deny-write child)))
+        (doseq [op ["file-read" "file-write"]]
+          (expect (= "The extension approval catalog is host-only." (pj/deny-refusal {} op receipt))))
+        (expect (throws-with-msg? clojure.lang.ExceptionInfo #"host-only extension approval catalog"
+                                  #(security-policy/extension-grant "example"
+                                    {"path" receipt "mode" "read" "reason" "Read the receipt."} {}))))))

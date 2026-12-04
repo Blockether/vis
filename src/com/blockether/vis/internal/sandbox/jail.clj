@@ -229,7 +229,9 @@
           write-rules (:write-rules policy)
           limited? (or (:write-limited? policy) (seq write-rules))]
 
-      (or (some (fn [{:keys [rules paths setting closure operations]}]
+      (or (when (.startsWith path (Paths/get (paths/extension-approvals-dir) no-path-parts))
+            "The extension approval catalog is host-only.")
+          (some (fn [{:keys [rules paths setting closure operations]}]
                   (when (contains? operations operation)
                     (when-let [rule (some #(when (rule-covers-path? policy % path) %)
                                          (or (get policy rules) (get policy paths)))]
@@ -403,7 +405,8 @@
         ;; A read rule closes writing too, as for the host tools: a file that this session
         ;; may not read is not one that it may write (#420).
         closed
-        (vec (distinct (concat deny-read (:deny-read expanded) deny-read-rules)))]
+        (vec (distinct (concat deny-read (:deny-read expanded) deny-read-rules
+                               [(paths/extension-approvals-dir)])))]
 
     {:read-write (cond-> (vec (if limited? allow-read-write (concat session-roots allow-read-write)))
                    (:session/scratch policy) (conj (:session/scratch policy)))
@@ -763,6 +766,8 @@
    (let [confined? (and policy (not (:disabled? policy)) (not (jail-native/jailed?)))
          release! (paths/retain-session-scratch! (:session/scratch policy))]
      (try
+       (when (and confined? (= "Linux" (System/getProperty "os.name")))
+         (paths/ensure-extension-approvals-dir!))
        (let [^Process process
              (jail-native/spawn-process!
                (mapv str argv)
