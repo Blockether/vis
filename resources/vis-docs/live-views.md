@@ -1,9 +1,9 @@
 # Live views
 
-A live view shows a long operation, such as a build, in one place, with no new chat message for
-each update. Your extension opens the view with `View.open(...)` and updates its progress, tables,
-logs, and controls while the work runs. The view shows in the terminal and in the Companion app,
-and a person can stop it at any time.
+A live view shows a long operation as it runs, without a new chat message for each update.
+For example, a CI tool can update a job table and a progress bar as jobs finish. Your extension
+opens the view with `View.open(...)` and updates its logs and controls in the same place. You can
+watch the view in the terminal or the Companion app, and stop an inline view from either app.
 
 ## When to use
 
@@ -43,29 +43,26 @@ use a [form](human-input.md).
 
 ## Before you start
 
-Open an inline live view inside a registered tool or a user command that has a calling session. Do
-not open it while the extension registers. A [panel view](#choose-a-placement) can open from any
-extension callback, also at registration. When a person stops a view, the view ends, but the
-external job can continue.
+Open an inline view from a registered tool or a user command with a calling session, not during
+registration. Open a [panel view](#choose-a-placement) from any extension callback, including
+registration. If you stop a view, the external job can keep running.
 
 ## In the terminal
 
-This live view updates one pane as jobs finish.
-
 [![Vis live view showing CI run 42, one of three jobs complete and a job status table](assets/screenshots/live-running.png)](assets/screenshots/live-running.png)
 
-Press F3 for the keyboard controls, which open a collapsible section, select a row, or press a button.
-Press Escape to open the stop confirmation, which [Interruption](#interruption) describes.
+Press **F3** to open **Live view controls**. Choose a control to expand a section, select a row,
+or press a button.
+Press Escape to [open the stop confirmation](#interruption).
 
 [![Vis live view stop confirmation with an optional note for the agent](assets/screenshots/live-stop.png)](assets/screenshots/live-stop.png)
 
 ## Watch a CI run
 
-Put this code in a trusted extension module, and register `watch_run` with `ext.tool` to call it
-from Vis. It needs the GitHub CLI, a signed-in account, and a working directory inside the target
-repository. `run_id` is the numeric ID of an Actions run. The function returns the final receipt of
-the view, not a GitHub run object. For a full integration with typed results and error handling, read the [GitHub extension
-of the repository](https://github.com/Blockether/vis/blob/main/.vis/extensions/gh.py).
+You need the GitHub CLI, a signed-in account, and a working directory in the target repository.
+Put the example in a trusted extension module. Register `watch_run` with `ext.tool` and call it
+with the numeric Actions `run_id`. The function returns the view's receipt, not a GitHub run object.
+For typed results and error handling, see the [GitHub extension](https://github.com/Blockether/vis/blob/main/.vis/extensions/gh.py).
 
 ```python
 import json
@@ -130,32 +127,29 @@ def watch_run(run_id: int) -> dict:
         return view.close(summary=f"Run result: {run['conclusion']}")
 ```
 
-GitHub can return a run before it publishes the jobs. While the job count is unknown, declare the
-progress without a `total`, because `total=0` is invalid. When jobs show, set both `done` and
-`total`, and update the total if GitHub adds jobs.
+GitHub can return a run before its job list is available. While the count is unknown, omit `total`, because
+`total=0` is invalid. When jobs appear, set `done` and `total`. Update `total` if GitHub adds jobs.
 
 ## Monitor a fixed build set
 
-To watch several builds that are **already selected**, use one synchronous tool and one live view.
-The coordinator below runs at most two read-only requests at one time, and it keeps the last
-observation of each build. It does not start deployments, schedule dependencies, or cancel remote
-jobs. The model does not need the `bash` tool.
+If you know which builds to watch, use one synchronous tool and one view. The tool keeps each
+build's last observation and reads at most two at a time. It does not start deployments,
+schedule dependencies, or cancel remote jobs. The model does not need `bash`.
 
-Supply a domain adapter `read_once(build, *, deadline, stop)` that returns `"running"`,
-`"succeeded"`, or `"failed"` for that exact environment and build ID. The adapter is the code of
-your CI client, **not a Vis API**. It must obey these rules:
+Implement `read_once(build, *, deadline, stop)` in your CI client. Vis does not supply this function.
+Return `"running"`, `"succeeded"`, or `"failed"` for the specified environment and build ID.
+Follow these rules in the reader:
 
-- Use pinned identities, not an alias that moves, such as "latest".
-- Obey the absolute `time.monotonic()` deadline across connection, reads, retries, and pagination.
-  Stop when the `threading.Event` with the name `stop` is set.
-- Close responses, sockets, and each per-request client in `finally` or `with`.
-- Make only read requests. Keep authentication in the configuration of the trusted extension. Do
-  not return credentials or raw exception messages.
-- Make no Vis host calls from the reader threads. Only the thread that called the tool owns and
-  updates the view.
+- Use fixed IDs, not an alias such as "latest".
+- Honor the absolute `time.monotonic()` deadline across connections, reads, retries, and pagination.
+  Stop when the `threading.Event` named `stop` is set.
+- Close responses, sockets, and per-request clients in `finally` or `with`.
+- Make only read requests. Keep authentication in the trusted extension's configuration.
+  Do not return credentials or raw exception messages.
+- Do not call Vis from reader threads. Only the tool's calling thread owns and updates the view.
 
-A read timeout on a socket is not a deadline for the whole request, and Python cannot force a
-running thread to stop. Use a client with bounded operations, and test its cleanup.
+A socket read timeout does not bound the whole request. Python cannot force a running thread to
+stop, so use a client with bounded operations and test its cleanup.
 
 ```python
 # monitor.py
@@ -271,9 +265,8 @@ def watch_builds(builds, read_once, *, timeout_s=600.0, poll_s=5.0):
     return {"outcome": outcome, "observations": last, "view": receipt}
 ```
 
-Register only the typed wrapper, not the coordinator that takes a callback. This example has
-`monitor.py` and your domain client in the [project
-environment](extension-development.md#prepare-the-project-environment) of the extension:
+Put `monitor.py` and your CI client in the extension's [project environment](extension-development.md#prepare-the-project-environment).
+Register the typed wrapper, not the function that takes the reader callback:
 
 ```python
 # .vis/extensions/ci_monitor.py
@@ -301,39 +294,25 @@ ext = Extension("ci-monitor", alias="ci", description="Read only from pinned CI 
 ext.tool(watch, name="watch_builds", activity=activity.Activity(label="Watch builds", render=present))
 ```
 
-**A fast failure does not skip cleanup.** When a read reports a failure, the view closes, but the
-caller returns only after the slower readers finish their bounded cleanup. `Future.cancel()` cannot
-kill a request that already runs.
+If a read reports a failed build or a request fails, the tool closes the view. It waits for the
+remaining readers to finish their bounded cleanup before it returns.
+`Future.cancel()` cannot kill a running request. Do not use `shutdown(wait=False)`, which leaves
+work running after the return. The last observations do not change during cleanup. `unobserved`
+means that the tool did not read a state, not that the build is running or successful.
 
-Do not use `shutdown(wait=False)` in its place, because work then continues after the return with
-no sign of it. The snapshots are the last observations before the stop, and late results during
-cleanup do not change them. `unobserved` does not mean running or successful.
+The open view suspends the calling block's normal wall-time limit, not the request deadlines or
+this tool's timeout. The model cannot call a second tool while the first call runs. Stop the
+view from the UI or an independent SDK client. Monitoring ends when the tool returns and does
+not resume after a worker or gateway restart.
 
-**The recipe is not durable background execution.** An open live view suspends only the normal
-wall-time limit of the block that called it. Network deadlines and the overall timeout of the
-recipe still apply. A synchronous call keeps its caller busy, so
-the model cannot call a second "stop" tool during that call. Use the UI or an independent SDK
-client. Monitoring ends at the return, and it does not recover after a worker restart or a gateway
-restart.
-
-Before you ship your adapter, test these cases:
-
-- A fast failure next to a slow read.
-- Successful completion.
-- A stop during a wait and during an update.
-- Request errors.
-- The overall timeout.
-- The release of each thread and each response that your code owns.
-
-The [recipe
-tests](https://github.com/Blockether/vis/blob/main/packages/vis-agent/tests/test_monitor_recipe.py)
-of the repository run these code blocks with controlled readers and `LiveRecorder`. They do not
-check your CI service or your credentials.
+Test success, a fast failure beside a slow read, request errors, and the overall timeout.
+Test a stop during a wait and during an update. Check that the tool releases every thread
+and response it owns. The [recipe tests](https://github.com/Blockether/vis/blob/main/packages/vis-agent/tests/test_monitor_recipe.py)
+run the examples with controlled readers and `LiveRecorder`, not your CI service or credentials.
 
 ## Nodes
 
-A view declares each node once with an ID, and your code addresses a node by that ID. `view[id]`
-returns a typed handle that has only the verbs of its node type:
+Declare each node once with an ID. `view[id]` gives you the methods for that node type:
 
 | Builder | Shows | Verbs on `view[id]` |
 | --- | --- | --- |
@@ -364,10 +343,9 @@ returns a typed handle that has only the verbs of its node type:
 | `ui.canvas(id, cards=[ui.canvas.card(…)])` | A [board with items and arrows](#draw-a-board-on-a-canvas) | `.card(id, title, **keys)`, `.shape(…)`, `.note(…)`, `.frame(…)`, `.text(…)`, `.put(*cards)`, `.focus(id, zoom=)`, `.fit()`, `.select(*ids)`, `.set(…)`, `.remove(*ids)`, `.clear()` |
 | `ui.board(id, columns, issues)` | Columns of [issues that people move and change](#track-issues-on-a-board) | `.issue(id, title, column, **keys)`, `.put(*issues)`, `.move(id, column, index)`, `.apply(event)`, `.replace(issues)`, `.select(id)`, `.set(…)`, `.remove(*ids)`, `.clear()` |
 
-`ui.output(...)` builds a `log` node. It differs from the standard `logging` module, which writes
-a line to the engine log.
+`ui.output(...)` builds a `log` node. Python's `logging` writes to the engine log instead.
 
-To update a status and keep its detail, omit `detail`. To remove the detail line, pass `detail=""`:
+To keep a status detail, omit `detail`. To remove the line, pass `detail=""`:
 
 ```python
 view["state"].set("Polling", detail="Waiting for jobs")
@@ -375,51 +353,48 @@ view["state"].set("Running")             # Keeps the detail.
 view["state"].set("Complete", detail="")  # Clears the detail.
 ```
 
-A keyed update inserts a new ID or updates an existing ID in its position. Log lines have no IDs,
-so each write appends. `.clear()` removes the displayed lines and the recorded lines.
+An update by ID adds an item or changes it in place. Log lines have no IDs, so each write appends.
+`.clear()` removes the visible and saved lines.
 
-When a view has exactly one node of a type, the view itself has the verb of that type:
-`view.status(...)`, `view.progress(...)`, `view.write(...)`, and `view.row(...)`. To change the
-layout of an open view, read [Layout and text](#layout-and-text).
+With exactly one node of a type, you can call its method on the view. For example, call
+`view.status(...)`, `view.progress(...)`, `view.write(...)`, or `view.row(...)`. To change the structure of an open
+view, see [Layout and text](#layout-and-text).
 
 ### Read and search a log
 
-Each log starts collapsed and has its own expanded state. A patch keeps the choice of the reader.
-`default_expanded=True` changes only the first state of an active view. A completed receipt starts
-collapsed again and keeps its saved output.
+Each log starts collapsed and opens or closes independently. Use `default_expanded=True` to open an active log by default. Patches
+keep the reader's choice, but a completed receipt starts collapsed with its output intact.
 
-A live view shows the whole log. When you open a log, the Companion app and the terminal read the
-record back to its first line. This includes output from before the client attached. `window_lines` sets
-only the size of the tail that the model reads and of the tail that a client gets when it attaches.
+When you open a log, both clients read back to the first line, including output from before they
+attached. `window_lines` limits only the tail the model reads and the tail a client gets at attach.
+One line reports a load in progress or a failed read. You can still search the saved record.
 
-While the earlier lines load, one line says so. The same line reports a failed read. Search reaches
-the record in both cases.
+Expand the log. In the Companion app, enter a query and select **Search**. In the terminal, choose
+**Search log** with **F3** or the pointer.
 
-An expanded log has **Search** in the Companion app, and **Search log** in the terminal through the
-F3 controls or the pointer. Search ignores case and finds a literal substring in the whole saved
-record, also in lines outside `window_lines` and in closed views. Results have the original line
-numbers, which start at 1, and come in pages of 200. They are a snapshot, and **Refresh results**
-adds new output. After code clears a log, search no longer finds the earlier lines.
+Search matches literal text without regard to case, even outside `window_lines` or in closed views.
+Results use the original line numbers, start at 1, and come in pages of 200. The results stay the
+same as new output arrives. Select **Refresh results** to run the search again. Search cannot find
+lines after your code clears them.
 
-In the Companion app, **Clear search** or Escape in the search field brings back the normal output.
-`/` moves the focus from the output to search. Without a record loader, the panel says that search
-covers only the loaded lines. In the terminal, an empty query browses the record, Enter opens a
-full wrapped line, and Escape cancels a read that runs.
+- In the Companion app, press `/` from the output to focus search. Use **Clear search** or press
+  Escape in the field to restore the output. If no log reader is available, the app searches only
+  the loaded lines and says so. If a search request fails, the app shows an error.
+- In the terminal, use an empty query to browse the record. Press Enter to open a full wrapped
+  line, or Escape to cancel a read in progress.
 
-A client reads the record of a log node in pages with the [Sessions
-API](sessions-api.md#watch-live-views). A request names the log node and takes `query`, `from`, and
-`limit`. `from` is a match offset that starts at 0, and an empty query matches all lines.
+The [Sessions API](sessions-api.md#watch-live-views) reads a log by node ID with `query`, `from`, and
+`limit`. `from` is a match offset that starts at 0. An empty query matches all lines. The gateway
+caps each page at the default log window size.
 
-The response has `lines`, `line_numbers`, `matched`, and `total`. The gateway limits a page to the
-default size of the log window. A styled page also has `line_tones`, aligned with `lines`, where
-`null` means plain text.
+Pages contain `lines`, `line_numbers`, `matched`, and `total`. Styled pages also contain
+`line_tones`, one per line. `null` means plain text.
 
 ### Add severity to streaming output
 
-To tell failures, warnings, and successful steps apart in a log, write with a tone, as in
-`view["log"].write(..., tone="error")`. The typed `ui.LogTone` values are `"idle"`, `"running"`,
-`"ok"`, `"warn"`, and `"error"`. Without `tone`, the lines are plain text. A tone applies to all
-lines of one call, not to later calls.
+Set a tone with `view["log"].write(..., tone="error")`. A tone applies only to the lines in that
+call. `ui.LogTone` accepts `"idle"`, `"running"`, `"ok"`, `"warn"`, and `"error"`. Omit `tone`
+for plain text.
 
 ```python
 from blockether.vis import View, ui
@@ -431,44 +406,37 @@ with View.open("Build output", ui.output("log", label="Build log")) as view:
     view["log"].write("    at compile (src/build.ts:42:7)")
 ```
 
-Keep the severity words in the text, so that the log is clear without color. The terminal and the
-Companion app use the semantic colors of their theme. Plain stderr and Markdown receipts keep the
-same text. Search results keep the colors in the Companion app, and the search and full-line
-dialogs of the terminal show plain text. A completed receipt keeps the style metadata and the
-original line numbers.
+Keep severity in the text so that people do not need color to spot an error. Both clients use
+their theme colors. Plain stderr, Markdown receipts, and the terminal search and full-line dialogs
+show the text without color. Companion search results keep their colors. Completed receipts keep
+the style and original line numbers.
 
-Redact secrets **before** you call `write` or seed `lines`. The presentation redaction of the
-engine is an extra safeguard, and it does not detect every kind of secret. Styles never split,
-hide, or replace text before redaction, search, or copy. HTML and URLs in output stay literal, with
-no links and no markup that runs.
+Redact secrets before you call `write` or seed `lines`. The engine's redaction can miss secrets.
+Styles do not split, hide, or replace text for redaction, search, or copy. HTML and URLs stay literal.
 
-ANSI is not a styling API. C0 and C1 controls other than tab and newline show as visible `\uXXXX`
-text, so Escape shows as `\u001b`. Vis never runs cursor moves, OSC links, clipboard escapes, or
-color escapes.
+Use tones, not ANSI. Vis displays C0 and C1 controls except tab and newline as `\uXXXX` text.
+For example, Escape shows as `\u001b`. Vis does not run cursor moves, OSC links, clipboard escapes,
+or color escapes.
 
-Each argument of `write` is one complete line of the record, not a raw network fragment. In your
-adapter, decode and join partial lines before you redact and append them. Append new output. Do not
-clear the log and write a snapshot again.
+Pass one complete record line per `write` argument. Decode and join fragments before you redact
+and append them. Append only new lines instead of clearing the log and resending it.
 
-Each batch keeps its own tone, also when Vis merges updates. Styles do not change `window_lines`,
-retention, or search pages. The earlier pages that a client reads back keep their tones. For a separate snippet in a known
-language, use `ui.code(..., language=...)`, but not for the mixed log.
+Vis keeps each batch's tone when it merges updates or loads earlier pages. Tones do not affect
+`window_lines`, retention, or search pages. Use `ui.code(..., language=...)` for a separate snippet
+in a known language, not for a mixed log.
 
-For raw wire clients, an `append` operation can have `tone` only for a log node. A log snapshot can
-have `line_tones`, with one tone or `null` for each line. Clojure uses `:tone` on log append
-operations and `:line-tones` on seeded log nodes. These closed enums accept no CSS, free color
-values, HTML, or terminal commands.
+On the wire, only a log `append` op accepts `tone`. Log snapshots can hold `line_tones`, one tone
+or `null` per line. In Clojure, use `:tone` on a log append and `:line-tones` on a seeded log node.
+The tone values do not accept CSS, arbitrary colors, HTML, or terminal commands.
 
 ### Add spinners and buttons
 
-The spinner variants are `braille`, `dots`, `line`, and `pulse`. `is_active=False` stops a spinner
-and keeps its text. A completed receipt never animates, and the Companion app obeys the
-reduced-motion preference.
+Choose `braille`, `dots`, `line`, or `pulse`. Set `is_active=False` to stop the spinner without
+removing its text. Completed receipts do not animate. The Companion app respects reduced motion.
 
-An accepted press adds 1 to the `clicks` of that node and completes a `view.changed()` handle.
-Read the count with `view.state()`. Disabled buttons and completed receipts
-refuse a press. Treat a network request without confirmation as uncertain, and check the state
-before you repeat an action with consequences.
+An accepted press increments the node's `clicks` by 1 and completes `view.changed()`. Read the
+count with `view.state()`. Disabled buttons and completed receipts reject presses. If a network
+request goes unconfirmed, check the state before you repeat an action with consequences.
 
 ```python
 import concurrent.futures
@@ -504,45 +472,38 @@ with View.open(
         view.events()
 ```
 
-With one argument, `ui.heading(text)` and `ui.paragraph(text)` stay form decorations. With
-two positional arguments, they declare live nodes with IDs.
+Call `ui.heading(text)` or `ui.paragraph(text)` with one argument for a form decoration.
+Pass an ID and text as two positional arguments for a live node.
 
 ### Group, select, and replace table rows
 
-A table takes `order="insertion"`, which is the default, `"newest-first"`, or a map such as
-`{"by": "duration", "dir": "desc"}`. Rows with the same `parent="tests"` show under one group that
-collapses. The group stays closed until the reader opens it. Each client shows the group with its
-name and its row count, so keep the name stable and let Vis count.
+Set `order="insertion"` (the default), `"newest-first"`, or a map such as
+`{"by": "duration", "dir": "desc"}`. Rows with the same `parent="tests"` share a group. Both clients
+show the group name and row count. Keep the name stable and let Vis count.
 
-A group that you do not declare takes its ID as its name. It sorts after the declared groups, in
-the order in which its first row arrived.
+Groups start collapsed unless you set `is_open=True` when they first appear. To name, color, or
+sort a group, declare `ui.table.group("tests", label="Tests", tone="error", order=0)` in the table.
+During the run, use `view["jobs"].group("tests", tone="error")`. Declarations merge by ID and update
+only the supplied keys. Even a rename keeps the reader's choice to open or close the group.
 
-Declare a group to name, color, or order it. In the table builder, use
-`ui.table.group("tests", label="Tests", tone="error", order=0)`. During the run, use
-`view["jobs"].group("tests", tone="error")`.
+Vis hides empty groups. Undeclared groups use their IDs as names and follow the declared groups,
+in order of first row arrival.
 
-Declarations merge by ID, so a later call changes only the keys that it passes. A renamed group
-keeps the fold of the reader. `is_open=True` opens the group when it first arrives, and after that
-the choice of the reader applies. Vis does not show a declared group with no rows.
-
-With `is_selectable=True`, people can select rows. Read the selection with `view.state()`.
-
-To show a new set of rows, call `.replace(rows)`. It sets all rows in one step. A selected row that is in the new set stays
-selected. A row that is not in the new set goes away with its selection. `.clear()` and then
-`.upsert(...)` drops the whole selection.
+Set `is_selectable=True` to allow row selection, then read the selection with `view.state()`.
+Use `.replace(rows)` to set all rows at once and keep the selection on rows that remain.
+Calling `.clear()` and then `.upsert(...)` loses the whole selection.
 
 ```python
 view["chats"].replace([ui.table.row(chat.id, [chat.title, chat.category])
                        for chat in chats if chat.category == category])
 ```
 
-An empty list empties the table. A table holds at most `max_rows` rows, so Vis refuses a larger
-set.
+To empty the table, pass an empty list. Vis rejects a list with more than `max_rows` rows.
 
 ### Draw a 3D scene
 
-A `scene` node shows a small 3D world, such as a game board. Your Python code keeps all the logic
-and sends only shapes, places, turns, and colors. No code of yours runs in a client.
+A `scene` node draws a small 3D world, such as a game board. Your Python code sends shapes,
+positions, rotations, and colors. Neither client runs your code.
 
 ```python
 from blockether.vis import View, ui
@@ -562,34 +523,33 @@ app["field"].put("ship", x=25, rz=-45)  # Sends only the changed keys.
 app["field"].remove("rock-1")
 ```
 
-- The x axis points right, the y axis up, and the z axis toward the viewer. The camera shows the
-  rectangle from `(0, 0)` to `(width, height)` at `z=0`.
-- `fov` is the vertical field of view in degrees, from 0 to 120, with a default of 40. Use 0 for a
-  flat, orthographic view.
-- `rx`, `ry`, and `rz` turn an object in degrees, first about x, then about y, then about z.
-- The built-in meshes are `box`, `tetrahedron`, `octahedron`, `icosahedron`, `sphere`, and `cone`.
-  The tip of a cone points to +y. Add your own shape with
-  `ui.scene.mesh(mesh_id, vertices, faces)` or `.mesh(...)`. List the corners of each face
-  counterclockwise, as seen from outside.
-- One light shades each face. An object with `is_emissive=True` shows its own color without shade.
-- A scene holds at most 32 custom meshes and 512 objects.
+The scene uses these coordinates and limits:
 
-`.put(object_id, **changes)` adds an object or changes only the keys that you give, and a new
-object needs `mesh`. `.objects` returns the objects as Vis holds them, by ID. `.set(...)` changes
-`background`, `fov`, `is_wrapping`, or `tick_ms`.
+- x points right, y points up, and z points toward you. The camera frames `(0, 0)` to
+  `(width, height)` at `z=0`.
+- `fov` sets the vertical field of view from 0 to 120 degrees. The default is 40. Use 0 for an
+  orthographic view.
+- `rx`, `ry`, and `rz` rotate an object in degrees, in x, y, then z order.
+- Built-in meshes are `box`, `tetrahedron`, `octahedron`, `icosahedron`, `sphere`, and `cone`.
+  The cone points along +y. Add a mesh with `ui.scene.mesh(mesh_id, vertices, faces)` or `.mesh(...)`.
+  List each face's corners counterclockwise as seen from outside.
+- One light shades each face. Set `is_emissive=True` to show the object's color without shading.
+- A scene holds up to 32 custom meshes and 512 objects.
 
-Send one update for each tick of your loop. The Companion app draws the scene with WebGL and moves
-each object smoothly from its last place to its new place in `tick_ms`. With `is_wrapping=True`, an
-object that leaves at one edge moves in smoothly at the opposite edge. To move an object without
-the smooth motion, give it a new ID.
+`.put(object_id, **changes)` adds an object or updates only the supplied keys. A new object needs
+`mesh`. `.objects` gives you the current objects by ID. `.set(...)` changes `background`, `fov`,
+`is_wrapping`, or `tick_ms`.
 
-The terminal draws the same scene in true color, and each character shows two pixels with the `▀`
-half block.
+Send one update per tick. The Companion app draws with WebGL and moves each object to its new
+position over `tick_ms`. With `is_wrapping=True`, motion continues smoothly across opposite edges.
+To move an object without the transition, give it a new ID.
+
+The terminal draws the same scene in true color, two pixels per `▀` character.
 
 ### Draw a board on a canvas
 
-To show the steps of a release, put the build and its checks in a frame. Use arrows to show which
-steps depend on others. Give each item a unique ID so that you can update it or draw an arrow to it.
+To show a release plan, put the build and its checks in a frame. Draw arrows between steps that
+depend on each other. Give each item a unique ID so you can update it or point an arrow at it.
 
 ```python
 from blockether.vis import View, ui
@@ -615,33 +575,32 @@ canvas = app["board"]
 canvas.text("approval", "Approval required", parent="checks")
 ```
 
-Open the app in the Companion app. The **Checks** frame appears inside **Release**. An arrow with
-an **Artifact** label connects **Build** and **Ready?**.
+Open the app in the Companion app. The **Checks** frame appears inside **Release**, and the
+**Artifact** arrow connects **Build** to **Ready?**.
 
-In the terminal, press `F4` in an app to change between the list and the map. You can also press
-`m` if the app does not use that key and you are not in a text field. For a board in a live
-view, open its transcript entry first, then press `F4`.
+In a terminal app, press `F4` to switch between list and map. You can also press `m` outside a
+text field if the app does not use that key. For a board in a live view, open its transcript entry
+before you press `F4`.
 
-- Press the arrow keys or `h`, `j`, `k`, and `l` to move the map. Hold `Shift` with an arrow key to
-  move by one screen. Drag the map or turn the mouse wheel to move it. Hold `Shift` and turn the
-  wheel to move sideways, or swipe sideways on a touchpad.
-- Press `+` or `-` to change the scale. Hold `Ctrl` and turn the wheel to zoom at the pointer.
-  Press `0` or `Home` to fit the board, or `End` to return to
-  the app owner's view. When the titles do not fit, the overview shows dots instead.
-- Press `Tab` or `Shift+Tab` to focus an item. In an app, press `Enter` to select the item or open
-  its comment editor. Press `Shift+Enter` to open the comment editor on a selectable item if your
-  terminal sends that key. Use the list to read all threads.
-- If the app owner locks the board, you cannot move or change the scale of the map.
+- To move the map, use the arrow keys or `h`, `j`, `k`, and `l`. Hold `Shift` with an arrow key
+  to move one screen. Drag or turn the wheel to move. Hold `Shift` while you turn the wheel to
+  move sideways, or swipe sideways on a touchpad.
+- To zoom, press `+` or `-`. Hold `Ctrl` and turn the wheel to zoom at the pointer. Press `0` or
+  `Home` to fit the board. Press `End` to return to the owner's view. If the titles do not fit,
+  the overview shows dots.
+- To focus an item, press `Tab` or `Shift+Tab`. In an app, press `Enter` to select the item or
+  open its comment editor. To comment on a selectable item, press `Shift+Enter` if your terminal
+  sends that key. Use the list to read all threads.
+- If the owner locks the board, you cannot pan or zoom.
 
-The `text` of an item is Markdown. The Companion app and the terminal list render it as a session
-message. The terminal map shows a text preview. Zoom in to see more, or use the list for formatting.
+The Companion app and the terminal list render an item's `text` as Markdown, like a session
+message. The terminal map shows a preview. Zoom in for more text, or use the list for formatting.
 
 ### Add a picture or recording to a canvas
 
-To show an image in a card, change `release.png` to the path of your PNG file. You can also pass
-image bytes to `ui.canvas.picture`. Give `alt` a description of what the image shows. An empty
-or blank description is not valid. A recording uses an HTTP or HTTPS URL. The Companion app
-loads the recording when a person starts playback.
+Replace `release.png` with your PNG path, or pass image bytes to `ui.canvas.picture`. Describe the
+image in `alt`, which cannot be blank. For a recording, supply an HTTP or HTTPS URL. The Companion
+app loads the recording when you start playback.
 
 ```python
 canvas.card(
@@ -655,36 +614,34 @@ canvas.card(
 )
 ```
 
-Use `kind="audio"` in `media` for a sound recording. Change the example URL to the address of
-your recording. Use `fit="contain"` to show the whole picture. The default, `cover`, fills the
-picture area and can cut the edges. The pictures in canvas items count toward the view's picture
-byte limit.
+Replace the sample URL with your recording's address. Set `kind="audio"` in `media` for sound.
+Use `fit="contain"` to show the whole picture. The default, `cover`, fills the area and can crop
+the edges. Canvas pictures count toward the view's picture byte limit.
 
 ### Move or update a canvas
 
-In the Companion app, drag to move the board and pinch to zoom. With a mouse, hold Ctrl or Command
-and turn the wheel. The board controls zoom in, zoom out, show the items at full size, and fit the
-whole board. Double-click an item to put it in the center at full size.
+In the Companion app, drag to move and pinch to zoom. With a mouse, hold Ctrl or Command and turn
+the wheel. Use the controls to zoom in or out, show items at full size, or fit the board.
+Double-click an item to center it at full size.
 
-Call `.focus(item_id, zoom=)` to put an item in the center. Call `.fit()` to show the whole board.
-`zoom` is a scale from 0 to 4. Use 1 for full size or 0 to fit the focus. After a person moves the
-board, it stays there until the person presses **Fit** or you send a different `zoom` or `focus`.
+Call `.focus(item_id, zoom=)` to center an item, or `.fit()` to show the whole board. `zoom` ranges
+from 0 to 4. Use 1 for full size or 0 to fit the focus. If a person moves the board, their view stays
+in place until they press **Fit** or you send a different `zoom` or `focus`.
 
-Use `.set(is_locked=True)` to stop people from moving the board. With `is_selectable=True`, read
-the selection with `.selected_ids` and set it with `.select(*ids)`.
+Call `.set(is_locked=True)` to lock the board. With `is_selectable=True`, read `.selected_ids` and
+change the selection with `.select(*ids)`.
 
-Use `.card(id, title, **keys)`, the other item methods, or `.put(*cards)` to add items. An item
-with an ID already on the board replaces the whole item. Use `.remove(*ids)` to remove items and
-`.clear()` to remove them all. Read `.cards` for the items that Vis holds, by ID.
+Add items with `.card(id, title, **keys)`, another item method, or `.put(*cards)`. If you add an
+item with an existing ID, Vis replaces the whole item. Use `.remove(*ids)` to remove items and `.clear()` to remove them all.
+Read `.cards` for the current items by ID.
 
 ### Comment on a canvas item
 
-Open the board as an app. Select the comment control on an item to start a thread, or open an
-existing thread to reply. Write the comment, then press **Send** to send the drafts to the session.
+Open the board as an app. Use an item's comment control to start a thread, or open a thread to
+reply. Write your comment. Press **Send** to send the drafts to the session.
 
-To answer as the app owner, use the comment's `thread_id` from the Send receipt if that thread
-has space for a reply. If the thread is full or no longer exists, use `item_id` to start a new
-thread on the same item. Read the threads with `canvas.threads`.
+As the owner, reply with `thread_id` from the receipt. If the thread is full or gone, use `item_id`
+to start a new one on the same item. Read the threads with `canvas.threads`.
 
 ```python
 canvas.reply("Check the size before release.", item_id="build")
@@ -701,26 +658,31 @@ for receipt in app.submissions("delivered"):
         canvas.reply("I will check this.", submission_id=receipt["id"], **target)
 ```
 
-Call `canvas.resolve(thread_id)` when a thread needs no more work. Pass `is_resolved=False`
-to reopen the thread. Both calls keep the current messages and draft. A `thread` patch
-can change only the resolution if its `thread` value has `id` and `is_resolved` only.
+Resolve a thread with `canvas.resolve(thread_id)`. Pass `is_resolved=False` to reopen it. Both calls
+keep the messages and draft. A `thread` patch with only `id` and `is_resolved` changes only resolution.
 
-Use a different ID for each item and thread on a canvas. Call `canvas.remove(thread_id)`
-to remove a thread. Removing an item also removes its threads. Replacing an item keeps its threads.
+Give every item and thread a distinct ID. Call `canvas.remove(thread_id)` to remove a thread.
+Deleting an item removes its threads. Replacing an item keeps them.
 
 ### Canvas options
 
-A board holds up to 200 items and 100 threads. Each item holds up to 16 incoming arrows and 8
-badges. Each thread holds up to 50 messages. When a thread is full, you cannot save a new reply
-in that thread. You can still add its messages to your next session message without a note.
+A board holds 200 items and 100 threads at most. Each item takes up to 16 incoming arrows and 8
+badges. A thread holds up to 50 messages. When a thread is full, you cannot save a new comment in it. Save a blank reply to include the
+thread's messages in your next session message without a note.
 
-If the thread fills after you save a reply, Send includes the reply in its receipt and gives it
-to the app. The reply does not appear in the full thread. Answer it in a new thread on the same item.
+If the thread fills after you save a reply, Send gives the reply to the app in its receipt.
+The reply does not appear in the full thread. Answer in a new thread on the same item.
 
-IDs, the board label, item titles, and author names have a limit of 200 characters. Item details
-and arrow labels have a limit of 80 characters. Badge text has a limit of 40 characters. Item text
-and media URLs have a limit of 2,000 characters. Captions and alternative text have a limit of 300
-characters. Each draft and message has a limit of 4,000 characters.
+Canvas fields have these character limits:
+
+| Characters | Fields |
+|---|---|
+| 200 | IDs, board label, item titles, and author names |
+| 80 | Item details and arrow labels |
+| 40 | Badge text |
+| 2,000 | Item text and media URLs |
+| 300 | Captions and alternative text |
+| 4,000 | Drafts and messages |
 
 | Option | Values and effect |
 |---|---|
@@ -734,8 +696,8 @@ characters. Each draft and message has a limit of 4,000 characters.
 | `text`, `meta`, `tone`, `badges` | Add text with inline formatting, a detail line, a status, or up to 8 badges. |
 | `caption`, `progress` | Put a line below the item with `caption`. Set `progress` from 0 to 1 to show how much work is done. |
 
-Pass an item ID, a `ui.canvas.edge(source_id, **keys)` value, or a list of both to `after`. Each
-arrow ends at the item that holds it. An arrow from a missing item appears when that item arrives.
+Pass an item ID, `ui.canvas.edge(source_id, **keys)`, or a list of both to `after`. The arrow points
+to the item with `after`. If the source is missing, the arrow appears when the source arrives.
 
 | Arrow option | Values and effect |
 |---|---|
@@ -747,9 +709,9 @@ arrow ends at the item that holds it. An arrow from a missing item appears when 
 
 ### Track issues on a board
 
-A board shows issues in columns. With `is_editable=True`, a person drags an issue to another
-column or place, and opens an issue to change it. On a phone, a person holds an issue, then drags
-it. A person can also make and delete issues.
+A board shows issues in columns. With `is_editable=True`, you can drag an issue to a new column or
+position, or open it to edit. On a phone, hold the issue before you drag. You can also create and
+delete issues.
 
 ```python
 from blockether.vis import View, ui
@@ -780,23 +742,19 @@ def on_event(event):
 app = View.attach(ui.app("Sprint", board), on_event=on_event)
 ```
 
-The host moves an issue when a person drops it, and then sends a `move` event with `item_id`,
-`column`, and `index`. The host does not change an issue for an `edit` event. Your code makes the
-change, so that it can give the next key or save the issue. `Board.apply(event)` does both kinds.
-An `edit` event without `item_id` asks for a new issue, and `is_removed` asks to delete
-`item_id`.
+The host moves an issue on drop and sends `move` with `item_id`, `column`, and `index`. On `edit`,
+your code makes the change so it can assign a key or save the issue. `Board.apply(event)` handles
+both events. An `edit` without `item_id` requests a new issue. With `is_removed`, delete `item_id`.
 
-A column with `limit` shows a warning when it holds more issues. Each client sorts the issues of
-a column by `rank`, and then by their order in `issues`. An issue with no `rank` has rank 0. A
-move gives each issue of the target column its place as its new rank.
+A column warns when its issue count exceeds `limit`. Clients sort by `rank`, then by order in
+`issues`. The default rank is 0. After a move, each issue in the target column gets its position as its rank.
 
 ## Layout and text
 
-Use [Layout](components.md#layout) to arrange nodes in a row, column, or grid, or to frame related
-nodes. Layouts can nest. A nested layout uses the space inside its parent.
+Use [Layout](components.md#layout) to arrange nodes in rows, columns, or grids, or to frame related
+nodes. Nested layouts use the space inside their parent.
 
-`view.add(node)` appends a top-level node. With `after=`, it adds the next sibling of the named
-node in the same container:
+`view.add(node)` appends a top-level node. With `after=`, it inserts a sibling after the named node:
 
 ```python
 view.add(ui.flex("builds", ui.status("linux", "Queued")))
@@ -804,83 +762,74 @@ view.add(ui.status("macos", "Queued"), after="linux")  # Inside builds.
 view.add(ui.status("summary", "Watching"), after="builds")  # Beside builds.
 ```
 
-To add a child to a container, use the ID of one of its children in `after=`. To remove a node
-with all its children, call `view.drop(id)` on the parent. If its first child is not ready, wait
-to add the container. Vis does not accept empty containers.
+To add a child, pass an existing child's ID in `after=`. If the first child is not ready, wait to
+add the container. Vis rejects empty containers. `view.drop(id)` removes a node and its children.
 
-A [divider](components.md#divider) stays in the completed receipt. Use `view.drop(id)` to remove
-it. The wire node is `{"id": "section-break", "type": "divider"}`.
+A [divider](components.md#divider) stays in the completed receipt unless you remove it with
+`view.drop(id)`. The wire node is `{"id": "section-break", "type": "divider"}`.
 
-Display text accepts inline Markdown: `` `code` ``, `**bold**`, `_italic_`, and links. Status text
-wraps and is justified in its column.
+Display text accepts inline Markdown, such as `` `code` ``, `**bold**`, `_italic_`, and links. Status text
+wraps and is justified in its column. There is no general Markdown node. Each node type has its
+own Markdown output. Vis does not run code blocks or log lines. Log controls show as visible
+escapes and the rest of the output stays literal.
 
-Vis never runs log lines or code blocks. Terminal controls in logs show as visible escapes, and
-other text stays literal. There is no general Markdown node, because each node type has its own
-Markdown output.
-
-In each view, Vis redacts text that looks like a labeled credential, also in your own text. When a
-word that contains `token`, `password`, `secret`, `cookie`, or `otp` comes before `:` or `=`, the
-value after it shows as `[REDACTED]`. So `Tokens: 5` shows as `Tokens: [REDACTED]`. To show such a
-value, change the label, for example to `5 tokens left`.
+Vis redacts text that looks like a labeled credential, even in your own text. If a word before
+`:` or `=` contains `token`, `password`, `secret`, `cookie`, or `otp`, Vis replaces the value with
+`[REDACTED]`. For example, `Tokens: 5` becomes `Tokens: [REDACTED]`. Change the label to show the
+value, as in `5 tokens left`.
 
 ## Updating
 
-- `watch = view.changed()` returns a handle for the next unread state change, public event, or
-  close. The result is `"changed"`, `"event"`, or `"closed"`. A person who interrupts the view gives
-  the result `"closed"`. Read `view.state()` or drain `view.events()` after the wait.
-- With `aio.View`, await `view.changed()`. In synchronous code, use
-  `concurrent.futures.wait([watch], timeout=seconds)`. A synchronous timeout does not cancel the
-  handle. Wait again on the pending handle.
-- Call `watch.cancel()` if you no longer need the handle. Cancellation does not close the view.
-  `watch.result()` does not wait. Read it after the watch completes.
-- A wait publishes no view update and no activity. Keep a separate poll interval for an external
-  service. The CI example keeps its five-second deadline when a view event arrives earlier.
-- `with view.batch(): ...` sends several node changes as one patch.
-- Vis sends the first update immediately and batches later updates within `flush_ms`, which is 100
-  ms by default. Set the interval with `View.open(..., flush_ms=…)`. A read and `view.close(...)`
-  flush the updates that wait.
-- An open live view suspends the normal wall-time limit of the block that called it. Set explicit
-  deadlines for external requests and for the whole monitoring task, and close the view when the
-  work ends. A view is not a durable worker.
+Use these methods to wait for input and send updates:
+
+| Method | Behavior |
+|---|---|
+| `watch = view.changed()` | Returns a handle for the next unread state change, public event, or close. The result is `"changed"`, `"event"`, or `"closed"`. A stop returns `"closed"`. After the wait, read `view.state()` or drain `view.events()`. |
+| Await `view.changed()` with `aio.View`, or call `concurrent.futures.wait([watch], timeout=seconds)` in sync code | A synchronous timeout does not cancel the handle. Wait again on the same handle. |
+| `watch.cancel()` and `watch.result()` | Cancel a handle you no longer need. The view stays open. `watch.result()` does not wait, so read it after the watch completes. |
+| `with view.batch(): ...` | Sends multiple node changes as one patch. |
+| `View.open(..., flush_ms=…)` | Vis sends the first update at once and batches later updates within `flush_ms`. The default is 100 ms. A read or `view.close(...)` flushes pending updates. |
+
+Waiting on a handle does not publish an update or an activity. Keep a separate poll interval for external
+services. The CI example holds its five-second deadline even if a view event arrives early.
+
+An open view suspends the calling block's normal wall-time limit. Set deadlines for external
+requests and the whole task. Close the view when work ends. A view is not a durable worker.
 
 ## Interruption
 
-A person can stop a view at any time. In the terminal, `Escape` opens a stop confirmation with an
-optional note. There, `Escape` or `Enter` confirms, and `Backspace` on an empty line continues the
-view. The **Interrupt** button of the Companion app opens the same input.
+Stop a view at any time with `Escape` in the terminal or **Interrupt** in the Companion app.
+You can add a note. In the terminal, confirm with `Escape` or `Enter`, or press `Backspace` on
+an empty line to continue the view.
 
-- `view.is_interrupted` is true when the view ended and the extension did not close it. A read of
-  it makes at most one host call in each batch interval.
-- `view.is_from_human` is true when a person stopped the view. `view.note` holds the note of that
-  person, or `None`.
-- After a person stops a view, the agent step that opened it cannot open another live view. Vis
-  adds the stop and the note to the output that the agent reads.
-- An update to a view that ended raises `errors.ViewClosed` with the note, also when the loop does
-  not check the flag.
-- From the producer, `view.close(reason="interrupted", summary="Stopped monitoring")` closes its
-  own view. It does not kill threads or remote jobs.
-- From an independent client, interrupt the view with the [Sessions
-  API](sessions-api.md#watch-live-views). The action is `interrupt`, not `cancel`. The producer
-  must still handle `view.is_interrupted` or `errors.ViewClosed` and release its resources.
+- `view.is_interrupted` is true if the view ended without the extension closing it. The check
+  makes at most one host call per batch interval.
+- `view.is_from_human` is true if a person stopped the view. `view.note` holds their note or `None`.
+- After a person stops a view, the agent step that opened it cannot open another live view.
+  Vis adds the stop and note to that step's output for the agent.
+- An update after the view ends raises `errors.ViewClosed` with the note, even if you skip the check.
+- To stop your own view, call `view.close(reason="interrupted", summary="Stopped monitoring")`.
+  The call does not kill threads or cancel remote jobs.
+- From another client, use the [Sessions API](sessions-api.md#watch-live-views) action `interrupt`,
+  not `cancel`. The producer still needs to check `view.is_interrupted` or catch `errors.ViewClosed`
+  and release its resources.
 
 ## Closing
 
 `view.close(reason=…, summary=…, error=…, artifact_id=…, selection_snapshots=…, model_result=…)`
-ends the view and returns `is_completed`, `reason`, `is_from_human`, `note`, the final view state,
-and `summary`. In Vis, the view that the model gets has a size budget. Clients and saved artifacts
-keep the layout hierarchy and the current log window.
+returns `is_completed`, `reason`, `is_from_human`, `note`, the final state, and `summary`. Vis caps
+the size of the model's view. Clients and saved artifacts keep the nested layout and current log window.
 
-- `model_result` replaces the result of the model with a string. Clients and the saved artifact
-  still get the full view state. A stop by a person at the same time wins and returns an
-  interruption result.
-- A second close returns the first result. The exit of a context manager closes the view, and an
-  exception closes it with the reason `failed`.
-- `selection_snapshots` stores other states for selectable rows in the artifact, so people can
-  inspect them after the extension exits. The limit is 500 snapshots and 1 MiB.
+- `model_result` gives the model a string instead. Clients and the artifact still get the full
+  state. If a person stops the view at the same time, the call returns the interruption result.
+- A second close returns the first result. A context manager closes the view on exit with `failed`
+  if an exception occurs.
+- `selection_snapshots` saves extra states for selectable rows in the artifact. People can inspect
+  them after the extension exits. The limit is 500 snapshots and 1 MiB.
 
 ## Choose a placement
 
-`placement` sets where a view shows and how long it stays open.
+`placement` controls where the view appears and when it closes.
 
 | Placement | Where it shows | How long it stays |
 | --- | --- | --- |
@@ -888,8 +837,8 @@ keep the layout hierarchy and the current log window.
 | `session` | In the side panel of one session | Until the owner closes it |
 | `attachment` | In the transcript and the attachments of the session, as an app | Until your code closes or archives it, also after a gateway restart |
 
-A persistent side panel view needs a `key`. Your extension and the key own one view, so a second `View.open` with the same
-key replaces the first view.
+Use a `key` for a persistent panel view. If the same extension opens the same key with `View.open`,
+the new view replaces the old one.
 
 ```python
 from blockether.vis import Session, View, ui
@@ -914,21 +863,20 @@ def open_board(session_id):
     )
 ```
 
-- Open the view in a callback, such as a tool call, a command, or registration code. After that,
-  threads of your extension can also change, read, and close it.
-- `session=` selects the session of a panel view.
-- Vis saves the last state of a panel view. After a gateway restart, the view shows that state as
-  stale until your extension loads again. Open your views again when your extension loads. If the
-  load does not open the same key, Vis closes the stale view.
-- The Companion app shows no **Interrupt** button on a panel view, because a panel view is a tool,
-  not a run. Your extension closes it.
+- Open a panel view from a callback, such as a tool call, command, or registration. After that,
+  extension threads can change, read, and close it.
+- Use `session=` to pick the panel view's session.
+- Vis saves the last state. After a gateway restart, the panel shows that state as stale.
+  Reopen the view with the same key when the extension loads, or Vis closes it.
+- A panel view is a tool, not a run. The Companion app does not show **Interrupt** for it.
+  The extension closes the view.
 
-An `attachment` view is an app. Open it with `View.attach(ui.app(...))`, as [Apps](#apps) shows.
+For `attachment`, use `View.attach(ui.app(...))`. See [Apps](#apps).
 
 ## Collect input in a view
 
-A live view can hold the same [inputs](components.md#inputs) as a form. Each input keeps its
-`value` while the view is open, and each client shows the same value.
+A live view takes the same [inputs](components.md#inputs) as a form. Each input keeps its `value`
+while the view is open. Both clients show the same value.
 
 ```python
 from blockether.vis import aio, ui
@@ -955,7 +903,7 @@ async def choose_target() -> str | None:
     return None
 ```
 
-Each action of a person becomes a `ui.ViewEvent`:
+User actions produce `ui.ViewEvent` values:
 
 | `type` | When | Fields |
 | --- | --- | --- |
@@ -964,63 +912,78 @@ Each action of a person becomes a `ui.ViewEvent`:
 | `submit` | A person presses a button with `action="submit"` | `node_id` and a flat `values` map for the inputs in the button's scope |
 | `select` | A person selects rows in a selectable table | `node_id` and `item_ids`, the IDs of the selected rows |
 
-- `view.values()` returns the current value of each input by ID, without the secret inputs.
-- `view.events()` returns the new events without waiting. To wait, use `view.changed()` as described
+- `view.values()` returns current values by ID and omits secrets.
+- `view.events()` drains new events without waiting. To wait, use `view.changed()` as described
   in [Updating](#updating).
-- `view.on_event(callback)` calls `callback(event)` in the thread that calls `view.events()`.
-  Use a synchronous function. A callback that returns an awaitable gives an error.
-- In a panel view, `View.open(..., on_event=callback)` gets each event from the host. The callback
-  runs as an extension callback with the session of the view bound, so it can call `session.send`
-  or `Session.create`.
-- `view[id].value` reads one input, and `view[id].set(value)` changes it.
+- `view.on_event(callback)` runs `callback(event)` on the thread that calls `view.events()`.
+  Use a synchronous `callback`. An awaitable return value causes an error.
+- On a panel view, `View.open(..., on_event=callback)` gets events from the host. The extension
+  callback runs in the view's session, so it can call `session.send` or `Session.create`.
+- `view[id].value` reads an input. `view[id].set(value)` changes it.
 
 A submit collects inputs in the nearest flex, grid, section, collapsible, or dialog that contains
-the button. If the button has no such parent, the whole view is its scope. Vis checks the required
-inputs and runs their validators before it sends the event. A bad value shows an error at its input,
-and the view stays open. A `password` or `otp` value never reaches the
-transcript, the saved view, or a log. The `submit` event gives a `vis-secret:` handle for it.
+the button. Without such a parent, it collects inputs from the whole view. Vis checks required inputs
+and runs validators before it sends the event. An invalid value shows an error at the input and
+leaves the view open. `password` and `otp` values stay out of transcripts, saved views, and logs.
+The `submit` event provides a `vis-secret:` handle instead.
 
-To check an input with your own code, give it `validate=`, as in `hitl.ask`:
+To check an input in your code, pass `validate=` as you would with `hitl.ask`:
 
 ```python
 ui.plaintext("port", label="Port",
                  validate=lambda v: None if v.isdigit() else "Use digits only.")
 ```
 
-- The function gets the value, or the value and all values in the submit scope. It returns `None` for a
-  good value, or the error message.
-- Your code runs the function when the person submits, before Vis accepts the submit. The function
-  never leaves your process.
-- In pull mode, the `view.changed()` handle runs pending validators while it waits.
-  `view.events()` can also run validators. Validation does not appear in the public events.
-- If your code does not answer in 5 seconds, Vis refuses the submit. The submit button then shows
-  "The app did not answer. Try again."
-- A validator lives only in the process that declared it. After a restart, open the view again with
-  the same key to restore it.
-- An input that `view.add(...)` adds with `validate=` also gets its validator. `view.drop(...)`
-  removes the validator with the input.
-- If you add a validator to an open view without `on_event`, keep a readiness wait active or
-  drain events to answer validation requests.
+Your validator takes the value, or the value and all values in the submit scope. Return `None`
+for a valid value or return an error message. The validator runs in your process before Vis accepts
+the submit.
+
+In pull mode, `view.changed()` can run pending validators while it waits. `view.events()` can run
+them too. Validation does not appear in public events.
+
+If you add a validator to an open view without `on_event`, keep a readiness wait active or drain
+events to answer requests.
+If your code takes more than 5 seconds to reply, Vis rejects the submit. The button shows "The app did not answer. Try again."
+
+To add an input with its validator, pass `validate=` to the builder and add the input with
+`view.add(...)`. `view.drop(...)` removes both. After a restart, reopen the same key to restore
+the validator.
 
 ## Side panel
 
-People find panel views in these places:
+Open the side panel where you use Vis:
 
-- **Terminal.** Ctrl+X b p opens the side panel, then moves the focus between the panel and the
-  transcript. The panel docks at the right when the chat keeps 60 columns. If not, it opens over
-  the chat. [Keyboard shortcuts](keyboard-shortcuts.md) lists the panel keys.
-- **Companion app on a desktop or a tablet.** The side panel docks at the right of the session, and
-  you drag its edge to resize it.
-- **Companion app on a phone.** The panel icon next to **Settings** opens the panel as a full page.
+- **Terminal.** Press Ctrl+X b p to open the panel or switch focus between it and the transcript.
+  The panel docks on the right if the chat still has 60 columns. Otherwise, it covers the chat.
+  See [Keyboard shortcuts](keyboard-shortcuts.md) for panel keys.
+- **Companion app on a desktop or tablet.** The panel docks on the right. Drag its edge to resize it.
+- **Companion app on a phone.** Tap the panel icon next to **Settings** to open it as a full page.
 
-When one panel has views of several extensions, each extension gets its own tab.
+Each extension gets its own tab when several extensions have views in the panel.
 
 ## Apps
 
-An app is a live view that stays in the session after your code returns. People open it from the
-transcript or from the attachments of the session. They comment on a diff, write in a thread, or
-fill in inputs, and then they send their work to you. Vis saves the state of the app, also across
-gateway restarts.
+An app is a live view that stays open after your code returns. People can open it from the
+transcript or the session's attachments. For example, they can comment on a diff or fill in a form
+and send their work to you. Vis saves the app's state across gateway restarts.
+
+### Use an app
+
+- **Terminal.** Click the app row in the transcript, or press Ctrl+X a i and open the app there.
+  Select a line and press Enter to write a comment. Press Ctrl+S to save it, then s to send. See the
+  [app key list](keyboard-shortcuts.md#use-an-app).
+- **Companion app.** Tap the app row in the transcript or open **Artifacts** from the session
+  header. The sheet lists apps first.
+
+Saved comments are drafts that both clients show, so you can start on one client and send from
+the other. A Send posts the drafts as messages and includes input values. Vis keeps the newest 50
+receipts per app. After a network error, Vis reuses the original receipt on retry only if it still
+has that receipt.
+
+Each draft change emits one `draft` event with `node_id` and `thread_id`, but no text. Read the text
+from `app.state()`.
+
+### Declare an app
 
 ```python
 from blockether.vis import View, ui
@@ -1033,80 +996,61 @@ app = View.attach(ui.app(
 ))
 ```
 
-To tell an app apart in the app menu and the header, give it an `icon`, such as `icon="review"`.
-The Companion app draws a picture, and the terminal shows a short text mark that needs no special
-font. An app without an icon uses `app`. To change the icon and keep the state, open the app again
-by its key with another icon.
+### Set the app icon and header
 
-The icon names are:
+Set an `icon` such as `icon="review"` to identify the app in its menu and header. The Companion
+app shows a picture. The terminal uses a text mark that needs no special font. The default is `app`.
+To change the icon without losing state, reopen the same key with the new icon.
+
+Choose one of these icon names:
 
 - `app`, `review`, `code`, `terminal`, `files`, `search`, `git`, `branch`.
 - `checklist`, `chart`, `dashboard`, `activity`, `calendar`, `clock`, `mail`, `chat`.
 - `users`, `globe`, `database`, `cloud`, `server`, `shield`, `lock`, `key`.
 - `settings`, `tools`, `rocket`, `flask`, `music`, `image`, `book`, `lightning`.
 
-The header of an app shows its icon, its title, and one dot. The dot is green while the app is
-connected. It is red when the app is closed, archived, or waits for its owner.
+The header shows the icon, title, and a dot. The dot is green when connected and red when the app
+is closed, archived, or waiting for its owner.
 
-To put controls in the header, pass them directly, such as `header=[search, create]`. The header
-takes at most eight nodes. Each node needs an ID. A header node can be a button, menu, toggle,
-status, badge, `plaintext` input, or `select` input.
+Pass up to eight controls with `header=[search, create]`. Each needs an ID and must be a button,
+menu, toggle, status, badge, `plaintext` input, or `select` input. Header controls are smaller than
+body controls. An input keeps its label as its accessible name and shows its placeholder if it has
+one. An icon button shows its icon instead of its label. The terminal shows header nodes at the top.
 
-Header controls use less space than controls in the body. An input keeps its label as its
-accessible name and shows its placeholder when one applies. A button with an icon shows the icon
-instead of its label. The terminal app shows the header nodes at the top of the app.
+### App builders
 
-An app uses these builders and calls:
+Use these builders and calls to open an app and show its content:
 
 - `ui.app(title, *nodes, header=None, description=None, key=None, icon=None)` declares an app.
-  Its nodes are the [components](components.md) of a live view, plus `ui.diff` and
-  `ui.thread`.
-- `ui.diff(node_id, patch)` shows a unified diff, and people comment on one line of it.
+  It accepts live view [components](components.md), `ui.diff`, and `ui.thread`.
+- `ui.diff(node_id, patch)` shows a unified diff with comments on individual lines.
   `old_revision` and `new_revision` name the compared versions.
-- `children=[...]` adds controls to the diff header. Give it buttons, [menus](components.md#menu),
-  or [toggles](components.md#toggle). Use a menu to list commands and a toggle to keep choices visible.
-- `previews=[ui.diff.preview(path, node)]` shows a picture, a sound or a video under the header
-  of the file `path` in the diff. `node` is a `ui.image` or a `ui.media`. A preview is not a
-  node of the view, but its bytes count toward the byte limits of the view. To change the previews,
-  call `set(previews=[...])` on the diff.
+- `children=[...]` adds buttons, [menus](components.md#menu), or [toggles](components.md#toggle)
+  to the diff header. Use a menu for commands and a toggle for choices that should stay visible.
+- `previews=[ui.diff.preview(path, node)]` puts a preview under the file header for `path` in the diff.
+  Pass a `ui.image` or `ui.media` as `node`. A preview does not count as a view node, but its bytes
+  count toward the view's limits. Call `set(previews=[...])` on the diff to change previews.
 - `ui.thread(node_id)` shows one conversation.
-- `ui.image(node_id, data_or_path, alt=..., label=None, before=None)` shows a PNG, JPEG, GIF,
-  or WebP picture from bytes or a file. Vis reads the type and the size from the bytes. With
-  `before`, the client compares the old picture with the new one. A picture holds at most 2 MiB. To
-  change a picture, drop the node and add a new one.
-- `ui.media(node_id, source, alt=..., kind=None, label=None, before=None)` plays a sound or a
-  video from bytes, a file path or a web address. Sounds are MP3, MP4, AAC, WAV, Ogg, FLAC or WebM, and
-  videos are MP4, WebM or Ogg. Vis reads the type from the bytes. Give `kind="audio"` or
-  `kind="video"` for MP4 bytes and for a web address. With `before`, the client also plays the old
-  version. One sound or video holds at most 8 MiB, and all media in one app hold at most 16 MiB.
-- `View.attach(...)` opens the app and returns a `View` handle. `app.id` is its ID.
-- With `key`, `View.attach` returns the open app of your extension with the same key in the same
-  session. The app keeps its state, and you patch it to change it.
-- In the `py3` sandbox, import the builders with
-  `from blockether.vis import ui`. Then call `attach(ui.app(...))`.
-
-### Use an app
-
-- **Terminal.** Click the app row in the transcript, or press Ctrl+X a i and open the app there.
-  Select a line, press Enter to write a comment, and press Ctrl+S to save it. Press s to send. [Use
-  an app](keyboard-shortcuts.md#use-an-app) lists each key.
-- **Companion app.** Tap the app row in the transcript, or open the **Artifacts** sheet from the
-  session header. The sheet lists the apps first.
-
-A saved comment is a draft. Each client shows the same drafts, so you can start in the terminal and
-send from the Companion app. A Send posts the drafts as messages and sends the values of the
-inputs. Vis gives each Send one receipt, also when a client repeats it after a network error. An
-app keeps its newest 50 receipts, and Vis matches a retry only to a Send in that list.
-
-Each draft that a person changes gives your code one `draft` event with `node_id` and `thread_id`.
-The event has no text. Read the draft from `app.state()`.
+- `ui.image(node_id, data_or_path, alt=..., label=None, before=None)` shows a PNG, JPEG, GIF, or
+  WebP from bytes or a file. Vis reads the type and size from the bytes. Pass `before` to compare
+  old and new pictures. The limit is 2 MiB per picture. To change one, drop the node and add a new one.
+- `ui.media(node_id, source, alt=..., kind=None, label=None, before=None)` plays bytes, a file, or
+  a web address. The supported formats are MP3, MP4, AAC, WAV, Ogg, FLAC, and WebM for audio,
+  and MP4, WebM, and Ogg for video. Vis reads the type from bytes. For MP4 bytes and
+  web addresses, pass `kind="audio"`
+  or `kind="video"`. Pass `before` to play the old version too. The limits are 8 MiB per sound or
+  video and 16 MiB per app.
+- `View.attach(...)` opens an app and returns a `View` handle with `app.id`. If your extension
+  already has an open app with that `key` in the same session, `View.attach` returns it with its
+  state intact. Patch the app to change it.
+- In `py3`, run `from blockether.vis import ui` and call `attach(ui.app(...))`.
 
 ### Answer a Send
 
-Each Send gives your code one `submit` event. `event.submission_id` names its receipt, and
-`event.comments` holds the replies that Send collected. Each comment has `node_id`, `thread_id`,
-`message_id`, and `body`. A comment on a diff line also has `anchor`. For a full canvas thread,
-`message_id` identifies the comment in the receipt, not a message in the thread.
+Each Send emits one `submit` event. `event.submission_id` identifies the receipt. `event.comments`
+contains the replies, each with `node_id`, `thread_id`, `message_id`, and `body`. A diff comment also
+has `anchor`. For a full canvas thread, `message_id` identifies the comment in the receipt, not a
+message in the thread.
 
 ```python
 from blockether.vis import aio
@@ -1129,36 +1073,33 @@ async def answer_sends(app: aio.View):
                       thread_id=first["thread_id"], submission_id=event.submission_id)
 ```
 
-The agent can open an app in `py3` and leave it open without a wait loop. Vis then sends a short
-message when a person submits the app. The message names the app, the
-receipt, and the calls that read the receipt, but not the comments. If the agent is busy, the
-message waits in the queue of the session.
+The agent can leave an app open in `py3` without a wait loop. On submit, Vis sends the session a
+short message with the app, receipt, and calls to read it, but not the comments. If the agent is
+busy, Vis queues the message.
 
-People see the stage of each receipt:
+People see one of these receipt stages:
 
 | Stage | Meaning |
 | --- | --- |
 | `accepted` | Vis saved the Send. |
-| `delivered` | Your code read the event, or the session of the agent got the message. |
-| `processing` | Your code works on the Send. |
+| `delivered` | Your code read the event, or the agent's session got the message. |
+| `processing` | Your code is processing the Send. |
 | `answered` | Your code answered. |
 | `failed` | Your code could not answer. `note` tells people why. |
 
-- `app.reply(node_id, body, *, thread_id=None, anchor=None, submission_id=None)` answers in a
-  thread. On a diff, `anchor` (`{"path", "side", "line"}`) starts a new thread on that line. With
-  `submission_id`, the receipt of that Send moves to `answered`.
-- `app.set_status(submission_id, status, *, note=None)` moves a receipt forward. A receipt never
-  moves back. `note` holds at most 500 characters.
-- `app.submissions(status=None)` returns the receipts, oldest first.
-  `app.submissions(status="accepted")` lists the Sends that your code did not read yet, for example
-  after a gateway restart.
-- `app.submission(submission_id)` returns one receipt. `app.thread(node_id, thread_id=None)`
-  returns one thread.
+- `app.reply(node_id, body, *, thread_id=None, anchor=None, submission_id=None)` replies in a thread.
+  On a diff, `anchor` (`{"path", "side", "line"}`) starts a thread on that line. With
+  `submission_id`, the reply advances that receipt to `answered`.
+- `app.set_status(submission_id, status, *, note=None)` advances a receipt. It cannot move it back.
+  `note` takes up to 500 characters.
+- `app.submissions(status=None)` lists receipts oldest first. Use `app.submissions(status="accepted")`
+  to find unread Sends, for example after a gateway restart.
+- `app.submission(submission_id)` reads one receipt. `app.thread(node_id, thread_id=None)` reads one thread.
 
 ### Add shortcuts to an app
 
-A shortcut gives one key of an app a task. People press the key in the terminal or on a hardware
-keyboard in the Companion app, and the client shows the shortcut legend.
+Shortcuts let people act with one key in the terminal or on a hardware keyboard in the Companion
+app. The client shows the shortcut legend.
 
 ```python
 from blockether.vis import View, ui
@@ -1176,37 +1117,32 @@ app = View.attach(ui.app(
 ))
 ```
 
-- `ui.app.shortcut(key, action=None, *, node_id=None, label=None)` declares one shortcut. Give
-  exactly one of `action` and `node_id`.
-- With `node_id`, the key presses that button or selectable card, as a click does. Your code gets
-  an `activate` event for that node.
-- With `action`, the key sends a `shortcut` event to your code. `event.action` is the ID, and
-  `event.key` is the key.
-- `key` is one printable character from `!` to `~` or one named key. The named keys are `Enter`,
-  `Space`, `Backspace`, `Delete`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`,
-  `PageUp`, and `PageDown`. A letter is case-sensitive, so `R` is Shift+r. The client keeps Esc and
-  Tab.
-- An app holds at most 32 shortcuts, each with its own key. `label` holds at most 40 characters.
-- `app.set_shortcuts([...])` replaces the list. `app.set_shortcuts([])` removes it.
-- Before you remove a node that a shortcut presses, remove that shortcut in the same patch.
+- `ui.app.shortcut(key, action=None, *, node_id=None, label=None)` declares a shortcut. Pass exactly
+  one of `action` and `node_id`.
+- `node_id` acts like a click on a button or selectable card and emits `activate` for that node.
+- `action` emits `shortcut`, with its ID in `event.action` and the key in `event.key`.
+- `key` takes one printable character from `!` to `~`, or `Enter`, `Space`, `Backspace`, `Delete`,
+  `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, or `PageDown`.
+  Letters are case-sensitive, so `R` is Shift+r. The client reserves Esc and Tab.
+- An app takes up to 32 shortcuts with distinct keys. `label` takes up to 40 characters.
+- `app.set_shortcuts([...])` replaces the list. `app.set_shortcuts([])` clears it.
+- When you remove a node a shortcut presses, remove the shortcut first in the same patch.
 
-In the terminal, an app without shortcuts gets keys. Each tab takes a digit, and each other button
-takes a letter of its label. The hint bar of the app shows these keys. When you declare one
-shortcut or more, the terminal adds no key.
-
-[Use an app](keyboard-shortcuts.md#use-an-app) lists the keys that the terminal keeps for itself.
+If you do not declare shortcuts, the terminal assigns digits to tabs and letters from labels to
+other buttons. The app's hint bar shows the keys. If you declare any shortcuts, the terminal
+assigns none. See the [keys reserved by the terminal](keyboard-shortcuts.md#use-an-app).
 
 ### Get the events of an app
 
-An app gets its events in one of three ways:
+Choose how your code reads events:
 
-- `View.attach(app_declaration, on_event=callback)` runs `callback(event)` for each change, submit,
-  activate, select, shortcut, move, or edit, as `View.open(..., on_event=...)` does. In an extension, each call
-  runs with the session of the app bound, also after your tool returns.
-- With `aio.View`, use `await app.changed()`, then `await app.events()`.
-  In a sandbox block, use `wait(app.changed())`, then `app.events()`.
-- In plain synchronous code, `app.run(callback)` serves events until the app closes, `callback`
-  returns `False`, or you press Ctrl+C. It returns the number of events that it served.
+- `View.attach(app_declaration, on_event=callback)` calls `callback(event)` on each change, submit,
+  activate, select, shortcut, move, or edit, like `View.open(..., on_event=...)`. In an extension,
+  the callback runs in the app's session, even after the tool returns.
+- With `aio.View`, use `await app.changed()`, then `await app.events()`. In a sandbox block, use
+  `wait(app.changed())`, then `app.events()`.
+- In synchronous code, `app.run(callback)` serves events until the app closes, the callback returns
+  `False`, or you press Ctrl+C. It returns the number of events served.
 
 ```python
 def on_key(event):
@@ -1219,51 +1155,45 @@ app.run(on_key)
 
 ### Tell the model what people see
 
-The events of an app go to its owner, the code that opened it, and not to the model. The model also
-does not see what a person does in an HTML page. A note gives the model the current state as a
-short text.
+App events go to the code that opened the app, not to the model. The model cannot see what you do
+in an HTML page either. Use a short note to share the current state.
 
 ```python
 app.set_agent_note("Card 3 of 7 is open. Cards 1 and 2 are done.")
 ```
 
-- `app.set_agent_note(text)` replaces the note of the app. An empty text removes the note.
-- A note holds at most 4000 characters. Vis removes the spaces at its start and end.
-- Write the current state, not a history. Each note replaces the note before it.
-- A closed or archived app gives no note.
+Call `app.set_agent_note(text)` with the current state, not a history. Each call replaces the note.
+Pass an empty string to remove it. Vis trims the note and limits it to 4000 characters. Closed and
+archived apps do not report notes.
 
-The model reads the notes in `session["apps"]`. Each entry has `id`, `kind`, which is `app` or
-`page`, `title`, and `agent_note`. Vis sends the newest notes with each new message of the person.
-In a long turn, the model also sees a changed note at its next step.
-
-An HTML page [sets its own note](#set-the-note-from-an-html-page).
+The model reads `session["apps"]`. Each entry has `id`, `kind` (`app` or `page`), `title`, and
+`agent_note`. Vis sends the latest notes with each new user message. During a long turn, the
+model sees a changed note at its next step. An HTML page [sets its own note](#set-the-note-from-an-html-page).
 
 ### Write to the app log
 
-People open the Log panel of an app to see what it did and why something failed. Write an entry
-when a step ends, takes long, or fails.
+The app's **Log** panel shows what the app did and why it failed. Log each step that ends, takes
+a long time, or fails.
 
 ```python
 app.log("Checks ran in 840 ms: 0 errors, 2 warnings")
 app.log("The AI review failed", level="error", detail=trace)
 ```
 
-- `app.log(message, level="info", detail=None)` adds one entry. `level` is `debug`, `info`, `warn`,
-  or `error`. `detail` holds more text, for example a stack trace.
-- Vis adds the time of each entry and keeps the newest 200 entries.
-- Vis cuts a message over 2000 characters to its start and adds `…`.
-- Vis cuts a detail over 16000 characters to its start and its end. A line with `…` joins them.
-- Vis drops a blank detail and trims the message.
-- When an `on_event` callback raises an exception, the SDK writes an `error` entry with the stack
-  trace. The callback error does not raise in your program, and the app continues to get its
-  events.
-- Only an app has a log. A live view without `ui.app` has none.
+`app.log(message, level="info", detail=None)` writes an entry with a timestamp. Choose `debug`,
+`info`, `warn`, or `error`. Use `detail` for extra text, such as a stack trace. Vis keeps the
+newest 200 entries, trims messages, and drops blank details.
+
+Vis truncates messages longer than 2000 characters and adds `…`. For details over 16000
+characters, Vis keeps the start and end with `…` on a line between them. If `on_event` raises,
+the SDK logs an `error` with the stack trace. The error does not propagate, and events continue.
+Only a view built with `ui.app` has an app log.
 
 ### Set the note from an HTML page
 
-A script in an HTML page that you attach sets the note of that page with `window.vis.setAgentNote(text)`.
-Only the Companion app runs this script. The terminal opens the page in the system viewer, where
-`window.vis` does not exist. Check for it before the call:
+To share the state of an attached HTML page, call `window.vis.setAgentNote(text)` in the page.
+Only the Companion app runs the script. The terminal opens the page in the system viewer without
+`window.vis`, so check for the function first:
 
 ```xml
 <script>
@@ -1276,15 +1206,14 @@ Only the Companion app runs this script. The terminal opens the page in the syst
 </script>
 ```
 
-- `window.vis.setAgentNote` takes a string of at most 4000 characters. A value that is not a string raises
-  a `TypeError`, and a longer text raises a `RangeError`.
-- The Companion app saves the note after a short pause, so many fast calls give one save.
-- In each session, Vis keeps the notes of the 8 pages that changed their notes last.
+`window.vis.setAgentNote` accepts strings up to 4000 characters. A non-string raises `TypeError`.
+A longer string raises `RangeError`. The Companion app waits briefly before saving, so calls in
+quick succession result in one save. For each session, Vis keeps notes from the 8 pages that updated their notes most recently.
 
 ### Run an app from your own program
 
-Through the Python SDK, your own program can own an app in a session. It uses the same `ui`
-components and `View` handle as an extension.
+Your program can own an app through the Python SDK. Use the same `ui` components and `View` handle
+as in an extension.
 
 ```python
 from blockether.vis import Client, Session, View, ui
@@ -1300,41 +1229,37 @@ def run_app(url, token, session_id, handle_event):
         app.run(handle_event)
 ```
 
-- The client name identifies your program. Only the owner that opened the app can change it.
-- With `key`, a restarted program gets its open app back with the same state.
-- `on_event=callback` runs the callback on a background thread until the app closes. A callback
-  error goes to the [app log](#write-to-the-app-log) and does not raise. The app continues.
-- Inside a tool of `Agent(extensions=[...])`, `View.attach(ui.app(...))` opens the app in the
-  session of that call. The name of the extension is the owner.
-- [Sessions API](sessions-api.md#run-an-app-from-a-program) shows the same steps over HTTP.
+The client name identifies your program. Only the owner can change the app. With `key`, a restarted
+program can reopen the same app with its state intact.
+
+`on_event=callback` runs on a background thread until the app closes. Callback errors go to the
+[app log](#write-to-the-app-log) without interrupting the app or propagating to your program.
+
+Inside an `Agent(extensions=[...])` tool, `View.attach(ui.app(...))` opens the app in the calling
+session under the extension's name. To do the same over HTTP, see [Run an app from a program](sessions-api.md#run-an-app-from-a-program).
 
 ### After a gateway restart
 
-After a gateway restart, the clients show an app of an extension or a program as disconnected. The
-app keeps its state, but its owner does not listen yet.
+Clients show extension and program apps as disconnected until their owners listen again. Vis keeps
+the app's state. While disconnected, presses, selections, input changes, and shortcuts fail with
+`disconnected` without changing the app. You can still save comments and Send. Sends wait for the owner.
 
-- While an app is disconnected, Vis refuses presses, selections, input changes, and shortcuts with
-  the reason `disconnected`. Nothing in the app changes.
-- People can still save comments and send their work. A Send waits for the owner.
-- Open the app again with the same `key` and the same owner. The app then connects again, and the
-  owner gets each Send that waited.
-- An extension has no separate start hook. Open your apps again with their keys when your extension
-  loads.
-- An app of an extension with the [`on_reload` hook](#after-a-reload-of-your-extension) does not
-  show as disconnected. When a person opens the app, Vis starts the Python sandbox of the session
-  and calls the hook.
-- To show an app in a session before your extension runs there, declare a
-  [session app](extension-api.md#session-apps).
-- A program with `on_event` waits for the gateway and opens a keyed app again by itself. An app
-  without a key cannot come back to its program. Vis then logs an error and stops the events of
-  that app.
-- An owner that opens an app again gets only the events after that open.
+- To reconnect, reopen the same `key` as the same owner. The owner gets the waiting Sends and new
+  events, not old events.
+- An extension has no separate start hook. Reopen its apps by key when it loads. To show one
+  before the extension runs in a session, declare a [session app](extension-api.md#session-apps).
+- The clients do not label an app disconnected if it can reconnect through its
+  [`on_reload` hook](#after-a-reload-of-your-extension). When you open it, Vis starts the session's
+  Python sandbox and calls the hook.
+- A program with `on_event` waits for the gateway and reopens a keyed app automatically. If the
+  app has no key, Vis logs an error and stops delivering its events.
+
+
 
 ### After a reload of your extension
 
-`/reload` restarts the worker that ran the old code of your extension. An app of that worker stays
-open, but it shows as disconnected, as after a gateway restart. To connect it again without a
-person, give the app the `on_reload` hook:
+`/reload` restarts the extension worker. Its apps stay open but show as disconnected, as after a
+gateway restart. To reconnect an app without waiting for someone to open it, pass `on_reload`:
 
 ```python
 from blockether.vis import View, ui
@@ -1351,124 +1276,109 @@ def reopen(app):
     open_board()
 ```
 
-- `on_reload` is a hook of one app, as `on_event` is. An app without the hook stays disconnected
-  until the extension opens the key again, for example in its next tool call.
-- To connect an app again only in development, give the hook only then, for example
-  `on_reload=reopen if DEV else None`.
-- The reload ends the process that held your function. Vis keeps only the name of the function and
-  finds that name in the new code.
-- Give a function at module level, in the extension file or in a module that Python can import. A
-  lambda or a nested function raises `TypeError`.
-- Vis calls the function one time for each app that the reload disconnected. The call runs the new
-  code in the session of the app.
-- `app` is a dict with `key`, `view_id`, `session_id`, `workspace_root`, and `project_root`.
-- Open the app again with the same `key`, and give `on_reload` again. The module globals of the old
-  worker are gone, so read your data first.
-- The hook needs an app with a `key`. Only an extension that Vis loads takes the hook. An SDK
-  program and `py3` raise `TypeError`.
-- Vis does not call the hook for an app that a person closed.
-- After a gateway restart, the Python sandbox of the session does not run. Vis then calls the hook
-  when a person opens the app, or you open the app at the next call of your extension.
-- Vis does not start the sandbox for the hook while a turn of the session runs. The app then shows
-  as disconnected until your extension opens the key again.
-- An error in the hook goes to the gateway log, and the app stays disconnected. A name that the new
-  code does not have is such an error.
+`on_reload` applies to one app, like `on_event`. Without the hook, the app stays disconnected until
+the extension reopens its key, for example on the next tool call. To reconnect only in development,
+pass `on_reload=reopen if DEV else None`.
+
+- Use a module-level function in the extension file or an importable module. A lambda or nested
+  function raises `TypeError`. The old process exits, so Vis saves the function name and finds it
+  in the new code.
+- Vis runs the new function once per app that the reload disconnected, in that app's session.
+  The `app` dict holds `key`, `view_id`, `session_id`, `workspace_root`, and `project_root`.
+- Read your data first because the old worker's globals are gone. Reopen the same `key` and pass
+  `on_reload` again.
+- The hook needs a `key` and an extension that Vis loads. In an SDK program or `py3`, the hook
+  raises `TypeError`. Vis skips an app that a person closed.
+- After a gateway restart, the session's Python sandbox is not running. Vis starts it and calls
+  the hook when someone opens the app, or your extension can reopen the app on its next call.
+- While a session turn runs, Vis does not start the sandbox for the hook. The app stays
+  disconnected until the extension opens its key again.
+- If the hook fails, Vis writes to the gateway log and leaves the app disconnected. For example,
+  the saved function name might be absent from the new code.
 
 ### Keep app data apart from its picture
 
-Vis keeps the picture of an app, which is the nodes that people see and the Sends of people. It
-does not keep the data of your app. Keep that data yourself, and draw the picture from it.
+Vis saves what people see and send, not your app's data. To make data survive a restart, keep it
+in your own store, such as extension [`state`](extension-api.md#durable-state). Write data when it
+changes, not on each tick, or a game can fill the store with pictures. After a restart, load your
+data, redraw the view, and update the app you reopened.
 
-- Vis keeps only the last picture of an open app. When the record of a busy app grows large, Vis
-  rewrites it as that picture. A log node keeps every line.
-- Store the data that must outlive your process in your own store, for example
-  [`state`](extension-api.md#durable-state) in an extension.
-- Write that data when it changes, not on each tick. A game that writes on each tick fills the
-  store with pictures.
-- After a restart, read your data, draw the picture again, and update the adopted app.
-
-The Asteroids app of the live apps example stores only its best score. A restart starts a new game
-with that best score.
+When the app record grows large, Vis replaces it with the latest view state. A log node keeps
+every line. The Asteroids example app saves only the best score, so a restart starts a
+new game with that score.
 
 ### Keep and end an app
 
-- Use `View.get(view_id, session=session)` to read the app again in a program. In a later `py3`
-  block, use `attach(row)` with the app row from `list_attachments()`.
-- `app.close()` ends the app. People can still read it, but they cannot comment or send.
-- `app.archive()` ends the app and moves it to the archived list of the session.
-- While an app of an extension is open, Vis keeps that extension active in the session, also when
-  the session is idle. Close or archive an app that you no longer use.
-- A program reads apps with `View.list(placement="attachment", session=session)` and `View.get(view_id, session=session)`, as
-  [Sessions API](sessions-api.md#watch-live-views) shows.
+- To read apps from a program, use `View.list(placement="attachment", session=session)` and
+  `View.get(view_id, session=session)`. See [Sessions API](sessions-api.md#watch-live-views).
+- In a later `py3` block, use `attach(row)` with the app row from `list_attachments()`.
+- `app.close()` ends the app. People can read it but cannot comment or send.
+- `app.archive()` ends the app and moves it to the session's archived list.
+- An open app keeps its extension active even while the session is idle. Close or archive an
+  app when you no longer need it.
 
 ## Stay inside the limits
 
-Vis checks each view against the schema of its node types. A field has a limit, so a `diff` node
-holds at most 200 threads. Read a limit from the schema, not from this page:
+Vis checks each view against its node schemas. Read limits from the schema so your code stays in
+sync with Vis:
 
-- `ui.limit.bound(node_type, field)` returns the largest number of items or characters of a field, so
+- `ui.limit.bound(node_type, field)` returns a field's item or character limit. For a `diff` node,
   `ui.limit.bound("diff", "threads")` returns 200. An unknown type or field raises `ValueError`.
-- `ui.limit.fit(items, node_type, field)` returns `(kept, left)`, which are the items that fit and
-  the number of items that stay out. Tell the person about the items that stay out.
+- `ui.limit.fit(items, node_type, field)` returns the items that fit and the count of items
+  that do not, as `(kept, left)`. Tell the reader what you left out.
 
 ```python
 threads, left = ui.limit.fit(all_threads, "diff", "threads")
 label = f"{left} more not shown" if left else None
 ```
 
-When one node breaks a rule, Vis shows an error card in its place and keeps the other nodes:
+If a node breaks its rules, Vis keeps the other nodes and shows an error card in its place.
+For example, `node diff /threads - the array has 201 items, the maximum is 200 (maxItems)` names
+the node, field, and rule without showing the field's value. A card shows up to five problems,
+then counts the rest.
 
-- The card text names the node, the field, and the rule, for example
-  `node diff /threads - the array has 201 items, the maximum is 200 (maxItems)`. The text never
-  holds the value of the field. It shows at most five problems, then a count of the other problems.
-- A value of the wrong type breaks a rule. Vis does not convert it, so a heading `level` of `"3"`
-  gives an error card. A key in kebab case, for example `is-disabled`, is an unknown key.
-- An app gets one `error` entry for each card in its [app log](#write-to-the-app-log). The Vis log
-  gets one warning for each card, also for a view that is not an app.
-- Vis drops a shortcut that names a node with an error card. Vis and the SDK each write one warning
-  for each dropped shortcut. The other shortcuts work.
-- A `select` with duplicate option values is invalid. A secret input (`password` or `otp`) with a
-  `default` is invalid. A node with a `validate` list is also invalid. Give `validate=` to the SDK
-  builder of the input. The SDK keeps the function, and your extension runs it.
+| Invalid node or field | Rule |
+|---|---|
+| `level` of `"3"` or key `is-disabled` | Vis does not convert values. It rejects unknown keys such as a key in kebab case. |
+| `select` | Options must have distinct values. |
+| `password` or `otp` with `default` | Secret inputs cannot have a default. |
+| Node with a `validate` list | Pass `validate=` to the SDK builder instead. The SDK keeps the function and your extension runs it. |
+| Container child that is not a map or has no ID | Vis shows the card on the container. |
 
-Vis refuses the whole view when the view itself is wrong. The SDK checks the view before it sends
-it and raises `RuntimeError` with the same text. A view is wrong in these cases:
+Vis logs a warning for each card, even outside an app. An app also gets an `error` in its
+[app log](#write-to-the-app-log). Vis drops shortcuts that point to an error card. Vis and the SDK
+each log one warning per dropped shortcut. Other shortcuts keep working.
 
-- It has no title or a blank title.
-- It has no nodes.
-- A view key breaks the schema. For example, the key is unknown, or only Vis writes it (`id`,
-  `seq`). Or its value has the wrong type, or `placement` is not in the list.
-- A view key holds a number that is not finite, for example `NaN`.
-- A top node is not a map or has no ID.
-- Two nodes have one ID.
-- It has more nodes than the schema allows.
-- Its pictures hold more bytes than the schema allows.
-- It has `shortcuts` but it is not an app, so its `placement` is not `attachment`.
-- Two shortcuts have one key, or a shortcut names no node or a node that a person cannot press.
+The SDK checks the view before sending it. If the view itself is invalid, Vis refuses the whole
+view and the SDK raises `RuntimeError` with the same error text. A view is invalid when:
 
-A container child that is not a map or has no ID gives an error card on its container.
+- Its title is missing or blank, or it has no nodes.
+- A view key is unknown or reserved for Vis, such as `id` or `seq`.
+- A view value has the wrong type, contains a nonfinite number such as `NaN`, or uses an unknown
+  `placement`.
+- A top-level node is not a map or has no ID, or two nodes share an ID.
+- The view exceeds the schema's node count or picture byte limit.
+- The view has `shortcuts` but its `placement` is not `attachment`.
+- Two shortcuts share a key, or a shortcut points to a missing node or one you cannot press.
 
-Vis refuses the whole patch in these cases:
+Vis also refuses the whole patch in these cases:
 
-- An op breaks the schema.
-- An op does not apply to the type of its node, or the node type does not take a key of the op. For
-  example, a `clear` on a `heading` or a `set` of `text` on a `divider`.
-- An op names a node that the view does not have. Vis accepts a `remove-node` of such a node, and
-  it changes nothing.
-- An `add-node` names an `after` node that the view does not have.
-- A node breaks its rules after an op. Vis checks the node that the op changed. For an `add-node`
-  or a `remove-node`, it also checks the container that holds the node. Vis refuses a `remove-node`
-  of the only child of a container. The first problem refuses the patch, even if a later op would
-  fix it.
-- The view breaks a view rule after the last op, for example an `add-node` gives two nodes one ID.
+- An op breaks the schema, or the node type rejects the op or one of its keys. For example, a
+  `heading` has no `clear` op, and a `divider` does not accept a `set` of `text`.
+- An op targets a missing node. The exception is `remove-node`, which succeeds without a change.
+- An `add-node` names a missing `after` node.
+- An op leaves a node invalid. Vis checks the changed node and checks its container after
+  `add-node` or `remove-node`. For example, you cannot remove a container's only child. The first
+  invalid op rejects the patch, even if a later op would fix it.
+- The view fails a view rule after the last op. For example, `add-node` gives two nodes the same ID.
 
-The view then stays as it was, and the SDK raises `RuntimeError`. A patch never makes an error
-card.
+If Vis rejects a patch, the view stays unchanged and the SDK raises `RuntimeError`. A patch does
+not produce an error card.
 
 ## Testing a view
 
-Use `testing.LocalBackend` to test a view's changes and receipt without a gateway. Bind the SDK
-before opening the view. Check the node tree with `testing.assert_tree`.
+Use `testing.LocalBackend` to test updates and the receipt without a gateway. Bind the SDK before
+you open the view. Check the node tree with `testing.assert_tree`:
 
 ```python
 from blockether.vis import View, testing, ui
@@ -1482,9 +1392,9 @@ with testing.LocalBackend() as backend, backend.bind(session_id="view-test"):
         assert receipt["summary"] == "Build complete"
 ```
 
-Use `testing.LiveRecorder` to simulate actions such as button presses or table selection. Its
-`ops()` method returns recorded operations, and `testing.assert_tree` compares nested values.
-To test a view at its limits, give one more item than a field accepts:
+Use `testing.LiveRecorder` to simulate button presses or table selection. `ops()` returns recorded
+operations, and `testing.assert_tree` compares nested values. To test a field's limit, give it one
+too many items:
 
 ```python
 from blockether.vis import testing
@@ -1493,22 +1403,20 @@ for field, keyword, limit in testing.bounds("diff"):
     print(field, keyword, limit)
 ```
 
-To check a saved view without Vis, write `recorder.view_json()` to a file and run this command:
+To check a saved view without Vis, write `recorder.view_json()` to a file and run:
 
 ```bash
 python -m blockether.vis.live_check view.json
 ```
 
-The command prints one line for the faults of the view and one line for each node with an error
-card. The exit code is 0 for a valid view and 1 for a view with a problem. It is 2 for input that
-is empty or not JSON.
+The command prints a line for view faults and a line per node with an error card. It exits with
+0 for a valid view or 1 for an invalid view. It exits with 2 if the file cannot be read, the
+input is empty, or the input is not JSON.
 
 ## See also
 
 - To write the extension that opens a view, read [Extending Vis](extending.md).
 - To ask questions with the same components, read [Forms and user input](human-input.md).
-- For each component and its builder, read [Components](components.md).
-- For the keys of an app in the terminal, read [Keyboard
-  shortcuts](keyboard-shortcuts.md#use-an-app).
-- To list, read, and interrupt live views from a program, read [Sessions
-  API](sessions-api.md#watch-live-views).
+- To look up a component and its builder, read [Components](components.md).
+- To use an app in the terminal, read [Keyboard shortcuts](keyboard-shortcuts.md#use-an-app).
+- To list, read, and interrupt live views from a program, read [Sessions API](sessions-api.md#watch-live-views).

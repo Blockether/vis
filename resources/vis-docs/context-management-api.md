@@ -1,10 +1,8 @@
 # Context management API
 
-Your program reads the context budget, the usage, and the cache health of a session. The answers
-have the same values that the model and the session diagnostics show.
-
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+Your program can read a Vis session's context budget, token usage, cost, and cache health. The
+gateway returns the context snapshot with field names such as `session_utilization`. The Python
+sandbox exposes that field as `utilization`.
 
 ## When to use
 
@@ -19,13 +17,13 @@ To learn how Vis keeps the context small, read [Context management](context-mana
 
 ## Before you start
 
-Connect with `Client.gateway()` as in
-[Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The
-examples use `client` and `session`, a `Session` from `Session.get(session_id)`.
+Use the [Python SDK](python-sdk.md) to [connect with `Client.gateway()`](python-sdk.md#connect-to-a-gateway-and-run-a-task).
+Name the connected client `client`. In that client, set `session = Session.get(session_id)`.
+For other languages, see the [OpenAPI document](index.md#build-in-any-language).
 
 ## Operations
 
-A generated method returns the JSON answer of one request.
+Each generated method returns the JSON response to one request.
 
 | Task | Typed call | Generated method |
 |---|---|---|
@@ -35,20 +33,22 @@ A generated method returns the JSON answer of one request.
 
 ## Read the context of a session
 
+Before you run the example, replace `context["utilization"]` with `context["session_utilization"]`.
+The gateway response uses the prefixed key.
+
 ```python
 context = client.routes.get_session_context(session.id)
 budget = context["utilization"]
 print(budget["latest_measured_input_tokens"], budget["auto_compress_above"], budget["model_input_limit"])
 ```
 
-The answer is the read-only `session` object that the model sees in its sandbox. It has the
-`utilization`, the `workspace`, the `access` rules, the `routing`, and the `council` state of the
-session. For the budget values, read
-[Reference: folds and context budget](context-management.md#reference-folds-and-context-budget).
+The response is a read-only context snapshot. It also includes `session_workspace`,
+`session_access`, `session_routing`, and `session_council`. See
+[Folds and context budget](context-management.md#reference-folds-and-context-budget) for the budget values.
 
 ## Read usage and cache health
 
-The gateway reads every step of the session for this answer. Do not request it in a fast loop.
+Do not poll this route in a fast loop. The gateway reads every step on each request.
 
 ```python
 usage = client.routes.get_session_usage(session.id)["usage"]
@@ -57,9 +57,7 @@ if usage:
     print(usage["cache_read_share_percent"], usage["health"]["budget_state"])
 ```
 
-`usage` is `None` until the session has a turn.
-
-`usage` has these values for the whole session:
+`usage` is `None` if the session has neither turns nor extension children. Otherwise, it holds session totals:
 
 - `turn_count`, `iteration_count`, `tool_call_count`, and `fold_count`.
 - `input_tokens`, split into `input_regular_tokens`, `input_cache_read_tokens`, and
@@ -79,13 +77,12 @@ turn.wait(timeout=300)
 print(client.routes.get_session_usage(session.id)["usage"]["fold_count"])
 ```
 
-Only the agent folds its context, with `fold_session`. Your program asks for a fold in a message.
-The saved history keeps every step. To learn what a fold keeps, read
-[Folding settled work](context-management.md#folding-settled-work).
+Send a message to request the fold. Only the agent can call `fold_session`. The fold leaves the
+saved steps intact. See [Folding settled work](context-management.md#folding-settled-work) for what
+stays in context.
 
 ## See also
 
-- For folds, budgets, and the helpers that keep the context small, read
-  [Context management](context-management.md).
-- To install the SDK, connect a client, and handle gateway errors, read [Python SDK](python-sdk.md).
+- To understand folds and context budgets, read [Context management](context-management.md).
+- To install the SDK, connect to a gateway, or handle gateway errors, read [Python SDK](python-sdk.md).
 - To build a client in another language, read [Build in any language](index.md#build-in-any-language).

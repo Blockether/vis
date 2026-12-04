@@ -1,10 +1,7 @@
 # Project instructions API
 
-Your program runs prompt templates, skills, and goals with the same commands that you type in a
-session.
-
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+The Project instructions API lets your program run prompt templates, skills, and goals with the same
+commands you type in a Vis session.
 
 ## When to use
 
@@ -22,17 +19,18 @@ To learn how project rules, prompt templates, skills, and goals work, read
 
 ## Before you start
 
-Connect with `Client.gateway()` as in
-[Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The
-examples use `client` and `session`, a `Session` from `Session.get(session_id)`.
+[Connect with `Client.gateway()`](python-sdk.md#connect-to-a-gateway-and-run-a-task). The
+[Python SDK](python-sdk.md) examples use `client` and a `session` from `Session.get(session_id)`.
+For another language, use the [OpenAPI document](index.md#build-in-any-language).
 
-Your program does not send `AGENTS.md` or the system prompt files. Vis adds them to every message,
-as [Project rules: AGENTS.md](project-instructions.md#project-rules-agents-md) explains.
+Do not send `AGENTS.md` or the system prompt files yourself. Vis loads them for each turn as
+described in [Project rules](project-instructions.md#project-rules-agents-md) and
+[System prompt files](project-instructions.md#system-prompt-files).
 
 ## Operations
 
-A typed call checks the answer and returns a record. A generated method returns the JSON answer of
-one request.
+Typed calls validate responses and return records. Generated methods return parsed JSON from one
+request.
 
 | Task | Typed call | Generated method |
 |---|---|---|
@@ -40,7 +38,7 @@ one request.
 | Run a prompt template or a skill | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
 | Set a goal | `session.goal(objective, ...)` | `client.routes.post_session_turns(session_id, body=...)` |
 | Read the goal state | `session.read()` | `client.routes.get_session(session_id)` |
-| Pause, resume or cancel a goal | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
+| Pause, resume, or cancel a goal | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
 
 ## List slash commands
 
@@ -50,12 +48,12 @@ for command in commands:
     print(command["name"], command["doc"])
 ```
 
-The list has the commands of the extensions, the commands of the channel, and the prompt templates
-of the project. The `channel` is `web` or `tui`, and the default is `web`. Skills are not in the
-list. Each skill has the command `/skill:<name>`, as [Skills](skills.md) explains.
+The list includes commands from extensions, commands for the channel, and project prompt templates.
+The `channel` is `web` by default, or `tui`. The list does not include skills. Use `/skill:<name>`
+for a [skill](skills.md).
 
-A command with `saveable` set to true is prompt content, such as `/goal`. A client can keep that
-command in its prompt history. Other commands do not have the field.
+A command with `saveable` set to true contains prompt text, such as `/goal`. Your client can keep it
+in its prompt history. Other commands omit `saveable`.
 
 ## Run a prompt template or a skill
 
@@ -66,9 +64,9 @@ print(review.wait(timeout=600)["status"])
 checklist = session.send("/skill:release-checklist Prepare the 2.4.0 release")
 ```
 
-A template sends its file as the message, with `$ARGUMENTS` replaced by the text after the name. A
-slash command of an extension wins over a template with the same name. A skill command loads the
-skill and gives it the task after the name.
+Vis uses the text after the command name as the
+[template argument](project-instructions.md#prompt-templates-name) or [the skill's task](skills.md).
+A template cannot override an extension command with the same name.
 
 ## Set a goal
 
@@ -78,13 +76,11 @@ result = turn.wait(timeout=3600)
 print(result["status"])
 ```
 
-`goal()` sends a `/goal` command and returns the same `Turn` as `send()`. `iteration_budget` limits
-the model iterations of the goal. Follow the work with `turn.wait()` or the event stream in
-[Follow progress](sessions-api.md#follow-progress).
+`goal()` sends `/goal` and returns a `Turn` like `send()` does. `iteration_budget` limits model
+iterations. Use `turn.wait()` or [follow the event stream](sessions-api.md#follow-progress).
 
-A new goal replaces the current goal. Without a budget, the goal has no limit of its own. To
-follow the work, read [Follow progress](sessions-api.md#follow-progress).
-[Explicit goals](project-instructions.md#explicit-goals-goal) explains how a goal runs and ends.
+See [how Vis runs a goal](project-instructions.md#explicit-goals-goal) and
+[what happens without an iteration budget](project-instructions.md#iteration-budget).
 
 ## Read the goal state
 
@@ -94,23 +90,26 @@ if goal:
     print(goal["status"], goal["iterations_used"], goal["iteration_budget"])
 ```
 
-The `Session` from `session.read()` has `goal_state`. If the session has no goal, the value is `None`.
+`session.read()` returns a `Session` with `goal_state`. If the session has no goal, `goal_state` is
+`None`.
 
-The event stream also sends `goal` in the `subscription.ready` event, also when the session is
-idle. The goal has no reason text. The final reply of the turn gives the evidence or the blocker.
+The `subscription.ready` event includes `goal` even when the session is idle. The goal has no reason
+text. Read the turn's final reply for the evidence or blocker.
 
 | Field | Value |
 |---|---|
-| `status` | `active`, `paused`, `blocked`, `budget_limited`, `complete`, `cancelled`, or `cleared`. The apps show `budget_limited` as "iteration-limit reached" and show no goal for `cleared` |
-| `iteration_budget` | A positive integer, or `None` in Python and `null` in JSON |
-| `iterations_used` | Zero or more |
-| `tokens_used` | The measured input, output, and cached input. It is for statistics and does not limit the work |
-| `time_used_ms` | The active time up to `updated_at` |
+| `status` | `active`, `paused`, `blocked`, `budget_limited`, `complete`, `cancelled`, or `cleared`. The apps show `budget_limited` as "iteration-limit reached" and hide `cleared` goals. |
+| `iteration_budget` | A positive integer, or `None` in Python and `null` in JSON. |
+| `iterations_used` | Zero or more. |
+| `tokens_used` | Measured input, output, and cached input tokens. Vis records these counts but does not use them to limit work. |
+| `time_used_ms` | Active time up to `updated_at`. |
 
-While the goal is active, the elapsed time is `time_used_ms + max(0, now - updated_at)`
-milliseconds.
+While the goal is active, elapsed time in milliseconds is `time_used_ms + max(0, now - updated_at)`.
 
 ## Pause, resume, or cancel a goal
+
+These commands wait in the normal message queue. To stop work at once,
+[cancel the running turn](sessions-api.md#queue-and-cancel-messages).
 
 ```python
 session.send("/goal --pause").wait(timeout=60)
@@ -119,15 +118,12 @@ session.send("/goal --cancel")
 session.send("/goal --clear")
 ```
 
-To stop the work at once, cancel the running turn as in
-[Queue and cancel messages](sessions-api.md#queue-and-cancel-messages).
-
-These commands wait in the normal message queue. `--clear` forgets the goal. Its status becomes
-`cleared`, and the model no longer sees it.
+`--clear` sets the status to `cleared`. See
+[what Vis forgets](project-instructions.md#forget-a-goal).
 
 ## See also
 
-- To learn how project rules, prompt templates, skills, and goals work, read
-  [Project instructions](project-instructions.md).
-- To install the SDK, connect a client, and handle gateway errors, read [Python SDK](python-sdk.md).
-- To build a client in another language, read [Build in any language](index.md#build-in-any-language).
+- To tell Vis how to work in your project, read [Project instructions](project-instructions.md).
+- To install the SDK, connect a client, or handle gateway errors, read [Python SDK](python-sdk.md).
+- To build a client in another language, read
+  [Build in any language](index.md#build-in-any-language).

@@ -1,10 +1,8 @@
 # White label API
 
-Read, set, and remove the brand of the web app that a gateway serves. A brand gives the web app
-your name, logo, header links, and theme.
-
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+The `brand` module reads, sets, and removes the gateway's web brand from Python. A brand gives the
+web app your name, logo, header links, and theme. Use the [Python SDK](python-sdk.md) or build a
+client from the [OpenAPI document](index.md#build-in-any-language).
 
 ## When to use
 
@@ -17,8 +15,8 @@ To learn what each key does and where the brand shows, read [White label](white-
 
 ## Before you start
 
-Connect with `Client.gateway()` as in [Connect to a gateway and run a
-task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client`.
+Connect to the gateway with `Client.gateway()` and run the examples inside the client context.
+See [Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task) for setup.
 
 ## Operations
 
@@ -28,7 +26,8 @@ task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `clie
 | Set the brand | `brand.set(...)` | `client.routes.put_web_brand(body=...)` |
 | Remove the brand | `brand.clear()` | `client.routes.delete_web_brand()` |
 
-A set replaces the whole brand. A key that you omit goes back to the Vis default.
+`brand.set(...)` replaces the whole gateway brand. Omitted keys no longer override the
+[build brand or Vis defaults](white-label.md#where-to-set-the-brand).
 
 ## Set the brand
 
@@ -52,11 +51,9 @@ saved = brand.set(
 print(saved["name"])
 ```
 
-`set_web_brand()` returns the saved brand. A value that breaks a rule raises `ValueError` before
-the request, and the gateway saves nothing.
-
-The gateway also refuses a theme `base` that Vis does not ship and a color variable that the base
-theme does not have.
+`brand.set(...)` returns the saved brand. If a value violates the schema, the SDK raises
+`ValueError` before it sends the request. The gateway rejects a theme `base` that Vis does not
+ship or a color variable absent from that theme. These errors leave the saved brand unchanged.
 
 ## Read the brand
 
@@ -66,8 +63,8 @@ links = [*saved.get("links", []), {"icon": "globe", "label": "Status", "href": "
 brand.set(**{**saved, "links": links})
 ```
 
-`web_brand()` returns a dictionary with only the keys that are set. An empty dictionary means the
-Vis look.
+`brand.get()` returns a dictionary with only the saved keys. An empty dictionary means the
+gateway has no brand overrides.
 
 ## Remove the brand
 
@@ -75,13 +72,10 @@ Vis look.
 brand.clear()
 ```
 
-After a reload, the web app shows the Vis look again. If your build of the web app has its own
-brand, that brand stays.
+Reload to see the Vis look again. If your web build has its own brand, the app shows that instead.
 
 ## See also
 
-- To learn what each key of a brand does and how to put a brand in a build, read [White
-  label](white-label.md).
-- To install the SDK, connect a client, and handle gateway errors, read [Python
-  SDK](python-sdk.md).
+- To look up keys or include a brand at build time, read [White label](white-label.md).
+- To install the SDK, connect, or handle gateway errors, read [Python SDK](python-sdk.md).
 - To build a client in another language, read [Build in any language](index.md#build-in-any-language).

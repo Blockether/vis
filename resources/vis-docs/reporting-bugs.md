@@ -1,9 +1,8 @@
 # Reporting a bug
 
-Report a bug at <https://github.com/Blockether/vis/issues>.
-
-A session transcript can contain private code and credentials. Include only the information that
-reproduces the Vis problem.
+Vis tracks bugs at <https://github.com/Blockether/vis/issues>. A public report should contain
+only what someone needs to reproduce the bug. Check transcripts for private code and credentials
+before you share them.
 
 ## When to use
 
@@ -19,19 +18,19 @@ If your own extension does not load, start with
 
 ## Security issues
 
-Do not open a public issue for a vulnerability, such as a sandbox escape, a credential leak, or
-unauthenticated gateway access. Email <security@blockether.com> with the affected version.
+Email <security@blockether.com> with the affected version. Do not open a public issue for a
+sandbox escape, a credential leak, unauthenticated gateway access, or any other vulnerability.
 
 ## What to include
 
-1. The output of `vis-agent --version`, your OS, and the build that you run: the native binary or
-   the JVM build.
-2. The output of `vis-agent doctor`. It redacts credentials. Check the paths that it prints.
-3. What you did, what happened, and what you expected.
-4. A minimal reproduction, in an empty directory if possible.
-5. The relevant part of your configuration, with each secret replaced by `${ENV_VAR}`.
-6. The error text and the lines around it, not the whole log. [Logs and diagnostics](logging.md)
-   gives the file locations and the retention.
+Fill in the [issue template](#template) with these details:
+
+- The output of `vis-agent --version`, your OS, and whether you run the native or JVM build.
+- The output of `vis-agent doctor`. Vis redacts credentials, but check the paths before you share it.
+- What you did, what happened, and what you expected.
+- A minimal reproduction in an empty directory if possible.
+- The relevant configuration with each secret replaced by `${ENV_VAR}`.
+- The error and nearby lines, not the entire log. See [Logs and diagnostics](logging.md) for paths and retention.
 
 ## What to leave out
 
@@ -45,21 +44,21 @@ unauthenticated gateway access. Email <security@blockether.com> with the affecte
 
 ## Sharing a transcript
 
-If only a transcript shows the bug, export it:
+If you cannot show the bug without a transcript, export it:
 
 ```bash
 vis-agent sessions export <SESSION-ID> --md > /tmp/report.md
 ```
 
-Vis does not redact an export. Before you share one, do these steps:
+Vis does not redact exports. Before you share the file:
 
-1. Read the file from start to end.
+1. Read the entire file.
 2. Keep only the turns that show the bug.
 3. Replace project names, hosts, and paths.
 4. Search for `key`, `token`, `secret`, `password`, `https://`, and your company name.
 
-Screenshots and recordings show your real files. Use a scratch project, or crop the image to the
-affected part.
+Screenshots and recordings show your real files. Use a scratch project, or crop the image to show
+only the bug.
 
 ## Template
 

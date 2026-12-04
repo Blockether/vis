@@ -1,11 +1,11 @@
 # Skills
 
-A skill is a folder with a `SKILL.md` file that holds reusable instructions for a task, such as a
-review or a release. The folder also holds the scripts and templates that the task needs. Vis lists
-the available skills in its prompt and reads the full instructions when a task needs one.
+A skill is a folder with a `SKILL.md` file that tells Vis how to do a task, such as a review or a
+release. Keep any scripts and templates for the task in the same folder. Vis lists the name and
+description in its prompt and reads the full instructions when it needs them.
 
-Skills written for Claude Code, pi, opencode, or the
-[agent skills standard](https://agentskills.io) work without changes.
+Skills for Claude Code, pi, OpenCode, or the [agent skills standard](https://agentskills.io) work
+without changes.
 
 ## When to use
 
@@ -46,12 +46,12 @@ description: Use when the user requests a release. Verifies, tags and publishes.
 3. Tag and push.
 ```
 
-Vis reads `name` and `description` from the frontmatter. In `description`, state when to use the
-skill. The model selects a skill by its description. If `name` is missing, Vis uses the folder name.
+Vis reads `name` and `description` from the `SKILL.md` frontmatter. In `description`, tell the
+model when to choose the skill. If you omit `name`, Vis uses the folder name.
 
 ## Where Vis looks
 
-Vis searches these sources in order and uses the first skill with a given name.
+Vis searches in this order and uses the first skill with a given name.
 
 | Location | Scope |
 |---|---|
@@ -68,46 +68,49 @@ Vis searches these sources in order and uses the first skill with a given name.
 | `~/.config/opencode/skills`, then `~/.config/opencode/skill` | User |
 | Registered extension packages | Qualified `package/skill` names |
 
-Vis also searches the project locations in each parent directory up to the Git root. At the Git
-root, Vis skips nested projects that Git ignores. It also skips projects in dependency directories,
-such as `.venv`, `venv`, `site-packages`, and `node_modules`.
+Vis also searches each parent directory's project locations up to the Git root. At the Git root, Vis
+skips nested projects that Git ignores. It also skips projects under dependency directories such as
+`.venv`, `venv`, `site-packages`, and `node_modules`.
 
-Vis loads changes to local skills without a restart. Skills that an extension bundles update when
-you run `/reload`. If the reload fails, Vis keeps the last version that worked. A local skill with
-the same qualified name overrides the package skill. The tools of the package do not change.
+Vis picks up local changes without a restart. To update a bundled skill, run `/reload`. If the
+reload fails, Vis keeps the last version that worked. A local skill with the same qualified name
+overrides a package skill without changing the package's tools.
 
-To ship a procedure and its resources with an extension, read
-[bundled skills](extension-packages.md#bundled-skills). To install a package or to read `doc(name)`
-does not run a skill, and it gives no permission for the actions that the skill describes.
+To ship instructions and resources with an extension, see
+[bundled skills](extension-packages.md#bundled-skills). Package installation and `doc(name)` do not
+run a skill or grant permission for its actions.
 
 ## Use a skill explicitly
 
-The model chooses skills itself. To name one, type `/skill:<name>`, then an optional task.
+If you do not name a skill, the model chooses when to use one. To choose it yourself, enter
+`/skill:<name>` and an optional task:
 
 ```text
 /skill:release-checklist
 /skill:release-checklist for the 2.1 branch
 ```
 
-The `/` list does not show skills at first. Skills appear when you search by name.
+The `/` list shows skills only when you search by name.
 
 ## Control availability
 
-Open the settings of the scope: global, the current project, the group, or the session. Find the
-skill under **Skills**. Switch the skill off to remove it from future discovery, `doc()` lookups,
-prompt inventories, and slash expansion. To follow the parent scope again, choose
-**Use inherited value**. The global switch applies to each session that has no more specific
-override.
+1. Open global, project, group, or session settings.
+2. Under **Skills**, switch off the skill.
 
-A skill that an extension bundles follows the Auto, On, or Off choice of the extension. To remove
-the skill, switch the extension off.
+Vis no longer lists the skill or includes it in the prompt. `doc()` no longer returns the skill, and
+Vis does not expand its slash command.
 
-A switch does not erase instructions that are already in the conversation, and it is not a
-filesystem permission. For inheritance, read
-[scoped settings](configuration.md#project-group-and-session-settings). To restrict access, read
-[the process jail](jail.md).
+To restore the parent setting, choose **Use inherited value**. The global switch applies to sessions
+without a more specific override. For details, see
+[scoped settings](configuration.md#project-group-and-session-settings).
+
+Bundled skills follow the extension's Auto, On, or Off setting. To remove a bundled skill from use,
+switch the extension off.
+
+A switch cannot remove instructions already in the conversation or restrict file access. To restrict
+access, use the [process jail](jail.md).
 
 ## See also
 
-- For project rules and prompt templates, read [Project instructions](project-instructions.md).
-- When a task needs a tool and not instructions, read [Extending Vis](extending.md).
+- To set rules or save a prompt, read [Project instructions](project-instructions.md).
+- To give Vis a tool instead of instructions, read [Extending Vis](extending.md).

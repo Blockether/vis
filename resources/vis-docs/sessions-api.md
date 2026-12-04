@@ -1,11 +1,11 @@
 # Sessions API
 
-Your program creates [sessions](sessions.md), sends messages, and follows the work of the agent.
+The Sessions API gives your program access to the [sessions](sessions.md) you use in Vis. Start a
+turn, follow its progress, or pick up a saved conversation.
 
-A typed SDK call can return an entity, such as a `Session`. A generated `client.routes` method sends one gateway request and returns its wire result.
-
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+The [Python SDK](python-sdk.md) offers typed calls that return objects such as `Session` handles.
+Each generated `client.routes` method sends one gateway request and returns its wire result. For
+other languages, use the [OpenAPI document](index.md#build-in-any-language).
 
 ## When to use
 
@@ -44,8 +44,8 @@ To learn what a session is and how to use it in the terminal or the app, read
 
 ## Before you start
 
-[Install the SDK](python-sdk.md#install-the-sdk) and set `VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN`.
-Set `VIS_PROJECT_ROOT` if you need to select a project when you create a session.
+[Install the SDK](python-sdk.md#install-the-sdk). Set `VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN`. Set
+`VIS_PROJECT_ROOT` if you want to create a session in a specific project.
 
 ```python
 import os
@@ -56,24 +56,25 @@ with Client.gateway(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY
         print(session.id)
 ```
 
-Use the other examples inside the client context. Use `Session.get(session_id)` to get the
-handle for a saved session. A refused gateway request raises `errors.GatewayError`.
-For the async API, use `AsyncClient` and `await aio.Session.get(session_id)`.
+Run the examples inside the client context. Get a saved session with `Session.get(session_id)` or,
+with `AsyncClient`, use `await aio.Session.get(session_id)`. The SDK raises `errors.GatewayError`
+when the gateway refuses a request.
 
 ## Live voice sessions
 
-For desktop and native mobile testing workflows, read [Use hands-free voice](sessions.md#use-hands-free-voice).
-The gateway permits one English-only local voice session.
+The gateway supports one local voice session in English. For desktop and native mobile tests, see
+[Use hands-free voice](sessions.md#use-hands-free-voice).
 
 ### Check readiness and start
 
-Readiness describes the gateway engines, not the client microphone or echo performance.
-The profile lists `companion_ios_test` and `companion_android_test` for native mobile testing. Its `mobile_qualified` field remains false.
-Native clients require explicit test consent and platform echo cancellation. They stop on backgrounding or audio route changes.
+Readiness checks the gateway engines, not the microphone or echo cancellation performance. The
+profile lists `companion_ios_test` and `companion_android_test`, but `mobile_qualified` remains
+false. Native tests require explicit consent and platform echo cancellation. Native clients stop
+when they move to the background or the audio route changes.
 
-The SDK supports HTTP lifecycle calls, not WebSocket media. Starting a session does not acquire a microphone.
-A media client must connect before the one-use ticket expires after 15 seconds.
-Do not print or persist that ticket.
+Use the SDK for HTTP calls that manage the lease, not for WebSocket media. Starting a session does
+not acquire a microphone. Connect the media client within 15 seconds, before the one-use ticket
+expires. Do not print or save the ticket.
 
 ```python
 from uuid import uuid4
@@ -92,16 +93,10 @@ if capabilities["available"]:
 
 ### Read receipts and end the lease
 
-After a connection failure, read the snapshot to reconcile uncertain admission.
-Use its receipts and ordinary turn state. Do not submit the same speech again automatically.
-
-Older confirmed receipts can coexist with an unknown latest admission.
-A missing receipt does not prove failure. Check ordinary session history before repeating the request.
-Ending the lease stops capture and speech. It does not cancel admitted tasks.
-
-The gateway retains live snapshots for five minutes after close. Confirmed admission receipts also remain in session storage.
-After live state is lost, the snapshot restores those receipts in a closed state.
-Reading it never restores audio, replays speech or admits a request.
+If the connection drops, check the snapshot's receipts and the ordinary turn state. Older confirmed
+receipts do not tell you whether the gateway accepted the latest request. A missing receipt does not
+prove that the request failed. Check session history before you repeat a request. Never resend the
+same speech automatically.
 
 ```python
 snapshot = client.routes.get_session_voice_live(session.id, voice_id)
@@ -109,43 +104,54 @@ receipts = snapshot["receipts"]
 client.routes.delete_session_voice_live(session.id, voice_id)
 ```
 
+Ending the lease stops capture and speech, but admitted tasks continue. The gateway keeps live
+snapshots for five minutes after close and stores confirmed receipts with the session. If the
+gateway loses live state, the snapshot shows those receipts in a closed state. Reading it does not
+restore audio, replay speech, or admit a request.
+
 ### Media reference
 
-The shared `voice.json` contract defines binary frames, controls, epochs and playback positions.
-Use 24 kHz mono PCM16 frames of at most 20 milliseconds.
-Keep media outside durable session events. Never submit a client transcript as a voice control.
+The shared `voice.json` contract defines binary frames, controls, epochs, and playback positions.
+Use 24 kHz mono PCM16 frames of at most 20 milliseconds. Keep media out of durable session events.
+Do not send a client transcript as a voice control.
 
-`client.routes.get_session_voice_live_media(session.id, voice_id)` raises `ValueError` before network I/O.
-The SDK has no WebSocket transport. Use a dedicated media client for this experimental protocol.
+`client.routes.get_session_voice_live_media(session.id, voice_id)` raises `ValueError` before
+network I/O. Use a dedicated media client for the experimental WebSocket protocol.
 
-Capture generations reject stale input. Output epochs reject stale speech after interruption.
-A playback receipt gives only the played position of a speech segment. A played position is a conservative render estimate, not proof of hearing.
-Only committed conversation records are eligible for synthesis. Provisional text, hidden reasoning and tool logs are not speech sources.
+Capture generations reject stale input. Output epochs reject stale speech after an interruption. A
+playback receipt reports a conservative estimate of how much of a speech segment played. It does not
+prove what the person heard. Only committed conversation records can go to synthesis. Vis does not
+speak provisional text, hidden reasoning, or tool logs.
 
-A `conversation` block shares its `text` between display and speech. Its `phase` distinguishes `progress` from the final `answer`.
-A `visual` block holds screen-only Markdown, including diagrams and code. A `silence` block requires the reason `user_requested`.
-Each conversation record contains at most 400 characters. The final reply requires an answer record or explicit silence.
+| Block | Content |
+|---|---|
+| `conversation` | The same `text` for display and speech. The `phase` is `progress` or the final `answer`. |
+| `visual` | Markdown for the screen only, including diagrams and code. |
+| `silence` | Silence with reason `user_requested`. |
 
-Complete records arrive in `content.block.started`, followed by `content.block.completed`.
-Durable iterations expose `presentation_content`, including an empty array when no valid records exist.
-Stable block identities prevent duplicate display and speech when streamed records also occur in the final reply.
+A conversation record has at most 400 characters. The final reply needs an answer record or explicit
+silence.
 
-An `output.interrupted` event has `abort` set to `requested` or `acknowledged`. Acknowledgement follows native completion or confirms that no synthesis call was active.
-It does not confirm when a device played its last sample.
+Complete records arrive in `content.block.started` and then `content.block.completed`. Durable
+iterations report `presentation_content`, an empty array if no valid records exist. Stable block IDs
+prevent duplicate display and speech if a stream record also appears in the final reply.
 
-Native cancellation is cooperative. Before its first audio callback, Pocket can complete latent generation for the current text chunk.
+In `output.interrupted`, `abort` is `requested` or `acknowledged`. An acknowledgement means native
+cancellation completed or no synthesis call was active. It does not say when the device played its
+last sample. Native cancellation is cooperative. Pocket can finish latent generation for the current
+text chunk before its first audio callback.
 
-The agent state `waiting_for_input` covers approvals and ordinary questions. Answer them through the authenticated interface, not voice.
-A `task.cancellation` event reports `requested`, with a message and an optional `turn_id`.
-Neither cancellation nor this event undoes completed actions.
+The agent reports `waiting_for_input` for approvals and ordinary questions. Answer through the
+authenticated interface, not by voice. A `task.cancellation` event reports `requested`, with a
+message and an optional `turn_id`. Cancellation does not undo completed actions.
 
 ## Operations
 
-Omit `runtime_id` in `Session.create()` to use the runtime configured on the gateway.
-The session keeps its runtime after creation. A retry with the same idempotency key returns the first session.
-When you send a direct HTTP request with an ID other than `python`, first check that
-`client.routes.get_capabilities()` reports `session_runtime_selection: true`.
-Its runtime catalog is a `types.RuntimeList` response.
+`Session.create()` uses the gateway's configured runtime unless you pass `runtime_id`. You cannot
+change the runtime after creation. Before you send a direct HTTP request with a `runtime_id` other
+than `python`, check `client.routes.get_capabilities()` for `session_runtime_selection: true`. The
+runtime catalog
+returns `types.RuntimeList`.
 
 | Task | Typed call | Generated method |
 |---|---|---|
@@ -192,7 +198,7 @@ Its runtime catalog is a `types.RuntimeList` response.
 | Archive many sessions | No typed call | `client.routes.post_sessions_archive(body=...)` |
 | Delete a session | `session.delete()` | `client.routes.delete_session(session_id)` |
 | Export a transcript | `session.transcript(format=...)` | `client.routes.get_session_transcript(session_id)`, `client.routes.get_session_transcript_md(session_id)`, `client.routes.get_session_transcript_html(session_id)` |
-| Save a snapshot | `client.routes.get_session_snapshot(session.id).content` | `client.routes.get_session_snapshot(session_id)` |
+| Save a snapshot | `session.export()` | `client.routes.get_session_snapshot(session_id)` and its `.content` |
 | Read the manifest of a snapshot | `Session.snapshot_manifest(data)` | No generated method |
 | Restore a snapshot | `Session.restore(data, ...)` | `client.routes.post_sessions_import(query=..., content=...)` |
 | List live views | `View.list(session=session)` | `client.routes.get_session_views_live(session_id)` |
@@ -214,16 +220,14 @@ session = Session.create()
 print(session.id)
 ```
 
-To select a project, use `Session.options(project)` to build the body for `client.routes.post_sessions(body=...)`.
-Use that route call also when you need `sources`, `extensions`, `tools`, or `idempotency_key`.
-Use one idempotency key per session that you want to create.
+Pass an absolute path on the gateway machine to `Session.options(project)` to select a project. Use
+the same `client.routes.post_sessions(body=...)` call to set `sources`, `extensions`, `tools`, or
+`idempotency_key`.
 
 ```python
 options = Session.options(os.environ["VIS_PROJECT_ROOT"])
 row = client.routes.post_sessions(body={**options, "sources": ["project"], "extensions": ["-spel"]})
 ```
-
-The project root must be an absolute path on the gateway machine.
 
 | Option | Effect |
 |---|---|
@@ -232,12 +236,13 @@ The project root must be an absolute path on the gateway machine.
 | `tools` | Keeps only the named tools of the extensions that they name, or turns off each `-name` entry. A `*` matches any part of a name, as in `py.repl_*`. [Choose single tools](configuration.md#choose-single-tools) describes the rules |
 | `idempotency_key` | For 10 minutes, the same key returns the session that the first request made, also while that request still runs. A key has 1 to 200 characters |
 
-A failed request does not keep its key, so a retry creates the session.
+Use a new key for each session. If a request fails, the gateway does not keep its key, so a retry
+can create the session.
 
-The gateway refuses these values with 400: an unknown tier, an unknown extension, and an unknown
-tool. It also refuses an empty `tools` list and a `tools` list that mixes the two forms. A `root`
-that is not an existing directory gets 400 with the type `not-a-directory`, and the gateway creates
-no session.
+The gateway returns 400 for an unknown tier, extension, or tool. The gateway also returns 400 for an
+empty `tools` list or one that mixes names with `-name` entries. If `root` is not an existing
+directory, the
+gateway returns 400 with `not-a-directory` and does not create a session.
 
 ## Change the tools of a session
 
@@ -246,19 +251,17 @@ session = Session.get(session_id)
 session.update(tools=["-py.repl_start", "-py.repl_stop"])
 ```
 
-For an `Agent`, call `agent.session.update(tools=[...])`.
+For an `Agent`, use `agent.session.update(tools=[...])`. The list replaces the saved list and
+applies at once in an idle session or at the next step in a busy one. The list survives a resume. To
+turn every tool back on, send `["*"]`.
 
-The new list replaces the saved list. An idle session gets the new tools at once, and a busy
-session gets them at its next step. Resumed sessions keep the new list. To
-turn every tool on again, send `["*"]`.
-
-The gateway refuses an unknown tool, or a list that mixes the two forms, with 400. The old list
-then stays. An archived session refuses the change with 409.
+An unknown tool or a list that mixes the two forms returns 400 and leaves the old list in place. An
+archived session returns 409.
 
 ## Read the key bindings
 
-The extensions of a session can give terminal keys to slash commands and terminal verbs.
-[Key bindings](extension-api.md#key-bindings) explains how an extension declares them.
+Extensions can bind keys to slash commands and terminal verbs. See
+[how extensions declare bindings](extension-api.md#key-bindings).
 
 ```python
 from blockether.vis import keybindings
@@ -267,15 +270,14 @@ for binding in keybindings.list(session=session):
     print(binding)
 ```
 
-`client.routes.get_session_keybindings(session.id)` returns the raw result.
-
-The bindings come in extension order, then declaration order. Each binding has `key` and
-`extension`. It also has `command` with `label` and `group`, or it has `action`. A function binding
-has `run` set to true, with `label` and `group`.
+`client.routes.get_session_keybindings(session.id)` returns the raw result. The list follows
+extension order, then declaration order. Each binding has `key` and `extension`. A command binding
+has `command`, `label`, and `group`, and a terminal verb has `action`. A function binding sets `run`
+to true and has a `label` and `group`.
 
 ### Run a key binding
 
-Run a function binding when your program must do what its key does, without a terminal.
+To run a function binding without a terminal, call it by extension, key, and group:
 
 ```python
 from blockether.vis import keybindings
@@ -284,14 +286,12 @@ result = keybindings.run("deploy", "D", group="Extensions", session=session)
 print(result)
 ```
 
-`client.routes.post_session_keybindings_run(session.id, body=...)` sends the same request.
-
-In the result, `status` is `ok` or `error`. `title` and `body` are present when the function
-returns them.
+`client.routes.post_session_keybindings_run(session.id, body=...)` sends the same request. The
+result has `status` set to `ok` or `error`, plus `title` and `body` if the function returns them.
 
 ## Choose the model of a session
 
-A model request can cost money. Read `pricing` before you choose a model for many turns.
+Model requests can cost money. Check `pricing` before you pin a model for later turns.
 
 ```python
 models = Model.list(is_available=True)
@@ -301,17 +301,16 @@ session.select_model(cheap.provider, cheap.name)
 print(session.model())
 ```
 
-`Model.list()` returns `Model` records. `provider` keeps only the models of one provider, and
-`is_available=True` keeps the models of providers that are signed in.
+`Model.list()` returns `Model` records in the same order as the TUI and app pickers. `provider`
+filters by provider. With `is_available=True`, the list only shows providers that are signed in.
+`Model.limits(provider)` fetches a fresh limits report and returns an error report if the read
+fails.
 
-`Model.limits(provider)` reads a new limits report. A failed read gives an error report, not an exception.
+`session.select_model(provider, model)` sets the model for new turns. Running and queued turns keep
+their models. Call `session.reset_model()` to clear the pin. `session.model()` returns a
+`SessionModel` with `provider`, `model`, `is_pinned`, `default_provider`, and `default_model`.
 
-`session.select_model(provider, model)` pins the model of the next turns, and `session.reset_model()` removes
-the pin. `session.model()` returns a `SessionModel` with `provider`, `model`, `is_pinned`,
-`default_provider`, and `default_model`.
-
-The models have the order of the model pickers in the TUI and the app. Each model has these
-fields:
+The model records have these fields:
 
 | Field | Value |
 |---|---|
@@ -322,8 +321,8 @@ fields:
 | `pricing` | US dollars for each million tokens: `input`, `output`, `cache_read`, and `cache_write`. `None` in Python and `null` in JSON when Vis has no price for the model |
 | `limits` | The limits report of the provider |
 
-A running or queued turn keeps its model. The gateway refuses a provider that it does not serve
-with 400 and the code `unknown-provider`. An archived session refuses the change with 409.
+The gateway returns 400 with `unknown-provider` if it does not serve the provider. The gateway
+returns 409 if you try to change the model pin of an archived session.
 
 ## Change the directory of a session
 
@@ -334,10 +333,8 @@ moved = client.routes.patch_session_workspace_root(session.id, body={"path": "/U
 print(moved["workspace"]["root"])
 ```
 
-The `workspace` object has the `root` of the
-session and the `git` state of that directory. The change does the same as `/cd` in a
-conversation. For its effects, read
-[Change the directory of a session](sessions.md#change-the-directory-of-a-session).
+`workspace` contains `root` and the directory's `git` state. The change works like
+[`/cd` in chat](sessions.md#change-the-directory-of-a-session).
 
 ## Send a message and wait
 
@@ -347,21 +344,17 @@ result = turn.wait(timeout=300)
 print(result["status"], result["content"])
 ```
 
-`send()` returns a `Turn` handle when the gateway accepts the message. `turn.wait()` reads the
-turn until it has a final status.
+`send()` returns a `Turn` when the gateway accepts the message, before the model finishes.
+`turn.wait()` reads the turn until it reaches `completed`, `failed`, `cancelled`, `suspended`, or
+`error`. Failure is a status, not an exception or an HTTP error. Check `status` before you use
+`content`.
 
-When the time ends first, `wait()` raises `VisTimeout`. The turn continues to run. Wait again, or
-call `turn.cancel()`.
+If the wait times out, `wait()` raises `VisTimeout` and the turn keeps running. Wait again or call
+`turn.cancel()`.
 
-`send()` also takes `provider` and `model` to select a configured alternative for this message.
-Without an `idempotency_key`, each call sends a new message.
-
-When the gateway accepts the message, the model has not finished yet. The final statuses are
-`completed`, `failed`, `cancelled`, `suspended`, and `error`. A failed status is data, not an
-exception or an HTTP error. Check the status before you use `content`.
-
-A message can also be a slash command, for example `/rename Release notes`. To retry after a
-network failure without a second message, send the same `idempotency_key` again.
+Send a prompt or a slash command such as `/rename Release notes`. To use a different configured
+model for one message, pass `provider` and `model`. To retry after a network failure without sending
+a second message, reuse the `idempotency_key`. Without a key, each call sends a new message.
 
 ### Run a task and read a typed answer
 
@@ -378,14 +371,13 @@ summary = session.run("Summarize TODO.md without changing files.", response_mode
 print(summary.open_items)
 ```
 
-`run()` sends the message and waits for the turn, as `Agent.run()` does. Without `response_model`,
-it returns the turn as a dictionary. With a Pydantic model, it checks the final answer and returns
-an instance of the model.
+Like `Agent.run()`, `run()` sends a message and waits. The default result is the turn as a
+dictionary. With `response_model`, the SDK checks the final answer and returns an instance of the
+Pydantic model.
 
-An answer that does not match starts a correction turn, and each correction turn costs model
-tokens. `max_corrections` sets the number of correction turns, 2 by default. When no answer
-matches, `run()` raises `StructuredOutputError` with each attempt.
-[Handle invalid answers](python-sdk.md#handle-invalid-answers) has the details.
+An answer that fails validation starts a correction turn, which costs model tokens.
+`max_corrections` defaults to 2. If no answer matches, `run()` raises `StructuredOutputError` with
+every attempt. See [how to handle invalid answers](python-sdk.md#handle-invalid-answers).
 
 ### Read the files of a turn
 
@@ -401,19 +393,17 @@ if files:
     spec = files[0].read().decode("utf-8")
 ```
 
-Use `Attachment.get` to select an attachment. Use `Attachment.read` to download its bytes.
-`Attachment.show` displays an attachment where Vis supports display.
-Use `Session.artifacts` to read the session's artifact records. `Attachment.upload` stages a file
-for a later turn. `Attachment.publish` reports output from an active callback.
+`Attachment.list` keeps each version of a repeated filename and omits files that you uploaded with
+the message. Use `Attachment.get` to select one file. `Attachment.read` downloads its bytes, and
+`Attachment.show` displays it where Vis supports display.
 
-When the agent attaches a filename again, the list has each version. A file that you uploaded with
-a message is not in the list.
+`Session.artifacts` reads artifact records. `Attachment.upload` stages a file for a later turn.
+`Attachment.publish` reports output from an active callback.
 
 ### Continue a conversation with an Agent
 
-An `Agent` from [Python SDK](python-sdk.md#let-your-program-own-a-private-agent) has the same
-calls. Use `send()` and not `run()` when you want a turn handle for progress, a wait, or a
-cancel:
+A [private `Agent`](python-sdk.md#let-your-program-own-a-private-agent) supports the same calls. Use
+`send()` instead of `run()` if you need a handle to follow, wait for, or cancel the turn.
 
 ```python
 with Agent(project=".") as agent:
@@ -424,18 +414,19 @@ with Agent(project=".") as agent:
         print(result["status"], result["content"])
 ```
 
-`agent.session` is the session of the agent, with its ID and its transcript. A local agent
-discards its history when it closes, so export the history first if you must keep it. For example,
-inside the context, `agent.session.transcript(format="markdown").content` returns bytes that you
-can save to a file.
+`agent.session` has the session ID and transcript. A local agent discards its history when it
+closes. To keep it, save the bytes from `agent.session.transcript(format="markdown").content` before
+the context closes.
 
-By default, requests use the configured provider and model of the engine. Both `run()` and
-`send()` accept `provider`, `model`, and the other `Session.send()` options, such as
-`idempotency_key`.
+Both calls use the engine's configured provider and model by default. `run()` and `send()` accept
+`Session.send()` options such as `provider`, `model`, and `idempotency_key`.
 
 ## Follow progress
 
-Pass the session and the turn from `Session.send`. Close the stream when you stop reading.
+Pass the session and the handle from `Session.send`. The stream stays open after a turn ends. Stop
+when a `turn.completed`, `turn.failed`, or `turn.cancelled` event matches your turn ID. Close the
+stream
+when you stop reading. Closing it does not cancel work.
 
 ```python
 # progress.py
@@ -452,17 +443,14 @@ def watch_turn(session, turn):
     return turn.wait(timeout=300)
 ```
 
-`Session.events` can replay events after a cursor. `Session.run` waits for the result without an event loop in your script.
-
-The stream follows the whole session and does not end with a turn. Stop when a `turn.completed`,
-`turn.failed`, or `turn.cancelled` event has the ID of your turn. A closed stream does not cancel
-work.
+`Session.events` replays events after a cursor. If you only need the result, use `Session.run`
+without an event loop in your script.
 
 ### Stop following events
 
-Use `idle_timeout` to stop following events after a period with no events. The turn can still run.
-With `AsyncClient`, pass the `aio.Session` and the turn returned by `await session.send(...)`.
-Cancel the task to stop following events when the application no longer needs them.
+Use `idle_timeout` to stop the stream after a period with no events. The turn can keep running. With
+`AsyncClient`, pass the `aio.Session` and the turn from `await session.send(...)`. Cancel the task
+when your application no longer needs events.
 
 ```python
 # follow_async.py
@@ -481,22 +469,19 @@ async def follow(session, turn, seconds=60):
 
 ### Read Activity and view receipts
 
-`event.activity` is an Activity receipt with immutable rows, outcome counts, and evidence. It
-always holds the whole receipt. Its
-`groups` property groups invocations by operation, and `argument_groups` groups calls with
-identical arguments. These two properties leave `rows` and serialization unchanged.
+`event.activity` holds the full Activity receipt for the event. A receipt includes immutable rows,
+outcome counts, and evidence. Check `history` to see whether the receipt covers only one page. The
+`groups` property groups calls by operation. `argument_groups` groups them by identical arguments.
+Neither property changes `rows` or serialization.
 
-A row with a persistent `handle_id` can represent several calls in `children`. Read the head for
-the latest outcome. Then expand the children to see each call with its own state and evidence. The
-handle is scoped to its extension and its Python form, so it is not an identifier for the whole
-session. For a Python extension example, read
+A row with a persistent `handle_id` can hold several calls in `children`. Read the head for the
+latest outcome. Expand its children for each call's state and evidence. The ID is specific to the
+extension and its Python form, not the whole session. For an extension example, read
 [Link receipts for one operation](extension-api.md#link-receipts-for-one-operation).
 
-A receipt can be one page of history. Check `history` before you treat the receipt as complete.
-
-`event.view` decodes view lifecycle events. The records describe input forms, live interfaces,
-patches, and closure results. Use `types.Event.from_wire` to read a saved event offline.
-For a close event, `event.view.result` holds the receipt. Call `result.to_wire()` to get JSON data.
+`event.view` decodes events for forms, live views, patches, and closures. Read a saved event offline
+with `types.Event.from_wire`. On close, `event.view.result` holds the receipt. Call
+`result.to_wire()` for JSON data.
 
 ```python
 # view_receipt.py
@@ -529,10 +514,11 @@ To create an interface, read [Forms and user input](human-input.md) or [Live vie
 
 ## Track Tasks
 
-List the session's Tasks to find an operation that your program needs to monitor or stop. A list
-contains running Tasks and finished Tasks whose results the agent has not acknowledged. An
-acknowledged Task leaves the list, but you can still read its final state by ID. The session
-keeps up to 128 acknowledged Tasks. After a receipt is removed, a read by ID returns 404.
+The Task list includes running Tasks and finished Tasks that the agent has not acknowledged. Once
+the agent acknowledges a finished Task, the Task leaves the list. You can still read its final state
+by ID. The session keeps up to 128 acknowledged Tasks. An
+unknown ID, including a receipt the session no longer keeps, raises `errors.GatewayError` with
+status 404.
 
 ```python
 for row in client.routes.get_session_tasks(session_id)["tasks"]:
@@ -545,27 +531,22 @@ if row["state"] == "running":
     print(result["requested"])
 ```
 
-A request for an unknown Task raises `errors.GatewayError` with status 404.
+The list returns `tasks`. A read returns `task`. Each row has an `id`, a `name`, a `kind`, a
+`state`, and `view_ids` for the Task's live views. The `kind` is `tool`, `bash`, `mcp`, or
+`subagent`. The `state` is `running`, `done`, `failed`, or `cancelled`. The optional `label`
+displays the Bash command on one line or the full tool name.
 
-The list returns `tasks`. A read returns `task`. Each row has an `id`, a `name`, a `kind`, and a
-`state`. The `kind` is `tool`, `bash`, `mcp`, or `subagent`. The `state` is `running`, `done`,
-`failed`, or `cancelled`. The `view_ids` list names live views for the Task.
-
-The optional `label` shows what runs, for display: the Bash command on one line, or the full tool name.
-
-If `requested` is true, the gateway accepted the stop request with reason `person`. That answer
-does not mean that the Task has stopped.
+If `requested` is true, the gateway accepted a stop request with reason `person`. The Task may still
+be running.
 
 ### Follow Task events
 
-Use the [session event stream](#follow-progress) to keep a list of running Tasks current. On each
-`subscription.ready` frame with `tasks`, replace the list for that session with the running rows
-in `tasks`. Save `tasks_seq` for that session. Ignore Task events with `seq` less than or equal
-to `tasks_seq`. Use `cursor` as usual for replay of other session events.
+Follow the [session event stream](#follow-progress) to keep a running list. On `subscription.ready`
+with `tasks`, replace that session's list with those rows and save `tasks_seq`. Ignore Task events
+with `seq` at or before `tasks_seq`. Keep using `cursor` to replay other events.
 
-Read `tasks`, `tasks_seq`, and `task` from `event.data`. Read `seq` from `event.seq`.
-
-Each Task event carries the current row in `task`. Apply these events in `seq` order:
+Read `tasks`, `tasks_seq`, and `task` from `event.data`, and `seq` from `event.seq`. Apply each
+`task` row in `seq` order:
 
 | Event | Update to a running list |
 |---|---|
@@ -573,15 +554,14 @@ Each Task event carries the current row in `task`. Apply these events in `seq` o
 | `task.updated` | Replace the row |
 | `task.ended` | Remove the row |
 
-A stop request sets `cancel_reason` on a `task.updated` row that is still `running`.
-Use `task.ended` to read the final state.
+A stop request sets `cancel_reason` in `task.updated` while the Task is still `running`. Read the
+final state from `task.ended`.
 
 ## Answer a form
 
-Do not answer credential or permission forms automatically. A person must decide them.
-
-A turn can stop and wait for a person, for example when an extension asks for a value. The
-question is an input form:
+Leave credential and permission forms to a person. For other forms, such as a request to select an
+environment, use the field `name` as the key. [The answer](human-input.md#the-answer) lists the
+value types.
 
 ```python
 from blockether.vis import View, hitl
@@ -592,36 +572,34 @@ for request in hitl.pending(session=session):
         request.reply({"env": "staging"})
 ```
 
-`hitl.pending` returns `InputRequest` handles. `InputRequest.reply` submits values for one request.
-`InputRequest.cancel` closes a form without submitting values.
-Do not reply automatically to credentials or permission requests.
-
-The values are keyed by the field `name`, as in [The answer](human-input.md#the-answer).
+`hitl.pending` returns `InputRequest` handles. `InputRequest.reply` submits values for one form.
+`InputRequest.cancel` closes it without an answer.
 
 ## Queue and cancel messages
 
-A message that you send while a turn runs waits in a queue. Queued messages run in the order that
-you sent them. The queue stays after a gateway restart.
+Messages sent during a turn wait in send order. The queue survives a gateway restart.
 
 ```python
 for queued in session.turns(status="queued"):
     print(queued["turn_id"], queued["request"])
 ```
 
-Without `status="queued"`, the answer contains every turn with its full content. These calls
-change the queue or stop work:
+Without `status="queued"`, the result includes every turn and its full content. To change the queue
+or stop work, use these calls:
 
-- `client.routes.patch_session_turn(session_id, turn_id, body={"request": "New text"})` changes a queued message.
+- `client.routes.patch_session_turn(session_id, turn_id, body={"request": "New text"})` edits a
+  queued message.
 - `client.routes.delete_session_turn(session_id, turn_id)` removes a queued message.
 - `turn.cancel()` or `client.routes.post_session_turn_cancel(session_id, turn_id)` cancels a turn.
-- `client.routes.post_session_cancel_current(session_id, body={"idempotency_key": key})` cancels the running turn when
-  your program lost its turn ID. The key must be the `idempotency_key` of the message that started
-  the turn.
-- `client.routes.post_session_resume_queue(session_id)` resumes a queue that a failed turn paused. It starts the next
-  queued message.
-- `client.routes.post_session_drain_queue(session_id)` starts the oldest queued message when no turn runs.
+- `client.routes.post_session_cancel_current(session_id, body={"idempotency_key": key})` cancels a
+  running turn if you lost its ID. Use the `idempotency_key` from the message that started the turn.
+- `client.routes.post_session_resume_queue(session_id)` resumes a queue after a failed turn and
+  starts the next message.
+- `client.routes.post_session_drain_queue(session_id)` starts the oldest queued message when the
+  session is idle.
 
-The gateway refuses a change to a turn that is no longer queued with 409.
+If a turn is no longer queued, the gateway returns 409 when you try to edit or remove its queued
+message.
 
 ## Find a saved session
 
@@ -636,16 +614,13 @@ while True:
     cursor = page["next_cursor"]
 ```
 
-The first argument is the `q` parameter of the table below, and `cursor` is its `after`
-parameter. The other parameters are keyword arguments.
-`client.routes.get_sessions_search(query=...)` sends the same request. The rows have the same
-fields as the rows of `Session.list()` without a search.
+The SDK sends the first argument of `Session.list()` as `q` and `cursor` as `after`. Pass the other
+filters as
+keywords. `client.routes.get_sessions_search(query=...)` sends the same request.
 
-The answer lists session rows in order of recent
-activity, the most recent first. With an empty `q`, the answer lists your recent sessions. With
-words in `q`, it lists the sessions whose title or conversation text matches. Each of those rows
-also has a `match` object. It tells where the words matched and gives short text around each
-match.
+Results list the most recently active sessions first. An empty `q` lists recent sessions. Search
+words match the title or conversation and add a `match` object with the match locations and
+excerpts. The other fields match the rows of `Session.list()` without a search.
 
 | Parameter | Effect |
 |---|---|
@@ -657,9 +632,9 @@ match.
 | `limit` | The page size, from 1 to 1000. The default is 50 |
 | `after` | The `next_cursor` value of the previous page |
 
-Without `project_id`, `root`, and `group_ids`, the search includes every project and group. These
-scopes apply before the gateway calculates `total`, the page window, and its cursor. `total` is
-the number of sessions in all pages. When `has_more` is false, there are no more pages.
+Omit `project_id`, `root`, and `group_ids` to search all projects and groups. The gateway applies
+scopes before it counts results or sets page boundaries and cursors. `total` counts sessions across
+all pages. `has_more` is false on the last page.
 
 ### List recent sessions
 
@@ -681,13 +656,11 @@ def print_events(session, seconds=30):
             print(event.type)
 ```
 
-Call `recent_session_ids()` inside a connected client. Pass a saved `Session` to `print_events()`.
-With `AsyncClient`, use `await aio.Session.list(limit=20, include_empty=True)`.
-Use `Session.list(limit=20)` when you do not need to include empty sessions.
+Call `recent_session_ids()` inside a connected client and pass a saved `Session` to
+`print_events()`. With `AsyncClient`, call `await aio.Session.list(limit=20, include_empty=True)`.
 
-The answer lists one page of active sessions in the order of the app. By default, the list leaves
-out a session that has no title, no turns, and no running turn. A session that you created and did
-not use yet is such a session. To find it, add `include_empty=true`.
+Each page follows the app's order for active sessions. `Session.list(limit=20)` skips empty sessions
+by default. To find a new, unused session, set `include_empty=true`.
 
 | Parameter | Effect |
 |---|---|
@@ -697,7 +670,7 @@ not use yet is such a session. To find it, add `include_empty=true`.
 | `project_id` | Restricts the list to one saved project |
 | `include_empty` | `true` also lists the sessions with no title, no turns, and no running turn. The default is `false`. Another value gets 400 with the type `invalid-request` |
 
-`total`, `next_cursor`, and `has_more` count the same sessions as the page.
+`total`, `next_cursor`, and `has_more` use the same filters as the page.
 
 ### Inspect the record of a session
 
@@ -709,9 +682,8 @@ turn = Session.get(session_id).inspect(turn=2)["turn"]
 print(turn["answer"])
 ```
 
-The answer is the session view that `Session.inspect` returns in an extension.
-[Find and read sessions](extension-api.md#find-and-read-sessions) describes each view and its
-fields.
+The result matches `Session.inspect` in an extension.
+[Find and read sessions](extension-api.md#find-and-read-sessions) describes the views and fields.
 
 | Parameter | Effect |
 |---|---|
@@ -720,8 +692,8 @@ fields.
 | `offset`, `limit` | Select the next part of a long answer, of block output, or of a list |
 | `search` | Words to find in the views `index` and `blocks`. The answer then has `matches` |
 
-The call needs no `introspection` setting. A parameter that the view does not accept gets 400 with
-the type `invalid-request`.
+You do not need `introspection`. A parameter that the view does not accept returns 400
+`invalid-request`.
 
 ## Fork a session
 
@@ -731,17 +703,16 @@ fork = session.fork(through_turn_id=points[0]["turn_id"])
 print(fork.id)
 ```
 
-`client.routes.get_session_forks()` lists the turns, and `fork()` returns the handle of the new session.
+`client.routes.get_session_forks()` lists turns oldest first, with `turn_id` and `request` for each
+one. The new session includes turns up to and including `through_turn_id`, or all turns if you omit
+it. `fork()` returns the new handle. Read [What a fork keeps](sessions.md#what-a-fork-keeps) before
+you choose a turn.
 
-The turns come oldest first, each with `turn_id` and `request`. The fork keeps the turns through
-`through_turn_id`. Without `through_turn_id`, the fork keeps all turns.
-[What a fork keeps](sessions.md#what-a-fork-keeps) describes the copy.
-
-The gateway refuses a session without turns, or a turn of another session, with 409.
+The gateway returns 409 if the session has no turns or the turn belongs to another session.
 
 ## Organize sessions into groups
 
-A group belongs to one project. Name the project with `root` or `project_id`.
+A group belongs to one project. Select the project with `root` or `project_id`.
 
 ```python
 from blockether.vis import Group, Session
@@ -751,18 +722,22 @@ session.assign_group(group)
 new_session = Session.create(group=group)
 ```
 
-`Group.ensure` returns the group with that name or creates it. `Group.create` always creates a group.
-Use `Group.list` to list groups and `Group.get` to get a handle by ID.
-`Group.update` can set the name, color, or archive state. `Group.delete` keeps the sessions unless you pass `delete_sessions=True`.
-`Group.council` gives you the Council for the group.
+`Group.ensure` gets a group by name or creates it. `Group.create` always creates one. The gateway
+returns 409 for a duplicate name in the project.
 
-`Session.group` reads the group. `Session.assign_group` moves a session to a group or removes it when you pass `None`.
+Use `Group.list` to list groups and `Group.get` to find one by ID. The `archived` filter accepts
+`exclude`, `include`, or `only`. The list shows the most recently active group first. A new group
+counts as active.
 
-The gateway refuses a second group with the same name in a project with 409. In a list of groups,
-`archived` is `exclude`, `include`, or `only`. The group with the newest activity comes first, and
-a new group counts as new activity.
+`Group.update` sets the name, color, or archive state. `Group.delete` keeps sessions unless you pass
+`delete_sessions=True`. `Group.council` returns the group's Council.
+
+`Session.group` reads the group. `Session.assign_group` moves the session, or removes it from its
+group if you pass `None`.
 
 ## Rename, star, archive, or delete a session
+
+Send one field per request. You cannot archive a session while a turn runs.
 
 ```python
 session.update(title="Release notes for 3.2")
@@ -770,12 +745,16 @@ session.update(is_favorite=True)
 session.update(archived=True)
 ```
 
-`session.delete()` deletes the session.
-
-Send one field in each request. The gateway refuses to archive a session while a turn runs. A
-delete is permanent.
+`session.delete()` permanently deletes the session.
 
 ## Archive many sessions
+
+Select sessions by `root`, `project_id`, or `ids`. A blank `root` selects sessions outside a
+project. With `loose` true, the gateway skips sessions in groups. It also skips busy sessions and
+lists them under `working`.
+
+With `dry_run` set to true, the gateway changes nothing. The response lists the sessions it would archive
+under `archived`. Use that count to ask for confirmation.
 
 ```python
 scope = {"root": "/srv/projects/shop", "loose": True}
@@ -784,19 +763,10 @@ result = client.routes.post_sessions_archive(body=scope)
 print(len(result["archived"]), "archived,", len(result["working"]), "still working")
 ```
 
-Use the count of the dry run to ask for confirmation.
-
-Name the sessions with `root`, `project_id`, or `ids`. A blank `root` names the sessions outside a
-project. With `loose` set to true, sessions in a group stay. The gateway does not archive a session
-that is still working, and it lists that session under `working`.
-
-With `dry_run` set to true, nothing changes, and `archived` lists the sessions that a real request
-archives.
-
 ## Export a session
 
-Vis does not remove private data from an export. Before you share one, read
-[Export a session](sessions.md#export-a-session).
+Before you share an export, read [Export a session](sessions.md#export-a-session) for what Vis
+includes and what to check for private data.
 
 ```python
 from pathlib import Path
@@ -804,15 +774,14 @@ from pathlib import Path
 Path("session.md").write_bytes(session.transcript(format="markdown").content)
 ```
 
-`format` is `json`, `markdown`, or `html`, and the default is `json`. The answer keeps the bytes
-and the headers of the gateway.
+`format` accepts `json`, `markdown`, or `html`. The default is `json`. The response keeps the
+gateway's bytes and headers.
 
 ## Save and restore a session snapshot
 
-A snapshot is one `.vissnap` file with a session, the child sessions that it manages, and their
-Council messages. Use it to move a session to another gateway or to keep a full backup.
-
-A snapshot holds the whole conversation, also its private data. Keep it as safe as the session.
+A `.vissnap` file holds a session, its managed child sessions, and their Council messages. Use it to
+back up the tree or move it to another gateway. Protect it like the session itself because it
+contains the whole conversation, including private data.
 
 ```python
 from pathlib import Path
@@ -826,34 +795,29 @@ restored = Session.restore(data, root=os.environ["VIS_PROJECT_ROOT"], key="relea
 print(restored.id)
 ```
 
-The snapshot route returns the snapshot bytes. `Session.snapshot_manifest()` reads the manifest without a gateway
-request. The manifest has `vis_version`, `created_at`, `root_session_id`, `sessions`, `counts`,
-and `sizes`. `Session.snapshot_manifest()` raises `ValueError` when the bytes are not a snapshot.
+The snapshot route returns the file bytes. `Session.snapshot_manifest()` reads `vis_version`,
+`created_at`, `root_session_id`, `sessions`, `counts`, and `sizes` without a gateway request. If the
+bytes are not a snapshot, the call raises `ValueError`.
 
-`Session.restore()` creates a new session tree and returns the handle of its root session. `root`
-sets the project folder, and `group_id` sets the session group.
+`Session.restore()` creates a session tree and returns its root handle. Set the project folder with
+`root` and the group with `group_id`. Reuse a `key` to get the first restored session without making
+another tree. Without a key, every restore creates a tree.
 
-A refused request raises `errors.GatewayError` with the status and the code of the table below.
+A restore changes the session tree:
 
-A second restore with the same `key` returns the first session and creates nothing. Without a key,
-each restore creates a new tree.
-
-A restore changes these things:
-
-- Each restored session gets a new ID. `imported_from` names the source session, the SHA-256 of
-  the snapshot, and the key.
-- Your own permissions apply, not the permissions in the snapshot.
-- A turn that ran at export time comes back as interrupted. Send a new message to continue the
-  work.
+- Each session gets a new ID. `imported_from` records the source session, the snapshot's SHA-256,
+  and the key.
+- Your permissions replace the permissions from the snapshot.
+- A turn that ran at export time comes back as interrupted. Send a new message to continue.
 - A Council question that waited for an answer comes back as interrupted.
 
-A snapshot does not hold the prompt cache, the workspace files, or provider credentials. It also
-does not hold sessions and messages outside the session tree. Restore the workspace files
-separately.
+The snapshot leaves out the prompt cache, workspace files, provider credentials, and sessions and
+messages outside the tree. Restore the workspace files separately.
 
-The **Session snapshot limit** setting, `session_snapshot_limit`, sets the largest snapshot that
-the machine exports or restores. The choices are `256_mib`, `512_mib`, and `1_gib`. The default is
-`1_gib`.
+The **Session snapshot limit** setting, `session_snapshot_limit`, caps exports and restores. Choose
+`256_mib`, `512_mib`, or `1_gib`. The default is `1_gib`.
+
+A refusal raises `errors.GatewayError` with a status and a code:
 
 | Status | Code | Meaning |
 |---|---|---|
@@ -871,22 +835,18 @@ for view in View.list(session=session):
     print(view.id, view.title)
 ```
 
-`View.list` returns handles. `View.get` reads one view by ID.
-`client.routes.get_session_views_live(session.id)` returns the raw view records under `views`.
+`View.list` returns handles at one point in time. `View.get` reads one by ID.
+`client.routes.get_session_views_live(session.id)` returns raw records under `views`.
 
-A list is a copy of the views at one moment. `placement` keeps
-only the `inline`, `panel`, or `attachment` views, and
-[Choose a placement](live-views.md#choose-a-placement) explains each one. Without `placement`,
-you get every view of the session except the archived apps. With `archived` set to true, you get
-only the archived [apps](live-views.md#apps).
+The `placement` filter accepts `inline`, `panel`, or `attachment`. Without it, you get all views
+except archived apps. With `archived` true, you get only archived [apps](live-views.md#apps). To
+compare placements, read [Choose a placement](live-views.md#choose-a-placement).
 
-A panel view also has `placement`, `key`, `extension`, and `is_stale`. `is_stale` is true for the
-saved state of a view after a gateway restart, until its extension loads again. A stale app also
-has `is_reconnectable` true when the `connect` action can connect it again.
+A panel view also has `placement`, `key`, `extension`, and `is_stale`. After a gateway restart,
+`is_stale` stays true until the extension loads again. A stale app with `is_reconnectable` true can
+reconnect through `connect`.
 
 ### Change an input or press a button
-
-A program can send the actions of a person who uses a view in the terminal or the app.
 
 ```python
 view = View.get(view_id, session=session)
@@ -894,7 +854,7 @@ view.action({"action": "change", "node_id": "env", "value": "staging"})
 view.action({"action": "activate", "node_id": "refresh"})
 ```
 
-`View.action` sends an action name or a mapping. A closed or disconnected app can return status 409.
+`View.action` accepts an action name or a mapping. A closed or disconnected app can return 409.
 
 | Action | Effect |
 |---|---|
@@ -906,8 +866,8 @@ view.action({"action": "activate", "node_id": "refresh"})
 
 ### Run an app from a program
 
-Your program can own an [app](live-views.md#run-an-app-from-your-own-program) in a session. It
-opens the app, patches it, and reads its events. Only the owner that opened an app can change it.
+Your program can open an [app in a session](live-views.md#run-an-app-from-your-own-program) and read
+its events. Only the owner can change it. The client binding identifies the owner.
 
 ```python
 from blockether.vis import View, ui
@@ -919,15 +879,15 @@ app = View.attach(
 )
 ```
 
-`View.attach` returns a `View`. The client binding identifies the owner.
-To open nodes without an app declaration, use `View.open`. Use `View.update` to replace the nodes
-and `View.close` to close the view. `client.routes.post_session_apps(session.id, body=...)` sends a raw envelope.
+`View.attach` returns a `View`. To open nodes without an app declaration, use `View.open`. Replace
+nodes with `View.update` and close the view with `View.close`. For a raw envelope, call
+`client.routes.post_session_apps(session.id, body=...)`.
 
 ### Run a global app from a program
 
-A global app belongs to no session. People open it from its icon in the Companion header, or from
-the `C-x b o` apps list in the TUI. Use it for a program that serves every session, for example a build monitor.
-Only a program opens a global app, and the app needs a `key`.
+A global app belongs to no session. Use one for a tool such as a build monitor that serves every
+session. People open it from its icon in the Companion header or from the `C-x b o` apps list in the
+TUI. Only a program can open a global app, and it must supply a `key`.
 
 ```python
 from blockether.vis import View, ui
@@ -935,8 +895,9 @@ from blockether.vis import View, ui
 app = View.open("Build lights", ui.button("refresh", label="Refresh"), placement="global", key="lights", on_event=print)
 ```
 
-Use `View.list(scope="global")` to list the global views. For a raw app record, use `client.routes.get_app(view_id)`.
-Save durable app data in your own store. Open the same key with that data after a restart.
+List global views with `View.list(scope="global")`. Read a raw record with
+`client.routes.get_app(view_id)`. Keep durable data in your own store. After a restart, open the
+same key with that data.
 
 ### Read a log page
 
@@ -948,9 +909,9 @@ for number, line in zip(page["line_numbers"], page["lines"]):
     print(number, line)
 ```
 
-The method sends the node ID as the `node` query parameter.
-
-The answer has `lines`, `line_numbers`, `matched`, and `total`.
+The method sends the node ID in the `node` query parameter. The result has `lines`, `line_numbers`,
+`matched`, and
+`total`.
 
 ### Interrupt a view
 
@@ -975,10 +936,8 @@ while after is not None:
     after = page["history"]["next_after"]
 ```
 
-The `revision` keeps all pages on the same version of the history.
-
-The gateway refuses a page of a changed history with 409. Read the history again from the first
-page.
+Use `revision` to keep pages on the same version. A changed history returns 409. Start again from
+the first page.
 
 ### Export Activity history
 
@@ -987,27 +946,29 @@ response = client.routes.get_session_activity_export(session_id, activity_id, qu
 print(response.content.decode())
 ```
 
-An incomplete export raises `ProtocolError`.
-
-After an incomplete export, read the history again and retry.
+An incomplete export raises `ProtocolError`. Read the history again, then retry the export.
 
 ## Session operation names
 
-- `Session.read` returns a new `Session` handle with current fields. `Session.update` changes fields and returns the updated handle.
+- `Session.read` returns a new handle with current fields. `Session.update` returns the updated
+  handle.
 - `Session.goal` starts a goal. `Session.cancel` cancels active work.
 - `Session.turns` lists turns. `Session.inspect` reads a view of the stored record.
-- `Session.fork` makes a new session from a saved turn. `Session.delete` deletes a session.
-- `Session.transcript` returns a `types.Response` with the transcript bytes in `content`.
-- `Session.export` returns snapshot bytes for `Session.restore`. `Session.snapshot_manifest` reads their manifest offline.
-- `Session.turn` reads a turn by ID. `types.final_answer(record)` reads the final text, or returns `None`.
-- `Session.send` returns `types.Turn`. With `AsyncClient`, `await aio.Session.send(...)` returns `types.AsyncTurn`.
-- `Session.model` reads the selected model. `Session.select_model` pins it. `Session.reset_model` clears the pin.
+- `Session.fork` copies the conversation through a saved turn. `Session.delete` deletes the session.
+- `Session.transcript` returns `types.Response` with transcript bytes in `content`.
+- `Session.export` returns bytes for `Session.restore`. `Session.snapshot_manifest` reads the
+  manifest offline.
+- `Session.turn` reads a turn by ID. `types.final_answer(record)` returns the final text or `None`.
+- `Session.send` returns `types.Turn`. With `AsyncClient`, `await aio.Session.send(...)` returns
+  `types.AsyncTurn`.
+- `Session.model` reads the selected model. `Session.select_model` pins it. `Session.reset_model`
+  clears the pin.
 
 ## View handles and records
 
-Builders have lowercase names. The capitalized names in `ui` identify handles returned by
-`View.node(id)` or `View.add(builder)`. A handle belongs to its view, and its operations raise
-`errors.ViewClosed` after the view closes. Read [Live views](live-views.md#nodes) for node methods.
+Builders have lowercase names. The capitalized names in `ui` are handles that `View.node(id)` or
+`View.add(builder)` returns. Each handle belongs to one view. Its methods raise `errors.ViewClosed`
+after that view closes. For node methods, read [Nodes](live-views.md#nodes).
 
 | Purpose | Names |
 |---|---|
@@ -1027,8 +988,8 @@ Builders have lowercase names. The capitalized names in `ui` identify handles re
 
 ## SDK records
 
-The [OpenAPI document](index.md#build-in-any-language) gives the fields of each gateway response.
-The SDK also has these records. Import them from `blockether.vis.types` for annotations.
+Import these SDK types from `blockether.vis.types` for annotations. For gateway response fields,
+read the [OpenAPI document](index.md#build-in-any-language).
 
 | Purpose | Names |
 |---|---|
@@ -1042,8 +1003,8 @@ The SDK also has these records. Import them from `blockether.vis.types` for anno
 
 ## See also
 
-- To learn what a session keeps and how to use it in the terminal and the apps, read
-  [Sessions](sessions.md).
-- To install the SDK, connect a client, and handle gateway errors, read [Python SDK](python-sdk.md).
-- To build the views that your program watches, read [Live views](live-views.md).
-- To build a client in another language, read [Build in any language](index.md#build-in-any-language).
+- To work with saved sessions in Vis, read [Sessions](sessions.md).
+- To connect a client and handle gateway errors, read [Python SDK](python-sdk.md).
+- To build the views your program watches, read [Live views](live-views.md).
+- To generate a client in another language, read
+  [Build in any language](index.md#build-in-any-language).

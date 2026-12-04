@@ -1,8 +1,7 @@
 # Extension troubleshooting
 
-If your extension does not load, a tool is missing, or an edit has no effect, run
-`vis-agent doctor` in the terminal of your project. In most cases, its load message names the
-stage that failed.
+`vis-agent doctor` shows which extensions loaded and where they failed. Run it from your project
+directory.
 
 ## When to use
 
@@ -23,113 +22,115 @@ If Vis fails and not your extension, read [Reporting a bug](reporting-bugs.md).
 
 ## Tool missing or not chosen
 
-1. Run `vis-agent extension list` and `vis-agent doctor` in the project where the tool must
-   load. The entry must be in a [loaded location](extension-packages.md#where-extensions-load).
-2. Run `/reload`, then look for the tool on the next turn. `@ext.tool(name=...)` sets the public tool name. `Extension.alias` does not prefix it.
-3. Search for the public name, for example `apropos(r"^greet\.")`.
-   [Discovery](extension-api.md#prompts-and-discovery) explains what `apropos()` matches.
-4. Check `is_hidden` and the `activation` callback of the extension.
-5. If the agent sees the tool but does not choose it, name the tool in your request and read
-   `doc(name)`. Improve its first-line summary and its [short
-   prompt](extension-api.md#prompts-and-discovery). Do not add a second schema or a longer list
-   of signatures.
-
-A prompt is instruction text, and a skill describes a procedure. Neither runs code. To run
-Python, declare the operation with `@ext.tool`.
+1. Run `vis-agent extension list` and `vis-agent doctor` in the project that needs the tool. Check
+   that the entry is in a [directory Vis loads](extension-packages.md#where-extensions-load).
+2. Run `/reload` and search for the public name on the next turn. For example, use
+   `apropos(r"^greet\.")`. `@ext.tool(name=...)` sets the public name. `Extension.alias` does not
+   prefix it. See [what `apropos()` matches](extension-api.md#prompts-and-discovery).
+3. If the tool is missing, check `is_hidden` and the extension's `activation` callback. Prompts and
+   skills do not run code. Register a Python tool with `@ext.tool`.
+4. If the agent sees the tool but does not choose it, name it in your request and read `doc(name)`.
+   Improve the first-line summary and the [short prompt](extension-api.md#prompts-and-discovery).
+   Do not write a second schema for the same tool or list more signatures.
 
 ## Old code or documentation after an edit
 
-Run `/reload`, call the tool on the next turn, and read the load result. After a [failed
-reload](extension-packages.md#reload-update-or-remove), Vis keeps the last good code and marks
-it **stale**. A successful retry clears the warning at the next turn boundary.
+Run `/reload` and read the result. On the next turn, ask Vis to call the tool and check the result.
 
-Check the origin of the import:
+If reload fails, Vis keeps the last working code, contracts, docs, and bundled skills and
+marks them **stale**. The reload result, `vis-agent doctor`, and the assistant's context show the
+affected files, error, and fingerprints for the loaded and requested source.
 
-- An ordinary wheel needs a new install after each rebuild.
-- Editable source and declared `source_paths` need a reload.
-- A moved checkout or changed dependencies need
-  [preparation](extension-development.md#prepare-the-project-environment) again.
-- A call that is in flight may finish with the old imports.
+The report stays in the transcript. The agent sees the error on its next request and until
+recovery. Core tools and other extensions still work. Fix the file or configuration and retry
+`/reload`. On the next turn after a successful reload, Vis clears the warning and uses the new
+tool. You do not need to restart Vis.
 
-A guide such as `doc("extending")` ships with the running Vis build. An edit to the website or
-to a Markdown file does not change it, nor does `/reload`. If `doc()` differs from the website,
-check the Vis version before you suspect your extension.
+If Vis still uses old code, check how the extension imports it:
+
+| Source or call | What to do |
+| --- | --- |
+| Ordinary wheel | Install the new wheel after you rebuild it |
+| Editable source or declared `source_paths` | Run `/reload` |
+| Moved checkout or changed dependencies | [Prepare the environment again](extension-development.md#prepare-the-project-environment) |
+| Call already in progress | Wait for the next turn. The current call can finish with the old imports |
+
+If `doc("extending")` differs from the website, check your Vis version. Built-in guides ship with
+Vis. Markdown edits, website changes, and `/reload` do not update them.
 
 ## Already registered
 
-Vis can load one `Extension` object from an entry module. If the loader reports `errors.AmbiguousExtension`,
-keep one declaration in the entry module. If the loader reports `errors.ExtensionNotFound`, add a declaration
-or check the `vis.extensions` entry point.
+Vis loads one `Extension` object per entry module. If you see `errors.AmbiguousExtension`, keep one
+declaration. For `errors.ExtensionNotFound`, add a declaration or check the `vis.extensions` entry
+point.
 
-Do not import an entry module from implementation code. If a filename shadows an imported package,
-rename the entry module. For example, rename `demo.py` to `demo_tools.py` if it imports a package named `demo`.
+Do not import the entry module from the implementation. If the entry filename hides a package that
+it imports, rename the entry. For example, rename `demo.py` to `demo_tools.py` if it imports
+`demo`.
 
 ## Imports or dependency preparation fail
 
 | Symptom | Check and next action |
 | --- | --- |
-| Circular import or partially initialized module | Give the entry a different filename from the package that it imports. |
-| Missing package | Check the build backend, the dependency mode, and `package.__file__`. A project extension uses the environment that uv selects. |
-| Missing or stale uv environment | Project admission and `/reload` prepare it. Read the uv diagnostic, fix the dependency or the lockfile, then retry. |
-| Automatic package preparation fails | Read the uv phase and diagnostics. Vis bundles uv. If its executable is missing, install the runtime again. |
-| PEP 723 dependency has no wheel | This mode installs only wheels. |
-| Import works in a project environment but not in Vis | Point `tool.vis.project` at that project. Check that the interpreter is compatible, then reload. |
-| Import works in the extension but not in the sandbox | Project dependencies belong to the environment of the extension, not to the shared sandbox packages. An installation does not widen [filesystem access](jail.md#filesystem-access). |
+| Circular import or partially initialized module | Rename the entry file so it does not share the imported package's name |
+| Missing package | Check the build backend, dependency mode, and `package.__file__`. Vis uses the environment uv selects for the project extension |
+| Missing or stale uv environment | Read the uv error. Fix the dependency or lockfile. Opening the project or running `/reload` prepares it |
+| Automatic package preparation fails | Check the uv phase and error. Vis bundles uv. Reinstall the runtime if the executable is missing |
+| PEP 723 dependency has no wheel | Use a dependency with a wheel. This mode does not build from source |
+| Import works in a project environment but not in Vis | Point `tool.vis.project` at that project and check interpreter compatibility. Run `/reload` |
+| Import works in the extension but not in the sandbox | The extension uses its project environment, not the sandbox's shared packages. Installation does not grant [filesystem access](jail.md#filesystem-access) |
 
-Do not combine package manifests, script dependencies, and `tool.vis.project` in one entry.
-[Choose a layout](extension-packages.md#choose-a-layout), then follow the preparation steps of
-that mode. A plain reload or import does not prepare a manual uv project.
+[Choose one layout](extension-packages.md#choose-a-layout). Do not combine a package manifest,
+script dependencies, and `tool.vis.project` in one entry. If you manage a uv project by hand, a
+reload or import alone does not prepare it.
 
 ## Default hidden or type incomplete
 
 | What you see | Meaning and action |
 | --- | --- |
-| `parameter=...` in `doc()` | The parameter is optional. Omit it to get its real default, not `Ellipsis`. |
-| No text on what an omitted argument does | Fix the docstring or the `Annotated` description of the tool. Document each public default. |
-| A quoted string such as `'Results'` in `__annotations__`, or `NameError` from `get_type_hints()` | Read `.contract` for their fields, or pass `localns` to `get_type_hints()`. |
-| `Name (unresolved)` | Keep result classes at module scope. Add `from __future__ import annotations` to each helper or package module that defines tools. Check the decorator metadata. |
-| `Name (opaque)` | If callers need fields, use an annotated dataclass. |
-| Missing docstring or invalid public name | Fix the callable that the error names. The declaration rejects it. |
+| `parameter=...` in `doc()` | The parameter is optional. Omit it to use the real default, not `Ellipsis` |
+| No text on what an omitted argument does | Document each public default in the docstring or `Annotated` description |
+| A quoted string such as `'Results'` in `__annotations__`, or `NameError` from `get_type_hints()` | Read the fields in `.contract` or pass `localns` to `get_type_hints()` |
+| `Name (unresolved)` | Put result classes at module scope. Add `from __future__ import annotations` in each helper or package module that defines tools. Check the decorator metadata |
+| `Name (opaque)` | Use an annotated dataclass if callers need fields |
+| Missing docstring or invalid public name | Fix the callable named in the error. The declaration rejects it |
 
-Vis does not evaluate annotation expressions to find types. The [contract and introspection
-rules](extension-api.md#tool-contracts) cover cross-module decorators and Python 3.14 deferred
-annotations.
+Vis does not evaluate annotation expressions to find types. See
+[Tool contracts](extension-api.md#tool-contracts) for cross-module decorators and deferred
+annotations in Python 3.14.
 
 ## Package skill missing
 
-A declared skill path must contain `SKILL.md` inside the selected package. After you fix the skill,
-[load the package edits](extension-packages.md#load-edits-to-a-local-package). Find the qualified name
-with `apropos("vis-greeter/")`. [Bundled skills](extension-packages.md#bundled-skills) lists what
-fails the load. Vis does not overwrite another skill.
-
-A [local skill](skills.md#where-vis-looks) with the same qualified name wins.
+Check for `SKILL.md` in the declared path inside the package.
+[Load the package edits](extension-packages.md#load-edits-to-a-local-package) after the fix, then
+search for the qualified name with `apropos("vis-greeter/")`. A
+[local skill](skills.md#where-vis-looks) with that name wins. See
+[which bundled skills Vis rejects](extension-packages.md#bundled-skills).
 
 ## Registration works but the call fails
 
-Read `doc(name)`, then call the tool. Dependencies and native libraries must work in the trusted
-session worker. Success in the registration worker or in your development environment does not
-prove that. Read the returned error and the [execution
-boundary](extension-api.md#filesystem-and-processes).
+Read `doc(name)` and call the tool from a session. Registration and local tests do not prove that
+dependencies or native libraries work in the trusted session worker. Read the returned error and
+check [filesystem and process access](extension-api.md#filesystem-and-processes).
 
-[Forms](human-input.md) and [live views](live-views.md) need a calling session in Vis. Do not
-open them from registration or from a passive provider callback. Test a cancellation, an
-unavailable UI, and a successful response.
+[Forms](human-input.md) and [live views](live-views.md) need a calling session. Do not open them at
+registration or from a passive provider callback. Test cancellation, an unavailable UI, and a
+successful response.
 
 ## Live-view updates
 
 | Symptom | What to do |
 | --- | --- |
-| A status still shows its previous detail | Pass `detail=""` to `.set(...)` to clear it. If you omit `detail`, the old detail stays. |
-| A layout builder raises `ValueError` for missing children | Add the container when its first child is available. |
-| A new node appears beside a container and not inside it | Use the id of a child in `view.add(node, after=...)`. `after` names a sibling, not a destination container. |
+| A status still shows its previous detail | Pass `detail=""` to `.set(...)`. Omitting `detail` keeps its old value |
+| A layout builder raises `ValueError` for missing children | Add the container when you have its first child |
+| A new node appears beside a container and not inside it | Pass a child's ID to `view.add(node, after=...)`. `after` names the sibling that precedes the new node. A container ID places the new node beside that container, not inside it |
 
-For examples, read [status updates](live-views.md#nodes) and [dynamic
-layouts](live-views.md#layout-and-text).
+See examples of [status updates](live-views.md#nodes) and
+[dynamic layouts](live-views.md#layout-and-text).
 
 ## See also
 
-- For load locations and dependency modes, read [Installing and sharing
-  extensions](extension-packages.md).
-- For project environments and editable imports, read [Using an existing Python
-  project](extension-development.md).
-- For exact declaration and callback contracts, read [Extension API](extension-api.md).
+- To check load locations and dependency modes, read
+  [Installing and sharing extensions](extension-packages.md).
+- To set up editable imports, read [Using an existing Python project](extension-development.md).
+- To check declaration and callback contracts, read [Extension API](extension-api.md).

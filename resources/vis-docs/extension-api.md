@@ -1,7 +1,7 @@
 # Extension API
 
-Declare tools, commands, and callbacks with one `Extension` object. Use the same Python API
-inside a callback that you use in a script connected to Vis.
+`Extension` registers Python tools, commands, and callbacks with Vis. Callbacks use the same
+SDK as scripts [connected to Vis](python-sdk.md).
 
 ## When to use
 
@@ -19,18 +19,16 @@ Vis sets these globals in extension entry files and in `py3`:
 
 | Global | Meaning |
 |---|---|
-| `VIS_VERSION` | Version of the loaded Vis build. |
-| `VIS_SHA_RELEASE` | Commit of the build, or `None` if unavailable. A local build can include `-dirty`. |
-| `VIS_PYTHON_RUNTIME_VERSION` | Version of the embedded Python runtime library, not the CPython version. |
-| `VIS_PYTHON_SDK_VERSION` | Version of the SDK that the engine bundles. |
-
-The version can be `dev` in a source build. Installing a different version with pip does not change the bundled SDK.
+| `VIS_VERSION` | Loaded Vis version. A source build can report `dev`. |
+| `VIS_SHA_RELEASE` | Build commit, or `None` if unknown. A local build can include `-dirty`. |
+| `VIS_PYTHON_RUNTIME_VERSION` | Embedded Python runtime library version, not CPython's version. |
+| `VIS_PYTHON_SDK_VERSION` | SDK version bundled with the engine. A pip install does not change it. |
 
 ## Registration
 
-Put one `Extension` at module level. Vis finds it when it loads the module.
-`errors.ExtensionNotFound` means the module has no declaration. `errors.AmbiguousExtension` means it has more than one.
-A package can also expose the object as an entry point in `vis.extensions`, such as `my_package.extension:ext`.
+Vis looks for one module-level `Extension` at load time. A package can expose the object through
+an entry point in `vis.extensions`, such as `my_package.extension:ext`. See [Errors](#errors)
+if Vis doesn't find the declaration or finds more than one.
 
 ```python
 import logging
@@ -46,39 +44,38 @@ def quantity(part: str) -> int:
     return {"gear": 12}.get(part, 0)
 ```
 
-`Extension(name, *, description, ...)` also accepts `version`, `prompt`, `env`, `activation`, `kind`,
-`prompt_audience`, and `ctx`. Declarations do not run your callback at import time.
-For a provider or network filter, use `ext.provider(...)` or `ext.network_filter`.
-Read [Provider extensions](provider-extensions.md) for the provider contract.
+`Extension(name, *, description, ...)` also accepts `version`, `prompt`, `env`, `activation`,
+`kind`, `prompt_audience`, and `ctx`. Registration does not run callbacks at import time.
+Use `ext.network_filter` to declare a network filter. To declare a provider with `ext.provider(...)`,
+read [Provider extensions](provider-extensions.md).
 
 ### Provider authoring records
 
-Import `providers` to declare custom model services with `ext.provider`. Its records describe
-provider callbacks. They are separate from the `types` records read from the gateway.
+The `providers` records describe callbacks for model services you register with `ext.provider`.
+These differ from the `types` records that the SDK builds from gateway responses.
 
 | Names | Purpose |
 |---|---|
 | `providers.ProviderPreset`, `providers.ProviderAPIStyle` | Endpoint, request format, and default models. |
-| `providers.ProviderCredential`, `providers.ProviderStatus`, `providers.ProviderError` | Credential, status, and error records. |
-| `providers.ProviderModel` | Model name, capabilities, and metadata. |
+| `providers.ProviderCredential`, `providers.ProviderStatus`, `providers.ProviderError` | Credentials, status, and errors. |
+| `providers.ProviderModel` | Name, capabilities, and metadata. |
 | `providers.ProviderLimits`, `providers.ProviderLimit`, `providers.ProviderLimitWindow` | Usage report, limit row, and reset window. |
-| `providers.ProviderLimitKind`, `providers.ProviderLimitPrecision`, `providers.ProviderLimitScope`, `providers.ProviderLimitSource`, `providers.ProviderLimitStatus` | Usage report and limit row values. |
-| `providers.ProviderWindowKind`, `providers.ProviderWindowUnit` | Reset window values. |
+| `providers.ProviderLimitKind`, `providers.ProviderLimitPrecision`, `providers.ProviderLimitScope`, `providers.ProviderLimitSource`, `providers.ProviderLimitStatus` | Values in usage reports and limit rows. |
+| `providers.ProviderWindowKind`, `providers.ProviderWindowUnit` | Values in reset windows. |
 
 ### Editor types
 
-Install `vis-agent` in your editor's Python environment. Match the SDK version to the engine version.
-Use [Python SDK basics](python-sdk.md#install-the-sdk) to set up the environment.
-For a beta, pin the exact `VIS_PYTHON_SDK_VERSION` in your development environment.
-For a source build, install `packages/vis-agent` from the same checkout.
+[Install `vis-agent`](python-sdk.md#install-the-sdk) in your editor's Python environment. Match
+the SDK to the engine. For a beta, pin the exact `VIS_PYTHON_SDK_VERSION`. For a source build, install `packages/vis-agent` from
+the same checkout.
 
-After a Vis upgrade, run `uv lock --upgrade-package vis-agent` and `uv sync` to update the editor types.
-Use `vis-agent doctor` to check for a version mismatch.
+After a Vis upgrade, run `uv lock --upgrade-package vis-agent`, then `uv sync`. Run
+`vis-agent doctor` to check for a version mismatch.
 
 ## Settings
 
-Use `ext.setting(name, *, label, default, ...)` and keep the returned `Setting`.
-`Setting.get()` reads the current value in a bound call. `types.Setting` is the gateway record, not the declaration.
+`ext.setting(name, *, label, default, ...)` returns a `Setting`. `Setting.get()` reads the value in
+a bound call. `types.Setting` is the record the gateway returns.
 
 ```python
 include_details = ext.setting("include_details", label="Include details", default=False)
@@ -89,60 +86,70 @@ def report() -> str:
     return "12 gears in stock" if include_details.get() else "Inventory available"
 ```
 
-For a choice, pass `type="choice"` and `choices`. The `scopes` option limits where a person can set the value.
-Use `description` for help and `parent` to group related settings. Pass `is_secret=True` for a secret value.
-If you supply `on_change`, it receives the old value, the new value, and the scope.
-See [Configuration API](configuration-api.md) for settings that a script manages through the gateway.
+| Option | Meaning |
+| --- | --- |
+| `type="choice"` and `choices` | List of allowed choices. |
+| `scopes` | Where a person can set the value. |
+| `description` | Help text. |
+| `parent` | Group for related settings. |
+| `is_secret=True` | Marks a secret value. |
+| `on_change` | Callback that receives the old value, new value, and scope. |
+
+To change settings through the gateway, use the [Configuration API](configuration-api.md).
 
 ## Tools
 
-`@ext.tool` exports a function. Use `name` to change its exported name.
-Use `is_hidden=True` to hide it from the normal catalog. Use `detachable=False` to keep it attached to the call.
-Use `tag` to tell Vis if the tool observes state or changes it. A tag does not give permission.
+`@ext.tool` exports a function. `ext.expose(obj, name=...)` exports a namespace of methods.
+Set metadata for individual exported methods with `@ext.method(...)`.
 
-For a namespace of methods, use `ext.expose(obj, name=...)`. Place `@ext.method(...)` on the exported methods
-whose metadata you need to change.
+| Option | Effect |
+| --- | --- |
+| `name` | Changes the exported name. |
+| `is_hidden=True` | Hides the tool from the normal catalog. |
+| `detachable=False` | Keeps the tool attached to the call. |
+| `tag` | Describes the effect. See [when to tag a tool](extension-design.md#choose-a-useful-tool-boundary). |
 
 ## Tool contracts
 
-Use type annotations on each argument and on the return value. Use a docstring to say what a caller gets.
-A dataclass can describe a record. Use typed item fields instead of untyped lists or dictionaries.
+Annotate each argument and the return value. Use a dataclass for a record, and specify the item
+types in lists and dictionaries. Read how to [write a tool docstring](extension-design.md#describe-structure-once).
 
 ### Catalog records
 
-`types.Catalog(ext)` reads an extension's tool declarations without calling the tools.
-`types.ToolSpec`, `types.NamespaceSpec`, and `types.HelpDocument` describe tools, groups, and help.
-`types.FieldSpec`, `types.ParameterSpec`, and `types.TypeSpec` describe values and their fields.
-`types.ToolTag` identifies an observation or a mutation. `types.JSONInput` describes data that
-can convert to JSON. `types.JSONValue` describes data that is already JSON.
+`types.Catalog(ext)` reads declarations without calling the tools. See the [catalog example](extension-design.md#typed-catalog-and-generated-help)
+for lookups and tests.
+
+| Names | Purpose |
+| --- | --- |
+| `types.ToolSpec`, `types.NamespaceSpec`, `types.HelpDocument` | Tools, namespaces, and help. |
+| `types.FieldSpec`, `types.ParameterSpec`, `types.TypeSpec` | Fields, parameters, and types. |
+| `types.ToolTag` | Identifies an observation or mutation. |
+| `types.JSONInput`, `types.JSONValue` | Data that can convert to JSON and data that is already JSON, respectively. |
 
 ### Compact model schemas
 
-In the sandbox, use `tool.contract` to read the full argument and return metadata.
-`doc()` shows the signature, parameter defaults, effect tag, and description. It shows each shared record schema once.
-The generated **Model schemas** section has a limit of 2,048 characters. The limit does not change the contract.
-Use the `parameters` and `returns` fields of `tool.contract` for types that do not fit in the display.
+In the sandbox, `tool.contract` holds the full argument and return metadata. `doc()` shows the
+signature, defaults, tag, and description. Its **Model schemas** section shows shared schemas once
+and stops at 2,048 characters. Read `parameters` and `returns` in `tool.contract` for the full types.
 
 ### Supported types and unresolved annotations
 
-The tool contract describes dataclasses, unions, named literals, tuples, and common containers.
+Contracts describe dataclasses, unions, named literals, tuples, and common containers.
 `tuple[T, ...]` has one item type and `variadic: true`. A fixed-length tuple keeps each item type.
-A recursive record uses a reference. `Name (opaque)` means Vis knows the class but not its fields.
-`Name (unresolved)` means Vis could not resolve the annotation safely.
+Vis describes a recursive record by reference.
 
-For a result class or forward reference, define the class at module level.
-Add `from __future__ import annotations` to package modules that export tools.
+`Name (opaque)` means Vis knows the class but not its fields. `Name (unresolved)` means Vis could
+not resolve the annotation safely. Define result classes and any classes named in forward references at module level. Add `from __future__ import annotations` to package modules that export tools.
 
 ### Defaults and introspection
 
-A signature default is the value a caller gets when it leaves out that argument.
-Do not read a secret or perform work in a signature default. Resolve the value in the callback.
-Check the published catalog with `doc()` to verify the arguments and result.
+`doc()` shows the published arguments and result. Resolve secrets and do work in the callback,
+not in signature defaults. See [how Vis displays defaults](extension-design.md#document-default-behavior).
 
 ### Field-backed sequences
 
-Mark one list or tuple field with `types.Items`. Iteration, indexing, slices, and `len()` then use that field
-when a caller reads the result in the Python sandbox. The other fields stay available by name.
+Mark one list or tuple field with `types.Items`. In the sandbox, iteration, indexing, slices, and
+`len()` use that field. Callers can still read the other fields by name.
 
 ```python
 from dataclasses import dataclass
@@ -162,26 +169,23 @@ def stock() -> Stock:
 
 ### Activity presentation
 
-Set `activity=activity.Activity(...)` on `@ext.tool` or `@ext.method`.
-Use a label to describe the operation. A `render` callback can return an `activity.ActivityPresentation`
-with a headline, a summary, and content. To replace the presentation while the tool runs, call `activity.publish`.
-The tool result stays separate from the presentation.
+Set `activity=activity.Activity(...)` on `@ext.tool` or `@ext.method`. Give the operation a label.
+The `render` callback can return an `activity.ActivityPresentation` with a headline, summary, and
+content. Call `activity.publish` to replace the presentation during the call. Neither changes the
+tool's return value.
 
-**Author a presentation.** `activity.Activity`, `activity.ActivityPresentation`, `activity.ActivitySection`,
-`activity.ActivityBlock`, `activity.ActivityText`, `activity.ActivityHeading`,
-`activity.ActivityMarkdown`, `activity.ActivityCode`, `activity.ActivityDiff`,
-`activity.ActivityTable`, `activity.ActivityFile`, `activity.ActivityImage`,
-`activity.ActivityVideo`, `activity.ActivityAudio`, `activity.ActivityProgress`,
-`activity.ActivityTerminal`, `activity.ActivityTerminalLine`, `activity.ActivityTally`,
-`activity.ActivityTallySegment`, `activity.ActivityCompare`, `activity.ActivityCompareRow`,
-`activity.ActivitySteps`, `activity.ActivityStep`, `activity.ActivityBadge`,
-`activity.ActivityBadgeItem`.
+| Records | What you build |
+| --- | --- |
+| `activity.Activity`, `activity.ActivityPresentation`, `activity.ActivitySection`, `activity.ActivityBlock` | Declarations, presentations, and blocks. |
+| `activity.ActivityText`, `activity.ActivityHeading`, `activity.ActivityMarkdown`, `activity.ActivityCode`, `activity.ActivityDiff`, `activity.ActivityTable` | Text and structured output. |
+| `activity.ActivityFile`, `activity.ActivityImage`, `activity.ActivityVideo`, `activity.ActivityAudio` | Files and media. |
+| `activity.ActivityProgress`, `activity.ActivityTerminal`, `activity.ActivityTerminalLine`, `activity.ActivityTally`, `activity.ActivityTallySegment` | Progress, terminal output, and counts. |
+| `activity.ActivityCompare`, `activity.ActivityCompareRow`, `activity.ActivitySteps`, `activity.ActivityStep`, `activity.ActivityBadge`, `activity.ActivityBadgeItem` | Comparisons, steps, and badges. |
 
-An Activity block and the [component](components.md) of the same name look the same in each
-client. A test run is a good example. Show the counts as `ActivityTally`, and give each failing test
-its own `ActivitySection`. Put the outer test names in `trail`, which shows them dim before the
-headline, at most 8 names. Show the expected and actual values as `ActivityCompare`. Give
-`ActivityCode` a `start_line` and `marks` to show line numbers and to mark the failing line.
+An Activity block looks like the [component](components.md) with the same name in each client.
+For a test run, put counts in `ActivityTally` and each failed test in an `ActivitySection`.
+`trail` shows up to 8 outer test names in dim text before the headline. Use `ActivityCompare` for
+expected and actual values. Set `start_line` and `marks` on `ActivityCode` to number and mark lines.
 
 ```python
 from blockether.vis import activity
@@ -201,30 +205,31 @@ activity.ActivityPresentation(
 )
 ```
 
-**Read a receipt.** `activity.ActivityReceipt`, `activity.ActivityArgumentGroup`, `activity.ActivityCounts`,
+Receipt records are `activity.ActivityReceipt`, `activity.ActivityArgumentGroup`, `activity.ActivityCounts`,
 `activity.ActivityDiffLine`, `activity.ActivityEvidence`, `activity.ActivityGroup`,
-`activity.ActivityProjection`, `activity.ActivityResource`, `activity.ActivityRow`.
+`activity.ActivityProjection`, `activity.ActivityResource`, and `activity.ActivityRow`.
 
 ### Link receipts for one operation
 
-Pass the same resource ID when several tools report on one operation. A program can read receipts later with
+Pass the same resource ID when several tools report on one operation. Read their receipts through
 the [Sessions API](sessions-api.md#read-activity-history).
 
 ### Report checks and outside effects
 
-State what you checked and what you changed. Put outcomes and evidence in the presentation, not only in logs.
-Use [Extension design](extension-design.md#design-the-activity-with-the-tool) to choose the content.
+Show the result and evidence of each check or change in the Activity.
+See [how to choose what an Activity shows](extension-design.md#design-the-activity-with-the-tool).
 
 ## Prompts and discovery
 
-Use `prompt` to tell the agent when to use your tools. A prompt does not make a tool available by itself.
-Use an activation callback to decide when the extension applies. Use `ctx` to contribute session context.
-Do not put credentials in prompts or in context that the model sees.
+`prompt` tells the agent when to use a tool but does not make it available. An activation callback
+controls when the extension applies. `ctx` adds session context. Keep credentials out of prompts
+and context that the model sees.
 
 ## Slash commands
 
-Use `@ext.slash(name, description=..., usage=..., saveable=False)`. The callback receives the argument text.
-Return text or use `slash.ok(text, body=None, data=None)` and `slash.error(text, body=None, data=None)`.
+`@ext.slash(name, description=..., usage=..., saveable=False)` registers the command. When someone
+runs it, Vis passes the argument text to the callback.
+Return text, `slash.ok(text, body=None, data=None)`, or `slash.error(text, body=None, data=None)`.
 
 ```python
 from blockether.vis import slash
@@ -236,41 +241,44 @@ def stock_command(args: str):
 
 ## Automations
 
-Use `@ext.automation(key, triggers=..., name=..., description=..., session="temporary", push=True, enabled=True)`.
-Vis calls the function in the session of the run. If a callback calls a model, the model call can cost money.
-See [Automations](automations.md) for trigger and target rules.
+`@ext.automation(key, triggers=..., name=..., description=..., session="temporary", push=True, enabled=True)`
+registers the callback. When the automation runs, Vis calls it in the run's session. A model call
+from the callback can cost money. See the
+[automation trigger and target rules](automations.md).
 
 ## Key bindings
 
-Use `ext.keybinding(key, command=..., label=..., group=...)` to bind a slash command.
-For a terminal action, pass `action` instead of `command`.
-For a Python callback, use `@ext.keybinding(key, label=..., group=...)`.
-Use [Sessions API](sessions-api.md#read-the-key-bindings) to list and run bindings from a script.
+| Target | Declaration |
+| --- | --- |
+| Slash command | `ext.keybinding(key, command=..., label=..., group=...)` |
+| Terminal action | Pass `action` instead of `command`. |
+| Python callback | `@ext.keybinding(key, label=..., group=...)` |
+
+To list or run bindings from a script, use the [Sessions API](sessions-api.md#read-the-key-bindings).
 
 ## Session apps
 
-Use `@ext.app(placement="session", key=..., title=...)` to add an app to each eligible session.
-You can also pass `icon`, `surfaces`, or `roles`. In the callback, create the view with `View.open`.
-See [Live views](live-views.md) for the view lifecycle and component options.
+`@ext.app(placement="session", key=..., title=...)` adds an app to each eligible session. Optional
+fields are `icon`, `surfaces`, and `roles`. Open the view with `View.open` in the callback. See the
+[view lifecycle and component options](live-views.md).
 
 ## Global apps
 
-Use `@ext.app(placement="global", key=..., title=...)` for an app outside a session.
-Open the callback's view with `View.open(..., placement="global", key=...)`.
-A global callback does not have a default session.
+`@ext.app(placement="global", key=..., title=...)` adds an app outside a session. Open its view
+with `View.open(..., placement="global", key=...)`. The callback has no default session.
 
 ## Signals between processes
 
-`types.Subscription` has the subscription ID, topic pattern, and a `close()` method.
-
 `events.publish(topic, data=None, *, scope="session")` delivers a JSON value to subscribers.
-`events.subscribe(pattern, *, scope="session")` gives an iterator of `events.Signal` records.
-Use the same scope on both sides. `scope="global"` selects messages across sessions.
-Close the iterator when your program stops listening.
+`events.subscribe(pattern, *, scope="session")` returns a `types.Subscription` that yields `events.Signal` records.
+The subscription holds its ID and topic pattern and has a `close()` method.
+Close the iterator when you stop listening.
 
-Join topic words with `.`. In a pattern, `*` matches one word and a final `#` matches zero or more words.
-A topic or pattern can have at most 200 characters. Its data must fit in 64 KiB of UTF-8 JSON.
-The gateway keeps signals in memory and does not replay them.
+Match the scope on both calls. Use `scope="global"` to send across sessions. The gateway keeps
+signals in memory and does not replay them.
+
+Join words with `.`. A pattern's `*` matches one word, and a final `#` matches zero or more.
+A topic or pattern allows up to 200 characters. The data must fit in 64 KiB of UTF-8 JSON.
 
 ```python
 from contextlib import closing
@@ -283,43 +291,39 @@ with closing(events.subscribe("inventory.*", scope="global")) as signals:
 ```
 
 From another bound process with the same owner, call `events.publish("inventory.changed", {"part": "gear"}, scope="global")`.
-The reader exits after the first matching signal.
+The reader exits after the first match.
 
 ## Op hooks
 
-Use `@ext.hook(when="before", op=...)` or `@ext.hook(when="after", op=...)`.
-Use one operation name or a sequence of names. An operation is `py3`, the name of a tool of the
-session, the name of a handle of a door, or the gate `fs_access`. `py3` runs when the whole block
-returns. An after hook with `is_async=True` does not delay the result. A hook receives the
-operation record with `op` and `args`.
+Register `@ext.hook(when="before", op=...)` or `@ext.hook(when="after", op=...)` with one operation or
+sequence. Use `py3`, a session tool name, a door handle name, or the `fs_access` gate. The callback
+receives a record with `op` and `args`. An after hook with `is_async=True` does not delay the result.
 
-A `py3` after hook runs after the whole block, and it sees the writes that are on disk when it
-runs. A child process that the block started can still write after that moment. A cancelled block
-runs no after hook.
+A `py3` after hook runs when the whole block returns and sees writes already on disk. A child
+process can still write after the hook runs. If the block is cancelled, Vis skips the after hook.
 
-Return `hooks.block(reason, hint=...)` from a before hook to refuse the operation.
-Use `hooks.repair(source, notes=...)` to supply replacement source with a list of reasons.
-These replies need an active callback.
+Return `hooks.block(reason, hint=...)` from a before hook to refuse the operation. Use
+`hooks.repair(source, notes=...)` to supply replacement source and a list of reasons. Both
+replies need an active callback.
 
 ### Ask before a path is used
 
-Register a before hook with `op="fs_access"` to refuse a path. Its arguments are `operation` and
-`path`. `operation` is `file-read` or `file-write`, never a tool name.
+Register a before hook with `op="fs_access"`. The arguments are `operation` and `path`.
+`operation` is `file-read` or `file-write`, not a tool name.
 
-Vis asks this gate for every file read and file write. The reader is a tool such as `show`, `grep`,
-`ls` or `attach`, or a route of the filesystem API. The writer is a tool such as `edit`. An
-`open(path, "w")` inside a Python block stays bounded by the sandbox roots, and the gate does not
-see it.
+Vis asks the gate before reads through `show`, `grep`, `ls`, `attach`, or a filesystem API route,
+and before writes through tools such as `edit`. The gate does not see `open(path, "w")` inside a
+Python block. Sandbox roots still limit those writes.
 
 ### Add environment variables to a tool call
 
-Return `hooks.env(variables)` from a before hook to add environment variables to that call.
-Use `context.call_env()` to read them. A `None` value removes an inherited variable.
+A before hook can return `hooks.env(variables)` to add variables to the call. Read them with
+`context.call_env()`. Set a value to `None` to remove an inherited variable.
 
 ## Durable state
 
-Use `state.get(key, default=None)` and `state.set(key, value)` to store JSON values under your owner name.
-The gateway keeps the values across restarts. Extension state and script state are separate.
+The gateway stores JSON values under your owner name across restarts. Extensions and scripts
+have separate state. The basic calls are `state.get(key, default=None)` and `state.set(key, value)`.
 
 | Operation | Result |
 |---|---|
@@ -334,120 +338,126 @@ The gateway keeps the values across restarts. Extension state and script state a
 
 ## Logging and notifications
 
-Use `logging.getLogger(__name__)` for diagnostics. Vis installs a logging handler for extension workers.
-Use `notify.info`, `notify.success`, `notify.warn`, or `notify.error` for a message a person must see.
-Each takes `text`, with optional `title`, `duration_ms`, `notice_id`, and `scope`.
-Reuse a `notice_id` to replace a notification. Use `scope="global"` for all open sessions.
+Vis installs a handler on extension workers for logs from `logging.getLogger(__name__)`.
+To show a message to a person, use `notify.info`, `notify.success`, `notify.warn`, or `notify.error`.
+Each takes `text` and optional `title`, `duration_ms`, `notice_id`, and `scope`. Reuse a `notice_id`
+to replace the message. Use `scope="global"` for all open sessions.
 
 ## Asking the human and showing live work
 
-Use `hitl.ask(title, *nodes, **options)` to ask a question and wait for the person's response.
-The `hitl.Answer`, also available as `types.Answer`, is false when the person did not submit.
-Read the values with `answer.values`. For passwords, use a secret field and read its value with `answer.reveal(name)`.
+| Call | Behavior |
+| --- | --- |
+| `hitl.ask(title, *nodes, **options)` | Waits for a [form answer](human-input.md). |
+| `View.open(title, *nodes, on_event=...)` | Opens a [live view](live-views.md) without waiting for a form answer. |
+| `view.update(*nodes)` | Replaces the view's contents. |
+| `view.close()` | Closes the view when work ends. |
 
-Use `View.open(title, *nodes, on_event=...)` to open a view without waiting for a form answer.
-Use `view.update(*nodes)` to replace its contents. Close the view with `view.close()` when the work ends.
-Use `ui` to build nodes and `ui.limit` to read their limits. See [Components](components.md) for fields.
+`hitl.Answer` is also available as `types.Answer`. See [The answer](human-input.md#the-answer)
+for submission status, field values, and how to reveal secrets.
 
 ### Component lookup
 
-Build components with `ui` and pass the results to `hitl.ask` or `View.open`.
-[Components](components.md) describes the accepted fields and their limits.
+`ui` builds nodes for forms and live views. `ui.limit` reports bounds. The [component reference](components.md)
+lists the common builders and their fields. The SDK also exports these builders:
 
-**Text and layout.** `ui.heading`, `ui.paragraph`, `ui.plaintext`, `ui.code`, `ui.link`, `ui.divider`, `ui.flex`,
-`ui.grid`, `ui.section`, `ui.collapsible`, `ui.dialog`, `ui.menu`, `ui.card`.
-
-**Input and actions.** `ui.button`, `ui.password`, `ui.multiline`, `ui.select`, `ui.toggle`, `ui.checkbox`,
-`ui.slider`, `ui.datetime`, `ui.otp`.
-
-**Status and data.** `ui.status`, `ui.progress`, `ui.stat`, `ui.steps`, `ui.timeline`, `ui.badge`, `ui.listing`,
-`ui.chart`, `ui.output`, `ui.table`, `ui.diff`, `ui.spinner`, `ui.tally`, `ui.compare`.
-
-**Media.** `ui.image`, `ui.media`, `ui.picture`.
-
-**Apps and interactive layouts.** `ui.app`, `ui.thread`, `ui.scene`, `ui.canvas`, `ui.board`, `ui.limit`.
+| Kind | Builders |
+| --- | --- |
+| Output and media | `ui.diff`, `ui.image`, `ui.media`, `ui.picture` |
+| Apps and interactive layouts | `ui.app`, `ui.thread`, `ui.scene`, `ui.canvas`, `ui.board` |
 
 ## Environment
 
-List required variables in `Extension(..., env=[...])`. Vis resolves them when it loads the extension.
-Read an environment variable with `context.env(name, default=None)`.
-`context.provider()` reports the provider for the current call, if there is one.
-`context.is_detached()` tells a callback if it has detached from its turn.
+Vis resolves required variables from `Extension(..., env=[...])` at load time.
 
-Use `secrets.reveal(handle)` to read the secret that a form returned. Use `secrets.forget(handle)` to remove
-its cached value. Use `secrets.write_file(path, text)` to write a private file on the machine that calls it.
-Do not copy secret values into logs, tool results, or notifications.
+| Call | Result |
+| --- | --- |
+| `context.env(name, default=None)` | Environment variable or the default. |
+| `context.provider()` | Provider of the current call, if any. |
+| `context.is_detached()` | Whether the callback has detached from its turn. |
+| `context.routes()` | Low-level `Routes` of the current client binding. |
+| `aio.context.routes()` | Async routes for an async callback. |
 
-`context.routes()` gives you the low-level `Routes` of the current client binding.
-Use `aio.context.routes()` to get async routes in an async callback. Prefer a named SDK operation when available.
+Prefer named SDK operations to low-level routes when available. Keep secrets out of logs, tool
+results, and notifications. The SDK provides these secret operations:
+
+| Call | Effect |
+| --- | --- |
+| `secrets.reveal(handle)` | Reads a secret returned by a form. |
+| `secrets.forget(handle)` | Removes a secret's cached value. |
+| `secrets.write_file(path, text)` | Writes a private file on the machine that calls it. |
 
 ## Workspace root
 
-`context.workspace_root()` returns the current workspace as a `pathlib.Path`.
-`context.workspace_files()` returns the files that Git sees in that workspace. It returns `None` if the backend cannot read local Git data.
-Use `fs` for files in the workspace of an explicit session.
+`context.workspace_root()` returns the workspace as a `pathlib.Path`. `context.workspace_files()`
+returns the files Git sees, or `None` if the backend cannot read local Git data. Use `fs` for an
+explicit session's workspace.
 
 ## Project root
 
-`context.project_root()` returns the path of the project that owns the extension. It can differ from
-`context.workspace_root()` in a workspace that includes more than one repository.
+`context.project_root()` returns the path of the project that owns the extension. In a workspace
+with several repositories, the project root can differ from `context.workspace_root()`.
 
 ## Python environment
 
-`python.environment()` reports the project's Python environment setting.
-`python.dependency_sync()` reports its dependency sync setting.
-`python.runtime()` gives you the commands for Python and `uv`. Use `runtime.python(*args, shared=True)`
-or `runtime.uv(*args, shared=True)` to build the argument list for the shared environment.
+`python.environment()` and `python.dependency_sync()` report the project's Python environment and
+dependency sync settings. `python.runtime()` gives you commands for Python and `uv`. Build the
+shared environment's argument lists with `runtime.python(*args, shared=True)` or `runtime.uv(*args, shared=True)`.
 
 ## Find and read sessions
 
-`Session.current()` finds the session bound to the callback. `Session.list` searches or lists sessions.
-`Session.get` gets a handle for an ID. Read [Sessions API](sessions-api.md) to inspect the session and its turns.
+`Session.current()` returns the session bound to the callback. `Session.list` searches or lists
+sessions. `Session.get` returns a handle for an ID. The [Sessions API](sessions-api.md) reads session
+and turn records.
 
 ## Create and control sessions
 
-Use `Session.create(provider=..., model=..., group=...)` to create a session.
-Use `Session.run` on the handle to send a request and wait for the result. A turn can cost model tokens.
-Some operations need owner or gateway permissions that an extension does not have.
+`Session.create(provider=..., model=..., group=...)` creates a session. On its handle, `Session.run`
+sends a request and waits for the result. A turn can cost model tokens. Some operations need owner
+or gateway permissions that the extension doesn't have.
 
 ## Call other session tools
 
-Call `tools.inventory.quantity("gear")` to use a tool that the session already has.
-For a namespace known only at runtime, use `tools.get("inventory")`.
-For an exact tool name, use `tools.call("inventory.quantity", ("gear",), {})`.
-`tools.bash(command, wait=seconds)` calls the session's `bash` tool and returns an SDK Future.
-Use `handle.result(timeout=seconds)` to wait for the SDK Future. The sandbox handle uses
+| Call | Effect |
+| --- | --- |
+| `tools.inventory.quantity("gear")` | Calls a tool the session already has. |
+| `tools.get("inventory")` | Gets a namespace by name at runtime. |
+| `tools.call("inventory.quantity", ("gear",), {})` | Calls a tool by exact name. |
+| `tools.bash(command, wait=seconds)` | Calls the session's `bash` tool and returns an SDK Future. |
+
+Use `handle.result(timeout=seconds)` to wait for the SDK Future. A sandbox handle uses
 [`wait`](python-sandbox.md#bash-results) instead.
 
 ## Attachments
 
-`types.AttachmentFigure` and `types.AttachmentImage` describe attachment source types.
-
-Use `Attachment.publish(source, ...)` to publish output from the current callback.
-Use `Attachment.upload(content, filename=..., media_type=..., session=...)` to stage bytes for a later turn.
-Read the [Sessions API](sessions-api.md#read-the-files-of-a-turn) to list and read the files of a turn.
+`types.AttachmentFigure` and `types.AttachmentImage` describe source types. `Attachment.publish(source, ...)`
+publishes output from the current callback. `Attachment.upload(content, filename=..., media_type=..., session=...)`
+stages bytes for a later turn. The [Sessions API](sessions-api.md#read-the-files-of-a-turn) lists and reads a turn's files.
 
 ## Filesystem and processes
 
-File operations accept a path relative to the session workspace. Pass `session=` to select a different session.
-The engine checks the session's access policy. Review the policy before you write or remove a file.
+File paths are relative to the session workspace. Pass `session=` to use a different session.
+Check the session's access policy before you write or remove files. The engine enforces it.
 
 | Operation | Result |
 |---|---|
-| `fs.read`, `fs.read_text` | Read bytes or text. `fs.read_text` uses UTF-8 by default. |
+| `fs.read`, `fs.read_text` | Read bytes or text. `fs.read_text` defaults to UTF-8. |
 | `fs.write` | Write bytes or text. Pass `append=True` to append. |
 | `fs.list` | List directory entries. |
 | `fs.copy`, `fs.move` | Copy or move a file. |
 | `fs.remove`, `fs.mkdir` | Remove a path or create a directory. |
-| `fs.stat`, `fs.exists` | Read path metadata or check whether a path exists. |
+| `fs.stat`, `fs.exists` | Read metadata or check for a path. |
 
-`Bash(command, ...)` starts the process. Set `is_jailed=True` to apply the session's jail to the process.
-Use `Bash.wait(timeout=...)` to get a `types.BashResult`, or `Bash.poll()` to check for one without waiting.
-A timeout on `Bash.wait` does not stop the process. Set the constructor's timeout to limit the command itself.
+`Bash(command, ...)` starts a process. Set `is_jailed=True` to apply the session's jail. Set the
+constructor's timeout to limit the process itself. A timeout on `Bash.wait` only stops the wait.
 
-Use `Bash.logs(offset=...)` to read a `types.BashLogPage`. Use `Bash.type(text)` to send input.
-Use `Bash.stop()` to stop the process. Both `Bash.type()` and `Bash.stop()` return a `types.BashStatus`.
-Use `Bash.list()` and `Bash.attach(id)` to find or reuse a handle.
+| Call | Effect |
+| --- | --- |
+| `Bash.wait(timeout=...)` | Waits for a `types.BashResult`. |
+| `Bash.poll()` | Checks for a result without waiting. |
+| `Bash.logs(offset=...)` | Returns a `types.BashLogPage`. |
+| `Bash.type(text)` | Sends input and returns a `types.BashStatus`. |
+| `Bash.stop()` | Stops the process and returns a `types.BashStatus`. |
+| `Bash.list()` and `Bash.attach(id)` | Find or reuse a handle. |
 
 ```python
 from blockether.vis import Bash
@@ -457,7 +467,7 @@ result = shell.wait(timeout=15)
 print(result.out)
 ```
 
-In a program with `AsyncClient`, use `aio.Bash`. Await the handle's operations:
+With `AsyncClient`, use `aio.Bash` and await the handle's operations:
 
 ```python
 from blockether.vis import aio
@@ -470,20 +480,19 @@ async def read_status():
 
 ### Toolchain grants
 
-Use `ext.grant(path, mode="read", reason=...)` to request access to a host path for jailed child processes.
-Use `mode="read_write"` only when the tool must write to the path. See [Jail](jail.md) for the approval rules.
+`ext.grant(path, mode="read", reason=...)` requests access to a host path for jailed child processes.
+Use `mode="read_write"` only if a tool must write there. See the [approval rules](jail.md).
 
 ### Background work and reload
 
-Use `context.run_in_thread(fn, *args)` when a worker thread must inherit the current Vis binding.
-An `asyncio` task inherits that binding when you start it. Do not use a callback's bound context after the callback ends.
-Reload can restart workers. Save durable data separately from a running task.
+`context.run_in_thread(fn, *args)` passes the current Vis binding to a worker thread. An `asyncio`
+task inherits the binding when you start it. Do not use the binding after the callback returns.
+Reload can restart workers, so store durable data apart from running tasks.
 
 ## Async operations
 
-Import `aio` for async twins in an async callback. Use `async for` for streams.
-Ordinary UI builders and declaration decorators do not need `await`.
-Use `AsyncAgent` to run an embedded agent with the async API.
+Import `aio` for async calls and use `async for` for streams. UI builders and declaration decorators
+do not need `await`. `AsyncAgent` runs an embedded agent with the async API.
 
 ```python
 from blockether.vis import aio
@@ -496,14 +505,17 @@ async def has_inventory() -> bool:
 
 ## Test without a gateway
 
-Use `testing.LocalBackend` to bind a test to in-memory state. It is not selected automatically.
-Use `testing.LiveRecorder` to capture live view operations and simulate events.
-Use `testing.assert_tree` to compare node trees, `testing.bounds` to read node limits, and
-`testing.assert_catalog` to check exported tool names and tags.
+| Test helper | Purpose |
+| --- | --- |
+| `testing.LocalBackend` | Binds tests to in-memory state. You must select it. |
+| `testing.LiveRecorder` | Captures live view operations and simulates events. |
+| `testing.assert_tree` | Compares node trees. |
+| `testing.bounds` | Reads node limits. |
+| `testing.assert_catalog` | Checks exported tool names and tags. |
 
 ## Read and validate contracts
 
-The `contracts` module works offline. Its functions do not need a client or an async variant.
+The `contracts` module works offline, without a client or async variants.
 
 | Function | Result |
 |---|---|
@@ -516,24 +528,24 @@ The `contracts` module works offline. Its functions do not need a client or an a
 
 ## Errors
 
-Catch `errors.VisError` to handle all SDK errors. Catch a specific error when your program can fix it.
+Catch `errors.VisError` to handle all SDK errors. Catch a specific error if your program can recover from it.
 
 | Error | What to check |
 |---|---|
-| `errors.NotSupported` | Check whether this operation is available on the selected backend. |
+| `errors.NotSupported` | Check whether the backend supports the operation. |
 | `errors.NotBound` | Enter a client context or run inside a Vis callback. |
 | `errors.NoSession` | Pass a session or bind one to the client. |
-| `errors.ViewClosed` | A node operation raced with the close of its view. |
+| `errors.ViewClosed` | The view closed during a node operation. |
 | `errors.NoCall` | Run the operation in a tool, slash command, or hook callback. |
 | `errors.WrongClient` | Use the owning client and its sync or async API. |
 | `errors.PermissionDenied` | Check the gateway's policy for this operation. |
 | `errors.ExtensionNotFound` | Add one `Extension` to the module or expose an entry point. |
 | `errors.AmbiguousExtension` | Keep only one declaration in the module. |
 | `errors.TransportError` | Check the connection and confirm that the client is still open. |
-| `errors.VisTimeout` | The deadline expired. Check whether the remote work is still running. |
+| `errors.VisTimeout` | Check whether remote work continues after the deadline. |
 | `errors.ProtocolError` | Check SDK and engine compatibility and the peer's reply. |
-| `errors.GatewayError` | Read `status` and `code` to find why the gateway refused the request. |
-| `errors.StructuredOutputError` | Read `errors` on the exception to inspect the failed validation. |
+| `errors.GatewayError` | Read `status` and `code` for the reason. |
+| `errors.StructuredOutputError` | Read `errors` on the exception for validation details. |
 | `errors.InstallError` | Check engine availability and access to the release download. |
 
 ## See also

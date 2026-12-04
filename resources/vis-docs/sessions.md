@@ -1,8 +1,7 @@
 # Sessions
 
-Vis saves each conversation as a session, so you can close it and continue later. This page shows
-how to control a session while Vis works, and how to find, fork, organize, export, and move saved
-sessions.
+Vis saves each conversation as a session, so you can close the app and continue later. You can also
+fork a session to try another approach without changing the original conversation.
 
 ## When to use
 
@@ -38,54 +37,62 @@ sessions.
 
 ## Use hands-free voice
 
-Hands-free voice is an experimental, English-only mode. It listens while answers play and submits each finished utterance automatically.
-While a voice task runs, a spoken follow-up reaches that task at its next step.
-Other requests use the normal session queue. Partial transcripts never start work.
-Vis waits for 1,100 milliseconds of silence before it ends an utterance.
+Hands-free voice listens while answers play, so you can speak without pressing a button for each
+request. This experimental mode works only in English. Vis submits a complete utterance after 1,100
+milliseconds of silence. Partial transcripts do not start work.
+
+A spoken follow-up reaches a running voice task at its next step. Other requests use the normal
+queue.
 
 ### Start a conversation
 
-1. Open the session in the Companion in a desktop browser.
-2. Choose **Start hands-free voice** and allow microphone access.
-3. Wait for **Listening**, then speak your request.
+You need a desktop browser and a gateway with local VibeVoice streaming ASR and Pocket speech
+models. The gateway runs one live voice session at a time.
 
-The desktop browser requires the microphone track to report echo cancellation as enabled.
-If that setting is false or unknown, capture stops. Use dictation or text instead.
-This check does not establish acoustic quality.
-The TUI has no hands-free voice. Use dictation or text there.
+1. Open a session in Companion in a desktop browser.
+2. Choose **Start hands-free voice**.
+3. Allow microphone access.
+4. Wait for **Listening**, then speak.
 
-Only one live voice session can run on the gateway. The gateway needs the local VibeVoice streaming ASR and Pocket speech models.
-If local speech is unavailable, use text or dictation. This mode does not switch to cloud speech or operating-system speech.
+The browser must report that the microphone track has echo cancellation. Capture stops if the
+setting is off or unknown. The check does not measure acoustic quality.
+
+Use dictation or text in the TUI or when local speech is unavailable. Vis does not switch hands-free
+voice to cloud or operating-system speech.
 
 ### Test voice on a phone
 
-The native iOS app and Android 12 or newer include an unverified mobile mode. Mobile browsers do not support this mode.
-Each start requires explicit consent to test. Simulator checks do not establish physical microphone, speaker or echo performance.
+The native iOS app and Android 12 or later support mobile tests, but mobile browsers do not. Each
+test needs your explicit consent. Simulator tests do not measure microphone, speaker, or echo
+performance on a physical device.
 
-1. Keep the native Companion app open and set a low speaker volume.
-2. Select **Enable mobile audio testing**, then choose **Start mobile voice test**.
-3. Allow microphone access and wait for **Listening**.
+1. Keep Companion open and set a low speaker volume.
+2. Select **Enable mobile audio testing**.
+3. Choose **Start mobile voice test**.
+4. Allow microphone access and wait for **Listening**.
 
-The iOS app uses system voice processing. Android uses its communication audio path and an enabled acoustic echo canceller.
-If the device cannot enable echo cancellation, voice stops. It does not switch to an unprocessed microphone.
-Recognition and synthesis still run on the gateway, not through phone speech services.
+iOS uses system voice processing. Android uses its communication audio path and requires an active
+acoustic echo canceller. If echo cancellation fails to start, voice stops instead of using an
+unprocessed microphone. Recognition and synthesis still run on the gateway, not on the phone.
 
-Before regular use, check these behaviors on each device and audio route:
+Before regular use, test each device and audio route:
 
-- Check that speaker playback does not submit another request through the microphone.
-- Speak during playback and check that interruption works without losing your request.
-- Mute the microphone and check that Vis hears nothing while new answers can still play.
-  In the iPhone app, the system microphone indicator stays on until you end voice mode.
-- Change the audio route or leave the app and check that voice stops.
+- Check that the microphone does not pick up an answer and submit it as a new request.
+- Speak during playback. Check that the answer stops and Vis gets your request.
+- Mute the microphone. Check that Vis hears nothing and can still play new answers. The iPhone
+  microphone indicator stays on until you end voice mode.
+- Change the audio route or leave the app. Check that voice stops.
 
-Changing microphone state can interrupt current speech because the app rebuilds its audio path.
-Voice stops on backgrounding, screen lock, audio interruption or route changes. Return to the app and start another test explicitly.
-Bluetooth and speakerphone behavior still require human verification. Enabling testing does not mark a device as qualified.
+Muting or unmuting can interrupt speech because the app rebuilds its audio path. Voice stops if you
+leave the app, lock the screen, change the audio route, or get an audio interruption. Return to the
+app and start a new test. Test Bluetooth and speakerphone by hand. Consent does not qualify a device
+for regular use.
 
 ### Prepare local models
 
-Review the model and voice terms before downloading. These commands prepare assets on your configured gateway, not necessarily the client computer.
-The downloads need about 2.84 GB, plus runtime files and working space.
+Read [Model and voice terms](#model-and-voice-terms) before the download. The commands install
+assets on the configured gateway, which may be on a different computer. Allow about 2.84 GB for
+downloads, plus runtime files and workspace.
 
 ```bash
 vis-agent speech models licenses
@@ -93,12 +100,14 @@ vis-agent speech models download --vibevoice-asr --pocket-tts
 vis-agent speech models status
 ```
 
-The Pocket download includes its reference clips. Live readiness checks require both models, those clips and the native speech runtime.
-Starting hands-free voice does not download missing assets. The general status command does not prove live readiness or acoustic quality.
+The Pocket download includes the reference clips. The live readiness check requires both models, the
+clips, and the native speech runtime. Voice does not download assets at startup. The general status
+command does not check live readiness or acoustic quality.
 
 ### Model and voice terms
 
-Code, weights and voice recordings have separate terms. Keep attribution when redistributing modified weights or clips.
+Code, weights, and recordings have separate terms. Keep attribution when you redistribute modified
+weights or clips.
 
 | Component | Terms and source |
 |---|---|
@@ -107,22 +116,28 @@ Code, weights and voice recordings have separate terms. Keep attribution when re
 | Reference clips | [Pinned voice catalogue](https://huggingface.co/kyutai/tts-voices/blob/323332d33f997de8394f24a193e1a76df720e01a/README.md): Alba and VCTK clips are CC BY 4.0. Marius and Javert are CC0. |
 | Model and runtime code | Pocket, VibeVoice and ONNX Runtime use MIT. sherpa-onnx uses Apache 2.0. These code licenses do not replace weight or voice terms. |
 
-The [VibeVoice guide](https://github.com/microsoft/VibeVoice#-risks-and-limitations) recommends further testing before commercial or real-world use.
-Its research-use warning is separate from the model card's MIT label. This pilot is not production qualification.
+The [VibeVoice guide](https://github.com/microsoft/VibeVoice#-risks-and-limitations) recommends more
+tests before commercial or real-world use. Its research-use warning is separate from the model
+card's MIT label. The Vis pilot does not qualify the models for production.
 
-Pocket's upstream access notice prohibits unlawful or deceptive use and voice cloning without explicit lawful consent.
-Its raw model card requires authenticated access. The published Vis asset pack needs no Hugging Face login, but does not remove upstream notices.
-The shipped clips exclude the noncommercial EARS and Expresso voices. Imported recordings need their own rights review.
+Pocket's upstream notice prohibits unlawful or deceptive use and voice cloning without explicit
+lawful consent. Its raw model card requires sign-in. The Vis asset pack does not require a Hugging
+Face login, but upstream notices still apply. The clips exclude the noncommercial EARS and Expresso
+voices. Review the rights for any recordings you import.
 
 ### Read and hear the answer
 
-Conversation appears on screen and is spoken from the same text. Diagrams, code, links and documents remain visible without being read aloud.
-You can ask for a visual explanation while continuing the conversation.
+Vis displays and speaks the same conversation text. Diagrams, code, links, and documents stay on
+screen without speech. Ask for a visual explanation, such as a diagram, without ending the
+conversation.
 
-Each completed reply needs a conversational result or question. Earlier progress does not replace that outcome.
-If you explicitly request a silent reply, Vis can show the result without speech.
+Unless you ask for a silent reply, Vis ends with a conversational result or question. Earlier
+progress does not count as the final answer. Ask for a silent reply to see the result without
+hearing it.
 
 ### Control capture, speech and tasks
+
+These controls affect audio, not the running task:
 
 | Action | Companion | Effect |
 |---|---|---|
@@ -131,98 +146,111 @@ If you explicitly request a silent reply, Vis can show the result without speech
 | Stop output | **Stop speech** | Stop old speech, not the agent task. |
 | End conversation | **End voice mode** | Close voice devices, not agent tasks. |
 
-A muted microphone cannot hear an unmute command. Use the interface to resume.
-In the Companion, **Mute speech** controls output separately. **Cancel voice task** uses normal task cancellation.
+A muted microphone cannot hear an unmute command. Resume from the interface. In Companion,
+**Mute speech** controls output separately. **Cancel voice task** requests normal task cancellation,
+which does not undo completed actions.
 
-Say “Stop speaking” to stop output, or “End voice mode” to close voice mode without cancelling tasks.
-Cancellation does not undo completed actions.
+Say "Stop speaking" to stop playback or "End voice mode" to close voice without cancelling tasks. If
+recognition gets a command wrong, Vis can treat it as a request. Use the interface instead.
+Synthetic tests missed some "End voice mode" commands.
 
-**Send now** delivers queued messages into the running task at its next step. It does not start a separate task.
-When a voice follow-up reaches that task, new replies can speak again. Interrupted speech does not replay.
-Tasks started outside voice mode can still answer as text.
+**Send now** passes queued messages to the running task at its next step. It does not start a
+separate task. After a voice follow-up reaches that task, new replies can speak again, but
+interrupted speech does not replay. Tasks started outside voice mode can still answer in text.
 
-A misrecognized control can become an ordinary request.
-If speech recognition changes a command, use the interface controls.
-Synthetic tests missed some “End voice mode” commands.
-
-Existing approvals still control consequential actions. An interruption does not grant approval or cancel tools.
-When Vis needs approval or an answer, use the authenticated form in the interface. Voice does not answer these forms.
+Consequential actions still require the same approvals in voice mode. An interruption does not
+approve an action or cancel tools. If Vis asks for approval or an answer,
+use the authenticated form. Voice cannot answer forms.
 
 ### Recover from a voice failure
 
-If speech is unavailable, check that the gateway has both local models and Pocket voice assets.
-If another voice session is active, end it before starting a new one.
-If the connection or audio device fails, return to text and check the task history before repeating a request.
-A request can continue after its voice connection ends. Do not assume that silence means the task failed.
+| If | Do this |
+|---|---|
+| Speech is unavailable | Check that the gateway has both local models and the Pocket voice assets. |
+| Another voice session is active | End it before you start another. |
+| The connection or audio device fails | Return to text and check task history before you repeat the request. Work can continue even if voice goes silent. |
+| Capture mutes because speech input falls behind | Unmute when ready. Repeat only requests with a rejection receipt. Admitted tasks continue. |
 
-If the response format is invalid, Vis tries one formatting repair without repeating completed tools.
-If that repair fails, a visible notice and a short spoken notice report the presentation failure.
-Completed work keeps its task status. Check the visible results before repeating the request.
+When input falls behind, unfinished utterances get rejection receipts and do not start tasks. The
+session keeps queue counts and processing times, not audio.
 
-If speech input falls behind, capture becomes muted. Unfinished utterances receive a rejection receipt and do not start tasks.
-Already admitted tasks continue. When you are ready, unmute and repeat only the rejected request.
-The session keeps queue counts and processing times for diagnosis, without recording audio.
+If the reply format is invalid, Vis attempts one repair without repeating completed tool calls. If
+the repair fails, Vis shows a notice and plays a short notice. Completed work keeps its status.
+Check visible results before you repeat the request.
 
-Confirmed admission receipts survive loss of the gateway's live voice state. Recovery does not restore audio or repeat requests.
-Older receipts can exist while the latest admission remains unknown.
-A missing receipt does not prove failure. Check ordinary session history before repeating a request.
+If the gateway loses live voice state, check the session history before you repeat the request. To
+find out what receipts survive a failure, read
+[Read receipts and end the lease](sessions-api.md#read-receipts-and-end-the-lease).
 
 ### Privacy and experimental limits
 
-Speech recognition and synthesis stay on the gateway. A hosted agent can still receive admitted text.
-Raw PCM is transient. Admitted text, speech metadata and playback receipts remain in session history.
-Playback positions estimate rendered audio conservatively. They do not prove that you heard it.
+The gateway handles recognition and synthesis, but a hosted agent can still receive admitted text.
+Raw PCM is transient. Admitted text, speech metadata, and playback receipts stay in session history.
+A receipt estimates what played. It does not prove that you heard it.
 
-Keep the client visible and active. Native mobile audio remains test-only. Background and locked-screen capture are not supported.
-Stopping speech clears queued output. The model can continue work on the current text chunk before it stops. This can delay the next spoken answer.
+Keep the client visible and active. Native mobile audio is test-only. Vis does not capture audio in
+the background or while the screen is locked. Stop speech to clear queued audio. The model may
+finish work on its current text chunk first, so the next spoken answer can take longer.
 
-Speaker echo, simultaneous speech, headsets and Bluetooth still need physical testing. Automated tests do not establish acoustic quality or latency percentiles.
-The current ASR needs an initial 3.467-second window, then advances in 2.933-second steps.
-There is no two-second response or 200-millisecond interruption guarantee.
+Test speaker echo, simultaneous speech, headsets, and Bluetooth on real devices. Automated tests do
+not establish acoustic quality or latency percentiles. The current ASR starts with a 3.467-second
+window and advances in 2.933-second steps. Vis does not guarantee a response in two seconds or an
+interruption in 200 milliseconds.
 
-To stop, end voice mode. Existing dictation, manual replay and text remain available.
-For lifecycle calls and admission recovery, read [Live voice sessions](sessions-api.md#live-voice-sessions).
+End voice mode to stop capture and speech. You can still use dictation, manual replay, and text. For
+lifecycle calls and admission recovery, read
+[Live voice sessions](sessions-api.md#live-voice-sessions).
 
 ## Start a new session
 
-- In the terminal, press **Ctrl+X s n**. To start in a group, select the group in
-  [Projects](#find-a-saved-session) and press **n**.
-- In the desktop or phone app, choose **New session**. To start in a group, use the **+** on the
-  band of the group.
+Choose where to start the session:
 
-A session that starts in a group opens at the top of that group.
+- In the terminal, press **Ctrl+X s n**. To start in a group, select it in
+  [Projects](#find-a-saved-session) and press **n**.
+- In the desktop or phone app, choose **New session**. To start in a group, choose the **+** in its
+  header.
+
+A new group session opens at the top of the group.
 
 ## Change the directory of a session
 
-Bash commands, file tools, and search start in the one directory of the session. To see that
-directory, send `/cd`. To move the session, send `/cd` with a path:
+Bash, file tools, and search start in the session's directory. Send `/cd` to see it or `/cd` with a
+path to change it:
 
 ```text
 /cd ~/projects/api
 ```
 
-The path must be a directory that exists. A relative path starts at the current directory of the
-session. The change applies from the next turn. The files in the old directory stay unchanged.
+The directory must exist. A relative path starts from the session's current directory. Vis uses the
+new directory on the next turn and leaves files in the old one alone.
 
-A session that belongs to a project moves to the project of the new directory. If no project has
-that directory, the session leaves its project and its group.
+If the session belongs to a project, it moves to the project of the new directory. If no project has
+that directory, the session leaves its project and group.
 
 ## Keep temporary files separate
 
-Each session has a scratch directory in the Vis state directory. Bash commands and sandbox Python get its path in `TMPDIR` and `VIS_SESSION_TMPDIR`. An extension can read these variables with `context.call_env()` and pass them to a process it starts. For Java, pass `-Djava.io.tmpdir` with that path.
+Vis gives each session a scratch directory in the state directory. Bash and sandbox Python get the
+path in `TMPDIR` and `VIS_SESSION_TMPDIR`. To pass the path to a process, read it with
+`context.call_env()` in your extension. For a Java process, set `-Djava.io.tmpdir` to the path.
 
-Move files that you want to keep into your project. Vis removes scratch files when you delete the session and its managed processes stop. A cleanup check also removes scratch when the session had no turn in the past 7 days and nothing claims it. Open environments, managed Bash processes, and managed REPLs hold claims. Detached processes that Vis does not track do not hold claims.
+Move files you want to keep into your project. Before cleanup, use `git worktree remove` on a
+temporary Git worktree so Git also removes its record.
 
-Before cleanup, remove a temporary Git worktree with `git worktree remove`. This command also removes its record from the Git repository.
+Vis clears scratch files after you delete the session and its managed processes stop. A cleanup
+check also clears scratch after 7 days without a turn if nothing still claims the directory. Open
+environments,
+managed Bash processes, and managed REPLs hold claims. Detached processes that Vis does not track do
+not hold claims.
 
 ## Control a running session
 
+
+
 ### Follow progress
 
-Vis adds short notes while it works. Under each note, one digest row sums up the steps after the
-note, for example `1 mutation · 3 observations`. The row counts the calls by kind, and it shows
-running, failed, and cancelled calls, and the time that the steps took. A step that you stop
-counts as a failure, so the row turns red.
+As Vis works, each progress note gets a digest row for the steps after that note. A row such as
+`1 mutation · 3 observations` counts calls by kind. It also shows running, failed, and cancelled
+calls and the time the steps took. A step you stop counts as a failure, so the row turns red.
 
 | Kind of call | Meaning |
 |---|---|
@@ -231,100 +259,88 @@ counts as a failure, so the row turns red.
 | Verification | Checks the work, for example with tests |
 | External action | Reaches outside the computer that runs Vis |
 
-Open the digest to see the thinking, the code, and the Activity of its steps. A closed digest
-still shows failures, files, and images. Only the open digest shows the Interrupted message of a
-stopped step.
+Open the digest for thinking, code, and Activity. A closed digest still shows failures, files, and
+images. Only the open digest shows the Interrupted message for a stopped step.
 
-When the steps open live views, a closed row ends its counts with **live**, for example
-`1 mutation · 1 running · live`. Select **live** to open the newest running live view, or else the
-newest recording.
+A closed row with live views ends in **live**, for example `1 mutation · 1 running · live`. Select
+**live** to open the newest running view, or the newest recording if none is running.
 
-To see each step as a separate Activity, turn off **Compact mode** in Settings. The terminal and
-each app keep their own choice.
+To see each step as a separate Activity, turn off **Compact mode** in Settings. Each app and the
+terminal store the choice separately.
 
-In the desktop or phone app, a large turn first shows only its newest steps. The app
-loads the older steps when you scroll near them. If the load fails, the app shows the error and a **Try again** button.
+The desktop and phone apps show only the newest steps of a large turn at first. Scroll near the
+earlier steps to load them. If the load fails, the app shows the error and **Try again**.
 
 ### Find and cancel a Task
 
-A Task is one operation, such as a Bash command or a tool call. **Background** shows the running
-Tasks of the open session. A Task that the agent does not wait for shows at once. A call that the
-agent waits for shows after 3 seconds. The subagents show in the agent team, not in **Background**.
+A Task is one operation, such as a Bash command or a tool call. **Background** shows Tasks in the
+open session. Tasks that Vis does not wait for appear at once. Calls that Vis waits for appear after
+3 seconds. Find subagents in the agent team instead.
 
-Stop a Task to request a stop of that operation, not the whole turn.
+1. Check the chip under the message box, such as **■ 2 background**. Its number counts running
+   Tasks.
+2. Select the chip or press **Ctrl+X b b**. Each row shows the command or tool name and how long it
+   has run.
+3. Select **stop** on the row to request a stop of that Task, not the turn. For terminal controls,
+   see
+   [Background keys](keyboard-shortcuts.md#use-background-in-the-terminal).
 
-1. Find the chip **■ 2 background** under the message box. The number is the count of running Tasks.
-2. Press **Ctrl+X b b**, or select the chip, to open the list. Each row shows the command or the
-   tool name and its run time.
-3. Select **stop** at the end of a row to request a stop of that Task. In the terminal, you can
-   also use the [Background keys](keyboard-shortcuts.md#use-background-in-the-terminal).
-4. To open the live view of a Task, select its row in the app. In the terminal, press **Enter** on
-   the selected row.
+To open a Task's live view, select its row in the app or press **Enter** on it in the terminal.
 
-To stop all Tasks and the running subagents, select **stop all** or press **Ctrl+X b s**. Vis asks
-you first. Confirm with **Enter**, or press **Esc** to keep them.
+To stop all Tasks and running subagents, select **stop all** or press **Ctrl+X b s**. Confirm with
+**Enter**, or press **Esc** to keep them running.
 
-**stopping…** means that the Task has not stopped yet. The Task leaves **Background** when it ends.
-A stop does not undo changes that the Task already made. When a subagent ends its turn, Vis stops
-the Bash processes, REPLs, and Tasks that the subagent started.
+**stopping…** means the Task has not ended. The row leaves **Background** when the Task ends, but
+any changes it made stay. At the end of a subagent's turn, Vis stops the Bash processes, REPLs, and
+Tasks that the subagent started.
 
 ### Queue a message
 
-Press **Enter** to send. If no turn runs, the message starts one. If a turn runs, the message goes
-to the queue below the progress display.
+Press **Enter** to send. The message starts a turn if Vis is idle. Otherwise, it joins the bottom of
+the queue under the progress display. The first message in the queue runs next. After a failed turn,
+resume the queue to continue. The gateway keeps the queue and its order after a restart.
 
-Queued messages run in queue order, from the top. A new message goes to the bottom. After a failed
-turn, the queue pauses until you resume it. The queue and its order stay when the gateway restarts.
+Use these controls to edit, move, or remove queued messages:
 
-To change the queue:
+- In the terminal, press **Ctrl+X q e** to select a row. Use **↑** or **↓** to change rows. Move the
+  row with **Shift+↑** or **Shift+↓**, or with **K** and **J**. Press **Enter** to edit it in the
+  composer or **Delete** to remove it. In an empty composer, press **↑** to bring back the bottom
+  queued message.
+- In the desktop or phone app, choose **Move up** or **Move down** at the start of the row. Use the
+  pencil to edit in the composer or the bin to remove the message.
 
-- In the terminal, press **Ctrl+X q e** to select a queued row. Press **↑** or **↓** to select
-  another row and **Shift+↑** or **Shift+↓** to move it. **K** and **J** also move it. Press
-  **Enter** to edit the row in the composer or **Delete** to remove it. In the empty composer,
-  **↑** moves the bottom queued message back into the composer.
-- In the desktop or phone app, choose **Move up** or **Move down** at the start of a row to move
-  it. Choose the pencil to edit the message in the composer, or the bin to remove it.
-
-An edited message keeps its place in the queue when you send it again. All your terminals and apps
-show the same order.
+When you send an edited message again, it keeps its place. All terminals and apps show the same
+order.
 
 ### Send a queued message now
 
-Send a queued message now when the running turn must read it first.
+If the running turn needs your correction, send the queued message into that turn:
 
-- In the terminal, press **Ctrl+X q s** to send the whole queue. To send one message, click
-  **Send** at the end of its row. You can also press **Ctrl+X q** and the place of its row, from 1
-  at the top.
-- In the desktop or phone app, choose **Send all now** in the queue header. To send one message,
-  choose **Send** on its row.
+- In the terminal, press **Ctrl+X q s** to send the whole queue. For one message, click **Send** on
+  its row or press **Ctrl+X q** and the row's position, starting at 1.
+- In the desktop or phone app, choose **Send all now** in the queue header or **Send** on one row.
 
-A sent message shows **next iter** on its row, and its button changes to **Unsend**. **Unsend**
-makes the message wait for the end of the turn again.
+The row shows **next iter** and the button changes to **Unsend**. Choose **Unsend** to make the
+message wait for the end of the turn again.
 
-The running turn reads the sent messages, in queue order, when it starts its next step. The
-conversation then shows each one as a normal **You** message under a
-**Queued · sent now · iter N** header. N is the iteration that the message reached.
+The running turn reads the messages and attached images in queue order at its next step. Each
+message appears as a normal **You** message under **Queued · sent now · iter N**, where N is the
+iteration that received it. The desktop and phone apps show the images after a reload too.
 
-Images attached to a sent message go to the running turn with it. The desktop and phone apps show
-them, also after a reload.
+These messages run in separate turns:
 
-Two cases have a different order:
-
-- If the turn ends before its next step, the sent messages start their own turns, before the rest
-  of the queue.
-- A queued command (`/` or `!`) cannot go into a running turn. It stays in the queue and runs as
-  its own turn.
+- If the running turn ends first, sent messages start their own turns before the rest of the queue.
+- Commands that start with `/` or `!` stay in the queue and run in their own turns.
 
 ### Cancel a turn
 
-Press **Esc** or **Ctrl+G** to cancel the running turn.
-
-Your queued messages return to the composer as one draft. Submit the draft to run them. The
-cancelled message stays in the conversation. To send it again in the terminal, press **↑**.
+Press **Esc** or **Ctrl+G** to cancel the running turn. Vis brings queued messages back into the
+composer as one draft. Submit the draft to run them. The cancelled message stays in the
+conversation. To send it again in the terminal, press **↑**.
 
 ### Quit
 
-The effect of **Ctrl+C** depends on the state:
+**Ctrl+C** acts on the current state:
 
 | State | Ctrl+C |
 |---|---|
@@ -335,29 +351,24 @@ The effect of **Ctrl+C** depends on the state:
 
 ## Find a saved session
 
-Search matches session titles and conversation text. Each result shows its project, its group,
-and its status, such as `IDLE`, `NEW`, or `LIVE`.
+Search by title or conversation text. Each result shows the project, group, and status, such as
+`IDLE`, `NEW`, or `LIVE`. Project and group filters narrow both recent sessions and text results.
+Select several groups to search any of them within the selected project.
 
-Project and group filters apply to recent sessions and to text searches. A selection of several
-groups searches any of them. A project and a group selection narrow the search together.
-
-The terminal switcher and the search dialog of the apps have two sides. The left side lists the
-recent sessions or the sessions that match. The right side shows messages of the selected session.
-On a phone or in a narrow app window, the messages are below the list.
-
-Before you type, and when no message matches, you see the newest messages. When messages match,
-you see them with your search words highlighted.
+The terminal switcher and the apps show sessions on the left and messages for the selected session
+on the right. Apps stack messages under the list on a phone or in a narrow window. Before you type
+or if no message matches, you see the newest messages. Matches highlight your search words.
 
 ### In the terminal
 
-Press **Ctrl+X s s** to open the session switcher. Type to search, choose a session with **↑** and
-**↓**, and press **Enter** to open it.
+1. Press **Ctrl+X s s** to open the session switcher.
+2. Type to search.
+3. Choose a session with **↑** or **↓** and press **Enter** to open it.
 
-The list is on the left and the messages are on the right, also in a narrow terminal. The newest
-messages show newest turn first. If no message matches, a note above them says so. Each message
-shows who wrote it, **You** or **Vis**, and when.
+Messages stay on the right even in a narrow terminal. Recent messages appear newest turn first, with
+the time and author, **You** or **Vis**. If no message matches, a note above them says so.
 
-The switcher also has these keys:
+The switcher has these keys:
 
 | Keys | What they do |
 |---|---|
@@ -370,90 +381,78 @@ The switcher also has these keys:
 | Ctrl+X | Export the selected session to a file |
 | Esc | Close the switcher |
 
-To browse by project, press **Ctrl+X b w** to open **Projects**. It lists the saved sessions of
-the connected gateway, also sessions that you did not open in this terminal. Use **↑** and **↓**
-to choose a project, a group, or a session. Press **Enter** to expand the row or to resume the
-session.
+To browse by project, press **Ctrl+X b w** to open **Projects**. It lists saved sessions on the
+connected gateway, even those you have not opened in this terminal. Select a project, group, or
+session with **↑** or **↓**. Press **Enter** to expand the row or resume the session.
 
-Press **?** for the sidebar menu. It lists every key of Projects and runs your choice on the
-selected row. If your terminal reports mouse clicks, click rows and menu items. Right-click a row
-to open its menu.
+Press **?** for the menu of all Projects keys. A menu choice acts on the selected row. If the
+terminal reports mouse clicks, click rows or menu items. Right-click a row to open its menu.
 
-To search, press **/** while Projects has focus. The search also finds sessions outside the pages
-on screen. Result-page rows show more matches. Press **Esc** to go back to your previous folds and
-page.
+With Projects in focus, press **/** to search, even across pages you cannot see. Select a
+result-page row to see more matches. Press **Esc** to restore your previous folds and page.
 
-Projects shows only a part of your sessions and groups at a time. Use the page controls to see
-more. New sessions and groups appear without a refresh. If your selected row stays in the list, it
-keeps focus.
+Use the page controls to see more sessions and groups. New entries appear without a refresh. The
+selected row keeps focus if it stays in the list.
 
 ### In the desktop or phone app
 
-The app lists sessions under their projects, with groups inside each project. Choose a session to
-open it.
+The app lists sessions under their project and group. Choose a session to open it.
 
-To search, choose the search icon in the app bar or press **Ctrl+/**. The shortcut also works
-while you type in a text box. When you do not type, **/** works too. On a phone, you can also pull
-the session list down. The search opens in its own dialog, and the session list behind it does not
-change.
+Select **Search sessions** in the app bar or press **Ctrl+/**. The shortcut works even in a text
+box. If you are not typing, **/** also works. On a phone, pull down the session list to search.
+Search opens a dialog without changing the list behind it.
 
-The dialog opens on your recent sessions, the most recent first. A typed search also finds
-archived sessions, and the line below the menus shows the number of matches. More results load
-when you scroll to the end. If they cannot load, choose **Try again** below the last result.
+The dialog starts with the most recent sessions first. A text search also finds archived sessions.
+The count appears under the menus. Scroll to the end for more results. If they fail to load, choose
+**Try again** under the last result.
 
-The menus below the search field set where the search looks:
+Use the menus under the search field to set the scope:
 
-- **Machine** chooses the machine to search, if you added more than one. You cannot choose a
-  machine that does not answer.
-- **Project** chooses **All projects** or one named project. **All projects** also clears the
-  groups.
-- **Groups** appears if the chosen project has groups. Select several groups. The list stays open
-  while you select. **All groups** clears the selection.
+- **Machine** appears when you add more than one machine. Choose a machine that answers.
+- **Project** selects one project. **All projects** also clears the group selection.
+- **Groups** appears if the project has groups. The menu stays open so you can select several.
+  **All groups** clears the selection.
 
-The sessions are on the left and the messages are on the right. On a phone or in a narrow window,
-the messages are below the sessions. The messages of the first result show first. Choose another
-session to see its messages.
-
-To open a session, choose it again, choose **Open**, or choose one of its messages. Before you
-type, one choice opens a recent session. To close the search, press **Esc** or choose the close
-button.
+The dialog first shows messages from the first result. Select another result to see its messages. To
+open it, select it again, choose **Open**, or choose a message. Before you type, select a recent
+session once to open it. Press **Esc** or choose the close button to leave the search.
 
 ## Add, rename, or move a project
 
-Each project shows only its name. A new project takes the name of its folder. When you change the
-folder, the project keeps its sessions, and Vis does not move your files.
+Vis shows only the project name, which starts as the folder name. If you change the folder, the
+project keeps its sessions. Vis does not move your files.
 
-- In the terminal, select the project row in Projects. Press **R** to rename the project. Press
-  **F** to change its folder, then type the path and press **Enter**.
-- In the desktop or phone app, choose the folder icon next to the **+** button to add a project,
-  then choose its folder. To change a project, right-click it or choose the three-dot button at
-  its right. The menu has **Rename project**, **Change folder**, **Settings**, and
-  **Delete project**.
+In the terminal, select the project in Projects. Press **R** to rename it. To change its folder,
+press **F**, type the path, and press **Enter**.
+
+In the desktop or phone app, choose the folder icon next to **+** and select a folder to add a
+project. To change an existing project, right-click it or use its three-dot menu. Choose
+**Rename project**, **Change folder**, **Settings**, or **Delete project**.
 
 ## Fork a session
 
-A fork is a new session that starts with a copy of the conversation of another session. The
-original does not change. You can fork a session after its first turn.
-
-A fork does not copy or restore your project files, so a fork from an earlier turn does not undo
-the changes of later turns.
+Fork a session after its first turn to try another approach without changing the original
+conversation. A fork copies conversation, not project files. If you fork from an earlier turn, the
+changes to your files from later turns stay in place.
 
 ### Fork the whole conversation
 
-- In the terminal, press **Ctrl+X s f**. Vis opens the fork and switches to it. To fork another
-  session, select it in the session switcher and press **Ctrl+F**.
-- In the desktop or phone app, open the actions of the session in the session list and choose
-  **Fork**. The app opens the fork.
+In the terminal, press **Ctrl+X s f** to fork the current session. For another session, select it in
+the switcher and press **Ctrl+F**. Vis opens the fork.
+
+In the desktop or phone app, open the session's actions in the list and choose **Fork**. The app
+opens the fork.
 
 ### Fork from an earlier turn
 
-A turn is one message that you sent and the work that Vis did to answer it. The fork keeps the
-turn that you choose and every turn before it.
+A turn is your message and the work Vis did to answer it. The fork includes the turn you choose and
+every turn before it.
 
-- In the terminal, press **Ctrl+X s t** to open **Fork session at…**. It lists the message that
-  started each turn. Type to filter the list, choose the last turn to keep, and press **Enter**.
-- In an app, or in a terminal that reports mouse clicks, choose **Fork from this turn** in the
-  header of a finished answer. In a narrow terminal window, the button reads **Fork**.
+In the terminal, press **Ctrl+X s t** to open **Fork session at…**. The list shows the message that
+started each turn. Type to filter, select the last turn to keep, and press **Enter**.
+
+In an app or a terminal with mouse support, choose **Fork from this turn** in the header of a
+finished answer. In a narrow terminal, the button reads **Fork**.
 
 ### What a fork keeps
 
@@ -467,42 +466,43 @@ turn that you choose and every turn before it.
 
 ## Organize sessions into groups
 
-A group collects related sessions under a project, such as "Release apps" or "Bug triage". It
-shows its own name, colour, and session count, and it opens and closes like any other fold. A
-group also narrows which sessions talk to each other in [Council](council.md#groups-and-settings).
+A group collects sessions in one project. For example, put app releases in one group and bug triage
+in another. Each group shows its name, color, and session count and can expand or collapse. The
+group also limits which sessions can talk in [Council](council.md#groups-and-settings).
 
-- In the desktop or phone app, open the **⋮** menu in the header of a project and choose
-  **New group**. The same menu renames a group, changes its colour, and deletes it. It also files
-  the sessions listed on that page into a group. To move one session, choose **Move to...** in its
-  actions, or drag its row onto the band of a group.
-- In the terminal, open Projects. Press **G** on a project, **Groups**, or **Sessions** row to
-  create a group. On a group row, **R** renames the group, **c** changes its colour, **A**
-  archives it, and **D** deletes it. To file sessions, press **m** on a session row, or mark
-  several with **Space** and press **m** on the group row. **Ctrl+X s m** moves the session that
-  you are in.
+To create a group or move sessions, use these controls:
 
-When you delete a group, Vis asks if it must also delete the sessions. Kept sessions return to
-the project without a group.
+- In the desktop or phone app, open the project header's **⋮** menu and choose **New group**. Use
+  the same menu to rename, recolor, or delete a group, or to file the sessions on that page. For one
+  session, choose **Move to...** in its actions or drag the row onto the group header.
+- In the terminal, press **G** on a project, **Groups**, or **Sessions** row in Projects. On a group
+  row, use **R** to rename, **c** to change its color, **A** to archive, or **D** to delete it.
+  Press **m** on a session to file it. For several sessions, mark them with **Space** and press
+  **m** on the group row. Press **Ctrl+X s m** to move the open session.
+
+When you delete a group, Vis asks whether to delete its sessions too. If you keep them, they return
+to the project's ungrouped sessions.
 
 ## Rename, star, archive, or delete a session
 
-You cannot undo the deletion of saved sessions. Vis asks you to confirm before it removes a
-project or deletes a group or a session.
+Deletion is permanent. Vis asks for confirmation before it removes a project or deletes a group or
+session.
 
-- In the desktop or phone app, the actions of a session include **Rename**, **Star**,
-  **Archive**, and **Delete**.
-- In the terminal, select a session row in Projects. The keys are **d** for its details, **R** to
-  rename it, **f** to star it, **A** to archive it, and **D** to delete it. Press **v** to show
-  archived sessions and **V** to show archived groups.
+Use the session actions in the app or the keys in Projects:
 
-A session that you star in the terminal is also starred in the apps.
-Archived sessions leave the usual lists until you show them.
+- In the desktop or phone app, open the session's actions and choose **Rename**, **Star**,
+  **Archive**, or **Delete**.
+- In the terminal, select the session in Projects. Use **d** for details, **R** to rename, **f** to
+  star, **A** to archive, or **D** to delete. Press **v** to show archived sessions or **V** to show
+  archived groups.
+
+The apps and terminal share stars. Archived sessions stay out of the usual lists until you show
+them.
 
 ## Manage sessions from the command line
 
-The `vis-agent sessions` commands read the sessions saved on this computer, also when your
-terminal connects to a remote gateway. A session id is the full id or any unambiguous prefix from
-`vis-agent sessions list`.
+`vis-agent sessions` reads sessions on this computer even if your terminal connects to a remote
+gateway. Use a full session ID or any unambiguous prefix from `vis-agent sessions list`.
 
 ```bash
 vis-agent sessions list                   # saved sessions and their ids
@@ -511,35 +511,34 @@ vis-agent sessions show 3a7b2c1d          # one session's details and turns
 vis-agent sessions delete 3a7b2c1d        # permanent
 ```
 
-`vis-agent sessions fork` does not create a second session. It records a branch point in the same
-session, and `vis-agent sessions show` lists that point. For a separate copy, fork in the terminal
-or in an app.
+`vis-agent sessions fork` records a branch point in the same session, not a second session.
+`vis-agent sessions show` lists that point. To make a separate copy,
+[fork in the terminal or app](#fork-a-session).
 
 ## Export a session
 
-Vis does not remove private data from an export. Read an export before you share it. To remove
-private details, follow [Reporting a bug](reporting-bugs.md#sharing-a-transcript).
+Vis does not remove all private data from an export. Review the file before you share it. To remove
+private details, follow
+[Reporting a bug](reporting-bugs.md#sharing-a-transcript).
 
-You can export a session after its first turn. An export is one file in one of these formats:
+After the first turn, you can export one of these files:
 
-- **HTML** is a self-contained page that opens in a browser.
-- **Markdown** is the text of each turn, tool calls included.
-- **Snapshot** is a `.vissnap` file that Vis imports as a new session. To use it, read
-  [Move a session to another computer](#move-a-session-to-another-computer).
+- **HTML** opens as a self-contained page in a browser.
+- **Markdown** records each turn, including tool calls.
+- **Snapshot** saves a `.vissnap` file you can
+  [import as a new session](#move-a-session-to-another-computer).
 
-To export a session:
+Use the controls for your app and choose a format:
 
-- In the terminal, press **Ctrl+X s e**, then choose the format. Vis saves the file in
-  **Vis Artifacts** in your downloads folder and shows a notice with the file name. Click the file
-  name to open its folder. To export another session, select it in the session switcher and press
-  **Ctrl+X**, or press **e** on its row in **Projects**.
-- In the desktop or phone app, open the actions of the session in the session list. Choose
-  **Export**, then the format. The desktop app saves the file in a new folder in **Vis Artifacts**
-  in your downloads folder and shows it in the file manager. Click the path in the notice to show
-  the file again. The phone app opens the share sheet.
-- In a browser, the file goes to your downloads.
+- In the terminal, press **Ctrl+X s e**. For another session, select it in the switcher and press
+  **Ctrl+X**, or press **e** on its row in **Projects**. Vis saves the file to **Vis Artifacts** in
+  your downloads folder. Click the file name in the notice to open its folder.
+- In the desktop or phone app, open the session's actions and choose **Export**. On desktop, Vis
+  creates a folder in **Vis Artifacts** under downloads and opens it in your file manager. Click the
+  path in the notice to show the file again. On a phone, Vis opens the share sheet.
+- In a browser, the file goes to downloads.
 
-If the desktop app or the browser can share a file, Vis asks you to keep the file or to share it.
+If the desktop app or browser supports file sharing, Vis asks whether to keep or share the file.
 
 ### Export from the command line
 
@@ -549,7 +548,7 @@ vis-agent sessions export <SESSION-ID> [--md | --atif | --html PATH | --snapshot
 
 ### Markdown
 
-Markdown is the default format. The command prints the transcript to stdout:
+Markdown is the default. The command prints the transcript to stdout:
 
 ```bash
 vis-agent sessions export 3a7b2c1d > session.md
@@ -558,21 +557,22 @@ vis-agent sessions export 3a7b2c1d > session.md
 ### ATIF JSON
 
 Use `--atif` to read a session in another program. The command prints one ATIF v1.8 JSON document
-with the turns, tool calls, token counts, and subagent conversations:
+with turns, tool calls, token counts, and subagent conversations:
 
 ```bash
 vis-agent sessions export 3a7b2c1d --atif > session.json
 ```
 
-The export lists attachment names, media types, and sizes. It does not include file contents or
-attachments for the model only. Vis replaces known credential values and cuts long text after
-20,000 characters. Known values are provider keys and tokens, the gateway token, secret settings,
-and credentials in the environment, the project `.env` file, and `environment:`.
+The export lists attachment names, media types, and sizes. It leaves out file contents and
+model-only attachments. Vis cuts long text after 20,000 characters.
 
-Vis also replaces credentials that their form shows: private keys, passwords in URLs,
-`Authorization` and `Cookie` header values, and well-known API key and token formats. Base64 text
-that holds one of these credentials also becomes `[REDACTED]`. Review the JSON for other private
-data before you share it.
+Vis replaces known credential values with `[REDACTED]`. These include provider keys and tokens, the
+gateway token, secret settings, and credentials from the environment, the project `.env` file, and
+`environment:`.
+
+Vis also redacts private keys, passwords in URLs, `Authorization` and `Cookie` header values, and
+recognized API key and token formats. The same applies to Base64 text that contains those
+credentials. Check the JSON for other private data before sharing it.
 
 To read an ATIF trajectory in Vis, import the JSON file:
 
@@ -580,15 +580,15 @@ To read an ATIF trajectory in Vis, import the JSON file:
 vis-agent sessions import session.json
 ```
 
-Vis creates a new session with the conversation and its subagent conversations. The import
-keeps tool call records but does not run them. Use a snapshot to move attachments and saved
-session state.
+Vis creates a session with the conversation and its subagent conversations. The import keeps tool
+call records without running them. To move attachments and saved state,
+[use a snapshot](#move-a-session-to-another-computer).
 
 ### HTML
 
-`--html` writes a self-contained page that also holds the conversation of each subagent. Select a
-subagent row to open its conversation. Use the path at the top of the page to go back. Vis creates
-missing directories and adds `.html` if the output path has no extension:
+`--html` writes a self-contained page with subagent conversations. Select a subagent row to open its
+conversation. Use the path at the top to go back. Vis creates missing directories and adds `.html`
+if the path has no extension:
 
 ```bash
 vis-agent sessions export 3a7b2c1d --html report.html
@@ -596,23 +596,16 @@ vis-agent sessions export 3a7b2c1d --html report.html
 
 ## Move a session to another computer
 
-A snapshot is one `.vissnap` file with a session, its subagent sessions, and their Council
-messages. An import gives you a new session that you can continue. A snapshot is also a full
-backup.
+Use a `.vissnap` snapshot instead of a transcript if you want to open the conversation as a new
+session. [The Sessions API](sessions-api.md#save-and-restore-a-session-snapshot) lists what the
+snapshot includes and leaves out.
 
-A snapshot holds the full conversation, also tool output and attached files. Vis replaces known
-credential values with `[REDACTED]` in the text, the tool records, and text files. Known values
-are provider keys and tokens, the gateway token, secret settings, and credentials in the
-environment, the project `.env` file, and `environment:`. Vis also replaces private keys,
-passwords in URLs, credential header values, and well-known API key and token formats. Base64
-text that holds one of these credentials also becomes `[REDACTED]`.
+The file contains the full conversation, tool output, and attachments. Vis applies the
+[ATIF credential rules](#atif-json) to text, tool records, and text files, but binary files such as
+images stay unchanged. Set secret settings again after import. Check the snapshot for other private
+data before sharing it.
 
-The values of secret settings also become `[REDACTED]`: after an import, set them again. Binary
-files, such as images, stay unchanged. Review a snapshot for other private data before you share
-it.
-
-1. On the first computer, write the snapshot. Vis adds `.vissnap` if the path has no
-   extension:
+1. Write the snapshot on the first computer. Vis adds `.vissnap` if the path has no extension:
 
    ```bash
    vis-agent sessions export 3a7b2c1d --snapshot work.vissnap
@@ -626,22 +619,22 @@ it.
    vis-agent sessions import work.vissnap
    ```
 
-4. Continue the session with the id that the import prints:
+4. Continue the session with the ID that the import prints:
 
    ```bash
    vis-agent tui --session-id <NEW-SESSION-ID>
    ```
 
-You can also import the file without the command line:
+You can also import the file from the terminal UI or an app:
 
-- In the desktop app, the phone app, or a browser, open the actions of **Sessions** in a project
-  in the session list. Choose **Import snapshot**, then choose the file. Vis opens the new
-  session. To put the new session in a group, use the actions of that group.
-- In the terminal, press **Ctrl+X s i** and type the path of the file. If the project has groups,
-  choose its sessions or one group. Vis opens the new session. In **Projects**, press **i** on a
-  row to import into the project or the group of that row.
+- In the desktop app, phone app, or browser, open the actions of **Sessions** in a project. Choose
+  **Import snapshot** and select the file. To import into a group, use that group's actions. Vis
+  opens the new session.
+- In the terminal, press **Ctrl+X s i** and type the file path. If the project has groups, choose
+  its sessions or a group. In **Projects**, press **i** on a project or group row to import there.
+  Vis opens the new session.
 
-The imported session uses the folder where you run the command. These options change that:
+The command imports into the folder where you run it unless you use one of these options:
 
 | Option | Effect |
 |---|---|
@@ -649,20 +642,16 @@ The imported session uses the folder where you run the command. These options ch
 | `--group ID` | Put the session in this session group. Without `--root`, use the project folder of the group. |
 | `--key KEY` | Import only once. A second import with the same key prints the first session. |
 
-The permissions on the new computer come from its own policy, not from the snapshot. The
-**Session snapshot limit** setting sets the largest snapshot, and its default is 1 GiB. A program
-can do the same steps with the
-[Sessions API](sessions-api.md#save-and-restore-a-session-snapshot).
+The new computer uses its own permissions, not the snapshot's. The **Session snapshot limit**
+setting defaults to 1 GiB. To move sessions from a program or check available limits, read
+[Save and restore a session snapshot](sessions-api.md#save-and-restore-a-session-snapshot).
 
 ## See also
 
-- For every terminal key, read [Keyboard shortcuts](keyboard-shortcuts.md).
-- To follow and control the same session from another device, read
-  [Desktop and mobile setup](quickstart.md#connect-an-app).
-- To ask another session for help or a second review, read [Council](council.md).
-- To remove private information before you share an export, read
-  [Reporting a bug](reporting-bugs.md).
-- For the slash commands and Bash shortcuts that you can queue, read
+- To look up keys in the terminal, read [Keyboard shortcuts](keyboard-shortcuts.md).
+- To control a session from another device, read [Connect an app](quickstart.md#connect-an-app).
+- To ask another session for help or a review, read [Council](council.md).
+- To remove private data before sharing an export, read [Reporting a bug](reporting-bugs.md).
+- To find slash commands and Bash shortcuts you can queue, read
   [Project instructions](project-instructions.md).
-- To create, follow, and manage sessions from your own program, read
-  [Sessions API](sessions-api.md).
+- To manage sessions from a program, read [Sessions API](sessions-api.md).

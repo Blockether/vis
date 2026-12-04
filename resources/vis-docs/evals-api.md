@@ -1,14 +1,8 @@
 # Evaluations API
 
-Write and run evaluation tasks from your own program, then summarize, score, diagnose, and compare
-the rounds. Read [Evaluations](evals.md) first for the steps by hand and the meaning of the
-numbers.
-
-The `blockether.vis.evals` package does all the work on your computer and needs no gateway. It
-writes task folders, runs them with Harbor, and reads the Harbor job folders.
-
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+`blockether.vis.evals` writes tasks, runs them with Harbor, and reads Harbor job folders on your
+computer. The Python functions do not need a gateway. For the steps by hand and what the results
+mean, read [Evaluations](evals.md).
 
 ## When to use
 
@@ -26,22 +20,22 @@ the [OpenAPI document](index.md#build-in-any-language).
 
 ## Before you start
 
-Install the SDK with Python 3.12 or later. The installation includes Harbor 0.27.0. To run tasks,
-also configure a provider, as in [Evaluations](evals.md#step-1-install-the-tools). The SDK
-downloads Vis when it is not installed.
+Install the [Python SDK](python-sdk.md) with Python 3.12 or later. For the Harbor version, the
+Vis download, and provider setup, see [Install the tools](evals.md#step-1-install-the-tools).
 
 ```bash
 python -m pip install vis-agent
 ```
 
-The examples run as one script in an empty folder. Each example uses the names of the examples
-before it.
+Run the Python examples in order as one script in an empty folder. Later examples reuse names
+that earlier examples set.
 
 ## Operations
 
-Each function of `blockether.vis.evals` gives a typed result. The gateway method sends the same
-operation to a gateway and gives the answer as a `dict`. Use it only when the gateway must do the
-work, for example from a computer without the job folders.
+Use the Python function for local work. Use its gateway counterpart when the gateway must run
+the same operation, such as when a client has the summary JSON but no job folders. Python
+functions return typed results. Gateway methods take JSON data, not job paths, and return a
+`dict`. For a client in another language, use the [OpenAPI document](index.md#build-in-any-language).
 
 | Task | Function | Gateway method |
 |---|---|---|
@@ -73,20 +67,23 @@ task = write_task(
 print(task.name, task.path, task.agent_timeout_sec)
 ```
 
-The call writes the folder `tasks/add-function` with the files of [a
-task](evals.md#step-2-write-a-task). It raises `FileExistsError` when the task folder exists. It
-raises `ValueError` for an unknown key in `checks`, with the nearest known key.
+`write_task` creates `tasks/add-function` with the [Harbor task
+files](evals.md#step-2-write-a-task). If the folder exists, it raises `FileExistsError`. For an
+unknown key in `checks`, it raises `ValueError` and suggests the closest known key.
 
 | Argument | Content |
 |---|---|
-| The instruction | A string. A list of strings writes a [task with several turns](evals.md#write-a-task-with-several-turns), with one string for each user message. |
+| The instruction | A string, or a list with one string per user message for a [task with several turns](evals.md#write-a-task-with-several-turns). |
 | `checks` | The content of `tests/checks.json`. |
-| `files` | Maps each seed file path to its text. |
-| `artifacts` | Lists the workspace files that Harbor copies to the trial folder, for example the record of a [mock extension](evals.md#replace-an-extension-with-a-mock). |
-| `filesystem_roots` | Maps each filesystem root ID to a workspace folder, for example `{"library": "library"}`. The trial registers each root in `.vis/config.yml`, and the agent finds it with `ls`. The `e2e/py-project-paths` task uses it. |
-| `test_files` | Maps each new file name in `tests/` to its text, for example `{"verify.py": source}` for the [`verify` check](evals.md#grade-with-the-rules-of-the-task). |
+| `files` | A map of seed file paths to text. |
+| `artifacts` | Workspace files that Harbor copies to the trial folder, such as a [mock extension's call log](evals.md#replace-an-extension-with-a-mock). |
+| `filesystem_roots` | A map of root IDs to workspace folders, such as `{"library": "library"}`. The trial registers the roots in `.vis/config.yml`, and the agent finds them with `ls`. See `e2e/py-project-paths`. |
+| `test_files` | A map of new file names in `tests/` to text, such as `{"verify.py": source}` for a [`verify` check](evals.md#grade-with-the-rules-of-the-task). |
 
 ## Run the tasks
+
+Each trial makes paid model calls. Call `run_tasks` outside a running event loop. It waits for
+all trials to finish and returns the job folder.
 
 ```python
 from blockether.vis.evals import run_tasks
@@ -95,19 +92,20 @@ job = run_tasks("tasks", "zai-coding-plan/glm-5.3-flash", jobs_dir="jobs", job_n
 print(job)  # jobs/first
 ```
 
-`path` is one task folder or a folder of tasks. The model is a `provider/model` route. `attempts`
-sets the trials for each task, and `concurrency` sets the trials that run at the same time. Each
-trial makes paid model calls. The call waits until all trials end.
+| Argument | Value |
+|---|---|
+| `path` | One task folder or a folder of tasks. |
+| `model` | A `provider/model` route. |
+| `jobs_dir` | Where Harbor writes jobs. Defaults to `jobs`. |
+| `job_name` | The job folder name. If omitted, Harbor names it with the time. |
+| `attempts` | Trials per task. Defaults to 1. |
+| `concurrency` | Trials that run at the same time. Defaults to 1. |
+| `agent_options` | Options for the Vis agent. `{"source": "/path/to/vis"}` tests a Vis checkout. `{"native_bin": "/path/to/vis"}` tests a raw native image. |
+| `report` | Writes the [round report](#report-a-round) to `vis-report.json` in the job folder. Set `report=False` to skip it. |
 
-`agent_options` gives the options of the Vis agent. `{"source": "/path/to/vis"}` tests a Vis
-checkout, and `{"native_bin": "/path/to/vis"}` tests a raw native image. The call sets
-`HARBOR_TELEMETRY=off`, so Harbor sends no usage data.
-
-After the run, `run_tasks` also writes the [round report](#report-a-round) to
-`jobs/first/vis-report.json`. Give `report=False` to skip it.
-
-Harbor writes the job folder `jobs/first`. [Read the results](evals.md#step-5-read-the-results)
-describes its files.
+`run_tasks` sets `HARBOR_TELEMETRY=off` so Harbor does not send usage data. The example writes
+`jobs/first/vis-report.json`. For the other files in `jobs/first`, see [Read the
+results](evals.md#step-5-read-the-results).
 
 ## Report a round
 
@@ -123,22 +121,22 @@ for row in full.repeats:
 print(Path("jobs/first", REPORT_FILE).exists())  # True, run_tasks wrote it
 ```
 
-`round_report` reads the job folder once and gives a `RoundReport`:
+`round_report` reads the job folder once and returns a `RoundReport`:
 
 | Field | Content |
 |---|---|
-| `score` | The [`bench_report`](#score-a-round) of the round. |
-| `repeats` | One row for each k: `k`, `tasks`, `pass_at_k_percent` and `pass_all_k_percent`. |
-| `diagnosis` | The [`diagnose`](#find-the-failure-causes) result, with the `label_check` of `labels.json`. |
-| `judge` | The stage agreement of a judge, or `None` without `judge_stages.json`. |
+| `score` | The [`bench_report`](#score-a-round) result. |
+| `repeats` | One row per k with `k`, `tasks`, `pass_at_k_percent`, and `pass_all_k_percent`. |
+| `diagnosis` | The [`diagnose`](#find-the-failure-causes) result. Its `label_check` reports agreement for the available cause labels. |
+| `judge` | The judge's stage agreement, or `None` without samples from `judge_stages.json`. |
 
-`round_report` raises `FileNotFoundError` when the folder holds no trial. `labels`, `judge_dir`,
-and `stage_labels` replace the default paths of the [label and judge
-files](evals.md#check-the-causes-with-labels). `write_report(full, path)` writes the JSON.
+`round_report` raises `FileNotFoundError` if the job folder has no trials. The default cause
+labels come from `labels.json` in the job folder. Override the [label and judge paths](evals.md#report-the-round)
+with `labels`, `judge_dir`, or `stage_labels`.
+`write_report(full, path)` saves the report as JSON.
 
-The repeat rows use the unbiased estimators of [Repeated attempts](evals.md#repeated-attempts). To
-compute them for your own counts, use `pass_at_k(runs, passed, k)` and
-`pass_all_k(runs, passed, k)`.
+The repeat rows use the unbiased estimators in [Repeated attempts](evals.md#repeated-attempts).
+For your own counts, call `pass_at_k(runs, passed, k)` or `pass_all_k(runs, passed, k)`.
 
 ## Summarize a round
 
@@ -153,14 +151,16 @@ with open("summary.json", "w") as stream:
     json.dump(summary, stream)
 ```
 
-`jobs_dir` holds one Harbor job folder or one folder for each Harbor job. `dataset_dir` holds one
-folder with a `task.toml` for each task. It is optional, but without it the total counts only the
-attempted tasks. `model` is the model name or the `provider/model` route in the trajectories. An
-attempt of another model does not count.
+`jobs_dir` is one Harbor job folder or a folder of jobs. `dataset_dir` is the path to the folder that contains the task folders. Each task folder contains
+a `task.toml`. Without `dataset_dir`, the total includes only tasks that ran.
 
-The summary is plain JSON. It has the counts, `task_outcomes`, `agent_limits`, `usage_totals`,
-`repeated_final_errors`, and one row in `trials` for each attempt. It has no prompts, messages, or
-logs, so you can share it.
+Set `model` to a model name or `provider/model` route to restrict scoring to that model. The
+`trials` array still includes attempts by other models. A finished, verified timeout without a
+trajectory counts even without a model match.
+
+The JSON summary includes counts, `task_outcomes`, `agent_limits`, `usage_totals`, and
+`repeated_final_errors`. The `trials` array contains one row per attempt. You can [share the
+summary without the trial folders](evals.md#how-evaluations-work).
 
 ## Score a round
 
@@ -172,8 +172,8 @@ print(report.pass_rate_percent, report.pass_rate_ci95)
 print(report.strict_pass_rate_percent, report.detectable_change_points)
 ```
 
-The answer has the [pass rates](evals.md#scores-and-intervals) with their 95% intervals, the
-`outcomes`, and the usage. The round name is optional and only names the round in the answer.
+The result includes [pass rates](evals.md#scores-and-intervals) with 95% intervals, `outcomes`,
+and usage. The optional round name affects only the name in the result.
 
 ## Find the failure causes
 
@@ -186,14 +186,12 @@ for finding in diagnosis.findings:
     print(finding.kind, finding.task_count, finding.title)
 ```
 
-Each finding has a `kind`, a `title`, a `task_count`, a `share` of the scored tasks, a `detail`,
-and the `tasks`.
+Each finding has a `kind`, `title`, `task_count`, `share`, `detail`, and `tasks`. The `share` is
+relative to the scored tasks.
 
-The limits map each task to its agent time limit in seconds. Without limits, the answer uses the
-`agent_limits` of the summary. Without both, no attempt counts as an
-[early stop](evals.md#failure-causes).
-
-Labels are optional. With labels, the answer also has a `label_check`.
+`limits` maps task names to agent time limits in seconds. If you omit `limits`, `diagnose` uses
+`agent_limits` from the summary. Without either source, the result cannot identify an [early
+stop](evals.md#failure-causes). The result includes a `label_check` even if you pass no labels.
 
 ## Check the labels
 
@@ -206,15 +204,16 @@ check = cause_check(summary, labels, limits)
 print(check.labelled, check.kappa, check.advice)
 ```
 
-`save_label` saves the cause that a person gave to one failed attempt. The labels file maps each
-trial name to its `cause` and `note`. A new label of the same attempt replaces the old one. A
+`save_label` records a person's cause for a failed attempt. The labels file maps trial names to
+a `cause` and `note`. A new label replaces the old label for that attempt. Trying to label a
 solved attempt raises `ValueError`.
 
-The answer has the `labelled` count, the `agreement_percent`, the `kappa`, the Krippendorff
-`alpha`, the `disagreements`, and the `advice`. The advice uses the [kappa
-limits](evals.md#check-the-causes-with-labels).
+`cause_check` returns `labelled`, `agreement_percent`, `kappa`, Krippendorff `alpha`,
+`disagreements`, and `advice`. The advice follows the [kappa
+thresholds](evals.md#check-the-causes-with-labels).
 
-To check other automatic results, for example the stages of a judge, send your own items:
+For other results, such as a judge's stages, give `agreement` items with the trial name,
+automatic result, and human result:
 
 ```python
 from blockether.vis.evals import agreement
@@ -229,21 +228,18 @@ check = agreement(
 print(check.kappa, check.advice)
 ```
 
-Each item is a trial name, the automatic result, and the human result.
-
-`source`, `noun`, `labeller`, and `fix` are optional. They change only the words of the advice.
-
-These functions check other agreement data:
+The optional `source`, `noun`, `labeller`, and `fix` change only the wording of the advice.
 
 | Function | Use |
 |---|---|
-| `sample_alpha(samples)` | Checks repeated samples of one judge. It maps each trial name to the results of its samples and gives Krippendorff's alpha. |
-| `alpha_advice(alpha)` | Gives the advice for the [alpha limits](evals.md#check-a-judge). |
-| `krippendorff_alpha(units)` | Handles other data with missing values. Each unit is a list of values, with `None` for a missing value. |
+| `sample_alpha(samples)` | Takes a map of trial names to one judge's repeated results and returns Krippendorff's alpha. |
+| `alpha_advice(alpha)` | Returns advice for the [alpha thresholds](evals.md#check-a-judge). |
+| `krippendorff_alpha(units)` | Accepts a list of values per unit, with `None` for a missing value. |
 
 ## Compare two runs
 
-Run the same tasks again after a change, then compare the two jobs:
+For a paid run against a checkout, replace `/path/to/vis` with the checkout path. Use the same
+tasks so `compare_cases` can pair them:
 
 ```python
 from blockether.vis.evals import case_results, compare_cases, read_trials
@@ -264,22 +260,21 @@ comparison = compare_cases(
 print(comparison.verdict, comparison.difference_points, comparison.difference_ci95)
 ```
 
-`case_results` maps each case to its passed runs and all runs.
+`case_results` maps each `(task, agent, model)` to its counts of passed and scored trials. The
+comparison returns the `verdict`, rates, difference and interval, `routes` tests, `worse` and
+`better` cases, and `caveats`. The optional baseline and candidate names appear in error
+messages.
 
-A case is one task with one agent and one model. The answer has the `verdict`, the rates, the
-difference with its interval, the `routes` tests, the `worse` and `better` cases, and the
-`caveats`. The baseline and candidate names are optional names for the error messages.
-
-`margin_points` is optional. It is the smallest change in points that matters to you, above 0
-and at most 100. The answer repeats the margin in `margin_points`.
+`margin_points` is the smallest change that matters to you. Omit it or use a value above 0 and
+at most 100. The result echoes the value in `margin_points`.
 
 | Margin | Verdict for a result without a clear change |
 |---|---|
 | Not given | `no measurable difference` |
 | Given | `equivalent`, `not worse`, `not better`, or `inconclusive` |
 
-A `better` or `worse` change that is, or can be, smaller than the margin gets a caveat. To choose
-an action from the verdict, read [Decide on a change](evals.md#decide-on-a-change).
+A `better` or `worse` verdict gets a caveat if the change is or could be smaller than the
+margin. To pick an action, read [Decide on a change](evals.md#decide-on-a-change).
 
 ## Read the leaderboard position
 
@@ -291,9 +286,9 @@ print(board.title, len(board.rows))
 print(board.vis.rank_by_pass_rate, board.vis.rank_range, board.vis.caveats)
 ```
 
-Only this evaluation operation uses the network. It reads the board from Harbor Hub. The package
-and the name select the board. Without a summary, the answer has only the board `rows`, and `vis`
-has no value.
+`read_leaderboard` fetches the board that `package` and `name` select from Harbor Hub. Among the
+gateway operations, only this one makes outbound network requests. Without a summary, the result
+gives the board `rows` and sets `vis` to `None`.
 
 ## Handle errors
 
@@ -304,18 +299,18 @@ except ValueError as error:
     print(error)  # task name must be lowercase words joined by hyphens: 'Add Function'
 ```
 
-A function raises `ValueError` for an invalid value and `FileNotFoundError` for a missing folder.
-A gateway method raises `GatewayError` with the HTTP `status` and the error `code` of the table.
+Check for `ValueError` on invalid values and `FileNotFoundError` when a required folder is
+missing. Gateway methods raise `GatewayError` with the HTTP `status` and error `code`.
 
 | Status | Code | Cause |
 |---|---|---|
-| 400 | `invalid-evals-request` | The body is not a JSON object, or a field has the wrong type. The message names the field. |
+| 400 | `invalid-evals-request` | The body is not a JSON object or a field has the wrong type. The message names the field. |
 | 500 | `evals-failed` | The evaluation code stopped with an error. Report it with the request body. |
 
 ## Python names by task
 
-Import these names from `blockether.vis.evals`. Use the functions in the examples above for complete workflows.
-Use the record types in annotations when you pass results between Python modules.
+Import these names from `blockether.vis.evals`. Use the record types to annotate results that
+you pass between modules.
 
 ### Failure causes and notes
 
@@ -381,9 +376,10 @@ Use the record types in annotations when you pass results between Python modules
 
 ## See also
 
-- For the steps by hand and the meaning of the scores, causes, and verdicts, read
-  [Evaluations](evals.md).
-- To install the SDK, connect a client, and handle gateway errors, read [Python SDK](python-sdk.md).
-- To build a client in another language, read [Build in any language](index.md#build-in-any-language).
-- For tasks, jobs, and the `harbor` command, read the [Harbor
+- To run evaluations by hand and interpret the results, read [Evaluations](evals.md).
+- To install the SDK, connect a client, and handle gateway errors, read [Python
+  SDK](python-sdk.md).
+- To build a client in another language, read [Build in any
+  language](index.md#build-in-any-language).
+- To look up tasks, jobs, or the `harbor` command, read the [Harbor
   documentation](https://docs.harborframework.com/).

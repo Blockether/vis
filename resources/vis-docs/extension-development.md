@@ -1,7 +1,8 @@
 # Using an existing Python project
 
-If uv already manages a Python project, Vis can call its functions without a copy of the code. The
-package stays editable in its checkout, and a small extension file registers the tools.
+If uv already manages your Python project, a small extension file lets Vis call its functions. Keep
+the code in your checkout and use `/reload` after you edit it. You do not have to reinstall the
+extension.
 
 ## When to use
 
@@ -22,21 +23,19 @@ package](extension-packages.md#package-manifest) needs less setup.
 
 ## Before you start
 
-You need Vis and a Python project that you trust. Vis includes uv, so you need no uv on `PATH`. Run
-uv commands as `vis-agent python uv`. The arguments, the environment, and the terminal input and
-output pass through to uv.
+You need Vis and a Python project that you trust. Build backends run with your OS user's
+permissions. Vis bundles uv, so you do not need it on `PATH`. `vis-agent python uv` passes
+arguments, environment variables, and terminal input and output to uv.
 
-A project with dependencies or an editable installation uses its project environment, normally
-`.venv`. Vis loads it in a separate trusted worker. Build backends run with the permissions of your
-OS user. A [source-only project](#project-and-shared-environments) can use shared packages instead.
+A project with dependencies or an editable install normally uses `.venv` in a separate trusted
+worker. A [source-only project](#project-and-shared-environments) can use shared packages instead.
 
 ## Declare the editable project
 
-Keep the implementation and the packaging metadata in the existing package. Add an entry file under
-`.vis/extensions/` of the workspace. This workflow does not use `vis-agent extension install`. For
-that command, use the [package layout](extension-packages.md#package-manifest).
-
-This example uses setuptools with an editable `src/` layout:
+Keep the code and packaging metadata in the existing package. Add an entry file in the workspace's
+`.vis/extensions/`. This example uses setuptools and an editable `src/` layout. To use
+`vis-agent extension install` instead, follow the
+[package layout](extension-packages.md#package-manifest).
 
 ```text
 project/
@@ -97,106 +96,107 @@ def integration_status() -> str:
     return status()
 ```
 
-Declare the [Activity presentation](extension-api.md#activity-presentation) at the binding, also
-when the implementation is in a separate package.
+Set the [Activity presentation](extension-api.md#activity-presentation) where you register the
+function, even if another package implements it.
 
-`project` is relative to the entry file, not to the working directory. An absolute path also works.
-The directory must contain `pyproject.toml` and `uv.lock`. Project mode rejects nonempty script
-dependencies, so declare them in `pyproject.toml`. Do not add the `src` of the same package to
+`project` takes an absolute path or a path relative to the entry file, not the working directory.
+The project needs `pyproject.toml` and `uv.lock`. Declare dependencies in `pyproject.toml`, because
+project mode rejects nonempty script dependencies. Do not put the same package's `src` in
 `source_paths`.
 
-Without `[build-system]`, or when uv is configured not to package the project, preparation does not
-install its source. For a local dependency, declare the requirement in `project.dependencies` and
-make its source editable:
+If the project has no `[build-system]` or uv disables packaging, preparation does not install its
+source. For a local dependency, add the requirement to `project.dependencies`. Then declare its
+source:
 
 ```toml
 [tool.uv.sources]
 shared-tools = { path = "../shared-tools", editable = true }
 ```
 
-That sibling needs packaging metadata too. `editable = true` imports its live source.
+The sibling needs its own packaging metadata. With `editable = true`, imports use that checkout's
+live source.
 
 ## Prepare the project environment
 
-Run these steps from `project/`.
+Run these steps from `project/`:
 
-1. Generate the lock, or update it on purpose. Review it and commit it.
+1. Generate or update the lockfile. Review the change and commit it.
 
    ```bash
    vis-agent python uv lock --project ./einmal
    ```
 
-2. Install the locked project for Vis.
+2. Install the locked project for Vis:
 
    ```bash
    vis-agent python uv sync --project ./einmal --locked
    ```
 
-3. Verify the import and its source location.
+3. Check that the project imports from your checkout:
 
    ```bash
    vis-agent python uv run --project ./einmal --no-sync python -c "import einmal; print(einmal.status(), einmal.__file__)"
    ```
 
-   Expect `ready` and `einmal/src/einmal/__init__.py` of this checkout, not a copied module under
+   Expect `ready` and the path to `einmal/src/einmal/__init__.py`, not a path under
    `~/.vis/python/packages`.
 
-4. Start Vis in `project/`, or run `/reload`. On the next turn, inspect `doc("einmal.integration_status")` and call
-   `await einmal.integration_status()`. The tool returns `ready`. To check the load without a turn, run `vis-agent doctor`.
-   The output includes `Python extension 'einmal' loaded`.
+4. Start Vis in `project/` or run `/reload`. On the next turn, read
+   `doc("einmal.integration_status")` and call `await einmal.integration_status()`. The tool
+   returns `ready`. To check the load without a turn, run `vis-agent doctor`. Look for
+   `Python extension 'einmal' loaded`.
 
-Vis also prepares a declared uv project when you open the project or run `/reload`. It uses the
-embedded Python of the gateway. Preparation can download dependencies and update `uv.lock`. Review
-those changes before you share them.
+Vis also prepares the declared uv project with the gateway's embedded Python when you open the
+project or run `/reload`. Preparation can download dependencies and change `uv.lock`. Review the
+changes before you share them.
 
 ### What preparation installs
 
-Preparation is an ordinary `uv sync`. Each uv option keeps its meaning, and
-`vis-agent python uv sync --help` shows the help of uv. `--locked` refuses lock changes.
+Preparation runs ordinary `uv sync`. Run `vis-agent python uv sync --help` for uv's options. Use
+`--locked` if you want a change to the lockfile to fail the sync. The CLI does not force the
+embedded Python, so choose a compatible interpreter if you specify one.
 
-Configure uv as usual, in `pyproject.toml`, `uv.toml`, environment variables, or options.
-[`python.index_url`](configuration.md#python-package-index) of Vis sets the default index of uv,
-unless `UV_DEFAULT_INDEX` or `UV_INDEX_URL` is set. Keep index credentials in the credential
-configuration of uv, never in a committed URL. When automatic preparation fails, Vis shows the exit
-status of uv and removes credentials from the output.
-
-The CLI does not force the embedded Python. If you choose an interpreter, use a version that is
-compatible with the embedded Python.
+Configure uv in `pyproject.toml`, `uv.toml`, environment variables, or CLI options. Vis's
+[`python.index_url`](configuration.md#python-package-index) sets the default unless
+`UV_DEFAULT_INDEX` or `UV_INDEX_URL` is set. Keep index credentials in uv's credential
+configuration, not in a committed URL. If automatic preparation fails, Vis reports uv's exit status
+and strips credentials from its output.
 
 ## Reload after changes
 
 | Change | Required action |
 | --- | --- |
-| Edit existing editable Python source or the entry file | `/reload`, with no reinstall or gateway restart |
-| Change dependencies or packaging metadata | Review and update the lock, sync again, then `/reload` |
-| Move the checkout | Sync from the new location, then `/reload` |
-| Change the Vis runtime or the project interpreter | Sync with a compatible interpreter, then `/reload --all` |
-| Replace compiled extension code | Rebuild and install it, then use a fresh Vis process |
+| Edit existing editable Python source or the entry file | Run `/reload`. No reinstall or gateway restart |
+| Change dependencies or packaging metadata | Review and update the lock, sync again, then run `/reload` |
+| Move the checkout | Sync from the new location and run `/reload` |
+| Change the Vis runtime or the project interpreter | Sync with a compatible interpreter and run `/reload --all` |
+| Replace compiled extension code | Rebuild and install it, then start a fresh Vis process |
 
-`/reload` loads again only the extensions that changed. A change is a new, edited, or failed entry
-file. It is also a change to source roots, dependencies, the project lock, `vis.yml` environment
-values, or shared packages. `/reload --all` loads every extension again, for example after a change
-outside these inputs.
+`/reload` reloads new, edited, and failed entry files. It skips unchanged extensions. It also picks
+up changes to source roots, dependencies, the project lock, `vis.yml` environment values, and
+shared packages. Use `/reload --all` to reload every extension, including after a change outside
+those inputs.
 
-Vis runs uv only when it must:
+| uv check | When Vis runs it |
+| --- | --- |
+| `uv sync --check` | When an extension changes. If the environment is ready, Vis skips sync |
+| After successful `vis-agent python uv sync` | Skips uv on the next start. Checks again when `pyproject.toml`, `uv.lock`, a local path source, or installed packages change |
+| With `python.environment: shared` | Skips uv on reload until the same inputs or the shared packages change |
 
-- For an unchanged extension, Vis does not run uv. For a changed extension, `uv sync --check`
-  decides whether its environment is ready.
-- After `vis-agent python uv sync` succeeds, the next start skips uv for that project. Vis checks uv
-  again when `pyproject.toml`, `uv.lock`, a local path source, or the installed packages change.
-- With `python.environment: shared`, a later reload skips uv for that project until the same inputs
-  or the shared packages change.
+The `Time` line in the reload result and the gateway's `reload-phases` log event show how long each
+part took.
 
-The `/reload` result ends with a `Time` line that gives the duration of each part. The gateway log
-has the same times in the `reload-phases` event.
+A live session switches on the next turn. A call in progress can finish with the old code. Vis then
+restarts the workers that used the old code, which ends their threads and releases their locks.
+Read [Background work and reload](extension-api.md#background-work-and-reload).
 
-A reload switches live sessions at the next turn boundary. A call that already runs can finish with
-old code. Vis then restarts each worker that ran the old code, and the restart ends its threads and
-releases its locks. Read [Background work and reload](extension-api.md#background-work-and-reload).
+Vis runs admitted copies of entry files and declared source roots, so a write beside those files
+changes a private copy. Store durable data in `state`. Editable projects import the live checkout
+instead. Restart the gateway to replace its binary, startup environment, or native libraries.
 
-A failed reload keeps the last good tools and docs and marks them stale. Fix that failure before
-you judge the new API. [Reload, update, or remove](extension-packages.md#reload-update-or-remove)
-describes the failure report and what a reload does not replace.
+If a reload fails,
+[fix the stale extension](extension-troubleshooting.md#old-code-or-documentation-after-an-edit)
+before you test the new API.
 
 ## Test the implementation and the tool
 
@@ -211,81 +211,69 @@ def test_status():
     assert status() == "ready"
 ```
 
-After the first sync, run the package tests from `project/` with its environment:
+After the first sync, run them with the project's environment from `project/`:
 
 ```bash
 vis-agent python uv run --project ./einmal --no-sync --with pytest python -m pytest einmal/tests/ -q
 ```
 
-`--with pytest` supplies pytest for this command and changes neither the dependencies nor the
-lockfile. `--no-sync` keeps the prepared environment unchanged. You need no `PYTHONPATH` and no
-extra `source_paths`.
+`--with pytest` adds pytest for this command without changing dependencies or the lockfile.
+`--no-sync` leaves the prepared environment alone. You do not need `PYTHONPATH` or extra
+`source_paths`.
 
-`vis-agent python` runs embedded CPython. `sys._base_executable` is the bundled CPython launcher.
-`sys.executable` is the Python of the active environment. A subprocess of each takes ordinary `-c`
-and `-m` arguments.
+Then call a registered tool in Vis. A successful import or registration does not prove that the
+trusted worker can use the dependencies. For a native library, test the actual calculation through
+the tool. A trusted worker supports `ctypes`. The model's sandbox is a separate confined process.
 
-A child process of `sys.executable` imports the packages of its environment, as [Run programs with
-`vis-agent python`](python-sandbox.md#run-programs-with-vis-agent-python) describes. A child
-process of `sys._base_executable` is standalone Python. Each child process uses the working
-directory and the inherited `PYTHONPATH`. It does not inherit Vis bindings or other `sys.path`
-changes made in memory. The subprocess restrictions of the agent sandbox do not change.
+### Child processes in tests
 
-Then make a representative call in Vis. An import or a registration does not prove that the trusted
-session worker can use the dependencies. For a native library, test the real calculation through
-the tool. Trusted workers support `ctypes`, but the sandbox of the model is a separate confined
-process.
+`vis-agent python` runs embedded CPython. Its `sys.executable` is the active environment's Python,
+so a child process imports the packages in that environment. Its `sys._base_executable` is the
+bundled CPython launcher, so a child process runs standalone Python. Both take `-c` and `-m`.
+
+A child process uses the working directory and inherited `PYTHONPATH`, not Vis bindings or
+`sys.path` edits made in memory. The agent sandbox's subprocess restrictions still apply. Read
+[Run programs with `vis-agent python`](python-sandbox.md#run-programs-with-vis-agent-python).
 
 ## Project and shared environments
 
-`uv sync` installs project dependencies, editable `.pth` files, and backend import hooks into the
-project environment, `.venv` by default.
+| Extension project | Environment |
+| --- | --- |
+| Declared uv project or an extension with its own `pyproject.toml` | The first session prepares the missing environment before registration. `/reload` picks up dependency changes |
+| No declared project | `~/.vis/python/packages`. Use [shared sync](#install-a-project-into-shared-packages) |
+| Source-only project that needs only the bundled Vis SDK | Shared packages. Vis does not create or read `.venv`. List import directories in `tool.vis.source_paths` |
+| Project that needs an editable install | Its own environment, even without other dependencies |
 
-The worker loads no shared Vis packages and none of their startup hooks. If a project dependency is
-missing, the call fails and does not fall back to a shared installation. Preparation does not
-install the project into the sandbox of the model. Vis still supplies its bundled extension SDK.
-Install every other dependency of your extension in its project.
+`uv sync` puts dependencies, editable `.pth` files, and backend import hooks in the project
+environment, normally `.venv`. That worker does not use shared packages or their startup hooks. It
+uses the bundled extension SDK. Install every other dependency in the project, because a missing
+dependency fails the call instead of falling back to shared packages. Preparation does not install
+the project into the model's sandbox.
 
-The kind of project selects the environment:
+Automatic preparation uses the workspace's `.venv` and ignores `UV_PROJECT_ENVIRONMENT`. Manual
+validation honors that variable. If the environment is incomplete or uses another Python, run the
+sync command from the error and then `/reload`. See
+[Package manifest](extension-packages.md#package-manifest) for interpreter rules or
+[use shared packages](#use-shared-packages-for-project-extensions) for all local extension
+projects.
 
-- **A declared uv project, or an extension with its own `pyproject.toml`.** The first session in
-  its Vis project prepares the missing environment before registration, and `/reload` prepares
-  dependency changes.
-- **No declared project.** The extension uses `~/.vis/python/packages` and the [shared sync
-  workflow](#install-a-project-into-shared-packages).
-- **A source-only project, where uv selects no dependency beyond the bundled Vis SDK.** It uses
-  shared packages, and Vis does not create or read `.venv`. Declare your import directories in
-  `tool.vis.source_paths`.
-- **A project that needs an editable installation.** It keeps its own environment, even without
-  other dependencies.
+The model's sandbox and `vis-agent python --shared` also use shared packages. To import an editable
+checkout in the sandbox, keep it in an allowed [workspace root](jail.md#filesystem-access). The
+editable install does not grant access.
 
-To prepare all extension projects of your project in shared packages, read [Use shared packages for
-project extensions](#use-shared-packages-for-project-extensions).
+Editable projects import from the live checkout. A first import can see edits before `/reload`. A
+cached import can still use old code. Run `/reload` to apply the change.
 
-Automatic preparation ignores `UV_PROJECT_ENVIRONMENT` and uses `.venv` of the workspace. Manual
-validation honors that variable. If the selected environment is incomplete or uses another Python,
-Vis reports an error. Run the exact sync command in that error, then `/reload`. Read
-[Package manifest](extension-packages.md#package-manifest) for the interpreter rules.
-
-Shared storage also serves the sandbox of the model and standalone `vis-agent python --shared`
-commands. A sandbox import still needs its checkout in an allowed [workspace
-root](jail.md#filesystem-access). An editable install does not widen access.
-
-An editable project reads the live checkout, not a frozen source snapshot. A first import can see
-edits before a reload, and a cached import can keep old code. Use `/reload` as the explicit update
-step.
-
-Build backends and executable `.pth` lines are trusted code. A failed load cannot roll back changes
-to project packages or shared packages. An import in `py3` never installs a package,
-and the shared directory is read-only there.
+Build backends and executable `.pth` lines run as trusted code. A failed extension load does not
+undo changes to project or shared packages. Imports in `py3` do not install packages, and the
+shared
+directory is read-only there.
 
 ## Install a project into shared packages
 
-To make the libraries of a uv project available in `py3`, sync the project into the
-shared packages of Vis.
-
-A shared install can change the versions that every shared consumer uses. Sync only a project that
-you trust, because build backends run with the permissions of your OS user.
+To import a uv project in `py3`, sync it into Vis's shared packages. Sync can change package
+versions for every shared consumer. Only sync a project you trust, because its build backend runs
+with your permissions.
 
 ```bash
 vis-agent python --shared uv sync --project ./einmal
@@ -297,51 +285,49 @@ vis-agent python --shared uv sync --project ./einmal --all-groups --all-extras
 vis-agent python --shared uv sync --project ./einmal --locked
 ```
 
-The command installs into `~/.vis/python/packages`, or into `VIS_PYTHON_PACKAGES`, with the embedded
-Python. uv resolves the project and its sources, honors `uv.lock`, and includes the default
-dependency groups. The project and its local editable dependencies stay editable.
+Vis uses embedded Python to install into `~/.vis/python/packages` or `VIS_PYTHON_PACKAGES`. uv
+resolves sources and dependencies, honors `uv.lock`, and includes default dependency groups. The
+project and its local editable dependencies stay editable. Shared sync does not create `.venv`.
 
-After the installation, run `/reload` to refresh the Vis workers. To run a shared package from the
-CLI, also inside a project, use `vis-agent python --shared -m your_package`. Shared sync creates no
-`.venv`. [Project and shared environments](#project-and-shared-environments) lists the extensions
-that use these packages.
+Run `/reload` to refresh workers after sync. To run a package from the CLI, including inside a
+project, use `vis-agent python --shared -m your_package`.
+[Project and shared environments](#project-and-shared-environments) lists the extensions that use
+shared packages.
 
-**Shared sync keeps unrelated packages.** It also keeps packages from groups that you no longer
-select.
-
-**Shared packages hold one editable install for each project name.** A shared sync of a second
-checkout, such as a test copy, replaces the first. Vis sessions of the first checkout then import
-the code of the second checkout. Shared sync prints a warning that names the previous directory. To
-restore the first checkout, sync it again:
+Shared sync keeps unrelated packages and packages from groups you no longer select. It keeps one
+editable install per project name. If you sync a test copy, sessions in the first checkout import
+from the test copy instead. The warning names the previous directory. To restore it, sync the first
+checkout again:
 
 ```bash
 vis-agent python --shared uv sync --project ./einmal
 ```
 
-These options control a shared sync:
+Use these options to control shared sync:
 
-- `--group`, `--extra`, `--no-dev`, and related selection flags choose dependencies.
-- `--frozen` skips lock updates.
-- `--no-install-project` installs the dependencies without the project.
-- A private index comes from the uv project configuration, `UV_*` environment variables, or
-  `python.index_url` of Vis.
-- `--check` tells a setup script whether it must sync. It exits with 0 when every locked package
-  and the editable project are installed at the locked version. Otherwise it lists the planned
-  installs and exits with 1. The check ignores unrelated shared packages.
-- `--offline` keeps the check local.
-- `--dry-run` lists the planned installs and changes nothing.
+| Option | Behavior |
+| --- | --- |
+| `--group`, `--extra`, `--no-dev`, and related flags | Select dependencies |
+| `--frozen` | Skips lock updates |
+| `--no-install-project` | Installs dependencies without the project |
+| `--check` | Exits with 0 if all locked packages and the editable project match the lock. Otherwise lists the planned installs and exits with 1. Ignores unrelated packages |
+| `--offline` | Keeps the check local |
+| `--dry-run` | Lists planned installs without changes |
+
+A private index can come from the uv project configuration, `UV_*` environment variables, or Vis's
+`python.index_url`. For example, check locally before you sync in a setup script:
 
 ```bash
 vis-agent python --shared uv sync --project . --check --offline || vis-agent python --shared uv sync --project .
 ```
 
-`vis-agent python --shared uv sync --help` lists the supported options. Shared sync does not support
-`--exact`, `--active`, or the choice of another interpreter.
+Run `vis-agent python --shared uv sync --help` for supported options. Shared sync rejects
+`--exact`, `--active`, and alternate interpreters.
 
 ### Add and remove shared packages
 
-`--shared` also works with the uv commands that change or read installed packages. Each command
-uses the embedded Python and the shared packages. None creates `.venv`.
+`--shared` also works with uv commands that read or change installed packages. They use the
+embedded Python and shared packages without creating `.venv`:
 
 ```bash
 # Add a dependency to pyproject.toml and uv.lock, then install the lock:
@@ -356,23 +342,24 @@ vis-agent python --shared uv pip list
 vis-agent python --shared uv pip uninstall requests
 ```
 
-- `uv add` and `uv remove` take the options of upstream uv, but not `--python`. `--group` and
-  `--optional` also select that group or extra for the install. `--frozen`, `--no-sync`, and
-  `--script` change the files and install nothing.
-- `uv remove` keeps the package in shared packages. To delete the package, use `uv pip uninstall`.
-- `uv pip install`, `uninstall`, `list`, `freeze`, and `show` work on shared packages. `uv pip sync`
-  is not available, because it deletes the packages of other projects.
-- `uv lock`, `uv export`, and `uv tree` use only project files. They run with the embedded Python.
-- `vis-agent python --shared -m pip` also installs into shared packages. It does not install or
+- `uv add` and `uv remove` take upstream options except `--python`. `--group` and `--optional` also
+  select the group or extra to install. `--frozen`, `--no-sync`, and `--script` change files
+  without installing packages.
+- `uv remove` leaves the package installed in shared packages. To delete it, use
+  `uv pip uninstall`.
+- `uv pip install`, `uninstall`, `list`, `freeze`, and `show` use shared packages. `uv pip sync` is
+  unavailable because it deletes other projects' packages.
+- `uv lock`, `uv export`, and `uv tree` use only project files and run with embedded Python.
+- `vis-agent python --shared -m pip` installs into shared packages. It does not install or
   uninstall pip.
 
-`vis-agent python --shared uv --help` lists these commands. Without `--shared`,
-`vis-agent python uv ...` is ordinary upstream uv.
+Run `vis-agent python --shared uv --help` for available commands. Without `--shared`,
+`vis-agent python uv ...` runs ordinary upstream uv.
 
 ### Run a command with shared packages
 
-`vis-agent python --shared uv run` runs a command in the embedded Python, with the shared
-packages. No other Python starts, and the command does not use `.venv`.
+`vis-agent python --shared uv run` uses embedded Python and shared packages, without starting
+another Python or using `.venv`:
 
 ```bash
 # Run a console script of an installed package:
@@ -384,53 +371,50 @@ vis-agent python --shared uv run script.py --flag
 vis-agent python --shared uv run python -c "import requests; print(requests.__version__)"
 ```
 
-- In a uv project, the command first installs the locked dependencies into shared packages, like
-  `uv sync`. It takes the options of the shared sync, such as `--project`, `--locked`, `--offline`,
-  and `--group`. `--no-sync` runs the command without the install.
-- The command is `python`, `pip`, a Python file, or a console script or program that a package
-  installed in shared packages. Each word after the command goes to the command, also `--help`.
-- A program that is not Python, such as a compiled tool, runs as a child process.
-- `--with`, `--python`, and `--directory` are not available. Install an extra package first with
-  `uv pip install`. The command does not install inline script dependencies.
+- In a uv project, the command syncs locked dependencies into shared packages first. It takes
+  shared sync options such as `--project`, `--locked`, `--offline`, and `--group`. Use `--no-sync`
+  to skip the install.
+- Run `python`, `pip`, a Python file, or a program installed in shared packages. Each argument
+  after the command, including `--help`, goes to that program. A non-Python program runs as a child
+  process.
+- The command rejects `--with`, `--python`, and `--directory`. Install extra packages first with
+  `uv pip install`. Inline script dependencies do not install.
 
-`vis-agent python --shared uv run --help` lists the options. To run a command in the environment of
-the project, use `vis-agent python uv run`.
+Run `vis-agent python --shared uv run --help` for options. To run in the project's environment, use
+`vis-agent python uv run`.
 
 ## Use shared packages for project extensions
 
-Some projects install their dependencies only with `vis-agent python --shared uv sync` and run
-their tests with `vis-agent python --shared`. By default, the extensions of such a project still get
-their own `.venv`, and a broken `.venv` stops every project extension. To use the shared packages
-for the extensions too, set this in `vis.yml` of the project:
+If you already use `vis-agent python --shared uv sync` for dependencies and
+`vis-agent python --shared` for tests, a second `.venv` can get in the way. A broken `.venv` stops
+every project extension. To use the same packages for local extensions, set this in the project's
+`vis.yml`:
 
 ```yaml
 python:
   environment: shared
 ```
 
-With this setting, Vis prepares each uv project of the project extensions like
-`vis-agent python --shared uv sync`. It does not create or read `.venv`. The trusted worker imports
-the shared packages in `~/.vis/python/packages`, or in `VIS_PYTHON_PACKAGES`.
+Vis prepares each local extension project like `vis-agent python --shared uv sync` and does not
+create or read `.venv`. Its trusted worker imports from `~/.vis/python/packages` or
+`VIS_PYTHON_PACKAGES`.
 
-- When you open the project or run `/reload`, Vis first checks offline that the shared packages
-  satisfy the version ranges of the extension project. Another lock can install a newer version in
-  the same range, and the check accepts it. Vis installs the locked versions only when a range is
-  not satisfied.
-- When Vis prepares extensions, it does not install or check `vis-agent` in the shared packages.
-  The extensions always use the bundled SDK.
-- An unmanaged scan only checks. If a range is not satisfied, the error names the packages that uv
-  must change. It also names the `vis-agent python --shared uv sync --project` command to run before
-  `/reload`.
-- The setting applies only to uv projects inside the project directory. Installed extension
-  packages and global extensions keep their own environments.
+- When you open the project or run `/reload`, Vis checks dependency ranges offline. A version from
+  another lock works if it meets the range. Vis installs the locked versions only if a range fails.
+- Vis skips `vis-agent` in those checks and installs, because extensions use the bundled SDK.
+- An unmanaged scan checks without installing. If a range fails, the error names the packages to
+  change and the `vis-agent python --shared uv sync --project` command to run. Run `/reload`
+  afterward.
+- The setting covers uv projects inside the project directory. Installed extension packages and
+  global extensions keep their own environments.
 
-The default value is `project`. All [limits of a shared
-install](#install-a-project-into-shared-packages) apply here too.
+The default is `project`. The [shared sync limits](#install-a-project-into-shared-packages) still
+apply.
 
 ## See also
 
-- For tool boundaries and test expectations, read [Extension design](extension-design.md).
-- For other layouts and distribution, read [Installing and sharing
-  extensions](extension-packages.md).
-- To fix imports, readiness, and stale results, read [Extension
-  troubleshooting](extension-troubleshooting.md).
+- To test the tool and its registration, read [Extension design](extension-design.md).
+- To choose a layout or distribute a package, read
+  [Installing and sharing extensions](extension-packages.md).
+- To fix imports, readiness, or stale tools, read
+  [Extension troubleshooting](extension-troubleshooting.md).

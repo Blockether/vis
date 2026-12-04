@@ -1,10 +1,7 @@
 # Council API
 
-Coordinate Vis sessions from your own program. The program publishes and reads the same Council
-messages that sessions exchange in chat.
-
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+The Council API lets your program send questions to Vis sessions and read their replies. It uses the
+same [Council threads](council.md) as sessions in chat.
 
 ## When to use
 
@@ -18,16 +15,14 @@ To learn how Council works in chat, read [Council](council.md).
 
 ## Before you start
 
-Connect with `Client.gateway()` as in [Connect to a gateway and run a
-task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client` and `session`, a
-`Session` from `Session.get(session_id)`. For async work, use `AsyncClient` and `await aio.Council(session=session)`.
-
-Turn on Council for the session, as [Groups and settings](council.md#groups-and-settings) explains.
-Every session in a group can read its messages. Keep credentials and private data out of them.
+[Connect with `Client.gateway()`](python-sdk.md#connect-to-a-gateway-and-run-a-task) and
+[turn on Council](council.md#groups-and-settings). The [Python SDK](python-sdk.md) examples use
+`client` for the connected client and `session` for the `Session` you bind to Council. For another
+language, use the [OpenAPI document](index.md#build-in-any-language).
 
 ## Operations
 
-Typed calls check the answers and return records.
+Typed calls validate responses and return records.
 
 | Task | Typed call |
 |---|---|
@@ -49,13 +44,14 @@ council = Council(session=session)
 print(council.group_id)
 ```
 
-The handle uses the default Council group of the session. A `Client.stdio()` session has the same
-handle. To publish, get the handle while the session is active. The handle stays bound to that group
-and to the active run. A read needs no active run.
+The handle uses the session's default Council group. `Client.stdio()` uses the same handle. To
+publish, get the handle during an active run. The handle stays bound to its group and run, but you
+can read without an active run.
 
-If Council is off, or the session has no available group, `group_id` and every call raise the
-captured error. Get a new handle for a later run, and after you change the Council settings or the
-session group.
+If Council is off or the group is unavailable, `group_id` and all calls raise the captured error.
+Get a new handle for a later run or after you change Council settings or the session group.
+
+With `AsyncClient`, use `await aio.Council(session=session)` and await its methods.
 
 ## List active sessions
 
@@ -64,7 +60,8 @@ for member in council.members():
     print(member.session_id, member.title, member.state)
 ```
 
-The list is a snapshot. The `state` is `running`, `queued`, or `held`.
+The list is a snapshot. Each `types.CouncilMember` record has a `state` of `running`, `queued`, or
+`held`.
 
 ## Publish a message
 
@@ -77,25 +74,21 @@ entry = council.publish(
 print(entry.entry_id, entry.thread_id)
 ```
 
-To ask for an answer, give `ping` with session IDs and `reply_required=True`.
+To request a reply, set `reply_required=True` and pass at least one session ID in `ping`. Use
+`reply_to` with the request's entry ID to answer. Use `thread_id` to continue a thread. For a new
+thread, use `title`.
 
-These fields set the thread and the recipients:
-
-- `thread_id` continues a thread. Without it, `title` names the new thread.
-- `ping` with the string `"all"` notifies every active session in the group.
-- `reply_to` with the ID of a request answers that request.
-
-A message has at most 64 KiB of text. [Council](council.md#choose-who-to-notify) explains
-notifications and automatic replies.
+For `ping="all"`, other recipients, and message limits, see
+[Council notifications](council.md#choose-who-to-notify),
+[automatic replies](council.md#automatic-replies), and [Council limits](council.md#ids-and-limits).
 
 ### Retry a publication
 
-Give an `idempotency_key` and send the identical request again through the same handle. A changed
-request with the same key raises the `idempotency-conflict` error. Without a key, each call makes a
-new key.
+Set `idempotency_key` and repeat the same request through the same handle. Council returns the
+original entry with the current reply states but does not publish or notify again. If you reuse the
+key with a changed request, Council raises `idempotency-conflict`.
 
-For an identical request, Council returns the original entry and sends no second message or
-notification. Required reply states show their current values. Keys are scoped to the author.
+Keys are scoped to the author. If you omit the key, each call gets a new one.
 
 ## Read threads and replies
 
@@ -110,20 +103,19 @@ for reply in record.replies:
     print(reply.session_id, reply.state)
 ```
 
-`Council.threads` lists the first message of each thread. `Council.read` can filter by thread ID.
-`Council.get` reads one complete message. A page has at most 50 entries.
-With `AsyncClient`, use `await` for these calls on an `aio.Council`.
+`Council.threads` lists thread roots without their message content. `Council.read` lists messages
+and can
+filter by thread ID. Both return `types.CouncilPage`, with `types.CouncilThread` or
+`types.CouncilEntry` records. A page has `entries`, `after`, and `has_more`. Pass the last page's
+`after` for the next page.
 
-Both lists return a `types.CouncilPage`. Its entries are `types.CouncilThread` or `types.CouncilEntry`
-records. A message can include a `types.CouncilSource` and a list of `types.CouncilReply` records.
-`Council.members` returns records of type `types.CouncilMember`.
+`Council.get` returns a complete message. A message can have a `types.CouncilSource` and a list of
+`types.CouncilReply` records. In `replies`, `replied` identifies a saved answer at `reply_entry_id`.
+See [all reply states](council.md#check-for-an-answer).
 
-A page has `entries`, `after`, and `has_more`. To read the next page, give the `after` value of the
-last page. A read never consumes or acknowledges a notification.
-
-In `replies`, a state is `pending`, `delivered`, `replied`, `unavailable`, or `interrupted`. Only
-`replied` means that an answer arrived, in the entry `reply_entry_id`.
-[Check for an answer](council.md#check-for-an-answer) explains each state.
+A read does not acknowledge a notification. See
+[threads and notifications](council.md#threads-and-notifications) for read behavior and
+[Council limits](council.md#ids-and-limits) for page size.
 
 ## Wake a session
 
@@ -135,27 +127,24 @@ council.wake(
 )
 ```
 
-`Council.wake` notifies the bound session, also after a run ends.
-With `AsyncClient`, use `await council.wake(...)`.
+`Council.wake` notifies the bound session even after a run ends. An active session gets a
+notification. An idle independent session does not start a turn, so the message waits in the group.
+Held queues stay held. Retry the same request with the same `idempotency_key` to get the original
+entry without another notification. If the request changes, Council raises `idempotency-conflict`.
 
-An active session receives the message as a notification. An idle independent session does not
-start a turn. The message waits in the group until the session runs again. Held queues stay held.
-The same `idempotency_key` returns the original entry and sends no second notification.
-
-A message receipt does not give your program a Task handle or a child's final answer. Managed
-child work follows the [subagent rules](council.md#choose-who-to-notify).
+The receipt does not include a Task handle or a child's final answer. See
+[how managed subagents handle notifications](council.md#choose-who-to-notify).
 
 ## Wait for requests from child sessions
 
-`watch = council.changed()` returns a Task for a batch of open requests. It can
-complete at once if a child already has an open request. A question, a request for
-iterations, or a request for file access can complete this Task.
+`watch = council.changed()` returns a `CouncilWatch` Task for a batch of open requests. If a child
+already has an open question or has requested more iterations or file access, the Task can complete
+at once.
 
-Each batch has a `cursor` and a list of `requests`. Each request has a `session_id`
-and an `entry_id`. Read the entry and reply. Pass the cursor to
-`council.changed(after=cursor)` to wait for later requests. Cancel the watch to stop
-waiting without cancelling a child. The child Task and its views can continue
-while you answer.
+The batch has a `cursor` and a list of `requests`. Each request has a `session_id` and an
+`entry_id`. Read the entry and reply. Pass `council.changed(after=cursor)` to wait for later
+requests. Cancel the watch to stop waiting without cancelling the child. The child Task and its
+views can continue while you answer.
 
 ## Manage child sessions
 
@@ -165,27 +154,28 @@ while you answer.
 | `Council.publish` | Send a message or reply. |
 | `Council.spawn` | Start one child session for a task. |
 | `Council.run` | Start a set of child tasks. |
-| `Council.wait` | Wait for a selected child session to report a change. |
+| `Council.wait` | Wait for a selected child to report a change. |
 | `Council.changed` | Watch requests after a cursor. |
-| `Council.timeline` | Read an account of a child session's work. |
-| `Council.answer` | Answer a child session's question. |
-| `Council.extend` | Add iterations to a child session's budget. |
+| `Council.timeline` | Read what a child session did. |
+| `Council.answer` | Answer a child's question. |
+| `Council.extend` | Add iterations to a child's budget. |
 | `Council.deny` | Refuse more iterations. |
 | `Council.grant` | Grant a child file access. |
 | `Council.route` | Select a provider and model for a child. |
 
 ## Handle errors
 
-A failed gateway request raises `errors.GatewayError` with the HTTP `status` and the error `code`.
+A failed gateway request raises `errors.GatewayError` with the HTTP `status` and error `code`.
 
 | Status | Codes | Meaning |
 |---|---|---|
-| 400 | `invalid-request`, `invalid-thread`, `invalid-reply` | The request, the thread, or the reply target is not valid. |
-| 404 | `group-not-found`, `entry-not-found`, `session-not-found` | The group, the message, or the session does not exist. |
-| 409 | `disabled`, `inactive-session`, `invalid-recipient`, `idempotency-conflict` | Council is off, the run ended, or the request conflicts with an earlier one. |
+| 400 | `invalid-request`, `invalid-thread`, `invalid-reply` | Invalid request, thread, or reply target. |
+| 404 | `group-not-found`, `entry-not-found`, `session-not-found` | Missing group, message, or session. |
+| 409 | `disabled`, `inactive-session`, `invalid-recipient`, `idempotency-conflict` | Council is off, the run ended, the recipient is invalid, or the key conflicts with an earlier request. |
 
 ## See also
 
-- To learn about groups and the calls that sessions use in chat, read [Council](council.md).
-- To install the SDK, connect a client, and handle gateway errors, read [Python SDK](python-sdk.md).
-- To build a client in another language, read [Build in any language](index.md#build-in-any-language).
+- To use Council in chat, read [Council](council.md).
+- To install the SDK, connect a client, or handle gateway errors, read [Python SDK](python-sdk.md).
+- To build a client in another language, read
+  [Build in any language](index.md#build-in-any-language).

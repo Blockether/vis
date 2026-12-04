@@ -1,7 +1,7 @@
 # Speech and voices
 
-Vis speaks text and transcribes recordings with speech engines that run on your gateway. You can
-add your own voice from a short recording and use it like a built-in voice.
+Vis can read text aloud and turn recordings into transcripts. Both operations run on your gateway.
+For example, Vis can read a summary in a voice you add from a short clip.
 
 ## When to use
 
@@ -20,7 +20,9 @@ settings in the Companion app, read [Machine settings](configuration.md#machine-
 
 ## Speech engines
 
-The first use of an engine downloads its model, and the download can take some minutes.
+The first request for an engine downloads its model. Allow a few minutes. In the Companion app,
+choose default engines under **General**. To find the setting, see
+[Machine settings](configuration.md#machine-settings).
 
 | Engine | Use | Voices |
 |---|---|---|
@@ -31,91 +33,75 @@ The first use of an engine downloads its model, and the download can take some m
 | `parakeet-local` | Default transcription engine, for short and long recordings | None |
 | `vibevoice-asr-local` | Alternative transcription engine | None |
 
-Select the default engines in the **General** section of the Companion app settings.
-
-The `qwen3-tts-local` model is 3.7 GB. On a CPU, it speaks at about the speed of playback.
+`qwen3-tts-local` uses a 3.7 GB model. On a CPU, it generates speech at about playback speed.
 
 ## Memory use
 
-A loaded model stays in the memory of the gateway. Three settings in the **General** section
-control this memory.
+The gateway keeps loaded models in memory. Change these settings under **General**:
 
 | Setting | Default | Effect |
 |---|---|---|
-| **Voice model memory limit** | 4 GB | When the loaded models are larger than the limit, the gateway unloads the least recently used model. |
-| **Unload idle voice models** | 5 minutes | The gateway unloads a model that nothing used for this time. The next request loads the model again in some seconds. |
-| **Preload the voice model** | Off | When the setting is on, the gateway keeps the transcription model while the model is idle. |
+| **Voice model memory limit** | 4 GB | Unloads the least recently used model when the loaded models exceed the limit. |
+| **Unload idle voice models** | 5 minutes | Unloads a model after this much idle time. The next request takes a few seconds to load it again. |
+| **Preload the voice model** | Off | Keeps the transcription model loaded while it is idle. |
 
-The gateway does not unload a model that a request uses, or the model that it used last. The limit
-compares the sizes of the model files. The gateway process uses more memory than that.
+The gateway keeps models in use and the last model it used. The limit counts model file sizes,
+not the gateway's total memory use, which is higher.
 
 ## Speak text
 
-Send the text, with an optional voice and an optional engine. Short text comes back at once. Long
-text runs as a job, and the client waits for the audio. The audio is a mono WAV file, at 24 kHz for
-most engines.
+You can set a voice and an engine in the same request. Omit either to use its default. Short text
+returns audio at once. For long text, the client waits for a job. Both return mono WAV audio, at 24 kHz
+for most engines.
 
-`vibevoice-local` and `qwen3-tts-local` give a different take each time. Give a `seed` to get the
-same take again.
+`vibevoice-local` and `qwen3-tts-local` produce a different take each time. Set `seed` to repeat
+a take. For the calls, see [Speak text in the Speech API](speech-api.md#speak-text).
 
 ## Add your own voice
 
-Record only people who agree to the use of their voice.
+Record only someone who agrees to the use of their voice.
 
-1. Record 3 to 30 seconds of one person who speaks clearly, without music or other voices.
-2. Add the recording with a name.
-3. Add what the recording says as its transcript. The transcript makes the voice closer to the
-   recording.
+1. Record 3 to 30 seconds of clear speech from one person, with no music or other voices.
+2. [Add the recording with a name](speech-api.md#add-a-voice).
+3. Add a transcript so the generated voice sounds closer to the recording.
 
-`pocket-tts-local` learns the voice from the recording. The voice gets an ID from its name, and
-scripts and settings use this ID. Vis keeps the voices that you add in `~/.vis/voices` on the
-gateway computer. Every program that uses this gateway can use them.
+`pocket-tts-local` learns the voice from the recording. Vis derives the voice ID from the name.
+Use that ID in scripts and settings. Vis saves added voices in `~/.vis/voices` on the gateway, where
+any program that uses that gateway can use them.
 
-For the voices that you add, `qwen3-tts-local` downloads a second model of about 1.8 GB on first
-use. On a CPU, one second of speech takes about 1 to 2 seconds.
+On first use with an added voice, `qwen3-tts-local` downloads a second model of about 1.8 GB.
+On a CPU, it takes about 1 to 2 seconds to generate one second of speech. For a closer match:
 
-For the best copy of a voice with `qwen3-tts-local`, do these steps:
-
-1. Use 5 to 10 seconds of calm reading, and end the recording at the end of a sentence.
-2. Give the exact transcript. If the speech starts with words of the recording, cut the recording
-   again.
-3. Use speech in one of the ten languages of the model. Other languages, such as Polish, get an
-   accent.
+1. Record 5 to 10 seconds of calm reading that ends at a sentence boundary.
+2. Supply the exact transcript. If the generated speech starts with words from the clip, trim the clip again.
+3. Use one of the model's ten languages. Other languages, such as Polish, come out with an accent.
 
 ## Change or remove a voice
 
-You can change the name, the language, and the transcript of a voice that you added. The ID stays
-the same. To replace the audio, add a new recording with the same name.
-
-When you remove a voice, Vis deletes its recording. You cannot remove a built-in voice.
+You can change a voice's name, language, or transcript without changing its ID. To replace the
+audio, add a recording with the same name. To delete the recording, remove the voice. You cannot
+remove built-in voices. See [Change a voice](speech-api.md#change-a-voice) and
+[Remove a voice](speech-api.md#remove-a-voice).
 
 ## Transcribe a recording
 
-Send a 16-bit PCM WAV recording. The engine returns the text and its time segments. Use
-`parakeet-local` for all recordings. It decodes a long recording in parts.
+Send a 16-bit PCM WAV file to `parakeet-local`. It decodes long recordings in parts and returns
+text with time segments. See [Transcribe audio](speech-api.md#transcribe-audio).
 
 ## Model licences
 
-`THIRD_PARTY_MODELS.md` in the repository lists the licence, the author and the download
-source of every model. The manifest `resources/vis-models/manifest.json` pins each download.
+`THIRD_PARTY_MODELS.md` lists each model's licence, author, and source. The manifest at
+`resources/vis-models/manifest.json` pins the downloads.
 
-- Vis exports the Pocket TTS checkpoint from Kyutai. Vis does not ship the k2-fsa ONNX
-  bundle, because its README and its licence give different terms.
-- The Pocket reference clips come from Kyutai. The Jean and the Cosette clip have
-  noncommercial terms, so Vis does not ship them. The `clip-text` field gives the words of a
-  reference clip.
-- Each quality level of Piper is a separate model. Vis does not ship Lessac, because its
-  licence permits research only. Vis does not ship LibriTTS, because this engine sends no
-  speaker ID. Vis downloads the Ryan voice from its publisher when you ask for it, and ships
-  no Ryan sample.
-- The comparison samples are not part of the model files. One comparison uses one sentence
-  for all of its samples. The Pocket reference clips can use other sentences, because they
-  give a voice for cloning.
+| Model or sample | What Vis ships |
+| --- | --- |
+| Pocket TTS | Vis exports Kyutai's checkpoint. It does not ship the k2-fsa ONNX bundle because the README and licence give different terms. |
+| Pocket reference clips | Vis uses Kyutai clips but omits Jean and Cosette because of their noncommercial terms. `clip-text` gives the words in a clip. |
+| Piper | Each quality level is a separate model. Vis omits Lessac because its licence is for research only. It omits LibriTTS because the engine does not send a speaker ID. Vis downloads Ryan from its publisher on request and does not ship a Ryan sample. |
+| Comparison samples | These are not part of the model files. Each comparison uses the same sentence for every sample. Pocket reference clips may use other sentences because they supply a voice for cloning. |
 
 ## See also
 
-- To speak, transcribe, and manage voices from Python or with HTTP requests, read [Speech
-  API](speech-api.md).
-- To use `speech` in the tools of an extension, read [Extension API](extension-api.md).
-- To find where the Companion app keeps the speech settings, read
-  [Configuration](configuration.md).
+- To speak, transcribe, or manage voices from Python or HTTP, read [Speech API](speech-api.md).
+- To call `speech` from an extension, read [Extension API](extension-api.md).
+- To find the Companion app's speech settings, read [Configuration](configuration.md).

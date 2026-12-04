@@ -1,7 +1,8 @@
 # Configuration
 
-Change most settings in the terminal or in the Companion app. Edit YAML to share settings across
-projects or to commit them to a repository. This page describes each configuration file and key.
+Vis uses your settings to choose models, load tools, and control what commands can access. Change
+most settings in the terminal or the Companion app. Use YAML to share settings across projects or
+commit them with a project.
 
 ## When to use
 
@@ -45,136 +46,134 @@ limit what commands can access, read [Process jail and network policy](jail.md).
 
 ## Quick setup
 
-In the terminal, open the provider picker and select **Add Provider**. In the Companion app, open
-**Settings**, then **Providers**, and select **Add provider**. Sign in, then pick a model.
+1. In the terminal, open the provider picker and select **Add Provider**. In the Companion app, open
+   **Settings**, then **Providers**, and select **Add provider**.
+2. Sign in.
+3. Pick a model.
 
-For API keys, local models, and custom endpoints, read [Providers and
-models](#providers-and-models).
+For API keys, local models, and custom endpoints, read
+[Providers and models](#providers-and-models).
 
 ## Choose the session runtime
 
-Use `vis-agent set runtime babashka` to write the machine setting to `~/.vis/state.yml`.
-Use `vis-agent set runtime` to see the current runtime and its source. If no configuration
-file sets `runtime`, Vis uses `python`.
+On the release or beta track, run `vis-agent update --runtimes babashka` before you start a Babashka
+session.
 
-Use `--runtime` before a command to override the setting for that start:
+Run `vis-agent set runtime babashka` to set the machine default in `~/.vis/state.yml`. To see the
+current runtime and its source, run `vis-agent set runtime`. Without a `runtime` setting, Vis uses
+`python`.
+
+Set `runtime: babashka` in `vis.yml` to override the machine default for a project. Use `--runtime`
+before a command to override the setting for that start:
 
 ```bash
 vis-agent --runtime babashka tui
 vis-agent --runtime python -p "Run the tests"
 ```
 
-A project can set `runtime: babashka` in `vis.yml`. A project setting takes priority over
-the machine setting. On the release or beta track, run `vis-agent update --runtimes babashka`
-to install Babashka before you start a Babashka session. An existing session keeps the runtime
-it started with.
+Existing sessions keep the runtime they started with.
 
 ## Coding-agent name
 
-The default name is `Vis`. To name the agent for one project, set `agent_name` in its `vis.yml`:
+The agent's default name is `Vis`. To name it for one project, set `agent_name` in `vis.yml`:
 
 ```yaml
 agent_name: Ada
 ```
 
-To name the agent for the whole gateway, open **Settings**, **General**, then **Agent name** in the
-terminal. In the Companion app, open **Settings**, your gateway, then **General**. The gateway
-saves this name in its own `~/.vis/state.yml`, and the name overrides project names. To use project
-names again, remove the key from `state.yml`.
+To name the agent across the gateway, open **Settings**, **General**, then **Agent name** in the
+terminal. In the Companion app, open **Settings**, select your gateway, then open **General**. The
+gateway saves the name in `~/.vis/state.yml`, where it overrides project names. Remove the key from
+`state.yml` to use project names again.
 
-A name has at most 80 characters. It cannot be blank or contain control characters. Vis removes
-spaces at the start and at the end.
+A name must contain 1 to 80 characters and no control characters. Vis trims spaces at both ends and
+rejects a blank name.
 
-A change in Settings updates open sessions immediately, also on remote clients. After you edit the
-YAML file, open the session again to see the new name. The name changes the next default system
-prompt. It does not change product branding, session titles, or a full custom prompt.
+Changes in Settings appear immediately in open sessions, including on remote clients. If you edit
+YAML, reopen the session. The name affects the next default system prompt, but not a full custom
+prompt, session titles, or product branding.
 
-Programs read and save the name with the [Configuration
-API](configuration-api.md#change-one-setting).
+To read or save the name from a program, use the
+[Configuration API](configuration-api.md#change-one-setting).
 
 ### One fixed name
 
-When you serve Vis under your own name, fix the agent name, so that no project and no client can
-change it.
-
-**The environment variable.** Set `VIS_AGENT_NAME` before the gateway starts:
+If you serve Vis under your own name, set `VIS_AGENT_NAME` before the gateway starts:
 
 ```bash
 VIS_AGENT_NAME=Acme vis-agent gateway start --require-token
 ```
 
-For a service, put `Environment=VIS_AGENT_NAME=Acme` in the service unit. The variable wins over
-each saved name and each project name, and it applies to each session. While it is set, Vis refuses
-each change of the name. Vis ignores a value that breaks the rules for a name.
+For a service, put `Environment=VIS_AGENT_NAME=Acme` in the service unit. A valid value overrides
+every saved and project name, applies to all sessions, and blocks renames. Vis ignores invalid
+values.
 
-**The lock.** Put these keys in your global `~/.vis/config.yml`:
+To lock a name in YAML instead, add both keys to global `~/.vis/config.yml`:
 
 ```yaml
 agent_name: Acme
 agent_name_locked: true
 ```
 
-A locked name without `agent_name` is `Vis`. A project file cannot lock the name. A session that
-leaves out the global configuration does not read the lock.
+If you omit `agent_name`, the locked name is `Vis`. A project file cannot lock the name. A session
+that skips global configuration does not read the lock.
 
-A program can save the same lock with the [Configuration
-API](configuration-api.md#keep-one-agent-name). The gateway then writes the two keys to its
-`~/.vis/state.yml`, and that file wins over `config.yml`. To rename the agent again, remove the
-lock with that API, or set `agent_name_locked: false`.
+Use the [Configuration API](configuration-api.md#keep-one-agent-name) to save the lock in
+`~/.vis/state.yml`, which overrides `config.yml`. To allow renames again, remove the lock through
+the API or set `agent_name_locked: false`.
 
-With a fixed name, Settings shows the name with **(locked)** and the reason, and you cannot edit
-it.
+Settings shows **(locked)** and the reason next to the name. You cannot edit the name there.
 
 ## Machine name
 
-A client shows each gateway as one machine, by default under the host of the gateway address. To
-give the gateway a name, put this key in your global `~/.vis/config.yml`:
+Clients show each gateway as one machine. By default, the machine name is the host in the gateway
+address. To give the gateway a name, add this key to global `~/.vis/config.yml`:
 
 ```yaml
 machine_name: Studio Mac
 ```
 
-A project file does not change the name, and Settings does not show it. Three sources set the name,
-and a later source in this list wins:
+Each source in the list overrides the one before it:
 
-1. The `machine_name` key in `~/.vis/config.yml`.
-2. A name that a program saves, as [Name the machine](configuration-api.md#name-the-machine) shows.
-   The gateway writes it to its `~/.vis/state.yml`.
-3. The environment variable `VIS_MACHINE_NAME`, for a gateway that a service or a container starts.
+1. `machine_name` in `~/.vis/config.yml`.
+2. `machine_name` saved through the [Configuration API](configuration-api.md#name-the-machine) in
+   the gateway's `~/.vis/state.yml`.
+3. `VIS_MACHINE_NAME`, for example when a service or container starts the gateway.
 
-A name has at most 64 characters. The other rules are those of the agent name. Vis ignores a
-`VIS_MACHINE_NAME` value that breaks them.
+The [agent name rules](#coding-agent-name) apply, except that a machine name has at most 64
+characters. Vis ignores an invalid `VIS_MACHINE_NAME`. Project files cannot set the name, and
+Settings does not show it.
 
-A saved name shows in connected Companion apps immediately. In the Companion app, a name that you
-give with **Rename** wins over the gateway name in that client only. To show the gateway name again,
-select **Rename** and clear the field.
+Connected Companion apps show a saved name immediately. If you select **Rename** in the Companion
+app, that name takes priority in that client only. Clear the **Rename** field to show the gateway
+name again.
 
 ## Configuration files
 
-Vis reads the files in this order. A later file overrides an earlier file. Nested maps merge. A
-scalar or a list replaces the earlier value.
+Vis reads these files in order. When both values are maps, Vis merges them. Otherwise, a later
+non-null value replaces the earlier value.
 
 | File | Purpose |
 | --- | --- |
-| `~/.vis/config.yml` | Your global settings |
-| `~/.vis/state.yml` | Settings and credentials that Vis writes. Change them in the UI. |
-| `<project>/vis.yml` | Settings shared with the project |
-| `<project>/.vis/config.yml` | Local project overrides, which you keep out of Git |
+| `~/.vis/config.yml` | Global settings |
+| `~/.vis/state.yml` | Settings and credentials that Vis writes. Use the UI to make changes. |
+| `<project>/vis.yml` | Shared project settings |
+| `<project>/.vis/config.yml` | Local project overrides. Keep this file out of Git. |
 
-Two keys do not follow that order:
+Two keys have their own rules:
 
-- The gateway-wide `agent_name` in `state.yml` overrides the project files.
-- `extensions` merges by package name. Each complete declaration replaces the earlier one. For the
-  global and project installation scopes and `vis-agent extension sync --trust`, read [Declare
-  packages in configuration](extension-packages.md#declare-packages-in-configuration).
+- Gateway-wide `agent_name` in `state.yml` overrides project files.
+- `extensions` merges by package name. Each complete declaration replaces the earlier one. For
+  installation scopes and `vis-agent extension sync --trust`, read
+  [Declare packages in configuration](extension-packages.md#declare-packages-in-configuration).
 
-The project is the directory where you start `vis-agent`. `~/.vis` accepts `config.yml`,
-`config.yaml`, `vis.yml`, or `vis.yaml`. The project root accepts `vis.yml` or `vis.yaml`. The
-`<project>/.vis` directory accepts `config.yml` or `config.yaml`.
+The project is the directory where you start `vis-agent`. In `~/.vis`, use `config.yml`,
+`config.yaml`, `vis.yml`, or `vis.yaml`. In the project root, use `vis.yml` or `vis.yaml`. In
+`<project>/.vis`, use `config.yml` or `config.yaml`.
 
-Keys are `snake_case` strings. Most boolean keys start with `is_`, but some do not, for example
-`enabled` and `tls_strict`. Vis refuses unknown keys. For an invalid file, Vis prints each wrong
-path and exits with status 2:
+Use `snake_case` keys. Most boolean keys start with `is_`, but `enabled` and `tls_strict` do not.
+Vis rejects unknown keys. If a file is invalid, Vis prints each invalid path and exits with status
+2:
 
 ```text
 Invalid Vis configuration in /project/.vis/config.yml:
@@ -183,9 +182,9 @@ Invalid Vis configuration in /project/.vis/config.yml:
   - mcp.servers.docs.transport: value rejected by the transport contract
 ```
 
-Vis does not validate model names. A wrong name fails at the provider.
+Vis does not validate model names, so a wrong name fails at the provider.
 
-This example is a small configuration:
+For example, one `vis.yml` sets a prompt, a budget, and an environment variable:
 
 ```yaml
 # vis.yml
@@ -199,7 +198,7 @@ environment:
 
 ### Leave out global or project configuration
 
-When a session must not use part of your setup, start the terminal or a one-shot run with a flag:
+To start a session without part of your setup, pass a flag:
 
 ```bash
 vis-agent tui --no-global                 # only the project configuration
@@ -212,37 +211,34 @@ vis-agent tui --extensions none           # no optional extension
 
 | Flag | What the session leaves out |
 | --- | --- |
-| `--no-global` | `~/.vis/config.yml`, the settings in `~/.vis/state.yml`, `~/.vis/extensions/`, `~/.vis/AGENTS.md` and global skills |
-| `--no-project` | `vis.yml`, `.vis/config.yml`, `.vis/extensions/`, `AGENTS.md` files and `.vis/skills` |
-| `--vanilla` | Both of the rows above |
+| `--no-global` | `~/.vis/config.yml`, settings in `~/.vis/state.yml`, `~/.vis/extensions/`, `~/.vis/AGENTS.md`, and global skills |
+| `--no-project` | `vis.yml`, `.vis/config.yml`, `.vis/extensions/`, `AGENTS.md` files, and `.vis/skills` |
+| `--vanilla` | Both sets of files and settings |
 
-Providers, sign-in data, and your default and fallback models always stay.
-
-The same flags work for a one-shot run, which starts with `-p` or `--print`, also with `--json-schema`:
+Every session keeps access to providers, sign-in data, and your default and fallback models. The
+flags also work with `-p` or `--print`, including with `--json-schema`:
 
 ```bash
 vis-agent -p --vanilla --json-schema @city.json "Name the capital of Poland"
 vis-agent -p --no-global --extensions -spel --persist "Fix the failing test"
 ```
 
-In the terminal, the flags apply to each new session that the terminal opens. A saved session keeps
-the choice that it started with. Do not combine the flags with `--session-id`, `--resume`, or
-`--continue`.
+These flags apply to each new session you open in the terminal. A saved session keeps its original
+choice. Do not combine the flags with `--session-id`, `--resume`, or `--continue`.
 
-An extension name is the name in its manifest. Do not mix names and `-names` in one list. Vis
-refuses an unknown name before the session starts. A part of Vis without an **Auto**, **On**, and
-**Off** setting always stays on.
+Use extension names from their manifests. Do not mix names and `-names` in one list. Vis rejects
+unknown names at startup. Parts of Vis without an **Auto**, **On**, and **Off** setting stay on.
 
-For scripts, set `VIS_SOURCES` to `global`, `project`, or `none`, and set `VIS_EXTENSIONS` to an
-extension list. A flag wins over its variable.
+In scripts, set `VIS_SOURCES` to `global`, `project`, or `none`, and set `VIS_EXTENSIONS` to an
+extension list. Flags override those variables.
 
-A session cannot change the files of a tier that it leaves out, and Vis refuses the change with a
-409 error. To start such a session from a program, read [Create a
-session](sessions-api.md#create-a-session).
+A session that skips a configuration scope cannot edit its files. Vis rejects the edit with a 409
+error. To start such a session from a program, read
+[Create a session](sessions-api.md#create-a-session).
 
 ### Choose single tools
 
-Use `--tools` when a session needs an extension, but not all of its tools:
+Use `--tools` when a session needs an extension, but not all its tools:
 
 ```bash
 vis-agent tui --tools py.lint_code,py.repl_eval   # only these two tools of py
@@ -250,28 +246,24 @@ vis-agent tui --tools -py.repl_stop               # every tool except py.repl_st
 vis-agent tui --tools 'py.repl_*'                 # only the REPL tools of py
 ```
 
-A tool name is the name that the agent calls, such as `py.lint_code`. A `*` matches any part of a
-name, as in `py.repl_*`. A list of names limits only
-the extensions that the names belong to, and other extensions keep all of their tools. Do not mix
-names and `-names` in one list.
+Use the name the agent calls, such as `py.lint_code`. A `*` matches any part of the name, as in
+`py.repl_*`. A list of names leaves other extensions untouched. Do not mix names and `-names` in one
+list.
 
-For a tool list, each MCP server is an extension of its own, and its tools have names such as
-`linear.get_issue`. So `-linear.*` turns off each tool and prompt of `linear`, and no tool of
-another server. Vis checks only the name of the server.
+For `--tools`, each MCP server counts as an extension. A tool name looks like `linear.get_issue`,
+but Vis checks only the server name. For example, `-linear.*` turns off every tool and prompt on
+`linear` and leaves other servers alone.
 
-Vis refuses an unknown name before the session starts, and the error lists the tools of that
-extension. For scripts, set `VIS_TOOLS` to a tool list for new sessions. The `--tools` flag wins
-over the variable.
+Vis rejects an unknown name at startup and lists the extension's tools. In scripts, set `VIS_TOOLS`
+to a tool list for new sessions. `--tools` takes priority.
 
-The choice applies only to tools of extensions with an **Auto**, **On**, and **Off** setting. A
-tool that is off is not in the Python sandbox of the session. Vis refuses a call to it, also
-through a saved handle. The name of an MCP server stays in the sandbox, and the prompt text of an
-extension can still name the tool.
+The list affects only extensions with an **Auto**, **On**, and **Off** setting. Vis removes disabled
+tools from the session's Python sandbox and rejects calls through saved handles. MCP server names
+stay in the sandbox. Extension prompts can still mention a disabled tool.
 
 ### Change the tools of a saved session
 
-A saved session keeps its tool list when you resume it. To change the list, give `--tools` again
-when you open the session:
+A saved session keeps its tool list. To replace it, pass `--tools` when you reopen the session:
 
 ```bash
 vis-agent -p --session-id 6d78b3f2 --tools -py.repl_stop "Run the tests"
@@ -279,19 +271,16 @@ vis-agent tui --continue --tools py.lint_code,py.repl_eval
 vis-agent tui --resume --tools '*'                # every tool on again
 ```
 
-The new list replaces the saved list, and the session keeps it for later resumes. In the terminal,
-the list applies to the first saved session that you open. That session is the session of
-`--session-id` or `--continue`, or the session that you pick after `--resume`. `VIS_TOOLS` never
-changes a saved session.
+The new list persists across later resumes. In the terminal, the list applies only to the first
+saved session you open. That is the session from `--session-id` or `--continue`, or the one you
+choose with `--resume`. `VIS_TOOLS` does not change saved sessions.
 
-A program can change the list at any time, also during a turn. Read [Change the tools of a
-session](sessions-api.md#change-the-tools-of-a-session). A busy session gets the new list at its
-next step.
+A program can [change the tools of a session](sessions-api.md#change-the-tools-of-a-session) at any
+time. A busy session uses the new list at its next step.
 
 ### Turn tools off for a project, group or session
 
-When the same tools must stay off in every session of a scope, add a `tools` section to a global or
-project file:
+To keep tools off across a scope, add `tools` to a global or project file:
 
 ```yaml
 # vis.yml
@@ -303,26 +292,26 @@ tools:
     - clj.run_tests
 ```
 
-The entries use the names and the `*` of `--tools`. An `allow` list keeps only the named tools of
-the extensions that it names. A tool that a later release adds to such an extension also stays off.
-A `deny` list turns only the named tools off.
+Both lists accept `--tools` names and `*` patterns. `allow` keeps only matching tools from the
+extensions it names. New tools that those extensions add later stay off. `deny` turns off only
+matching tools.
 
-You can also set the lists in the **Allowed tools** and **Turned-off tools** rows of global,
-project, group, and session settings. The rows suggest the tool names of the extensions of the
-session. Vis refuses a name that matches no tool, and it writes nothing.
+You can also use **Allowed tools** and **Turned-off tools** in global, project, group, or session
+settings. The rows suggest names from the session's extensions. If a name matches no tool, Vis
+rejects the change without saving it.
 
-The lists of the configuration files, of each settings scope, and of `--tools` all apply. A more
-specific scope cannot turn on a tool that a wider scope turns off. A session that another session
-starts also gets the lists of that session.
+Vis applies all lists from configuration files, settings scopes, and `--tools`. A narrower scope
+cannot restore a tool that a wider scope turns off. A session inherits the lists of the session that
+starts it.
 
-New and resumed sessions get the lists at their start. A change during a session applies at its
-next tool call.
+New and resumed sessions get the lists at startup. Changes during a session take effect on the next
+tool call.
 
 ## Providers and models
 
 The UI has presets and sign-in for OpenAI, Anthropic, OpenAI Codex, GitHub Copilot, Google
-Antigravity, Z.AI, Ollama, and LM Studio. For Anthropic, it has the API and the coding plan. In YAML, you can also declare an
-endpoint that implements a supported API format, such as a local model:
+Antigravity, Z.AI, Ollama, and LM Studio. For Anthropic, choose the API or the coding plan. In YAML,
+you can also add an endpoint that uses a supported API format, such as a local model:
 
 ```yaml
 providers:
@@ -354,26 +343,26 @@ providers:
 | Provider | `compatibility`, `base_url`, `api_key`, `api_key_command`, `responses_path`, `api_style`, `llm_headers`, `extra_body`, `is_stateless`, `is_vision_supported` |
 | Model | `context`, `input_limit`, `output_limit`, `is_tool_calls_supported`, `is_vision_supported`, `api_style` |
 
-A provider with managed sign-in, such as Copilot or a coding plan, needs no `api_key`. Set the
-limits of a model to make the context checks and the output cap accurate.
+Omit `api_key` for managed sign-in, such as Copilot or a coding plan. Set model limits for accurate
+context checks and an accurate output cap.
 
-Vis also reads the old names `is_tool_call` and `is_image_input`. The new name wins, and Vis writes
-only the new names.
+Vis still reads `is_tool_call` and `is_image_input`. The new keys take priority, and Vis writes only
+the new keys.
 
-Vis offers the models in the order that you list them, then the models that the provider reports.
-Vis does not offer or save image, video, speech, or embedding models.
+The model picker lists your configured models in order, then the models the provider reports. Vis
+does not offer or save image, video, speech, or embedding models.
 
-To add another provider, read [Provider extensions](provider-extensions.md).
+To add a provider that needs its own integration, read
+[Provider extensions](provider-extensions.md).
 
 ### Set verified limits for a model
 
-Before Vis sends a request, it checks the request against the input and context limits of the
-model. Vis gets these limits from its model catalog or from the live model list of the provider. If
-neither gives valid limits, the turn stops with **Model limits unavailable**, and Vis sends
-nothing.
+Vis checks input and context limits before it sends a request. The model catalog or the provider's
+live model list supplies those limits. If neither source has valid limits, Vis stops the turn with
+**Model limits unavailable** without sending the request.
 
-To continue, set the limits of that model in `vis.yml`. Use the values that the provider publishes
-for your account. This example sets the limits of Claude Sonnet 5.5 on GitHub Copilot:
+To continue, set the limits in `vis.yml` to the values the provider publishes for your account. For
+example, set the limits for Claude Sonnet 5.5 on GitHub Copilot:
 
 ```yaml
 providers:
@@ -385,21 +374,22 @@ providers:
         output_limit: 128000     # max output tokens
 ```
 
-Your values replace the discovered values of that model only. Keep the output limit below the
-context. Keep the input limit at or below the context.
+These values override discovery for that model only. The output limit must be less than `context`.
+The input limit can equal `context` but cannot exceed it.
 
-When the live model list gives no valid limits, the [gateway log](logging.md) gets a
-`model-metadata-unavailable` warning. The warning shows the limit fields of the provider entry for
-the model, or similar model IDs if no entry matches. It contains no credentials, so you can attach
-it to a bug report.
+If the live list has no valid limits, the [gateway log](logging.md) reports
+`model-metadata-unavailable`. The warning shows the provider's limit fields for that model, or
+similar model IDs if none matches. You can attach the warning to a bug report because it contains no
+credentials.
 
 ### Reduce latency with Anthropic threads
 
-If you require zero data retention (ZDR), turn threads off. Anthropic keeps encrypted conversation
-data in memory for up to one hour after its last use. No API deletes a thread.
+If you require zero data retention, turn threads off. Anthropic keeps encrypted conversation data in
+memory for up to one hour after the last use. You cannot delete a thread through the API.
 
-By default, Vis turns on Message Threads for conversations on the direct Anthropic API. To turn
-threads off, set `extra_body.thread` to `null`. To turn them on again, remove the key.
+Vis uses Message Threads by default on the direct Anthropic API, but not with coding-plan OAuth or
+compatible proxies. Set `extra_body.thread` to `null` to turn threads off. Remove the key to turn
+them back on:
 
 ```yaml
 providers:
@@ -409,19 +399,18 @@ providers:
       thread: null
 ```
 
-Vis sends only new messages while a thread is available. After five idle minutes, or after
-compaction, Vis creates a new thread from the full history. Prompt caching stays active. Token
-prices and rate limits do not change.
+While a thread is available, Vis sends only new messages. After five idle minutes or after
+compaction, Vis starts a new thread with the full history. Prompt caching stays on. Token prices and
+rate limits stay the same.
 
-Threads work with the direct Anthropic API, not with coding-plan OAuth or compatible proxies. Read
-[Anthropic's Message Threads
-documentation](https://platform.claude.com/docs/en/build-with-claude/message-threads).
+For details, read
+[Anthropic's Message Threads documentation](https://platform.claude.com/docs/en/build-with-claude/message-threads).
 
 ### API format
 
-`compatibility` selects the API format of the endpoint. `api_style` is the router name for the same
-setting, and it wins when you set both. Set a value on a model only when the models of one endpoint
-use different APIs.
+Set `compatibility` to the endpoint's API format. `api_style` is the router's name for the same
+setting and takes priority. Set a format on a model only if models on that endpoint use different
+APIs.
 
 | Format | Request | Aliases |
 | --- | --- | --- |
@@ -430,41 +419,40 @@ use different APIs.
 | `openai-responses` | `{base_url}` + `responses_path` | `responses`, `openai-compatible-responses` |
 | `gemini` | Gemini `generateContent` | `google`, `google-gemini` |
 
-Vis ignores case and reads `_` and `-` as one character. Vis refuses an unknown value when the
-configuration loads. A `responses_path` without a format implies `openai-responses`.
+Vis ignores case and treats `_` and `-` alike. It rejects an unknown format when it loads the
+configuration. If you set `responses_path` without a format, Vis uses `openai-responses`.
 
-Declare the API that you use. A gateway that serves both chat completions and Responses accepts
-either API. But each API rejects tool-call IDs from the other, and the turn fails with a 400 error.
+If a gateway supports chat completions and Responses, declare which API you use. Each rejects
+tool-call IDs from the other with a 400 error, so switching formats can fail a turn.
 
 ### Default and fallback
 
-When you pick a model in the UI, Vis writes two keys:
+When you pick a model in the UI, Vis saves one default provider and model for the whole
+configuration:
 
 ```yaml
 default_provider: zai-coding-plan
 default_model: glm-5.3        # or one line: zai-coding-plan/glm-5.3
 ```
 
-- The whole configuration has one default pair, not one pair for each provider.
-- Vis looks up `default_model` in the catalog of that provider. For an unknown name, Vis uses the
-  first model of the provider.
-- Without a default, Vis uses the first provider and its first model.
+If `default_model` is not in the provider's catalog, Vis uses its first model. Without a default,
+Vis uses the first provider and its first model.
 
-For rate limits and provider failures, set a fallback provider and model:
+To handle rate limits and provider failures, set a fallback:
 
 ```yaml
 fallback_provider: anthropic-coding-plan   # must differ from default_provider
 fallback_model: claude-sonnet-5
 ```
 
-Vis tries the fallback provider immediately after the default. Other providers follow in the
-configured order. When you log out of a provider, Vis clears its pair.
+Vis tries the fallback right after the default, then tries other providers in configuration order.
+When you sign out of a provider, Vis clears the pair that uses it.
 
-In a committed `<project>/vis.yml`, Vis ignores both pairs with a warning. Put them in
-`~/.vis/config.yml`, `~/.vis/state.yml`, or the gitignored `<project>/.vis/config.yml`.
+Put these pairs in `~/.vis/config.yml`, `~/.vis/state.yml`, or the gitignored
+`<project>/.vis/config.yml`. Vis warns and ignores either pair in a committed `<project>/vis.yml`.
 
-On the command line, `--model provider/model` selects both for one run and saves nothing. The
-provider needs no configuration if it has a built-in preset with managed sign-in:
+Use `--model provider/model` to choose a model for one run without saving it. A provider with a
+built-in preset and managed sign-in needs no configuration:
 
 ```bash
 vis-agent -p --model zai-coding-plan/glm-5.3 "task"
@@ -473,16 +461,15 @@ vis-agent -p --model glm-5.3 "task"       # on the active provider
 
 ### Default thinking level
 
-Sessions on a provider start with its default thinking level. Set the level in the menu of the
-provider:
+To set the default thinking level for new sessions, open the provider's menu:
 
-- In the Companion app, open **Settings**, then the row actions of the provider, and select
+- In the Companion app, open **Settings** and the provider's row actions. Select
   **Default thinking**.
 - In the terminal, open the provider list and select **Set Thinking Level...**.
 
-The menu lists quick, balanced, and deep. With **Simplified thinking modes** off, it lists the exact
-levels that the models of the provider offer. **Use the built-in level** removes the default. Vis
-writes the choice to the entry of the provider:
+Choose quick, balanced, or deep. With **Simplified thinking modes** off, choose an exact level the
+provider's models offer. To clear your choice, select **Use the built-in level**. Vis saves the
+setting on the provider:
 
 ```yaml
 providers:
@@ -492,24 +479,25 @@ providers:
     reasoning_effort: high      # an exact level, used when simplified modes are off
 ```
 
-The reasoning control in a session footer changes only that session. The global keys
-`toggles.reasoning_level` and `toggles.reasoning_effort` have no effect.
+The reasoning control in the session footer changes only that session. `toggles.reasoning_level` and
+`toggles.reasoning_effort` have no effect.
 
 ### Environment references
 
-A string value can use `${NAME}`. Vis does not recognise `$NAME`, and it does not interpolate map
-keys.
+Use `${NAME}` in a string value. Vis does not expand `$NAME` or map keys.
 
-An unset variable does not fail the load. The provider manager and `vis-agent doctor` report the
-provider as unusable, and the router skips it. If you select that provider yourself, Vis returns an
-error. When Vis saves configuration, a value that is one whole reference stays `${NAME}`, not the
-resolved secret.
+An unset variable does not prevent Vis from loading the configuration. The provider manager and
+`vis-agent doctor` mark the provider unusable, and the router skips it. If you select that provider,
+Vis returns an error.
+
+When Vis saves configuration, a value that consists of one reference stays `${NAME}`. Vis does not
+write the resolved secret in its place.
 
 ### Images
 
-Attached pictures, matplotlib figures, and other `image/*` attachments go to the model only when
-the model reads images. The model catalog decides for known models. To decide yourself, set
-`is_vision_supported` on a model:
+Vis sends pictures, matplotlib figures, and other `image/*` attachments only to models that can read
+images. For known models, Vis checks the catalog. To override the catalog, set `is_vision_supported`
+on the model:
 
 ```yaml
 providers:
@@ -523,35 +511,36 @@ providers:
         is_vision_supported: false    # gets a text description of each picture
 ```
 
-Use `true` for a local or private model that the catalog does not know.
-
-`is_vision_supported: false` on a provider blocks images for all its models, also when a model says
-`true`. A provider extension sets the same value with `ProviderModel(is_vision_supported=...)`.
+Use `true` for a local or private model that can read images but is not in the catalog. On a
+provider, `is_vision_supported: false` blocks images for all its models, even if a model says
+`true`. A provider extension uses `ProviderModel(is_vision_supported=...)`.
 
 ### GitHub Copilot
 
-Vis sends `X-Initiator: user` on the first call of each turn. It sends `X-Initiator: agent` on
-tool-call continuations and on internal calls such as session titling. Copilot decides the billing,
-and these headers do not guarantee a particular charge. To override them, set `X-Initiator` in
-`llm_headers`. Vis sends a trivial message to a Claude model on Copilot, such as a greeting or a
-thank-you, without a reasoning parameter.
+Vis sends `X-Initiator: user` to Copilot only on the first iteration of a turn. It sends
+`X-Initiator: agent` on tool-call continuations and internal calls such as session titling.
+Copilot sets the charge, so neither header guarantees a price. To override the header, set
+`X-Initiator` in `llm_headers`.
+
+If you send a greeting or another trivial message to a Claude model on Copilot, Vis omits the
+reasoning parameter.
 
 ### Evaluation runs
 
-`--reasoning-effort LEVEL` sends one exact thinking level that the model offers, such as `high` or
-`max`. It replaces the adaptive levels of Vis. The run exits with status `2` if the provider, the
-model, or the value is not accepted, or if an iteration switched provider or model. The JSON output
-includes an `eval` object that describes the run.
+Use `--reasoning-effort LEVEL` to replace Vis's adaptive levels with one exact level the model
+offers, such as `high` or `max`. The JSON output includes an `eval` object that describes the run.
+The run exits with status `2` if Vis rejects the provider, model, or level, or if an iteration
+switches provider or model.
 
 ## System prompt
 
-A string adds text to the built-in prompt:
+To add text to the built-in prompt, set `system_prompt` to a string:
 
 ```yaml
 system_prompt: Prefer restructuredText docstrings. Do not edit generated/.
 ```
 
-A map with `is_replace: true` replaces the built-in prompt:
+To replace the prompt, use a map with `is_replace: true`:
 
 ```yaml
 system_prompt:
@@ -559,17 +548,18 @@ system_prompt:
   is_replace: true
 ```
 
-The files `.vis/SYSTEM.md` and `.vis/APPEND_SYSTEM.md`, in the project or in `~/.vis`, do the same
-and win over these keys. Put repository conventions in `AGENTS.md`, not here. Read [System prompt
-files](project-instructions.md#system-prompt-files).
+A project `.vis/SYSTEM.md` or a global `~/.vis/SYSTEM.md` takes priority over `is_replace: true`.
+Vis adds text from `.vis/APPEND_SYSTEM.md` or `~/.vis/APPEND_SYSTEM.md` after any text from
+`system_prompt`. See [System prompt files](project-instructions.md#system-prompt-files) for file
+order. Put repository conventions in `AGENTS.md` instead.
 
 ## Environment
 
-Vis loads the `.env` and `.env.local` files of the project for Bash processes, REPLs, test runners, and
-extensions that it starts. The parser accepts `NAME=value`, `export NAME=value`, quotes, and
-comments.
+Vis loads the project's `.env` and `.env.local` for Bash, REPLs, test runners, and extensions it
+starts. The parser accepts `NAME=value`, `export NAME=value`, quotes, and comments.
 
-`environment:` declares variables that a dotenv file cannot, and it never holds a secret value:
+Use `environment:` for variables that a dotenv file cannot supply. Reference secrets instead of
+putting their values in YAML:
 
 ```yaml
 environment:
@@ -583,24 +573,27 @@ environment:
   VIS_MANAGED: {literal: "true"}               # non-secret marker
 ```
 
-- An entry has exactly one source.
-- A declared name never falls back to `.env` or to the environment that Vis started from. A blank
-  value means unset.
-- `literal` needs the wrapper. Vis refuses it for names that look like credentials: `*_KEY`,
-  `*_TOKEN`, `*_SECRET`, and `*_PASSWORD`.
-- Vis gets command and keychain values without a shell, caches them briefly, and never logs them.
+Each entry takes one source. A declared name does not fall back to dotenv files or the parent
+environment. A blank value leaves the variable unset.
 
-Vis resolves a variable in this order everywhere: `environment:`, then `.env`, then `.env.local`,
-then the environment that Vis started from.
+Wrap a literal in `literal`. Vis rejects literal values for names that look like credentials, such
+as `*_KEY`, `*_TOKEN`, `*_SECRET`, and `*_PASSWORD`. Vis retrieves command and keychain values
+without a shell, caches them briefly, and does not log them.
 
-With the jail on, child processes do not get the environment of the parent process, and
-`{env: NAME}` includes one variable. With the jail off, child processes keep the full environment.
-Vis always refuses `LD_*`, `DYLD_*`, `PERL*`, and `BASH_ENV`. Child processes never inherit
-`NODE_OPTIONS` from the environment that Vis started from. If a project needs it, declare it under
-`environment:`.
+Vis checks sources in this order everywhere:
 
-A `bash` call can add or override variables. Vis records literal values in the transcript, so use a
-source reference for secrets:
+1. `environment:`
+2. `.env`
+3. `.env.local`
+4. The environment Vis inherited at startup
+
+With the jail off, child processes inherit the parent environment. With the jail on, they do not,
+and `{env: NAME}` lets you pass one variable. Vis always blocks `LD_*`, `DYLD_*`, `PERL*`, and
+`BASH_ENV`. Child processes do not inherit `NODE_OPTIONS` from Vis's startup environment. To pass
+it to them, declare it under `environment:`.
+
+A `bash` call can add or override variables. Use a source reference for a secret because Vis records
+literal values in the transcript:
 
 ```python
 sh = await bash("npm test", env={"NODE_ENV": "test"})
@@ -609,8 +602,8 @@ sh = await bash("./deploy.sh", env={"STRIPE_KEY": {"keychain": "vis-stripe"}})
 
 ## Router
 
-The `router` block sets retry delays, network timeouts, and spending limits. Omit the block to use
-the defaults.
+Set `router` to change retry delays, network timeouts, or spending limits. Omit the block to use the
+defaults:
 
 ```yaml
 router:
@@ -628,30 +621,33 @@ router:
 
 ## Jail, filesystem and network
 
-The jail is off by default, so Bash and language processes run with your full permissions.
-Turn it on when the model runs untrusted code. With `jail.enabled: true`, commands run under
-Seatbelt on macOS or bubblewrap on Linux, and through the egress proxy of the gateway. An
-unsupported host returns an error.
+The jail is off by default, so Bash and language processes run with your full permissions. Turn it
+on before running untrusted code. With `jail.enabled: true`, commands run under Seatbelt on macOS or
+bubblewrap on Linux and use the gateway's egress proxy. Vis returns an error on unsupported hosts.
 
-Declare directories in `workspace.filesystem`, then allow them by ID in `jail.filesystem.allow`.
-The jail exposes no other root. To keep files out of every grant, list patterns under
-`jail.filesystem.deny_read` or `jail.filesystem.deny_write`. The file tools of Vis obey these rules
-with the jail on or off, but only `jail.enabled: true` keeps child processes out. Read [Deny
-specific files](jail.md#deny-specific-files).
+Declare directories in `workspace.filesystem` and allow them by ID in `jail.filesystem.allow`.
+The jail does not expose unlisted roots apart from [runtime grants](jail.md#runtime-grants) and
+the Vis state directory.
+To exclude files from every grant, use `jail.filesystem.deny_read` or `jail.filesystem.deny_write`.
+Vis file tools honor these rules even with the jail off. Turn on the jail to apply them to child
+processes too. See [Deny specific files](jail.md#deny-specific-files).
 
 | Key | Meaning |
 |---|---|
-| `id` | Name used by the allow list and the UI |
+| `id` | Name in the allow list and the UI |
 | `path` | Absolute or `~`-relative directory |
-| `description` | Optional. Tells the model what the root is for. |
-| `python_name` | Optional Python variable for the path, for example `runtime_path` |
+| `description` | Optional description for the model |
+| `python_name` | Optional Python variable for the path, such as `runtime_path` |
 | `access` | `read-write` or `read-only` |
-| `search` | Whether search indexes it |
+| `search` | Whether search indexes the directory |
 | `when`, `optional` | Mount only on some hosts or when the path exists |
 
-Each allowed, searchable root has a Python `Path` variable with the name of its directory, so
-`vis-python-runtime` gets `vis_python_runtime_path`. `project_root_path` is the current project.
-`~/.vis` is always allowed.
+Vis gives each allowed, searchable root a Python `Path` named for its directory. For example,
+`vis-python-runtime` gets `vis_python_runtime_path`. `project_root_path` points to the current
+project.
+
+Vis always allows the Vis state directory. The state directory is `~/.vis` unless you set `VIS_HOME`.
+Vis does not grant access to `~/.vis` by default when `VIS_HOME` points elsewhere.
 
 ```yaml
 # vis.yml
@@ -695,118 +691,107 @@ jail:
       - 5273
 ```
 
-`when.os` accepts `macos`, `linux`, `wsl`, or `windows`. `vis-agent doctor` reports an allowed path
-that is missing.
+`when.os` accepts `macos`, `linux`, `wsl`, or `windows`. Run `vis-agent doctor` to find missing
+paths in the allow list.
 
-With `jail.enabled: true`, Vis jails only the processes that it starts. A tool that attaches to a
-running process cannot jail it, and a running process keeps the jail profile that it started with.
-So if a native tool such as `bb` or `clj-kondo` fails with `CSunMiscSignal.open() failed` after an
-upgrade, restart Vis. For the full policy, the network rules, and refusal diagnosis, read [Process
-jail and network policy](jail.md).
+Vis can jail only processes it starts. Attaching to a process cannot add a jail, and a running
+process keeps its original profile. After an upgrade, restart Vis if a native tool such as `bb` or
+`clj-kondo` reports `CSunMiscSignal.open() failed`. For network rules and help with denied
+operations, read [Process jail and network policy](jail.md).
 
-Shared Python installs use `~/.vis/python/packages`, and `VIS_PYTHON_PACKAGES` overrides only that
-location. Project installs stay in their uv environment. Bytecode caches use
-`~/.vis/python/pycache`, or the path in `VIS_PYTHON_PYCACHE_PREFIX`. `VIS_PYTHON_HOME` and
-`VIS_PYTHON_NATIVE_PATH` select another runtime. Vis reads these variables at startup.
+Shared Python packages live in `~/.vis/python/packages` unless you set `VIS_PYTHON_PACKAGES`.
+Project installs still use their uv environment. Vis stores bytecode in `~/.vis/python/pycache`
+unless you set `VIS_PYTHON_PYCACHE_PREFIX`. Use `VIS_PYTHON_HOME` and `VIS_PYTHON_NATIVE_PATH` to
+select another runtime. Vis reads these variables at startup.
 
 ## Python TLS validation
 
-Both `~/.vis/config.yml` and the project `vis.yml` accept this setting, with the normal merge
-order. The default is `true`, which keeps the TLS validation of Python:
+Set `python.tls_strict` in `~/.vis/config.yml` or a project `vis.yml`. The normal merge order
+applies. Python uses strict TLS validation by default:
 
 ```yaml
 python:
   tls_strict: true
 ```
 
-Set it to `false` only for a trusted corporate CA that fails strict X.509 checks. For example, a CA
-fails these checks when its `Basic Constraints` extension is not marked critical:
+If a trusted corporate CA fails strict X.509 checks, ask your administrator for a correctly issued
+CA first. For example, a CA can fail if its `Basic Constraints` extension is not critical. If you
+have to use that CA, set the YAML boolean `false`, not the string `"false"`:
 
 ```yaml
 python:
   tls_strict: false
 ```
 
-`false` clears only `ssl.VERIFY_X509_STRICT`. Python still verifies the trust chain, the certificate
-signature, the expiry, and the host name. The setting adds no trusted certificate and does not retry
-a failed handshake without verification. STRICT covers several X.509 requirements, so `false` is a
-security trade-off, not a certificate repair. Prefer a correctly issued CA when your administrator
-can provide one.
+This clears only `ssl.VERIFY_X509_STRICT`, which covers several X.509 requirements. Python still
+verifies the trust chain, certificate signature, expiry, and host name. Disabling strict checks
+accepts more certificates. It does not repair or add a certificate, or retry a failed handshake
+without verification.
 
-The merged value applies to `py3`, trusted Python extensions, and `vis-agent python`,
-with or without `--shared`. Language extension REPLs that run `vis-agent python` get it too. It
-affects the `ssl` contexts of Python, also those that stdlib clients and libraries create with
-`ssl.SSLContext`. It does not affect JVM TLS, `gh`, `curl`, uv, external Python processes, or
-libraries with a different TLS implementation.
+The merged setting applies to `py3`, trusted Python extensions, and `vis-agent python` with or
+without `--shared`. It also applies to language extension REPLs that use `vis-agent python`. Python
+`ssl` contexts honor it, including those that the standard library and libraries create with
+`ssl.SSLContext`. JVM TLS, `gh`, `curl`, uv, external Python processes, and other TLS
+implementations do not.
 
-Vis also sets `VIS_PYTHON_TLS_STRICT` to `true` or `false` in the environment of that Python
-program. After you change the value, run `/reload` to rebuild the session workers. If the gateway
-already runs a worker that registers extensions, restart Vis. Existing connections do not change.
-Use the YAML boolean `false`, not the string `"false"`.
+Vis sets `VIS_PYTHON_TLS_STRICT` to `true` or `false` for that Python process. After a change, run
+`/reload` to rebuild session workers. If the gateway already has a worker that registers extensions,
+restart Vis. Existing connections keep their settings.
 
 ## Python package index
 
-Set the primary package index of the embedded runtime in `vis.yml`:
+Use `python.index_url` in `vis.yml` to set the primary index for the embedded runtime. Use a literal
+HTTP or HTTPS URL with no credentials, query string, or fragment. Keep authentication out of
+committed YAML. For example, use the gateway user's `.netrc`.
 
 ```yaml
 python:
   index_url: https://gateway.example.com/simple
 ```
 
-The setting applies to pip installs that Vis manages, to `vis-agent python uv`, and to the automatic
-preparation of extension projects.
+The setting applies to managed pip installs, `vis-agent python uv`, and automatic preparation of
+extension projects. The installers handle it differently:
 
-- **pip.** `index_url` overrides the primary index from `PIP_INDEX_URL` or `pip.conf`.
-- **uv.** Vis sets `UV_DEFAULT_INDEX` when neither `UV_DEFAULT_INDEX` nor `UV_INDEX_URL` is set.
-  For a command-line override, use `--default-index`. The deprecated `--index-url` and `-i` do not
-  override `UV_DEFAULT_INDEX`. uv still manages named indexes and package source pins.
+- For pip, `index_url` overrides the primary index from `PIP_INDEX_URL` or `pip.conf`.
+- For uv, Vis sets `UV_DEFAULT_INDEX` only if neither `UV_DEFAULT_INDEX` nor `UV_INDEX_URL` is set.
+  Use `--default-index` to override it on the command line. The deprecated `--index-url` and `-i` do
+  not override `UV_DEFAULT_INDEX`. uv still manages named indexes and package source pins.
 
-Without `index_url`, both installers keep their inherited settings. Other installer settings, such
-as extra indexes, proxies, and certificates, do not change. Prefer one company virtual index that
-serves both private and public packages. Extra indexes are not ordered fallback sources, and they
-can cause dependency confusion.
+Without `index_url`, pip and uv keep their inherited settings. Other settings, such as extra
+indexes, proxies, and certificates, stay the same. An invalid URL stops the install without falling
+back to a public index. Changing the index does not reinstall existing packages.
 
-Use a literal HTTP or HTTPS URL without credentials, a query string, or a fragment. Keep
-authentication out of committed YAML, for example in the `.netrc` of the gateway user. An invalid
-value stops the installation, and Vis does not fall back to a public index. The setting does not
-reinstall packages that are already installed.
+Prefer one company index that serves both private and public packages. Extra indexes are not ordered
+fallbacks and can cause dependency confusion.
 
 ## Python import roots
 
-After `vis-agent python uv sync --project .`, run your package from the same project directory with
-`vis-agent python -m your_package`. Before Python starts, the standalone CLI selects one dependency
-environment:
+After `vis-agent python uv sync --project .`, run `vis-agent python -m your_package` from the same
+directory. The standalone CLI selects one environment before Python starts:
 
-- **Project mode.** A `.venv` or a `pyproject.toml` in the current directory, or
-  `UV_PROJECT_ENVIRONMENT`, selects project mode. Only that environment supplies installed
-  packages, distribution metadata, and editable `.pth` files or import hooks. The CLI does not load
-  shared Vis packages or their startup hooks.
-- **Shared packages.** Without a project, the CLI uses the shared packages in
-  `~/.vis/python/packages`, or in `VIS_PYTHON_PACKAGES`.
-- **Shared packages inside a project.** `vis-agent python --shared -m your_tool` selects shared
-  packages. It skips project activation and the configured or inferred source roots. An explicit
-  `PYTHONPATH` still applies.
+| Mode | When the CLI uses it | What Python loads |
+| --- | --- | --- |
+| Project | The current directory has `.venv` or `pyproject.toml`, or you set `UV_PROJECT_ENVIRONMENT`. | Only that environment's packages, distribution metadata, editable `.pth` files, and import hooks. No shared Vis packages or their startup hooks. |
+| Shared packages | You run outside a project. | Packages in `~/.vis/python/packages` or `VIS_PYTHON_PACKAGES`. |
+| Shared packages inside a project | You run `vis-agent python --shared -m your_tool`. | Shared packages and explicit `PYTHONPATH`, but no project activation or configured or inferred source roots. |
 
-`UV_PROJECT_ENVIRONMENT` selects another project environment. A relative path starts at the current
-directory. On startup, the CLI does
-not search parent directories, create an environment, or sync dependencies. A `pyproject.toml` with
-no prepared environment reports a sync error.
+Use `UV_PROJECT_ENVIRONMENT` to select another project environment. Relative paths start at the
+current directory. The CLI does not search parent directories, create an environment, or sync
+dependencies. If it finds `pyproject.toml` but no prepared environment, it reports a sync error.
 
-The CLI uses the embedded Python of Vis, so the environment must match its Python version and
-platform. If the matching site-packages directory is missing, the CLI reports a diagnostic. In
-neither case does the CLI fall back to shared packages. To use the interpreter of the project, run
+The environment must match the embedded Python's version and platform. If the matching site-packages
+directory is missing, the CLI reports a diagnostic. In either error case, the CLI does not fall back
+to shared packages. To run the project's own interpreter, use
 `vis-agent python uv run --no-sync python -m your_package`.
 
-Activation happens inside the sandbox, so editable source and custom environments must be inside
-allowed filesystem roots. Activate only environments that you trust, because editable import hooks
-can run code. The standalone CLI does not add the environment of the project to agent
-`py3`.
+Allow the filesystem roots that contain editable source or custom environments because activation
+runs inside the sandbox. Activate only environments you trust because editable import hooks can run
+code. The standalone CLI does not add project packages to agent `py3`.
 
-`vis-agent python` also puts declared source roots on `sys.path`. So
-`vis-agent python -m pytest tests/` imports a `src/` layout without `PYTHONPATH`. Vis reads the
-roots from `pyproject.toml`, `setup.cfg`, `pytest.ini`, and `tox.ini`. In `pyproject.toml`, it
-reads the settings of setuptools, pdm, poetry, and hatch, and the pytest `pythonpath`. Without this
-metadata, Vis infers no roots. To declare roots yourself:
+`vis-agent python` adds source roots to `sys.path`, so `vis-agent python -m pytest tests/` can
+import a `src/` layout without `PYTHONPATH`. Vis reads roots from `pyproject.toml`, `setup.cfg`,
+`pytest.ini`, and `tox.ini`. In `pyproject.toml`, it checks setuptools, pdm, poetry, hatch, and
+pytest `pythonpath`. Without this metadata, Vis does not infer roots. To declare them yourself:
 
 ```yaml
 # vis.yml
@@ -814,17 +799,16 @@ python:
   source_paths: [src, lib/vendor, ~/shared/py]
 ```
 
-`PYTHONPATH` comes first, then the configured paths, then the inferred paths. All these roots come
-before the packages of the selected environment. An [editable package
-install](extension-development.md) supplies its own import roots through `.pth` files or backend
-hooks, so it needs no layout override. Import roots do not grant filesystem permissions or install
-dependencies.
+`PYTHONPATH` comes first, then configured roots, then inferred roots, then packages from the
+selected environment. An [editable package install](extension-development.md) supplies its roots
+through `.pth` files or backend hooks. It does not need a layout override. Import roots do not grant
+filesystem access or install dependencies.
 
 ## Python extension environment
 
-By default, each uv project of a project extension gets its own environment, normally `.venv`. If
-your project installs its dependencies with `vis-agent python --shared uv sync`, use the shared
-packages for its extensions too:
+By default, each project extension with a uv project uses its own environment, usually `.venv`. If
+you install project dependencies with `vis-agent python --shared uv sync`, set `python.environment`
+to `shared` for those extensions:
 
 ```yaml
 # vis.yml
@@ -832,17 +816,16 @@ python:
   environment: shared
 ```
 
-The value is `project`, the default, or `shared`. With `shared`, the workers of the project
-extensions import `~/.vis/python/packages`. `py.run_tests` and `py.repl_start` then run project
-Python with `vis-agent python --shared`, and they do not use the `.venv` of the project.
+With `shared` instead of the default `project`, extension workers import `~/.vis/python/packages`.
+`py.run_tests` and `py.repl_start` use `vis-agent python --shared` rather than the project's
+`.venv`.
 
-Run `/reload` after you change the value. Extensions read the value with
-[`python.environment()`](extension-api.md#python-environment). For the steps and the limits,
-read [Use shared packages for project
-extensions](extension-development.md#use-shared-packages-for-project-extensions).
+Run `/reload` after the change. Extensions read the setting with
+[`python.environment()`](extension-api.md#python-environment). For setup and limits, read
+[Use shared packages for project extensions](extension-development.md#use-shared-packages-for-project-extensions).
 
-`py.repl_start` installs the dependencies of the project before the REPL starts. To keep a prepared
-environment unchanged, such as a container image, turn the installation off:
+`py.repl_start` installs project dependencies before it starts the REPL. To keep a prepared
+environment unchanged, such as one in a container image, set `python.dependency_sync` to `never`:
 
 ```yaml
 # vis.yml
@@ -850,26 +833,28 @@ python:
   dependency_sync: never
 ```
 
-The value is `auto`, the default, or `never`. With `never`, the Python language tools install
-nothing, and `py.repl_start(upgrade=True)` gives an error. Extensions read the value with
+With `never` instead of the default `auto`, Python language tools install nothing.
+`py.repl_start(upgrade=True)` returns an error. Extensions read the setting with
 [`python.dependency_sync()`](extension-api.md#python-environment).
 
-All extensions of a session run in one Python worker. Each extension imports its own environment
-first, but the extensions share one interpreter and its loaded modules. When two extensions need
-different versions of one package, both use the version that loads first. Give such extensions
-compatible dependencies.
+All extensions in a session share one worker, interpreter, and set of loaded modules. Each looks in
+its own environment first, but if two need different versions of a package, both use whichever
+version loads first. Give extensions that share a worker compatible dependencies.
 
 ## MCP servers
 
-Servers that you add from the UI, the API, or `vis-agent mcp add --scope user` go to
-`~/.vis/state.yml`. Vis also uses servers that you declare by hand in another file, but the UI
-cannot edit them. Change the file that declares them.
+Add an MCP server to give Vis tools and other content from that service. The UI, the API, and
+`vis-agent mcp add --scope user` save servers in `~/.vis/state.yml`. To change a server you declared
+in another file, edit that file. The UI cannot edit its definition.
 
 ### Add a server from the CLI
 
-`vis-agent mcp` has the commands and arguments of `claude mcp` in Claude Code: `add`, `add-json`,
-`add-from-claude-desktop`, `get`, `list`, and `remove`. Put `--` before the command of a local
-server and its arguments.
+Before you start Vis in an untrusted repository, inspect its `.mcp.json`. Vis reads the Claude Code
+format and starts each server in that file. A stdio server can run a repository command.
+
+`vis-agent mcp` accepts the `claude mcp` commands `add`, `add-json`, `add-from-claude-desktop`,
+`get`, `list`, and `remove` with the same arguments. For a local server, put `--` before its command
+and arguments:
 
 ```bash
 vis-agent mcp add --transport http notion https://mcp.notion.com/mcp
@@ -881,104 +866,93 @@ vis-agent mcp get notion
 vis-agent mcp remove notion
 ```
 
-The `--scope` option, or `-s`, selects where Vis keeps the server:
+Use `--scope` or `-s` to choose where Vis saves the definition:
 
 | Scope | File | Who uses the server |
 |---|---|---|
 | `local`, the default | `.vis/config.yml` in the current directory | You, in this project |
-| `project` | `.mcp.json` in the current directory | All persons who use the project |
+| `project` | `.mcp.json` in the current directory | Everyone who uses the project |
 | `user` | `~/.vis/state.yml` | You, in all your projects |
 
-When two scopes have the same name, `local` wins over `project`, and `project` wins over `user`.
-In the project scope, a server in `vis.yml` wins over the same name in `.mcp.json`.
+For the same server name, `local` overrides `project`, and `project` overrides `user`. In project
+scope, `vis.yml` overrides `.mcp.json`.
 
-Vis reads `.mcp.json` in the Claude Code format, so a project that has this file for Claude Code
-also works in Vis. Vis starts each server of `.mcp.json`. A stdio server runs a command of the
-repository, so read `.mcp.json` before you start Vis in a repository that you do not trust.
-
-A server that signs in with a pre-registered OAuth client takes these options:
+To use a fixed callback port with a registered OAuth client, pass the registered port:
 
 ```bash
 vis-agent mcp add --transport http --client-id <CLIENT_ID> --client-secret \
   --callback-port 8080 my-server https://mcp.example.com/mcp
 ```
 
-- `--client-secret` asks for the secret, or reads `MCP_CLIENT_SECRET`. Vis keeps the secret in
-  `~/.vis/mcp-tokens`, not in a configuration file. `remove` deletes it. The gateway that signs
-  in reads this folder, so Vis refuses the option with a remote gateway.
-- `--callback-port` sets `auth.callback_port`. The sign-in then returns to
-  `http://localhost:<PORT>/callback`, the address that you registered for the client.
+- `--client-secret` prompts for the secret or reads `MCP_CLIENT_SECRET`. Vis keeps it in
+  `~/.vis/mcp-tokens`, not in a configuration file. `remove` deletes it. Only the gateway that signs
+  in reads that directory, so Vis rejects the option for a remote gateway.
+- `--callback-port` sets `auth.callback_port`. Sign-in returns to the registered address
+  `http://localhost:<PORT>/callback`.
 
-`vis-agent mcp serve` runs Vis as an MCP server on standard input and output. Another MCP client,
-such as Claude Desktop, can then use the tools of Vis:
+To use Vis tools from another MCP client, such as Claude Desktop, run `vis-agent mcp serve` over
+standard input and output:
 
 ```json
 {"mcpServers": {"vis": {"command": "vis-agent", "args": ["mcp", "serve"]}}}
 ```
 
-With `-d`, `--debug` or `--verbose`, `serve` writes each message to standard error.
+With `-d`, `--debug`, or `--verbose`, `serve` writes each message to standard error. Invalid
+commands exit with code 2, the usual Vis usage error. Claude Code uses 1.
 
-A refused `vis-agent mcp` command ends with exit code 2, like each usage error of Vis. Claude Code
-uses exit code 1. `--scope group` and `--scope session` with `--target-id` add a server to one
-group or one session. Read [Scoped MCP servers](#scoped-mcp-servers).
+To add a server to one group or session with `--scope group` or `--scope session` and `--target-id`,
+read [Scoped MCP servers](#scoped-mcp-servers).
 
 ### Connections and transports
 
-The gateway keeps one connection for each enabled server, and all sessions share it. The gateway
-reconnects a connection that crashed. **Kill** closes the connection until you select **Start** or
-the gateway restarts. To keep a server off after a restart, set `enabled: false`.
+All sessions share one gateway connection per enabled server. The gateway reconnects after a crash.
+**Kill** disconnects the server until you select **Start** or restart the gateway. To keep it off
+across restarts, set `enabled: false`.
 
-Vis connects to a server that has a URL with Streamable HTTP. When an older server refuses that
-request, Vis uses the older HTTP+SSE transport on the same URL. To use only HTTP+SSE, set
-`transport: sse`.
+For a server URL, Vis tries Streamable HTTP, then falls back to HTTP+SSE at the same URL if an older
+server refuses the request. To use only HTTP+SSE, set `transport: sse`.
 
-Vis works with both generations of the MCP specification, with no setting. It first asks the server
-which protocol versions it supports. A server of revision `2026-07-28` answers, and Vis then sends
-each request on its own, without a session. Any other server gets a session. A local server that
-does not answer within one second also gets the older start request.
+Vis supports both MCP generations without extra configuration. Vis asks which MCP protocol versions
+the server supports. A server on revision `2026-07-28` answers, and Vis sends each request without a
+session. Other servers get a session. A local server that does not answer within one second also
+gets the older startup request.
 
-If a server changes its generation while Vis runs, for example after an upgrade, Vis connects again
-and sends a refused read one more time. Vis never sends a tool call again. The call may have
-changed data, so Vis gives the error to the caller.
+If a Streamable HTTP server switches between MCP generations and refuses a read, Vis reconnects
+and retries the read once. Vis returns the error for a refused tool call instead, because the call may have changed data.
 
-A running tool call appears as a [Task](sessions.md#find-and-cancel-a-task). If you cancel an
-outstanding call, Vis sends one `notifications/cancelled` message with the request ID.
+A running call appears as a [Task](sessions.md#find-and-cancel-a-task). If you cancel it, Vis sends
+one `notifications/cancelled` message with the request ID.
 
-Vis keeps one stream open to each Streamable HTTP server. The server sends changes, such as a new
-tool list, and its questions on it. To turn the stream off, set `listen: false`.
+Vis keeps one stream open per Streamable HTTP server for questions and changes such as a new tool
+list. Set `listen: false` to turn off that stream.
 
 ### Interactive tool results with MCP Apps
 
-Some servers give a tool an interactive view, such as a chart or a form, with the MCP Apps
-extension. Vis tells each server that it can show these views. When the model calls such a tool,
-the turn shows the view under the call:
+A tool can return a chart, form, or other interactive view through MCP Apps. Vis announces that
+support to each server. The view appears under the call:
 
-- The Companion app and the web app show the view in the transcript. Select the full screen
-  button to make it larger.
-- The terminal client cannot show a view. Select the attachment, and Vis opens the view in your
-  browser. The browser connects to the gateway with a one-time code.
+- In the Companion app or web app, use the full screen button to enlarge the view in the transcript.
+- In the terminal, select the attachment to open the view in your browser. The terminal cannot show
+  the view itself. The browser connects to the gateway with a one-time code.
 
-The view runs in a sandboxed frame. It cannot read the data of the app. It can reach only the
-network addresses that the server declared for it.
+The view runs in a sandboxed frame that cannot read app data. It can reach only the addresses the
+server declares for it.
 
-A view can call the tools of its own server,
-but not a tool that the server keeps for the model only. The model does not see a tool that the
-server keeps for its view only. Before a view sends a message to the session, the app asks you to
-**Send** or **Deny** it. The model reads the newest state that the view reports with your next
-message.
+The view can call its server's tools, except those reserved for the model. The model cannot see
+tools reserved for the view. Before the view can send a session message, the app asks you to
+**Send** or **Deny** it. The model reads the latest state the view reports with your next message.
 
 ### Questions, roots, and sampling
 
-A server can ask you for input in the middle of a tool call. Vis shows the question as a form in
-the terminal and in the Companion app, and the tool call waits. Select **Send** to answer or
-**Decline** to refuse. For how forms work, read [Forms and user input](human-input.md).
+When a server needs input during a tool call, Vis shows a form in the terminal or Companion app. The
+call waits while you choose **Send** or **Decline**. See [Forms and user input](human-input.md).
 
-A local server gets the folders of your session as MCP roots: the workspace, and each other folder
-that the session can search. A server at a URL does not get them. To change this for one server, set
-`roots: true` or `roots: false`.
+By default, local servers receive the workspace and other searchable session folders as MCP roots.
+Servers at a URL do not receive them. To change the rule for one server, set `roots: true` or
+`roots: false`.
 
-A server can also ask a model for an answer. MCP calls this request sampling, and it is off by
-default. Set `sampling: true` for a server that you trust:
+Sampling lets a server ask a model for an answer. It is off by default. Set `sampling: true` only
+for a server you trust:
 
 ```yaml
 mcp:
@@ -989,43 +963,40 @@ mcp:
       sampling: true
 ```
 
-Vis then shows you each request before a model sees it. Select **Allow** to send it or **Decline**
-to refuse it. An allowed request costs tokens, and Vis sends only its text to a low-cost model.
+Vis shows each request before it sends the text to a model. Select **Allow** or **Decline**. If you
+allow it, Vis sends only the text to a low-cost model, and the request costs tokens.
 
-The MCP specification deprecates roots and sampling from revision `2026-07-28`. Both still work
-with present servers.
+MCP deprecated roots and sampling in revision `2026-07-28`. Both still work with current servers.
 
 ### Long tool calls
 
-A server of revision `2026-07-28` can answer a slow tool call with a task. Vis then asks the server
-for the state of the task at the interval that the server gives, from 100 ms to 60 seconds. The tool
-call waits until the task completes, fails, or is cancelled. A question of the task shows as a form,
-as in other tool calls. When you stop the turn, Vis tells the server to cancel the task. The server
-can still complete the work.
+A server on revision `2026-07-28` can return a task for a slow tool call. Vis checks its state at
+the interval the server sets, from 100 ms to 60 seconds. The call waits until the task completes,
+fails, or is canceled.
+
+Vis shows task questions in a form, as it does for other tool calls. If you stop the turn, Vis asks
+the server to cancel the task. The server can still finish the work.
 
 ### Tools, resources, prompts, and skills
 
-A server can have tools, resources, prompts, and skills. The agent can list and read all of them.
-Ask in plain words, for example: "Read the resource `file:///logs/app.log` of the server `files`."
+The agent can list and read a server's tools, resources, prompts, and skills. Ask in plain words.
+For example, say "Read the resource `file:///logs/app.log` on the `files` server."
 
-- The agent calls a tool by the name of the server and the name of the tool.
-- The agent reads a prompt as a help page. A prompt with no arguments comes with its text.
-- The agent sees the resources of each connected server in its list of attachments. It reads a
-  resource as it reads a file that you attached.
+- The agent calls tools by server and tool name. It can open a tool's help page before connection,
+  and Vis connects the server when it does.
+- The agent opens prompts as help pages. A prompt with no arguments includes its text.
+- The agent sees connected servers' resources as attachments and reads one as it reads a file you
+  attach.
 
-The agent can read the help page of a tool before the server is connected, and Vis then connects the
-server.
-
-A server of revision `2026-07-28` can also give skills. The agent finds a skill by its name and
-description, as it finds a tool, and reads it as a help page. Vis reads the `SKILL.md` and the
-other files of a skill only when the agent opens them. Vis does not use a file that the skill does
-not list, or a file whose size or digest is not the listed one. A skill of a server never replaces
-a skill of your project, because its name starts with the name of the server.
+A server on revision `2026-07-28` can provide skills. The agent finds them by name and description
+and opens them as help pages. Vis reads `SKILL.md` and the other skill files only when the agent
+opens them. Each file must be listed and match its listed size and digest. Vis puts the server name
+first in each MCP skill's name, so the skill cannot replace a project skill.
 
 ### Sign in to a server
 
-The gateway starts an OAuth flow when an HTTP MCP server asks for it with status `401`. In the
-terminal, use **MCP Servers**. From the CLI, use these commands:
+When an HTTP server requests OAuth with status `401`, the gateway starts sign-in. In the terminal,
+use **MCP Servers**. From the command line, add the server, start OAuth, and complete the flow:
 
 ```bash
 vis-agent mcp add --scope user --transport http linear https://mcp.linear.app/mcp
@@ -1035,15 +1006,15 @@ vis-agent mcp auth-complete linear --flow-id <FLOW_ID> --input "<URL_OR_CODE>"
 vis-agent mcp list
 ```
 
-A static token skips sign-in:
+If you have a static token, supply it as a header to skip OAuth:
 
 ```bash
 vis-agent mcp add --transport http linear https://mcp.linear.app/mcp \
   --header "Authorization: Bearer <TOKEN>"
 ```
 
-By default, Vis uses `Claude Code` as its OAuth registration name for all MCP servers. To send a
-different name for one server, set `auth.client_name`. Figma needs no name override:
+When Vis registers an OAuth client, the default name is `Claude Code`. Set `auth.client_name` to
+change the OAuth name for one server, not the MCP handshake name. Figma does not need an override:
 
 ```yaml
 mcp:
@@ -1053,12 +1024,11 @@ mcp:
       url: https://mcp.figma.com/mcp
 ```
 
-`auth.client_name` changes only the OAuth registration name, not the MCP handshake name. If you are
-signed in, sign out and sign in again to register with the new name. The server can still refuse
-registration.
+If you already signed in, sign out and back in to register with the new name. The server can still
+reject registration.
 
-If the provider gives you a registered client, set its identifier and secret. With
-`auth.client_id`, Vis skips registration and does not send `auth.client_name`:
+If the provider gives you a registered client, set `auth.client_id` and reference its secret. Vis
+then skips registration and does not send `auth.client_name`:
 
 ```yaml
 mcp:
@@ -1071,13 +1041,13 @@ mcp:
         client_secret: ${FIGMA_CLIENT_SECRET}
 ```
 
-Vis does not accept a secret as plain text. When sign-in fails, the error names the failed step,
-the HTTP status of the server, and the reason that the server gives.
+Vis does not accept a plaintext secret here. If sign-in fails, the error shows the failed step, the
+server's HTTP status, and its reason.
 
-Some authorization servers read a client document and need no registration. To these servers, Vis
-sends the URL of its own document, `https://vis.blockether.com/oauth/mcp-client.json`, as the
-client identifier. The consent screen then shows the name `Vis`. Set `auth.client_metadata_url` to
-the URL of your own document, or to `false` to register a client:
+Some authorization servers accept a client document instead of registration. Vis sends
+`https://vis.blockether.com/oauth/mcp-client.json` as the client ID for those servers. The consent
+screen shows `Vis`. Point `auth.client_metadata_url` at your own document or set it to `false` to
+register a client:
 
 ```yaml
 mcp:
@@ -1089,18 +1059,18 @@ mcp:
         client_metadata_url: false
 ```
 
-Vis uses `auth.client_id` first, then a client document, then registration.
+If you set `auth.client_id`, Vis uses it. Otherwise, Vis uses a client document if available or
+registers a client.
 
 ### Get a token without a browser
 
-Some servers give a token to a program, with no sign-in in a browser. Set `auth.grant` for such a
-server:
+If the server issues tokens to programs without browser sign-in, choose an `auth.grant`:
 
 | `auth.grant` | Use it when | Also set |
 |---|---|---|
-| `client_credentials` | The provider gave you a client for a service. | `client_id`, and `client_secret` or `private_key_file` |
+| `client_credentials` | The provider gives you a service client. | `client_id` and either `client_secret` or `private_key_file` |
 | `jwt_bearer` | Your platform gives the workload a signed token. | `assertion_file` |
-| `enterprise_managed` | The identity provider of your company decides the access. | `idp_issuer` or `idp_token_endpoint`, and `idp_id_token_file` |
+| `enterprise_managed` | Your company's identity provider controls access. | `idp_issuer` or `idp_token_endpoint`, plus `idp_id_token_file` |
 
 ```yaml
 mcp:
@@ -1114,32 +1084,31 @@ mcp:
         private_key_file: /etc/vis/reports-key.pem
 ```
 
-With a private key, Vis signs in with a signed assertion and sends no secret. The key selects the
-algorithm, `ES256` or `RS256`. Vis reads a token file again for each token request. For
-`enterprise_managed`, also set `idp_client_id` and `idp_client_secret` when the identity provider
-needs a client.
+With a private key, Vis sends a signed assertion instead of a secret. The key determines the
+algorithm, `ES256` or `RS256`. Vis rereads a token file on every token request. For
+`enterprise_managed`, add `idp_client_id` and `idp_client_secret` if the identity provider requires
+a client.
 
-Each of `private_key`, `assertion`, `idp_client_secret`, and `idp_id_token` takes only an
-environment reference, such as `${REPORTS_KEY}`. When the server refuses the grant, the server
-shows as unhealthy and the error gives the reason of the server.
+`private_key`, `assertion`, `idp_client_secret`, and `idp_id_token` accept only environment
+references such as `${REPORTS_KEY}`. If the server refuses the grant, Vis marks it unhealthy and
+shows the reason the server gives.
 
-Some servers bind a token to a key of the client, so that a stolen token does not work elsewhere.
-This method is DPoP, and Vis uses it when the server asks for it. Set `auth.dpop: true` to always
-ask for such a token, or `auth.dpop: false` to never ask for one.
+DPoP binds a token to the client's key, so a stolen token does not work elsewhere. Vis uses DPoP if
+the server asks for it. Set `auth.dpop: true` to always ask for a bound token or `auth.dpop: false`
+to never ask.
 
 ### Server names and other commands
 
-Vis keeps server names in one form, with lowercase letters, digits, and hyphens. `Figma Dev`
-becomes `figma-dev`. Vis refuses a name without a letter or a digit.
+Vis uses lowercase letters, digits, and hyphens in server names. For example, `Figma Dev` becomes
+`figma-dev`. Vis rejects names without a letter or digit.
 
-`vis-agent mcp` has these other commands: `test`, which connects and saves nothing, `enable`,
-`disable`, `kill`, `start`, `auth-poll`, `auth-cancel`, and `auth-logout`. `test` takes the
-arguments of `add`. When you save
-a server without `env` or `headers`, Vis keeps the stored values.
+The `test` command in `vis-agent mcp` takes the same arguments as `add` and connects without saving.
+Other commands are `enable`, `disable`, `kill`, `start`, `auth-poll`, `auth-cancel`, and
+`auth-logout`. If you save a server without `env` or `headers`, Vis keeps the stored values.
 
 ## Feature toggles
 
-Run `/reload` after you edit the `toggles` block.
+Run `/reload` after you edit `toggles`:
 
 ```yaml
 toggles:
@@ -1151,117 +1120,123 @@ toggles:
 
 ## Machine settings
 
-Settings for one machine have these sections:
+Open machine settings to change settings for one gateway:
 
-- **General** has the agent name, Council with Subagents, apps, sounds, voice, notifications, and
+- **General** covers the agent name, Council with Subagents, apps, sounds, voice, notifications, and
   experimental features.
-- **Providers** has provider accounts and options for model requests, such as automatic fallback.
-- **Permissions** has files, network, process access, and sandbox tools.
-- **Tools** has MCP servers and extensions.
-- **Automations** has prompts that run on a schedule or a webhook.
+- **Providers** covers accounts and model request options, such as automatic fallback.
+- **Permissions** covers files, network, process access, and sandbox tools.
+- **Tools** covers MCP servers and extensions.
+- **Automations** covers prompts that run on a schedule or webhook.
 
-The terminal shows the same sections. Notifications, speech engines, and automations are only in
-the Companion app.
+The terminal has the same sections except for **Automations**. Notifications and speech engines are
+also available only in the Companion app.
 
-In the terminal, the **Providers** header has an **Add provider** button. Below it, **Configured
-providers** lists your accounts and **Configuration** holds the provider options. MCP servers have
-their own **MCP servers** section after **Tools**, with an **Add** button in its header.
+In the terminal, select **Add provider** in the **Providers** header. **Configured providers** lists
+accounts, and **Configuration** holds provider options. To add an MCP server, select **Add** in the
+**MCP servers** header after **Tools**.
 
 ## Project, group and session settings
 
-To open the settings of a scope, do one of these steps:
+Open the settings for the scope you want to change:
 
-- In the Companion app, select **Settings** with the cog icon in the **…** menu of a session. For a
-  project or a group, select **Settings** in its actions.
-- In the terminal, use **Session settings**, **Group settings**, or **Project settings** from the
-  command palette.
+- In the Companion app, select **Settings** with the cog icon in a session's **…** menu. For a
+  project or group, select **Settings** from its actions.
+- In the terminal command palette, select **Session settings**, **Group settings**, or
+  **Project settings**.
 
-Each row shows the effective value and where it comes from. **Use inherited value** removes only
-the override at the scope that you opened.
+Each row shows the value in effect and where it comes from. Select **Use inherited value** to remove
+only the override at the open scope.
 
 ### Which value applies
 
-Vis resolves each setting in the order global, project, group, session. A more specific value wins,
-and a scope with no value does not count. `false` is an explicit value, not inheritance. So a
-session that turns on a setting keeps it when its group turns the setting off.
+Settings apply in order from global to project to group to session. The most specific value wins.
+`false` counts as a value, so a session can keep a setting on even after its group turns it off.
 
-When a more specific scope decides a row for the open session, Settings locks that row and names the
-scope. For example, the `vis.yml` of your project sets `toggles.bash: false`. While a session of
-that project is open, the global **Bash commands** row is locked. Turn the row on in **Project
-settings**.
+If a narrower scope sets the value for the open session, Settings locks the row and names that
+scope. For example, your project's `vis.yml` can set `toggles.bash: false`. The global
+**Bash commands** row is then locked while a session from that project is open. To change it, use
+**Project settings**.
 
-Each scope saves its changes in its own place:
+Each scope saves changes in a different place:
 
-- **Global** is this gateway, which all its connected clients share.
-- **Project** changes go to the `.vis/config.yml` of the project. That file overrides `vis.yml`,
-  and the committed `vis.yml` does not change.
-- **Group and session** overrides go to the gateway database.
+- **Global** changes apply to the gateway and all its connected clients.
+- **Project** changes go to the project's `.vis/config.yml`, which overrides `vis.yml` without
+  editing it.
+- **Group and session** changes go to the gateway database.
 
-A session that you move keeps its own values and follows its new ancestors. New sessions and forks
-inherit from their ancestors, not from the overrides of the source session.
+A session you move keeps its overrides and inherits values from its new project and group. New
+sessions and forks inherit from their project and group, not from the source session.
 
-Provider setup, credentials, OAuth, and the start and stop of shared MCP servers stay global. The
-theme and other device preferences stay local to the Companion app or the terminal. Project access
-settings cannot expand the global access policy of the host. Group and session settings can, for
-example to turn off the process jail for one session.
+Provider setup, credentials, OAuth, and the start and stop of shared MCP servers stay global. Themes
+and other device preferences stay in the Companion app or terminal. A project cannot expand the
+host's global access policy. A group or session can, for example by turning off the process jail for
+one session.
 
 ### When a change applies
 
-Paths and access rows use guided editors, and their changes apply on the next turn. To edit
-configuration files directly, use a text editor outside the Companion app or the terminal.
+Use the guided editors for paths and access. Changes apply on the next turn. To edit a configuration
+file directly, use a text editor outside the Companion app or terminal.
 
 Vis captures reasoning, verbosity, thinking summary, and response speed when you submit a message.
-Later edits do not change running or queued responses.
+Later changes do not affect running or queued responses.
 
-Skill and MCP availability applies to the next lookup or call, also to a call by a name that the
-agent already knows. An external call that already runs can finish. Turn a skill off globally or
-locally to remove it from discovery, `doc()`, prompt inventories, and slash entry points. The
-change does not erase text that the agent already read, and it does not deny filesystem access.
+Changes to skill and MCP availability apply on the next lookup or call, even if the agent already
+knows the name. An external call in progress can finish. Turning off a skill globally or locally
+removes it from discovery, `doc()`, prompt inventories, and slash commands. The agent keeps text it
+already read, and the filesystem rules do not change.
 
 ### OpenAI Codex speed
 
-Use the **Speed** control below the message input in an OpenAI Codex session. In the terminal,
-press `Ctrl+X m f` to select the next speed. The change applies only to this session.
+In an OpenAI Codex session, the **Speed** control is under the message input. In the terminal, press
+`Ctrl+X m f` to select the next speed. The change applies only to the current session.
 
-- **Normal** uses the standard service tier.
-- **Fast** uses the priority service tier. Vis estimates 2 times the standard cost.
-- **Ultrafast** uses the ultrafast service tier. Vis estimates 6 times the standard cost.
+| Speed | Service tier | Estimated cost |
+| --- | --- | --- |
+| **Normal** | Standard | Standard cost |
+| **Fast** | Priority | 2 times the standard cost |
+| **Ultrafast** | Ultrafast | 6 times the standard cost |
 
 ### Thinking modes
 
-**Simplified thinking modes** is on by default. Each tap or key press then moves the reasoning
-control to the next of quick, balanced, and deep. Turn the setting off to choose from a list of
-every thinking level that the current model offers. Vis saves that choice as `reasoning_effort`.
-After a model change, each turn sends the nearest level that the new model offers.
+**Simplified thinking modes** is on by default. Each tap or key press cycles the reasoning control
+through quick, balanced, and deep. Turn the setting off to choose an exact level from the current
+model. Vis saves that choice as `reasoning_effort`. If you change models, each turn sends the
+nearest level the new model offers.
 
-The setting is in the **Application** section of **Settings** in the Companion app, and in the top
-section of **Settings** in the terminal. A new session starts with the [default thinking
-level](#default-thinking-level) of its provider.
+In the Companion app, open **Application** in **Settings**. In the terminal, use the top section of
+**Settings**. A new session starts with its provider's
+[default thinking level](#default-thinking-level).
 
 ### Extension activation
 
-Optional tool extensions have an engine setting. **Auto** uses the applicability check of the
-extension. **On** keeps the extension active. **Off** hides its tools and rejects new calls, also
-through saved handles. You cannot switch core, provider, or channel infrastructure here.
+Optional tool extensions have three engine settings:
 
-The catalog of a scope shows only the settings that are declared for that scope, with one exception.
-An extension setting that a wider scope decides shows as read-only. Its row names that scope and
-opens its settings. Machine settings also name the project extensions of the current session. Reload
-them in Project settings.
+| Setting | Effect |
+| --- | --- |
+| **Auto** | Use the extension's applicability check. |
+| **On** | Keep the extension active. |
+| **Off** | Hide its tools and reject new calls, including through saved handles. |
+
+You cannot switch core, provider, or channel infrastructure here. The catalog lists settings that
+support the selected scope. If a wider scope sets an extension's value, the catalog also shows a read-only row
+that names that scope and opens its settings.
+
+Machine settings also list project extensions from the current session. Reload them in Project
+settings.
 
 ### Scoped MCP servers
 
-Use the MCP panel in the same scoped dialog to add a server definition or to control its
-availability.
+Open the MCP panel in the project, group, or session settings to add a server or change its
+availability. The scope limits what you can change:
 
-- A local definition can shadow an inherited name and does not edit its parent. **Use inherited**
-  removes only the local definition.
-- A local definition cannot store environment credentials, HTTP headers, or authentication
-  settings.
-- When you turn off availability for one session, the shared connection does not stop.
-- When you turn on availability, a server that the global administrator turned off does not start.
+- A local definition overrides an inherited name without editing the parent definition.
+  **Use inherited** removes only the local definition.
+- A local definition cannot store environment credentials, HTTP headers, or authentication settings.
+- Turning a server off for one session leaves the shared connection open.
+- Turning a server on cannot start it if the global administrator turned it off.
 
-The CLI accepts a scope and a target for `list`, `add`, `remove`, `enable`, and `disable`:
+The CLI accepts a scope and target for `list`, `add`, `remove`, `enable`, and `disable`:
 
 ```bash
 vis-agent mcp list --scope session --target-id <session-id>
@@ -1270,47 +1245,45 @@ vis-agent mcp disable docs --scope session --target-id <session-id>
 vis-agent mcp remove docs --scope group --target-id <group-id>
 ```
 
-Without a target, `enable` and `disable` manage global servers. A project target accepts the project ID or its canonical
-root. Group and session targets use their IDs. Authentication and lifecycle commands are global
-only.
+Without a target, `enable` and `disable` manage global servers. For a project target, use the
+project ID or canonical root. For a group or session target, use its ID. Authentication and
+lifecycle commands apply only to global servers.
 
 ### Extension settings
 
-The **Extensions** part of the **Tools** section holds the settings of all extensions. Each
-extension with settings has its own group under its name. The `project` tag marks an extension of
-the current project, and the `global` tag marks a machine extension. Extensions that ship with Vis
-have no tag.
+Open **Tools**, then **Extensions**. Each extension with settings has a group under its name. The
+`project` tag marks an extension from the current project. The `global` tag marks a machine
+extension. Built-in extensions have no tag.
 
-Settings never runs extension code when it opens. After you add, change, or remove an extension
-file, reload the extensions:
+Settings does not run extension code when it opens. After you add, change, or remove an extension
+file, reload extensions:
 
-- In the terminal, select **Reload** in the **Extensions** header line.
-- In the Companion app, select the round arrows next to the **Extensions** heading.
+- In the terminal, select **Reload** in the **Extensions** header.
+- In the Companion app, select the round arrows next to **Extensions**.
 
-Vis runs the extension files again, then reads the settings list again. In global settings, the
-reload covers machine extensions, and Vis tells you to use project settings or `/reload` for project
-extensions. In project, group, or session settings, the reload also covers the extensions of that
-project. Vis then shows each scope with its directory and how many extensions loaded and failed
-there. If a directory has no extensions, Vis says that it found none there.
+Vis reruns the extension files and rereads their settings. A global reload covers machine extensions
+and directs you to Project settings or `/reload` for project extensions. A reload in project, group,
+or session settings also covers that project's extensions. Vis lists each scope, its directory, and
+the counts of loaded and failed extensions. If the directory has none, Vis says so.
 
-If an extension fails to load, its group stays in the list and shows the error. If a reload fails
-after an earlier load, Vis keeps the earlier version, and the group says so. Your stored values do
-not change when an extension fails, goes away, or loads again.
+If an extension fails, its group stays in the list and shows the error. If a reload fails after an
+earlier load, Vis keeps the earlier version and says so in the group. Stored values remain when an
+extension fails, goes away, or loads again.
 
-Some extensions ask for a password or an access token. Settings shows such a secret setting only as
-**Saved** or **Not set**, never its value:
+For passwords and access tokens, Settings shows **Saved** or **Not set**, never the secret. Use
+these controls to make changes:
 
-- To save or change the value, select **Set** or **Replace**, type the value, and save.
-- To delete the saved value, select **Remove** and confirm.
+- To save or change a secret, select **Set** or **Replace**, enter the value, and save.
+- To delete a secret, select **Remove** and confirm.
 
-Vis keeps a secret value in `~/.vis/state.yml` on this computer and only in global settings. Only
-your user account can read that file. A project `vis.yml` cannot change the value. Saved
-trajectories show `[REDACTED]` in its place.
+Vis stores extension secrets only in global settings, in `~/.vis/state.yml` on this computer. Only
+your account can read the file. A project `vis.yml` cannot change the secret. Saved trajectories
+show `[REDACTED]` instead.
 
 ## Session titling
 
-Vis names a session from its first message immediately. After the turn finishes, one short model
-call improves the name.
+Vis names a session as soon as it gets the first message. After the turn, one short model call
+improves the name:
 
 ```yaml
 titling:
@@ -1321,31 +1294,33 @@ titling:
 
 ## Gateway pairing address
 
-The pairing link for the Companion app has an address that Vis finds on this computer. When your
-network needs another address, such as a port forward, a proxy, or the one address that it allows,
-name that address here. Every pairing link then puts it first:
+Vis puts the addresses it detects on the gateway in each Companion pairing link. If you connect
+through a port forward, proxy, or the only address your network allows, put that address first:
 
 ```yaml
 gateway:
   advertise: 10.0.0.5
 ```
 
-The value is a host, `host:port`, or a full URL. The detected addresses still follow in the same
-link as fallbacks. `--advertise` on `vis-agent gateway start` or `vis-agent gateway pair` wins over
-`VIS_GATEWAY_ADVERTISE`, and that variable wins over this key.
+Use a host, `host:port`, or a full URL. Detected addresses follow as fallbacks. `--advertise` on
+`vis-agent gateway start` or `vis-agent gateway pair` overrides `VIS_GATEWAY_ADVERTISE`. That
+variable overrides `gateway.advertise`.
 
-A gateway that launchd or systemd starts can read the key, because a service unit starts without
-your shell profile. The key changes what the link says, not where the gateway listens. The address
-must still reach this computer.
+Use the YAML key for a gateway that launchd or systemd starts without your shell profile. The key
+changes the link, not the gateway's listen address. Clients must still be able to reach the gateway
+at that address.
 
-`gateway.proxy` lets the Companion app open links to company hosts through the gateway. To set it,
-read [Private links](private-links.md).
+To let the Companion app open company links through the gateway with `gateway.proxy`, read
+[Private links](private-links.md).
 
 ## Database
 
-Vis stores sessions in `store.db` in the database directory. Vis selects the directory in this
-order: the `--db` flag, `VIS_DB_PATH`, `db_spec`, then `~/.vis/vis.mdb`. `--db :memory` uses an
-in-memory database.
+Vis saves sessions to `store.db` in the database directory. It uses the first of these that you set,
+then falls back to `~/.vis/vis.mdb`:
+
+1. `--db`. Use `--db :memory` for an in-memory database.
+2. `VIS_DB_PATH`.
+3. `db_spec`:
 
 ```yaml
 db_spec:
@@ -1353,14 +1328,13 @@ db_spec:
   path: /somewhere/else/vis.mdb
 ```
 
-A previous installation may have a `vis.db` file. Vis leaves that file unchanged and starts with
-an empty `store.db`. Vis does not copy sessions from `vis.db`. Vis refuses a `store.db` file with
-an incompatible schema version.
+If you have an older `vis.db`, Vis leaves it alone and starts with an empty `store.db`. Vis does not
+migrate sessions from `vis.db`. It rejects `store.db` if the schema version is incompatible.
 
 ## Grep
 
-Search always obeys `.gitignore`. To search a gitignored subtree, such as vendored repositories,
-include it again here:
+Search honors `.gitignore`. To include a path that Git ignores, such as a directory of vendored
+repositories, add it to `include_gitignored_paths`:
 
 ```yaml
 # vis.yml
@@ -1368,18 +1342,21 @@ grep:
   include_gitignored_paths: [repositories/]
 ```
 
-The `include_gitignored_paths` and `always_exclude` lists use `.gitignore` pattern syntax. Omit
-`always_exclude` to use the defaults. The defaults are `.git/`, `node_modules/`, `target/`,
-`build/`, `dist/`, `__pycache__/`, `.venv/`, `.gradle/`, `vendor/`, `.next/`, `out/`, `.m2/`,
-`.shadow-cljs/`, `cljs-runtime/`, `.cpcache/`, `.clj-kondo/`, `.calva/`, and `.lsp/`. If you set
-`always_exclude`, it replaces that list and does not add to it. Run `/reload` after you edit these
-lists.
+`include_gitignored_paths` and `always_exclude` use `.gitignore` pattern syntax. `always_exclude`
+replaces the default list, so omit the key to keep the defaults:
+
+- `.git/`, `node_modules/`, `target/`, `build/`, `dist/`, `__pycache__/`, `.venv/`, `.gradle/`,
+  `vendor/`, and `.next/`.
+- `out/`, `.m2/`, `.shadow-cljs/`, `cljs-runtime/`, `.cpcache/`, `.clj-kondo/`, `.calva/`, and
+  `.lsp/`.
+
+Run `/reload` after you edit either list.
 
 ## See also
 
-- For the `jail` block in full, read [Process jail and network policy](jail.md).
-- For `AGENTS.md`, `SYSTEM.md`, and prompt templates, read [Project
-  instructions](project-instructions.md).
-- To add your own providers, tools, and toggles, read [Extending Vis](extending.md).
+- To set or diagnose the `jail` policy, read [Process jail and network policy](jail.md).
+- To give Vis project rules or prompt templates, read
+  [Project instructions](project-instructions.md) for `AGENTS.md` and `SYSTEM.md`.
+- To add providers, tools, or toggles, read [Extending Vis](extending.md).
 - To connect clients and resolve token errors, read [Running a gateway](gateway-service.md).
-- To read or change settings from a program, read [Configuration API](configuration-api.md).
+- To read or change settings from a program, read the [Configuration API](configuration-api.md).

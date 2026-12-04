@@ -1,8 +1,8 @@
 # Siri and Shortcuts
 
-The Vis app for iPhone adds actions to Siri and to the Shortcuts app. Talk to Vis from the Action
-Button, or ask Vis a question with your voice. A shortcut can also get a text or JSON answer from
-Vis. The actions use the same machines and sessions as the app.
+Vis adds iPhone actions that work with Siri, Shortcuts, and the Action Button. You can ask Vis
+aloud, or pass its text or JSON answer to the next action. These actions use the same machines
+and sessions as the Vis app.
 
 ## When to use
 
@@ -20,40 +20,34 @@ API](sessions-api.md). To run a prompt on a schedule, use [Automations](automati
 
 ## Before you start
 
-- Install the Vis app on an iPhone with iOS 16 or later.
-- Pair the app with at least one machine.
+1. Install Vis on an iPhone with iOS 16 or later.
+2. Pair the app with at least one machine.
 
-Most actions have an optional **Machine** parameter. An empty **Machine** means your primary
-machine.
+Most actions let you set **Machine**. Leave it empty to use your primary machine.
 
 ## Talk to Vis from the Action Button
 
-**Talk to Vis** opens the app in a session and starts a voice conversation.
-
-1. Open **Settings** > **Action Button**.
-2. Select **Shortcut**, then select **Talk to Vis**.
-3. Press the Action Button.
+1. Open **Action Button** in **Settings**.
+2. Select **Shortcut**, then **Talk to Vis**.
+3. Press the Action Button. **Talk to Vis** opens the Vis app and starts a voice conversation in the selected session.
 4. Tap the microphone to speak.
 
-Set **Session** to **New session**, **Last session**, or **Chosen session**. To start the same
-action with Siri, say "Talk to Vis".
+Set **Session** to **New session**, **Last session**, or **Chosen session**. To run the same
+shortcut hands-free, say "Talk to Vis" to Siri.
 
 ## Ask Vis with Siri
 
 1. Say "Ask Vis". Siri asks "What should Vis do?".
-2. Say your request. When the task ends, Siri reads the final answer to you.
+2. Say your request. Siri reads the final answer when Vis finishes.
 
-In the Shortcuts app, **Ask Vis** returns the final answer as text. Use that text in the next
-action, for example **Create Note** or **Send Message**.
-
-**Ask Vis** waits up to 300 seconds for the answer. For a longer task, change **Timeout (seconds)**.
+In Shortcuts, **Ask Vis** returns the final answer as text. Pass it to an action such as
+**Create Note** or **Send Message**. The wait limit is 300 seconds by default. For a longer task,
+change **Timeout (seconds)**.
 
 ## Get a structured answer
 
-Put a JSON Schema in the **Response schema** parameter of **Ask Vis**. Vis then returns JSON that
-matches the schema. The parameter works like `response_schema` in the [Python SDK](python-sdk.md).
-
-This schema asks for a city and a temperature:
+In **Ask Vis**, set **Response schema** to a JSON Schema. The parameter works like
+`response_schema` in the [Python SDK](python-sdk.md). For example, ask for a city and temperature:
 
 ```json
 {
@@ -66,49 +60,45 @@ This schema asks for a city and a temperature:
 }
 ```
 
-If the answer does not match the schema, Vis asks the model to correct it. **Max corrections** sets
-the number of tries, 2 by default. If no answer matches, the action stops with an error.
-
-To read each field in the shortcut, use **Get Dictionary from Input** on the result.
+If the answer does not match, Vis asks the model to correct it. Set **Max corrections** to change
+the retry limit from the default of 2. If no answer matches, the action stops with an error.
+Use **Get Dictionary from Input** to read the fields in the result.
 
 ## Choose the session and the model
 
-**Ask Vis** and **Send Vis Request** have a **Session** parameter:
+Set **Session** in **Ask Vis** or **Send Vis Request**:
 
 | Session | Effect |
 |---|---|
-| New session | Vis creates a session for this request. This is the default. |
-| Last session | Vis continues the last session that a Vis action used on this machine. Without one, Vis creates a session. |
-| Chosen session | Vis continues the session in **Chosen session**. |
+| New session | Creates a session for the request. Default. |
+| Last session | Continues the last session used by a Vis action on this machine. Creates a session if there is none. |
+| Chosen session | Continues the session in **Chosen session**. |
 
-**Model** sets the model for the request. These actions work with models and sessions:
+Set **Model** to choose a model for the request. Each model has **Provider**, **Name**, **Label**,
+**Billing**, **Is available**, and **Is default** properties.
 
 | Action | Result |
 |---|---|
-| Get Vis Models | The models of the machine. **Only available** keeps the models of signed-in providers. |
-| Create Vis Session | A new session, optionally with a model. |
-| Find Vis Sessions | The sessions that match a search. |
-| Get Vis Session Model | The model of the last or the chosen session. |
-| Set Vis Session Model | Changes the model of the last or the chosen session. |
-
-Each model has the properties **Provider**, **Name**, **Label**, **Billing**, **Is available**, and
-**Is default**.
+| Get Vis Models | Models on the machine. **Only available** limits the list to signed-in providers. |
+| Create Vis Session | A new session, with an optional model. |
+| Find Vis Sessions | Sessions that match a search. |
+| Get Vis Session Model | The model for the last or chosen session. |
+| Set Vis Session Model | Changes the model for the last or chosen session. |
 
 ## Send now and wait later
 
-1. Add **Send Vis Request**. It returns the turn at once.
-2. Let the shortcut continue while Vis works on the request.
-3. Give the turn to **Wait for Vis Answer**. It returns the final answer as text.
+1. Add **Send Vis Request**. It returns the turn without waiting for the answer.
+2. Run other actions while Vis works.
+3. Pass the turn to **Wait for Vis Answer** to get the final answer as text.
 
 ## Share text or a link
 
-**Send to Vis** opens the app and puts text or a link in the message field. Use it from a shortcut,
-or say "Send to Vis" to Siri.
+Run **Send to Vis** from a shortcut or say "Send to Vis" to Siri. The action opens Vis and puts
+the text or link in the message field.
 
 ## See also
 
-- To make the same requests from Python, with structured answers and a model choice, read
-  [Python SDK basics](python-sdk.md).
-- To follow, continue, and organize the sessions that the actions create, read
-  [Sessions](sessions.md).
-- To sign in to providers and set the default model, read [Configuration](configuration.md).
+- To control Vis from code, use the [Python SDK](python-sdk.md) or [Sessions API](sessions-api.md).
+- To run a prompt on a schedule, read [Automations](automations.md).
+- To continue or organize sessions created by actions, read [Sessions](sessions.md).
+- To sign in to a provider and set a default model, read [Configuration](configuration.md).

@@ -1,7 +1,7 @@
 # White label
 
-Give the Vis web app your own name, logo, header links, and theme. Use a white label when you serve
-Vis to your team or your customers under your own brand.
+A white label gives the Vis web app your name, logo, header links, and theme. Use it when your
+team or customers should see your brand instead of Vis in the header.
 
 ## When to use
 
@@ -17,7 +17,8 @@ To install or serve the web app, read [Runtime distributions](distributions.md).
 
 ## What a brand has
 
-A brand is one JSON object. Each key is optional, and a key that you omit keeps the Vis default.
+A brand is a JSON object with optional keys. When neither the gateway nor the build sets a key,
+the web app uses the Vis default.
 
 ```json
 {
@@ -38,49 +39,44 @@ A brand is one JSON object. Each key is optional, and a key that you omit keeps 
 
 | Key | Result |
 |---|---|
-| `name` | The name beside the logo and in the page title, at most 24 characters. |
-| `logo` | The picture in the header, on the start screens, and on the browser tab. |
-| `href` | The address that the logo opens in a new tab. It starts with `http://` or `https://`. |
+| `name` | Name beside the logo and in the page title. At most 24 characters. |
+| `logo` | Image in the header, on start screens, and on the browser tab. |
+| `href` | Address the logo opens in a new tab. Starts with `http://` or `https://`. |
 | `links` | Up to six [icon links](#icon-links) in the header. |
-| `theme` | The [only theme](#one-theme) of the web app. |
+| `theme` | The [only theme](#one-theme) available in the web app. |
 
-A `logo` is one of these values:
+Use one of these values for `logo`:
 
 - An `https://` address.
-- A path of the web app, such as `/acme-logo.svg`.
-- A base64 `data:image/` URL of a PNG, JPEG, WebP, or SVG picture. The value has at most 262,144
-  characters.
+- A web app path such as `/acme-logo.svg`.
+- A base64 `data:image/` URL for PNG, JPEG, WebP, or SVG. At most 262,144 characters.
 
-A brand with a logo and no name shows no name in the header. Omit the name when the logo already
-holds it.
+If the merged brand has a `logo` but no `name`, the header shows the logo without a separate name.
+Omit `name` if the logo already contains it.
 
 ## Where the brand shows
 
 | Place | What changes |
 |---|---|
-| Header | The logo, the name, the address behind them, and the icon links. |
-| Browser tab | The page title and the tab icon. |
-| Start, empty, and error screens | The logo. |
-| Settings | The **Theme** section is absent while the brand has a theme. |
+| Header | Logo, name, link behind them, and icon links. |
+| Browser tab | Page title and tab icon. |
+| Start, empty, and error screens | Logo. |
+| Settings | Hides **Theme** while the brand sets a theme. |
 
-The brand shows in the web app that a gateway serves at its own address. The Companion app on a
-phone, the terminal, and an HTML transcript export keep the Vis look.
-
-Other messages of the web app still use the name Vis. The brand does not rename the coding agent.
-To fix the agent name, read [One fixed name](configuration.md#one-fixed-name).
+Only the web app served at the gateway address uses the brand. The Companion phone app, terminal, and HTML
+transcript export keep the Vis look. Other web app messages still say Vis. To rename the agent
+itself, set [one fixed name](configuration.md#one-fixed-name).
 
 ## Icon links
 
-Each link needs all three of these keys:
+Each link needs all three keys. Links appear in list order before the search control. The header
+hides them in windows narrower than 640 pixels.
 
 | Key | Value |
 |---|---|
-| `icon` | One of the icon names below. |
-| `label` | The tooltip and the name for a screen reader, at most 40 characters. |
-| `href` | The address, which starts with `http://` or `https://`. It opens in a new tab. |
-
-The links stand before the search control, in the order of the list. A window narrower than 640
-pixels, such as a phone, hides them.
+| `icon` | An icon name from the table. |
+| `label` | Tooltip and screen reader name. At most 40 characters. |
+| `href` | Address that starts with `http://` or `https://`. Opens in a new tab. |
 
 | Topic | Icon names |
 |---|---|
@@ -92,48 +88,43 @@ pixels, such as a phone, hides them.
 
 ## One theme
 
-A brand theme starts from a theme that Vis ships and replaces some of its colors.
+A brand can replace colors in a theme that Vis ships. The app ignores each person's theme choice
+until you remove the brand theme. Then the previous choice applies again.
 
 | Key | Value |
 |---|---|
-| `base` | The theme to start from. This key is necessary. |
-| `colors` | CSS variables of that theme, each with a `#rrggbb` color. |
+| `base` | Required starting theme. |
+| `colors` | CSS variables from that theme, each with a `#rrggbb` color. |
 | `label` | Your name for the theme. |
 
-The values of `base` are `blockether-light`, `blockether-dark`, `high-contrast-dark`, `paper`,
+Valid `base` values are `blockether-light`, `blockether-dark`, `high-contrast-dark`, `paper`,
 `solarized-dark`, `solarized-light`, `tokyonight-day`, `tokyonight-moon`, `tokyonight-night`,
 `tokyonight-storm`, `vis-dark`, and `vis-light`.
 
-Some variables are `--bg`, `--fg`, `--primary`, `--accent`, and `--link-fg`. The file
-`apps/vis-companion/src/lib/themes.generated.css` in the Vis repository lists all variables of each
-theme. The `--bg` color is also the color of the browser bar on a phone.
-
-While the brand has a theme, the web app has no other theme. The settings show no **Theme**
-section, and the theme that a person chose before does not apply. When you remove the theme from
-the brand, that choice applies again.
+For all variables, see `apps/vis-companion/src/lib/themes.generated.css` in the Vis repository.
+Examples include `--bg`, `--fg`, `--primary`, `--accent`, and `--link-fg`. On a phone, `--bg` also
+sets the browser bar color.
 
 ## Where to set the brand
 
-Do not put private data in a brand. The web app reads the brand before it connects, so each person
-who can reach the gateway address can read it.
+Keep private data out of a brand. Anyone who can reach the gateway address can read it before
+connecting.
 
 | Place | Use it when | How |
 |---|---|---|
-| The gateway | You run a released Vis, or you want to change the brand without a build. | [White label API](white-label-api.md) |
-| The build | You build the web app yourself and want the brand inside the files. | [Put the brand in the build](#put-the-brand-in-the-build) |
+| The gateway | You run a release or want to change the brand without a build. | [White label API](white-label-api.md) |
+| The build | You build the web app and want the brand in its files. | [Put the brand in the build](#put-the-brand-in-the-build) |
 
-If you set both, each key of the gateway brand replaces the same key of the build brand.
-
-The gateway saves its brand in `~/.vis/gateway/web-brand.json`. An open page shows a changed brand
-after a reload.
+If you set both, the gateway brand overrides the build brand key by key. The gateway saves its
+brand in `~/.vis/gateway/web-brand.json`. Reload an open page to see a change.
 
 ## Put the brand in the build
 
-You need a checkout of the Vis repository, Node.js, and npm.
+You need a Vis checkout, Node.js, and npm.
 
-1. Save the brand as a JSON file, for example `brand.json`.
-2. If the logo is a path of the web app, put the picture in `apps/vis-companion/public/`.
-3. Build the web app with the `VIS_WEB_BRAND` variable:
+1. Save the brand as JSON, for example `brand.json`.
+2. If the logo uses a web app path, put the image in `apps/vis-companion/public/`.
+3. Build the web app with `VIS_WEB_BRAND`:
 
    ```bash
    cd apps/vis-companion
@@ -141,25 +132,24 @@ You need a checkout of the Vis repository, Node.js, and npm.
    VIS_WEB_BRAND=/path/to/brand.json npm run build:web
    ```
 
-4. Serve the build. Set `VIS_WEB_DIR` to `apps/vis-companion/dist-web` before the gateway starts.
-   [Runtime distributions](distributions.md) explains this variable.
+4. Set `VIS_WEB_DIR` to `apps/vis-companion/dist-web` before you start the gateway.
+   The gateway serves the branded build.
 
-A relative `VIS_WEB_BRAND` path starts at `apps/vis-companion`. A brand that breaks a rule stops
-the build, and the message names the key.
+A relative `VIS_WEB_BRAND` path starts at `apps/vis-companion`. An invalid brand value stops the
+build. The error names the invalid key.
 
 ## Troubleshooting
 
-- **The page still shows the old brand.** Reload the page.
-- **The build stops with a `VIS_WEB_BRAND` message.** Correct the key that the message names.
-- **The gateway refuses the theme.** The `base` is not a theme that Vis ships, or a key of `colors`
-  is not a variable of that theme.
-- **The header shows no icon links.** Make the window wider than 640 pixels.
+| Problem | What to check |
+| --- | --- |
+| The page shows the old brand | Reload the page. |
+| The build stops with a `VIS_WEB_BRAND` error | Fix the key named in the error. |
+| The gateway rejects the theme | Check that `base` names a Vis theme and that every key in `colors` belongs to that theme. |
+| The header has no icon links | Widen the window past 640 pixels. |
 
 ## See also
 
-- To read, set, and remove the brand of a gateway from Python or with HTTP requests, read [White
-  label API](white-label-api.md).
-- To install the web app and serve your own build, read [Runtime distributions](distributions.md).
-- To give the coding agent one name that nobody can change, read
-  [Configuration](configuration.md#one-fixed-name).
-- To run a shared gateway for your team, read [Running a gateway](gateway-service.md).
+- To read, set, or remove a gateway brand with Python or HTTP, read [White label API](white-label-api.md).
+- To install the web app or serve a build with `VIS_WEB_DIR`, read [Runtime distributions](distributions.md).
+- To give the agent a name that nobody can change, read [Configuration](configuration.md#one-fixed-name).
+- To run a shared service for your team, read [Running a gateway](gateway-service.md).

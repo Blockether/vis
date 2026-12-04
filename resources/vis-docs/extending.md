@@ -1,8 +1,9 @@
 # Extending Vis
 
-An extension is a Python plugin that adds custom tools, slash commands, or integrations to Vis.
-Start with one file and one tool. Add a package only when you need dependencies, reusable code, or
-distribution. Write the extension yourself, or ask Vis to build it.
+A Python extension is a plugin that adds custom tools, slash commands, or integrations to Vis.
+Start with one file and one tool. If the file needs dependencies,
+[declare them in a PEP 723 block](extension-packages.md#standalone-scripts). For reusable code or a
+release others can install, use an [extension package](extension-packages.md).
 
 ## When to use
 
@@ -23,35 +24,32 @@ If Vis needs only instructions and no code, write a [skill](skills.md) or add th
 
 | Goal | Use | Read next |
 | --- | --- | --- |
-| Let the agent call Python code or an external service | A tool, declared with `@ext.tool` | [Your first extension](#your-first-extension) |
-| Add a command that a person types, such as `/hello` | `@ext.slash` | [Slash commands](extension-api.md#slash-commands) |
-| Run your Python code on a schedule, without a model | `@ext.automation` | [Automations](extension-api.md#automations) |
-| Explain when to use the tools of an extension | The short `prompt` of the extension | [Prompts and discovery](extension-api.md#prompts-and-discovery) |
-| Describe a reusable procedure of many steps | A skill (`SKILL.md`), with no Python extension | [Skills](skills.md) |
-| Check calls before they run, or inspect results afterward | `@ext.hook` | [Op hooks](extension-api.md#op-hooks) |
-| Start the processes of a tool with more environment variables | `hooks.env` in a before `@ext.hook` | [Environment variables](extension-api.md#add-environment-variables-to-a-tool-call) |
+| Let the agent call Python or an external service | `@ext.tool` | [Your first extension](#your-first-extension) |
+| Add a command you type, such as `/hello` | `@ext.slash` | [Slash commands](extension-api.md#slash-commands) |
+| Run Python on a schedule without a model | `@ext.automation` | [Automations](extension-api.md#automations) |
+| Tell Vis when to use a tool | The extension's short `prompt` | [Prompts and discovery](extension-api.md#prompts-and-discovery) |
+| Write a procedure without Python | A skill in `SKILL.md` | [Skills](skills.md) |
+| Check a call or its result | `@ext.hook` | [Op hooks](extension-api.md#op-hooks) |
+| Add environment variables to the tool's processes | `hooks.env` in a before `@ext.hook` | [Environment variables](extension-api.md#add-environment-variables-to-a-tool-call) |
 | Ask for input or show progress | `hitl.ask` or `View.open` inside a tool | [Forms](human-input.md) and [Live views](live-views.md) |
 | Add an LLM service with custom authentication | `@ext.provider` | [Provider extensions](provider-extensions.md) |
 
-A tool does work. A prompt or a skill explains when and how to use the tool. Instructions do not
-register a callable, run a procedure, or authorize its side effects.
-
-A before hook can refuse a call. An after hook inspects the outcome and can give context for the
-next step, but it does not undo completed work.
+Prompts and skills tell Vis how to use tools. Neither registers a callable, runs a procedure, or
+authorizes side effects. A before hook can refuse a call. An after hook can use the result to
+inform the next step, but cannot undo completed work.
 
 ## Your first extension
 
-**Before you start.** Install Vis and open a project that you trust. The example uses only the
-Python standard library and the SDK that Vis supplies. You need no pip install, uv, manifest, or
+Create a tool that greets someone without sending a message. You need Vis and a project. The tool
+uses the Python standard library and the bundled SDK, so you need no pip install, uv, manifest, or
 separate virtual environment.
 
-**Review an extension before you load it.** An extension and its dependencies run with your user
-permissions, outside the jail of the model. So do the extension files of a project that you check
-out.
+**Review an extension before you load it.** Extension files and dependencies run with your
+permissions outside the model's jail. Review those files before opening a checkout you do not know.
 
 ### 1. Create the entry file
 
-In your project, create `.vis/extensions/` if needed. Save this complete file as
+Create `.vis/extensions/` in your project if needed. Save this file as
 `.vis/extensions/greeting_tools.py`:
 
 ```python
@@ -81,22 +79,22 @@ def hello(name: str, *, uppercase: bool = False) -> str:
     return text.upper() if uppercase else text
 ```
 
-`name` identifies the extension. `@ext.tool` exposes `hello`. Give the entry file a name that
-differs from each package that it imports.
-
-Use a clear Activity label in sentence case. `show_start=False` displays only the end result.
-[Activity presentation](extension-api.md#activity-presentation) describes summaries and tests.
+`Extension("greeting", ...)` names the extension. `@ext.tool` makes `hello` public. Use an entry
+filename
+that does not match an imported package. Write the Activity label in sentence case. With
+`show_start=False`, Vis shows only the final result. See
+[Activity presentation](extension-api.md#activity-presentation) for summaries and tests.
 
 ### 2. Load it
 
-Start Vis in the project, or type `/reload` in an existing session. Reloaded tools become available
-at the next turn boundary. If the load fails, run `vis-agent doctor` in your terminal and follow
+Start Vis in the project or type `/reload` in an open session. Vis makes the tool available on the
+next turn. If the load fails, run `vis-agent doctor` and follow
 [Extension troubleshooting](extension-troubleshooting.md).
 
 ### 3. Discover and call it
 
-Ask Vis: "Use the hello tool to greet Ada, first normally and then in uppercase." The agent
-inspects and calls the tool in `py3`:
+Ask Vis: "Use the hello tool to greet Ada, first normally and then in uppercase." In `py3`, Vis
+inspects and calls the tool:
 
 ```python
 print(apropos(r"^hello$"))
@@ -105,27 +103,29 @@ print(await hello("Ada"))
 print(await hello("Ada", uppercase=True))
 ```
 
-The two calls print `Hello, Ada!` and `HELLO, ADA!`. `apropos()` searches public names and the
-first sentence of each docstring. `doc()` shows the signature, the types, and the defaults with
-your docstring, so the docstring does not repeat them. `hello.contract` gives the same data as a
-structure.
+The last two lines print `Hello, Ada!` and `HELLO, ADA!`. `apropos()` matches public names and
+first docstring sentences. `doc()` shows the signature, types, and defaults alongside the
+docstring, so you do not need to repeat them there. `hello.contract` gives the same information as
+structured data.
 
-A default shown as `...` is a withheld value, not `Ellipsis`. To use the real default, omit the
-argument, as [Document default behavior](extension-design.md#document-default-behavior) explains.
+If `doc()` shows `...` for a default, omit the argument to use the real value. Do not pass
+`Ellipsis`. See [how to document defaults](extension-design.md#document-default-behavior).
 
 ### 4. Check an edit
 
 1. Change the greeting text.
 2. Run `/reload`.
 3. On the next turn, ask for another greeting.
-4. Check the result and `doc("hello")`.
+4. Check the new result and `doc("hello")`.
 
-If a reload fails, Vis keeps the last working version and marks it stale. Fix the error before you
-test the edit. Registration or a successful reload does not prove that a tool call works.
+If reload fails,
+[fix the stale extension](extension-troubleshooting.md#old-code-or-documentation-after-an-edit)
+before testing the edit. Even if `/reload` succeeds, ask Vis to call the tool on the next turn.
+Check the result.
 
 ## Ask Vis to build an extension
 
-Describe the task, the inputs, the expected result, and the permitted side effects:
+Give Vis the task, the inputs, the expected result, and the side effects you allow:
 
 ```text
 Build a project-local Vis extension that lists this project's open GitHub issues.
@@ -136,27 +136,23 @@ call, explain omitted arguments, and tell me which reload steps remain.
 Do not publish or install it globally.
 ```
 
-Vis then works in these steps:
-
-1. It checks whether an existing tool or skill does the task.
-2. It chooses one file for a small integration, or a package for reusable or shared code.
-3. It writes the tool with typed inputs and results, and a docstring that explains effects and
-   failures.
-4. It tests the Python code, then calls the registered tool in Vis.
-5. It tells you what it could not test and which reload steps remain.
+Vis first checks for a tool or skill that already does the job. For a small integration, it starts
+with one file. It uses a package for reusable or shared code. Expect typed inputs and results and a
+docstring that explains effects and failures. Vis runs the Python tests before it calls the
+registered tool. It tells you what it could not test and which reload steps remain.
 
 ## Continue by task
 
 | Task | Guide on the site | Guide through `doc(name)` |
 | --- | --- | --- |
-| Design useful tools, typed results, and tests | [Extension design](extension-design.md) | `doc("extension-design")` |
+| Design tools, typed results, and tests | [Extension design](extension-design.md) | `doc("extension-design")` |
 | Install, reload, remove, or share a package | [Installing and sharing extensions](extension-packages.md) | `doc("extension-packages")` |
-| Connect an existing editable uv project | [Using an existing Python project](extension-development.md) | `doc("extension-development")` |
+| Connect an editable uv project | [Using an existing Python project](extension-development.md) | `doc("extension-development")` |
 | Look up declarations, defaults, callbacks, and host operations | [Extension API](extension-api.md) | `doc("extension-api")` |
-| Diagnose a missing tool, a stale result, or an import error | [Extension troubleshooting](extension-troubleshooting.md) | `doc("extension-troubleshooting")` |
+| Diagnose missing tools, stale results, or import errors | [Extension troubleshooting](extension-troubleshooting.md) | `doc("extension-troubleshooting")` |
 
 ## See also
 
-- To go past the one-file example, read [Extension design](extension-design.md).
-- For locations, dependencies, and distribution, read [Installing and sharing
-  extensions](extension-packages.md).
+- To test and improve your tools, read [Extension design](extension-design.md).
+- To choose a layout or share your tools, read
+  [Installing and sharing extensions](extension-packages.md).

@@ -1,10 +1,10 @@
 # Configuration API
 
-Read and change Vis settings from your own program. A program changes the same settings as the
-Settings views, for the gateway, a project, a group, or one session.
+The Configuration API lets your program read and change the settings you see in the UI. You can
+target the gateway, a project, a group, or a session.
 
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+The examples use the [Python SDK](python-sdk.md). For another language, use the
+[OpenAPI document](index.md#build-in-any-language).
 
 ## When to use
 
@@ -27,8 +27,8 @@ For the settings and the configuration files, read [Configuration](configuration
 
 ## Before you start
 
-Connect with `Client.gateway()` as [Connect to a gateway and run a
-task](python-sdk.md#connect-to-a-gateway-and-run-a-task) shows. The examples call that `client`.
+Use `Client.gateway()` to connect to the gateway. The examples call the client `client`. For setup,
+see [Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task).
 
 ## Operations
 
@@ -44,36 +44,43 @@ task](python-sdk.md#connect-to-a-gateway-and-run-a-task) shows. The examples cal
 
 ## How settings requests work
 
-Each method sends and receives the JSON of its route. Give a body or a query as a Python `dict`. A
-failed request raises `GatewayError` with the status of the answer.
+Route methods send and return JSON. Pass `body` or `query` as a Python `dict`. On failure the SDK
+raises `GatewayError` with the HTTP status.
 
-A request names its target with `scope` and `target_id`. The `scope` is `global`, `project`,
-`group`, or `session`, and each scope except `global` needs a `target_id`. Without a `scope`, a
-request uses the global settings, never the session that you see.
+Use `scope` and `target_id` to choose a target. `scope` accepts `global`, `project`, `group`, or
+`session`. Only `global` does not need `target_id`. If you omit `scope`, the request uses global
+settings, not the session you have open.
 
-The catalog of a target has `groups` and a `revision`, a hash of its saved values. Each group has
-`toggles`, which are the setting rows. A row has `scopes`, `scope`, `source`, and `is_override`. A
-boolean row has `enabled`, and each other row has `value`.
+The catalog contains `groups` and a `revision`, which is a hash of saved values. Each group lists
+its setting rows under `toggles`. Rows include `scopes`, `scope`, `source`, and `is_override`. A
+boolean row carries `enabled`, and other types carry `value`.
 
-A row can have `children`, the rows that belong under it, in display order. A child row has
-`parent` with the `id` of its parent row, and rows nest at any depth. The row of a one-setting read
-or write has no `children`, so keep the cached children when you replace a row.
+Rows can nest at any depth. `children` lists child rows in display order, and a child's `parent`
+holds its parent's `id`. A read or write of one setting returns the row without `children`. Keep
+cached children when you replace the row.
 
-To mark the rows that a more specific scope decides for a session, add `context_session_id` to a
-read. A marked row has `overridden_by` with the deciding `scope` and its `enabled` or `value`. An
-unknown session, or a session outside the target, marks no rows. Vis accepts a write to a marked
-row. Clients lock the row only for the open session.
+To see which rows a more specific scope controls for a session, pass `context_session_id` in a read.
+Vis adds `overridden_by` with the deciding `scope` and the `enabled` or `value` it supplies. Unknown
+sessions and sessions outside the target leave rows unmarked. Clients lock marked rows only for the
+open session. Vis still accepts writes to them.
 
-An extension group has `extension` with `name`, `origin`, and `status`. The `origin` is `built_in`,
-`global`, or `project`. The `status` is `loaded`, `stale`, or `failed`. A `global` or `project`
-extension also has `path`, and a `stale` or `failed` extension has `error`. A failed extension that
-never loaded has a group with no rows.
+The `extension` field describes an extension group:
+
+| Field | Values |
+| --- | --- |
+| `name` | Extension name |
+| `origin` | `built_in`, `global`, or `project` |
+| `status` | `loaded`, `stale`, or `failed` |
+| `path` | Present for `global` or `project` extensions |
+| `error` | Present for `stale` or `failed` extensions |
+
+The group has no rows if the extension has never loaded and its status is `failed`.
 
 | Status | Meaning |
 |---|---|
-| `400` | A value, a scope, or a batch is not valid. A batch error names the setting `id`. Access errors also list `field_errors`. |
-| `404` | The target, the context session, or the setting ID does not exist. |
-| `409` | The `revision` of a batch is stale. Read the catalog again. A change to a fixed agent name also gets this status. |
+| `400` | A value, scope, or batch is invalid. A batch error names the setting `id`. Access errors also include `field_errors`. |
+| `404` | The target or setting ID does not exist, or a batch names an unknown context session. |
+| `409` | The batch `revision` is stale, or the gateway rejected a change to a fixed agent name. If the revision is stale, read the catalog again. |
 
 ## Read settings
 
@@ -91,8 +98,8 @@ for group in catalog["groups"]:
 print(client.routes.get_setting("agent_name")["value"])
 ```
 
-`client.routes.get_session(session_id)` also returns the resolved `agent_name` of a session. A client that
-connects again reads the current name there.
+Use `client.routes.get_session(session_id)` to get a session's resolved `agent_name`. A client reads
+the current name there when it reconnects.
 
 ## Change one setting
 
@@ -103,12 +110,12 @@ client.routes.post_settings(
 )
 ```
 
-The `action` is `value`, `toggle`, `cycle`, or `inherit`. A `value` action needs `value`, also for
-a false value. `inherit` removes one key at this scope, not a parent map. The answer is the changed
-row.
+`action` accepts `value`, `toggle`, `cycle`, or `inherit`. With the `value` action, include `value`
+even if it is false. Use `inherit` to remove one key in the selected scope without removing its
+parent map. The response is the updated row.
 
-The agent name is a `string` row in the `general` group. A name that breaks the [name
-rules](configuration.md#coding-agent-name) gets status 400, and the saved name does not change.
+The `general` group holds `agent_name` as a `string` row. If a name breaks the
+[name rules](configuration.md#coding-agent-name), Vis returns status 400 and keeps the saved name.
 
 ## Change many settings
 
@@ -127,9 +134,12 @@ client.routes.patch_settings(
 )
 ```
 
-A batch holds 1 to 256 changes for one target, and Vis applies all of them or none. Each change has
-a unique `id` and the action `value` or `inherit`. The optional `channel` and `context_session_id`
-work as in a read. The answer is the full catalog with its new `revision`.
+A batch contains 1 to 256 changes for one target. Give each change a unique `id` and use `value` or
+`inherit` as its action. The optional `channel` works as in a read. So does `context_session_id`,
+except that the batch rejects an unknown session.
+
+Vis uses `revision` to check for changes since you read the catalog. It applies the whole batch or
+changes nothing. A successful response contains the full catalog and its new `revision`.
 
 ## Name the machine
 
@@ -141,12 +151,10 @@ print(machine.name())
 machine.clear_name()
 ```
 
-`machine.name()` returns the name in effect, or `None` for a machine without a name.
-`machine.clear_name()` removes the saved name. Each call returns the name in effect after the
-change. Both calls use `get_setting` and `post_settings` with the setting `machine_name`.
-
-When `VIS_MACHINE_NAME` is set on the gateway, that variable gives the name in effect. Read
-[Machine name](configuration.md#machine-name).
+`machine.name()` reads `machine_name` with `get_setting`. `machine.set_name()` saves the name,
+and `machine.clear_name()` removes it. Both use `post_settings`. All three calls return the name
+in effect or `None` if the machine has no name. See [Machine name](configuration.md#machine-name)
+for when `VIS_MACHINE_NAME` takes priority.
 
 ## Keep one agent name
 
@@ -156,14 +164,12 @@ print(client.agent.get())
 client.agent.set("Acme", locked=False)
 ```
 
-`locked=True` saves the name and locks it. `locked=False` saves the name and removes the lock.
-Without `locked`, the call is a rename, and the lock does not change. The gateway refuses the
-rename of a locked name with `GatewayError`, status 409.
+`locked=True` saves the name and locks it. `locked=False` saves the name and unlocks it. Omit
+`locked` to rename without changing the lock. A rename without `locked` raises `GatewayError` with
+status 409 if the name is locked.
 
-Each call returns the name in effect.
-
-When `VIS_AGENT_NAME` is set on the gateway, that variable gives the name in effect, and the
-gateway refuses each change with 409. Read [One fixed name](configuration.md#one-fixed-name).
+Each call returns the name in effect. If `VIS_AGENT_NAME` fixes the name, every write returns
+status 409. For environment and YAML settings, read [One fixed name](configuration.md#one-fixed-name).
 
 ## Reload extensions
 
@@ -173,31 +179,34 @@ for scope in result["scopes"]:
     print(scope["scope"], scope["dirs"], scope["loaded"], scope["failed"], scope["extensions"])
 ```
 
-A global target reloads only machine extensions. A read of the catalog never runs extension code.
+A global target reloads only machine extensions. A catalog read does not run extension code.
 
-The answer has the totals `loaded` and `failed`, and a `scopes` list with one entry for each scanned
-scope. An entry has `scope`, which is `global` or `project`, the scanned `dirs`, and `loaded` and
-`failed` for that scope. Its `extensions` list names the loaded extensions.
+The response has overall `loaded` and `failed` counts. The `scopes` list contains one entry for
+each scope that Vis scanned. Each entry has a `scope` of `global` or `project`, the scanned `dirs`,
+and the `loaded` and `failed` counts for that scope. Its `extensions` list names the loaded extensions.
 
 ## Set names from Python
 
-`machine.name`, `machine.set_name`, and `machine.clear_name` read or change the machine name.
-Use `machine.agent_name` to read the agent name. Use `machine.set_agent_name(name, locked=True)`
-to set it and prevent session overrides.
+The [machine name functions](#name-the-machine) and the agent name functions are in
+`blockether.vis.machine`. Use `machine.agent_name` to read the agent name. Use
+`machine.set_agent_name(name, locked=True)` to set it and block session overrides.
 
-For async code, use `await aio.machine.name()`.
+In async code, use `await aio.machine.name()`.
 
 ## Install the engine from Python
 
-`machine.ensure_installed()` gives you the path of a compatible launcher. It downloads the engine when necessary.
-Use `machine.install(force=True)` to replace the downloaded copy. Both calls give you a launcher path.
+Use `machine.ensure_installed()` to get a compatible launcher path. It downloads the engine if
+necessary. To replace the downloaded copy and get the launcher path, use
+`machine.install(force=True)`.
 
-`VIS_NO_AUTO_INSTALL=1` stops automatic downloads. It does not stop an explicit `machine.install()`.
-With `AsyncClient` or an event loop, use `await aio.machine.ensure_installed()` or `await aio.machine.install(force=True)`.
+Set `VIS_NO_AUTO_INSTALL=1` to stop automatic downloads without blocking an explicit
+`machine.install()`. With `AsyncClient` or an event loop, use `await aio.machine.ensure_installed()`
+or `await aio.machine.install(force=True)`.
 
 ## See also
 
-- To learn each setting, configuration file, and scope, read [Configuration](configuration.md).
-- To install the SDK, connect a client, and handle gateway errors, read [Python
-  SDK](python-sdk.md).
-- To build a client in another language, read [Build in any language](index.md#build-in-any-language).
+- To choose a setting or scope, read [Configuration](configuration.md).
+- To install the SDK, connect a client, or handle gateway errors, read the
+  [Python SDK](python-sdk.md).
+- To build a client in another language, read
+  [Build in any language](index.md#build-in-any-language).

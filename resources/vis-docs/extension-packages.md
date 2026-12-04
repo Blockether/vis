@@ -1,7 +1,7 @@
 # Installing and sharing extensions
 
-Keep an extension in one project, install it for all your projects, or share it with other people.
-This guide covers those choices and how to reload changes.
+An extension package gives Vis tools and can carry their dependencies and skills. Link your own
+checkout, pin a release for your team, or install a tool for every project.
 
 ## When to use
 
@@ -32,14 +32,14 @@ follow [Using an existing Python project](extension-development.md).
 
 ## Choose a layout
 
+Use one dependency mode per entrypoint.
+
 | Situation | Layout | Dependency preparation |
 | --- | --- | --- |
 | Small local tool that uses the standard library | `.vis/extensions/greeting_tools.py` | None. Vis supplies the SDK |
-| Local script with third-party wheels or source roots | [PEP 723 entry file](#standalone-scripts) | Automatic wheel installation at load and reload |
+| Local script with third-party wheels or source roots | [PEP 723 entry file](#standalone-scripts) | Vis installs wheels at load and reload |
 | Package to install or share, with or without skills | [A package descriptor and runtime entry files](#package-manifest) | Python at load and reload. Babashka at install |
-| Existing uv project with an editable implementation | Entry file that declares `tool.vis.project` | Automatic preparation on project admission or reload. Read [Using an existing Python project](extension-development.md) |
-
-Choose one dependency mode for each entrypoint.
+| Existing uv project with an editable implementation | Entry file that declares [`tool.vis.project`](extension-development.md) | Vis prepares the project when you add or reload it |
 
 ## Where extensions load
 
@@ -48,13 +48,10 @@ Choose one dependency mode for each entrypoint.
 | `~/.vis/extensions/` | Every project |
 | `<project>/.vis/extensions/` | That project |
 
-A project extension overrides the global extension with the same registered name, only in that
-project. Each top-level `.py` file is an entry. An installed package is at
-`.vis/extensions/<name>/<version>/` for Python. A `current` link in `<name>/` selects the active
-version. Vis loads `extension.py` from that version. Test files (`test_*.py` and `*_test.py`) are not
-entries.
-
-For example, a Python installation of `vis-greeter` version `1.0.0` creates:
+A project extension overrides a global extension with the same registered name in that project
+only. Vis loads top-level `.py` files except tests (`test_*.py` and `*_test.py`). For Python
+packages, the `current` link in `<name>/` selects which `extension.py` Vis loads from
+`.vis/extensions/<name>/<version>/`.
 
 ```text
 .vis/extensions/
@@ -67,24 +64,23 @@ For example, a Python installation of `vis-greeter` version `1.0.0` creates:
     current -> 1.0.0
 ```
 
-A GitHub version holds copied source and an installation receipt. For a local Python install, Vis
-links to your checkout. For a local Babashka install, Vis copies the Babashka files, the manifest,
-and the declared skills into a versioned directory.
+GitHub versions hold copied source and a receipt. A local Python version links to your checkout.
+For Babashka, Vis copies the Babashka files, manifest, and declared skills to a versioned
+directory.
 
-The installer adds Git ignore rules for installed package directories and its private metadata.
-Loose `.py` extensions stay visible to Git.
-Commit package declarations in `vis.yml`, not downloaded sources or installation receipts.
+The installer adds Git ignore rules for installed packages and private metadata, but not for loose
+`.py` files. Commit the declarations in `vis.yml`, not the downloaded source or receipts.
 
 **Review extensions before you add or open a project.** Entry files and their dependencies run with
-your user permissions, outside the jail of the model. When you add a project or open its session,
-you authorize Vis to install and load its configured extensions. Review `vis.yml` and local
-overrides before you open an unfamiliar checkout. The CLI installation and sync commands require
-`--trust`. Validation is not a security review.
+your permissions, outside the model's jail. Adding a project or opening a session authorizes Vis to
+install and load its configured extensions. Check `vis.yml` and local overrides before you open
+unfamiliar code. Installation and sync require `--trust` on the CLI. Validation does not review
+code for security.
 
 ## Declare packages in configuration
 
-Use the same `extensions` map in the project `vis.yml` and in the global `~/.vis/config.yml` or
-`~/.vis/vis.yml`. Use the package name in `vis-extension.json` as the key:
+Use the `extensions` map in project `vis.yml`, global `~/.vis/config.yml`, or global
+`~/.vis/vis.yml`. Use the package name in `vis-extension.json` as the key.
 
 ```yaml
 extensions:
@@ -99,44 +95,32 @@ extensions:
     source: ./tools/greeter
 ```
 
-Replace the example repository and version with a reviewed, approved release. A declaration takes
-`source`, an optional `subdirectory`, and either `version` or `revision`:
+Replace the example repository and version with an approved release that you reviewed. Each entry
+takes `source` and an optional `subdirectory`. If `source` already names the folder, as in
+`example/vis-tools/extensions/vis-tools`, omit `subdirectory`. Local paths start at the YAML file's
+directory, not the shell's working directory.
 
-- `version` is an approved release such as `"0.1.0"`, or `latest` to track the newest approved
-  stable release.
-- `revision` is a full lowercase Git commit SHA.
-- `source` can also carry the folder, as in `example/vis-tools/extensions/vis-tools`. Name the
-  folder only once.
-- Selectors apply only to GitHub sources.
-- A local path is relative to the YAML file that declares it, not to the working directory of the
-  shell.
-
-Vis installs a declared package only when you add or open a project, reload, or run sync.
+Only GitHub sources take a selector. Use `version` for an approved release such as `"0.1.0"`, or
+use `latest` for the newest approved stable release. Use `revision` for a full lowercase Git commit
+SHA instead.
 
 ### What Vis does when you open a project
 
-When you add a folder in **Projects**, or open a session in that project, the gateway does these
-steps:
+When you add a folder in **Projects** or open one of its sessions, the gateway reads the merged
+configuration and installs missing packages. It prepares dependencies before it makes the tools
+available. Preparation can need network access and take longer on the first open.
 
-1. It reads the merged configuration of the project.
-2. It installs missing declared packages.
-3. It prepares their Python dependencies.
-4. It makes the tools available.
+One gateway can serve several projects. A session gets its tools, providers, environment values,
+and toggles from its own project, not the gateway's startup directory. A Python extension uses its
+package environment or its declared uv project. PEP 723 wheels and shared sync installs go to
+`~/.vis/python/packages`, which all projects on the gateway share.
 
-Preparation can need network access and can take longer on the first open.
-
-One gateway can serve several projects at once. Each session resolves tools, providers, environment
-values, and toggles from its own project, not from the directory where the gateway started.
-
-Each extension has its own package environment or declared uv project environment. PEP 723 wheels
-and shared sync installs go to `~/.vis/python/packages`, which every project on the gateway shares.
-
-To adopt later changes to configuration or source, run `/reload` in a project session. It reloads
-that project and the shared global extensions, not the local catalogs of other projects.
+To pick up edits to source or configuration, run `/reload` in that project's session. Vis reloads
+the project and shared global extensions. Other projects keep their local catalogs.
 
 ### Sync packages from the command line
 
-To preview or prepare packages without a session, use the CLI:
+To preview or prepare packages without opening a session, use sync:
 
 ```bash
 vis-agent extension sync --dry-run
@@ -146,81 +130,70 @@ vis-agent extension sync --global --trust
 vis-agent extension sync --refresh --trust
 ```
 
-Sync works as follows:
+| Case | What sync does |
+| --- | --- |
+| No scope flag | Manages global and project declarations in their respective [extension directories](#where-extensions-load) |
+| Override in `.vis/config.yml` | Replaces the entire declaration of that name, not individual fields |
+| Normal sync | Installs missing packages, applies changed declarations, and prepares their `uv` environments |
+| Dry run | Does not write, fetch sources, install dependencies, or run extension code |
 
-- By default, sync manages both scopes. Global declarations go to `~/.vis/extensions/`, and project
-  declarations go to `<project>/.vis/extensions/`.
-- A local project override in `.vis/config.yml` replaces a complete declaration by name, not single
-  fields.
-- Sync installs missing packages, reconciles changed declarations, and prepares their `uv`
-  environments. It imports no entrypoint and does not reload a running gateway. To activate the
-  prepared code, start Vis or run `/reload`.
-- Sync reports `installed`, `updated`, `cached`, `orphaned`, or `failed` for each package. A failure
-  exits nonzero.
-- A dry run writes nothing. It does not fetch sources, install dependencies, or run extension code.
+Sync reports `installed`, `updated`, `cached`, `orphaned`, or `failed` for each package. A failure
+exits nonzero. Sync does not import entrypoints or reload the gateway. To use the prepared tools,
+start Vis or run `/reload`.
 
-Dependencies use `uv sync --check --offline` first, and a normal `uv sync` only when preparation is
-needed. [Reload after changes](extension-development.md#reload-after-changes) says when Vis skips
-uv.
+Vis runs `uv sync --check --offline` first and runs `uv sync` only if needed. Read
+[when reload skips uv](extension-development.md#reload-after-changes).
 
 ### Which version sync installs
 
-- **No selector.** The first sync pins the latest approved stable release. An unchanged declaration
-  reuses that SHA and fetches neither Git nor the catalog. Only `--refresh` checks for a newer
-  approved release.
-- **An explicit version.** The version stays fixed, also with `--refresh`. A changed version can
-  downgrade on purpose.
-- **`version: latest`.** Every sync checks the catalog and installs a new approved stable release
-  without `--refresh`. It never selects a prerelease. `sync --dry-run` reports `would-sync`, because
-  a dry run makes no network calls. A start of Vis and `/reload` keep the installed release and do
-  not check the catalog.
+| Selector | What sync installs |
+| --- | --- |
+| None | Pins the latest approved stable release on the first sync. If the declaration is unchanged and the install is intact, sync reuses that SHA without contacting Git or the catalog. Use `--refresh` to check for a newer approved stable release |
+| Explicit version | Keeps the declared version even with `--refresh`. Change the version to downgrade |
+| `version: latest` | Checks the catalog on every sync and installs newer approved stable releases without `--refresh`. Never selects a prerelease |
+
+For `version: latest`, `sync --dry-run` reports `would-sync` because it makes no network calls.
+Starting Vis and running `/reload` keep the installed release without checking the catalog. Vis
+installs declarations only when you add or open a project, reload, or run sync.
 
 ### When Vis keeps the installed version
 
 If Vis cannot apply a changed declaration at load, it keeps a valid installation that sync manages.
-This can happen if the Extension Center has not approved the declared version or is unavailable.
-Vis reports `kept` and tries the declared version again at the next load.
+For example, the catalog may be down or the release may still need approval. Vis reports `kept` and
+retries at the next load. If the first install fails, Vis reports the error and loads the other
+packages.
 
-If a first install fails, Vis reports the failure and loads the other packages.
-A scheduled workflow checks for new first-party releases to approve.
-
-The `/reload` details show the installed version and the error for each package that Vis kept.
-The agent of a session in that project gets the same information. Declare an approved version or
-run `vis-agent extension sync --trust` to check the error. An explicit sync reports `failed` and
-exits nonzero if it cannot apply the declaration.
+The `/reload` report and the project's agent get the installed version and the error for each
+package Vis kept. Declare an approved version or run `vis-agent extension sync --trust` to check
+the error. Explicit sync reports `failed` and exits nonzero if it cannot apply the declaration.
 
 ### Remove packages and old versions
 
-When you remove a declaration, sync keeps its installation as `orphaned`. Preview removals with
-`sync --dry-run --prune`, then unlink them with `sync --trust --prune`. Sync removes only current
-links that it still owns. It never removes a development checkout.
+After you remove a declaration, sync marks the installation `orphaned`. Preview removals with
+`sync --dry-run --prune`. To unlink the packages, run `sync --trust --prune`. Sync unlinks only
+`current` links it owns and does not remove development checkouts.
 
-Each GitHub update installs the new version in a new directory with its own environment, and the
-old directory stays. `--prune` also removes these old versions. It keeps the active version and one
-other version, which is the rollback version or else the newest one. It also keeps each version
-that a running Vis process still uses. The output shows each removed version as `pruned`, and a dry
-run shows it as `would-prune`.
+A GitHub update leaves the old directory and its environment in place. `--prune` keeps the active
+version and one other version. It keeps the rollback version if available, or the newest other
+version. It also keeps any version that a running Vis process uses. A removal reports `pruned`, or
+`would-prune` on a dry run.
 
-The gateway also removes these old versions every 3 days. It does this in the global extension
-folder and in the extension folder of each project that Vis lists. It keeps the same versions as
-`--prune`, and it does not change declarations or links.
+Every 3 days, the gateway prunes old versions in the global extension folder and the extension
+folders of projects that Vis lists. It keeps the same versions as `--prune` and leaves declarations
+and links alone.
 
-Sync never adopts or replaces a link that you installed manually or that changed outside sync. Keep
-the link and resolve the conflict before you sync. Do not edit the private `.sync.json` receipt.
+Sync does not adopt or replace links you installed manually or changed outside sync. Leave the link
+in place and resolve the conflict before you sync. Do not edit `.sync.json`.
 
-When you copy or move a project, sync reuses the unchanged GitHub versions in its `.vis/extensions`
-directory. If sync refuses a package, the error names the package directory. Keep your local edits
-from that directory, remove it, and run sync again.
-
-If the version directory of an installed GitHub package is gone, sync installs the package again.
-If the folder of a local `source` is gone, the error names that folder. Restore the folder or
-change `source`, then run sync again.
+When you move or copy a project, sync reuses unchanged GitHub versions in `.vis/extensions`. If it
+refuses a package, save local edits from the directory in the error. Remove that directory and run
+sync again. Sync reinstalls a missing GitHub version directory. For a missing local `source`,
+restore the folder named in the error or change `source`, then sync again.
 
 ## Load extensions from nested projects
 
-A workspace can hold several repositories, and each can keep its own extensions in
-`<repository>/.vis/extensions/`. Vis does not search those directories. Declare them in the
-workspace `vis.yml` with a glob `source`:
+Vis does not search nested repositories' `<repository>/.vis/extensions/` directories. To load those
+extensions in the workspace, add glob sources to its `vis.yml`:
 
 ```yaml
 extensions:
@@ -230,46 +203,40 @@ extensions:
     source: ./packages/*
 ```
 
-Vis expands each glob at each load and each `/reload`. The key, such as
-`repositories`, only names the declaration in error reports. The glob gives these results:
+At each load and `/reload`, Vis expands each pattern relative to its YAML file. Each `*`, `?`, or
+`[...]` matches one directory level. Vis rejects `**`. To match a hidden name, start that level
+with `.`, as in `.vis`. A glob declaration takes only `source`, and its key, such as
+`repositories`, appears only in errors.
 
-- A matched `.py` file loads as a single-file extension. Test files are not entries.
-- A matched directory loads its `extension.py`, or its `current/extension.py`.
+- A `.py` match loads as a single-file extension, unless it is a test file.
+- A directory match loads `extension.py` or `current/extension.py`.
 
-A glob is relative to the YAML file that declares it. Each `*`, `?`, or `[...]` matches inside one
-directory level, and Vis refuses `**`. A pattern matches a hidden name only when its own level
-starts with `.`, as `.vis` does above. A glob declaration accepts only `source`. Vis loads matches
-in place and never installs them, so `extension sync` ignores them.
+Vis loads matches in place, so `extension sync` ignores them. The load report and
+`vis-agent doctor` show rejected patterns and files that fail, without blocking other matches. If a
+match uses a registered name that Vis already loaded, Vis rejects the match and names both files in
+the error.
 
-A file that fails to load, or a glob that Vis refuses, appears in the load report and in
-`vis-agent doctor`. The other matches still load. Each extension needs its own
-registered name. If a matched file uses the name of a loaded extension, the matched file fails with
-an error that names both files.
-
-Each extension also gets its own project root, the nearest directory above its file that holds a
-`.vis` directory. In the example, that directory is `repositories/<name>`. Extension code reads it
-with [`context.project_root()`](extension-api.md#project-root). So the same file works in the workspace
-and in a session that opens the repository directly.
-
-When a nested extension is active, the project rules of the session list the `AGENTS.md` or
-`CLAUDE.md` file of its project. The model reads that file before it uses the tools of the project
-or works in the project. Vis does not copy the file into each request.
+[`context.project_root()`](extension-api.md#project-root) returns the nearest ancestor of the entry
+file with a `.vis` directory. Here, that is `repositories/<name>`, whether the session opens the
+workspace or the repository. For an active nested extension, the session's project rules list that
+project's `AGENTS.md` or `CLAUDE.md`. The model reads the file before it uses the project's tools
+or works there. Vis does not copy the file into every request.
 
 ## Install a package
 
-Review the source and dependencies before you install. The package must contain a
-[`vis-extension.json` manifest](#package-manifest). Vis supplies `uv`. A GitHub install also needs
-Git on `PATH`.
+Before you install, review the source and dependencies. You need a
+[`vis-extension.json` manifest](#package-manifest). Vis supplies `uv`. To install from GitHub, you
+also need Git on `PATH`.
 
-`install` does not change configuration unless you add `--save`, which records the package under
-`extensions:`. `--project` installs for this project, and `--global` for every project. Without
-either flag, the installation is global, even when the current directory contains `vis.yml`.
+Use `--project` for one project or `--global` for every project. Without either flag, `install` is
+global even if the current directory has `vis.yml`. To write an `extensions:` declaration as well,
+add `--save`.
 
-The steps below use the default Python runtime.
+The example uses the default Python runtime.
 
-1. Copy the complete [greeter
-   directory](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter) to
-   `greeter/` in your project. Run this command from your project directory:
+1. Copy the full
+   [greeter example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter)
+   to `greeter/` in your project. Run this command from the project directory:
 
    ```bash
    vis-agent extension install ./greeter \
@@ -277,20 +244,19 @@ The steps below use the default Python runtime.
      --trust
    ```
 
-   You can also pass `./greeter/vis-extension.json` or `./greeter/pyproject.toml`. For a local
-   relative path, start with `./`. A bare `owner/repository` selects GitHub even if a local directory
-   has the same path.
+   You can also pass `./greeter/vis-extension.json` or `./greeter/pyproject.toml`. Start local
+   relative paths with `./`. A bare repository slug selects GitHub even if a local folder has the
+   same name.
 
-2. Run `vis-agent extension list` from your project directory. The list shows `vis-greeter` at
-   version `1.0.0`.
-3. Start Vis in your project or run `/reload` in an open session.
-4. On the next turn, ask Vis to inspect `doc("greet.hello")` and call `await greet.hello("Ada")`.
-   The `text` field is `Hello, Ada!`. To check which extensions loaded, run `vis-agent doctor`.
+2. From the project directory, run `vis-agent extension list`. Look for `vis-greeter` at version
+   `1.0.0`.
+3. Start Vis in the project or run `/reload` in an open session.
+4. On the next turn, ask Vis to read `doc("greet.hello")` and call `await greet.hello("Ada")`. The
+   `text` field is `Hello, Ada!`. To check which extensions loaded, run `vis-agent doctor`.
 
 ### Save an installation in configuration
 
-To install a package and record it in the `vis.yml` of your project, or in the existing `vis.yaml`,
-use `--project --save`:
+Use `--project --save` to write the declaration to the project's `vis.yml` or existing `vis.yaml`:
 
 ```bash
 vis-agent extension install example/greeting \
@@ -300,27 +266,27 @@ vis-agent extension install example/greeting \
   --trust
 ```
 
-An approved GitHub release saves an exact version, and `--revision` saves the reviewed commit. A
-local source saves a path relative to the project configuration.
+Vis saves the exact version for an approved release, the reviewed commit for `--revision`, or a
+relative path for a local source. With `--global --save`, Vis writes to `~/.vis/state.yml`, not
+your hand-written global configuration.
 
-With `--global --save`, Vis writes to its global machine store, `~/.vis/state.yml`. It does not
-rewrite the global configuration that you wrote by hand.
+Commit the project declaration to share the package with your team.
+[`extension sync`](#declare-packages-in-configuration) manages saved packages, so edit the
+declaration instead of running manual `update` or `rollback`. Then run
+`vis-agent extension sync --project --trust`.
 
-[`extension sync`](#declare-packages-in-configuration) manages saved packages, so do not use manual
-`update` or `rollback` on them. Commit the project declaration to share it with your team. To
-update a saved package, edit its declaration and run `vis-agent extension sync --project --trust`.
-
-A save keeps your comments and other settings. Vis never overwrites a different declaration with
-the same name. If the save fails, Vis also removes the new installation. To record a package that
-you already installed, run the same install command again with `--save`.
+Vis preserves comments and other settings. If a different declaration has the same name, Vis leaves
+it alone. If the save fails, Vis removes the new installation. To save an existing installation,
+repeat the install command with `--save`.
 
 ### Install an approved GitHub Release
 
-The [Extension Center](https://vis.blockether.com/extensions/) lists approved releases of public
-GitHub projects. Before you install, review the source, the manifest, and the dependencies of the
-selected version.
+Before you install from the [Extension Center](https://vis.blockether.com/extensions/), review the
+selected version's source, manifest, and dependencies. In the catalog, select **Version** and
+**Global** or **Project**, then copy the install command. Older approved versions stay selectable
+and linkable. To list them in a terminal, run `vis-agent extension versions example/greeting`.
 
-For one project, run this command from that project:
+To install for one project, run this command from that project:
 
 ```bash
 vis-agent extension install example/greeting \
@@ -329,7 +295,7 @@ vis-agent extension install example/greeting \
   --trust
 ```
 
-For every project:
+To install for all projects:
 
 ```bash
 vis-agent extension install example/greeting \
@@ -338,7 +304,7 @@ vis-agent extension install example/greeting \
   --trust
 ```
 
-For an extension inside a monorepo, add its project folder to the identifier:
+For a monorepo package, include its project folder in the identifier:
 
 ```bash
 vis-agent extension install example/extensions/tools/greeting \
@@ -347,40 +313,27 @@ vis-agent extension install example/extensions/tools/greeting \
   --trust
 ```
 
-In the Extension Center, choose **Version** and the **Global** or **Project** scope, then copy the
-install command. Older
-approved releases stay selectable and linkable. `vis-agent extension versions example/greeting`
-lists them in your terminal.
+| Input | Result |
+| --- | --- |
+| No `--version` | Latest approved stable version, not the default branch |
+| Explicit `--version` | The approved version you specify, including a prerelease |
+| Unknown, pending, or rejected version | An error, with no fallback to another version, tag, or branch |
 
-Vis selects the version as follows:
+Use `owner/repository` or `owner/repository/folder`, the `github.com/owner/repository` HTTPS URL,
+or the extension page URL. Do not use a file or tree URL. For unlisted source,
+[pin a commit](#install-source-that-is-not-in-the-catalog).
 
-- Without `--version`, a GitHub install selects the latest approved stable version, never the
-  default branch.
-- A prerelease requires an explicit `--version`.
-- An unknown, pending, or rejected version fails. Vis does not fall back to another version, tag,
-  or branch.
-- The catalog resolves the version to its approved full SHA. A moved or deleted GitHub tag cannot
-  change that SHA.
-- The installer checks the manifest identity and the runtime requirements again.
-
-Name the extension in one of these ways:
-
-- The catalog identifier on the extension page, `owner/repository` or `owner/repository/folder`.
-- The `github.com/owner/repository` HTTPS URL of the extension.
-- The URL of the extension page.
-
-Do not use a file URL or a tree URL. Source that is not listed installs from [a commit that you
-pin](#install-source-that-is-not-in-the-catalog).
-
-A GitHub installation stages and validates only the selected project, then activates a source
-snapshot atomically. Vis does not fetch submodules or Git
-LFS, and it refuses symlinks. Keep required source and portable dependency paths inside the selected
-project, within 4096 entries and 64 MiB.
+The catalog maps the version to its approved full SHA, so moving or deleting a GitHub tag does not
+change the install. Vis stages only the selected project and checks its manifest identity and
+runtime requirements before it activates the snapshot atomically. Vis does not fetch submodules or
+Git LFS and rejects symlinks. Keep required source and portable dependency paths within the
+selected project, with at most 4096 entries and 64 MiB.
 
 ### Install source that is not in the catalog
 
-When the catalog does not list an extension, or the version that you need,
-pin the commit that you reviewed with `--revision`:
+If the catalog does not list the extension or version you need, review its source and dependencies
+before you pass `--trust`. Copy the commit SHA from GitHub or `git ls-remote`. Use the full
+40-character lowercase SHA, not a branch or tag name:
 
 ```bash
 vis-agent extension install example/greeting \
@@ -390,17 +343,12 @@ vis-agent extension install example/greeting \
   --trust
 ```
 
-Copy the SHA from the commit on GitHub, or read it with `git ls-remote`. It must be the full,
-lowercase 40-character commit SHA. Vis refuses branch and tag names.
-`--subdirectory` names the package folder in a repository. `--save` records the commit in your
-configuration for [`extension sync`](#declare-packages-in-configuration).
+Use `--subdirectory` for the package folder. With `--save`,
+[`extension sync`](#declare-packages-in-configuration) can install the recorded commit. Vis
+verifies the SHA, manifest, and runtime requirements. It skips only catalog moderation.
 
-Vis fetches that commit, verifies its SHA, and applies the manifest and runtime checks of a listed
-release. Only catalog moderation is skipped, so review the source and its dependencies before you
-pass `--trust`.
-
-`versions`, `update`, and `rollback` work on approved releases and report none for a pinned commit.
-To move to newer code, install its SHA, or edit `revision:` in your declaration and run
+`versions`, `update`, and `rollback` work with approved releases and report none for a pinned
+commit. To change commits, install the new SHA or edit `revision:` and run
 `vis-agent extension sync --trust`. Set a new version in `vis-extension.json` and `pyproject.toml`.
 Vis does not install a different commit for the same package name and version.
 
@@ -408,15 +356,16 @@ Vis does not install a different commit for the same package name and version.
 
 - **Python:** Run `/reload` to load edits from the linked checkout.
 - **Babashka:** Set a new version in `babashka/extension.bb`. If you publish `vis-extension.json`
-  or also support Python, update the matching version in each file. Run
-  `vis-agent extension install ./greeter --project --trust` with Babashka selected. Then run
-  `/reload`. An install of the same version reuses the existing copy.
+  or also support Python, update the matching version in each file. With Babashka selected, run
+  `vis-agent extension install ./greeter --project --trust`, then `/reload`. An install of the same
+  version reuses the existing copy.
 
 ### Check for updates and roll back
 
-Use the GitHub `owner/repository` slug, such as `example/greeting`, not the Python package name,
-such as `vis-greeter`. Repository names ignore case, and project folders keep their case. A full
-HTTPS GitHub repository URL also works.
+Use `owner/repository`, such as `example/greeting`, or a full HTTPS GitHub repository URL, not the
+Python package name `vis-greeter`. Repository names ignore case, but project folders do not. Review
+the release notes before you switch versions. Each source change requires `--trust`. A rollback
+does not undo extension state, external effects, or dependency changes a build backend made.
 
 ```bash
 vis-agent extension versions example/greeting --project
@@ -426,10 +375,9 @@ vis-agent extension rollback example/greeting --project --trust
 vis-agent extension rollback example/greeting --version 1.1.0 --project --trust
 ```
 
-Vis finds the installed repository in the selected global or project scope. If you installed
-several extensions from that repository, name the folder in the identifier to select one.
-`--subdirectory .` selects the root project. Before installation, `versions` needs the folder that
-the catalog shows, for example:
+Vis looks in the selected global or project scope. If you have several packages from one
+repository, include the folder in the identifier. For the root project, use `--subdirectory .`.
+Before installation, `versions` needs the folder from the catalog:
 
 ```bash
 vis-agent extension versions example/extensions/tools/greeting
@@ -437,40 +385,32 @@ vis-agent extension versions example/extensions/tools/greeting
 
 | Command | Behavior |
 | --- | --- |
-| `versions` | Shows the installed version, the approved history, the latest stable version, and whether an update is available |
-| `update` | Selects a newer approved stable release. `--version` selects a named newer release, prereleases included. `update` never downgrades |
-| `rollback` | Restores the previous installed version, or an older approved version that you select with `--version` |
+| `versions` | Shows the installed version, approved history, latest stable version, and whether an update is available |
+| `update` | Selects a newer approved stable release. Add `--version` for a named newer release, including a prerelease. Does not downgrade |
+| `rollback` | Restores the previous installed version, or an older approved version you name with `--version` |
 
-A rollback reuses an installed version with its local edits. Vis fetches and validates a version
-that is not installed.
+Rollback reuses installed source with its local edits. If the version is missing, Vis fetches and
+validates it. A failed fetch, compatibility check, or activation leaves the active version in
+place.
 
-An explicit update or rollback keeps the synchronization record of the package consistent with its
-active version. If configuration pins a version or revision, change that declaration to keep a
-different version after synchronization.
+Vis records the new active version for sync. If configuration pins a version or revision, change
+the declaration to keep a different version after sync. After the change, start Vis or run
+`/reload` to prepare dependencies and load the code in live sessions.
 
-Every source change is explicit and requires `--trust`. A failed fetch, compatibility check, or
-activation leaves the active installation unchanged. After success, start Vis or run `/reload` to
-prepare dependencies and activate the code in running sessions. A source rollback does not undo
-extension state, external side effects, or dependency changes that a build backend already made.
-Review the release notes before you change versions.
-
-Do not edit receipts or delete versions that you still need. `update` and `rollback` never replace
-a local development link or an unmanaged directory. Use the source workflow of that directory. Vis
-does not load or migrate old installation layouts. Save your local edits before you remove an old
-installation and install it again.
+Do not edit installation receipts. Keep the versions you still need. Neither `update` nor
+`rollback` replaces a local
+development link or an unmanaged directory. Update that source where you maintain it. Vis does not
+load or migrate old installation layouts. Save local edits before you remove an old installation
+and reinstall.
 
 ### Download counts
 
-The Extension Center shows how many times each extension was downloaded. Vis reports one download
-after it fetches an approved release to install, update, roll back, or sync an extension. The report
-contains only the catalog identifier of the extension. A failed report does not affect the
-installation.
+After fetching an approved release for install, update, rollback, or sync, Vis reports only the
+extension's catalog identifier. The Extension Center counts each network address once per extension
+per UTC day. It keeps a private code for that day, not the address. A failed report does not affect
+the install. Vis does not report cached versions, pinned commits, or local folders.
 
-The Extension Center counts each network address one time for each extension in one UTC day. It
-does not store the address. It keeps a private code for that day only, to prevent repeated counts.
-Vis does not report a version that is already on your computer, a pinned commit, or a local folder.
-
-To stop these reports, set `DO_NOT_TRACK=1` in your environment:
+To opt out, set `DO_NOT_TRACK=1` in your environment:
 
 ```bash
 DO_NOT_TRACK=1 vis-agent extension install example/greeting --project --trust
@@ -478,105 +418,85 @@ DO_NOT_TRACK=1 vis-agent extension install example/greeting --project --trust
 
 ## Publish and maintain releases
 
-Vis has no `vis-agent extension publish` command. Publication uses GitHub Releases and catalog
-moderation.
+To publish an extension, create a GitHub Release and submit it for review. Vis has no
+`vis-agent extension publish` command. The Extension Center lists the GitHub owner's lowercase
+`owner/repository` and uses the project folder to tell monorepo packages apart. It does not use the
+author or a name supplied by the submitter. Use that identity for CLI commands and `project.name`
+for Python metadata, internal storage, and package-prefixed tags.
 
-The Extension Center shows each extension as lowercase `owner/repository`. The owner is the
-repository owner on GitHub, not a package author or a name that the submitter gives. The project
-folder distinguishes the packages of a monorepo. Use this repository identity for `install`,
-`versions`, `update`, and `rollback`. Keep `project.name` as the Python distribution name for
-dependency metadata, internal storage, and release tags with a package prefix.
+1. Commit the [package files](#package-manifest) to a public GitHub repository. Set matching fixed
+   versions in `vis-extension.json` and `pyproject.toml`. Commit `uv.lock` to reproduce
+   dependencies. Keep credentials and private deployment details out of the repository.
+2. Test each supported runtime, including a
+   [registered tool call](extension-design.md#test-both-boundaries). Increase the version in both
+   files for every release. Update the lockfile if needed.
+3. Tag the commit and publish a GitHub Release. A bare tag or draft does not count. Use `v1.2.0` or
+   `PACKAGE-NAME/v1.2.0` for a separately versioned monorepo package. For example,
+   `extensions/vis-greeting` can use `vis-greeting/v1.2.0`. Match the suffix to `project.version`
+   exactly.
+4. Submit the repository and project folder in the Extension Center. Use **Release tag** to select
+   a monorepo release or prerelease. Otherwise, review uses GitHub's latest stable release. Check
+   the pinned metadata before you submit.
+5. For later versions, publish releases in the same repository and folder. Scheduled discovery
+   validates and queues them, so you do not submit another form. The approved version stays
+   available while a new version is in review.
+6. After approval, run `vis-agent extension versions` with the listing's identifier. Check the
+   available version and reviewed commit SHA.
 
-1. Commit the files in the [package layout](#package-manifest) to a public GitHub repository.
-   Use a fixed version in `vis-extension.json` and `pyproject.toml`. Commit `uv.lock` to keep
-   dependency versions fixed. Keep credentials and private deployment details out of the repository.
-2. Test the package on each supported runtime. Include a [registered tool
-   call](extension-design.md#test-both-boundaries). Increase the version in both files for each
-   release. Update the lockfile when needed.
-3. Tag that commit and publish a GitHub Release. A Git tag alone or a draft is not enough. Use
-   `v1.2.0`, or `PACKAGE-NAME/v1.2.0` for a monorepo package with its own versions. For example, an
-   `extensions/vis-greeting` package can use `vis-greeting/v1.2.0`. The version suffix must match
-   `project.version` exactly.
-4. Submit the repository and the project folder to the Extension Center one time. The optional
-   **Release tag** field selects a monorepo release or a prerelease. Without it, the review uses the
-   latest stable release on GitHub. Review the pinned metadata and submit for moderation.
-5. After approval, publish later GitHub Releases in the same repository and folder. Scheduled
-   discovery validates them and queues new versions for moderation, so you submit no other form.
-   The current approved version stays available during review.
-6. After approval, run `vis-agent extension versions` with the identifier from the extension page.
-   Confirm the available version and its reviewed commit SHA.
+Use canonical `MAJOR.MINOR.PATCH` with an optional `aN`, `bN`, or `rcN` suffix, as in `1.3.0rc1`.
+Mark prereleases on GitHub too. Local validation uses the SDK's PEP 440 rules. Put changelogs,
+breaking changes, and supported runtime versions in the GitHub Release notes. You do not need a
+release asset, wheel, PyPI account, or publisher credential in Vis.
 
-A catalog release uses canonical `MAJOR.MINOR.PATCH`, with an optional `aN`, `bN`, or `rcN` suffix,
-for example `1.3.0rc1`. Mark a prerelease on GitHub too. Local package validation still uses the PEP
-440 rules of the SDK. Put changelogs, breaking changes, and supported runtime versions in the GitHub
-Release notes. You need no release asset, wheel, PyPI account, or publisher credential in Vis.
+Discovery runs every five minutes. Each run checks one listing and one page of up to 20 releases,
+and inspects up to five new releases. Detection takes longer when the catalog grows or GitHub is
+unavailable. A scheduled workflow also checks for new first-party releases to approve.
 
-Discovery runs every five minutes. Each run checks one registered listing and one page of up to 20
-releases, and inspects at most five new releases. So detection is not immediate, and it depends on
-the catalog size and on GitHub availability.
+The catalog publishes only approved versions. It remembers rejections and never replaces a
+version's commit. If a release was rejected or a tag moved, publish a new version. Never retag an
+approved version. A listing checks metadata and required files, but does not audit or endorse the
+code.
 
-Only approved versions are public. Vis keeps each rejection, so the same release does not go into
-the queue again. The commit of a version cannot be replaced. To fix a rejected release or a release
-with a moved tag, publish a new version. Never retag an approved version.
+After reviewing the source and dependencies, Vis maintainers can run the
+[Publish reviewed extension workflow](https://github.com/Blockether/vis/actions/workflows/extension-publish.yml).
+They need access to the Vis repository and its `docs` environment. The
+[operator guide](https://github.com/Blockether/vis/blob/main/apps/vis-docs/README.md) lists inputs,
+authenticated moderation, and verification steps.
 
-A listing checks metadata and required files. It is not a code audit or an endorsement.
-
-Vis catalog maintainers can use the [Publish reviewed extension
-workflow](https://github.com/Blockether/vis/actions/workflows/extension-publish.yml) after they
-review the source and the dependencies. The workflow requires access to the Vis repository and its
-`docs` environment. The [operator
-guide](https://github.com/Blockether/vis/blob/main/apps/vis-docs/README.md) documents its inputs,
-authenticated moderation, and verification.
-
-A published or approved release does not install itself or update installed copies. Project
-admission and `/reload` reconcile [configuration declarations](#declare-packages-in-configuration).
-For an existing managed installation, use [the update and rollback
-commands](#check-for-updates-and-roll-back).
+Publishing or approval does not install or update packages. Opening a project and `/reload` apply
+[configuration declarations](#declare-packages-in-configuration). To change an existing managed
+installation by hand, [update or roll back](#check-for-updates-and-roll-back).
 
 ## Reload, update, or remove
 
 | Change | Action |
 | --- | --- |
-| Edit a local Python entry, helper module, declared source root, or bundled skill | `/reload`, then call the tool on the next turn |
-| Edit a local Babashka package | [Install a new version](#load-edits-to-a-local-package), then `/reload` |
-| Change dependencies in an existing Python package environment | Update `uv.lock` if needed, then `/reload` |
-| Change dependencies used from shared packages | Run [shared sync](extension-development.md#install-a-project-into-shared-packages), then `/reload` |
-| Change the dependencies of an editable project | Update its dependency declaration and lockfile, then `/reload` |
-| Change a managed GitHub version | Explicit `extension update` or `extension rollback`, then `/reload` |
-| Uninstall | Remove the `current` link of the package, then `/reload`. Keep the version directories or remove them separately. Do not delete a linked development checkout |
+| Edit a local Python entry, helper module, declared source root, or bundled skill | Run `/reload` and call the tool on the next turn |
+| Edit a local Babashka package | [Install a new version](#load-edits-to-a-local-package), then run `/reload` |
+| Change dependencies in an existing Python package environment | Update `uv.lock` if needed and run `/reload` |
+| Change dependencies used from shared packages | Run [shared sync](extension-development.md#install-a-project-into-shared-packages) and `/reload` |
+| Change the dependencies of an editable project | Edit the dependency declaration and lockfile, then run `/reload` |
+| Change a managed GitHub version | Run `extension update` or `extension rollback`, then `/reload` |
+| Uninstall | Remove the package's `current` link and run `/reload`. You can keep or remove version directories. Do not delete a linked checkout |
 
-An install never overwrites an existing destination. `/reload` reconciles configured packages and
-rebuilds extension contexts from the selected source. Live sessions switch at the next turn
-boundary, as [Reload after changes](extension-development.md#reload-after-changes) describes.
+Install does not overwrite an existing destination. `/reload` reconciles declared packages and
+rebuilds extension contexts. Live sessions switch on the next turn. Use `state` for data that must
+survive a reload or restart.
 
-If a package cannot prepare or load, Vis reports its name, location, and error. Other extensions
-and the core tools stay available, so you can open the project and use Vis to repair the files or
-the configuration. `vis-agent doctor` shows the failures. After the repair, run `/reload`. A
-successful retry clears the warning without a restart of Vis.
-
-A failed `/reload` shows the affected files and causes in chat. The report stays in the transcript
-and enters the next model request, so the agent can repair the extension. Current failures stay in the context of the agent
-until recovery.
-
-`state` survives a reload and a restart. A failed reload keeps the last working code,
-contracts, docs, and package skills. It marks them stale with the failure reason and the loaded and
-requested source fingerprints. The reload result, `vis-agent doctor`, and the assistant context
-show them. Read [Old code or documentation after an
-edit](extension-troubleshooting.md#old-code-or-documentation-after-an-edit).
-
-Vis runs admitted copies of entries and declared source roots. A write beside those files changes a
-private copy, not durable project data, so use `state` for persistence. An editable project
-imports its live checkout. A reload does not replace the running gateway binary or its startup
-environment, and it does not reload native libraries.
+If a package cannot prepare or load, `vis-agent doctor` shows its name, location, and error. Other
+extensions and core tools stay available. For reload failures and which code Vis keeps, read
+[Old code or documentation after an edit](extension-troubleshooting.md#old-code-or-documentation-after-an-edit).
+For file copies and restart requirements, read
+[Reload after changes](extension-development.md#reload-after-changes).
 
 ## Package manifest
 
 The package root can be the repository root or a subdirectory. For Python, keep `pyproject.toml`
-and `extension.py` at the package root. For Babashka, put `extension.bb` and `bb.edn` in `babashka/`.
-Version 2 packages can support either runtime or both.
+and `extension.py` at the package root. For Babashka, put `extension.bb` and `bb.edn` in
+`babashka/`. A version 2 package can support one runtime or both.
 
-The [greeter example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter)
-uses this layout:
+The greeter shows both runtimes in one package. See the
+[tested example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter):
 
 ```text
 greeter/
@@ -597,8 +517,8 @@ entries in `vis-extension.json`. Vis still installs version 1 packages.
 The [extension schema](https://vis.blockether.com/schema/extension.json) defines the descriptor
 for both versions. Vis checks the entry file for the runtime you select.
 
-In `pyproject.toml`, use the same name and version as in `vis-extension.json`. Generate and commit
-`uv.lock` before you publish. This is the Python metadata for the greeter:
+Match the name and version in both metadata files. Generate and commit `uv.lock` before you
+publish. This is the greeter's Python metadata:
 
 ```toml
 [project]
@@ -620,48 +540,37 @@ pythonpath = ["src"]
 
 | Field | Requirement or behavior |
 | --- | --- |
-| `project.name` | The normalized package name must match the name in `vis-extension.json` and the registered extension name |
-| `project.description`, `project.version` | The displayed package metadata |
-| `project.keywords` | Optional catalog tags. At most two unique tags, each of 1 to 24 lowercase letters or digits, with single hyphens between words |
-| `project.requires-python` | Must allow the embedded interpreter of Vis. Vis does not download another Python |
-| `project.dependencies` | Must include an unconditional `vis-agent` requirement that is compatible with the running release |
-| `tool.vis.category` | Required package metadata, one of `providers`, `tools`, or `workflows`. Catalog filters use tags |
+| `project.name` | Normalized package name. Must match `vis-extension.json` and the registered extension name |
+| `project.description`, `project.version` | Metadata that Vis displays |
+| `project.keywords` | Up to two unique tags, each 1 to 24 lowercase letters or digits, with single hyphens between words |
+| `project.requires-python` | Must allow Vis's embedded interpreter. Vis does not download another Python |
+| `project.dependencies` | Must include an unconditional `vis-agent` requirement that allows the running release |
+| `tool.vis.category` | Required. Use `providers`, `tools`, or `workflows`. The catalog filters by tags |
 | `tool.vis.source_paths` | Import roots inside the package, such as `src`, not the `vis_greeter` package directory |
-| `tool.vis.skills` | Optional relative skill directories, or tables with `path` and [`settings`](#leave-a-skill-out-of-settings). Omit it when the package has no procedure |
+| `tool.vis.skills` | Optional relative skill directories or tables with `path` and [`settings`](#leave-a-skill-out-of-settings) |
 
-Choose tags that say what your extension helps people do, such as `browser` or `testing`. You can
-use your own tags. Tags appear on catalog cards and extension pages, and they do not grant the
-"Official" badge. To change the tags of an approved extension, publish a new release.
+Choose tags for what your extension does, such as `browser` or `testing`. Tags appear on cards and
+extension pages but do not grant the **Official** badge. Publish a new release to change tags on an
+approved extension. In the catalog sidebar, select a tag or select **Official** for extensions the
+Vis team maintains. Search works with sidebar filters, and counters reflect the matches.
 
-In the catalog sidebar, select a tag to filter extensions. Select **Official** to show the
-extensions that the Vis team maintains. Search combines with these filters, and the counters show
-the matching extensions.
+Keep the code in the package directory. Do not add a PEP 723 block to its `extension.py`. For a
+complete registration and implementation, read
+[Keep the entrypoint small](extension-design.md#keep-the-entrypoint-small).
 
-Keep the implementation under the selected package directory. Do not put a PEP 723 block in the
-`extension.py` of this package. [Keep the entrypoint
-small](extension-design.md#keep-the-entrypoint-small) shows the complete registration and
-implementation.
+Vis prepares Python dependencies before it registers a package. It does this for global packages at
+startup, for project packages when you add or open the project, and on `/reload`. If preparation
+fails, Vis reports the error instead of falling back to `~/.vis/python/packages`.
 
-Vis prepares the uv environment of the package before it registers the package, at these times:
+For a private environment, Vis runs the bundled upstream `uv sync` with `--python` set to the
+gateway's embedded interpreter and blocks Python downloads. uv manages the lock, default dependency
+groups, and removal of extra packages. It can update an existing lock.
+[`python.index_url`](configuration.md#python-package-index) sets the default index and has override
+rules.
 
-- At startup, for global packages.
-- When you add or open a project, for the packages of that project.
-- On `/reload`.
-
-Vis reports a preparation failure. The package does not fall back to `~/.vis/python/packages`.
-
-To prepare a private environment, Vis runs the bundled upstream `uv sync`. It selects the embedded
-Python of the gateway with `--python` and blocks interpreter downloads. uv manages the lock and the
-environment of the project, default dependency groups and removal of extra packages included. uv
-can update an existing lock.
-
-[`python.index_url`](configuration.md#python-package-index) supplies the default index of uv. That
-section also has the override rules.
-
-A source-only package, where uv selects no dependency beyond the bundled Vis SDK, uses shared
-packages and gets no `.venv`. [Project and shared
-environments](extension-development.md#project-and-shared-environments) has the rules for the
-trusted worker, sandbox imports, and trusted build code.
+If uv selects no dependency beyond the bundled Vis SDK, the source-only package uses shared
+packages and gets no `.venv`. For worker imports and trusted build code, read
+[Project and shared environments](extension-development.md#project-and-shared-environments).
 
 ## Declare a Babashka extension
 
@@ -710,31 +619,29 @@ export. Put calculations and file access in the function bodies, not in the decl
 
 ## Bundled skills
 
-Declare up to 64 relative directories that contain `SKILL.md`. For Python, declare them in
-`tool.vis.skills` in `pyproject.toml`. For Babashka, set `:skills` in `babashka/extension.bb`.
-Paths and resource symlinks must stay inside the package. A duplicate path, a duplicate skill name,
-or a resource that leaves the package fails the load. A PEP 723 script cannot declare skills.
+List up to 64 relative directories that each contain `SKILL.md`. For Python, use `tool.vis.skills`
+in `pyproject.toml`. For Babashka, set `:skills` in `babashka/extension.bb`. Vis rejects duplicate
+paths or names, and paths or resource symlinks outside the package. PEP 723 scripts cannot declare
+skills.
 
-Vis discovers a skill as `<normalized-project-name>/<skill-name>`, for example
-`vis-greeter/greeting`. The skill name is the frontmatter name, or the directory name when the
-frontmatter has none. It uses letters, digits, `_`, and `-`, and starts with a letter or a digit.
-`doc()` identifies the package version and the bundled resource directory.
+Vis lists the skill as `<normalized-project-name>/<skill-name>`, such as `vis-greeter/greeting`. It
+takes the name from frontmatter or, if that has no name, the directory. Use letters, digits, `_`,
+or `-`, with a letter or digit first.
 
 Read the skill with `doc("vis-greeter/greeting")`, find it with `apropos("vis-greeter/")`, or
-request `/skill:vis-greeter/greeting`. An ordinary skill with that exact qualified name takes
-precedence. Otherwise, different packages do not collide. The procedure does not change the working
-project or widen filesystem access. Vis never runs the instructions when you install, list, or read
-the skill.
+request `/skill:vis-greeter/greeting`. `doc()` shows the package version and resource directory. An
+ordinary skill with the same qualified name wins. Otherwise, names from different packages do not
+collide.
 
-Code, skills, and resources share the admitted source snapshot and the same reload, last-good
-retention, and removal behavior. [Skills](skills.md) covers authoring and precedence. Put tool
-reference material in docstrings, not in a skill.
+Reading, listing, or installing a skill does not run its instructions. A skill does not change the
+working project or widen filesystem access. Code, skills, and resources share one source snapshot,
+so Vis reloads, retains, and removes them together. Put tool reference in docstrings. To write
+skills and check precedence, read [Skills](skills.md).
 
 ### Leave a skill out of settings
 
-Settings list each bundled skill under its extension, with its own switch. When the skill is the
-main purpose of your extension, a second switch has no use. Write the entry of the skill as a table
-with `settings = false`:
+Settings give each bundled skill its own switch under the extension. If the skill should always
+follow the extension, set `settings = false` on its entry:
 
 ```toml
 [tool.vis]
@@ -742,16 +649,15 @@ category = "tools"
 skills = [{ path = "skills/browser", settings = false }, "skills/greeting"]
 ```
 
-Settings then show no switch for `skills/browser`. The skill follows the [choice of the
-extension](skills.md#control-availability). Off removes the skill, and Auto or On keep it. A value
-saved earlier for the skill no longer applies. The other entry keeps its own switch. Vis versions
-without this option reject the table form.
+Settings hide the switch for `skills/browser` and ignore its saved value. The skill follows the
+[extension setting](skills.md#control-availability): Off removes it, while Auto and On keep it. The
+other skill keeps its switch. Older Vis versions without `settings` support reject the table form.
 
 ## Standalone scripts
 
-Keep a thin entry file under `.vis/extensions/` and the implementation in its own source tree.
-Declare the import roots and the dependencies in a [PEP 723 script metadata
-block](https://peps.python.org/pep-0723/), before the imports:
+Keep a thin entry file in `.vis/extensions/` and the implementation in a separate source tree. Put
+import roots and dependencies in a [PEP 723 metadata block](https://peps.python.org/pep-0723/)
+before the imports:
 
 ```text
 project/
@@ -783,42 +689,34 @@ ext.tool(status, activity=activity.Activity(
 ))
 ```
 
-This example checks local status and uses `show_start=False`. A status check that waits for a
-network response keeps `show_start=True`. Every tool needs an [Activity
-presentation](extension-api.md#activity-presentation) that people can read, whatever the package
-layout.
+Use `show_start=False` for the local status check and `show_start=True` if it waits for the
+network. Like every exported tool, `status` needs a docstring and a readable
+[Activity presentation](extension-api.md#activity-presentation). Vis checks metadata, copies
+source, and installs dependencies before it runs the entry.
 
-`status` needs a docstring, like any exported tool. Vis validates the metadata, snapshots the source
-files, and installs the dependencies before it runs the entry.
-
-- `source_paths` names import roots. An import root is a directory that contains the packages or
-  modules that you import, not a package directory. Vis resolves a relative path against the
-  directory of the extension entry, not the current working directory. It also accepts an absolute
-  path.
-- Vis merges the contents of each declared root into the frozen extension directory. It rejects a
-  missing directory, duplicate relative file names, and a root that contains the extension
-  directory. Use narrow source roots such as `src`, not the whole checkout or a virtual environment.
-- `dependencies` accepts standard package requirements, with version pins, extras, and environment
-  markers. Vis uses its bundled pip to install only wheels into `~/.vis/python/packages`.
-  `py3` and other extensions share that directory. Vis does not change the `.venv` of
-  the project.
+- `source_paths` names import roots, the directories that contain the packages or modules you
+  import. Use `src`, not the package directory, the whole checkout, or a virtual environment.
+  Relative paths start at the entry file's directory. Absolute paths also work.
+- Vis merges the roots into the frozen extension directory. It rejects missing directories,
+  duplicate relative file names, or a root that contains the extension directory.
+- `dependencies` takes standard requirements with version pins, extras, and environment markers.
+  The bundled pip installs only wheels in `~/.vis/python/packages`, shared by `py3` and other
+  extensions. It does not change the project's `.venv`.
 - Set the index with [`python.index_url` in `vis.yml`](configuration.md#python-package-index).
-  Normal pip authentication and certificate settings still apply. A missing wheel or a failed
-  install is a load failure. Vis does not fall back to a source build.
-- `requires-python` checks the embedded interpreter. Vis does not download another Python version
-  to satisfy it.
-- `/reload` takes new source snapshots and resolves declared dependencies again for each extension
-  that changed or failed. `/reload --all` does so for every extension. An unchanged loader scan
-  does neither.
+  Normal pip authentication and certificate settings apply. A missing wheel or failed install
+  blocks the entry. Vis does not fall back to source builds.
+- `requires-python` checks the embedded interpreter. Vis does not download another Python.
+- `/reload` takes new source snapshots and resolves dependencies for changed or failed extensions.
+  `/reload --all` does this for every extension. An unchanged scan does neither.
 
-Both embedded workers import shared installed dependencies, and a tool call does not install them
-again. After package changes, reload to rebuild the session workers. Read
-[Reload after changes](extension-development.md#reload-after-changes) for calls that are already running.
+Both embedded workers import the shared dependencies. A tool call does not install them again. To
+rebuild workers after dependency changes, run `/reload`. For calls already in progress, read
+[Reload after changes](extension-development.md#reload-after-changes).
 
 ## See also
 
-- For implementation and integration tests, read [Extension design](extension-design.md).
-- To prepare a uv project by hand, read [Using an existing Python
-  project](extension-development.md).
-- To fix loading, imports, and stale tools, read [Extension
-  troubleshooting](extension-troubleshooting.md).
+- To test the implementation and registration, read [Extension design](extension-design.md).
+- To prepare a uv checkout by hand, read
+  [Using an existing Python project](extension-development.md).
+- To fix load errors, imports, and stale tools, read
+  [Extension troubleshooting](extension-troubleshooting.md).

@@ -1,9 +1,7 @@
 # Extension design
 
-A useful extension gives Vis one clear way to do a job that your project needs. This guide shows how
-to choose an operation, describe its inputs, and test it. Start with the [one-file
-tutorial](extending.md). For a larger example, use the [tested greeter
-package](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter).
+An extension turns a task your project repeats into a tool Vis can call and test. Start with the
+[one-file tutorial](extending.md), or study the [tested greeter package](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter).
 
 ## When to use
 
@@ -23,47 +21,41 @@ package](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples
 
 ## Choose a useful tool boundary
 
-Choose an operation with one clear result. Return Python values, not CLI output or JSON text that
-callers must parse. A string is enough for text. Use a frozen dataclass when several fields have
-different meanings.
+Return one result per operation. Give callers Python values rather than CLI output or JSON text to
+parse. Return a string for text or a frozen dataclass for fields with distinct meanings.
 
-Keep reads separate from mutations, and tag each tool by what it does:
+Separate reads from mutations. Vis uses tags in its turn summary, but tags do not grant permission
+or enforce policy. Tag the tool by what it does:
 
-- `tag="mutation"` marks a tool that changes state. On a namespace method, write
-  `@ext.method(tag="mutation")`.
-- `tag="verification"` marks a tool that checks work.
-- `tag="external"` marks a tool that reaches people or systems outside the session.
+- `tag="mutation"` for a state change. On a namespace method, write `@ext.method(tag="mutation")`.
+- `tag="verification"` for a check.
+- `tag="external"` for a call that reaches people or systems outside the session.
 
-Vis uses the tag to [summarize a finished
-turn](extension-api.md#report-checks-and-outside-effects). The tag grants no permission and enforces
-no policy.
-
-Validate domain constraints in the implementation, and raise a useful exception when one fails.
-Type annotations do not validate calls.
+Validate domain constraints in the tool and raise an exception that names the problem. Type
+annotations do not validate calls. Read how to [report checks and changes](extension-api.md#report-checks-and-outside-effects).
 
 ## Describe structure once
 
-To see the registered signature and its resolved types, read `doc("tool.name")`, its `.contract`,
-and compare it with the registered tool call. Do not trust a signature written by hand in prose.
+Check the signature in `doc("tool.name")` and the resolved types in the registered tool's `.contract`.
+Compare them with an actual call. Don't copy the signature, declared defaults, or return schema into prose. Vis uses
+the registered metadata to build `doc()`.
 
-Keep the docstring short and about meaning. Vis combines it with the registered metadata to build
-`doc()`, so it repeats no signature, default declaration, or return schema. Every public callable
-needs a nonblank docstring. Its first sentence is the `apropos()` preview, so begin with what the
-tool does. `apropos()` matches the name and that preview only, so choose predictable names.
+Give every public callable a nonblank docstring. Start with what the tool does. The first sentence
+is the preview in `apropos()`, which searches only that sentence and the tool name. Choose names
+that callers would search for.
 
-Document what the signature and the types cannot say:
+Use the docstring for facts that types can't express:
 
-- When to call the tool, and what must already be true.
-- Units, limits, contextual defaults, and the meaning of an empty or missing result.
-- Side effects, safety constraints, and the external services that the call uses.
-- Failure conditions, and whether a retry is safe.
+- When to call the tool and what must already be true.
+- Units, limits, contextual defaults, and what an empty or missing result means.
+- Side effects, safety constraints, and external services.
+- What can fail and whether a retry is safe.
 
-Describe a parameter or a result field with `Annotated[T, "meaning"]`. Define result classes at
-module level so that Vis can resolve their names. Vis loads the extension file as if it began with
-`from __future__ import annotations`. A package or helper module that defines tools needs that
-import itself.
+Describe each parameter or result field with `Annotated[T, "meaning"]`. Define result classes at
+module level so Vis can resolve their names. Vis loads the extension file as if it starts with
+`from __future__ import annotations`. Add the import in packages or helper modules that define tools.
 
-`src/vis_greeter/__init__.py` of the packaged example is ordinary Python with no Vis dependency:
+The greeter package keeps its logic in `src/vis_greeter/__init__.py`, which needs no Vis dependency:
 
 ```python
 """Ordinary Python code, usable and testable without a Vis session."""
@@ -104,28 +96,23 @@ class Greeter:
 
 ## Document default behavior
 
-Say what an omitted argument does when the caller needs to know. Test the omission and an explicit
-override.
+Say what happens when the caller leaves an argument out. For example, "Omit `repo` to use the current
+project's repository." If the default is `None`, say whether that means automatic selection,
+no limit, or absence. Test both omission and an explicit override.
 
-For a contextual default, name the rule, for example "Omitting `repo` uses the repository of the
-current project." For `None`, say whether it means automatic selection, no limit, or absence. Do not
-write "uses the default."
+Vis shows opaque defaults and values beyond its inspection limit as `...`. Omit the argument to
+use the actual default. Do not pass `Ellipsis`. Inspection never runs a custom `repr()` or a factory.
 
-An opaque object, or a default outside the inspection budget, appears as `...`. Omit that argument
-to use the real default. Do not pass `Ellipsis`.
-
-Inspection never runs a custom `repr()` or a factory. Declared defaults are public metadata, so
-resolve credentials inside the tool, not in a parameter default. Read the [contract
-reference](extension-api.md#defaults-and-introspection).
+Resolve credentials inside the tool, since declared defaults are public metadata. See
+[Defaults and introspection](extension-api.md#defaults-and-introspection).
 
 ## Keep the entrypoint small
 
-Keep reusable business logic in an importable package and the registration in `extension.py`. Do
-not import the entrypoint from domain code or change `sys.path`. Do not start a login, a network
-request, or background work during registration.
+Put reusable logic in an importable package and registration in `extension.py`. Keep domain code
+independent of the entrypoint. Leave `sys.path` alone. Do not start a login, a network request, or background work during registration.
 
-For a package you install, add the [package manifest](extension-packages.md#package-manifest).
-The Python entry file for the greeter contains:
+If you install the extension as a package, add the [package manifest](extension-packages.md#package-manifest).
+The greeter entrypoint connects the package to Vis:
 
 ```python
 """Vis entrypoint. The business logic lives in vis_greeter, not in this file."""
@@ -161,112 +148,93 @@ Greeter.hello = ext.method(
 ext.expose(Greeter(), name="greet")
 ```
 
-`ext.expose(Greeter(), name="greet")` exports `greet.hello(...)`. The public namespace comes from
-`name`, not from `Extension.alias`. Declare import roots in
-[`pyproject.toml`](extension-packages.md#package-manifest), or use an [editable
-project](extension-development.md). Do not use both for the same source.
+`ext.expose(Greeter(), name="greet")` exports `greet.hello(...)`. The public name comes from `name`,
+not `Extension.alias`. Set import roots in [`pyproject.toml`](extension-packages.md#package-manifest)
+or use an [editable project](extension-development.md). Don't use both for the same source.
 
 ## Design the Activity with the tool
 
-Every registered callable owns its Activity, each public method of an object namespace included.
-Declare it at the binding, not as a later UI task. The example decorates `Greeter.hello` in the
-entrypoint, so the implementation stays independent of Vis.
+Declare an Activity where you register each callable, including each public namespace method.
+The greeter decorates `Greeter.hello` in the entrypoint so its logic stays independent of Vis.
 
-A person must understand the Activity without Python method names or result types:
+Write for someone who doesn't know the Python names or result types:
 
-- Write the label in English and in sentence case, such as "Greet person" or "Run tests". Keep
-  proper names and acronyms.
-- Show a meaningful target, count, or outcome in the summary.
-- Put selected evidence behind disclosure. Do not serialize the returned object.
-- Never change the case of code, paths, or returned content to format a label.
+- Use English and sentence case for labels, such as "Greet person" or "Run tests". Keep the case of proper names, acronyms, code, paths, and returned content.
+- Put the target, count, or outcome in the summary.
+- Put selected evidence in the expandable detail, not a dump of the return value.
 
-Fast local reads, patches, and greetings use `show_start=False`, so only the end result is visible.
-Slow work, network requests, and user input keep `show_start=True` and can publish intermediate
-updates. Hidden progress never hides a failure, a cancellation, or the final result.
+Use `show_start=False` for fast reads, patches, or greetings. For slow work, network requests, or
+user input, keep `show_start=True` so you can show progress. Vis still shows the final result,
+failure, or cancellation if you hide the start.
 
-Verify that a presentation error cannot change the tool result. The engine supplies execution state
-and errors, but no generic result view. The [Activity API](extension-api.md#activity-presentation)
-has the declarations and the limits. [Link receipts for one
-operation](extension-api.md#link-receipts-for-one-operation) lists the states to test.
+Check that a presentation error leaves the tool result intact. Vis supplies execution state and
+errors, but doesn't render a generic result. Read the [Activity API](extension-api.md#activity-presentation)
+for limits and learn how to [link receipts](extension-api.md#link-receipts-for-one-operation).
 
 ## Give each kind of instruction one owner
 
 | Information | Owner |
 | --- | --- |
-| Parameter names, kinds, required or default status, and result structure | The registered signature and resolved types |
-| Preconditions, units, meaningful default behavior, side effects, and failures | `Annotated` descriptions and a short docstring |
-| When to use this extension and where to discover its tools | A short extension `prompt` |
-| A procedure of many steps that spans tools | A skill with a clear trigger in its description |
-| Project-wide rules | Project instructions, not the prompt of every tool |
+| Parameter names, kinds, required or default status, and result structure | Registered signature and resolved types |
+| Preconditions, units, default behavior, side effects, and failures | `Annotated` descriptions and docstring |
+| When to use the extension and how to find its tools | Short extension `prompt` |
+| A procedure that spans tools | Skill with a clear trigger in its description |
+| Project-wide rules | Project instructions, not each tool's prompt |
 
-In a skill, link to `doc("greet.hello")` and do not copy the API reference. Keep references and
-templates beside `SKILL.md`. To install or read a skill does not run its procedure and gives no
-authorization. Read [Prompts and discovery](extension-api.md#prompts-and-discovery) and [Bundled
-skills](extension-packages.md#bundled-skills).
+Refer to `doc("greet.hello")` in the skill instead of copying the API. Keep references and templates
+beside `SKILL.md`. Installing or reading a skill neither runs its procedure nor grants permission.
+See [Prompts and discovery](extension-api.md#prompts-and-discovery) and [Bundled skills](extension-packages.md#bundled-skills).
 
 ## Test both boundaries
 
 ### Test the Python implementation
 
-In a development environment with the SDK and pytest, run the example tests from the copied
-`greeter/` directory:
+With the SDK and pytest installed in your test environment, run the tests from the copied `greeter/` directory:
 
 ```bash
 python -m pip install vis-agent pytest
 python -m pytest tests
 ```
 
-Cover the normal result, omitted arguments, explicit overrides, invalid input, and side effects.
-These tests need no gateway. The SDK that you install in the test environment of your project
-installs no extension into Vis.
+Cover normal results, omissions, overrides, invalid inputs, and side effects. These tests run
+without a gateway. Installing the SDK does not install an extension into Vis.
 
-Use `testing.LocalBackend` to bind SDK calls such as `state.set` and `Bash(...)`. Supply a form
-answer with `backend.answer_with({...})` before the call to `hitl.ask`. For view tests, read
-[Testing a view](live-views.md#testing-a-view).
+Use `testing.LocalBackend` for calls such as `state.set` and `Bash(...)`. Before `hitl.ask`, supply
+an answer with `backend.answer_with({...})`. For view tests, see [Testing a view](live-views.md#testing-a-view).
 
 ### Test the registered tool
 
-1. [Install the local package](extension-packages.md#install-a-package). Then start Vis in the
-   target project or run `/reload`.
-2. On the next turn, inspect `apropos(r"^greet\.")`, `doc("greet.hello")`, and
-   `greet.hello.contract`. Confirm the inputs, the default behavior, and the result fields.
-3. Call `await greet.hello("Ada")` and `await greet.hello("Ada", uppercase=True)`. Check the
-   returned `.text`. Registration or the extension list proves no call.
-4. After an edit, reload and repeat a call. If Vis kept the last working version and marked it
-   stale, fix the load failure and call again.
+1. [Install the local package](extension-packages.md#install-a-package). Start Vis in the target project or run `/reload`.
+2. On the next turn, find the tool with `apropos(r"^greet\.")`. Check the inputs, defaults, and fields with `doc("greet.hello")` and `greet.hello.contract`.
+3. Call `await greet.hello("Ada")` and `await greet.hello("Ada", uppercase=True)`. Check `.text`. Registration alone does not test a call.
+4. After an edit, reload and call again. If Vis kept the last working version and marked it stale, fix the load error and retry.
 
-Your integration needs a representative call against its own dependencies. For tests in the shared
-environment of Vis, run `vis-agent python -m pytest`, not `vis-agent python pytest`.
+Make a representative call with your actual dependencies. In the shared Vis environment, run
+`vis-agent python -m pytest`, not `vis-agent python pytest`.
 
 ## Show a CI report without hiding failures
 
-Use a custom Activity when a raw return value leaves the reader to work out what happened. This
-example reads an existing local test summary. It does not check whether the report is current.
-
-After you [install the report reader](#install-the-report-reader), ask Vis:
+A CI reader can put failed test counts in the Activity summary instead of a raw return value.
+This reader uses an existing local report and doesn't check its age. After you [install it](#install-the-report-reader), ask Vis:
 
 > Read the CI report at `/workspace/ci-report.json` and show the passed and failed counts.
 
-The Activity says **Read CI report**, summarizes **42 passed · 1 failed**, and holds the source path
-as expandable evidence. The agent receives a frozen `CIReport` with all three fields. A report with
-failed tests is a successful read, not a claim that the tests passed.
+The **Read CI report** Activity shows **42 passed · 1 failed** with the source path in its detail.
+The agent gets a frozen `CIReport` with all three fields. A successful read does not mean the tests passed. If both counts are zero, the summary says **No tests reported**.
 
-When both counts are zero, the summary is **No tests reported**. A missing file, invalid JSON, or
-an invalid count fails the call. The Activity keeps the error type and the message, with a labeled
-excerpt of a long message.
+A missing file, invalid JSON, or invalid count fails the call. The Activity shows the error type
+and message, or a labeled excerpt if the message is long.
 
 ### Install the report reader
 
-Prepare a UTF-8 JSON file with this shape, and adapt the output of your CI job to it if needed.
-Counts must be nonnegative integers, not booleans.
+1. Adapt your CI output to match this UTF-8 JSON. Counts must be nonnegative integers, not booleans.
 
 ```json
 {"passed": 42, "failed": 1}
 ```
 
-Save the following as `.vis/extensions/ci_report.py`, then [reload
-extensions](extending.md#2-load-it). Load only code that you trust. An extension runs in host
-CPython, not in the sandbox of the agent.
+2. Load the code only if you trust it. Extensions run in host CPython, outside the agent's sandbox.
+3. Save the file as `.vis/extensions/ci_report.py` and [reload extensions](extending.md#2-load-it).
 
 ```python
 # ci_report.py
@@ -350,27 +318,25 @@ ext.tool(read_ci_report, activity=activity.Activity(
 
 ### Call the report reader
 
-The agent discovers `read_ci_report` and calls it directly. For a file at
-`/workspace/ci-report.json`, the call is:
+The agent discovers `read_ci_report` and calls it directly:
 
 ```python
 report = read_ci_report("/workspace/ci-report.json")
 print(report)
 ```
 
-This quick local read uses `show_start=False`. The callback also handles `start`. If you adapt the
-tool to slow work, set `show_start=True`. Before you publish the adapted tool, test its running,
-success, failure, and empty states.
+The quick read uses `show_start=False`, but the callback handles `start`. If you adapt the tool for
+slow work, set `show_start=True` and test the running, success, failure, and empty states before you publish.
 
 ## Check code complexity after edits
 
-A skill can remind the agent to check complexity, but a reminder is not a measurement. A hook runs
-the check at the edit boundary. You choose the metric, the threshold, and the source files.
+A skill can remind Vis to check complexity. A hook runs the check after the edit. You choose the
+files, the metric, and the limit.
 
-This example measures control-flow nesting, not cyclomatic complexity. It reports the deepest chain
-of `if`, loop, `try`, `with`, and `match` statements in each Python file. A new function, class, or
-lambda starts at depth zero. `elif` counts as another nested `if` in the Python syntax tree.
-Comprehensions and boolean expressions add no depth. The limit of three is an example policy.
+This check measures nesting, not cyclomatic complexity. It counts the deepest chain of `if`, loop,
+`try`, `with`, and `match` statements in each file. A function, class, or lambda resets the depth.
+Python's syntax tree treats `elif` as another nested `if`. Comprehensions and boolean expressions
+add no depth. The example uses a limit of three.
 
 ### See the cycle of edit, check, and fix
 
@@ -379,49 +345,37 @@ After you [install the check](#install-the-check), ask Vis:
 > Update the order-processing code. Show the nesting check, simplify any reported
 > nesting, then show the check again. Run the normal tests before finishing.
 
-1. **Edit.** The hook scans `src/**/*.py` at the edit boundaries and gives the findings to the
-   agent on its next request.
-2. **Check.** The agent calls `check_nesting()`, and you see a **Check code nesting** Activity.
-   Expand it to see the scope, the limit, and each finding with its file and line.
-3. **Fix and repeat.** The agent simplifies the code and calls the check again. The new Activity
-   shows the new result. The earlier finding stays in the history.
+1. The hook scans `src/**/*.py` after the edit and gives Vis the findings on its next model request.
+2. Vis calls `check_nesting()`. Expand **Check code nesting** to see the scope, limit, and each finding's file and line.
+3. Vis simplifies the code and calls the check again. The next Activity shows the updated result. The earlier finding stays in the session history.
 
-The hook gives feedback without an Activity and forces no fix. The registered tool is the visible
-check. It runs a fresh scan with `show_start=False`, so you can also ask for it before an edit.
+The hook reports without an Activity and doesn't require a fix. The tool runs a fresh scan with
+`show_start=False`, so you can ask for a result before an edit too.
 
-Select an image to view it at full size.
+**Before the fix.** Select the image to see the finding in one of four files.
 
-**Before the fix.** Four files are checked, and one location is above the nesting limit.
+[![Expanded Check code nesting Activity. Four files checked. In `src/orders.py` at line 18, nesting 4 exceeds the limit of 3.](assets/screenshots/nesting-finding.png)](assets/screenshots/nesting-finding.png)
 
-[![Expanded Check code nesting Activity: four files checked, one finding at src/orders.py line 18, nesting 4 exceeds the limit of 3.](assets/screenshots/nesting-finding.png)](assets/screenshots/nesting-finding.png)
+**After the fix.** The same four files have no findings.
 
-**After the fix.** The same four files are checked, with no nesting findings.
+[![Expanded Check code nesting Activity after the fix. Four files checked, zero findings, and No nesting findings.](assets/screenshots/nesting-clear.png)](assets/screenshots/nesting-clear.png)
 
-[![Expanded Check code nesting Activity after the fix: four files checked, zero findings, and No nesting findings.](assets/screenshots/nesting-clear.png)](assets/screenshots/nesting-clear.png)
-
-A successful Activity means that the scan returned a report, not that every file passed. Findings
-include parse errors and read errors. **No Python files found** is a separate empty state, not a
-passed check.
+A successful Activity means the scan returned a report. A report can contain read or parse errors.
+**No Python files found** does not mean the check passed.
 
 ### Know what this checks
 
-- A `py3` hook runs when the whole Python block returns, also after a normal Python
-  error that follows a write. So it covers `Path.write_text()` and `with open(..., "w")`. Each run
-  replaces the report.
-- The hook checks writes at these boundaries, not at every filesystem write. It does not watch
-  unfinished background processes, a killed interpreter, or edits made outside Vis. Wait for work
-  that you start before you rely on the report.
-- The report is feedback, not a rollback or a security boundary. An after hook cannot undo or
-  refuse an edit. For a hard rule, validate inside the domain operation, or use a `before` hook
-  with `hooks.block(reason)` on the operation to refuse. Keep access controls in the sandbox policy,
-  and repeat acceptance checks in CI. Read [Op hooks](extension-api.md#op-hooks) for error behavior.
+- The `py3` hook runs at the end of the block, even if a normal Python error follows a write. It covers `Path.write_text()` and `with open(..., "w")`. Each scan replaces the report.
+- The hook does not run on each write, after the interpreter is killed, or for edits outside Vis. Wait for background work to finish before you rely on the report.
+- An after hook cannot refuse or undo an edit. Enforce a rule in the tool itself or refuse the operation with `hooks.block(reason)` in a `before` hook. Use sandbox policy for access controls, and repeat acceptance checks in CI. See [Op hooks](extension-api.md#op-hooks) for error behavior.
 
 ### Install the check
 
-For a small Python project with a `src/` directory, save this complete file as
-`.vis/extensions/code_quality.py`, then run `/reload`. The file needs Python 3.11 or later and the
-SDK that Vis supplies, and no other packages. It runs as trusted host code, so review it first.
-Keep `src/` limited to code that you intend to scan, linked files included.
+Use a small project with a `src/` directory. Keep only files you want to scan under `src/`, including
+linked files. The check needs Python 3.11 or later and the SDK Vis supplies, but no other packages.
+Review the code before you let it run on the host.
+
+Save the file as `.vis/extensions/code_quality.py` and run `/reload`:
 
 ```python
 # code_quality.py
@@ -554,14 +508,13 @@ ext.tool(check_nesting, activity=activity.Activity(
 ext.hook(when="after", op="py3")(after_edit)
 ```
 
-The callback scans all current `src/**/*.py` files each time, not the text of the tool call. So it
-sees new files, deletions, and several writes in one block. For a large repository, narrow the
-scope or move the work into your existing analyzer.
+The scan reads the current files, not the tool call's text, so it accounts for new files, deletions,
+and multiple writes in one block. For a large project, narrow the scope or use your existing analyzer.
 
 ### Use the findings
 
-The hook supplies the report on the next model request as a `session["code_quality"]` contribution
-such as:
+`state` stores the report per project. The context callback adds it to `session["code_quality"]` on
+the next model request. Vis ignores the after hook's return value:
 
 ```python
 {
@@ -571,38 +524,20 @@ such as:
 }
 ```
 
-The agent can show you a fresh result with the registered tool:
+For a fresh report, ask Vis to run `check_nesting()`. The agent calls the tool in its Python sandbox:
 
 ```python
 print(check_nesting())
 ```
 
-An empty `findings` list means only that the scanned files passed this metric.
-
-`state` stores the report per project, and the context callback supplies it on the next model request. Text
-returned from an after hook cannot do that, because Vis ignores the return value.
-
-The repository tests run this exact extension through the SDK and the host.
+If `checked` is above zero and `findings` is empty, the scanned files passed the nesting check. The repository tests run
+this extension through the SDK and the host.
 
 ## Typed catalog and generated help
 
-Use a catalog when Vis and other Python callers need structured tool descriptions and generated
-help. Registration needs no catalog.
-
-`types.Catalog(ext)` reads the tool contracts of an extension as immutable
-data. It answers these calls:
-
-- `spec()` returns typed top-level entries.
-- `spec("counter.write")` returns a `ToolSpec`.
-- `help("counter.write")` returns `HelpDocument(tool, text)`.
-
-The `members` of a namespace keep full public names, nested capabilities included. The catalog
-excludes hidden tools. A name of the wrong type raises `TypeError`. An unknown or hidden name raises
-`ValueError`. Discovery does not validate configuration, authenticate, create files, or call the
-described tools.
-
-This complete, tested entrypoint has a read and a mutation. Python callers, Vis, and an optional
-CLI invoke the same methods.
+Use `types.Catalog(ext)` when Python callers need the same descriptions and help as Vis. You can
+register tools without a catalog. In this tested example, Vis, Python callers, and an optional CLI
+call the same read and write methods:
 
 ```python
 # counter.py
@@ -684,15 +619,23 @@ ext.expose(Counter(), name="counter")
 catalog = types.Catalog(ext)
 ```
 
-`ParameterSpec` keeps the parameter kind, requiredness, `has_default`, and `default_is_none`, and
-never the default value. `TypeSpec` describes result fields, containers, literals, and `Annotated`
-meaning at every level of nesting.
+| Call | Result |
+| --- | --- |
+| `spec()` | Typed top-level entries |
+| `spec("counter.write")` | One `ToolSpec` |
+| `help("counter.write")` | `HelpDocument(tool, text)` |
 
-The catalog returns records and nested collections as frozen dataclasses and tuples. Lookup does
-not inspect mutable runtime state, so rebuild the catalog when declarations change.
+A namespace's `members` keep full public names, including nested members. The catalog omits hidden
+tools. A name of the wrong type raises `TypeError`. An unknown or hidden name raises `ValueError`.
+A lookup doesn't check configuration, authenticate, create files, or run tools.
 
-Inspect `catalog.spec("counter.write")` and `catalog.help("counter.write")`. Compare them with
-`doc("counter.write")` in Vis. Test the catalog against the registered public names:
+`ParameterSpec` stores the parameter kind, whether it's required, `has_default`, and `default_is_none`,
+but not the default value. `TypeSpec` describes fields, containers, literals, and `Annotated`
+descriptions at every depth. Records and nested collections use frozen dataclasses and tuples.
+Lookups ignore mutable runtime state, so rebuild the catalog when declarations change.
+
+Compare `catalog.spec("counter.write")` and `catalog.help("counter.write")` with `doc("counter.write")`
+in Vis. Check that the catalog matches the registered names:
 
 ```python
 testing.assert_catalog(
@@ -702,24 +645,19 @@ testing.assert_catalog(
 )
 ```
 
-`assert_catalog` checks name parity, mutation parity, generated help, and unresolved types, with
-decorated methods and nested result fields included. It allows data that is explicitly opaque or
-`Any`. It is not a runtime type checker.
+`assert_catalog` checks names, mutation tags, generated help, and unresolved types, including on
+decorated methods and nested fields. It accepts opaque data or `Any` and doesn't validate runtime values.
 
-In integration tests, pass names that come from registration or `apropos()`. Also call the
-registered tools. Test keyword-only binding, invalid input before IO, operational exceptions, and
-result immutability. The repository tests verify `spec`, `help`, `doc`, discovery, and invocation
-together through the real host.
+In integration tests, get the names from registration or `apropos()`. Call the registered tools to
+test keyword-only arguments, rejection before I/O, operational errors, and immutable results. The
+repository tests exercise `spec`, `help`, `doc`, discovery, and invocation through the host.
 
-For long-running observations, use the [synchronous monitoring
-recipe](live-views.md#monitor-a-fixed-build-set) and its cancellation tests. Catalog inspection must
-not start the readers of an observation. A cancellation never becomes a successful observation. An
-Activity presents a result to people and does not replace typed result data.
+For long-running work, follow the [synchronous monitoring recipe](live-views.md#monitor-a-fixed-build-set)
+and its cancellation tests. Don't start readers during catalog inspection or report cancellation as
+success. Return typed data even when the Activity presents the result to people.
 
 ## See also
 
-- For exact declarations, contracts, and callback rules, read [Extension API](extension-api.md).
-- For editable imports and dependency preparation, read [Using an existing Python
-  project](extension-development.md).
-- For the package layout that you distribute, read [Installing and sharing
-  extensions](extension-packages.md).
+- To check declarations, contracts, or callbacks, read [Extension API](extension-api.md).
+- To set up editable imports and dependencies, read [Using an existing Python project](extension-development.md).
+- To distribute your extension, read [Installing and sharing extensions](extension-packages.md).

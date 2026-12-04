@@ -1,11 +1,7 @@
 # Automations API
 
-Create, change, and run [automations](automations.md) from your own program.
-
-Each `client.routes` method sends one gateway request and returns the parsed JSON answer.
-
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+The Automations API lets your program create, change, and run [automations](automations.md) on a Vis
+gateway. Each `client.routes` call sends one request and returns parsed JSON.
 
 ## When to use
 
@@ -22,9 +18,10 @@ To learn what an automation does and how to create one in the app, read
 
 ## Before you start
 
-[Install the SDK](python-sdk.md#install-the-sdk). Then set `VIS_GATEWAY_URL` and
-`VIS_GATEWAY_TOKEN` as in [Connect to a gateway and run a
-task](python-sdk.md#connect-to-a-gateway-and-run-a-task).
+[Install the Python SDK](python-sdk.md#install-the-sdk). Set `VIS_GATEWAY_URL` and
+`VIS_GATEWAY_TOKEN` as in
+[Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task). For
+another language, use the [OpenAPI document](index.md#build-in-any-language).
 
 ```python
 import os
@@ -36,25 +33,24 @@ with Client.gateway(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY
     print("Automations:", len(listing["automations"]))
 ```
 
-The next examples are calls on this `client` inside the `with` block.
+Run the `client` examples inside the `with` block.
 
 ## Operations
 
-`client.routes` has one method for each automation route of the gateway. Give a body or a query as
-a `dict`.
+Pass the body or query as a `dict`.
 
 | Task | Method |
 |---|---|
 | List automations | `client.routes.get_automations()` |
 | Read one automation | `client.routes.get_automation(automation_id)` |
 | Create an automation | `client.routes.post_automations(body=...)` |
-| Change, pause or resume an automation | `client.routes.patch_automation(automation_id, body=...)` |
+| Change, pause, or resume an automation | `client.routes.patch_automation(automation_id, body=...)` |
 | Start a run now | `client.routes.post_automation_run(automation_id)` |
 | Create a secret | `client.routes.post_automation_secrets(automation_id, body=...)` |
 | List runs | `client.routes.get_automation_runs(query=...)` |
 | Read one run | `client.routes.get_automation_run(run_id)` |
 | Delete an automation | `client.routes.delete_automation(automation_id)` |
-| Send a webhook | Any HTTP library, as in [Send a webhook](#send-a-webhook) |
+| Send a webhook | [Any HTTP library](#send-a-webhook) |
 
 ## List and read automations
 
@@ -67,18 +63,17 @@ automation = client.routes.get_automation(automation_id)
 print(automation["webhook"], automation["secrets"], automation["last_run"])
 ```
 
-A field without a value is `None`.
-
-The list contains `automations`. Each automation has the [parts](automations.md#how-automations-work)
-that you set and these fields:
+The list response has an `automations` field. Each automation has the
+[fields you set](automations.md#how-automations-work) and the fields in the table. A field without a
+value is `None`.
 
 | Field | Value |
 |---|---|
-| `next_run_at` | The next scheduled time in milliseconds since 1970 UTC, when a schedule has one. |
-| `webhook` | The `path` of the webhook address, for an automation with a webhook trigger. |
-| `secrets` | Whether a `webhook` secret and a `callback` secret exist. It never contains a secret. |
-| `last_run` | The newest run, when the automation has one. |
-| `owner` | The extension that declares the automation, with `extension`, `key`, and `root`. The `root` is the project folder, or an empty text for a global extension. |
+| `next_run_at` | Next scheduled time, if any, in milliseconds since 1970 UTC. |
+| `webhook` | The `path` of the webhook address when the automation has a webhook trigger. |
+| `secrets` | Whether the `webhook` and `callback` secrets exist. Does not contain the secrets. |
+| `last_run` | Newest run, if any. |
+| `owner` | Declaring extension, with `extension`, `key`, and `root`. The `root` is the project folder or an empty string for a global extension. |
 
 ## Create an automation
 
@@ -101,12 +96,14 @@ automation = client.routes.post_automations(
 automation_id = automation["id"]
 ```
 
-`enabled` and `push` are `True` when you do not send them.
-
-The body needs `name`, `triggers`, `prompt`, and `target`. The answer is the new automation with
-its `id`.
+The body requires `name`, `triggers`, `prompt`, and `target`. If you omit `enabled` or `push`, Vis
+uses `True`. The response contains the new automation and its `id`.
 
 ## Change or pause an automation
+
+For an automation with an `owner`, you can change only `enabled`. To change other fields, edit the
+extension. A request to change another field raises `GatewayError` with status `409` and code
+`extension-owned`.
 
 ```python
 client.routes.patch_automation(automation_id, body={"enabled": False})  # pause
@@ -117,12 +114,9 @@ client.routes.patch_automation(
 )
 ```
 
-For an automation with an `owner`, any field other than `enabled` raises `GatewayError` with the
-status `409` and the code `extension-owned`.
-
-The body changes only the fields that it names. Vis replaces `triggers`, `target`, and `delivery` as
-a whole, so send the full new value. The answer is the changed automation. To change an automation
-with an `owner`, change the extension.
+Vis changes only the fields in the request and returns the updated automation. Send the full value
+for each `triggers`, `target`, or `delivery` field you change, since Vis replaces those fields
+rather than merging them.
 
 ## Start a run
 
@@ -131,18 +125,18 @@ run = client.routes.post_automation_run(automation_id)
 print(run["id"], run["status"])
 ```
 
-The answer is the new run with the trigger `manual`. A manual run waits in the same queue as a
-webhook run.
+Vis returns the new run with trigger `manual`. Manual and webhook runs share a queue. See
+[trigger and queue rules](automations.md#triggers).
 
 ## Create a secret
+
+Choose `webhook` or `callback` for `kind`. A new secret replaces the old one at once. Store the
+`secret` from the response, since Vis does not return it again.
 
 ```python
 created = client.routes.post_automation_secrets(automation_id, body={"kind": "webhook"})
 webhook_secret = created["secret"]
 ```
-
-The `kind` is `webhook` or `callback`. The answer is the only copy of the secret, so store it at
-once. A new secret replaces the old secret immediately.
 
 ## Read runs
 
@@ -155,19 +149,20 @@ run = client.routes.get_automation_run(run_id)
 print(run["answer"])
 ```
 
-The list starts with the newest run. Filter it by `automation_id`, `status`, and `session_id`.
-`limit` is from 1 to 200, and the default is 50. A run has the fields of the `data` object in
-[Receive callbacks](automations.md#receive-callbacks).
+The list starts with the newest run. Filter by `automation_id`, `status`, and `session_id`. Set
+`limit` from 1 to 200. The default is 50. A run has the same fields as callback
+[`data`](automations.md#receive-callbacks).
 
 ## Delete an automation
+
+Vis deletes the automation and its runs. To stop an extension automation without deleting its runs,
+pause it. See
+[what happens when the extension loads again](automations.md#automations-from-extensions).
 
 ```python
 deleted = client.routes.delete_automation(automation_id)
 print(deleted["is_deleted"])
 ```
-
-Vis deletes the automation and its runs. An automation with an `owner` comes back when its
-extension loads again. To stop its runs, pause it.
 
 ## Handle errors
 
@@ -180,21 +175,22 @@ except GatewayError as error:
     print(error.status, error.code)  # 404 not-found
 ```
 
-A failed request raises `GatewayError` with the HTTP `status` and the error `code`. The exception
-does not contain the message of the gateway. A connection failure raises `TransportError`.
+When the gateway rejects a request, the SDK raises `GatewayError` with the HTTP `status` and error
+`code`, not the gateway message. A connection
+failure raises `TransportError`.
 
 | Status | `code` | Meaning |
 |---|---|---|
-| `400` | `invalid-automation` | The body is not valid. The `message` names the problem. |
-| `401` | `unauthorized` | The token is missing or not correct. |
-| `404` | `not-found` | The automation or the run does not exist. |
+| `400` | `invalid-automation` | Invalid body. The gateway's `message` names the problem. |
+| `401` | `unauthorized` | Missing or invalid token. |
+| `404` | `not-found` | Missing automation or run. |
 | `409` | `automation-limit` | The gateway already has 256 automations. |
 | `409` | `extension-owned` | An extension owns the automation. You can change only `enabled`. |
 
 ## Send a webhook
 
-The webhook route is public, because the signature replaces the gateway token. This example sends a
-`generic` request with the standard library:
+The webhook route is public and does not use a gateway token. Authenticate with the trigger's
+configured method. This `generic` example signs the request with the Python standard library:
 
 ```python
 import hashlib
@@ -223,11 +219,12 @@ with urllib.request.urlopen(request, timeout=10) as response:
     print(response.status, json.load(response))
 ```
 
-[Check a delivery](automations.md#check-a-delivery) explains the answer.
+See [how to check the response](automations.md#check-a-delivery).
 
 ## See also
 
-- For triggers, targets, callbacks, and webhook signatures, read [Automations](automations.md).
+- To choose triggers, targets, callbacks, or webhook signatures, read [Automations](automations.md).
 - To declare an automation in an extension, read [Extension API](extension-api.md#automations).
-- To install the SDK, connect a client, and handle gateway errors, read [Python SDK](python-sdk.md).
-- To build a client in another language, read [Build in any language](index.md#build-in-any-language).
+- To install the SDK, connect a client, or handle gateway errors, read [Python SDK](python-sdk.md).
+- To build a client in another language, read
+  [Build in any language](index.md#build-in-any-language).

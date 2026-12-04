@@ -1,88 +1,73 @@
 # Rationale
 
-I started Vis because a coding agent that reads only the source code was not enough for my work.
-The agent had to use my tools and follow my processes. It had to show me how it reached a result.
-And I wanted to follow the same work from my terminal, my desktop, and my phone.
+I started Vis because I needed a coding agent that could do more than read source code. It had
+to use my tools, follow my team's process, and show how it reached a result. I also wanted to
+follow the same work from my terminal, desktop, and phone.
 
 ## Tools replace reminders
 
-I kept adding rules to skills: remember this check, use that command, follow these steps. Models
-improved and needed less help with ordinary coding. The instructions about my environment kept
-growing anyway. A better model still does not know why a team uses Gerrit instead of GitHub, or
-Jenkins instead of GitHub Actions.
+I kept adding rules to skills. Remember this check. Use that command. Models got better at
+ordinary coding, but I still had to explain how my team worked. A better model does not know why
+your team uses Gerrit instead of GitHub or Jenkins instead of GitHub Actions.
 
-You work on the project, so you know what makes a change safe, which tests apply, and how review
-works. A paragraph that asks the model to remember is a weak way to pass that knowledge on.
+You know which tests apply and what makes a change safe to review. Suppose each change needs a
+particular set of tests. You can describe the rules in a skill, or write a function that selects
+and runs the tests. You can test and reuse the function. If a check must run after every edit,
+use a hook so the model does not have to ask.
 
-Suppose every change needs a particular set of tests. You can describe the selection rules in a
-skill, or you can write a function that selects the tests and runs them. You can test the function,
-improve it, and reuse it. If a check must run after each edit, a hook runs it then. The model does
-not have to ask.
+A Vis extension gives the agent those operations as Python functions. Gerrit and Jenkins are
+integrations you can build, not tools Vis includes. Start with one repeated task and give the
+function clear inputs and useful results. Keep `AGENTS.md` and skills for context, explanations,
+and work that needs judgment.
 
-A Vis extension defines those operations in Python. Gerrit and Jenkins are examples of integrations
-that you can build. Vis does not include them. Start with one task that you repeat, and give it
-clear inputs and useful results. Keep `AGENTS.md` and skills for context, explanations, and work
-that needs judgment.
-
-Extensions make the repeatable parts of the work predictable. They do not make the model
-deterministic. You still decide which checks matter, and you still review the result. For an
-example, read the [code-check hook](extension-design.md#check-code-complexity-after-edits). It
-measures Python nesting after each edit and reports its findings. It does not undo the edit.
+Extensions make the repeated steps predictable, not the model. You still choose the checks and
+review the result. For example, the [code-check hook](extension-design.md#check-code-complexity-after-edits)
+measures Python nesting after each edit and reports what it finds. It does not undo the edit.
 
 ## Python connects the steps
 
-Models already write Python to work with code and data. Vis uses that ability. A small step does
-not need its own tool exchange or its own node in a workflow graph. In my own work, Astra 6
-orchestrates tasks this way well.
+Models already write Python to work with code and data. A small operation does not need its own
+model request or a node in a workflow graph. In my own work, Astra 6 uses Python well to run tasks.
 
-Vis gives the model its tools and its engine as Python functions. In one program, the model can
-search, inspect the results, decide what to do next, and combine operations. Independent operations
-overlap when the tools support it. A step that depends on a result waits for that result. The
-conversation still has a loop between the model and the tools. But a repeatable procedure can be
-ordinary code that you read and test.
+Vis exposes both tools and engine operations as Python functions. In one program, the model can
+search, inspect results, and choose what to call next. Independent operations can run at the same time if their tools support concurrent calls. An operation that needs a result waits for it. The model still calls tools in a
+loop, but you can write a repeated procedure as code that you can read and test.
 
-Vis keeps the helper functions that the model defines in a session. When you return to the session,
-the model can reuse them, also after a restart of Vis. Vis keeps the source of each helper, not the
-objects in memory.
+Vis saves the source of the session's helpers, not their objects in memory. The model can reuse
+the helpers when you return to the session, even after a restart. Vis also tells the model about
+its workspace, permissions, and available context. As the conversation grows, the agent keeps
+relevant evidence and summarizes completed work. Vis still stores the full history.
 
-Vis also tells the agent about its workspace, its permissions, and the context that is available.
-As a conversation grows, the agent keeps the evidence that matters and summarizes completed work.
-The full history stays stored.
-
-When your own tools cover a workflow, you can turn off Bash access. The agent then uses your tools,
-and you control more of what it can do. Python that the model writes runs in a
-[sandbox](python-sandbox.md). An installed extension is trusted Python code with access to the
-host. Install only extensions that you trust.
+If your tools cover a workflow, you can turn off Bash so the agent uses those tools instead.
+That gives you more control over what it can do. The model's Python runs in a
+[sandbox](python-sandbox.md). Installed extensions run as trusted Python with host access.
+Install only extensions you trust.
 
 ## Activities show how the agent reached a result
 
-At home, a stream of shell commands was enough for most of my experiments. At work, I also had to
-know how a change was made: what the agent checked, what failed, and what evidence supported the
-answer. To reconstruct that from commands and raw output took too much effort.
+A stream of shell output was enough for my experiments at home. At work, I needed to see what the
+agent checked, what failed, and what supported its answer. Raw output took too long to sort through.
 
-Vis has **Activities** for that reason. A test run shows its passed and failed counts. A file
-change shows its diff. Open the details when you need them. You do not have to work backward from
-the final summary of the agent.
+Vis shows a test run as an **Activity** with pass and fail counts. A file change shows its diff.
+Open the details when you need them, without having to reconstruct the work from the final summary.
 
-An extension that you write also chooses how its work appears. The agent gets structured data for
-its next step, and you get an explanation that fits the task. A report that loads without an error
-must still show its failed tests. The
-[Activity example](extension-design.md#show-a-ci-report-without-hiding-failures) shows how, with
-empty results and errors included.
+Your extension chooses how its work appears. The agent gets structured data for its next step.
+You get a view that fits the task. For example, a CI report that loads without error must still
+show failed tests. The [Activity example](extension-design.md#show-a-ci-report-without-hiding-failures)
+shows failures, empty results, and errors.
 
 ## One gateway serves the terminal, the desktop, and the phone
 
-I wanted to leave my desk and still follow a session. I develop in the terminal, and I use the
-desktop app when I want a separate window. On my phone, I check progress or reply while I am away.
+I develop in the terminal and use the desktop app when I want a separate window. On my phone,
+I can check progress or reply without going back to my desk.
 
-Each of these apps connects to the same gateway, the service that runs your sessions. The work
-stays on the computer that runs the gateway. A change of device does not start a second agent or
-copy a conversation. You return to the same work. The [Quickstart](quickstart.md#install)
-has the downloads and the connection steps.
+All three apps connect to the gateway that runs your sessions. Work stays on that computer.
+Switching devices opens the same session without copying the conversation or starting a second
+agent. To connect an app, follow the [Quickstart](quickstart.md#install).
 
 ## See also
 
-- To install Vis, connect an app, and try a first task, read [Quickstart](quickstart.md).
-- To turn a repeated task into a tool, read [Extending Vis](extending.md).
-- For working examples of checks and Activities, read [Extension design](extension-design.md).
-- To learn how a long session keeps useful work, read [Context management](context-management.md).
+- To install Vis, connect an app, and try a task, read [Quickstart](quickstart.md).
+- To turn repeated work into a tool, read [Extending Vis](extending.md).
+- To see working checks and Activities, read [Extension design](extension-design.md).
+- To learn what a long session keeps, read [Context management](context-management.md).

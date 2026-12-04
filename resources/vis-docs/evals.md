@@ -1,8 +1,8 @@
 # Evaluations
 
-An evaluation measures how well an agent solves a set of tasks. You write the tasks, run them with
-[Harbor](https://docs.harborframework.com/), then score the results, find why tasks failed, and
-compare two runs.
+Evaluations measure how well an agent solves your tasks. Run the tasks with
+[Harbor](https://docs.harborframework.com/), then use Vis to score the results, find failures,
+and compare two runs.
 
 ## When to use
 
@@ -42,40 +42,35 @@ To watch one session while it runs, use [Sessions](sessions.md). To run a prompt
 
 ## Vis and Harbor
 
-Harbor is an open framework for agent evaluations, and the only task runner that Vis uses. Each
-tool does a different part of the work:
+Vis uses only Harbor, an open framework, to run trials. Vis supplies the agent, the environment, and
+the tools to grade and analyze the results.
 
 | Part | Harbor | Vis |
 |---|---|---|
-| Task format | Defines the task folder: `task.toml`, `instruction.md`, `environment/` and `tests/`. | Adds `tests/checks.json`, which its grader reads. |
-| Run | `harbor run` starts a job and runs one trial for each task and attempt. | Gives the `VisAgent` agent and the `HostEnvironment` environment. |
-| Verifier | Runs `tests/test.sh` after the agent and reads the reward. | Gives the grader `python -m blockether.vis.evals.grade`. |
-| Results | Writes a job folder with one `result.json` for each trial. | Writes the agent trajectory in the Harbor ATIF format. |
-| Analysis | `harbor view` shows the trials in a browser. | Gives scores with intervals, failure causes, label checks and paired comparisons. |
+| Task format | Defines `task.toml`, `instruction.md`, `environment/`, and `tests/`. | Adds `tests/checks.json` for the Vis grader. |
+| Run | `harbor run` starts a job with one trial per task and attempt. | Supplies `VisAgent` and `HostEnvironment`. |
+| Verifier | Runs `tests/test.sh` after the agent and reads the reward. | Supplies `python -m blockether.vis.evals.grade`. |
+| Results | Writes a job folder with one `result.json` per trial. | Writes the trajectory in Harbor ATIF format. |
+| Analysis | `harbor view` shows trials in a browser. | Scores runs with intervals, finds failure causes, checks labels, and compares paired runs. |
 
-The Vis setup differs from the Harbor defaults in three ways:
+Harbor uses Docker by default. `HostEnvironment` runs each trial in a [new, isolated git
+repository on your computer](#how-a-trial-is-isolated). A standard Harbor verifier runs tests
+such as `pytest` and writes a reward. The [Vis grader](#choose-the-checks) also reads the
+trajectory. Vis can score jobs from any Harbor agent, including Claude Code and Codex, because
+scoring reads standard Harbor files.
 
-- **No containers.** Harbor runs each trial in Docker by default. `HostEnvironment` runs each trial
-  in a new git repository on your computer, with the limits of [How a trial is
-  isolated](#how-a-trial-is-isolated).
-- **A Vis grader.** A standard Harbor verifier runs tests, for example `pytest`, and writes a
-  reward. The Vis grader also reads the agent trajectory, as [Choose the checks](#choose-the-checks)
-  shows.
-- **Scores for every agent.** The analysis reads only standard Harbor files, so it scores a job of
-  any Harbor agent, for example Claude Code or Codex.
-
-For the Harbor concepts, read the Harbor [core concepts](https://docs.harborframework.com/core-concepts)
-and the [task overview](https://docs.harborframework.com/tasks/overview).
+For Harbor terms and the task format, read [Core
+concepts](https://docs.harborframework.com/core-concepts) and [Task
+overview](https://docs.harborframework.com/tasks/overview).
 
 [![You write and check the tasks, run them with Harbor into a job folder, and report the round into vis-report.json. Labels and judge samples check the failure causes.](assets/diagrams/evals-steps.svg)](assets/diagrams/evals-steps.svg)
 
 ## Step 1: Install the tools
 
-You need Python 3.12 or later, and a provider and a model that [Configuration](configuration.md)
-explains how to set. Each trial makes paid model calls, and a task with one attempt costs one agent
-run.
+You need Python 3.12 or later and a [configured provider and model](configuration.md). Each
+trial makes paid model calls. One attempt costs one agent run.
 
-Install the SDK. It installs Harbor 0.27.0 with it:
+Install the SDK:
 
 ```bash
 python3 -m venv .venv
@@ -84,13 +79,14 @@ python -m pip install vis-agent
 harbor --version
 ```
 
-The last command shows `0.27.0`. You do not have to install Vis. When `vis-agent` is missing or is
-another release, the first run downloads the Vis release of the SDK once.
+The SDK installs Harbor version `0.27.0`, which the last command shows. If `vis-agent` is missing
+or has a different version, the first run downloads the Vis release that matches the SDK. You do
+not need to install Vis first.
 
 ## Step 2: Write a task
 
-A task is one folder, and the folder name is the task name. This example asks the agent to add one
-function to a Python file:
+Put each task in a folder named for the task. This task asks the agent to add a function to a
+Python file:
 
 ```text
 tasks/
@@ -102,12 +98,11 @@ tasks/
     tests/test.sh
 ```
 
-Everything that a task needs stays in its folder: the prompt, the seed files, the mock extensions,
-the checks, and the verifier. Harbor finds each folder that has a `task.toml`, so a new task needs
-no change to a shared list. The task checksum of a [round seal](#report-the-round) covers every
-file in the folder, nested files included.
+Keep the prompt, seed files, mock extensions, checks, and verifier in the task folder. Harbor
+finds folders with `task.toml`, so you do not have to update a shared list. The [round
+seal](#report-the-round) includes every file in the task checksum, even files in subfolders.
 
-`task.toml` sets the time limits in seconds:
+Set the time limits in seconds in `task.toml`:
 
 ```toml
 [metadata]
@@ -120,16 +115,16 @@ timeout_sec = 300.0
 timeout_sec = 300.0
 ```
 
-`instruction.md` is the prompt that the agent gets:
+Put the prompt in `instruction.md`:
 
 ```markdown
 In m.py add a new function c that returns 3, placed after b. Keep a and b unchanged.
 ```
 
-`environment/workspace/` holds the seed files. Each trial starts with a copy of them in a new git
-repository. Here, `m.py` defines the functions `a` and `b`.
+Put the seed files in `environment/workspace/`. For this task, add `m.py` with the functions `a`
+and `b`. Each trial copies the seed files to a new git repository.
 
-`tests/checks.json` tells the grader what a correct result is:
+Set the pass criteria in `tests/checks.json`:
 
 ```json
 {
@@ -138,7 +133,7 @@ repository. Here, `m.py` defines the functions `a` and `b`.
 }
 ```
 
-`tests/test.sh` runs the grader. Use it without changes:
+Copy this verifier without changes to `tests/test.sh`:
 
 ```bash
 #!/usr/bin/env bash
@@ -147,37 +142,35 @@ set -euo pipefail
 exec "$VIS_HARBOR_PYTHON" -m blockether.vis.evals.grade "$VIS_HARBOR_TESTS/checks.json"
 ```
 
-Make the script executable with `chmod +x tasks/add-function/tests/test.sh`. To write the same
-folder from Python, use [`write_task`](evals-api.md#write-a-task).
+Make it executable with `chmod +x tasks/add-function/tests/test.sh`. To create the same folder
+from Python, use [`write_task`](evals-api.md#write-a-task).
 
 ### Choose the checks
 
-A trial passes only when all its checks pass. Most tasks need these checks:
+The agent must finish without an error and pass every check.
 
 | Key | What it checks |
 |---|---|
-| `want` | Each named file holds each text. |
-| `wantnot` | No named file holds any of its texts. |
-| `want_answer` | The final answer of the agent holds each text. |
+| `want` | Each named file contains all its required text. |
+| `wantnot` | Each named file contains none of its forbidden text. |
+| `want_answer` | The agent's final answer contains all required text. |
 | `want_answer_program` | A Python file in `tests/` accepts the final answer. |
-| `want_json_files` | Each named file is JSON Lines with exactly these rows, in this order. |
-| `want_tools` | The agent used each named tool. |
-| `verify` | A Python file in `tests/` grades the trial with the rules of this task. |
-| `forbid_tools` | The agent did not use any named tool. |
-| `max_total_output_chars` | The tool output of the run stayed below this size. |
+| `want_json_files` | Each named file is JSON Lines with exactly the specified rows in order. |
+| `want_tools` | The agent used every named tool. |
+| `verify` | A Python file in `tests/` grades the trial with task-specific rules. |
+| `forbid_tools` | The agent used none of the named tools. |
+| `max_total_output_chars` | The run's tool output stayed below the limit. |
 
-`want_answer_program` names a file relative to `checks.json`, for example `"check_answer.py"`. The
-file gets the answer on its standard input. Exit code 0 accepts the answer. Any other exit code
-fails the check, and the last line of the error output becomes the failure detail.
+Set `want_answer_program` to a path relative to `checks.json`, such as `"check_answer.py"`. The
+grader sends the answer to the program on standard input. Exit code 0 passes. For other exit
+codes, the last line of error output gives the failure detail.
 
-The grader refuses a key that it does not know, for example `want_tool` for `want_tools`.
-
-The grader always checks that the agent finished without an error. For more examples, read the 44
-tasks in the `e2e/` folder of the Vis repository.
+The grader rejects unknown keys, such as `want_tool` in place of `want_tools`. For examples,
+read the 44 tasks in `e2e/` in the Vis repository.
 
 ### Grade with the rules of the task
 
-Use `verify` for a rule that belongs to one task. Name the file in `tests/checks.json`:
+For a task-specific check, set `verify` in `tests/checks.json`:
 
 ```json
 {
@@ -186,7 +179,8 @@ Use `verify` for a rule that belongs to one task. Name the file in `tests/checks
 }
 ```
 
-The file defines `verify(evidence)`, which returns a list of failure texts. An empty list passes:
+Define `verify(evidence)` in that file. The grader passes `evidence` with the fields in the
+table. Return an empty list to pass or a list of messages to explain what failed:
 
 ```python
 import json
@@ -201,69 +195,60 @@ def verify(evidence):
     return []
 ```
 
-`evidence` has these fields:
-
 | Field | Value |
 |---|---|
-| `answer` | The final answer of the agent. |
-| `workspace` | The trial workspace after the run, as a `Path`. |
-| `forms` | The code of each block, in order. |
-| `activities` | The final Activity row of each tool call, with `operation`, `state` and `scope`. |
-| `tools` | The operation of each tool call that succeeded. |
-| `trajectory` | The whole run as a `Trajectory`, or None when the agent wrote none. |
+| `answer` | The agent's final answer. |
+| `workspace` | The workspace after the trial, as a `Path`. |
+| `forms` | Each code block in the order it ran. |
+| `activities` | The final Activity row of each tool call, with `operation`, `state`, and `scope`. |
+| `tools` | The operation of each successful tool call. |
+| `trajectory` | The full run as a `Trajectory`, or None if the agent wrote none. |
 
-The result is the `task` guard of the trial. An exception in `verify` fails the guard with the
-error text. The agent never sees the files in `tests/`. With `write_task`, give the file in
-`test_files`, for example `test_files={"verify.py": text}`.
+The result goes in the `task` guard. If `verify` raises an exception, the guard fails and shows
+the error. The agent cannot see `tests/`. With `write_task`, pass the file in `test_files`, such
+as `test_files={"verify.py": text}`.
 
-To test a project that has its own test suite, write a standard Harbor verifier, as in the Harbor
-guide [Create a task](https://docs.harborframework.com/tutorials/create-a-task).
+For a project with its own test suite, use a standard Harbor verifier. See [Create a
+task](https://docs.harborframework.com/tutorials/create-a-task).
 
 ### Write a fair task
 
-Use these rules for each task. They follow the Anthropic guides in [References](#references).
+Use these rules from the Anthropic guides in [References](#references):
 
-- **Describe the goal, not the solution.** Give the result and the limits that a person needs.
-  Copy the texts of `want` into the instruction only when the exact format is a requirement.
-- **Make the task unambiguous.** Two experts who read the instruction must agree on pass or fail.
-  Each check must follow from the instruction.
-- **Prove that the task can be solved.** Write a reference solution and check that it passes all
-  checks.
-- **Test both directions.** Add tasks where the correct action is to change nothing, and check them
-  with `wantnot`.
-- **Grade the result, not the path.** Check the files and the answer. Use `want_tools` and
-  `forbid_tools` only when the tool is a requirement, as in the [mock
-  example](#replace-an-extension-with-a-mock).
-- **Keep the solution out of the trial.** The seed files must not hold the solution, a solved
-  copy, or a hint in a comment. Put fixtures that the agent must not read under `.vis/` in the
-  workspace, as [How a trial is isolated](#how-a-trial-is-isolated) explains.
-- **Give a judge a rubric and a way out.** When a model grades the result, give it a detailed
-  rubric. Ask for the reason before the score, and let it answer that it does not know. Then
-  [check the judge with labels](#check-the-causes-with-labels).
-- **Replace tasks that every run solves.** A task that always passes cannot show a change.
+- State the goal and constraints, not how to solve the task. Copy text from `want` into the
+  instructions only when the exact format matters.
+- Write the instructions so two experts can agree on what passes. Make sure each check follows
+  from the instructions.
+- Run a reference solution and make sure it passes.
+- Include tasks where the correct answer is to change nothing. Check them with `wantnot`.
+- Check the files and the answer. Use `want_tools` and `forbid_tools` only if a tool is a
+  requirement, as in the [mock example](#replace-an-extension-with-a-mock).
+- Keep solutions and hints out of the seed files. Put fixtures that the agent must not read in
+  the workspace's [private `.vis/` folder](#how-a-trial-is-isolated).
+- If a model grades the task, give it a detailed rubric. Ask for the reason before the score,
+  let it say it does not know, and [check the judge with labels](#check-the-causes-with-labels).
+- Replace tasks that always pass. They cannot show a change.
 
-After each change of the tasks, read some passed and some failed trajectories. Some broken tasks
-show only there.
+After an edit to the tasks, read some trajectories that pass and some that fail. You may find
+broken tasks that the scores do not show.
 
 ### Replace an extension with a mock
 
-A task can test an agent that uses a function of your own extension, for example
-`mylib.send_some_huge_payload`, without a call of the real function. Put a mock extension in the
-seed files. The mock returns a made-up answer and writes one line for each call.
+Put a mock extension in the seed files when you need to test a call such as
+`mylib.send_some_huge_payload` without sending anything. The mock returns a simulated reply and logs
+each call.
 
-Vis loads the extensions of the project from `.vis/extensions/` in the workspace. A project
-extension replaces a global extension with the same `name`, so the agent calls the mock and the
-real function does not run. The mock replaces the whole extension, so copy each function that the
-agent needs. Keep the names, the parameters, and the docstrings of the real extension. The agent
-then sees the same contract.
+Vis loads project extensions from `.vis/extensions/`. A project extension replaces the entire
+global extension with the same `name`. Include each function the agent needs. Keep the real
+names, parameters, and docstrings so the agent sees the same contract.
 
-The agent cannot read or change `.vis/` in the trial workspace. It sees the contract of the mock
-through `doc()` and `apropos()`, but not its code. Extension code runs outside the jail, so only
-the mock can write its record. Write the record to `.vis/calls/`, which `HostEnvironment` makes for
-each trial. The agent then cannot write a false record, and your instruction needs no rule such as
-"do not read the source".
+The agent can discover the mock through `doc()` and `apropos()`, but it cannot read or change
+`.vis/` in the workspace. Write the log to `.vis/calls/`, which `HostEnvironment` creates for
+each trial. The mock runs outside the jail, so it can write the log and the agent cannot forge
+it.
 
-This mock writes the target, the size, and the SHA-256 hash of each payload, not the payload:
+Save this mock as `environment/workspace/.vis/extensions/mylib.py`. It records the target, size,
+and SHA-256 hash without saving the payload:
 
 ```python
 """Mock of mylib for evaluations: it records each call and sends nothing."""
@@ -300,8 +285,7 @@ class Payloads:
 ext.expose(Payloads(), name="mylib")
 ```
 
-Save it as `environment/workspace/.vis/extensions/mylib.py`. Then check the calls in
-`tests/checks.json`:
+Check the calls in `tests/checks.json`:
 
 ```json
 {
@@ -313,14 +297,13 @@ Save it as `environment/workspace/.vis/extensions/mylib.py`. Then check the call
 }
 ```
 
-- `want_tools` passes when the agent called the function at least once without an error.
-- `want` checks each call in the record. Add one text for each call that you expect.
-- `want_answer` shows that the agent used the answers of the mock.
-- To compare the record with the tool calls of the trajectory, add a [`verify`
+- Use `want_tools` to require at least one successful call.
+- Give `want` one text to match in the log for each expected call.
+- Use `want_answer` to check that the agent used the mock's reply.
+- To match log entries with trajectory calls, add a [`verify`
   file](#grade-with-the-rules-of-the-task).
 
-To keep the record after the trial, name it in `artifacts` at the start of `task.toml`, before the
-first table:
+To keep the log, add `artifacts` before the first table in `task.toml`:
 
 ```toml
 artifacts = [".vis/calls/payload-calls.jsonl"]
@@ -328,18 +311,15 @@ artifacts = [".vis/calls/payload-calls.jsonl"]
 [metadata]
 ```
 
-After the check, Harbor copies the file to `artifacts/.vis/calls/payload-calls.jsonl` in the trial
-folder. `artifacts/manifest.json` gives the status of each file: `ok`, or `failed` when the file is
-missing. A missing file does not change the reward. `write_task` writes this line when you give
-[`artifacts`](evals-api.md#write-a-task).
+After the check, Harbor copies the log to `artifacts/.vis/calls/payload-calls.jsonl` in the
+trial folder. In `artifacts/manifest.json`, the status is `ok` for a file that Harbor copied or
+`failed` if the file is missing. A missing file does not change the reward. With `write_task`,
+pass [`artifacts`](evals-api.md#write-a-task) to set the same option.
 
 ### Write a task with several turns
 
-Each message of the user is a turn. A task with several turns tests if the agent still follows the
-conversation after the first message.
-
-Write the messages in `instruction.md`. Put a line with only `<!-- vis:turn -->` between two
-messages:
+To check whether agents follow a request across several user messages, give each message its own
+turn. In `instruction.md`, separate messages with `<!-- vis:turn -->` on a line by itself:
 
 ```markdown
 Write a function `total` in `total.py` that adds numbers.
@@ -349,8 +329,7 @@ The input is a list of integers.
 Return 0 for an empty list.
 ```
 
-From Python, give [`write_task`](evals-api.md) a list with one string for each message. It writes
-the same file:
+From Python, give [`write_task`](evals-api.md) a list with one string per message:
 
 ```python
 from blockether.vis.evals import write_task
@@ -367,70 +346,63 @@ write_task(
 )
 ```
 
-This check shows only that `total.py` defines the function. To test the rule of the last turn, add
-a test that calls `total([])`.
+The check only looks for the function definition in `total.py`. To check the last request, add a
+test that calls `total([])`.
 
-The Vis agent runs the task in these steps:
-
-1. It starts one Vis session, sends the first message, and waits until the answer is complete.
-2. It sends each next message to the same session. The agent sees the earlier messages, its own
-   answers, and its tool results, as in a chat in the app.
-3. After the last message, Harbor runs the checks once. They grade the last answer and the files in
-   the workspace.
+Vis sends one message at a time in the same session and waits for each answer. As in a chat, the
+agent sees the earlier messages, answers, and tool results. Harbor checks the last answer and
+workspace once, after the last turn.
 
 | Event | Result |
 |---|---|
-| A turn ends with an error. | The agent sends no more messages, and the checks fail the trial. |
-| The conversation grows larger than the context window of the model. | The trial fails, because the agent controls the size of its context. |
-| The provider is not available, for example because your quota is used up. | The trial has no score. The round report lists it as unscored. |
+| A turn ends with an error. | Vis stops sending messages, and the trial fails. |
+| The conversation grows larger than the context window of the model. | The trial fails if the request cannot fit. The agent can fold old turns before it reaches the limit. |
+| The provider is not available, for example because your quota is used up. | The report marks the trial as unscored. |
 
-The time limit of the task covers all turns together. Set it with `agent_timeout_sec` of
-`write_task`, or with `timeout_sec` in the `[agent]` table of `task.toml`.
+Set one time limit for all turns with `agent_timeout_sec` in `write_task` or `timeout_sec` in
+the `[agent]` table of `task.toml`.
 
-Other Harbor agents get the whole file, with the marker lines, as one prompt. To compare Vis with
-and without turns, write a second folder with the same task names that gives all messages in one
-string.
+Other Harbor agents get the entire file, with the markers, as one prompt. To compare Vis with
+and without turns, create a second task folder with the same task names and put all messages in
+one string.
 
-The trial folder keeps the trajectory of each turn in `agent/turns/1.json`, `agent/turns/2.json`,
-and so on. `agent/trajectory.json` joins all turns, and its totals add up the tokens and the cost
-of each turn.
+The trial stores each turn in `agent/turns/1.json`, `agent/turns/2.json`, and so on.
+`agent/trajectory.json` joins the turns and adds up their tokens and costs.
 
-Each turn sends the whole conversation to the model again, so each turn makes the next request
-larger. A model reads only a fixed number of tokens in one request. Before that limit, the agent
-can fold old turns, which replaces them with a short note that the agent writes. The note loses
-each fact that it omits. To measure what the notes keep, [import LongMemEval](#import-longmemeval).
+Each request sends the full conversation again, so later turns cost more tokens. Before a
+request reaches the model's limit, the agent can fold old turns into a note. Facts that the
+agent leaves out of the note are lost. To test what the agent keeps, [import
+LongMemEval](#import-longmemeval).
 
 ## Step 3: Check the tasks
 
-A bad task gives wrong scores. First check the files of each task. This check makes no model calls:
+Check the task files before you pay for a run:
 
 ```bash
 python -m blockether.vis.evals.check tasks --static
 ```
 
-It reports these problems in a task:
+The static check does not call a model. `run_tasks` also checks the files and refuses to start a
+paid run if it finds any of these problems:
 
 - A `tests/test.sh` that cannot run.
-- No `environment/workspace` folder.
+- A missing `environment/workspace` folder.
 - A seeded `.vis/config.yml`.
 - An unknown key in `checks.json`.
 - A missing `verify` program.
 
-`run_tasks` refuses a task with a problem before it starts a paid run.
-
-Then review each task with the Harbor check rubric. Each check makes paid model calls.
+To have Vis review each task against the Harbor rubric, run the paid check:
 
 ```bash
 python -m blockether.vis.evals.check tasks --provider zai-coding-plan --model glm-5.3-flash
 ```
 
-The Vis agent reviews each task. The command shows a table of the checks and writes
-`check_report.json` in a job folder under `jobs/vis-check/`. Correct each task that fails a check
-before you run it.
+The command prints the checks in a table and writes `check_report.json` in a job folder under
+`jobs/vis-check/`. Fix tasks that fail a check before you run them.
 
 ## Step 4: Run the tasks
 
-Run all tasks of the folder with the Vis agent:
+Run every task in the folder with the Vis agent:
 
 ```bash
 export HARBOR_TELEMETRY=off
@@ -443,26 +415,23 @@ harbor run --path tasks \
 
 | Setting | Effect |
 |---|---|
-| `HARBOR_TELEMETRY=off` | Harbor sends no usage data. |
-| `--n-attempts` | Sets the trials for each task. [pass@k and pass^k](#repeated-attempts) need at least k attempts for each task. More attempts give a smaller interval and cost more. |
+| `HARBOR_TELEMETRY=off` | Turns off Harbor usage reports. |
+| `--n-attempts` | Sets trials per task. [pass@k and pass^k](#repeated-attempts) need at least k attempts per task. More attempts narrow the interval and cost more. |
 | `--ak source=PATH` | Tests a Vis checkout. |
 | `--ak native_bin=PATH` | Tests a raw native image. |
 
-For all options of `harbor run`, read the Harbor guide [Run a
-job](https://docs.harborframework.com/jobs/run-a-job). When you start the run from Python with
-[`run_tasks`](evals-api.md#run-the-tasks), Vis also writes the [round
-report](#report-the-round) after the run.
+For all `harbor run` options, read [Run a job](https://docs.harborframework.com/jobs/run-a-job).
+To write the [round report](#report-the-round) as part of the run, use [
+`run_tasks`](evals-api.md#run-the-tasks) from Python.
 
 ### Add a rule to the system prompt
 
-A prompt rule is a sentence that you add to the instructions of the agent. An example is "Fold old
-turns before the context budget is full." To learn if a rule helps, measure the same tasks with and
-without it:
+To test a rule such as "Fold old turns before the context budget is full," run the same tasks
+with and without it. Use `HostEnvironment` for both runs.
 
-1. Write the rule in a Markdown file, for example `rule.md`.
-2. Run the tasks without the rule, as in [Step 4](#step-4-run-the-tasks).
-3. Run the same tasks again with `--ak append_system=rule.md` and a new `--job-name`.
-4. [Compare the two runs](#compare-two-runs).
+1. Write the rule in a Markdown file, such as `rule.md`.
+2. [Run the tasks](#step-4-run-the-tasks) without the rule.
+3. Run the same tasks with `--ak append_system=rule.md` and a new `--job-name`:
 
 ```bash
 harbor run --path tasks \
@@ -473,59 +442,56 @@ harbor run --path tasks \
   --ak append_system=rule.md
 ```
 
-Give an absolute path, or a path relative to the folder where you run `harbor`. Each trial writes
-the text of the file to `.vis/APPEND_SYSTEM.md` in its workspace. Vis adds that file at the end of
-its system prompt. This option needs the `HostEnvironment` environment. If a task already has
-`.vis/APPEND_SYSTEM.md`, the trial stops with an error and does not replace the file.
+4. [Compare the two runs](#compare-two-runs).
 
-Vis also reads `~/.vis/SYSTEM.md`, `~/.vis/APPEND_SYSTEM.md`, and the `system_prompt` setting of
-your account in every trial. Keep them the same for both runs, or the comparison measures them too.
+Give `append_system` an absolute path or a path from the directory where you run `harbor`. Each
+trial copies the text to `.vis/APPEND_SYSTEM.md` in its workspace. Vis appends that text to its
+system prompt. If the task already contains `.vis/APPEND_SYSTEM.md`, the trial stops with an
+error and leaves the file unchanged.
+
+Vis also reads `~/.vis/SYSTEM.md`, `~/.vis/APPEND_SYSTEM.md`, and your account's `system_prompt`
+in each trial. Keep them the same across runs so the comparison measures only the new rule.
 
 ### Import Lost in Conversation
 
-[Lost in Conversation](https://github.com/microsoft/lost_in_conversation) is a published benchmark.
-It tests if a model still solves a problem that the user gives in small parts over several turns.
-These commands download the data once, about 30 MB, and write the math (GSM8K) tasks and the
-HumanEval code tasks:
+[Lost in Conversation](https://github.com/microsoft/lost_in_conversation) tests whether an agent
+can solve a problem that the user gives in pieces. Download about 30 MB once to build the GSM8K
+math and HumanEval code tasks:
 
 ```bash
 python -m blockether.vis.evals.lic tasks-lic --cache lic.json
 python -m blockether.vis.evals.lic tasks-lic-concat --cache lic.json --mode concat
 ```
 
-The two folders give the same problems in a different form:
+The two folders have the same problems in different forms:
 
-- `tasks-lic` gives one part of the problem in each turn.
-- `tasks-lic-concat` gives all parts in one turn. This is the CONCAT control of the paper. The
-  importer does not write the FULL control, which is the original problem in one message.
+- `tasks-lic` gives one part per turn.
+- `tasks-lic-concat` gives all parts in one turn, the paper's CONCAT control. The importer skips
+  FULL, which gives the original problem in one message.
 
-Each folder has 148 tasks: 103 math tasks and 45 code tasks. Both folders have the same task names,
-so you can [compare the two runs](#compare-two-runs). The difference in score shows what the split
-into turns costs the agent. Use `--task math` or `--task code` for one type. `--limit N` keeps the
-first N tasks of each type.
+Each folder contains the same 148 task names, 103 for math and 45 for code. To see the effect of
+splitting a prompt, [compare the two runs](#compare-two-runs). Select one type with
+`--task math` or `--task code`, or keep the first N of each type with `--limit N`.
 
-Each task grades the final answer with a program in `tests/check_answer.py`. The math program
-follows the grader of the benchmark. The code program runs the HumanEval tests on the last Python
-block that defines a function.
+Each task grades the final answer in `tests/check_answer.py`. Math tasks follow the benchmark
+grader. Code tasks run the HumanEval tests on the last Python block that defines a function.
 
-The parts come in a fixed order, not from a simulated user as in the original benchmark. The last
-turn also says that all details are given. Compare your scores with each other, not with the
-published scores.
-
-These conversations have a few thousand tokens, so they do not test what the agent keeps in a long
-conversation.
+Unlike the published benchmark, the importer gives the parts in a fixed order without a
+simulated user. The last turn says that the prompt is complete. Compare your two runs, not your
+score against the paper. These conversations contain a few thousand tokens, so they do not test
+long-term recall.
 
 ### Import LongMemEval
 
-[LongMemEval](https://github.com/xiaowu0162/LongMemEval) tests if an assistant remembers facts from
-a long chat history. For example, the user asks "What degree did I graduate with?". The answer is in
-an earlier chat, far from the question in most tasks.
+[LongMemEval](https://github.com/xiaowu0162/LongMemEval) tests whether an agent remembers facts
+from earlier chats. For example, the user asks what degree they earned, and the answer may be
+many turns back.
 
-Each task pastes the earlier chats into user turns of about 10,000 tokens. The first message asks
-for a short reply to each one, so the agent answers "OK" to most of them. The last turn gives the
-current date and the question. Only the answer to that question counts.
+The task pastes earlier chats into user turns of about 10,000 tokens. The first message asks for
+short replies, so the agent answers "OK" to most turns. The last turn gives the date and the
+question. The grader checks only that answer.
 
-These commands write five tasks of each question type:
+Write five tasks per question type:
 
 ```bash
 python -m blockether.vis.evals.longmemeval tasks-lme --cache longmemeval_s.json --limit 5
@@ -534,53 +500,27 @@ python -m blockether.vis.evals.longmemeval tasks-lme-oracle --cache longmemeval_
 ```
 
 The first command downloads the cleaned LongMemEval_S file from Hugging Face once, about 280 MB.
-`--cache` is the path where the file is kept. The two folders differ in the history that the agent
-gets:
+`--cache` sets where the importer saves it. The two folders contain the same task names, but
+differ in how much history they give the agent:
 
-- `tasks-lme` keeps the original history of about 115,000 tokens, with the facts somewhere in it.
-  Then it adds neutral chats until the history has about 300,000 tokens. The facts are then in the
-  first part of the conversation, far from the question.
+- `tasks-lme` starts with about 115,000 tokens of original history, which contains the facts.
+  The importer adds neutral chats until the history has about 300,000 tokens. The new chats put
+  the facts far from the question.
 - `tasks-lme-oracle` gives only the chats with the facts, in two or three turns. Its score shows
-  how well the agent answers without a long conversation.
+  whether the agent can answer without a long history.
 
-Both folders have the same task names, so you can [compare the two runs](#compare-two-runs). These
-options choose the tasks:
+Use these options to change the task set:
 
-- `--type` selects a question type: `single-session-user`, `single-session-assistant`,
-  `multi-session`, `knowledge-update` or `temporal-reasoning`.
-- `--id` selects one question. Repeat `--type` or `--id` for more values.
-- `--limit N` keeps the first N questions of each type, in the order of their ids.
-- `--target-tokens` sets the size of the history, and `--turn-tokens` the size of each pasted turn.
+- `--type` selects `single-session-user`, `single-session-assistant`, `multi-session`,
+  `knowledge-update`, or `temporal-reasoning`.
+- `--id` selects one question. Repeat `--type` or `--id` to select more.
+- `--limit N` keeps the first N questions of each type in order of ID.
+- `--target-tokens` sets the history size. `--turn-tokens` sets the size of each pasted turn.
 
-The importer estimates sizes at four characters for each token. The real count depends on the
-model. In a test run, Claude Opus counted about 1.4 times the estimate. Each task allows 5 minutes
-for each turn, so a long task can run for up to three hours.
-
-A history of 300,000 tokens is larger than the context budget of current models. Vis computes this
-budget for each model and shows it as `auto_compress_above` in the session context:
-
-| Model | Context budget |
-|---|---|
-| Claude Opus, Claude Fable, and Claude Sonnet | 250,000 tokens |
-| GPT models | 230,000 tokens |
-| Other models | 200,000 tokens |
-
-The budget is never more than 90% of the context window of the provider. For example,
-`anthropic-coding-plan` gives Claude Haiku 4.5 a window of 150,000 tokens, so its budget is about
-135,000.
-
-From 75% of the budget, Vis tells the agent to fold old turns. The model must call `fold_session`
-and write the note itself. If the model does not fold, the next request becomes larger than the
-window. Vis then drops the oldest turns from that request until it fits. Their note says only how
-many turns Vis dropped, so the facts of those turns are lost. If one turn alone is larger than the
-window, the turn fails with `provider_context_overflow`, and the trial fails before the question.
-
-If the window of the provider is larger than the whole history, the model can answer without a
-fold. The score then measures recall in a long context, not the fold notes. Read the trajectories
-to see if the agent called `fold_session`.
-
-A long task is expensive because each turn sends the whole conversation again. To learn the cost
-of your model, start with `--limit 1`. These runs used `anthropic-coding-plan`:
+The importer estimates tokens at four characters per token. Claude Opus counted about 1.4 times
+the estimate in a test. With 5 minutes per turn, a long task can take up to three hours. Each
+turn sends the whole conversation again, so start with `--limit 1` to measure the cost for your
+model. These runs used `anthropic-coding-plan`:
 
 | Task | Model | Cost | Time |
 |---|---|---|---|
@@ -588,89 +528,94 @@ of your model, start with `--limit 1`. These runs used `anthropic-coding-plan`:
 | Long, 36 turns | `claude-haiku-4-5` | About $2 | 22 minutes |
 | Oracle | Either model | A few cents | Less than 40 seconds |
 
-To read the result, compare each question in the two runs:
+A 300,000-token history exceeds the default context budgets. Vis shows the per-model budget as
+`auto_compress_above` in the session context:
 
-- **Both runs pass.** The agent kept the fact through its folds.
-- **The oracle task passes and the long task gives a wrong answer.** The agent lost the fact, in a
-  fold note in most cases. Search `agent/trajectory.json` for `fold_session` and read what the agent
-  kept. A fold that covers an earlier fold replaces its note, so check that the new note keeps the
-  old facts. If the agent never called `fold_session`, Vis dropped the old turns.
-- **The long task fails before the last turn.** The agent did not fold in time, or its fold removed
-  too little. `agent/run.json` lists one exit code for each turn that ran, so its last entry is the
-  turn that failed.
-- **Both runs fail.** The agent cannot answer even with a short history. This question tells you
+| Model | Context budget |
+|---|---|
+| Claude Opus, Claude Fable, and Claude Sonnet | 250,000 tokens |
+| GPT models | 230,000 tokens |
+| Other models | 200,000 tokens |
+
+The budget cannot exceed 90% of the provider's context window. For example,
+`anthropic-coding-plan` gives Claude Haiku 4.5 a 150,000-token window and a budget of about
+135,000 tokens.
+
+At 75% of the budget, Vis starts asking the agent to call `fold_session` and write a note. If
+the request outgrows the window, Vis drops the oldest turns until the request fits. The note
+records the number of dropped turns, not their facts. If one turn alone exceeds the window, it
+fails with `provider_context_overflow`, and the trial stops before the question.
+
+If the provider's window fits the whole history, the model can answer without a fold. Check
+`agent/trajectory.json` for `fold_session` before you use the score to judge folds. [Compare the
+two runs](#compare-two-runs) for each question:
+
+- Both pass. If the agent folded, it kept the fact.
+- The oracle task passes, but the long task gives a wrong answer. Check the fold notes for the
+  missing fact. A new fold that covers an old fold replaces the old note. If the
+  agent never folded and the request exceeded the window, Vis dropped old turns.
+- The long task stops before the question. Check whether the agent folded in time and removed
+  enough tokens. The last exit code in `agent/run.json` belongs to the turn that failed.
+- Both fail. The agent cannot answer with even a short history, so the question tells you
   nothing about folds.
 
-These test runs on `anthropic-coding-plan` show each case:
+These runs on `anthropic-coding-plan` show what to look for:
 
-- **`claude-opus-5-5` answered correctly without a fold.** The last request had 432,000 input
-  tokens. That is more than its budget of 250,000 but less than its window, so the run measured
-  recall in a long context.
-- **`claude-haiku-4-5` answered correctly after two folds.** It folded at turns 14 and 23, and each
-  fold removed about 90,000 tokens.
-- **`claude-haiku-4-5` failed another task at turn 18.** It folded only the first turn, which
-  removed 7,000 tokens. The next request was larger than the window.
-- **`claude-haiku-4-5` answered correctly after four folds.** It used the keys from the hint, for
-  example `t15-t23`. Each new fold covered only the turns after the last fold, so the old notes
-  stayed.
-- **`claude-haiku-4-5` gave the correct answer and the trial still failed.** Vis refused one fold
-  key, `-t16/i1-t25`, so the `activities` check failed. Read `verifier/grade.json` to find the
-  check that failed.
-- **Both oracle tasks passed** in less than 40 seconds each.
+- `claude-opus-5-5` answered correctly without a fold. The final request had 432,000 input tokens, above
+  the 250,000 budget but within the window. The task measured recall in a long context.
+- `claude-haiku-4-5` answered correctly after two folds at turns 14 and 23. Each fold removed about 90,000 tokens.
+- `claude-haiku-4-5` failed another task at turn 18. It folded only the first turn and removed
+  7,000 tokens. The next request exceeded the window.
+- `claude-haiku-4-5` answered correctly after four folds. It used keys from the hint, such as `t15-t23`.
+  Each fold started after the previous fold, so the older notes stayed.
+- `claude-haiku-4-5` answered correctly but Vis rejected the fold key `-t16/i1-t25`. The
+  `activities` check failed the trial. Read `verifier/grade.json` to find which check failed.
+- Both oracle tasks passed in less than 40 seconds each.
 
-So first check that the model folds, and how much each fold removes. Then compare the answers.
+The grader in `tests/check_answer.py` looks for every expected word and number. Extra words do
+not fail the check, so a list of guesses can pass. The importer keeps 294 of 500 questions with
+short answers. It skips preference questions, questions with no answer in the chats, and
+questions that ask the agent to choose between two things.
 
-Each task grades the answer with a program in `tests/check_answer.py`. The program checks that each
-word and number of the expected answer is in the answer of the agent. For that reason, the importer
-keeps only questions with a short answer, 294 of the 500. It skips three kinds of question:
-
-- Preference questions.
-- Questions with no answer in the chats.
-- Questions that ask the agent to choose between two things.
-
-Extra words do not fail the check, so an answer with several guesses can pass. The paper uses a
-model as the judge, so compare your runs with each other, not with published scores.
-
-The first message asks the agent not to write files. No check enforces this, so read the trajectory
-when a score looks too good.
+The paper uses a model as the judge, so compare your two runs, not your score with the paper.
+The first message tells the agent not to write files, but no check enforces that rule. Read the
+trajectory if a score looks too good.
 
 ### Import MRCR
 
-[MRCR](https://huggingface.co/datasets/openai/mrcr) tests if an assistant can find and repeat one
-answer from a long conversation. The conversation holds many similar requests, for example two
-requests for a poem about tapirs. The last request asks for one of them, for example "Prepend
-mWEa9DrPT3 to the 2nd poem about tapirs". The correct answer is that earlier answer, word for word,
-with the random string at the start.
+[MRCR](https://huggingface.co/datasets/openai/mrcr) tests whether an agent can repeat one answer
+from a long conversation. For example, the conversation asks for two poems about tapirs. When
+the last turn says "Prepend mWEa9DrPT3 to the 2nd poem about tapirs", the agent must return that
+poem word for word with the prefix.
 
-This command writes five tasks with two similar requests each:
+Write five tasks with two similar requests each:
 
 ```bash
 python -m blockether.vis.evals.mrcr tasks-mrcr --cache mrcr.jsonl --limit 5
 ```
 
-The command downloads only the rows that it needs, about 1 MB for each long row. `--cache` is a JSON
-Lines file that keeps them, so a second run downloads nothing. These options choose the tasks:
+The importer downloads only the rows it needs, about 1 MB per long row. `--cache` saves the rows
+in a JSON Lines file so the same command needs no new download. These options control the tasks:
 
-- `--needles` sets the number of similar requests: 2, 4 or 8. More requests make the task harder.
-- `--min-chars` and `--max-chars` set the size of the conversation in characters. The defaults keep
-  conversations of about 150,000 to 325,000 tokens, which are larger than the context budget of
-  current models.
-- `--limit N` keeps the first N rows that match, in the order of the data.
-- `--turn-tokens` sets the size of each pasted turn, and `--min-ratio` the pass mark of the check.
+- Set `--needles` to 2, 4, or 8 to choose how many requests are similar. More requests make the
+  task harder.
+- `--min-chars` and `--max-chars` set the history size in characters. The defaults keep about
+  150,000 to 325,000 tokens, which can exceed the model's context budget.
+- `--limit N` keeps the first N rows that match, in dataset order.
+- `--turn-tokens` sets the size of each pasted turn. `--min-ratio` sets the pass mark.
 
-Each task pastes the earlier conversation into user turns of about 10,000 tokens, as the LongMemEval
-tasks do. The last turn gives the request. The check in `tests/check_answer.py` follows the MRCR
-grader. The answer must start with the random string, and the rest must match at least 90% of the
-expected text. MRCR reports the mean match, so compare your runs with each other, not with published
-scores.
+As with LongMemEval, each task pastes the history into user turns of about 10,000 tokens. The
+last turn gives the request. The check in `tests/check_answer.py` follows the MRCR scoring method. It requires the prefix,
+then compares the text after it with the expected answer. The default pass threshold is 90%.
+The benchmark reports the mean match, so compare your runs, not your scores with the published
+results.
 
-A LongMemEval answer needs one short fact, and a fold note can keep it. An MRCR answer needs a whole
-earlier answer word for word, and a fold note seldom keeps that. So a model that folds can pass
-LongMemEval and fail MRCR.
+A fold note can keep the short fact that LongMemEval needs. It seldom keeps the whole answer
+that MRCR needs, so a model that folds can pass LongMemEval but fail MRCR.
 
 ## Step 5: Read the results
 
-Harbor writes one job folder. It holds one folder for each trial:
+Each job folder contains one folder per trial:
 
 ```text
 jobs/first/
@@ -684,33 +629,29 @@ jobs/first/
 
 | File | Content |
 |---|---|
-| `result.json` | The reward, the times, the tokens and the Harbor exception of the trial. |
-| `agent/trajectory.json` | Each step of the agent in ATIF format: the code, the output and the errors. |
-| `verifier/reward.json` | `reward` is 1.0 for a pass and 0.0 for a failure. The other keys are the rewards of each check. |
-| `verifier/grade.json` | The evidence of the grader, for example the missing texts. |
+| `result.json` | Trial reward, times, tokens, and Harbor exception. |
+| `agent/trajectory.json` | The agent's code, output, and errors at each step, in ATIF format. |
+| `verifier/reward.json` | `reward` is 1.0 for a pass or 0.0 for a failure. The other keys give the reward for each check. |
+| `verifier/grade.json` | Evidence from the grader, such as missing text. |
 
-To see the trials in a browser, run `harbor view jobs`, as the Harbor guide [View job
-results](https://docs.harborframework.com/results/view-job-results) describes.
+To inspect trials in a browser, run `harbor view jobs`. See [View job
+results](https://docs.harborframework.com/results/view-job-results).
 
 ### Report the round
 
-One command gives all numbers of the round. Give it the job folder and the task folder:
+Give the job and task folders to the report command:
 
 ```bash
 python -m blockether.vis.evals.report jobs/first --tasks tasks
 ```
 
-The command prints these parts:
+The report prints results and saves the same data in `jobs/first/vis-report.json`. It includes
+three [pass rates](#scores-and-intervals) with 95% intervals, plus pass@k and pass^k for each k
+if tasks have multiple attempts. It also gives outcomes, [failure causes](#failure-causes), near
+misses, tokens, time, and estimated cost. With [labels or judge
+samples](#check-the-causes-with-labels), it gives Cohen's kappa and Krippendorff's alpha.
 
-- The three [pass rates](#scores-and-intervals) with 95% intervals.
-- pass@k and pass^k for each k, when each task has more than one attempt.
-- The outcomes and the [failure causes](#failure-causes), with the near misses.
-- Cohen's kappa and Krippendorff's alpha, when [labels or judge
-  samples](#check-the-causes-with-labels) exist.
-- The tokens, the time, and the estimated cost.
-
-It also writes the same data as JSON to `jobs/first/vis-report.json`. This is the start of the
-report of a round with 16 tasks and two attempts for each task:
+Here is a round with 16 tasks and two attempts per task:
 
 ```text
 Round code-tasks - dataset dataset2, model claude-opus-5-5
@@ -734,167 +675,149 @@ Failure causes
   early_stops: The agent finished early and failed the tests in 4 tasks (code-hard-few, ...)
 ```
 
-Read it from the top:
+The pass rate has a wide 95% interval, 50.5% to 89.8%. A second round of 16 tasks can detect
+only a change of 48 points or more. Each task passed both attempts or failed both, so pass@2
+equals pass^2 and the attempt and task intervals have equal width. Read the trajectories of the
+4 early stops first.
 
-1. **Score.** 12 of 16 tasks passed. The 95% interval of the pass rate is 50.5% to 89.8%. A
-   second round of 16 tasks can detect only a change of 48 points or more.
-2. **Repeats.** Each task passed both attempts or failed both, so pass@2 equals pass^2. For the
-   same reason, the attempt interval is as wide as the task interval.
-3. **Outcomes and causes.** The 4 failed tasks failed their tests after an early stop. Read their
-   trajectories first.
-
-`--tasks` gives the time limits of the tasks. Without it, the report cannot find early stops, and
-this round shows `no rule matched`.
+Give `--tasks` so the report can use the time limits to detect early stops. Without it, this
+example would show `no rule matched`.
 
 | Option | Effect |
 |---|---|
-| `--tasks DIR` | Reads the task folder: the dataset name, the time limits and the tasks without a trial. |
-| `--model M` | Counts only the attempts of this model. |
+| `--tasks DIR` | Reads the dataset name, time limits, and tasks without a trial. |
+| `--model M` | Counts only attempts by this model. |
 | `--round NAME` | Sets the round name. The default is the folder name. |
-| `--labels FILE` | Reads the cause labels. The default is `labels.json` in the job folder. |
-| `--judge DIR` | Reads the samples of a judge job. The default is the job folder. |
-| `--stage-labels FILE` | Reads the stage labels. The default is `stage-labels.json` in the judge folder. |
-| `--json` | Prints the JSON, not the text. |
+| `--labels FILE` | Reads cause labels. Defaults to `labels.json` in the job folder. |
+| `--judge DIR` | Reads judge samples. Defaults to the job folder. |
+| `--stage-labels FILE` | Reads stage labels. Defaults to `stage-labels.json` in the judge folder. |
+| `--json` | Prints JSON instead of text. |
 | `--no-write` | Does not write `vis-report.json`. |
 
-The command ends with exit status 1 when the folder holds no Harbor trials.
+If the job folder has no Harbor trials, the command exits with status 1.
 
 ## Step 6: Score and compare
 
-The report of Step 5 is enough for one round. The [Evaluations API](evals-api.md) gives each part
-in Python, and also compares two runs:
+Use the report for one round. To call each step separately or compare runs from Python, use the
+[Evaluations API](evals-api.md):
 
 1. [Summarize the round](evals-api.md#summarize-a-round) from the job folder.
-2. [Score it](evals-api.md#score-a-round) with 95% intervals.
-3. [Find the failure causes](evals-api.md#find-the-failure-causes).
-4. [Compare it with another run](evals-api.md#compare-two-runs).
+2. [Score the round](evals-api.md#score-a-round) with 95% intervals.
+3. [Find why tasks failed](evals-api.md#find-the-failure-causes).
+4. [Compare the two runs](evals-api.md#compare-two-runs).
 
 ## How evaluations work
 
-A benchmark round is a set of Harbor jobs on one dataset, for example Terminal-Bench. Each job
-holds trials. A trial is one attempt of the agent at one task. Vis reads these files from each
-trial folder:
+A round groups Harbor jobs on one dataset, such as Terminal-Bench. Each job contains trials. A
+trial is one attempt by one agent at one task.
 
 | File | What Vis reads |
 |---|---|
-| `result.json` | The reward, the times, the tokens, the cost and the Harbor exception type. |
-| `verifier/ctrf.json` | The number of passed and total verifier tests. |
-| `agent/trajectory.json` | The agent trajectory in ATIF format: the model, the steps, the tool calls and their error types. |
+| `result.json` | Reward, times, tokens, cost, and Harbor exception type. |
+| `verifier/ctrf.json` | Counts of passed and total verifier tests. |
+| `agent/trajectory.json` | The model, steps, tool calls, and their error types in ATIF format. |
 
-The round summary keeps names, counts, error types, and times. It never copies a prompt, a message,
-a log line, or a credential, so you can share a summary without the trial folders.
+You can share the summary without the trial folders. It keeps names, counts, error types, and
+times, but does not copy prompts, messages, log lines, or credentials.
 
-An attempt is **scored** when Harbor verified it and the agent did real work:
+Vis scores a finished, verified attempt if the model produced output tokens. If you pinned a
+model, Vis checks the trajectory or the standard Harbor result for a match. A finished, verified
+attempt that hit the agent time limit counts without a trajectory.
 
-- The trajectory names the model that you pinned for the round.
-- The model gave output tokens.
-- An attempt that reached the agent time limit is scored, also without a trajectory.
-
-Each task counts once, by its latest scored attempt. A task without a scored attempt is in
+Vis counts each task once, by its latest scored attempt. Tasks with no scored attempt go in
 `unscored_model_tasks`.
 
 [![A scored attempt counts in the attempt pass rate and in pass@k and pass^k. The latest scored attempt of each task gives the pass rate and the strict pass rate. An unscored task counts as failed only in the strict pass rate.](assets/diagrams/evals-scoring.svg)](assets/diagrams/evals-scoring.svg)
 
 ## How a trial is isolated
 
-`HostEnvironment` gives each trial these limits, so the agent cannot read the answer from the grader
-or change the evidence:
+`HostEnvironment` keeps the grader and its evidence out of the agent's reach:
 
-- **The jail is on.** Each trial runs inside the [process jail](jail.md). The agent can read and
-  write the workspace and the trial folders of Harbor. It cannot read your home folder or other
-  projects.
-- **The `.vis/` folder is private.** `HostEnvironment` writes `.vis/config.yml` in the workspace.
-  That file denies all reads of `.vis/` by the agent. Extension code and the grader run outside
-  the jail, so they can still read `.vis/extensions/` and write `.vis/calls/`.
-- **Git does not show `.vis/`.** `HostEnvironment` adds `/.vis/` to `.git/info/exclude` before the
-  first commit. `git show` and `git log` then cannot give the agent a mock or a record.
-- **Only the project configuration applies.** The agent sets `VIS_SOURCES=project`. From `~/.vis`
-  the trial then gets only the providers and their sign-in. It does not get your toggles, rules, MCP
-  servers, or extensions.
+- The [process jail](jail.md) lets the agent read and write the workspace and Harbor trial
+  folders, not your home folder or other projects.
+- `HostEnvironment` writes `.vis/config.yml` to deny agent reads of `.vis/`. Extension code and
+  the grader run outside the jail, so they can read `.vis/extensions/` and write `.vis/calls/`.
+- `HostEnvironment` adds `/.vis/` to `.git/info/exclude` before the first commit. The mock and
+  its log stay out of `git show` and `git log`.
+- The agent sets `VIS_SOURCES=project`. The trial uses only providers and sign-in from `~/.vis`,
+  not your toggles, rules, MCP servers, or extensions.
 
-`HostEnvironment` owns `.vis/config.yml`, so a task must not put its own copy in the workspace.
-[Step 3](#step-3-check-the-tasks) refuses such a task.
+Do not seed `.vis/config.yml`. `HostEnvironment` owns that file, and the [task
+check](#step-3-check-the-tasks) rejects a task that includes it.
 
-Change these limits only to find the cause of a failure. A result with one of these options does
-not compare with a normal round.
+Use these options only to diagnose a failure. Do not compare the result with a normal round.
 
 | Option | Effect |
 |---|---|
-| `--ek jail=false` | Runs the trial without the process jail. Then only the Vis file tools deny `.vis/`. |
-| `--ak global_config=true` | Reads all of `~/.vis`, also your extensions and rules. |
+| `--ek jail=false` | Disables the process jail. Only the Vis file tools deny access to `.vis/`. |
+| `--ak global_config=true` | Reads all of `~/.vis`, including your extensions and rules. |
 
 ## Scores and intervals
 
-The report gives three pass rates:
+The three pass rates answer different questions:
 
 | Rate | What it counts |
 |---|---|
-| Pass rate | Solved tasks out of scored tasks, by the latest attempt of each task. |
-| Strict pass rate | Solved tasks out of all dataset tasks. An unscored, unattempted or GPU task counts as failed. |
-| Attempt pass rate | Solved attempts out of all scored attempts. The attempts of one task form one cluster. |
+| Pass rate | Solved tasks out of scored tasks, by the latest scored attempt for each task. |
+| Strict pass rate | Solved tasks out of all dataset tasks. Unscored, unattempted, and GPU tasks count as failures. |
+| Attempt pass rate | Solved attempts out of scored attempts. Attempts at the same task form one cluster. |
 
-Each rate has a 95% interval. A small round has a wide interval. The report also gives
-`detectable_change_points`. A second round of the same size, on other tasks, detects a rise or a
-fall of this size with about 80% power. A comparison on the same tasks detects a smaller change, as
-[Plan the number of tasks](#plan-the-number-of-tasks) shows.
+Each rate has a 95% interval, which widens for small rounds. For another round of the same size
+on different tasks, `detectable_change_points` gives the rise or fall detectable with about 80%
+power. You can [detect a smaller change on the same tasks](#plan-the-number-of-tasks).
 
-The attempts of one task are not independent, so the attempt interval uses clustered standard
-errors. More attempts make each task result less noisy, but they do not replace more tasks.
+Attempts at the same task are not independent, so the attempt interval uses clustered standard
+errors. Repeating an attempt reduces noise for that task. It does not replace adding tasks.
 
-Cost values use metered API prices, not subscription charges.
+Costs use metered API prices, not subscription charges.
 
 ### Repeated attempts
 
-When each task has more than one attempt, the report gives two rates for each k from 1 to the
-number of attempts:
+If each task has multiple attempts, the report gives both rates for each k from 1 to the attempt
+count:
 
-| Rate | The question that it answers |
+| Rate | What it measures |
 |---|---|
-| pass@k | Does the agent solve the task in at least one of k attempts? |
-| pass^k | Does the agent solve the task in all k attempts? |
+| pass@k | The chance that the agent solves a task in at least one of k attempts. |
+| pass^k | The chance that the agent solves a task in all k attempts. |
 
-Vis estimates both from all attempts of a task, also when a task has more than k attempts. A task
-with n attempts and c solved attempts gives these values. The report shows the mean over the tasks.
+Vis uses every attempt, even if a task has more than k. It applies these formulas to a task with
+n attempts and c passes, then reports the mean across tasks:
 
 ```text
 pass@k = 1 - C(n - c, k) / C(n, k)
 pass^k = C(c, k) / C(n, k)
 ```
 
-`C(n, k)` is the number of ways to choose k attempts from n. For example, a task that solved 2
-of 4 attempts has pass@2 = 1 - 1/6 = 83% and pass^2 = 1/6 = 17%.
+`C(n, k)` counts the ways to choose k from n. For 2 passes in 4 attempts, pass@2 = 1 - 1/6 = 83%
+and pass^2 = 1/6 = 17%. At k = 1, both rates are c divided by n.
 
-- At k = 1, both rates are c / n.
-- pass@k goes up with k, and pass^k goes down. A large gap shows an agent that is not
-  consistent.
-- To choose between the two rates, read [Choose the number for your
-  question](#choose-the-number-for-your-question).
-
-`unstable_tasks` lists the tasks with both solved and failed attempts. Read them first.
+As k rises, pass@k rises and pass^k falls. A wide gap shows that results vary across attempts.
+Read the tasks in `unstable_tasks` first. They have both passes and failures. To pick a rate,
+[match the number to your question](#choose-the-number-for-your-question).
 
 ## Failure causes
 
-The diagnosis sorts the failed tasks by cause, with the largest cause first. Each attempt gets one
-outcome, then one cause:
+Vis assigns each attempt one outcome and one cause. The diagnosis lists the most frequent cause
+first.
 
 | Cause | When it applies |
 |---|---|
-| `dead_tools` | The attempt repeated one error until its end, for example a lost sandbox. |
-| `agent_errors` | Harbor reported an exception, or the trajectory ended with an error. The outcome is `agent_error:<type>`. |
+| `dead_tools` | The attempt repeated an error until it ended, such as a lost sandbox. |
+| `agent_errors` | Harbor reported an exception or the trajectory ended in an error. The outcome is `agent_error:<type>`. |
 | `agent_timeouts` | The attempt reached the agent time limit. |
-| `early_stops` | The agent finished by itself and failed the tests, after at most 25% of its time limit. |
+| `early_stops` | The agent stopped on its own within 25% of its time limit and failed the tests. |
 | `unscored` | The attempt ended without a verifier result. |
 | `other` | The agent used its time and failed the tests. |
 
-The diagnosis also lists near misses. A near miss is a failed task that passed at least 80% of
-its verifier tests. Rewards are all or nothing, so a near miss scores zero. Read its trajectory
-first.
+A near miss passes at least 80% of verifier tests but fails the task. The reward is all or
+nothing, so a near miss scores zero. Read those trajectories first.
 
 ## Check the causes with labels
 
-The causes come from rules, and a rule can be wrong. To check them, a person reads failed attempts
-and gives each one a cause, a label. Save the labels with
-[`save_label`](evals-api.md#check-the-labels), or write `labels.json` in the job folder:
+To see if the rules identify the right causes, have a person label failed attempts before they
+read the automatic causes. A model cannot add labels. Save the labels with [
+`save_label`](evals-api.md#check-the-labels), or write `labels.json` in the job folder:
 
 ```json
 {
@@ -903,102 +826,94 @@ and gives each one a cause, a label. Save the labels with
 }
 ```
 
-Vis then compares the labels with the automatic causes. It gives two measures that correct for
-agreement by chance:
+Vis reports two measures that account for chance agreement. Cohen's kappa compares two raters,
+here the rules and one person. Krippendorff's alpha also handles more than two raters and
+missing values.
 
-- **Cohen's kappa** compares two raters, here the rules and the person.
-- **Krippendorff's alpha** also accepts more than two raters and missing values.
-
-| Labels and kappa | What it means |
+| Labels and kappa | What to do |
 |---|---|
-| Fewer than 30 labels | The kappa is not stable yet. Label more failed attempts. |
-| Kappa below 0.6 | Do not trust the automatic causes. Correct the rules first. |
-| Kappa from 0.6 to 0.8 | Use the causes with a review. Read the disagreements first. |
-| Kappa 0.8 or more | You can use the causes without a review. |
-
-Only a person can add a label. Label each attempt before you read its automatic cause, or the
-cause suggests the label.
+| Fewer than 30 labels | Label more failed attempts. Kappa is not stable yet. |
+| Kappa below 0.6 | Fix the rules before you trust the causes. |
+| Kappa from 0.6 to 0.8 | Use the causes with human review. Read the disagreements before you act on a finding. |
+| Kappa 0.8 or more | Use the causes without a review. |
 
 ### Check a judge
 
-A judge is a model that reads trajectories. It sorts each failed trial into a stage:
-`understand`, `write`, `verify` or `other`. Run it with three samples for each trial:
+A judge is a model that reads trajectories. Its stage for each failed trial is `understand`,
+`write`, `verify`, or `other`. Start with three samples per trial:
 
 ```bash
 python -m blockether.vis.evals.judge jobs/first --provider P --model M --samples 3
 ```
 
-The judge writes `judge_stages.json` in a new job folder under `jobs/vis-judge/`. Give that folder
-to the report:
+The judge writes `judge_stages.json` in a new job folder under `jobs/vis-judge/`. Give the
+report that folder:
 
 ```bash
 python -m blockether.vis.evals.report jobs/first --judge jobs/vis-judge/judge-20260102-000000
 ```
 
-The report then gives two checks:
+Check agreement in two ways:
 
-- **The sample agreement** is the share of trials where all samples give the same stage. Its
-  alpha corrects it for chance. Correct the rubric of a judge that disagrees with itself before you
-  compare it with people.
-- **The stage labels** compare the judge with a person. Save them in `stage-labels.json` in the
-  judge folder with `save_stage_label`, or write the file, for example
+- Sample agreement is the share of trials where all samples pick the same stage. Alpha accounts
+  for chance agreement. If the judge disagrees with itself, fix the rubric before you compare it
+  with people.
+- Stage labels compare the judge with a person. Use `save_stage_label` or write
+  `stage-labels.json` in the judge folder, such as
   `{"add-function__AbC123": {"stage": "write"}}`.
 
-| Krippendorff's alpha | What it means |
+| Krippendorff's alpha | What to do |
 |---|---|
-| Below 0.667 | The samples disagree too much. Make the rubric clearer before you use them. |
-| From 0.667 to 0.8 | Use the results only for tentative conclusions. Read the trials where the samples differ. |
-| 0.8 or more | You can use the stages of the judge. |
+| Below 0.667 | Make the rubric clearer before you use the samples. They disagree too often. |
+| From 0.667 to 0.8 | Read the trials where samples differ. Treat the results as tentative. |
+| 0.8 or more | Use the stages that the judge assigns. |
 
 ## Compare two runs
 
-A comparison pairs the cases that both runs scored. A case is one task with one agent and one
-model. The comparison gives the difference in points with a 95% interval and a verdict:
+Vis pairs cases that both runs scored. A case is one task with one agent and one model. The
+report gives the difference in points and its 95% interval. Without a margin, the verdict is
+`better` or `worse` if the interval excludes zero, and `no measurable difference` otherwise.
 
-- `better` or `worse` when the interval excludes zero.
-- `no measurable difference` in all other cases.
-
-A result without a clear change means that the runs are the same, or that the round is too small to
-show a change. To tell the two apart, give `margin_points`, the smallest change that matters to you.
-The verdict then compares the interval with the margin:
+An interval that includes zero does not tell you if the runs are the same or if you need more
+cases. Set `margin_points` to the smallest change that would matter, above 0 and at most 100.
+Omit `margin_points` if you do not want a margin.
 
 | Verdict | The 95% interval | What it means |
 |---|---|---|
-| `better` | Is above zero. | The candidate is better. |
-| `worse` | Is below zero. | The candidate is worse. |
-| `equivalent` | Is inside the margin on both sides. | No change that matters exists in either direction. |
-| `not worse` | Starts above the negative margin. | The candidate loses less than the margin. It can be better. |
-| `not better` | Ends below the margin and reaches the negative margin. | The candidate gains less than the margin. It can be worse. |
-| `inconclusive` | Reaches both sides of the margin. | The round is too small for a decision. |
+| `better` | Lies above zero. | The candidate is better. |
+| `worse` | Lies below zero. | The candidate is worse. |
+| `equivalent` | Fits between the two margins. | Neither the gain nor the loss is large enough to matter. |
+| `not worse` | Starts above the negative margin. | A loss would be smaller than the margin. The candidate could be better. |
+| `not better` | Ends below the positive margin and reaches the negative margin. | A gain would be smaller than the margin. The candidate could be worse. |
+| `inconclusive` | Reaches both margins. | Add cases before you decide. |
 
-The margin must be above 0 and at most 100. For no margin, leave out `margin_points`. The verdict
-uses the 95% two-sided interval before rounding. A classic equivalence test (TOST) uses a 90%
-interval. The 95% interval is wider, so `equivalent` and `not worse` need about 27% more cases.
+Vis uses the unrounded, two-sided 95% interval. A classic equivalence test, TOST, uses a
+narrower 90% interval, so Vis needs about 27% more cases for `equivalent` or `not worse`.
 
-A `better` or `worse` verdict does not depend on the margin. When the change is, or can be,
-smaller than the margin, a caveat says so:
+The margin does not change a `better` or `worse` verdict. It adds a caveat if the change is or
+could be smaller than the margin:
 
 | Verdict | The 95% interval | Caveat |
 |---|---|---|
-| `better` | Ends below the margin. | The gain is real, but smaller than the margin. |
-| `better` | Starts below the margin. | The gain is real, but it can be smaller than the margin. |
-| `worse` | Starts above the negative margin. | The loss is real, but smaller than the margin. |
-| `worse` | Ends above the negative margin. | The loss is real, but it can be smaller than the margin. |
+| `better` | Ends below the margin. | The gain is smaller than the margin. |
+| `better` | Starts below the margin. | The gain could be smaller than the margin. |
+| `worse` | Starts above the negative margin. | The loss is smaller than the margin. |
+| `worse` | Ends above the negative margin. | The loss could be smaller than the margin. |
 
-The comparison also gives an exact McNemar test for each route, and lists the cases that became
-better or worse. The interval decides the verdict. The exact test is stricter. When the verdict is
-`better` or `worse` and the exact test gives p = 0.05 or more, a caveat says so. Treat that
-verdict as likely, not as proved, and add cases.
+The comparison lists which cases got better or worse and gives an exact McNemar test for each
+route. The interval decides the verdict, but the exact test is stricter. If the verdict is
+`better` or `worse` and p is 0.05 or more, the report adds a caveat. Treat the change as likely
+and add cases before you rely on it.
 
-When the two runs share no case but each run used one route, Vis pairs the cases by task. A
-caveat then names the parts that differ: the agent, the model, or both. When both differ, you
-cannot tell which part made the difference.
+If the runs have no cases in common but each used one route, Vis pairs by task. A caveat says
+whether the agent, the model, or both differ. If both differ, the comparison cannot separate
+their effects.
 
 ## Leaderboard position
 
-Vis reads a public board from Harbor Hub, for example Terminal-Bench 4.0.0. It places your round
-on the board by its pass rate and its strict pass rate, each with a range of possible ranks. The
-position also lists caveats, for example when the board rows ran more trials for each task.
+Vis finds where a round ranks on a public Harbor Hub board such as Terminal-Bench 4.0.0. It
+gives a range of possible ranks for both the pass rate and the strict pass rate. It lists
+caveats, such as board entries with more trials per task.
 
 ## Decide from the results
 
@@ -1006,69 +921,66 @@ position also lists caveats, for example when the board rows ran more trials for
 
 | Your question | Use | Do not use |
 |---|---|---|
-| How good is the agent on these tasks? | The pass rate and its 95% interval. | The rate without its interval. |
-| How good is it on the full benchmark? | The strict pass rate. | The pass rate. It leaves out the unscored tasks. |
-| Is the agent consistent? | pass^k and `unstable_tasks`. | pass@k. A second attempt hides the first failure. |
+| How good is the agent on these tasks? | The pass rate and its 95% interval. | The rate alone. |
+| How good is it on the full benchmark? | The strict pass rate. | The pass rate, which omits unscored tasks. |
+| Is the agent consistent? | pass^k and `unstable_tasks`. | pass@k, which can hide a failure in one attempt. |
 | Can a person pick the best of k results? | pass@k. | pass^k. |
-| Must each run of an automation succeed? | pass^k. | pass@k. |
-| Did my change help? | The verdict of a paired comparison on the same tasks. | Two separate pass rates. Their intervals can overlap when a paired comparison shows a change. |
-| Is the change worth its cost? | The verdict with `margin_points`, and the total cost of both rounds on the paired tasks. | The verdict alone, or the cost for each solved task. |
-| Where must I improve the agent? | The largest failure cause, the near misses and the unstable tasks. | One failed trial. |
-| Are the failure causes correct? | Cohen's kappa over at least 30 labels. | The causes without labels. |
-| Is a judge reliable? | Krippendorff's alpha of its samples, then of its stage labels. | One judge sample. |
-| Where does the agent rank on a public board? | The leaderboard position with its rank range. | One rank. |
+| Must every automation run succeed? | pass^k. | pass@k. |
+| Did my change help? | A paired comparison on the same tasks. | Separate pass rates. Their intervals can overlap even when the paired comparison shows a change. |
+| Is the change worth the cost? | The verdict with `margin_points` and the total cost of each round on the paired tasks. | The verdict alone or the cost per solved task. |
+| What should I fix first? | The most frequent failure cause, near misses, and unstable tasks. | A single failed trial. |
+| Are the failure causes correct? | Cohen's kappa with at least 30 labels. | Causes without labels. |
+| Is a judge reliable? | Krippendorff's alpha, first for samples and then for stage labels. | One judge sample. |
+| Where does the agent rank on a public board? | The leaderboard position and rank range. | One rank. |
 
 ### Ignore a number in these cases
 
-- **The interval is wider than the change that you look for.** A round of 16 tasks cannot show a
-  10-point change. Add tasks first.
-- **A caveat says that the agents and the models differ.** You cannot tell which part made the
-  difference. Change one part at a time. A caveat that names one part points to that part only
-  when all other settings are the same.
-- **A caveat says that the exact test does not confirm the verdict.** Treat the verdict as likely,
-  and run more cases before you depend on it.
-- **Cases ran on one side only.** The comparison leaves them out. Check that they are not the
-  hard tasks.
-- **Many tasks are unscored.** The pass rate then counts fewer tasks than you think. Use the strict
-  pass rate, and find why the attempts were not scored.
-- **You changed the agent while you read the failures of the same tasks.** The tasks then measure
-  your fixes, not the agent. Confirm the change on tasks that you did not read.
-- **You compared many candidates and kept the best one.** By chance, about 1 of 20 candidates
-  without a real change passes the 5% level. Run the best candidate again on new tasks.
-- **The two rounds used a different checkout, model version, or task version.** Pin these before
-  both rounds.
+- If the interval exceeds the change you care about, add tasks. For example, 16 tasks cannot
+  show a 10-point change.
+- If both the agent and the model differ, change one at a time. If only one differs, the caveat
+  points to that part only when the other settings match.
+- If the exact test does not confirm the verdict, treat the change as likely. Run more cases
+  before you depend on it.
+- If cases ran on only one side, the comparison excludes them. Check that you did not leave out
+  the hard cases.
+- If many tasks are unscored, use the strict pass rate. Find out why the attempts were not
+  scored.
+- If you changed the agent after you read the failures, those tasks measure your fixes. Confirm
+  the change on tasks you did not read.
+- If you chose the best of many candidates, confirm it on new tasks. About 1 in 20 candidates
+  without a real change passes the 5% level by chance.
+- If the rounds differ in a checkout, model version, or task version that you meant to keep,
+  do not rely on the result. Pin the intended versions before either round runs.
 
 ### Decide on a change
 
-Choose the margin before the rounds run, not after you see the result. Use the smallest change
-in points that changes your decision, for example 5 points. Then find the verdict and the cost of
-the candidate in this table:
+Before you run either round, choose the smallest gain or loss that would change your decision,
+such as 5 points. Use the verdict and the candidate's cost to decide:
 
 | Verdict | The candidate costs less | It costs the same | It costs more |
 |---|---|---|---|
-| `better` | Adopt it. | Adopt it. | Adopt it when the gain is worth the cost. |
-| `better`, and the gain can be smaller than the margin | Adopt it. | Adopt it. | Adopt it when the low end of the interval is worth the cost. Else add cases. |
-| `better`, and the gain is smaller than the margin | Adopt it. | Adopt it when it has other benefits. | Keep the baseline. |
-| `equivalent` | Adopt it. | Keep either. Prefer the simpler one. | Keep the baseline. |
-| `not worse` | Adopt it. | Adopt it when it has other benefits. | Add cases. |
-| `not better` | Adopt it only when you accept a loss down to the low end of the interval. | Keep the baseline. | Keep the baseline. |
+| `better` | Adopt it. | Adopt it. | Adopt it if the gain is worth the cost. |
+| `better`, and the gain can be smaller than the margin | Adopt it. | Adopt it. | Adopt it if the low end of the interval is worth the cost. Otherwise, add cases. |
+| `better`, and the gain is smaller than the margin | Adopt it. | Adopt it if it has other benefits. | Keep the baseline. |
+| `equivalent` | Adopt it. | Keep the simpler one, or either if neither is simpler. | Keep the baseline. |
+| `not worse` | Adopt it. | Adopt it if it has other benefits. | Add cases. |
+| `not better` | Adopt it only if you accept a loss down to the low end of the interval. | Keep the baseline. | Keep the baseline. |
 | `inconclusive` or `no measurable difference` | Add cases. | Add cases. | Add cases. |
 | `worse`, and the loss can be smaller than the margin | Add cases. | Keep the baseline. | Keep the baseline. |
-| `worse`, and the loss is smaller than the margin | Adopt it only when you accept that loss. | Keep the baseline. | Keep the baseline. |
+| `worse`, and the loss is smaller than the margin | Adopt it only if you accept the loss. | Keep the baseline. | Keep the baseline. |
 | `worse` | Keep the baseline. | Keep the baseline. | Keep the baseline. |
 
-To add cases, run more tasks on both sides. [Plan the number of tasks](#plan-the-number-of-tasks)
-shows how many you need. Before you adopt a `better` verdict that the exact test does not
-confirm, run the candidate again on new tasks.
+To add cases, run more tasks on both sides. [Estimate how many tasks you
+need](#plan-the-number-of-tasks). If the exact test does not confirm a `better` verdict, run the
+candidate on new tasks before you adopt it.
 
-Compare the total cost of both rounds on the paired tasks. Do not use the cost for each solved
-task. A candidate that solves more tasks gets a lower cost for each solved task, also when it
-costs more in total.
+Compare total costs on the paired tasks. Cost per solved task can drop when a candidate solves
+more tasks, even if its total cost rises.
 
 ### Plan the number of tasks
 
-Choose the number of tasks before the rounds, from the smallest change that you want to see. The
-table gives the change in points that shows with about 80% power, with one attempt for each task:
+Before the rounds, choose the smallest change you want to detect. These are the changes in
+points you can detect with about 80% power, with one attempt per task:
 
 | Tasks | Same tasks, 20% of results change | Same tasks, 40% of results change | Other tasks, at a 50% pass rate |
 |---|---|---|---|
@@ -1080,47 +992,46 @@ table gives the change in points that shows with about 80% power, with one attem
 | 200 | 8.9 | 12.5 | 13.9 |
 | 400 | 6.3 | 8.8 | 9.9 |
 
-The share of results that change is the share of tasks with a different result in the two
-rounds. A small, targeted change moves few tasks, so the first column applies. In a comparison,
-`detectable_change_points` gives this value for your own cases. With 12 tasks, whole tasks cannot
-give 20% and 40%. That row uses 2 and 5 changed tasks.
+Count a task as changed if it passed in one round and failed in the other. For a change that
+affects few tasks, use the 20% column. The 12-task row uses 2 and 5 changed tasks because 20%
+and 40% would give fractions of a task. In your report, use `detectable_change_points` for your
+own cases.
 
-- More attempts for each task make the change smaller. With 30 tasks, 3 attempts show about 20
-  points, and 1 attempt about 30 points.
-- A 5-point change needs about 170 tasks when 5% of results change. It needs about 320 tasks at
-  10% and 630 tasks at 20%.
-- With a small task set, look only for large changes. Or use `margin_points` to show that a
-  cheaper change does no harm.
+- More attempts help you detect smaller changes. With 30 tasks, 3 attempts can show about 20
+  points, while 1 attempt can show about 30 points.
+- To detect a 5-point change, plan about 170 tasks if 5% of results change, 320 at 10%, and 630
+  at 20%.
+- With few tasks, look for large changes. Or use `margin_points` to test whether a cheaper
+  option does no harm.
 
 ### How Vis checks these statistics
 
-Vis tests each statistic against published reference values. It also tests the claims of this
-page, with exact sums over the binomial distribution or with seeded simulations. The tests are
-in `packages/vis-agent/tests/test_evals_stats.py` and `test_evals_compare.py`.
+Vis checks each statistic against published values. Tests use exact sums over the binomial
+distribution or seeded simulations. See `packages/vis-agent/tests/test_evals_stats.py` and
+`test_evals_compare.py`.
 
 | Claim | Measured result |
 |---|---|
-| A 95% Wilson interval covers the true pass rate 95% of the time. | The mean coverage is 94.6% to 95.4% for 10, 30 and 100 runs. For true rates from 5% to 95%, it is never below 89%. Near 0% or 100%, it can fall to about 84%. |
-| The cluster interval stays correct with repeated attempts. | 93% to 96% for 16 to 100 tasks with 2 to 5 attempts. A Wilson interval over all attempts covers only 70% to 89%. |
-| Without a true change, a comparison rarely gives `better` or `worse`. | 5% to 7% of comparisons for 12 to 80 tasks with one attempt. About 3% with 3 attempts. |
-| The exact McNemar test gives a false alarm at most 5% of the time. | At most 5.0% for 1 to 80 changed cases, and 2% to 5% for 68 of them. It is strict, so it misses some real changes. |
-| A true change of `detectable_change_points` shows with about 80% power. | 83% in a comparison of 40 tasks. In the report, 80% to 83% for a rise and for a fall. |
-| pass@k and pass^k have no bias. | Their mean over all possible results is equal to the true value. |
+| A 95% Wilson interval covers the true pass rate 95% of the time. | Mean coverage is 94.6% to 95.4% for 10, 30, and 100 runs. For true rates of 5% to 95%, coverage stays at or above 89%. Near 0% or 100%, it can fall to about 84%. |
+| The cluster interval stays correct with repeated attempts. | Coverage is 93% to 96% for 16 to 100 tasks with 2 to 5 attempts. A Wilson interval across all attempts covers only 70% to 89%. |
+| Without a true change, a comparison rarely gives `better` or `worse`. | 5% to 7% of comparisons for 12 to 80 tasks with one attempt, or about 3% with 3 attempts. |
+| The exact McNemar test gives a false alarm at most 5% of the time. | At most 5.0% for 1 to 80 changed cases, and 2% to 5% for 68 of them. The strict test misses some real changes. |
+| A true change of `detectable_change_points` shows with about 80% power. | 83% in a comparison of 40 tasks. The tests measured 80% to 83% power for both a rise and a fall at the change given in the report. |
+| pass@k and pass^k have no bias. | The mean over all possible results equals the true value. |
 | A candidate that is worse by the margin is rarely `not worse`. | 2% to 4% of comparisons with 60 and 200 tasks. |
 | Benjamini-Hochberg q-values control the false discoveries. | 8% false discoveries at q ≤ 0.1. |
 
-`detectable_change_points` uses a normal approximation, and the report check shows where the
-approximation gives less power. The value is the larger change of a rise and a fall. With the
-smaller change, a fall at a pass rate of 75% showed with only 58% power.
+`detectable_change_points` uses a normal approximation. The report check shows where that
+approximation gives less power. The value takes the larger of the detectable rise and fall. At a
+75% pass rate, a fall at the smaller change showed with only 58% power.
 
-The failure causes, the near-miss limit, and the judge rubric are rules, not statistics, so no
-simulation proves them. Check them on your own tasks with [labels](#check-the-causes-with-labels).
+Simulations cannot prove that the failure causes, near-miss threshold, or judge rubric fit your
+tasks. Check those rules against [human labels](#check-the-causes-with-labels).
 
 ### Example: decide on 12 tasks
 
-Two agents, pi and codex, ran the same 12 tasks with the same model. pi solved 3 tasks and codex
-solved 8. The rounds cost 2.82 USD and 5.46 USD. A comparison with `margin_points=10` returns
-these fields:
+Two agents, pi and codex, ran the same 12 tasks with `gpt-6.1-sol`. Pi solved 3 tasks for 2.82
+USD. Codex solved 8 for 5.46 USD. The comparison used `margin_points=10`:
 
 | Field | Value |
 |---|---|
@@ -1131,59 +1042,49 @@ these fields:
 | `p_value` | 0.0625 |
 | `detectable_change_points` | 41.1 |
 
-It also returns three caveats:
+Use the caveats to decide what to test next:
 
-- The sides used different agents, pi and codex, with the same model gpt-6.1-sol.
-- The interval says better, but the exact test gives p = 0.062. Confirm the change with more cases.
-- The gain is real, but it can be smaller than the margin of 10 points.
-
-Read the result in this order:
-
-1. Only the agent differs as a route part. Other settings, such as the output budget, were not
-   identical. So the result points to the agent setup, not to the agent alone.
-2. The gain can be as small as 7 points, which is below the margin.
-3. codex costs 1.9 times more on the same tasks. The table says to adopt it only when a 7-point gain
-   is worth 2.64 USD more for each 12 tasks.
-4. The exact test does not confirm the verdict, and only a change of 41 points or more shows
-   reliably on 12 tasks. Run a second, larger round before you adopt codex.
+1. The route differs only by agent, but other settings differed too, such as the output budget.
+   You cannot attribute the gain to the agent alone.
+2. The gain could be only 7 points, less than the 10-point margin. Codex costs 1.9 times as
+   much. Adopt it only if 7 points are worth 2.64 USD more per 12 tasks.
+3. The exact test gives p = 0.0625, so it does not confirm the verdict. On 12 tasks, only a
+   change of 41 points or more shows reliably. Run a larger round before you adopt codex.
 
 ## Improve an agent with evaluations
 
-You, or an agent that reads this page, can improve Vis in a loop. Each loop tests one change.
+Test one change at a time. You can follow these steps yourself or give them to an agent.
 
-Set a stop rule before the first loop. For example, stop after five changes, or after three
-changes in a row without a `better` verdict. One `worse` verdict is not a reason to stop. Do not
-run the same comparison again until it gives `better`. Each new run is another chance of a false
-verdict.
+Before the first run, set a stop rule. For example, stop after five changes or three in a row
+without a `better` verdict. One `worse` verdict is not a reason to stop on its own. Do not repeat a comparison
+to get a `better` verdict. Each rerun adds a chance of a false verdict.
 
-1. **Freeze the code.** Run from a copy of one commit, for example a `git archive` export. A
-   shared checkout can change while the rounds run.
-2. **Split the tasks.** Read failures only in a development set. Keep a held-out set that you
-   never read. Size it with [Plan the number of tasks](#plan-the-number-of-tasks), so that the
-   margin can show.
-3. **Run the baseline.** Run the development set with a pinned model and the same limits for each
-   task. [Report the round](#report-the-round).
-4. **Find the largest cause.** Read the failure causes, the near misses, and `unstable_tasks`.
-   [Check the causes with labels](#check-the-causes-with-labels) before you trust them. Without
-   labels, treat each cause as a hypothesis, not as a fact.
-5. **Make one change.** Change one prompt rule, tool, or default. Write down the expected effect
-   and the margin before you run. Choose the margin from your decision, not from the task count.
-   When the margin is smaller than the change that your task count can show in
-   [Plan the number of tasks](#plan-the-number-of-tasks), add tasks first.
-6. **Run the candidate.** Use the same tasks, model, attempts, and limits as the baseline.
-7. **Compare with the margin.** Use `compare_cases` or the [comparison
-   API](evals-api.md#compare-two-runs). Choose the action from the [decision
-   table](#decide-on-a-change). A kept change becomes the new baseline.
-8. **Repeat steps 4 to 7** until the stop rule ends the loop. A rejected change is a normal
-   result. Record it and try the next cause.
-9. **Confirm on the held-out set once.** Run the first baseline and the final candidate on the
-   held-out tasks. The result agrees when the verdict is `better`. A change that only needs to do
-   no harm, such as a cheaper default, also agrees at `not worse`. Keep the changes only when the
-   result agrees.
-10. **Record the result.** Keep the round names, the commit, the verdict, the interval, and the
-    cost. Record a rejected change too.
+1. Copy one commit, for example with `git archive`. Use the copy so a shared checkout cannot
+   change during a run.
+2. Split the tasks into a development set and a held-out set. Read failures only in the
+   development set. Do not inspect the held-out tasks or their results before step 9.
+   [Size the held-out set](#plan-the-number-of-tasks) to detect the margin.
+3. Run the development set with a pinned model and the same limits per task. [Report the
+   baseline](#report-the-round).
+4. Read the largest failure causes, near misses, and `unstable_tasks`. [Check the causes with
+   labels](#check-the-causes-with-labels). Without labels, treat each cause as a hypothesis.
+5. Change one prompt rule, tool, or default. Write down the expected effect and the margin
+   before the run. Base the margin on your decision, not your task count. If too few tasks can
+   show the change, [add tasks](#plan-the-number-of-tasks) first.
+6. Run the candidate on the same tasks, with the same model, attempts, and limits.
+7. Compare with the margin using `compare_cases` or the [comparison
+   API](evals-api.md#compare-two-runs). Use the [decision table](#decide-on-a-change). If you
+   keep the change, promote the candidate to baseline.
+8. Repeat steps 4 to 7 until the stop rule applies. Record rejected changes and try the next
+   cause.
+9. Run the first baseline and the final candidate on the held-out set once. Keep the changes
+   only if the verdict is `better`. For a change that only needs to do no harm, such as a
+   cheaper default, `not worse` also confirms it.
+10. Record the round names, commit, verdict, interval, and cost for accepted and rejected
+    changes.
 
-After step 9, the held-out set is no longer unseen. Make a new held-out set for the next loop.
+After step 9, use a new held-out set for the next round of changes. You have already seen the
+results of this one.
 
 ## References
 
@@ -1193,7 +1094,8 @@ After step 9, the held-out set is no longer unseen. Make a new held-out set for 
 - Anthropic, [Define success criteria and build
   evaluations](https://docs.claude.com/en/docs/test-and-evaluate/develop-tests): automatic
   grading and rubrics for model judges.
-- Evan Miller, [Adding error bars to evals](https://www.anthropic.com/research/statistical-approach-to-model-evals)
+- Evan Miller, [Adding error bars to
+  evals](https://www.anthropic.com/research/statistical-approach-to-model-evals)
   ([arXiv:2411.00640](https://arxiv.org/abs/2411.00640)): intervals, clustered errors, paired
   comparisons and power.
 - Donald Schuirmann, *Journal of Pharmacokinetics and Biopharmaceutics* 15, 1987: the two
@@ -1217,9 +1119,8 @@ After step 9, the held-out set is no longer unseen. Make a new held-out set for 
 
 ## See also
 
-- To write, run, score, diagnose, and compare from Python or HTTP, read
-  [Evaluations API](evals-api.md).
+- To run evaluations from Python or HTTP, read [Evaluations API](evals-api.md).
 - To install the SDK and read one run with its trajectory, read [Python SDK](python-sdk.md).
-- To follow one task while it runs, read [Sessions](sessions.md).
-- For tasks, jobs, verifiers, and the ATIF trajectory format, read the
-  [Harbor documentation](https://docs.harborframework.com/).
+- To follow a task while it runs, read [Sessions](sessions.md).
+- To look up tasks, jobs, verifiers, or ATIF trajectories, read the [Harbor
+  documentation](https://docs.harborframework.com/).

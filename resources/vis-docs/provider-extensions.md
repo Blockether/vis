@@ -1,8 +1,8 @@
 # Provider extensions
 
-A provider extension connects Vis to an LLM provider that needs a custom sign-in or its own
-model list. Register the provider with `ext.provider`, and Vis offers its models next to the
-built-in providers.
+A provider extension adds an LLM provider that has its own sign-in or model list. Register it with
+`ext.provider` so Vis can offer its models alongside the built-in providers. If the service needs
+only an endpoint and an API key, [configure it instead](configuration.md#providers-and-models).
 
 ## When to use
 
@@ -20,12 +20,12 @@ If your service needs only an endpoint and an API key, no extension is necessary
 
 ## Before you start
 
-The example needs no external Python package. Replace its placeholder endpoint and model names
-with a service that you are authorized to use.
+Use a service you have permission to access. Replace the example endpoint and model names with
+its own. You don't need an external Python package.
 
 ## Declare and load a provider
 
-1. Save this entry as `.vis/extensions/example_provider.py` in your project.
+1. Save this entry as `.vis/extensions/example_provider.py` in your project:
 
 ```python
 import os
@@ -61,14 +61,9 @@ def credential() -> ProviderCredential | None:
     return ProviderCredential(token) if token else None
 ```
 
-2. Supply `EXAMPLE_API_KEY` in the environment configuration of the project, a local `.env`
-   file, or the startup environment of the gateway. Do not commit the value. Read [environment
-   resolution](extension-api.md#environment).
-3. Start Vis in that project or run `/reload`. Then run `vis-agent providers status example` in
-   the terminal. The status callback reports that a credential is present. It does not prove
-   that the service accepts the key.
-4. Add `example` through **Add provider** or the `providers` configuration. Select the real
-   model name. Send a request to check the connection.
+2. Set `EXAMPLE_API_KEY` in the project environment, a local `.env`, or the gateway's startup environment. Do not commit the value. See [when Vis resolves environment variables](extension-api.md#environment).
+3. Start Vis in the project or run `/reload`. Run `vis-agent providers status example` in the terminal. The result tells you whether a credential is present, not whether the service accepts it.
+4. Add `example` through **Add provider** or the `providers` configuration. Select the real model name. Send a request and check that the selected model returns a response.
 
 ## Records
 
@@ -80,32 +75,32 @@ def credential() -> ProviderCredential | None:
 | `ProviderModel` | `name`, `context`, `is_tool_calls_supported`, `is_vision_supported`, JSON-only `extra` |
 | `ProviderLimits` | `limits` (list of `ProviderLimit`), `rpm`, `tpm`, `note`, `error` |
 
-`api_style` accepts the values that configuration accepts: `anthropic`, `openai`,
-`openai-responses`, `gemini`, and their aliases. Configuration overrides the credential, and the
-credential overrides the preset. A header map replaces the whole field at each level.
+Configuration overrides the credential, which overrides the preset. Vis uses the header map
+from the highest-priority level that supplies one. It does not merge maps. For `api_style`, use `anthropic`, `openai`, `openai-responses`,
+`gemini`, or one of their aliases.
 
-A model can use a different wire format from its provider. For example, a gateway can serve
-Claude models on `/messages` and other models on the Responses API. Put `api_style` in the
-`extra` of that `ProviderModel`, as in `extra={"api_style": "anthropic"}`. It accepts the values
-of the preset. If a value names no wire format, Vis ignores the whole model list from
-`enrich_models_fn`, logs a warning, and keeps the configured models.
+A gateway can serve Claude on `/messages` and other models on the Responses API. Set
+`extra={"api_style": "anthropic"}` on a `ProviderModel` to give the model a different format than
+its provider. The model accepts the same values as the preset. If a format is unknown, Vis logs
+a warning, discards the whole `enrich_models_fn` list, and keeps the configured models.
 
-`ProviderModel.is_vision_supported` works like `is_vision_supported` on a model in
-[configuration](configuration.md#images):
+`ProviderModel.is_vision_supported` follows the [image setting](configuration.md#images):
 
-- With `True`, Vis sends attached pictures to the model.
-- With `False`, Vis sends a text description of each picture.
-- With `None`, the model catalog decides.
+| Value | What Vis sends |
+| --- | --- |
+| `True` | The attached pictures. |
+| `False` | Text descriptions of the pictures. |
+| `None` | What the model catalog specifies. |
 
-Vis also reads the old names `is_tool_call` and `is_image_input`. Use the new names in new code.
+Vis still reads `is_tool_call` and `is_image_input`. Use `is_tool_calls_supported` and
+`is_vision_supported` in new code.
 
-The `repr` of a record leaves out token fields and header fields. Never log a credential or put
-one in status metadata. A missing credential is `None`, not a record with an empty token.
+A record's `repr` omits tokens and headers. Do not log credentials or add them to status metadata.
+Return `None` when a credential is missing, not a record with an empty token.
 
 ### Model prices
 
-Set the price of a model when your provider bills rates other than the public list prices. Put a
-`pricing` map in the `extra` of `ProviderModel`:
+If your provider charges a different rate from the public price, set `pricing` in `ProviderModel.extra`:
 
 ```python
 from blockether.vis.providers import ProviderModel
@@ -119,36 +114,32 @@ ProviderModel(
 )
 ```
 
-- Give each rate in USD for 1 million tokens.
-- Use the keys `input`, `output`, `cached_input`, `cache_write`, `cache_write_5m`, and
-  `cache_write_1h`.
-- Add `_over_100k`, `_over_200k`, or `_over_272k` to a key for the rate above that prompt size.
+Give rates in USD per 1 million tokens. Use `input`, `output`, `cached_input`, `cache_write`,
+`cache_write_5m`, and `cache_write_1h`. For a rate above a prompt size, add `_over_100k`,
+`_over_200k`, or `_over_272k` to its key.
 
-Vis prices each response with the rates of the provider that served it. Without a `pricing` map,
-Vis uses the built-in price list. A rate that is not a non-negative number stops the model list
-of the provider, and Vis logs a warning.
+Vis prices a response using the provider that served it. Without `pricing`, Vis uses built-in prices.
+If a rate isn't a nonnegative number, Vis rejects the provider's model list and logs a warning.
 
 ## Callbacks
 
 | Callback | Signature | Purpose |
 | --- | --- | --- |
-| `get_token_fn`, `detect_fn` | `() -> ProviderCredential \| None` | Read a credential. Never start a login. |
-| `refresh_token_fn` | `(rejected: str \| None) -> ProviderCredential \| None` | Renew a token. A zero-argument form also works. |
-| `status_fn` | `() -> ProviderStatus \| None` | Connection state, not quota. |
-| `limits_fn` | `() -> ProviderLimits \| None` | Usage report. |
-| `auth_fn` | `(printer) -> str \| bool \| None` | Interactive login. Print instructions with `printer(line)`. |
-| `auth_prompt_fn` | `() -> Sequence[str] \| str \| None` | Static login guidance. |
+| `get_token_fn`, `detect_fn` | `() -> ProviderCredential \| None` | Read a credential without starting a login. |
+| `refresh_token_fn` | `(rejected: str \| None) -> ProviderCredential \| None` | Renew a token. Also accepts zero arguments. |
+| `status_fn` | `() -> ProviderStatus \| None` | Report connection state, not quota. |
+| `limits_fn` | `() -> ProviderLimits \| None` | Report usage. |
+| `auth_fn` | `(printer) -> str \| bool \| None` | Run an interactive login. Print instructions with `printer(line)`. |
+| `auth_prompt_fn` | `() -> Sequence[str] \| str \| None` | Return static login instructions. |
 | `logout_fn` | `() -> None` | Discard the credential. |
 | `enrich_models_fn` | `(provider, router_opts) -> Sequence[ProviderModel] \| None` | Extend the model list. `None` keeps the defaults. |
-| `on_selected_fn` | `(event) -> None` | Notification after selection. |
+| `on_selected_fn` | `(event) -> None` | Notify after selection. |
 
-Each callback is optional and synchronous. Vis rejects an async function or an invalid signature
-at declaration. An error in a passive callback is logged and gives no result. An authentication
-error goes to the caller.
+Every callback is optional. Vis rejects async callbacks and invalid signatures at declaration.
+If a passive callback fails, Vis logs the error and returns no result. Authentication errors go to the caller.
+Startup, status probes, and limits polling have no session, so do not call `hitl.ask` from them.
 
-Startup, status probes, and limits polling run without a session. Do not use `hitl.ask` there.
-
-Report usage with the limits contract:
+Report usage as `ProviderLimits`:
 
 ```python
 from blockether.vis.providers import ProviderLimit, ProviderLimits, ProviderLimitWindow
@@ -164,13 +155,13 @@ def limits() -> ProviderLimits:
     ])
 ```
 
-`ProviderLimit` also accepts `remaining`, `is_unlimited`, `subject`, and `note`. Inspect the
-result with `vis-agent providers limits <id>`.
+`ProviderLimit` also accepts `remaining`, `is_unlimited`, `subject`, and `note`. Read the report with
+`vis-agent providers limits <id>`.
 
 ## Managed providers
 
-The extension of a managed provider defines the endpoint and the models, and stores the
-credentials outside `state.yml`. Set `is_managed=True`:
+With `is_managed=True`, the extension defines the endpoint and models and stores credentials
+outside `state.yml`:
 
 ```python
 @ext.provider(
@@ -191,47 +182,38 @@ def issued_token() -> ProviderCredential | None:
 
 | | Ordinary provider | Managed |
 | --- | --- | --- |
-| Owner | user configuration | the extension |
-| **Add provider** dialog | listed | never listed |
-| Appears | after configuration | when the extension loads |
-| Authentication | configured flow | runtime credential, or the `auth_fn` of the extension |
-
-To write one, do these steps:
+| Owner | User configuration | Extension |
+| **Add provider** dialog | Listed | Absent |
+| Appears | After configuration | At extension load |
+| Authentication | Configured flow | Runtime credential or extension's `auth_fn` |
 
 1. Supply a `preset` with `default_models`.
-2. Make `get_token_fn()` a passive read. It returns `ProviderCredential(token)`, or `None` when
-   the person is signed out.
-3. If the provider needs a sign-in, supply `auth_fn(printer)`. It completes the interactive
-   flow, stores the credential where `get_token_fn()` reads it, and returns `"ok"` or
-   `"already-authenticated"`.
-4. Keep `status_fn()` and `limits_fn()` passive. Put renewal in `refresh_token_fn()`.
+2. Have `get_token_fn()` return `ProviderCredential(token)` or `None` if the person is signed out. Do not start a sign-in there.
+3. If the service needs sign-in, supply `auth_fn(printer)`. Complete the flow and store the credential where `get_token_fn()` reads it. Return `"ok"` or `"already-authenticated"`.
+4. Keep `status_fn()` and `limits_fn()` passive. Renew only in `refresh_token_fn()`.
 
-A request that finds no usable token runs `auth_fn` one time. Vis then calls `get_token_fn()`
-again and continues the request. Concurrent requests share the flow. Status probes, startup, and
-the model picker never run `auth_fn`.
+If a request has no usable token, Vis runs `auth_fn` once. Concurrent requests share that sign-in.
+Vis then calls `get_token_fn()` again and continues the request. Status probes, startup, and the
+model picker never run `auth_fn`.
 
-Test the explicit path with `vis-agent providers auth <id>`. Test the first-use login with a
-request while you are signed out.
+Test explicit sign-in with `vis-agent providers auth <id>`. To test sign-in on first use, send a
+request while signed out.
 
-A person can also start this login from the row of the provider: **Sign in** in the Companion or
-**Authenticate** in the TUI. Vis runs `auth_fn` on the gateway machine, and the client shows
-each line that `auth_fn` passes to `printer`. Print a fallback sign-in URL for the case where no
-browser opens on that machine.
+To start sign-in from the provider row, choose **Sign in** in Companion or **Authenticate** in the
+TUI. Vis runs `auth_fn` on the gateway machine. The client shows each line the callback passes to `printer`.
+Print a fallback URL in case no browser opens on the gateway machine.
 
 ## Store and renew tokens safely
 
-Many token endpoints issue a new refresh token on each renewal and reject the old one. If your
-extension loses the new token, the next renewal fails and the person must sign in again.
+Many token endpoints issue a new refresh token on renewal and reject the old one. If you lose
+the new token, the next renewal fails and the person must sign in again.
 
-Save each token file with `secrets.write_file(path, text)`:
+Use `secrets.write_file(path, text)` to replace the token file in one atomic step. The call creates
+missing parent directories and restricts reads to the owner. If the write fails, the old file stays
+and the call raises the error.
 
-- Only the owner of the file can read it.
-- The text replaces the old file in one atomic step.
-- If the write fails, the old file stays and the call raises the error.
-- The call creates missing parent directories.
-
-Log each renewal with `logging.getLogger(__name__)`, including failures. Never log a token, a response body,
-or an error message, because each can hold a secret.
+Log each renewal and failure with `logging.getLogger(__name__)`. Leave out tokens, response bodies,
+and error messages because they can contain secrets.
 
 ```python
 import json
@@ -259,6 +241,6 @@ def refresh(rejected=None):
 
 ## See also
 
-- For providers in `vis.yml` and the router, read [Configuration](configuration.md).
-- To write the extension of the provider, read [Extending Vis](extending.md).
-- To include a provider in a custom build, read [Distributions](distributions.md).
+- To configure a provider or the router in `vis.yml`, read [Configuration](configuration.md).
+- To build and load the extension, read [Extending Vis](extending.md).
+- To ship a provider in a custom build, read [Distributions](distributions.md).

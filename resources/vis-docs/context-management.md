@@ -1,8 +1,7 @@
 # Context management
 
-A long session fills the context window of the model with old file reads and tool results. Vis
-returns only selected tool output, and it can replace completed work with a summary. Your session
-history stays saved.
+A long session fills the model's context window with old file reads and tool output. Vis sends only
+what the agent prints and can replace completed steps with a summary. The full history stays saved.
 
 ## When to use
 
@@ -20,67 +19,60 @@ history stays saved.
 
 ## Folding settled work
 
-When a phase of research is complete, ask for a summary:
+When you finish a phase of research, ask Vis to summarize it:
 
 > Summarize what we learned and what remains open, then continue with the fix.
 
-Vis calls that summary a **fold**. In the active context of the model, a fold replaces completed
-steps with conclusions, open questions, relevant files, and test state. The steps stay saved. With
-session introspection on, you can inspect the raw transcript. A call to `read_session()` alone
-does not put folded steps back into the conversation.
+Vis calls that summary a **fold**. It replaces completed steps in the model's context with
+conclusions, open questions, relevant files, and test state. With session introspection on, you can
+inspect the saved steps. Calling `read_session()` does not put those steps back into the conversation.
 
-Fold when a completed phase makes room for substantial new work. Vis gives the model a `hint` when
-the context budget calls for a fold. A fold after every small tool call can reduce the reuse of the
-prompt cache.
+Fold when a completed phase makes room for substantial new work. Vis sends the model a `hint` as
+the session nears its context budget. Folding after every small tool call can reduce prompt-cache reuse.
 
 ## Reuse another session's findings
 
 Ask Vis to [consult the other session](council.md#ask-vis-to-consult-another-session). Vis brings
-back the relevant findings, not the transcript, and checks them against the current code. A
-consultation can cost model charges, and it does not guarantee a lower cost.
+back the findings it needs, not the transcript, and checks them against the current code. A
+consultation can incur model charges without reducing your total cost.
 
 ## Reuse and refine session helpers
 
-Ask Vis to adapt a helper that it already wrote:
+Ask Vis to adapt a helper it already wrote:
 
 > Find the helper that summarized those rows, update it for the new columns,
 > and check its callers.
 
-A one-line docstring makes a helper easier to find with `defs()`. `doc(name)` returns the whole
-docstring. Helpers do not appear in `apropos`.
+A one-line docstring helps `defs()` find a helper. `doc(name)` returns the full docstring. Helpers
+do not appear in `apropos`. See [what Vis saves and restores](python-sandbox.md#sandbox-state-after-a-restart)
+if a helper or variable disappears.
 
-After each block, Vis saves your helpers and variables. A new sandbox restores them, for example
-after an idle timeout or a gateway restart.
-[Sandbox state after a restart](python-sandbox.md#sandbox-state-after-a-restart) gives the limits.
+Redefining a name replaces the saved copy, but Python does not update existing references. Check
+aliases, captured defaults, and callers before you redefine a name or remove it with `del name`.
 
-If you define a name again, Vis replaces its saved copy. `del name` removes a helper or a variable
-and frees its memory. Python does not update references. Before you redefine or remove a name,
-check its aliases, captured defaults, and callers.
-
-On your request, a useful helper can become an [extension](extending.md), after a review of its
-dependencies, preconditions, and tests.
+To reuse a helper outside the session, ask Vis to make it an [extension](extending.md). Review
+its dependencies, preconditions, and tests first.
 
 ## How Vis keeps the context small
 
 ### One tool, many functions
 
-`py3` gives the model search, reads, edits, and tests as Python. Only printed output
-returns to the model. Other results stay in variables, and related work shares one call. Before
-each block, Vis builds `session` again with the latest turn, workspace roots, budget, and
-extension context.
+With `py3`, the model can search, read, edit, and test in one Python block. Only printed output
+reaches the model. The other results stay in variables. Before each block, Vis rebuilds `session`
+with the latest turn, workspace roots, budget, and extension context.
 
 ### Discovery instead of catalogs
 
-The prompt does not carry every function signature. `apropos(pattern)` matches a regular
-expression against the public symbol names, in manifest order and without regard to case. Guides
-and skills also match by their title, opening, headings, and `When to use` problems. `doc(name)`
-reads a contract, a guide, or a skill.
+Vis leaves function signatures out of the prompt. `apropos(pattern)` searches public symbol
+names with a case-insensitive regular expression and returns matches in manifest order. For guides
+and skills it also searches titles, openings, headings, and `When to use` items. The agent calls
+`doc(name)` to read a tool contract, guide, or skill.
 
 ### Read and edit files
 
-The agent reads and writes files with plain Python. It prints only the lines that it needs, with
-line numbers. To edit, it replaces exact text, and it first checks that the text occurs one time.
-`grep` finds the lines and shows numbered rows under a `path` header.
+The agent reads and writes files in Python. It prints only the lines it needs, with line numbers.
+`grep` groups numbered matches under a `path` header. An edit replaces exact text only if that
+text occurs once.
 
 ## Reference: folds and context budget
 
@@ -96,15 +88,16 @@ line numbers. To edit, it replaces exact text, and it first checks that the text
 | `"-t3"` | Every turn through a turn |
 | `"t2/i5-"` | The settled steps since an iteration |
 
-Commas join separate ranges. You cannot fold the live step. Without `gist`, the steps leave the
-active context and no summary replaces them. The history stays saved. A fold has no inline undo.
+The agent can join separate ranges with commas, but cannot fold the live step. If the agent
+omits `gist`, Vis removes the steps from context without a summary. The history stays saved,
+but there is no inline undo.
 
-A turn key, or a range that covers a whole turn, also removes the request and the answer of that
-turn. The turn must be before the current turn. A chat turn without tool calls folds the same way.
+If the agent selects an entire earlier turn, the fold also removes that turn's request and answer
+from context. Chat turns without tool calls work the same way.
 
-Iteration numbers start again in each turn. `fold_session` refuses a range that ends at an
-iteration that an earlier turn does not have. For example, it refuses `"-t1/i16"` when turn 1 has
-two iterations. The refusal names the key for every earlier turn.
+Iteration numbers start over each turn. `fold_session` rejects a range that ends at a missing
+iteration. For example, `"-t1/i16"` fails if turn 1 has only two iterations. The error lists the
+keys for all earlier turns.
 
 ### Context budget
 
@@ -117,14 +110,14 @@ two iterations. The refusal names the key for every earlier turn.
 | `model_input_limit` | The hard input limit for each request |
 | `hint` | A request to fold. It is absent below 75% of the soft budget |
 
-The context that the model reads rounds `latest_measured_input_tokens` to steps of one twentieth of
-the soft budget, and of at least 1,000 tokens. A new value goes to the model only when the input
-changes by a step. The `session` object in Python keeps the exact value.
+Python's `session` keeps the exact `latest_measured_input_tokens`. In the model's context, Vis
+rounds the count in steps of one twentieth of the soft budget, with a minimum step of 1,000 tokens.
+Vis sends a new count only when the input changes by a step.
 
-From 90% of the soft budget, the `hint` asks for a fold before the next answer. Above 100%, it
-requires a fold while the pressure remains. After the first turn, it gives the exact key that
-folds every earlier turn that is not folded yet, so your earlier gists stay. A fold that covers an
-earlier fold replaces its gist.
+At or above 90% of the soft budget, `hint` asks for a fold before the next answer. Above 100%, Vis
+requires a fold while the count stays high. If earlier turns remain after the initial run of
+folded turns, the hint supplies a key that covers all remaining earlier turns. A fold that covers
+an earlier fold replaces its gist.
 
 | Model | Soft budget |
 |---|---|
@@ -137,23 +130,23 @@ gives a GPT model a budget of 183,600 tokens.
 
 ### Fold measurement
 
-A fold receipt estimates the removed text locally. The next provider response measures the input
-change for the whole request, without an extra call. That change includes new tool output, the
-summary, and other prompt changes, so it differs from the savings of the fold.
+Vis estimates how much text the fold removed and includes that local estimate in the receipt.
+The next provider response measures the change for the whole request without an extra call. New
+tool output, the summary, and other prompt changes also count, so the change can differ from the
+fold estimate.
 
-Request health records `fold_measurement` with `status: "measured"`, `before_input_tokens`,
-`after_input_tokens`, and `net_reduction_tokens`. A positive `net_reduction_tokens` means less
-input, and a negative value means growth. All folds between two requests share one measurement and
-its `fold_count`.
+Request health stores `fold_measurement` with `status: "measured"`, `before_input_tokens`,
+`after_input_tokens`, and `net_reduction_tokens`. Positive `net_reduction_tokens` means less input.
+Negative means more. Folds between the same two requests share one measurement and `fold_count`.
 
-The status is `pending` until the response arrives. It is `unavailable`, with a `reason`, when
-usage is missing, the turn changes, or the provider or the model is unknown or changed.
-
-The detailed metrics are in the session diagnostics, not in every model request.
+The status is `pending` until the response arrives. If usage is missing or the turn changes,
+Vis sets `unavailable` and gives a `reason`. An unknown or changed provider or model has the same
+result. See [context diagnostics](context-management-api.md) for what programs can read. The model
+does not get these details in each request.
 
 ## Reference: session helpers
 
-These calls look up a helper named `summarize_rows`:
+To find or inspect `summarize_rows`, use `defs()`:
 
 ```python
 print(defs(pattern="summar|count"))
@@ -161,25 +154,25 @@ print(defs("summarize_rows"))
 print(defs("summarize_rows", details=True))
 ```
 
-- `defs()` lists up to 20 helpers in alphabetical order, each with a call hint and a docstring
-  gist. A call hint has at most 120 characters and no annotations. It shows the type of a default
-  (`=<int>`), not its value. Your variables follow, with type and size but
-  never values. A row marks a restored helper and a value that is not saved.
-- Match counts appear only when a pattern or a page hides rows.
-- `defs(pattern="summar|count", limit=10, offset=0)` matches a case-sensitive regex against names,
-  first-line docstring gists, and variable types. `limit` is from 1 to 100, and `offset` is zero or
-  more. For more results, increase the offset or narrow the pattern.
-- `defs("summarize_rows")` returns the unchanged source. For a variable, it returns the listing
-  row. Check the source for secrets before you share it.
-- `defs("summarize_rows", details=True)` returns the origin, the SHA-256 of the source, and up to
-  20 global or captured names from the source, with types and presence. These hints do not prove
-  dependencies or liveness. Vis does not analyze default and decorator expressions. The digest
-  identifies the source, not argument defaults, captured values, or mutable state.
+- `defs()` lists up to 20 helpers alphabetically with their call hints and first docstring lines.
+  A call hint has at most 120 characters and omits annotations. It shows a default's type, for
+  example `=<int>`, not its value. Rows mark restored helpers and unsaved variables.
+  Variable rows follow the helpers. [Sandbox state](python-sandbox.md#sandbox-state-after-a-restart)
+  explains those rows.
+- The match count appears only if a pattern or page hides rows.
+- `defs(pattern="summar|count", limit=10, offset=0)` matches names, first docstring lines, and
+  variable types with a case-sensitive regex. `limit` accepts 1 to 100. `offset` accepts zero or
+  more. Increase the offset for another page or narrow the pattern to filter the results.
+- `defs("summarize_rows")` returns the unchanged source. For a variable, it returns the listing row.
+  Check source for secrets before you share it.
+- `defs("summarize_rows", details=True)` returns the origin, the source SHA-256, and up to 20 global
+  or captured names with their types and presence. These hints do not prove dependencies or liveness.
+  Vis does not inspect default or decorator expressions. The hash identifies the source, not
+  argument defaults, captured values, or mutable state.
 
 ## See also
 
-- To read context, usage, and cache health from your own program, read
-  [Context management API](context-management-api.md).
-- For the interpreter that runs the programs of the model, read [Python sandbox](python-sandbox.md).
+- To read context, usage, and cache health from your program, use the [Context management API](context-management-api.md).
+- To check which Python state survives a restart, read [Python sandbox](python-sandbox.md).
 - To turn a repeated helper into a tool, read [Extending Vis](extending.md).
-- For instructions that Vis loads only on demand, read [Skills](skills.md).
+- To write instructions that Vis loads on demand, read [Skills](skills.md).

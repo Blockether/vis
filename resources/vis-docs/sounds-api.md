@@ -1,10 +1,8 @@
 # Sounds API
 
-This API reads and changes the sound settings of the gateway. The values are the settings of the
-**Sounds** section in the Companion app and the TUI.
-
-The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
-the [OpenAPI document](index.md#build-in-any-language).
+The `sounds` module reads and changes the gateway's sound settings from Python. It uses the same
+values as **Sounds** in the Companion app and TUI. For a client in another language, use the
+[OpenAPI document](index.md#build-in-any-language).
 
 ## When to use
 
@@ -18,12 +16,11 @@ To learn which events play a sound and where the sound plays, read [Sounds](soun
 
 ## Before you start
 
-Connect with `Client.gateway()` as in [Connect to a gateway and run a
-task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client`. Extensions cannot read or change gateway sound settings.
+Connect as `client` with `Client.gateway()`. See
+[Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task) for setup.
+Extensions cannot read or change gateway sound settings.
 
 ## Operations
-
-The `sounds` module reads and changes the settings of the connected gateway.
 
 | Task | Typed call | Generated method |
 |---|---|---|
@@ -33,13 +30,9 @@ The `sounds` module reads and changes the settings of the connected gateway.
 | Delete your own preset | `sounds.delete_preset(name)` | `client.routes.post_settings(body=...)` |
 | Preview a sound | `sounds.preview(slot, value)` | `client.routes.post_setting_preview(setting_id, body=...)` |
 
-A preset has one value for each slot: `finish`, `input` for the question sound, and `error`. A slot
-value is one of these:
-
-- An empty value, for no sound.
-- The name of a built-in preset, for the sound of that preset. The built-in presets are `classic`,
-  `glass`, `soft`, `minimal`, and `bright`.
-- A file path on the gateway computer.
+Presets have `finish`, `input`, and `error` slots. `input` is the question sound. A slot takes a
+file path on the gateway, an empty value for silence, or a built-in preset name. The names are
+`classic`, `glass`, `soft`, `minimal`, and `bright`.
 
 ## Read the presets
 
@@ -52,8 +45,9 @@ for preset in settings.presets:
     print(preset.name, preset.is_builtin, preset.finish, preset.input, preset.error)
 ```
 
-`get()` returns a `SoundSettings` object. `presets` lists the built-in presets, then your own.
-`preset` is the active preset, and `custom` lists only your own presets.
+`get()` returns `SoundSettings`. `active` is the active preset's name. `preset` is the active
+`SoundPreset`, or `None` if no preset matches that name. `presets` lists built-in presets before
+custom presets. `custom` lists only custom presets.
 
 ## Turn on sounds and choose a preset
 
@@ -62,8 +56,8 @@ settings = sounds.set(enabled=True, preset="glass")
 print(settings.active)
 ```
 
-An argument that you omit changes nothing. A preset name matches in any case. An unknown name
-raises `ValueError` and changes nothing.
+Omit an argument to leave its setting unchanged. Names match regardless of case. An unknown
+name raises `ValueError` without changing settings.
 
 ## Save your own preset
 
@@ -81,11 +75,12 @@ print(settings.preset)
 sounds.delete_preset("My mix")
 ```
 
-`sounds.save_preset()` replaces a preset that has the same name. `None` or an empty value plays no sound
-in that slot. After you delete the active preset, the first built-in preset plays.
+`sounds.save_preset()` replaces any custom preset with the same name. Pass `None` or an empty
+value for a silent slot. When you delete the active preset, the gateway uses the first built-in
+preset.
 
-The gateway checks each file path when you save. For a path that names no file, the gateway returns
-an error with a message and saves nothing. The gateway expands a leading `~` on its own computer.
+The gateway expands a leading `~` on its own computer. If any file is missing, the gateway
+returns an error message and does not save the preset.
 
 ## Preview a sound
 
@@ -94,17 +89,17 @@ played = sounds.preview("input", "glass")
 print(played)
 ```
 
-`preview()` plays one slot value on the gateway computer and saves nothing. It returns `False`
-when the value is empty, when another sound plays, or when the computer has no sound program.
+`preview()` plays the supplied `value` on the gateway without saving it. The call returns `False`
+if `value` is empty or the gateway has no playback program. If playback starts, it replaces the
+current sound.
 
 ## Change the active preset
 
-Use `sounds.activate_preset(name)` to select a saved preset.
-`sounds.save_preset` stores a preset and `sounds.delete_preset` removes it.
-For async code, use `await aio.sounds.get()`.
+Select a saved preset with `sounds.activate_preset(name)`. For async code, use
+`await aio.sounds.get()` to read the settings.
 
 ## See also
 
-- To learn which events play a sound and where the sound plays, read [Sounds](sounds.md).
-- To read and change all settings, read [Configuration API](configuration-api.md).
-- To install the SDK, connect a client, and handle gateway errors, read [Python SDK](python-sdk.md).
+- To see when and where sounds play, read [Sounds](sounds.md).
+- To read and change other settings, read [Configuration API](configuration-api.md).
+- To install the SDK, connect a client, or handle gateway errors, read [Python SDK](python-sdk.md).
