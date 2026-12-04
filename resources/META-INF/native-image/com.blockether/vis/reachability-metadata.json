@@ -206,9 +206,6 @@
       "glob": "VERSION"
     },
     {
-      "glob": "bridge/schemas.edn"
-    },
-    {
       "glob": "clojure.tools.logging.to-telemere"
     },
     {
