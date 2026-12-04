@@ -34,7 +34,9 @@ from concurrent.futures import ThreadPoolExecutor
 from blockether import vis
 
 LOG = logging.getLogger("durable")
-STEPS = ["py3", "patch", "shell"]
+# The one operation that runs an op hook. A Python block covers every write, through
+# `edit`, `show` or a plain `open`, so no other name is needed here.
+STEPS = ["py3"]
 # Directories that are not the work of a session.
 SKIPPED = {".git", "__pycache__", "node_modules", ".cpcache", ".venv", "target", ".pytest_cache", ".ruff_cache", ".clj-kondo", ".lsp"}
 # Entries of /tmp that belong to the worker (it names them) or to Vis and the tools.
@@ -398,12 +400,6 @@ def start_workflow(ctx):
         return vis.slash.error(f"No workflow {words[0]}", "Workflows: " + names)
     run = _run(words[0], " ".join(words[1:]))
     return vis.slash.ok(f"Run {run['id'][:8]} of {run['title']} started", "Open **Workflows** with the global apps button in the header of Vis to follow it.", {"run_id": run["id"]})
-
-
-
-
-# The operations that can write a file.
-STEPS = ["py3", "patch", "shell"]
 
 
 ext.expose(Durable(), name="durable")
