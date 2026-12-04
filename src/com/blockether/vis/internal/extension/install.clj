@@ -26,7 +26,9 @@
 
 (def ^:private no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 (def ^:private attributes (make-array FileAttribute 0))
-(def ^:private name-pattern #"[a-z0-9]+(?:-[a-z0-9]+)*")
+(def ^:private name-pattern
+  (delay (re-pattern (get-in (document/schema-document "extension")
+                             ["properties" "name" "pattern"]))))
 (def ^:private sha-pattern #"[0-9a-f]{40}")
 (def ^:private release-pattern #"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:(a|b|rc)(0|[1-9][0-9]{0,8}))?")
 (def ^:dynamic ^:private *child-path* nil)
@@ -456,7 +458,7 @@
   (let [name (.getName container)
         folder (.toPath container)
         current (.resolve folder "current")]
-    (when (and (re-matches name-pattern name) (Files/isDirectory folder no-follow))
+    (when (and (re-matches @name-pattern name) (Files/isDirectory folder no-follow))
       (when-let [version (pointer-version current)]
         (let [^Path snapshot (.resolve folder ^Path version)
               receipt (snapshot-data snapshot)
@@ -480,7 +482,7 @@
 (defn- active-babashka
   [^File destination source subdirectory]
   (let [rows (installed "babashka" destination)
-        matches (if (re-matches name-pattern source)
+        matches (if (re-matches @name-pattern source)
                   (filter #(= source (get % "name")) rows)
                   (let [[repository folder] (repository-source! source subdirectory)]
                     (filter #(and (= repository (get % "repository_url"))
@@ -551,7 +553,7 @@
 (defn remove-babashka!
   "Unlink an active Babashka package without deleting its snapshots or declaration."
   [name ^File destination]
-  (when-not (and (string? name) (re-matches name-pattern name)) (fail! "Use the installed extension name."))
+  (when-not (and (string? name) (re-matches @name-pattern name)) (fail! "Use the installed extension name."))
   (or (unlink-babashka! (babashka-store (.getCanonicalFile destination)) name false)
       (fail! "No active Babashka installation matches this extension.")))
 

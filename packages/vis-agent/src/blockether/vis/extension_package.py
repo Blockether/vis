@@ -22,6 +22,7 @@ import tomllib
 import uuid
 from collections.abc import Iterable, Mapping
 from email.message import Message
+from functools import cache
 from http.client import HTTPException
 from os import PathLike
 from pathlib import Path
@@ -65,11 +66,21 @@ _working: contextvars.ContextVar[tuple[Path, int, str] | None] = contextvars.Con
 _activation: contextvars.ContextVar[dict[str, str | None] | None] = (
     contextvars.ContextVar("extension_package_activation", default=None)
 )
-# The note of a lock file. The file is in the project folder: a reader repeats no other text.
-_WORK = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)* (?:source|catalog|git)")
-_EXCLUDED = {".git", ".venv", "venv", "__pycache__", "node_modules", ".DS_Store"}
-# `.env*` holds secrets. `.venv-*` is an environment that Vis prepares for one interpreter.
-_EXCLUDED_PREFIXES = (".env", ".venv-")
+
+
+@cache
+def _name_pattern() -> re.Pattern[str]:
+    from ._contracts import schema
+
+    return re.compile(schema("extension")["properties"]["name"]["pattern"])
+
+
+@cache
+def _path_pattern() -> tuple[re.Pattern[str], int]:
+    from ._contracts import definition
+
+    rule = definition("extension", "relative_path")
+    return re.compile(rule["pattern"]), rule["maxLength"]
 
 
 class _SkillMetadata(TypedDict):
@@ -200,12 +211,10 @@ class _SyncRow(TypedDict):
 def _relative(value: object) -> str:
     if not isinstance(value, str) or not value or "\\" in value or ":" in value:
         raise ValueError("Project paths must be relative portable paths")
-    if len(value) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+    pattern, limit = _path_pattern()
+    if len(value) > limit or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise ValueError("Project paths are too long or contain control characters")
-    if any(
-        p in {"", ".", ".."} or p in _EXCLUDED or p.startswith(_EXCLUDED_PREFIXES)
-        for p in value.split("/")
-    ):
+    if not pattern.fullmatch(value):
         raise ValueError("Project contains an unsafe or excluded path")
     return value
 
@@ -630,20 +639,22 @@ def _keep_release(path: Path, release: _CatalogRelease) -> None:
 
 
 def _copy_project(source: Path, destination: Path) -> None:
-    def excluded(_directory: str, names: Iterable[str]) -> set[str]:
-        return {
-            name
-            for name in names
-            if name in _EXCLUDED or name.startswith(_EXCLUDED_PREFIXES)
-        }
+    pattern, _ = _path_pattern()
+
+    def excluded(name: str) -> bool:
+        # Skip excluded folders. Other bad names fail when the path is checked.
+        return (
+            not pattern.fullmatch(name)
+            and "\\" not in name
+            and ":" not in name
+            and all(32 <= ord(ch) != 127 for ch in name)
+        )
 
     count, size = 0, 0
     for base, directories, files in os.walk(source):
-        directories[:] = [
-            p for p in directories if p not in excluded(base, directories)
-        ]
+        directories[:] = [p for p in directories if not excluded(p)]
         for name in [*directories, *files]:
-            if name in excluded(base, [name]):
+            if excluded(name):
                 continue
             path = Path(base) / name
             _relative(path.relative_to(source).as_posix())
@@ -656,7 +667,11 @@ def _copy_project(source: Path, destination: Path) -> None:
                 size += path.stat().st_size
             if count > 4096 or size > 64 * 1024 * 1024:
                 raise ValueError("Selected project exceeds 4096 entries or 64 MiB")
-    shutil.copytree(source, destination, ignore=excluded)
+    shutil.copytree(
+        source,
+        destination,
+        ignore=lambda _, names: {name for name in names if excluded(name)},
+    )
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -802,7 +817,7 @@ def _select(
 
 
 def _name(name: object) -> str:
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+    if not isinstance(name, str) or not _name_pattern().fullmatch(name):
         raise ValueError("Use the normalized installed extension name")
     return name
 
@@ -978,7 +993,13 @@ def _acquire(lock: Path) -> int:
                             work = os.pread(fd, 201, 0).decode(errors="replace")
                         except OSError:
                             work = ""
-                        if len(work) > 200 or not _WORK.fullmatch(work):
+                        # Use only a known package name and step from another process.
+                        name, _, step = work.partition(" ")
+                        if (
+                            len(work) > 200
+                            or step not in {"source", "catalog", "git"}
+                            or not _name_pattern().fullmatch(name)
+                        ):
                             work = ""
                         raise TimeoutError(
                             f"{lock} is still held by another extension operation"
@@ -1931,7 +1952,7 @@ def prune(directory: str | PathLike[str], dry_run: bool = False) -> list[_PruneR
         results = []
         for container in sorted(directory.iterdir()):
             name = container.name
-            if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            if not _name_pattern().fullmatch(name):
                 continue
             try:
                 planned = _prune_snapshots(directory, name, True)

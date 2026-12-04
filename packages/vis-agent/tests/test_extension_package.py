@@ -42,6 +42,33 @@ def project(directory, manifest=MANIFEST):
     return directory
 
 
+@pytest.mark.parametrize("name", ["vis-greeter", "a5-b0", "two_words", "bad--name"])
+def test_installer_name_matches_contract(name):
+    from blockether.vis._contracts import problems
+
+    accepts = not any(
+        item.startswith("name ") for item in problems("extension", None, {"name": name})
+    )
+    if accepts:
+        assert package._name(name) == name
+    else:
+        with pytest.raises(ValueError):
+            package._name(name)
+
+
+@pytest.mark.parametrize(
+    "path", ["nested/src", "../src", "src/.env.local", "src/.venv-dev", "a" * 513]
+)
+def test_installer_path_matches_contract(path):
+    from blockether.vis._contracts import problems
+
+    if problems("extension", "relative_path", path):
+        with pytest.raises(ValueError):
+            package._relative(path)
+    else:
+        assert package._relative(path) == path
+
+
 @contextlib.contextmanager
 def running_operation(lock):
     """Hold an extension lock the way a running sync in another Vis process does."""
