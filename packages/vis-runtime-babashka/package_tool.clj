@@ -149,7 +149,9 @@
                               "CLJ_CONFIG" (str (.resolve cache "config"))
                               "DEPS_CLJ_TOOLS_DIR" (str (.resolve cache "tools"))})}
         _ (run-bb! command (assoc options :out :discard) ["prepare"]
-                   "Babashka could not prepare the package dependencies.")
+                   (if (str/blank? (System/getenv "JAVA_HOME"))
+                     "Babashka could not prepare the dependencies. Set JAVA_HOME to a JDK directory."
+                     "Babashka could not prepare the package dependencies."))
         text (:out (run-bb! command (assoc options :out :string) ["-e" classpath-probe]
                             "Babashka could not report the prepared classpath."))
         classpath (try (when (<= (count text) (* 256 1024))

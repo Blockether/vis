@@ -629,6 +629,14 @@
    or in `.env`, and [[declared-env]] still applies it."
   #{"NODE_OPTIONS"})
 
+(defn requestable-host-env-name?
+  "True when a runtime can request this host variable. Deny credentials and startup controls."
+  [k]
+  (and (not (pre-exec-hijack? k))
+       (not (contains? ambient-env-drops k))
+       (not (contains? #{"DATABASE_URL" "SSH_AUTH_SOCK" "GPG_AGENT_INFO"} k))
+       (not (util/secret-key? k))))
+
 (def ^:private child-env-defaults
   "Values that every child gets when nothing else sets the same name.
    A child runs in a PTY that no person answers. A tool that asks a question

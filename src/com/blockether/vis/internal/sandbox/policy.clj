@@ -424,7 +424,7 @@
                  (str root)))))
          (catch Exception _ nil))))
 
-(defn java-read-roots
+(defn- java-read-roots
   "Snapshot the host JVM and Java selected by the host's JAVA_HOME/PATH.
    Inspect installation paths only; never execute launchers or scan other versions."
   ([]

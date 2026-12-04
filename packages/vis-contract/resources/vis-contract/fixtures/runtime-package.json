@@ -53,6 +53,7 @@
         "sandbox": {
           "boot_read": [".", "support/boot"],
           "allocations": ["scratch", "cache"],
+          "environment": [{"name": "EXAMPLE_HOME", "read": true}, {"name": "EXAMPLE_MODE"}],
           "network": {"prepare": "proxy", "session": "none", "extension": "policy"}
         },
         "session": {
@@ -64,6 +65,21 @@
     }
   },
   "invalid": {
+    "An environment variable name has a lowercase letter": {
+      "definition": "sandbox",
+      "rule": "pattern",
+      "value": {"environment": [{"name": "example_HOME"}]}
+    },
+    "An environment variable request has no name": {
+      "definition": "sandbox",
+      "rule": "required",
+      "value": {"environment": [{"read": true}]}
+    },
+    "An environment read request must be a boolean": {
+      "definition": "sandbox",
+      "rule": "type",
+      "value": {"environment": [{"name": "EXAMPLE_HOME", "read": "true"}]}
+    },
     "ID starts with an uppercase letter": {
       "rule": "pattern",
       "value": {

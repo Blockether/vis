@@ -41,6 +41,15 @@
         (expect (document/valid? "runtime-package" "argv" (vec (repeat 64 long-argument))))
         (expect (not (document/valid? "runtime-package" "argv" (vec (repeat 65 "a")))))
         (expect (not (document/valid? "runtime-package" "argv" [(str long-argument "a")])))))
+  (it "limits the number and length of environment variable requests"
+      (let [rows (mapv (fn [n] {"name" (str "EXAMPLE_" n)}) (range 16))
+            long-name (apply str (repeat 64 "A"))]
+        (expect (document/valid? "runtime-package" "sandbox" {"environment" rows}))
+        (expect (not (document/valid? "runtime-package" "sandbox"
+                                      {"environment" (conj rows {"name" "EXAMPLE_EXTRA"})})))
+        (expect (document/valid? "runtime-package" "sandbox" {"environment" [{"name" long-name}]}))
+        (expect (not (document/valid? "runtime-package" "sandbox"
+                                      {"environment" [{"name" (str long-name "A")}]})))))
   (it "limits open runtime IDs to 40 characters"
       (let [long-id (apply str (repeat 40 "a"))]
         (expect (document/valid? "runtime-package" "runtime_id" long-id))

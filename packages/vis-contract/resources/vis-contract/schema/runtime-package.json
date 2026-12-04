@@ -108,7 +108,7 @@
     "sandbox": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 3,
+      "maxProperties": 4,
       "description": "These are requests. The host decides which requests to grant.",
       "properties": {
         "boot_read": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/relative_path"}, "uniqueItems": true},
@@ -117,6 +117,25 @@
           "maxItems": 3,
           "items": {"enum": ["scratch", "state", "cache"]},
           "uniqueItems": true
+        },
+        "environment": {
+          "description": "Request host environment variables for runtime processes. If read is true, the value must name a directory. The host can grant read-only access to that directory.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+                "not": {"pattern": "[\\r\\n\\u2028\\u2029]"}
+              },
+              "read": {"type": "boolean", "default": false}
+            },
+            "required": ["name"]
+          }
         },
         "network": {
           "type": "object",

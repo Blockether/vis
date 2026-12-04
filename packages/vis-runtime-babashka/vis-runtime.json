@@ -50,6 +50,7 @@
       "scratch",
       "cache"
     ],
+    "environment": [{"name": "JAVA_HOME", "read": true}],
     "network": {
       "prepare": "proxy",
       "extension": "policy"

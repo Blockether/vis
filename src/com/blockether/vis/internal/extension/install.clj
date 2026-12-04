@@ -12,7 +12,6 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.extensions :as python]
             [com.blockether.vis.internal.runtime.packages :as packages]
-            [com.blockether.vis.internal.sandbox.policy :as sandbox-policy]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
@@ -332,16 +331,14 @@
   [id descriptor ^Path snapshot ^Path stage request trusted?]
   (let [out (Files/createDirectory (.resolve stage "out") attributes)
         cache (Files/createDirectory (.resolve stage "cache") attributes)
-        jdk (first (sandbox-policy/java-read-roots))
         reply (package-tool! id :prepare
                              (assoc request "snapshot" (str snapshot) "out_dir" (str out) "cache_dir" (str cache))
-                             (cond-> {:read [snapshot] :write [out cache]
-                                      ;; Keep the existing, explicitly trusted install policy until
-                                      ;; the package tool can use a policy proxy.
-                                      :network? (and (true? trusted?)
-                                                     (contains? #{"proxy" "policy"}
-                                                                (get-in descriptor ["sandbox" "network" "prepare"])))}
-                               jdk (assoc :read [snapshot jdk] :extra-environment {"JAVA_HOME" jdk})))
+                             {:read [snapshot] :write [out cache] :trusted? trusted?
+                              ;; Keep the existing, explicitly trusted install policy until
+                              ;; the package tool can use a policy proxy.
+                              :network? (and (true? trusted?)
+                                             (contains? #{"proxy" "policy"}
+                                                        (get-in descriptor ["sandbox" "network" "prepare"])))})
         payload (wire/json-str (get reply "prepared"))
         reserve? #(contains? host-paths (str/lower-case %))
         artifacts (mapv #(confined-source! out % reserve?) (get reply "artifacts"))]

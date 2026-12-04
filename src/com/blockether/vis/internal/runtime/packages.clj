@@ -5,6 +5,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel])
@@ -368,11 +369,56 @@
 
 (defn- grant-path [value] (str (.normalize (.toAbsolutePath (path value)))))
 
+(defn- host-env [name] (System/getenv ^String name))
+
+(defn- resolved-path
+  "Resolve links, including links in the parent of a path that does not exist yet."
+  ^Path [^Path location]
+  (try (.toRealPath location follow-links)
+       (catch java.nio.file.NoSuchFileException e
+         (if-let [parent (.getParent location)]
+           (.normalize (.resolve (resolved-path parent) (.getFileName location)))
+           (throw e)))))
+
+(defn- requested-read-directory
+  [value]
+  (try (let [location (path value)]
+         (when (.isAbsolute location)
+           (let [root (.toRealPath location follow-links)
+                 home (resolved-path (path (System/getProperty "user.home")))
+                 vis-home (resolved-path (path (paths/vis-home)))]
+             (when (and (some? (.getParent root))
+                        (Files/isDirectory root no-follow)
+                        (not (.startsWith home root))
+                        (not (.startsWith vis-home root))
+                        (not (.startsWith root vis-home)))
+               (str root)))))
+       (catch InvalidPathException _ nil)
+       (catch IOException _ nil)
+       (catch SecurityException _ nil)))
+
+(defn- requested-environment
+  [descriptor]
+  (let [requests (reduce (fn [by-name {:strs [name read]}]
+                           (update by-name name #(or % (true? read))))
+                         {} (get-in descriptor ["sandbox" "environment"]))]
+    (reduce-kv (fn [grants name read?]
+                 (let [value (when (jail/requestable-host-env-name? name) (host-env name))
+                       directory (when (and read? (some? value)) (requested-read-directory value))]
+                   (if (and (some? value) (or (not read?) directory))
+                     (cond-> (assoc-in grants [:environment name] (or directory value))
+                       directory (update :read conj directory))
+                     (do (tel/log! {:level :debug :id ::environment-request-refused
+                                    :data {:runtime-id (get descriptor "id") :name name}})
+                         (update grants :remove conj name)))))
+               {:read [] :remove #{} :environment {}}
+               requests)))
+
 (defn tool!
   "Run `operation` with a JSON request map. Options: :read, :write, :network?, :placeholders,
-    :extra-environment adds trusted host-owned variables to the scrubbed environment.
-   :timeout-ms (120000), and :max-output-bytes (1048576). Return the reply with string keys."
-  [id operation request {:keys [read write network? placeholders extra-environment timeout-ms max-output-bytes]}]
+   :trusted? (allow approved descriptor environment requests), :timeout-ms (120000), and
+   :max-output-bytes (1048576). Return the reply with string keys."
+  [id operation request {:keys [read write network? placeholders trusted? timeout-ms max-output-bytes]}]
   (let [{:keys [runtime-dir] :as verified}
         (or (descriptor id) (refuse! (str "Register runtime " id " first.")))
 
@@ -390,13 +436,17 @@
     (when-not (and (string? operation) (re-matches #"[a-z][a-z0-9_-]*" operation))
       (refuse! "Use a package tool operation name, not a flag or command."))
     (when-not (map? request) (refuse! "Send one JSON object to the package tool."))
-    (let [read-only
-          (into [(str runtime-dir)] (map grant-path) read)
+    (let [grants
+          (when (true? trusted?) (requested-environment verified))
+
+          read-only
+          (into (into [(str runtime-dir)] (:read grants)) (map grant-path) read)
 
           policy
           {:allow-read read-only
            :deny-write read-only
            :allow-read-write (mapv grant-path write)
+           :env-removals (:remove grants)
            :net-enabled? (true? network?)}
 
           argv
@@ -406,7 +456,7 @@
           (.getBytes (str (wire/json-str request) "\n") StandardCharsets/UTF_8)
 
           {:keys [stdout exit]}
-          (run-tool! argv runtime-dir policy extra-environment bytes timeout limit id operation)
+          (run-tool! argv runtime-dir policy (:environment grants) bytes timeout limit id operation)
 
           reply
           (read-object! stdout

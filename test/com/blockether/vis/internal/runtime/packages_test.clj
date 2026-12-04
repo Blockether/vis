@@ -2,6 +2,7 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import (java.lang ProcessHandle)
@@ -37,6 +38,13 @@ case \"$2\" in
   large) while :; do printf '%064d' 0; done ;;
   stderr) i=0; while [ \"$i\" -lt 4096 ]; do printf '%064d' 0 >&2; i=$((i + 1)); done; printf '{\"ok\":true}' ;;
   deadline) printf '%s\\n' \"$$\" > \"$1/pid\"; while :; do :; done ;;
+  environment)
+    printf '{\"ok\":true,\"requested\":\"%s\",\"other\":\"%s\",\"secret\":\"%s\",\"blocked\":\"%s\",\"startup\":\"%s\"}' \"$EXAMPLE_MODE\" \"$EXAMPLE_OTHER\" \"$EXAMPLE_API_KEY\" \"$NODE_OPTIONS\" \"$BASH_ENV\" ;;
+  environment-read)
+    if [ -z \"$EXAMPLE_HOME\" ]; then printf '{\"ok\":true,\"value\":null}'; exit 0; fi
+    IFS= read -r value < \"$EXAMPLE_HOME/value\" || exit 11
+    if (printf forbidden > \"$EXAMPLE_HOME/value\") 2>/dev/null; then exit 12; fi
+    printf '{\"ok\":true,\"value\":\"%s\"}' \"$value\" ;;
   policy)
     if (printf forbidden > \"./protected\") 2>/dev/null; then exit 7; fi
     if (printf forbidden > \"$1/../input/value\") 2>/dev/null; then exit 8; fi
@@ -236,6 +244,48 @@ esac
                      (expect (= {"ok" true}
                                 (tool :policy {} {:read [input] :write [*root* output]})))
                      (expect (= "allowed" (slurp (.toFile (.resolve output "output")))))))))
+  (it "passes only approved environment requests to a trusted tool"
+      (when-not (fs/windows?)
+        (let [rows (mapv #(hash-map "name" %) ["EXAMPLE_MODE" "EXAMPLE_API_KEY" "NODE_OPTIONS" "BASH_ENV"])
+              dir (fixture! "package" (assoc-in manifest ["sandbox" "environment"] rows))
+              host {"EXAMPLE_MODE" "example" "EXAMPLE_OTHER" "other"
+                    "EXAMPLE_API_KEY" "not-a-real-secret" "NODE_OPTIONS" "not-a-real-option"
+                    "BASH_ENV" "/nonexistent"}
+              expected {"ok" true "requested" "" "other" "" "secret" "" "blocked" "" "startup" ""}]
+          (packages/register! dir)
+          (with-redefs-fn {#'packages/host-env host}
+            (fn []
+              (expect (= expected
+                         (packages/tool! "toy" :environment {} {:placeholders {:package_dir dir}})))
+              (expect (= (assoc expected "requested" "example")
+                         (packages/tool! "toy" :environment {}
+                                         {:placeholders {:package_dir dir} :trusted? true}))))))))
+  (it "grants read-only access to the resolved directory and refuses broad paths"
+      (when-not (fs/windows?)
+        (let [rows [{"name" "EXAMPLE_HOME" "read" true}]
+              dir (fixture! "package" (assoc-in manifest ["sandbox" "environment"] rows))
+              ^Path input (fs/create-dirs (.resolve ^Path *root* "input"))
+              link (.resolve ^Path *root* "link")
+              home (System/getProperty "user.home")
+              home-link (.resolve ^Path *root* "home-link")
+              state (fs/create-dirs (.resolve ^Path *root* "state"))
+              value (atom (str link))
+              options {:placeholders {:package_dir dir} :trusted? true}]
+          (write! input "value" "allowed\n")
+          (Files/createSymbolicLink link input (make-array FileAttribute 0))
+          (Files/createSymbolicLink home-link (fs/path home) (make-array FileAttribute 0))
+          (packages/register! dir)
+          (with-redefs-fn {#'packages/host-env (fn [_] @value)
+                           #'paths/vis-home (constantly (str state))}
+            (fn []
+              (expect (= {"ok" true "value" "allowed"}
+                         (packages/tool! "toy" :environment-read {} options)))
+              (doseq [location [nil "/" home (str home-link) (str (fs/parent home))
+                                (str state) (str *root*) "relative"
+                                (str (.resolve input "missing")) (str (.resolve input "value"))]]
+                (reset! value location)
+                (expect (= {"ok" true "value" nil}
+                           (packages/tool! "toy" :environment-read {} options)) location)))))))
   (it "kills and reaps a tool that reaches its deadline"
       (with-tool (fn [^Path output tool]
                    (expect (user-error? #(tool :deadline {} {:timeout-ms 1000}) "timed out"))
