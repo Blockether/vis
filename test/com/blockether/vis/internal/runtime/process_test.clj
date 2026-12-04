@@ -319,6 +319,30 @@
             (runtime/bind-tools! adapter context [] ["greet"])
             (expect (= "" (:value (result adapter environment "unbound"))))
             (expect (= 1 (count @calls)))))))
+  (it "passes only the admitted public contract and keeps typed host faults"
+      (with-worker
+        (fn [adapter environment context]
+          (let [row {:id "sample"
+                     :contract {"parameters" []}
+                     :summary "Transport summary."
+                     :handler (fn [_]
+                                (throw (ex-info "A file argument is not valid."
+                                                {:file/error-type "ValueError"})))}]
+            (runtime/bind-tools! adapter
+                                 context
+                                 [(assoc row :public-contract {"description" "Public help."})]
+                                 [])
+            (expect (= "Public help." (:value (result adapter environment "public-contract"))))
+            (expect (= "ValueError" (:value (result adapter environment "tool-error"))))
+            (runtime/bind-tools! adapter context [row] [])
+            (expect (= "" (:value (result adapter environment "public-contract"))))
+            (runtime/bind-tools! adapter
+                                 context
+                                 [(assoc row
+                                    :handler (fn [_]
+                                               (throw (Exception. "Private detail."))))]
+                                 [])
+            (expect (= "tool_failed" (:value (result adapter environment "tool-error"))))))))
   (it "checks a block before sending eval to the worker"
       (with-worker
         (fn [_ environment _]

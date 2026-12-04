@@ -4,6 +4,7 @@
             [com.blockether.vis.internal.runtime.guest-display :as display]
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis.internal.runtime.guest-wait :as wait]
+            [com.blockether.vis.internal.runtime.session-services :as services]
             [com.blockether.vis.internal.task :as task]
             [lazytest.core :refer [defdescribe expect it]]))
 
@@ -108,3 +109,48 @@
                                           (:file/error-type (ex-data e))))))
                         (finally (doseq [started [pending ready]]
                                    (task/discard! sid (get-in started [:row :id]))))))))
+
+(defdescribe public-file-contract
+             (it "keeps public inspection data separate from the transport fields"
+                 (let [row
+                       (some #(when (= "session.show" (:id %)) %)
+                             (services/bindings (constantly {}) [] "example" nil))
+
+                       public
+                       (:public-contract row)]
+
+                   (expect (= ["path" "start" "end" "limit"]
+                              (mapv #(get % "name") (get-in row [:contract "parameters"]))))
+                   (expect (= "observation" (get public "tag")))
+                   (expect (str/starts-with? (get public "description" "") "Read UTF-8 lines."))
+                   (expect (str/includes? (get-in public ["returns" "description"] "")
+                                          "line range"))
+                   (expect (not-any? #(contains? public %) ["name" "signature"])))))
+
+(defdescribe
+  discovery-services
+  (it "uses the runtime's public names for shared tool prose"
+      (let [handlers
+            (into {} (map (juxt :id :handler)) (services/bindings (constantly {}) [] "example" nil))
+
+            facts
+            {"names" ["tools/list" "tools/custom" "ls"]
+             "sigs" {"tools/list" " [paths]" "tools/custom" " []" "ls" "()"}
+             "docs" {"tools/custom" "Custom help." "ls" "Local ls help."}
+             "service_names" {"session.ls" "tools/list" "session.custom" "tools/custom"}}
+
+            doc
+            (fn [target]
+              ((handlers "session.doc") {"target" target "facts" facts}))
+
+            rows
+            (get ((handlers "session.apropos") {"pattern" "^tools/list$" "facts" facts}) "value")]
+
+        (expect (str/includes? (doc "tools/list") "List directories as a compact tree."))
+        (expect (str/includes? (doc "tools/list") "tools/list [paths]"))
+        (expect (str/includes? (doc "ls") "Local ls help."))
+        (expect (not (str/includes? (doc "ls") "List directories as a compact tree.")))
+        (expect (str/includes? (doc "tools/custom") "Custom help."))
+        (expect (= ["tools/list"] (mapv #(get % "name") rows)))
+        (expect (str/includes? (get-in rows [0 "body"] "")
+                               "List directories as a compact tree.")))))

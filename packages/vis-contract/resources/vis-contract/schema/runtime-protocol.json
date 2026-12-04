@@ -181,7 +181,21 @@
         "service": {"$ref": "#/$defs/name"},
         "payload": {"$ref": "#/$defs/json_value"}
       },
-      "required": ["id", "op", "call", "service", "payload"]
+      "required": ["id", "op", "call", "service", "payload"],
+      "if": {"properties": {"service": {"enum": ["session.doc", "session.apropos"]}}},
+      "then": {"properties": {"payload": {"properties": {"facts": {"$ref": "#/$defs/discovery_facts"}}}}}
+    },
+    "discovery_facts": {
+      "$ref": "#/$defs/json_object",
+      "properties": {
+        "service_names": {
+          "description": "Map a service ID to its public callable name. The host uses this map only to add shared help text. It does not grant access to a service.",
+          "type": "object",
+          "maxProperties": 1024,
+          "propertyNames": {"$ref": "#/$defs/name"},
+          "additionalProperties": {"$ref": "#/$defs/name"}
+        }
+      }
     },
     "bind_request": {
       "type": "object",
@@ -571,11 +585,15 @@
     "tool_binding": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 3,
+      "maxProperties": 4,
       "properties": {
         "tool": {"$ref": "#/$defs/name"},
-        "contract": {"$ref": "#/$defs/json_object"},
-        "summary": {"type": "string", "maxLength": 4096}
+        "contract": {"$ref": "#/$defs/json_object", "description": "The argument contract for calls over the socket."},
+        "summary": {"type": "string", "maxLength": 4096},
+        "public_contract": {
+          "$ref": "#/$defs/json_object",
+          "description": "Optional metadata for the public callable. It does not change call validation. The runtime supplies the public name and signature."
+        }
       },
       "required": ["tool", "contract", "summary"]
     },

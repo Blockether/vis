@@ -183,15 +183,19 @@
                                  session-tasks/*origin* origin
                                  task/*admission* task-admission]
 
-                         (wire/->wire (handler payload)))]
-             (validate! "json_value" value)
-             {"value" value})
-           (catch InterruptedException e (throw e))
-           (catch Exception e
-             (if (#{:tool/disabled :extension/disabled} (:type (ex-data e)))
-               {"error" {"code" "tool_disabled"
-                         "message" "The tool is not active in this session."}}
-               {"error" {"code" "tool_failed" "message" "The host tool call failed."}}))))))
+                      (wire/->wire (handler payload)))]
+          (validate! "json_value" value)
+          {"value" value})
+        (catch InterruptedException e (throw e))
+        (catch Exception e
+          (let [{:keys [type file/error-type]} (ex-data e)]
+            (cond
+              (#{:tool/disabled :extension/disabled} type)
+              {"error" {"code" "tool_disabled" "message" "The tool is not active in this session."}}
+              error-type
+              {"error" {"code" error-type
+                        "message" (apply str (take 4096 (util/redact-secret-text (ex-message e))))}}
+              :else {"error" {"code" "tool_failed" "message" "The host tool call failed."}})))))))
 
 (defn- send-host-reply!
   [context evaluation {:strs [id] :as call}]
@@ -471,15 +475,18 @@
         (throw t)))))
 
 (defn- tool-row
-  [{:keys [id sym handler val contract summary doc parallel?]}]
+  [{:keys [id sym handler val contract public-contract summary doc parallel?]}]
   (when-let [invoke (or handler
                         (when (fn? val)
                           (fn [payload]
                             (if (vector? payload) (apply val payload) (val payload)))))]
     (let [id (str (or id sym))]
-      [{"tool" id
-        "contract" (wire/->wire (or contract {}))
-        "summary" (apply str (take 4096 (or summary doc "")))} {:invoke invoke :parallel? parallel?}])))
+      [(cond-> {"tool" id
+                "contract" (wire/->wire (or contract {}))
+                "summary" (apply str (take 4096 (or summary doc "")))}
+         public-contract
+         (assoc "public_contract" (wire/->wire public-contract)))
+       {:invoke invoke :parallel? parallel?}])))
 
 (defn- bind-tools!
   [{:keys [lock tools declared-only?] :as context} bindings removals]

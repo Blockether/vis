@@ -234,7 +234,7 @@
                          (when nullable? (str " or " (get spelling "nil")))
                          ", got "
                          (value-text spelling n))
-                    {})))
+                    {:file/error-type "ValueError"})))
   n)
 
 (defn ls-reply
@@ -266,7 +266,8 @@
          (if batch? paths [paths])]
 
      (when (and as_paths (or (contains? opts "limit") (contains? opts "offset")))
-       (throw (ex-info (str "ls: limit and offset require a text page, not " (option "as_paths" true)) {})))
+       (throw (ex-info (str "ls: limit and offset require a text page, not " (option "as_paths" true))
+                        {:file/error-type "ValueError"})))
      (listing-count spelling "limit" limit 1 true)
      (let [offsets
            (if (and batch? (vector? offset) (= (count specs) (count offset)))

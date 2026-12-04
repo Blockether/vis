@@ -238,6 +238,7 @@ public class ToyWorker {
             var saved = "AAEC/w==";
             var transfer = new StateTransfer(scratch);
             var service = "";
+            String publicDescription = "";
             var data = "unbound";
             Path extension = null;
             long reverseID = 0;
@@ -262,8 +263,13 @@ public class ToyWorker {
                         break;
                     case "bind_tools":
                         var added = field(line, "tool");
-                        if (!added.isEmpty()) service = added;
-                        else if (line.contains("[\"" + service + "\"]")) service = "";
+                        if (!added.isEmpty()) {
+                            service = added;
+                            publicDescription = line.contains("\"public_contract\"") ? field(line, "description") : "";
+                        } else if (line.contains("[\"" + service + "\"]")) {
+                            service = "";
+                            publicDescription = "";
+                        }
                         break;
                     case "bind_data":
                         data = field(line, "example");
@@ -312,6 +318,8 @@ public class ToyWorker {
                                 in.readLine();
                                 Thread.sleep(60_000);
                                 return;
+                            case "public-contract": result = "\"" + publicDescription + "\""; break;
+                            case "tool-error":
                             case "tool":
                             case "unbound":
                             case "wrong-call":
@@ -319,7 +327,7 @@ public class ToyWorker {
                                 var call = source.equals("wrong-call") ? "other" : block;
                                 send(out, "{\"id\":" + (++reverseID) + ",\"op\":\"host_call\",\"call\":\""
                                      + call + "\",\"service\":\"" + target + "\",\"payload\":{\"x\":7}}");
-                                result = "\"" + field(in.readLine(), "value") + "\"";
+                                result = "\"" + field(in.readLine(), source.equals("tool-error") ? "code" : "value") + "\"";
                                 break;
                             case "package-version":
                                 stdout = Files.readString(root.resolve("version.txt"));

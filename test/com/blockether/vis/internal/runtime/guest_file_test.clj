@@ -7,6 +7,7 @@
             [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.runtime.guest-file :as file]
             [com.blockether.vis.internal.runtime.guest-file-fixture :as fixture]
+            [com.blockether.vis.internal.runtime.session-services :as services]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.test-temp :as tmp]
             [lazytest.core :refer [defdescribe expect it]])
@@ -205,3 +206,15 @@
           (expect (= "1│ new" (get (file/edit! env "file.txt" "old" "new") "value")))
           (expect (= "new" (.readLine opened)))
         (expect (= ["file.txt"] (vec (.list root)))))))
+
+(defdescribe
+  package-file-arguments
+  (it "keeps the typed listing error in the portable file reply"
+      (let [ls (some #(when (= "session.ls" (:id %)) (:handler %))
+                     (services/bindings (constantly {}) [] "example" nil))]
+        (doseq [[options message] [[{"depth" -1} "ls: depth must be a non-negative integer"]
+                                   [{"is_hidden" "yes"} "ls: is_hidden must be a boolean"]
+                                   [{"limit" 0} "ls: limit must be an int >= 1"]]]
+          (let [{:strs [kind] text "message"} (get (ls {"options" options}) "__vis_file_error__")]
+            (expect (= "ValueError" kind))
+            (expect (str/starts-with? text message)))))))

@@ -121,6 +121,37 @@
         "remove": ["greet"]
       }
     },
+    "Bind a tool with public metadata": {
+      "definition": "bind_tools_request",
+      "value": {
+        "id": 26,
+        "op": "bind_tools",
+        "add": [{
+          "tool": "session.show",
+          "contract": {"parameters": [{"name": "path", "required": true}]},
+          "summary": "Read a file.",
+          "public_contract": {"version": 1, "tag": "observation", "description": "Read a file."}
+        }],
+        "remove": []
+      }
+    },
+    "Look up shared help by public name": {
+      "definition": "host_call_request",
+      "value": {
+        "id": 27,
+        "op": "host_call",
+        "call": "block-8",
+        "service": "session.doc",
+        "payload": {
+          "target": "example/show",
+          "facts": {"names": ["example/show"], "service_names": {"session.show": "example/show"}}
+        }
+      }
+    },
+    "Report a typed host fault": {
+      "definition": "error",
+      "value": {"id": 28, "error": {"code": "ValueError", "message": "Give a positive limit."}}
+    },
     "Bind a session data slot": {"definition": "bind_data_request", "value": {"id": 7, "op": "bind_data", "slots": {"name": "Example"}}},
     "Evaluate a block": {
       "definition": "eval_request",
@@ -174,6 +205,16 @@
 
     "A read must give a size": {"definition": "state_chunk_request", "rule": "required", "value": {"id": 16, "op": "state_chunk", "action": "read", "offset": 0}},
     "One transfer is at most 256 MiB": {"definition": "migrate_state_result", "rule": "maximum", "value": {"size": 268435457, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}},
+    "A public contract must be an object": {
+      "definition": "bind_tools_request",
+      "rule": "type",
+      "value": {"id": 26, "op": "bind_tools", "add": [{"tool": "echo", "contract": {}, "summary": "", "public_contract": []}], "remove": []}
+    },
+    "A discovery public name must be text": {
+      "definition": "host_call_request",
+      "rule": "type",
+      "value": {"id": 27, "op": "host_call", "call": "block-8", "service": "session.apropos", "payload": {"facts": {"service_names": {"session.show": 1}}, "pattern": "show"}}
+    },
     "Rejected source cannot also have a replacement": {
       "definition": "check_source_result",
       "rule": "maxItems",

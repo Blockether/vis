@@ -12,11 +12,17 @@
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis.internal.runtime.session-shell :as shell]))
 
+(def ^:private shared-help
+  {"ls" "ls" "show" "show" "edit" "edit" "attach" "attach"
+   "list_attachments" "attachments" "get_attachment" "attachment"
+   "read_attachment" "read_attachment" "show_attachment" "show_attachment"})
+
 (defn- service
   [id summary required optional invoke]
   (let [keys (set (concat required optional))]
     {:id (str "session." id)
      :summary summary
+     :public-contract (guest/public-contract (get shared-help id id))
      :contract {"parameters" (into (mapv #(hash-map "name" % "required" true) required)
                                    (map #(hash-map "name" % "required" false))
                                    optional)}
@@ -68,36 +74,50 @@
         (if definition (document/explain schema definition value) (document/explain schema value))]
     (if fault (vec (take 32 (document/explain-lines fault value))) [])))
 
+(defn- add-help
+  [facts name {:keys [text call params result]}]
+  (cond-> (-> facts
+              (assoc-in ["docs" name] text)
+              (assoc-in ["kinds" name] "function"))
+    call
+    (assoc-in ["calls" name] call)
+
+    params
+    (assoc-in ["keys" name] params)
+
+    result
+    (assoc-in ["results" name] result)))
+
 (defn- discovery-facts
   [language facts]
-  ;; The runtime supplies its callable names and signatures. Keep the shared
-  ;; descriptions and parameter notes on the host.
-  (reduce (fn [facts [name id]]
-            (if-let [signature (get-in facts ["sigs" name])]
-              (let [{:keys [text call params result]} (docs/tool-page
-                                                        (or (descriptor/descriptor language)
-                                                            {"generic_call" "{name}{signature}"})
-                                                        id
-                                                        (docs/shim-verbs id)
-                                                        name
-                                                        (when-not (= id "ls") signature))]
-                (cond-> (assoc-in facts ["docs" name] text)
-                  call
-                  (assoc-in ["calls" name] call)
+  (let [generic {"generic_call" "{name}{signature}"}]
+    (if (contains? facts "service_names")
+      (reduce (fn [facts [service id]]
+                (if-let [name (get-in facts ["service_names" (str "session." service)])]
+                  (let [signature (get-in facts ["sigs" name])
+                        call (or (get-in facts ["calls" name])
+                                 (docs/generic-call generic name signature))]
 
-                  params
-                  (assoc-in ["keys" name] params)
-
-                  result
-                  (assoc-in ["results" name] result)
-
-                  true
-                  (assoc-in ["kinds" name] "function")))
-              facts))
-          facts
-          [["ls" "ls"] ["show" "show"] ["edit" "edit"] ["attach" "attach"]
-           ["list_attachments" "attachments"] ["get_attachment" "attachment"]
-           ["read_attachment" "read_attachment"] ["show_attachment" "show_attachment"]]))
+                    (add-help facts
+                              name
+                              (assoc (docs/tool-page generic id (docs/shim-verbs id) name)
+                                :call call)))
+                  facts))
+              facts
+              shared-help)
+      (let [presentation (or (descriptor/descriptor language) generic)]
+        (reduce (fn [facts [name id]]
+                  (if-let [signature (get-in facts ["sigs" name])]
+                    (add-help facts
+                              name
+                              (docs/tool-page presentation
+                                              id
+                                              (docs/shim-verbs id)
+                                              name
+                                              (when-not (= id "ls") signature)))
+                    facts))
+                facts
+                shared-help)))))
 
 (defn block-slots
   "Data that the worker uses to build the MCP handles for this block."
@@ -214,4 +234,5 @@
       search
       (conj (assoc search
               :id "session.grep"
+              :public-contract (guest/public-contract "grep")
               :handler #(call "grep" %))))))

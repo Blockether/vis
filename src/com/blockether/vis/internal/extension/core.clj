@@ -4021,6 +4021,22 @@
    "default_source" (when (= "None" default) "None")
    "kind" kind})
 
+(defn public-callable-contract
+  "Callable metadata from the host declaration. The caller supplies its name and signature."
+  [entry]
+  (if-let [declared (:ext.symbol/contract entry)]
+    (dissoc declared "name" "signature")
+    (let [description (or (:ext.symbol/description entry) (:ext.symbol/doc entry))
+          tag (:ext.symbol/tag entry)
+          result (:ext.symbol/result entry)
+          parameters (when (:ext.symbol/fn entry) (symbol-parameters entry))]
+      (when (and parameters tag (util/non-blank-string? description))
+        {"version" 1
+         "tag" (name tag)
+         "description" description
+         "parameters" (mapv #(dissoc (contract-parameter %) "default_source") parameters)
+         "returns" (cond-> any-type result (assoc "description" result))}))))
+
 (defn symbol-contract
   "The portable `symbol.json` callable contract of one ENTRY that the sandbox binds
    as `py-name`: the value of its `.contract` attribute. A Python extension
@@ -4248,6 +4264,7 @@
           (into #{} (comp (filter #(get % "required")) (map #(get % "name"))) parameters)]
       {:id (str target)
        :contract {"parameters" parameters}
+       :public-contract (public-callable-contract entry)
        :summary (or (:ext.symbol/description entry) (:ext.symbol/doc entry) "")
        :handler (fn [arguments]
                   (when-not (and (map? arguments)

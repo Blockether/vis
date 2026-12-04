@@ -241,8 +241,12 @@
 (defn ls-reply!
   "Validate the portable request and list under live policy, without an inner JSON bridge."
   [env paths opts]
-  (let [paths (if (nil? paths) "." paths)
-        opts (dissoc opts "home" "path_roots")]
+  (let [paths
+        (if (nil? paths) "." paths)
+
+        opts
+        (dissoc opts "home" "path_roots")]
+
     (try (check-options! opts)
          (let [paths
                (if (vector? paths) (mapv #(normalize-spec env %) paths) (normalize-spec env paths))]
@@ -255,9 +259,12 @@
              (let [reply (guest-render/ls-reply observed-listing paths opts (access/home env))]
                (if (contains? opts "max_pages") (get-in reply ["__vis_page__" "text"]) reply))))
          (catch clojure.lang.ExceptionInfo e
-           (if (or (= "ValueError" (:file/error-type (ex-data e))) (empty? (ex-data e)))
-             {"error" {"message" (ex-message e)}}
-             (throw e))))))
+           (let [kind (:file/error-type (ex-data e))]
+             (if (or (= "ValueError" kind) (empty? (ex-data e)))
+               {"error" (cond-> {"message" (ex-message e)}
+                          kind
+                          (assoc "kind" kind))}
+               (throw e)))))))
 
 (defn- ls-bridge-bindings
   []

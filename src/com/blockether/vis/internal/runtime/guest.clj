@@ -71,8 +71,8 @@
 (defn- ls-page
   [{:keys [environment]} & [paths opts]]
   (let [reply (ls/ls-reply! environment paths (options opts))]
-    (if-let [message (get-in reply ["error" "message"])]
-      (fail! message)
+    (if-let [{:strs [kind message]} (get reply "error")]
+      (if kind (access/fail! kind message) (fail! message))
       reply)))
 
 (defn- grep-page
@@ -617,6 +617,11 @@
          :dispatch-id "__vis_ui_close__"
          :handler (fn [ctx app & [ending]]
                     (app-op ctx "close" app {"ending" (or ending {})})))])
+
+(defn public-contract
+  "The shared callable metadata of a built-in verb, before the runtime names it."
+  [id]
+  (some #(when (= id (:guest/id %)) (extension/public-callable-contract %)) verbs))
 
 (def ^:private dispatch-aliases
   ;; Older Babashka bindings can still send the dotted ID.
