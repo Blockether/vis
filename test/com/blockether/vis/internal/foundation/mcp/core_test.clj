@@ -1236,7 +1236,7 @@
   [tool args kwargs]
   (binding [extension/*current-environment* {:extensions (atom [mcp/vis-extension])
                                              :active-extensions (atom [mcp/vis-extension])}]
-    (#'py-extensions/call-tool! ::caller tool args kwargs)))
+    (py-extensions/sdk-call-tool! ::caller tool args kwargs)))
 
 (defdescribe
   mcp-extension-tool-test
