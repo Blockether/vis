@@ -57,7 +57,11 @@ def main():
     args = parser.parse_args()
     checkout = args.checkout.resolve(strict=True)
     cp = source_classpath("clojure", checkout)
-    render = runpy.run_path(str(checkout / "resources/vis-host-python/vis_results.py"))["_result_repr"]
+    shim = next(path / "vis-host-python/vis_results.py"
+                for root in cp.split(os.pathsep)
+                if (path := checkout / root).is_dir()
+                and (path / "vis-host-python/vis_results.py").is_file())
+    render = runpy.run_path(str(shim))["_result_repr"]
     # The recall case measures a live continuation, not a default session read.
     tasks = sorted(path.parent for path in TASKS.glob("introspection-*/task.toml")
                    if path.parent.name != "introspection-handoff-recall")

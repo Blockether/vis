@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Print the SDK source directory from the runtime dependency pinned in deps.edn.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+pin=$(sed -nE 's#^[[:space:]]*com\.blockether/vis-python-runtime \{:git/sha "([0-9a-f]{40})".*#\1#p' deps.edn)
+url=$(sed -nE '/com\.blockether\/vis-python-runtime \{:git\/sha/{n;n;s/^[[:space:]]*"([^"]+)"\}.*/\1/p;}' deps.edn)
+if [[ ! "$pin" =~ ^[0-9a-f]{40}$ || -z "$url" ]]; then
+  echo 'Could not read the SDK source pin from deps.edn.' >&2
+  exit 1
+fi
+checkout="$PWD/target/sdk-source/$pin"
+if [[ ! -f "$checkout/sdk/pyproject.toml" || ! -d "$checkout/resources/vis-host-python" ]]; then
+  mkdir -p "$checkout"
+  git -C "$checkout" init --quiet
+  git -C "$checkout" sparse-checkout set sdk resources/vis-host-python
+  git -C "$checkout" fetch --quiet --depth=1 "$url" "$pin"
+  git -C "$checkout" checkout --quiet --detach "$pin"
+fi
+printf '%s\n' "$checkout/sdk"

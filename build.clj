@@ -24,7 +24,8 @@
             [clojure.string :as str]
             [clojure.tools.build.api :as b]
             [com.blockether.vis.internal.python.sdk-payload :as sdk-payload]
-            [deps-deploy.deps-deploy :as dd]))
+            [deps-deploy.deps-deploy :as dd])
+  (:import (java.net URL URLClassLoader)))
 
 (def version
   "Single source of truth for the published version: the repo-root VIS_VERSION
@@ -1039,9 +1040,9 @@
 
 (defn- sdk-runtime-specs
   "The requirement strings of `sdk-runtime-packages`, read from the SDK `pyproject.toml`."
-  []
+  [resource]
   (let [toml
-        (slurp "packages/vis-agent/pyproject.toml")
+        (slurp (resource "vis-sdk/project.toml"))
 
         block
         (or (second (re-find #"(?s)\ndependencies = \[(.*?)\n\]" toml))
@@ -1063,15 +1064,12 @@
    `-B` and `--no-compile` keep pip from writing bytecode into the shipped tree: pip's own run
    compiled the standard library it imported and every installed package (675 `.pyc` files in
    v0.5.12). The runtime gives each user a `pycache_prefix`, so bytecode beside a source is unused."
-  []
+  [specs]
   (let [python
         (io/file python-sidecar-dir "python" "bin" "python3")
 
         target
-        (io/file python-sidecar-dir "python" "lib" "vis-sdk-packages")
-
-        specs
-        (sdk-runtime-specs)]
+        (io/file python-sidecar-dir "python" "lib" "vis-sdk-packages")]
 
     (when-not (.canExecute python)
       (throw (ex-info "The CPython sidecar has no interpreter." {:dir python-sidecar-dir})))
@@ -1123,8 +1121,13 @@
           (when-not (zero? exit)
             (throw (ex-info "Could not unpack the CPython sidecar."
                             {:archive (str archive) :exit exit}))))))
-    (sdk-payload/stage! python-sidecar-dir (io/file native-class-dir))
-    (install-sdk-packages!)
+    ;; The build tool has its own classpath. Read the payload from the product basis.
+    (with-open [loader (URLClassLoader. (into-array URL (map #(.toURL (.toURI (io/file %)))
+                                                           (:classpath-roots basis)))
+                                       nil)]
+      (let [resource #(io/resource % loader)]
+        (sdk-payload/stage! python-sidecar-dir (io/file native-class-dir) resource)
+        (install-sdk-packages! (sdk-runtime-specs resource))))
     (println "->" python-sidecar-dir)))
 
 (defn- sherpa-native-jars

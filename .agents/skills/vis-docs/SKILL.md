@@ -94,7 +94,7 @@ refuse a page that breaks one of these rules:
 - A concept page `X` links its `X-api` page in **Feature APIs**.
 
 Some tests read code blocks from the manual and run them. When you change a code block or rename
-a heading, search `test/` and `packages/vis-agent/tests/` for the file name of the page.
+a heading, search `test/` and the pinned SDK tests for the file name of the page.
 
 The README links to the manual and to Curated Terminal Benchmark. Do not copy the manual into it.
 
@@ -103,5 +103,5 @@ The README links to the manual and to Curated Terminal Benchmark. Do not copy th
 1. Read the page from the first line as a new reader. Each paragraph must give you a fact or an action.
 2. Compare the page with `git diff`. Each option, default, limit, path, command, and key of the old text must be on the page or on its owner page.
 3. Run the docs checks of `.github/workflows/docs.yml`. The page contract is `clojure -M:test --namespace com.blockether.vis.internal.docs.core-test --namespace com.blockether.vis.internal.docs.corpus-test`.
-4. If you changed a code block, run the tests of `packages/vis-agent/tests/` that read the page.
+4. If you changed a code block, run the tests of the pinned SDK tests that read the page.
 5. If you changed the OpenAPI document, also run `com.blockether.vis.contract.openapi-test`.

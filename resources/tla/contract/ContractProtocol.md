@@ -13,7 +13,7 @@ A normal API call reaches the handler only when both peers support the advertise
 | Exempt probe routes. Other calls get 426 on a refusal. If the verdict throws instead, the error wrapper returns 500. | `packages/vis-contract/resources/vis-contract/schema/gateway.json:1819–1829,2194–2213`; `src/com/blockether/vis/internal/gateway/server.clj:1647–1686,1688–1703,2140–2148` |
 | TUI sends the protocol headers and checks the `/healthz` handshake with the shared verdict. | `apps/vis-tui/src/com/blockether/vis/tui/client.clj:91–95,333–364` |
 | Companion sends schema-derived headers and checks the gateway version and minimum client version. | `apps/vis-companion/src/lib/compat.ts:16–41,63–88,153–164`; `apps/vis-companion/src/lib/gateway.ts:2098–2106` |
-| SDK gets its constants from the schema. It sends its headers and compares the advertised integer version and floor from `/v1/capabilities`. | `packages/vis-agent/src/blockether/vis/_backend/_transport.py:20–21`; `packages/vis-agent/src/blockether/vis/_backend/gateway.py:157–169,315–316,677–683` |
+| SDK gets its constants from the schema. It sends its headers and compares the advertised integer version and floor from `/v1/capabilities`. | `vis-python-runtime:sdk/src/blockether/vis/_backend/_transport.py:20–21`; `vis-python-runtime:sdk/src/blockether/vis/_backend/gateway.py:157–169,315–316,677–683` |
 
 ## Bounds and results
 

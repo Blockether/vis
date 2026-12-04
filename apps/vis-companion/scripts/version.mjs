@@ -24,9 +24,6 @@ export const repoRoot = join(appDir, '..', '..');
 export const visVersionFile = join(repoRoot, 'VIS_VERSION');
 const packageFile = join(appDir, 'package.json');
 const packageLockFile = join(appDir, 'package-lock.json');
-// The Python SDK shares VIS_VERSION; contracts are bundled, not a second wheel.
-const pyprojectFile = join(repoRoot, 'packages', 'vis-agent', 'pyproject.toml');
-
 /** The product version, straight from the repo-root VIS_VERSION file. */
 export function visVersion() {
   const raw = readFileSync(visVersionFile, 'utf8').trim();
@@ -70,24 +67,6 @@ export function syncPackageVersion({ quiet = false } = {}) {
   return version;
 }
 
-/**
- * Mirror VIS_VERSION into the Python SDK published to PyPI.
- * Like the npm metadata above, it is a mirror; python_package_test rejects drift.
- */
-export function syncPythonVersion({ quiet = false } = {}) {
-  const version = visVersion();
-  const text = readFileSync(pyprojectFile, 'utf8');
-  const next = text.replace(/^(version = )"[^"]*"/m, `$1"${version}"`);
-  if (!next.split(/\r?\n/).includes(`version = "${version}"`)) {
-    throw new Error(`could not rewrite "version" in ${pyprojectFile}`);
-  }
-  if (next !== text) {
-    writeFileSync(pyprojectFile, next);
-    if (!quiet) console.log(`✓ vis-agent (PyPI) version mirrors ${version} (from VIS_VERSION)`);
-  }
-  return version;
-}
-
 // The desktop install badges download the installers of the current release.
 const installerLinkFiles = [join(repoRoot, 'README.md'), join(repoRoot, 'resources', 'vis-docs', 'quickstart.md')];
 
@@ -114,7 +93,6 @@ export function syncInstallerLinks({ quiet = false, files = installerLinkFiles }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const version = syncPackageVersion();
-  syncPythonVersion();
   syncInstallerLinks();
   console.log(version);
 }

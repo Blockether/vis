@@ -93,13 +93,8 @@
 
 (defn stage!
   "Copy the same source files used on the JVM and write their build identity."
-  [sidecar ^File class-dir]
-  (let [resource
-        (fn [path]
-          (let [file (io/file class-dir path)]
-            (when (.isFile file) (.toURL (.toURI file)))))
-
-        sources
+  [sidecar ^File class-dir resource]
+  (let [sources
         (source-map resource)
 
         root
@@ -111,7 +106,8 @@
     (doseq [[name path] sources]
       (let [target (io/file root name)]
         (io/make-parents target)
-        (io/copy (io/file class-dir path) target)))
+        (with-open [in (io/input-stream (resource path))]
+          (io/copy in target))))
     (let [checksum (digest root (keys sources))]
       (io/make-parents stamp)
       (spit stamp (str checksum "\n"))

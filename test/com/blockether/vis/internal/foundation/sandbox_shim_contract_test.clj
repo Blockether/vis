@@ -17,7 +17,8 @@
 
 (def ^:private shim-ns-dir "src/com/blockether/vis/internal/foundation")
 
-(def ^:private shim-resource-dir "resources/vis-host-python")
+(defn- shim-resource-dir []
+  (-> (io/resource "vis-host-python/ls.py") .toURI io/file .getParentFile))
 
 (defn- shim-namespaces
   "Every namespace the distribution initializes that lends sandbox shims. Role is
@@ -186,7 +187,7 @@
                             (str/join "\n"))
 
                        orphans
-                       (->> (.listFiles (io/file shim-resource-dir))
+                       (->> (.listFiles ^File (shim-resource-dir))
                             (map (fn [^File f]
                                    (.getName f)))
                             (filter (fn [^String n]

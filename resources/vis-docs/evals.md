@@ -1007,7 +1007,7 @@ own cases.
 ### How Vis checks these statistics
 
 Vis checks each statistic against published values. Tests use exact sums over the binomial
-distribution or seeded simulations. See `packages/vis-agent/tests/test_evals_stats.py` and
+distribution or seeded simulations. See `sdk/tests/test_evals_stats.py` in the runtime repository and
 `test_evals_compare.py`.
 
 | Claim | Measured result |

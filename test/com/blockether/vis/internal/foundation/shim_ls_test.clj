@@ -22,10 +22,10 @@
   []
   (:python-context (tpc/new-context {})))
 
-(defn- host-python-files
-  "The regular files of the `resources/vis-host-python` fixture directory."
+(defn- list-fixture-files
+  "The regular files of the `test/resources/list-fixture` fixture directory."
   []
-  (filter #(.isFile ^java.io.File %) (.listFiles (io/file "resources/vis-host-python"))))
+  (filter #(.isFile ^java.io.File %) (.listFiles (io/file "test/resources/list-fixture"))))
 
 (defn- out
   "Stdout of `code` run as ONE driven block."
@@ -97,12 +97,12 @@
          code
          (str
            names-py
-           "text = ls([\"resources/vis-host-python\",\n"
+           "text = ls([\"test/resources/list-fixture\",\n"
            "           {\"path\": \"src/com/blockether/vis/internal/foundation\", \"depth\": 1}])\n"
            "first, second = text.split(\"\\n\\n\")\n"
-           "print(first.split(\"\\n\")[0].split(\"  \")[0].endswith(\"vis-host-python\"),\n"
-           "      \"ls.py\" in names(first), \"editing/\" in names(second),\n"
-           "      \"ls.py\" not in second)")]
+           "print(first.split(\"\\n\")[0].split(\"  \")[0].endswith(\"list-fixture\"),\n"
+           "      \"iris.txt\" in names(first), \"editing/\" in names(second),\n"
+           "      \"iris.txt\" not in second)")]
 
         (expect (= "True True True True\n" (out ctx code)))))
   (it "indents children under a bare open directory line, and hides dotfiles"
@@ -141,14 +141,14 @@
             code
             (str names-py
                  "from pathlib import Path\n"
-                 "p = Path('resources/vis-host-python')\n" "plain = ls(p)\n"
-                 "filtered = ls(p, pattern='l?.py')\n"
-                 "batch = ls([p, {'path': p, 'pattern': None}], pattern='l?.py').split('\\n\\n')\n"
-                 "tree = ls('resources', depth=2, pattern='ls.py')\n"
+                 "p = Path('test/resources/list-fixture')\n" "plain = ls(p)\n"
+                 "filtered = ls(p, pattern='iri?.txt')\n"
+                 "batch = ls([p, {'path': p, 'pattern': None}], pattern='iri?.txt').split('\\n\\n')\n"
+                 "tree = ls('test/resources', depth=2, pattern='iris.txt')\n"
                  "print(ls(p, pattern=None) == plain, ls(p, pattern='*') == plain,\n"
-                 "      filtered.split('\\n')[1:] == ['ls.py'], 'ls.py' in names(filtered),\n"
-                 "      batch == [filtered, plain], 'vis-host-python/\\n' in tree,\n"
-                 "      'ls.py' in names(tree), 'attach.py' not in tree,\n"
+                 "      filtered.split('\\n')[1:] == ['iris.txt'], 'iris.txt' in names(filtered),\n"
+                 "      batch == [filtered, plain], 'list-fixture/\\n' in tree,\n"
+                 "      'iris.txt' in names(tree), 'amber.txt' not in tree,\n"
                  "      ls(p, pattern='__no_match__').endswith('  empty'),\n"
                  "      '.gitignore' not in names(ls('.', pattern='.git*')),\n"
                  "      '.gitignore' in names(ls('.', pattern='.git*', hidden=True)))")]
@@ -160,12 +160,12 @@
 
             code
             (str "def rejected(pattern):\n"
-                 "    try:\n" "        ls('resources', pattern=pattern)\n"
+                 "    try:\n" "        ls('test/resources', pattern=pattern)\n"
                  "    except Exception as e:\n" "        return type(e).__name__\n"
                  "print(rejected(42), rejected('['),\n"
-                 "      ls('resources/vis-host-python', pattern='LS.PY').endswith('  empty'),\n"
-                 "      ls('resources', depth=1, pattern='ls.py').endswith('  empty'),\n"
-                 "      'vis-host-python/' in ls('resources', pattern='vis-host-python'))")]
+                 "      ls('test/resources/list-fixture', pattern='IRIS.TXT').endswith('  empty'),\n"
+                 "      ls('test/resources', depth=1, pattern='iris.txt').endswith('  empty'),\n"
+                 "      'list-fixture/' in ls('test/resources', pattern='list-fixture'))")]
 
         (expect (= "VisToolError VisToolError True True True\n" (out ctx code)))))
   (it "sizes only a file of 64k or more, in at most four characters, and quotes spaced names"
@@ -194,9 +194,9 @@
          "from pathlib import Path\n"
          "root = Path(\"src/com/blockether/vis/internal/foundation\")\n"
          "text = ls(root)\n"
-         "batch = ls([Path(\"resources/vis-host-python\"), {\"path\": root, \"depth\": 1}]).split(\"\\n\\n\")\n"
+         "batch = ls([Path(\"test/resources/list-fixture\"), {\"path\": root, \"depth\": 1}]).split(\"\\n\\n\")\n"
          "print(\"core.clj\" in text.split(), len(batch) == 2,\n"
-         "      \"ls.py\" in batch[0].split(), \"editing/\" in batch[1].split())")]
+         "      \"iris.txt\" in batch[0].split(), \"editing/\" in batch[1].split())")]
 
       (expect (= "True True True True\n" (out ctx code))))))
 
@@ -209,9 +209,9 @@
 
          code
          (str
-           "import json\n" "d = 'resources/vis-host-python'\n"
+           "import json\n" "d = 'test/resources/list-fixture'\n"
            "rows = json.loads(__vis_list_directories__(json.dumps({'paths': [d]})))\n"
-           "print(rows[0]['path'] == d, any(e['name'] == 'ls.py' for e in rows[0]['entries']))\n")]
+           "print(rows[0]['path'] == d, any(e['name'] == 'iris.txt' for e in rows[0]['entries']))\n")]
 
         (expect (= "True True\n" (out ctx code)))))
   ;; Regression: the deployed session worker must return listing rows, not a
@@ -233,12 +233,14 @@
           (expect (= "True True True True\n"
                      (out ctx
                           (str "from pathlib import Path\n"
-                               "d = Path('resources/vis-host-python')\n"
-                               "text = ls(Path('.'), depth=2)\n" "batch = ls([d, "
+                               "d = Path('test/resources/list-fixture')\n"
+                               "text = ls(Path('.'))\n"
+                               "tree = ls(d.parent, pattern='list-fixture')\n"
+                               "batch = ls([d, "
                                "{'path': Path('src/com/blockether/vis/internal/foundation')}])\n"
-                               "print('AGENTS.md' in text.split(), 'vis-host-python/' in text, "
-                               "'ls.py' in batch.split() and 'core.clj' in batch.split(), "
-                               "ls(d, pattern='ls.py').split('\\n')[1:] == ['ls.py'])"))))))))
+                               "print('AGENTS.md' in text.split(), 'list-fixture/' in tree, "
+                               "'iris.txt' in batch.split() and 'core.clj' in batch.split(), "
+                               "ls(d, pattern='iris.txt').split('\\n')[1:] == ['iris.txt'])"))))))))
 
 (defdescribe
   ls-page-rpc-test
@@ -255,7 +257,7 @@
                                                  (apply dispatch args))]
               (expect (= "3 [1, 2, 3]\n"
                          (out ctx
-                              (str "first = ls('resources/vis-host-python', limit=1)\n"
+                              (str "first = ls('test/resources/list-fixture', limit=1)\n"
                                    "pages = list(first.pages(3))\n"
                                    "print(len(pages), [p.next_offset for p in pages])"))))
               (expect (= ["__vis_ls_page__" "__vis_page_call__"]
@@ -305,7 +307,7 @@
                  "    m = str(e)\n"
                  "    print(type(e).__name__, \"listing bridge\" in m, \"Ljava\" in m)\n"
                  "finally:\n" "    g[\"__vis_ls_page__\"] = saved\n"
-                 "d = \"resources/vis-host-python\"\n" "print(ls(d).startswith(d))")]
+                 "d = \"test/resources/list-fixture\"\n" "print(ls(d).startswith(d))")]
 
         (expect (= "RuntimeError True True\nTrue\n" (out ctx code)))))
   (it
@@ -316,7 +318,7 @@
 
        hook
        (fn [_env _op ctx]
-         (when (string/includes? (str (:path ctx)) "vis-host-python")
+         (when (string/includes? (str (:path ctx)) "list-fixture")
            "the shim sources are sealed; ask their owner"))
 
        code
@@ -325,7 +327,7 @@
          "        f()\n" "        return \"none\"\n"
          "    except Exception as e:\n"
          "        return type(e).__name__ + \":\" + (\"sealed\" in str(e) and \"said\" or \"mute\")\n"
-         "print(kind(lambda: ls(\"resources/vis-host-python\")),\n"
+         "print(kind(lambda: ls(\"test/resources/list-fixture\")),\n"
          "      kind(lambda: ls(\"src/com/blockether/vis/internal/foundation\")))")]
 
       ;; The gate's own sentence crosses the boundary verbatim, and a directory
@@ -334,14 +336,14 @@
   (it "omits a denied child from both text and flat paths"
       (let [ctx (sandbox)
             hook (fn [_env _op {:keys [path]}]
-                   (when (string/ends-with? path "/resources/vis-host-python/ls.py")
+                   (when (string/ends-with? path "/test/resources/list-fixture/iris.txt")
                      "sealed"))
-            code (str names-py "p = 'resources/vis-host-python'\n"
+            code (str names-py "p = 'test/resources/list-fixture'\n"
                       "import json\n"
                       "rows = json.loads(__vis_list_directories__(json.dumps({'path': p})))\n"
-                      "print('ls.py' in names(ls(p)), 'file.py' in names(ls(p)), "
-                      "p + '/ls.py' in ls(p, as_paths=True), "
-                      "any(row['name'] == 'ls.py' for row in rows[0]['entries']))")]
+                      "print('iris.txt' in names(ls(p)), 'fern.txt' in names(ls(p)), "
+                      "p + '/iris.txt' in ls(p, as_paths=True), "
+                      "any(row['name'] == 'iris.txt' for row in rows[0]['entries']))")]
         (expect (= "False True False False\n" (with-fs-gate! hook #(out ctx code)))))))
 
 (defdescribe
@@ -354,7 +356,7 @@
         [ctx {}]
         (let [code
               (str "print('before')\n"
-                   "paths = ['resources/vis-host-python', 'resources/__vis_missing_ls__/nested']\n"
+                   "paths = ['test/resources/list-fixture', 'resources/__vis_missing_ls__/nested']\n"
                    "ls(paths)\n" "print('after')")
 
               result
@@ -389,14 +391,14 @@
   (it "keeps Python argument errors distinct from host failures"
       (tpc/with-own [ctx {}]
                     (let [result
-                          (ep/run-python-block ctx "ls('resources', depth='deep')" "t1/i1")
+                          (ep/run-python-block ctx "ls('test/resources', depth='deep')" "t1/i1")
 
                           {:keys [message data]}
                           (:error result)]
 
                       (expect (= :python/runtime (:phase data)))
                       (expect (string/starts-with? message "ValueError:"))
-                      (expect (string/includes? message "ls('resources', depth='deep')"))))))
+                      (expect (string/includes? message "ls('test/resources', depth='deep')"))))))
 
 (defdescribe
   ls-symbol-content-test
@@ -420,7 +422,7 @@
                                               (swap! state activity/reduce-event event)
                                               (swap! visible-counts conj
                                                 (count (:rows (activity/presentation @state)))))]
-        (expect (string/includes? (out ctx "print(ls('resources/vis-host-python'))") "ls.py")))
+        (expect (string/includes? (out ctx "print(ls('test/resources/list-fixture'))") "iris.txt")))
       (let [projection
             (activity/presentation @state)
 
@@ -435,11 +437,11 @@
         (expect (false? (:show-start (first @events))))
         (expect (= "Listed directory" (get-in row [:presentation "headline"])))
         (expect (string/includes? (get-in row [:presentation "summary"])
-                                  "resources/vis-host-python"))
+                                  "test/resources/list-fixture"))
         (expect (= @state (activity/replay @events)))
         (expect (string/includes? (get-in row [:presentation "summary"]) "files"))
         (expect (= "table" (get-in row [:presentation "content" 0 "type"])))
-        (expect (some #(= "ls.py" (first %)) (get-in row [:presentation "content" 0 "rows"]))))))
+        (expect (some #(= "iris.txt" (first %)) (get-in row [:presentation "content" 0 "rows"]))))))
   (it
     "compacts absolute single and batched directory paths only in Activity"
     (let [project
@@ -485,7 +487,7 @@
 
             result
             (binding [extension/*tool-event-sink* #(swap! events conj %)]
-              (out ctx "p = 'resources/vis-host-python'\nprint(ls([p] * 8, pattern='AGENTS.md'))"))
+              (out ctx "p = 'test/resources/list-fixture'\nprint(ls([p] * 8, pattern='AGENTS.md'))"))
 
             view
             (get-in (activity/presentation (activity/replay @events)) [:rows 0 :presentation])]
@@ -507,17 +509,17 @@
             result
             (binding [extension/*tool-event-sink* #(swap! events conj %)]
               (out ctx
-                   (str "p = 'resources/vis-host-python'\n"
+                   (str "p = 'test/resources/list-fixture'\n"
                         "print(ls([p, {'path': p, 'pattern': None}], pattern='AGENTS.md'))")))
 
             view
             (get-in (activity/presentation (activity/replay @events)) [:rows 0 :presentation])]
 
-        (expect (string/includes? result "ls.py"))
+        (expect (string/includes? result "iris.txt"))
         (expect (string/includes? (get view "summary") "Filters differ by directory"))
         (expect (= "Pattern: AGENTS.md · 0 shown directories · 0 matching files"
                    (get-in view ["sections" 0 "summary"])))
-        (expect (= (str "Unfiltered · 0 directories · " (count (host-python-files)) " files")
+        (expect (= (str "Unfiltered · 0 directories · " (count (list-fixture-files)) " files")
                    (get-in view ["sections" 1 "summary"])))))
   (it
     "bounds batch content and reports omitted entries without losing nested paths"
@@ -767,11 +769,11 @@
             (sandbox)
 
             code
-            (str "paths = ls([\"resources/vis-host-python\",\n"
+            (str "paths = ls([\"test/resources/list-fixture\",\n"
                  "            \"src/com/blockether/vis/internal/foundation\"], depth=2,\n"
                  "           as_paths=True)\n"
                  "print(all(isinstance(p, str) for p in paths),\n"
-                 "      any(p.endswith(\"resources/vis-host-python/ls.py\") for p in paths),\n"
+                 "      any(p.endswith(\"test/resources/list-fixture/iris.txt\") for p in paths),\n"
                  "      any(p.endswith(\"/foundation/editing/core.clj\") for p in paths),\n"
                  "      not any(p.endswith(\"//\") for p in paths))")]
 

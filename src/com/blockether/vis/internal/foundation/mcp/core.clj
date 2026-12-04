@@ -28,7 +28,7 @@
 
    A block does not type that verb: the sandbox binds it under a private name, and
    has no `mcp` name. The sandbox binds each server as a name
-   (`resources/vis-host-python/mcp.py`), the `python-name` of the server:
+   (`mcp.py` in the runtime dependency), the `python-name` of the server:
    `await linear.save_issue(title=...)`. `inspect.signature` gives the parameters
    of a tool or a prompt. `doc` prints the page of a server, a tool
    or a prompt, `apropos` finds them, and the resources of the servers are rows of

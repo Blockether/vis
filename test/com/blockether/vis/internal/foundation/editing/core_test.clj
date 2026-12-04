@@ -3472,7 +3472,7 @@
   (it
     "returns exactly the non-hidden children `File.listFiles` reports"
     (doseq [dir ["src/com/blockether/vis/internal/foundation"
-                 "src/com/blockether/vis/internal/foundation/editing" "resources/vis-host-python"]]
+                 "src/com/blockether/vis/internal/foundation/editing" "test/resources/list-fixture"]]
       (let [listed (set (map #(get % "name") (get ((private-fn "ls-one") {"path" dir}) "entries")))
             on-disk (set (remove #(string/starts-with? % ".")
                            (map #(.getName ^java.io.File %)

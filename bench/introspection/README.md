@@ -35,8 +35,9 @@ The separate `e2e/subagent-task-isolation` task checks that a child completes it
 Use the Vis SDK Python environment. Prepare each source checkout with `clojure -X:deps prep :aliases '[:vis]'`. Set `VIS` to the checkout that contains this benchmark. The validator runs Clojure but does not run Harbor or call a model.
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$VIS/packages/vis-agent/src" \
-  "$VIS/packages/vis-agent/.venv/bin/python" "$VIS/bench/introspection/validate.py" "$VIS" --tmp-dir "$TMPDIR"
+SDK="$(cd "$VIS" && bin/sdk-source)"
+PYTHONDONTWRITEBYTECODE=1 \
+  uv run --no-project --with "$SDK" python "$VIS/bench/introspection/validate.py" "$VIS" --tmp-dir "$TMPDIR"
 ```
 
 It reads the Harbor task layout and grader specs, checks good/wrong structured answers, reads all four DB-backed answers through the real model projection, and checks the raw journal/log oracles. For Council, it checks the verifier with complete and missing host evidence and saved child reports. Live attempts require model calls. It checks the handoff history size, child writes, early disclosure, and question timing. It also checks the comparator on synthetic Harbor jobs and the runner with a stub CLI.
@@ -46,8 +47,8 @@ It reads the Harbor task layout and grader specs, checks good/wrong structured a
 Run the static benchmark with no model calls. Pass the absolute path of the checkout to measure.
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$VIS/packages/vis-agent/src" \
-  "$VIS/packages/vis-agent/.venv/bin/python" "$VIS/bench/introspection/measure_static.py" "$BASELINE"
+PYTHONDONTWRITEBYTECODE=1 \
+  uv run --no-project --with "$SDK" python "$VIS/bench/introspection/measure_static.py" "$BASELINE"
 ```
 
 The JSON gives character and UTF-8 byte counts for the default session data, its Python display, and the three prompt sections. It also gives the rendered Council input for 20 iterations with one reply due. The live Council case uses the task text and a synthetic parent history. The report gives the Svar estimate for the inherited prefix. These counts are not provider tokens.
@@ -67,14 +68,14 @@ Use absolute paths for the checkouts and the jobs directory. Run at least three 
 ```bash
 export HARBOR_TELEMETRY=off VIS_BENCH_SOURCE="$VIS"
 BENCH="$VIS/bench/introspection"
-export PYTHONPATH="$BENCH:$VIS/packages/vis-agent/src"
+export PYTHONPATH="$BENCH"
 common=(--path "$BENCH/tasks"
         --agent bench_agent:InspectionAgent
         --env blockether.vis.evals.environment:HostEnvironment
         --model "$ROUTE" --n-attempts 3 -n 1 --jobs-dir "$JOBS")
-"$VIS/packages/vis-agent/.venv/bin/harbor" run "${common[@]}" --ak "source=$BASELINE" --job-name baseline
-"$VIS/packages/vis-agent/.venv/bin/harbor" run "${common[@]}" --ak "source=$CANDIDATE" --job-name candidate
-"$VIS/packages/vis-agent/.venv/bin/python" "$BENCH/compare.py" "$JOBS/baseline" "$JOBS/candidate"
+uv run --no-project --with "$SDK" harbor run "${common[@]}" --ak "source=$BASELINE" --job-name baseline
+uv run --no-project --with "$SDK" harbor run "${common[@]}" --ak "source=$CANDIDATE" --job-name candidate
+uv run --no-project --with "$SDK" python "$BENCH/compare.py" "$JOBS/baseline" "$JOBS/candidate"
 ```
 
 To compare a handoff case on three checkouts, add `-i introspection-handoff-pull` or `-i introspection-handoff-recall` to `common` and use `--ak "source=$WORK" --job-name work` for the third run. Set `BASELINE` to `16816b815`, `CANDIDATE` to `83f981e2e`, and `WORK` to the new worktree. These variables hold absolute checkout paths, not commit names. Pass `"$JOBS/work"` as the third argument to `compare.py`. Replace `--n-attempts 3` with `--n-attempts 1` for the first run.

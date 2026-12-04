@@ -4,7 +4,7 @@ import XCTest
 
 /// The Shortcut actions against a real gateway with a scripted model.
 ///
-/// `packages/vis-agent/tests/test_shortcuts_live.py` starts the gateway and runs
+/// The SDK test `test_shortcuts_live.py` starts the gateway and runs
 /// this suite with `VIS_SHORTCUTS_LIVE_URL` and `VIS_SHORTCUTS_LIVE_TOKEN`.
 final class LiveGatewayTests: XCTestCase {
   var actions: VisShortcutsActions!

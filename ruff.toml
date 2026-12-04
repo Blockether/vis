@@ -1,9 +1,6 @@
 # ruff configuration for the Python that ships INSIDE vis.
 #
-# The Python that ships INSIDE vis is `resources/vis-host-python/*.py` (the host
-# doors and the guest modules) embedded into the native image, plus the Python
-# language pack's fixtures. It runs on the embedded CPython, and stays 3.11
-# compatible — hence `target-version`.
+# This file sets the rules for the scripts and fixtures in this repository.
 #
 # `scripts/pocket-tts-onnx/*.py` ships in nothing: it is the vendored ONNX export
 # layer `bin/export-pocket-tts` runs on a build machine, and it is pinned BY
@@ -31,35 +28,6 @@ ignore = [
 ]
 
 [lint.per-file-ignores]
-# A shim's job is to stand in for an upstream package inside the sandbox: it
-# re-exports names it never uses, is imported for its side effects, and reaches
-# for globals the Clojure host injects at context creation (`__vis_*__`), none
-# of which ruff can see.
-#
-# The second group is style, not correctness: every shim is ONE `def
-# __vis_install_x__()` preamble with its stdlib imports grouped on a line inside
-# that function (E401/I001 have no import block to sort), small lambdas (E731),
-# handler closures built in loops (B023/B007), and deliberately conservative
-# 3.11-era syntax (UP*/C4*) because the code is CPython-embedded and mirrors the
-# upstream package's own shape. Rewriting proven shim internals to satisfy a
-# modernization rule is churn; real breakage (E9/F6/F7/F82) still fails here.
-"**/vis-host-python/{attach,ls}.py" = [
-  "F401", "F811", "F821", "E402", "E741", "B904", "B905", "UP004",
-  "E401", "E731", "I001", "B007", "B023", "F841", "UP", "C4",
-]
-
-# Runtime helper bodies (`resources/vis-python/*.py`) have the same shape as
-# shims — they are eval'd into the sandbox in full and reach for the same
-# host-injected `__vis_*__` globals the Clojure side binds at context creation
-# (`__vis_par__`, `__vis_load_shim__`, `__vis_allowed_domains__`, ...), none of
-# which ruff can see (F821). They are densely compacted one-liners the async
-# runtime relies on (E7/E401/I001/C4/UP), and intentionally CPython-3.11 shaped.
-# Same contract as shims: real breakage (E9/F6/F7/F82) still fails here.
-"**/vis-python/*.py" = [
-  "F821", "E401", "E402", "E701", "E702", "E731", "I001", "B007", "B023",
-  "B904", "B905", "F841", "UP", "C4",
-]
-
 # The vendored pocket-tts export layer is pinned by content: it is the tooling
 # that produced a published artifact, so a style edit here would silently change
 # what a re-export reproduces. Its shape is deliberate — imports come AFTER the

@@ -4037,7 +4037,7 @@ ext.tool(wait_large, activity=vis.activity.Activity(label='Wait large', show_sta
   ;; #405: the worker stages the SDK and every schema that it validates.
   (it "stages every SDK module and contract schema"
       (let [package
-            (io/file "packages/vis-agent/src/blockether/vis")
+            (-> (io/resource "blockether/vis/__init__.py") .toURI io/file .getParentFile)
 
             modules
             (->> (file-seq package)
@@ -11882,7 +11882,8 @@ def catalog_probe(names: list[str], signature: str):
   (it
     "exposes its contract, result, documentation and packaged skill in a real session"
     (let [example
-          (io/file "packages/vis-agent/examples/greeter")
+          (io/file (.resolve (.toURI (io/resource "blockether/vis/__init__.py"))
+                                 "../../../examples/greeter"))
 
           files
           ["pyproject.toml" "extension.py" "src/vis_greeter/__init__.py" "skills/greeting/SKILL.md"

@@ -12,7 +12,7 @@ The gateway sends at most 1 MiB per SSE frame. If it cannot send a body, it send
 | Before publish, the state loop makes the payload canonical. The SSE writer serializes that shape to UTF-8 and checks the schema limit on the complete encoded frame. | `src/com/blockether/vis/internal/gateway/state.clj:1283–1333`; `packages/vis-contract/src/com/blockether/vis/contract/wire.clj:108–116,123–129`; `src/com/blockether/vis/internal/gateway/server/transport/sse.clj:8–46`; `packages/vis-contract/resources/vis-contract/schema/gateway.json:9071` |
 | Skip the SSE `id:` on fleet frames. If ordinary encoding exceeds the cap, encode `event.elided`. If the frame is already a marker, keep it. Drop optional `view_id` and `turn_id` if needed. | `src/com/blockether/vis/internal/gateway/server/transport/sse.clj:48–66` |
 | TUI reads UTF-8 lines and Companion accumulates decoded chunks. Both parse complete data. They do not use the SDK byte counter. | `apps/vis-tui/src/com/blockether/vis/tui/client.clj:2011–2054`; `apps/vis-companion/src/lib/gateway.ts:747–792` |
-| SDK buffers a line across reads. It counts the bytes it appends and adds one for each line break it reads. | `packages/vis-agent/src/blockether/vis/_backend/gateway.py:68,212–263` |
+| SDK buffers a line across reads. It counts the bytes it appends and adds one for each line break it reads. | `vis-python-runtime:sdk/src/blockether/vis/_backend/gateway.py:68,212–263` |
 
 ## Bounds and results
 

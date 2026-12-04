@@ -235,7 +235,7 @@ add `--save`.
 The example uses the default Python runtime.
 
 1. Copy the full
-   [greeter example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter)
+   [greeter example](https://github.com/Blockether/vis-python-runtime/tree/main/sdk/examples/greeter)
    to `greeter/` in your project. Run this command from the project directory:
 
    ```bash
@@ -503,7 +503,7 @@ The entry files bind handlers. Do not generate JSON from the code.
 For a local Python script outside an installed package, use decorators.
 
 The greeter shows both runtimes in one package. See the
-[tested example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter):
+[tested example](https://github.com/Blockether/vis-python-runtime/tree/main/sdk/examples/greeter):
 
 ```text
 greeter/

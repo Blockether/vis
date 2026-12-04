@@ -166,8 +166,8 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: packages/vis-agent/pyproject.toml
-      - run: python -m pip install './packages/vis-agent[docs]'
+          cache-dependency-path: deps.edn
+      - run: python -m pip install "$(bin/sdk-source)[docs]"
         working-directory: .
       - run: npm ci
       - run: npm run lint

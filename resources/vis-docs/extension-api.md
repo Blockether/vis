@@ -127,8 +127,7 @@ These differ from the `types` records that the SDK builds from gateway responses
 ### Editor types
 
 [Install `vis-agent`](python-sdk.md#install-the-sdk) in your editor's Python environment. Match
-the SDK to the engine. For a beta, pin the exact `VIS_PYTHON_SDK_VERSION`. For a source build, install `packages/vis-agent` from
-the same checkout.
+the SDK to the engine. For a beta, pin the exact `VIS_PYTHON_SDK_VERSION`. For a source build, run `uv pip install "$(bin/sdk-source)"` from the Vis checkout.
 
 After a Vis upgrade, run `uv lock --upgrade-package vis-agent`, then `uv sync`. Run
 `vis-agent doctor` to check for a version mismatch.

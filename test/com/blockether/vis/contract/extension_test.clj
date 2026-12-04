@@ -77,7 +77,8 @@
                    (.getCanonicalFile (io/file "apps/vis-docs/examples/vis-greeter"))))))
   (it "accepts the install guide example and matches its Python package metadata"
       (let [example
-            (io/file "packages/vis-agent/examples/greeter")
+            (io/file (.resolve (.toURI (io/resource "blockether/vis/__init__.py"))
+                                   "../../../examples/greeter"))
 
             contract
             (json/read-json (slurp (io/file example "vis-extension.json")))

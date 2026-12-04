@@ -13,15 +13,17 @@ case "${1:-}" in
     ;;
   sdk)
     shift
+    sdk="$("$root/bin/sdk-source")"
+    export VIS_SDK_TEST_INPUTS="$root"
     if [ "${VIS_TEST_INSTALLED:-}" = 1 ]; then
       runner=(python)
     else
-      cd "$root/packages/vis-agent"
+      cd "$sdk"
       export COVERAGE_FILE="$root/target/coverage/sdk"
       mkdir -p "$(dirname "$COVERAGE_FILE")"
       runner=(uv run --python 3.12 --group coverage --with pytest --with pyright==1.1.414 --with ruff python)
     fi
-    "${runner[@]}" -m coverage run --source=blockether.vis -m pytest "$root/packages/vis-agent/tests" -q --durations=15 "$@"
+    "${runner[@]}" -m coverage run --source=blockether.vis -m pytest "$sdk/tests" -q --durations=15 "$@"
     exec "${runner[@]}" -m coverage report --precision=2 --fail-under=88
     ;;
   *)

@@ -1,3 +1,4 @@
+import { sdkSource } from './sdk-source.mjs';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
@@ -551,7 +552,7 @@ test.each([
 });
 test('SDK source and skill directories are checked again at the reviewed commit on submission', async () => {
   fixture.controls.manifest = readFileSync(
-    '../../packages/vis-agent/examples/greeter/pyproject.toml',
+    sdkSource() + '/examples/greeter/pyproject.toml',
     'utf8',
   );
   fixture.controls.contract.description = 'Typed greeting tools and an optional greeting procedure.';
@@ -578,13 +579,13 @@ test('SDK source and skill directories are checked again at the reviewed commit 
 });
 test('catalog display metadata accepts the SDK example, including bundled skills', () => {
   const metadata = manifestMetadata(
-    readFileSync('../../packages/vis-agent/examples/greeter/pyproject.toml', 'utf8'),
+    readFileSync(sdkSource() + '/examples/greeter/pyproject.toml', 'utf8'),
   );
   expect(metadata.skills).toEqual(['skills/greeting']);
   expect(metadata.source_paths).toEqual(['src']);
 });
 test('catalog display metadata accepts a skill without its own settings switch', () => {
-  const example = readFileSync('../../packages/vis-agent/examples/greeter/pyproject.toml', 'utf8');
+  const example = readFileSync(sdkSource() + '/examples/greeter/pyproject.toml', 'utf8');
   const manifest = example.replace(
     'skills = ["skills/greeting"]',
     'skills = [{ path = "skills/greeting", settings = false }]',

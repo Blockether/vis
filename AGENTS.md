@@ -8,9 +8,8 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 - Owners: `extension/core.clj` tool descriptions, params and wire keys; `config/` merged configuration;
   `resources/vis-docs/site.json` doc titles and navigation.
 - `sandbox/` is host policy, `python/` host execution.
-  Host shims are flat in `resources/vis-host-python/`.
+  The runtime repository also owns its host shims and SDK.
 - `runtimes.lock` pins the bundled runtime packages. Runtime code lives in its own repository (`~/vis-python-runtime`, `~/vis-runtime-babashka`).
-- The engine runs `packages/vis-agent/src/blockether/vis/extension.py`. Nothing mirrors it.
 - A `vis.ui` builder has one path `vis.ui.<domain>[.<part>]`, one lowercase word per part, no alias
   (`test_ui_names.py`).
 - Gateway output -> `wire/->wire` and `wire/json-str`. A bad encoding can break event replay.

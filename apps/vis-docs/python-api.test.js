@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { JSDOM, requestInterceptor, VirtualConsole } from 'jsdom';
 import { pdocInterpreter, sdkPython } from './python-api.mjs';
+import { sdkSource } from './sdk-source.mjs';
 import { origin } from './web/discovery.js';
 
 const prefix = '/python-sdk-api/';
@@ -18,7 +18,7 @@ test('extension publication installs SDK docs dependencies before building', () 
     'utf8',
   );
   const setup = workflow.indexOf('uses: actions/setup-python@');
-  const install = workflow.indexOf("run: python -m pip install './packages/vis-agent[docs]'");
+  const install = workflow.indexOf('run: python -m pip install "$(bin/sdk-source)[docs]"');
   const verify = workflow.indexOf('run: npm test');
   expect(setup).toBeGreaterThanOrEqual(0);
   expect(install).toBeGreaterThan(setup);
@@ -30,10 +30,10 @@ test('the reference build uses pdoc from the checkout, or a disposable uv enviro
   expect(pdocInterpreter('python3', true, true)).toEqual(['python3']);
   const fallback = pdocInterpreter('python3', false, true);
   expect(fallback.slice(0, 4)).toEqual(['uv', 'run', '--no-project', '--with']);
-  expect(fallback.at(-2)).toMatch(/packages\/vis-agent\[docs\]$/);
+  expect(fallback.at(-2)).toMatch(/sdk\[docs\]$/);
   expect(fallback.at(-1)).toBe('python');
   expect(() => pdocInterpreter('python3', false, false)).toThrow(
-    "python -m pip install './packages/vis-agent[docs]'",
+    'python -m pip install "$(bin/sdk-source)[docs]"',
   );
 });
 
@@ -61,10 +61,6 @@ print(json.dumps({
 `,
       ],
       {
-        env: {
-          ...process.env,
-          PYTHONPATH: fileURLToPath(new URL('../../packages/vis-agent/src/', import.meta.url)),
-        },
         encoding: 'utf8',
       },
     ),
@@ -164,7 +160,7 @@ test('generated API pages have discovery metadata and no inline executable conte
     }
   }
   expect(sitemap).not.toContain('index.html');
-  expect(readFileSync('../../packages/vis-agent/README.md', 'utf8')).toContain(origin + prefix);
+  expect(readFileSync(sdkSource() + '/README.md', 'utf8')).toContain(origin + prefix);
   expect(read('/python-sdk.html')).toContain(origin + prefix);
 });
 

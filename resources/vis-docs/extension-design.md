@@ -1,7 +1,7 @@
 # Extension design
 
 An extension turns a task your project repeats into a tool Vis can call and test. Start with the
-[one-file tutorial](extending.md), or study the [tested greeter package](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter).
+[one-file tutorial](extending.md), or study the [tested greeter package](https://github.com/Blockether/vis-python-runtime/tree/main/sdk/examples/greeter).
 
 ## When to use
 

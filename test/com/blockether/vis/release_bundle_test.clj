@@ -4444,8 +4444,7 @@
     (write-executable! (doto (io/file dir "bin" "sdk-version") io/make-parents)
                        (slurp "bin/sdk-version"))
     (spit (io/file dir "VIS_VERSION") "1.4.9\n")
-    (spit (doto (io/file dir "packages" "vis-agent" "pyproject.toml") io/make-parents)
-          "[project]\nname = \"vis-agent\"\nversion = \"1.4.9\"\n")
+    (spit (io/file dir "deps.edn") "{:deps {}}\n")
     (spit (doto (io/file dir "packages" "vis-contract" "resources" "vis-contract" "gateway.json")
             io/make-parents)
           "{}\n")
@@ -4566,7 +4565,7 @@
                                      [:exit :outputs])))
              (expect (= 1 (:exit (derive! {"RELEASE_TAG" "beta-main"}))))
              ;; PyPI refuses local labels, so uncommitted SDK sources never publish.
-             (spit (io/file dir "packages" "vis-agent" "pyproject.toml") "changed\n")
+             (spit (io/file dir "deps.edn") "changed\n")
              (expect (= {:exit 1 :outputs ""}
                         (select-keys (derive! {"RELEASE_TAG" beta}) [:exit :outputs]))))
            (finally (delete-tree! dir)))))
@@ -4574,23 +4573,25 @@
       (let [step
             (->> (get-in (yaml/load (slurp ".github/workflows/python-packages.yml"))
                          ["jobs" "distribution" "steps"])
-                 (filter #(= "Set the development release version" (get % "name")))
+                 (filter #(= "Set the release package version" (get % "name")))
                  first)
 
             dir
             (.toFile (Files/createTempDirectory "vis-sdk-pyproject-" (make-array FileAttribute 0)))
 
             pyproject
-            (io/file dir "packages" "vis-agent" "pyproject.toml")
+            (io/file dir "sdk" "pyproject.toml")
 
             python
             (io/file dir "bin" "python")]
 
         (try (io/make-parents pyproject)
-             (io/copy (io/file "packages/vis-agent/pyproject.toml") pyproject)
+             (spit pyproject (slurp (io/resource "vis-sdk/project.toml")))
+             (write-executable! (doto (io/file dir "bin/sdk-source") io/make-parents)
+                                "#!/bin/sh\nprintf '%s\\n' \"$PWD/sdk\"\n")
              ;; The step runs under the `python` of setup-python.
              (write-executable! (doto python io/make-parents) "#!/bin/sh\nexec python3 \"$@\"\n")
-             (expect (= "contains(inputs.version, '.dev')" (get step "if")))
+             (expect (= "inputs.version != ''" (get step "if")))
              (let [{:keys [exit output]}
                    (run-bash ["bash" "-c" (str "cd \"$CHECKOUT\"\n" (get step "run"))]
                              {"CHECKOUT" (.getAbsolutePath dir)
@@ -4643,7 +4644,7 @@
           (io/file root "outputs")
 
           inputs
-          ["packages/vis-agent/src/blockether/vis/__init__.py" "resources/vis-docs/index.md"
+          ["bin/sdk-source" "resources/vis-docs/index.md"
            "test/resources/mcp/fake_mcp_server.py" "bin/stage-release-bundle" "README.md"
            "VIS_VERSION" ".github/workflows/python-packages.yml" "src/com/blockether/vis/core.clj"
            "deps.edn" ".graalvm-version"]

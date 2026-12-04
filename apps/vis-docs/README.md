@@ -26,7 +26,7 @@ by the embedded documentation. Local/live documentation rendering remains suppor
 ## Python SDK API reference
 
 `npm run build` also runs [pdoc](https://pdoc.dev/) on the Python SDK in this checkout.
-The `docs` extra in `packages/vis-agent/pyproject.toml` pins the generator; it is not
+The `docs` extra in the pinned SDK project pins the generator; it is not
 an SDK runtime dependency. The generated HTML and search index are published at
 [/python-sdk-api/](https://vis.blockether.com/python-sdk-api/). They follow `main`,
 so the reference can include APIs not yet released on PyPI.
@@ -102,7 +102,7 @@ From the repository root, prepare the dependencies in an activated Python enviro
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e './packages/vis-agent[docs]'
+python -m pip install "$(bin/sdk-source)[docs]"
 clojure -X:deps prep
 ```
 

@@ -3,13 +3,13 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { sdkSource } from './sdk-source.mjs';
 import { metadataHead } from './web/discovery.js';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 // pdoc is pinned by the SDK's `docs` extra, so uv installs the same generator this
 // repository already documents, instead of a second pin kept here.
-const sdkDocsRequirement =
-  fileURLToPath(new URL('../../packages/vis-agent', import.meta.url)) + '[docs]';
+const sdkDocsRequirement = () => sdkSource() + '[docs]';
 
 const canRun = (command, args) => {
   try {
@@ -23,10 +23,10 @@ const canRun = (command, args) => {
 /** Run pdoc with the interpreter that has it, or borrow a disposable uv environment. */
 export function pdocInterpreter(python, hasPdoc, hasUv) {
   if (hasPdoc) return [python];
-  if (hasUv) return ['uv', 'run', '--no-project', '--with', sdkDocsRequirement, 'python'];
+  if (hasUv) return ['uv', 'run', '--no-project', '--with', sdkDocsRequirement(), 'python'];
   throw new Error(
     `${python} cannot import pdoc. Install the pinned generator with ` +
-      `python -m pip install './packages/vis-agent[docs]', point PYTHON at an interpreter ` +
+      `python -m pip install "$(bin/sdk-source)[docs]", point PYTHON at an interpreter ` +
       'that has it, or install uv so the build can borrow a disposable environment.',
   );
 }
@@ -51,10 +51,6 @@ export async function buildPythonApi(dist) {
     ],
     {
       cwd: repoRoot,
-      env: {
-        ...process.env,
-        PYTHONPATH: fileURLToPath(new URL('../../packages/vis-agent/src/', import.meta.url)),
-      },
       stdio: 'inherit',
     },
   );

@@ -19,8 +19,8 @@ if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
   exit 1
 fi
 next="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
-# The wheel's sources: packages/vis-agent/hatch_build.py adds the canonical contracts.
-sdk_sources=(packages/vis-agent packages/vis-contract/resources/vis-contract)
+# The SDK comes from a pinned dependency. The contract still belongs to this tree.
+sdk_sources=(deps.edn packages/vis-contract/resources/vis-contract)
 count=""
 dirty=""
 # Only this checkout's own history counts, never a repository around a copied tree.

@@ -279,18 +279,14 @@
 ;; "Could not locate com/blockether/vis/core__init.class ... on classpath", and
 ;; the build that produced it was green. `all-source-roots` copied a hardcoded
 ;; ["src" "resources"] into the AOT class dir while the root deps.edn `:paths`
-;; had grown a third entry, `packages/vis-agent/src`. Without it the image had no
+;; had grown an SDK resource root. Without it the image had no
 ;; `blockether/vis/__init__.py`, so `env-python` threw while `com.blockether.vis.core` was
 ;; initializing in the BUILDER, poisoning that class for the whole image.
 (defdescribe
   aot-copies-every-root-classpath-root-test
   (it "keeps the distributable vis Python module on the classpath it is read from"
-      (let [paths (:paths (edn/read-string (slurp (io/file "deps.edn"))))]
-        (expect (some #{"packages/vis-agent/src"} paths)
-                (str "the engine slurps `blockether/vis/__init__.py` off the classpath; its root "
-                     "belongs in deps.edn :paths, which is also what the image copies"))
-        (expect (some? (io/resource "blockether/vis/__init__.py"))
-                "blockether/vis/__init__.py must resolve as a classpath resource"))))
+      (doseq [resource ["blockether/vis/__init__.py" "vis-host-python/ls.py"]]
+        (expect (some? (io/resource resource)) resource))))
 
 ;; Regression, this branch: once GraalPy was dropped, every command that initializes
 ;; the manifest died in the BINARY with "Required initializer failed:

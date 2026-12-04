@@ -17,7 +17,7 @@ on:
       - 'test/com/blockether/vis/internal/docs/**'
       - 'deps.edn'
       - 'packages/**/deps.edn'
-      - 'packages/vis-agent/**'
+      - 'bin/sdk-source'
       - 'packages/vis-contract/src/**'
       - 'packages/vis-contract/resources/vis-contract/schema/**'
       - 'packages/vis-contract/resources/vis-contract/oauth/**'
@@ -60,8 +60,8 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: packages/vis-agent/pyproject.toml
-      - run: python -m pip install './packages/vis-agent[docs]'
+          cache-dependency-path: deps.edn
+      - run: python -m pip install "$(bin/sdk-source)[docs]"
         working-directory: .
       - run: bin/prepare-jvm
         working-directory: .
@@ -110,8 +110,8 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: packages/vis-agent/pyproject.toml
-      - run: python -m pip install './packages/vis-agent[docs]'
+          cache-dependency-path: deps.edn
+      - run: python -m pip install "$(bin/sdk-source)[docs]"
         working-directory: .
       - run: bin/prepare-jvm
         working-directory: .

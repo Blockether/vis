@@ -1,18 +1,21 @@
 """Write the SDK parity fixture for the Swift Shortcuts core.
 
-Run `uv run python ../../apps/vis-companion/native/shortcuts/scripts/sdk_parity.py`
-in `packages/vis-agent`, so that the script uses the SDK of this checkout.
+From the Vis root, run `uv run --with "$(bin/sdk-source)" python SCRIPT`.
+Use this file as SCRIPT.
 The fixture holds the prompts, schema text and problems that the Python SDK's
 response contract gives. `VisShortcutsCoreTests` checks the Swift contract against it.
 """
 
+import subprocess
 from pathlib import Path
 from runpy import run_path
 
 
 def main():
     script = Path(__file__).resolve()
-    helper = script.parents[5] / "packages/vis-agent/tests/shortcuts_sdk_parity.py"
+    root = script.parents[5]
+    sdk = Path(subprocess.check_output([root / "bin/sdk-source"], text=True).strip())
+    helper = sdk / "tests/shortcuts_sdk_parity.py"
     target = script.parents[1] / "Tests/VisShortcutsCoreTests/Fixtures/sdk-parity.json"
     target.write_text(run_path(str(helper))["fixture_json"](), encoding="utf-8")
     print(f"wrote {target}")

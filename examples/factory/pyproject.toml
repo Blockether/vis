@@ -21,7 +21,7 @@ package = false
 
 [tool.uv.sources]
 # In a copy of the Vis repository, the SDK is the one of that copy.
-vis-agent = { path = "../../packages/vis-agent", editable = true }
+vis-agent = { git = "https://github.com/Blockether/vis-python-runtime.git", rev = "b7b34ce71a5cc64b8bba3b8ad80f96bf6dcd0036", subdirectory = "sdk" }
 # The commit of the release 0.7.3, the same one that `deploy/install.sh` installs.
 vis-optmem = { git = "https://github.com/Blockether/vis-optmem", rev = "0a4083c23299bc715d94ca79bf379184b5e6fbc4" }
 

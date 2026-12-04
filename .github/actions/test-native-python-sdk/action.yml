@@ -11,7 +11,7 @@ runs:
       shell: bash
       run: |
         uv venv --clear --python 3.12 "$RUNNER_TEMP/vis-native-sdk-venv"
-        uv pip install --python "$RUNNER_TEMP/vis-native-sdk-venv/bin/python" pytest ./packages/vis-agent
+        uv pip install --python "$RUNNER_TEMP/vis-native-sdk-venv/bin/python" pytest "$(bin/sdk-source)"
     - name: Exercise native HTTP and stdio outside the checkout
       shell: bash
       run: |
@@ -19,12 +19,13 @@ runs:
         import os, shlex, subprocess, sys
         from pathlib import Path
         root = Path.cwd()
+        sdk = Path(subprocess.check_output(['bin/sdk-source'], text=True).strip())
         binary = root / 'target/release-bundle/vis-agent'
         assert binary.is_file(), 'Stage the release before testing its SDK'
-        env = {**os.environ, 'VIS_TEST_INSTALLED': '1',
+        env = {**os.environ, 'VIS_SDK_TEST_INPUTS': str(root),
                'VIS_TEST_LOCAL_COMMAND': shlex.join([str(binary)])}
         env.pop('VIS_PYTHON_NATIVE_PATH', None)  # exercise the bundled worker, not an override
-        subprocess.run([sys.executable, '-m', 'pytest', str(root / 'packages/vis-agent/tests/test_engine.py'),
-                        str(root / 'packages/vis-agent/tests/test_local.py'), '-q'],
+        subprocess.run([sys.executable, '-m', 'pytest', str(sdk / 'tests/test_engine.py'),
+                        str(sdk / 'tests/test_local.py'), '-q'],
                        cwd=os.environ['RUNNER_TEMP'], env=env, check=True)
         PY

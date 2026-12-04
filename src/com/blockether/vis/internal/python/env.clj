@@ -11,7 +11,7 @@
    namespace renders, guest to host is `python-host`'s envelope. **The guest's
    Python is a FILE**, never a string built here: the runtime ships the sandbox
    runtime, auto-imports, network probe and process redirect as modules it imports,
-   and Vis' own guest code lives under `resources/vis-host-python/`. **The boundaries are
+   and the host shims come from the runtime dependency. **The boundaries are
    native:** the worker's OS jail owns filesystem and egress confinement, while the
    runtime audit hook is the fail-closed file/socket backstop before policy setup.
    Python modules provide ergonomics, never security.

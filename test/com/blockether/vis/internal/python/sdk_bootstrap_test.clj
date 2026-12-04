@@ -26,7 +26,11 @@
         (slurp (io/file "test/resources/sdk_bootstrap.py"))
 
         sdk-root
-        (.getCanonicalPath (io/file "packages/vis-agent/src"))]
+        (-> (io/resource "blockether/vis/__init__.py")
+            .toURI
+            (.resolve "../../")
+            io/file
+            .getCanonicalPath)]
 
     (try (worker/trust! key session true)
          (worker/exec!
@@ -130,12 +134,7 @@ bootstrap_checked = True
           sidecar
           (io/file temp "vis-agent-python")]
 
-      (try (doseq [[_ path] worker/engine-sources]
-             (let [target (io/file classes path)]
-               (io/make-parents target)
-               (with-open [source (io/input-stream (io/resource path))]
-                 (io/copy source target))))
-           (payload/stage! sidecar classes)
+      (try (payload/stage! sidecar classes io/resource)
            (let [expected
                  (str/trim (slurp (io/file classes payload/digest-resource)))
 

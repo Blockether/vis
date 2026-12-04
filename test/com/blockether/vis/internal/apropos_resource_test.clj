@@ -311,18 +311,19 @@ def __vis_harvest__(modules, names):
 
 (defdescribe shim-source-layout-test
   (it "keeps all host Python shims at the top level"
-      (let [paths (shim-python-paths (io/file "resources/vis-host-python"))]
+      (let [root (-> (io/resource "vis-host-python/ls.py") .toURI io/file .getParentFile)
+            paths (shim-python-paths root)]
         (expect (seq paths))
         (expect (empty? (nested-shims paths))
                 (str "Nested host shims: " (str/join ", " (nested-shims paths))))))
   (it "stages the SDK package entrypoint from its one source resource"
       (let [resource-urls (fn [path]
                             (vec (enumeration-seq (.getResources (clojure.lang.RT/baseLoader) path))))
-            canonical (io/file "packages/vis-agent/src" sdk-entry)
+            canonical (io/resource sdk-entry)
             staged (str "vis_engine/" sdk-entry)
             staged-sources @@#'worker/guest-sources
             sdk-text (slurp canonical)]
-        (expect (= [(.toURL (.toURI (.getCanonicalFile canonical)))] (resource-urls sdk-entry)))
+        (expect (= [canonical] (resource-urls sdk-entry)))
         (doseq [path old-entrypaths]
           (expect (empty? (resource-urls path)) (str "Old SDK entrypoint: " path)))
         (expect (= {sdk-entry sdk-entry} (staged-sdk-entries worker/engine-sources)))

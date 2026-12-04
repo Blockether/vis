@@ -307,7 +307,7 @@ not resume after a worker or gateway restart.
 
 Test success, a fast failure beside a slow read, request errors, and the overall timeout.
 Test a stop during a wait and during an update. Check that the tool releases every thread
-and response it owns. The [recipe tests](https://github.com/Blockether/vis/blob/main/packages/vis-agent/tests/test_monitor_recipe.py)
+and response it owns. The [recipe tests](https://github.com/Blockether/vis-python-runtime/blob/main/sdk/tests/test_monitor_recipe.py)
 run the examples with controlled readers and `LiveRecorder`, not your CI service or credentials.
 
 ## Nodes

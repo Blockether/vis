@@ -76,7 +76,7 @@
             (map #(get % "name") rows)
 
             python
-            (slurp (io/file "packages/vis-agent/src/blockether/vis/ui.py"))]
+            (slurp (io/resource "blockether/vis/ui.py"))]
 
         (expect (= (count rows) (count (set paths))))
         (doseq [path paths]

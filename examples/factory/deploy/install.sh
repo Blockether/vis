@@ -123,7 +123,7 @@ if [[ "$(cat "$ROOT/site/.stamp" 2>/dev/null || true)" != "$stamp" ]]; then
   mapfile -t needs < <(needs "$extra")
   rm -rf "$ROOT/site.new"
   "$PYTHON" -m pip install --quiet --no-cache-dir --disable-pip-version-check --root-user-action ignore --target "$ROOT/site.new" \
-    "${needs[@]}" "$ROOT/vis/packages/vis-agent" "vis-optmem @ git+$OPTMEM_SOURCE@$OPTMEM_REVISION"
+    "${needs[@]}" "$($ROOT/vis/bin/sdk-source)" "vis-optmem @ git+$OPTMEM_SOURCE@$OPTMEM_REVISION"
   echo "$stamp" > "$ROOT/site.new/.stamp"
   rm -rf "$ROOT/site" && mv "$ROOT/site.new" "$ROOT/site"
 fi

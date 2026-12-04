@@ -8,7 +8,7 @@
              (it "skips the launcher script tests only when nothing they run has changed"
                  (expect (true? (selection/skip-release? {} ["src/a.clj" "apps/vis-tui/x.clj"])))
                  (doseq [changed [["bin/vis-agent"] [".github/workflows/ci.yml"] ["build.clj"]
-                                  ["packages/vis-agent/deps.edn"] ["VIS_VERSION"] ["runtimes.lock"]
+                                  ["packages/vis-contract/deps.edn"] ["VIS_VERSION"] ["runtimes.lock"]
                                   ["test/com/blockether/vis/release_bundle_test.clj"]]]
                    (expect (false? (selection/skip-release? {} changed)) (pr-str changed))))
              (it "runs them in CI, on request and when Git cannot tell"

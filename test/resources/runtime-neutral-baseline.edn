@@ -1,4 +1,4 @@
-{:total 1497
+{:total 1496
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -15,7 +15,6 @@
   "src/com/blockether/vis/internal/python/worker.clj"
   "src/com/blockether/vis/internal/python/worker_peer.clj"
   "src/com/blockether/vis/internal/runtime/babashka.clj"
-  "src/com/blockether/vis/internal/runtime/guest_ui_python.clj"
   "src/com/blockether/vis/internal/runtime/python.clj"
   "src/com/blockether/vis/internal/runtime/python_surface.clj"]
  :files
@@ -97,7 +96,7 @@
   "src/com/blockether/vis/internal/foundation/introspection.clj" 19
   "src/com/blockether/vis/internal/foundation/mcp/body.clj" 1
   "src/com/blockether/vis/internal/foundation/mcp/client.clj" 1
-  "src/com/blockether/vis/internal/foundation/mcp/core.clj" 40
+  "src/com/blockether/vis/internal/foundation/mcp/core.clj" 39
   "src/com/blockether/vis/internal/foundation/mcp/http.clj" 2
   "src/com/blockether/vis/internal/foundation/mcp/oauth.clj" 2
   "src/com/blockether/vis/internal/foundation/mcp/serve.clj" 2

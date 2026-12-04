@@ -1,9 +1,7 @@
 ;; Vis' build: the engine, its providers and store on one classpath; `packages/*` are the
 ;; libraries it also publishes, linked in as :local/root deps. Nothing formats this file, so the
 ;; order is hand-kept: this tree's own projects first, then third party, then aliases, alphabetical.
-{;; "packages/vis-agent/src" is a resource root, not Clojure source: it holds the `vis` Python
- ;; module PyPI ships as `vis-agent`, which the engine execs into every extension context.
- :paths ["src" "resources" "packages/vis-agent/src" "target/vis-jail"]
+{:paths ["src" "resources" "target/vis-jail"]
  ;; JitPack hosts sherpa-onnx. tools.deps reads :mvn/repos only from the project it is invoked on.
  :mvn/repos {"jitpack" {:url "https://jitpack.io"}}
  :deps {com.blockether/vis-contract {:local/root "packages/vis-contract"}
@@ -27,7 +25,7 @@
         com.blockether/svar {:mvn/version "0.7.254"}
         ;; The embedded CPython the sandbox runs; the per-platform interpreter comes from that
         ;; repository's release archive. A fresh checkout needs `clojure -X:deps prep`.
-        com.blockether/vis-python-runtime {:git/sha "41d77258b4e504dc454dadfaedda234226f9ca03"
+        com.blockether/vis-python-runtime {:git/sha "25dbaee861e30f02c549b06cbe002e23fdcd00bb"
                                            :git/url
                                            "https://github.com/Blockether/vis-python-runtime.git"}
         com.cnuernber/charred {:mvn/version "1.042"}
