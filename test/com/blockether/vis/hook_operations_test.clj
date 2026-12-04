@@ -1,16 +1,49 @@
 (ns com.blockether.vis.hook-operations-test
-  "Every op hook in the shipped examples and manual names an operation that can run."
+  "Every op hook in the shipped examples and the manual names an operation that can run."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.extension.core :as extension]
             [lazytest.core :refer [defdescribe expect it]]))
 
-(def ^:private op-hook
-  ;; `op="py3"` and `op=["patch", "py3"]`, the two shapes a hook declaration uses.
-  #"op=\s*(?:\[([^\]]*)\]|\"([^\"]*)\")")
+(def ^:private hook-call
+  ;; `op="py3"`, `op=["py3" "bash"]` and `op=STEPS`, the shapes a declaration uses.
+  #"ext\.hook\(\s*[^)]*?op\s*=\s*(\[[^\]]*\]|\"[^\"]*\"|[A-Za-z_][A-Za-z0-9_]*)")
 
-(def ^:private tool-declaration
-  #"ext\.tool\(\s*(\w+)")
+(def ^:private constant-list
+  ;; A module-level name that holds operation names: `STEPS = ["py3"]`.
+  #"(?m)^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\[([^\]]*)\]")
+
+(defn- quoted
+  "The string literals of `text`, in order."
+  [^String text]
+  (mapv second (re-seq #"\"([^\"]*)\"" text)))
+
+(defn- op-names
+  "The operation names of every hook declaration in `text`. A name that the file
+   assigns to a list resolves to that list, so one constant names every operation
+   that the hooks of the file cover."
+  [^String text]
+  (let [constants (into {}
+                        (for [[_ name body] (re-seq constant-list text)]
+                          [name (quoted body)]))]
+    (into []
+          (mapcat (fn [[_ form]]
+                    (cond (str/starts-with? form "\"") [(subs form 1 (dec (count form)))]
+                          (str/starts-with? form "[") (quoted form)
+                          (contains? constants form) (get constants form)
+                          :else [form])))
+          (re-seq hook-call text))))
+
+(defn- reachable-ops
+  "Every name that an op hook of `text` can match: a host operation, a gate, or a
+   tool that the same file declares."
+  [^String text]
+  (let [unqualified (fn [op] (str/replace (str op) #"^:" ""))]
+    (set (concat (map unqualified extension/host-operations)
+                 (map unqualified (keys extension/gate-ops))
+                 (vals extension/gate-ops)
+                 (map second (re-seq #"@ext\.method[^\n]*\n\s*def\s+(\w+)" text))
+                 (map second (re-seq #"ext\.tool\(\s*(\w+)" text))))))
 
 (defn- documents
   "Every file a reader copies a hook declaration from: the examples and the manual."
@@ -22,29 +55,17 @@
                        (str/ends-with? (.getName file) ".md")))]
     file))
 
-(defn- op-names
-  "The operation names of every hook declaration in `text`."
-  [^String text]
-  (for [[_ vector one] (re-seq op-hook text)
-        name (if vector (re-seq #"\"([^\"]*)\"" vector) [nil one])
-        :let [name (if (string? name) name (second name))]
-        :when (not (str/blank? name))]
-    (str/replace name ":" "")))
-
 (defdescribe op-hook-operations-test
   (it "names an operation that a hook can receive"
-      (let [host-ops (set (map #(str/replace (str %) ":" "") extension/host-operations))
-            files (documents)
-            hooks (into {} (for [^java.io.File file files
-                                 :let [text (slurp file)
-                                       names (vec (op-names text))]
-                                 :when (seq names)]
-                             [file {:names names
-                                    :tools (set (map second (re-seq tool-declaration text)))}]))]
+      (let [hooks (into {}
+                        (for [^java.io.File file (documents)
+                              :let [text (slurp file)
+                                    names (op-names text)]
+                              :when (seq names)]
+                          [file {:names names
+                                 :ops (reachable-ops text)}]))]
         (expect (seq hooks) "no hook declaration was found, so nothing was checked")
-        (doseq [[file {:keys [names tools]}] hooks
+        (doseq [[file {:keys [names ops]}] hooks
                 name names]
-          ;; A hook matches either the Python block or a tool of the session, and
-          ;; a name that matches nothing only gives a `doctor` warning.
-          (expect (or (contains? host-ops name) (contains? tools name))
+          (expect (contains? ops name)
                   (str file ": the hook names `" name "`, which is no operation"))))))
