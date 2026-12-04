@@ -92,6 +92,24 @@
                 (expect (= (.getCanonicalPath source) path))
                 (expect (= (.getCanonicalPath target) (:directory opts)))
                 (expect (not (contains? opts :runtime)))))))))
+  (it "refuses classpath paths that leave the package before it runs Babashka"
+      (with-test-directory
+        (fn [directory]
+          (let [source (copy-greeter! (io/file directory "source"))
+                target (io/file directory "extensions")
+                outside (doto (io/file directory "outside") .mkdir)
+                shared (io/file source "shared")]
+            (Files/createSymbolicLink (.toPath shared) (.toPath outside) attributes)
+            (with-redefs-fn {#'runtime/descriptors (runtimes "babashka")
+                             #'install/babashka-executable! (fn [] (throw (AssertionError. "Unexpected Babashka call")))}
+              (fn []
+                (doseq [[path reason] [["../../outside" "leaves the package root"]
+                                       ["../shared/nested" "uses a symbolic link"]
+                                       [(.getAbsolutePath outside) "must be relative"]]]
+                  (spit (io/file source "babashka/bb.edn") (pr-str {:paths ["src" path]}))
+                  (expect (str/includes? (message #(install/install! (request source target)))
+                                         (str "Babashka classpath path " (pr-str path) " " reason))))
+                (expect (empty? (install/installed "babashka" target)))))))))
   (it "installs Greeter without Python and keeps the old pointer until preparation succeeds"
       (with-test-directory
         (fn [directory]

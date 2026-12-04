@@ -99,7 +99,7 @@
                        (toggles/set-babashka-toggles! root [])
                        (checkpoint/delete-tree! dir))))))
     (it
-      "calls the tool of an installed Babashka package without Python, reloads it at the next turn, and stops its worker"
+      "calls installed Babashka tools with shared resources, reloads them, and stops their workers"
       (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-packages-"
                                                           (make-array FileAttribute 0)))
             package (io/file dir "vis-greeter")
@@ -114,6 +114,15 @@
 
         (copy-tree! (io/file "apps/vis-docs/examples/vis-greeter") package)
         (copy-tree! (io/file "test/resources/extensions/babashka-v2") bb-only)
+        (let [resource (io/file bb-only "shared/salutation.txt")
+              entry (io/file bb-only "babashka/extension.bb")]
+          (io/make-parents resource)
+          (spit resource "Greetings, ")
+          (.mkdir (io/file bb-only "babashka/src"))
+          (spit (io/file bb-only "babashka/bb.edn") "{:paths [\"src\" \"../shared\"]}")
+          (spit entry (str/replace (slurp entry)
+                                   "(str (public-helper name) punctuation)"
+                                   "(str (slurp (clojure.java.io/resource \"salutation.txt\")) name punctuation)")))
         (let [entry (io/file callbacks "babashka/extension.bb")]
           (io/make-parents entry)
           (spit entry
@@ -145,7 +154,7 @@
                   (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
                   (expect (= "Hello, Ada!\n" (block! env "(println (greeter/greet \"Ada\"))")))
                   (expect (= "loaded" (slurp (io/file dir "entry-loaded"))))
-                  (expect (= "Hello, Ada?\n"
+                  (expect (= "Greetings, Ada?\n"
                              (block! env "(println (hello/greet \"Ada\" {:mark \"?\"}))")))
                   (expect (= 3 (count (owned-workers scope))))
                   (let [binding (first (:ext/keybindings

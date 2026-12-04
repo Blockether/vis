@@ -176,22 +176,23 @@
   (Files/copy source target ^"[Ljava.nio.file.CopyOption;" (into-array CopyOption [LinkOption/NOFOLLOW_LINKS])))
 
 (defn- copy-tree!
-  [^Path source ^Path target]
-  (with-open [entries (Files/walk source (make-array java.nio.file.FileVisitOption 0))]
-    (reduce (fn [[n bytes] ^Path path]
-              (let [directory? (Files/isDirectory path no-follow)
-                    _ (when-not (or directory? (Files/isRegularFile path no-follow))
-                        (fail! "Babashka package files must not be links or special files."))
-                    next-bytes (+ (long bytes) (if directory? 0 (Files/size path)))]
-                (when (or (>= (long n) 4096) (> next-bytes (* 64 1024 1024)))
-                  (fail! "The Babashka implementation exceeds 4096 entries or 64 MiB."))
-                (let [out (.resolve target (.relativize source path))]
-                  (if directory?
-                    (Files/createDirectory out attributes)
-                    (copy-file! path out)))
-                [(inc (long n)) next-bytes]))
-            [0 0]
-            (iterator-seq (.iterator entries)))))
+  ([source target] (copy-tree! source target [0 0]))
+  ([^Path source ^Path target size]
+    (with-open [entries (Files/walk source (make-array java.nio.file.FileVisitOption 0))]
+      (reduce (fn [[n bytes] ^Path path]
+                (let [directory? (Files/isDirectory path no-follow)
+                      _ (when-not (or directory? (Files/isRegularFile path no-follow))
+                          (fail! "Babashka package files must not be links or special files."))
+                      next-bytes (+ (long bytes) (if directory? 0 (Files/size path)))]
+                  (when (or (>= (long n) 4096) (> next-bytes (* 64 1024 1024)))
+                    (fail! "The Babashka implementation exceeds 4096 entries or 64 MiB."))
+                  (let [out (.resolve target (.relativize source path))]
+                    (if directory?
+                      (Files/createDirectory out attributes)
+                      (copy-file! path out)))
+                  [(inc (long n)) next-bytes]))
+              size
+              (iterator-seq (.iterator entries))))))
 
 (defn- move!
   [^Path from ^Path to]
@@ -247,10 +248,14 @@
                     (str target))))))
           entries)))
 
+(defn- bb-settings
+  [^Path config]
+  (edn/read-string (slurp (.toFile config) :encoding "UTF-8")))
+
 (defn- prepare-babashka!
   [^Path snapshot ^Path stage]
   (let [config (.resolve snapshot "babashka/bb.edn")
-        settings (edn/read-string (slurp (.toFile config) :encoding "UTF-8"))
+        settings (bb-settings config)
         exe (babashka-executable!)
         command [(.getAbsolutePath exe) "--config" (str config)]
         cwd (.toFile (.getParent config))
@@ -321,27 +326,88 @@
     (Files/createSymbolicLink link version attributes)
     (move! link destination)))
 
+(defn- snapshot-private-path?
+  [name]
+  (contains? #{".git" "deps" "receipt.json" "classpath.json"} (str/lower-case name)))
+
+(defn- classpath-source!
+  ^Path [^Path root ^Path base ^String entry]
+  (let [path (.toPath (io/file entry))
+        error (str "Babashka classpath path " (pr-str entry))]
+    (when (or (.getRoot path) (str/includes? entry File/pathSeparator))
+      (fail! (str error " must be relative to babashka/ and inside the package root.")))
+    (let [source (reduce (fn [^Path parent ^Path part]
+                           (let [path (.normalize (.resolve parent part))]
+                             (when-not (.startsWith path root)
+                               (fail! (str error " leaves the package root.")))
+                             (when (Files/isSymbolicLink path)
+                               (fail! (str error " uses a symbolic link. Use a package file or directory.")))
+                             path))
+                         base path)
+          relative (.relativize root source)]
+      (when (snapshot-private-path? (str (.getName relative 0)))
+        (fail! (str error " uses a reserved package path.")))
+      (when-not (or (Files/isDirectory source no-follow) (Files/isRegularFile source no-follow))
+        (fail! (str error " does not name a package file or directory.")))
+      source)))
+
+(defn- stage-package-paths!
+  [^Path root ^Path prepared paths size]
+  (let [copy-paths!
+        (fn [paths]
+          (reduce (fn [size ^Path path]
+                    (when (.startsWith prepared path)
+                      (fail! "A Babashka classpath directory contains the install directory."))
+                    (let [target (.resolve prepared (.relativize root path))]
+                      (Files/createDirectories (.getParent target) attributes)
+                      (copy-tree! path target size)))
+                  size paths))
+        copied #{(.resolve root "babashka") (.resolve root "vis-extension.json")}]
+    ;; Overlapping classpath and skill directories need only one copy.
+    (if (some #{root} paths)
+      (with-open [children (Files/list root)]
+        (copy-paths! (remove #(or (copied %) (snapshot-private-path? (str (.getFileName ^Path %))))
+                             (iterator-seq (.iterator children)))))
+      (copy-paths! (reduce (fn [parents ^Path path]
+                             (cond-> parents
+                               (not-any? #(.startsWith path ^Path %) (concat copied parents)) (conj path)))
+                           [] (sort-by #(.getNameCount ^Path %) paths))))))
+
+(defn- skill-source!
+  ^Path [^File project skill]
+  (let [path (if (string? skill) skill (get skill "path"))
+        top (first (str/split path #"/"))]
+    (when (or (snapshot-private-path? top) (#{"babashka" "vis-extension.json"} (str/lower-case top)))
+      (fail! "Put shared skills in a separate directory, such as skills/."))
+    (.toPath (.getParentFile (implementation/regular-file! project (str path "/SKILL.md")
+                                                           "A skill needs a regular SKILL.md file.")))))
+
 (defn- stage-babashka!
   [^Path stage ^Path snapshot ^File project ^File entry receipt source]
   (let [{:keys [contract json?]} source
-        prepared (.resolve stage "snapshot")]
+        prepared (.resolve stage "snapshot")
+        base (.toPath (.getParentFile entry))
+        root (.toPath project)]
     (Files/createDirectory prepared attributes)
     (when json?
       (io/copy (implementation/regular-file! project "vis-extension.json"
                                              "Add a regular vis-extension.json file to the project.")
                (.toFile (.resolve prepared "vis-extension.json"))))
-    (copy-tree! (.toPath (.getParentFile entry)) (.resolve prepared "babashka"))
-    (when-not (= (select-keys source [:contract :json?]) (implementation/source! (.toFile prepared)))
-      (fail! "The declaration changed during install. Install the package again."))
-    (doseq [skill (get contract "skills")
-            :let [path (if (string? skill) skill (get skill "path"))]]
-      (when (contains? #{"babashka" "deps" "receipt.json" "classpath.json" "vis-extension.json"}
-                       (first (str/split path #"/")))
-        (fail! "Put shared skills in a separate directory, such as skills/."))
-      (let [skill-file (implementation/regular-file! project (str path "/SKILL.md") "A skill needs a regular SKILL.md file.")
-            target (.resolve prepared ^String path)]
-        (Files/createDirectories (.getParent target) attributes)
-        (copy-tree! (.toPath (.getParentFile skill-file)) target)))
+    (let [size (copy-tree! base (.resolve prepared "babashka"))
+          settings (bb-settings (.resolve prepared "babashka/bb.edn"))
+          paths (:paths settings)]
+      (when-not (and (map? settings)
+                     (or (nil? paths) (and (sequential? paths) (every? string? paths))))
+        (fail! "Use a list of path strings in Babashka bb.edn :paths."))
+      (when (> (count paths) 256)
+        (fail! "The package has more than 256 classpath entries."))
+      (when-not (= (select-keys source [:contract :json?]) (implementation/source! (.toFile prepared)))
+        (fail! "The declaration changed during install. Install the package again."))
+      (stage-package-paths!
+        root prepared
+        (into (mapv #(classpath-source! root base %) paths)
+              (map #(skill-source! project %) (get contract "skills")))
+        size))
     (spit (.toFile (.resolve prepared "receipt.json")) (wire/json-str receipt) :encoding "UTF-8")
     (move! prepared snapshot)))
 
