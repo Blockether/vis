@@ -366,17 +366,27 @@
             (if (fits? (prefix mid)) (recur mid hi) (recur lo mid))))))))
 
 (defn- activity-page-rows
-  "The stored rows of one bounded keyset page of the Activity `history` row, without an
-   owner check. Holds one row past `limit`, which only marks more pages. A search holds
-   each later row: [[activity-search-records]] matches their payloads."
-  [db history {:keys [after limit q] :or {after 0 limit activity-contract/page-row-limit}}]
+  "The next visible rows of `history` after the sequence cursor."
+  [db history after limit]
   (query! db
-          (cond-> {:select [:payload]
-                   :from [:activity_invocation]
-                   :where [:and [:= :history_id (:id history)] [:> :sequence after] [:= :visible 1]]
-                   :order-by [[:sequence :asc]]}
-            (str/blank? q)
-            (assoc :limit (inc (long limit))))))
+          {:select [:sequence :payload]
+           :from :activity_invocation
+           :where [:and [:= :history_id (:id history)] [:> :sequence after] [:= :visible 1]]
+           :order-by [[:sequence :asc]]
+           :limit limit}))
+
+(def ^:private activity-search-read-size 32)
+
+(defn- activity-search-page
+  "Find up to `limit` matches and one extra on the same read snapshot."
+  [db history after q limit]
+  (loop [cursor after
+         found []]
+    (let [batch (activity-page-rows db history cursor activity-search-read-size)
+          matches (into found (activity-search-records batch q (- (long limit) (count found))))]
+      (if (or (< (count batch) activity-search-read-size) (< (long limit) (count matches)))
+        matches
+        (recur (:sequence (peek batch)) matches)))))
 
 (def ^:private activity-first-records-sql
   "The visible records of each history up to one past the page row limit, in order.
@@ -9081,28 +9091,29 @@
 
 (defn db-activity-page
   "A session-authorized, keyset page of complete records. Search never clips retention."
-  [db sid aid {:keys [after limit q] :or {after 0 limit activity-contract/page-row-limit} :as opts}]
+  [db sid aid {:keys [after limit q] :or {after 0 limit activity-contract/page-row-limit}}]
   (when (or (neg? (long after))
             (not (<= 1 (long limit) (long activity-contract/page-row-limit)))
             (and q (> (count q) 512)))
     (throw (ex-info "Invalid Activity page parameters" {:type :activity/invalid-page})))
-  ;; One read snapshot keeps metadata/revision and its bounded row page consistent. It
-  ;; takes no write lock, and the decoding and the byte trim run after it (#468).
-  (when-let [[history rows] (sqlite-read-tx! db
-                                             (fn [db]
-                                               (when-let [history (query-one!
-                                                                    db
-                                                                    {:select [:*]
-                                                                     :from [:activity_history]
-                                                                     :where [:and [:= :id (str aid)]
-                                                                             [:= :session_soul_id
-                                                                              (str sid)]]})]
-                                                 [history (activity-page-rows db history opts)])))]
-    (activity-page-projection
-      history
-      (if (str/blank? q) (mapv #(<-blob (:payload %)) rows) (activity-search-records rows q limit))
-      after
-      limit)))
+  ;; Search matches batches inside the snapshot. Normal paging decodes after it (#468).
+  (let [search? (not (str/blank? q))
+        page (sqlite-read-tx!
+               db
+               (fn [db]
+                 (when-let [history (query-one! db {:select [:*]
+                                                    :from [:activity_history]
+                                                    :where [:and [:= :id (str aid)]
+                                                            [:= :session_soul_id (str sid)]]})]
+                   [history (if search?
+                              (activity-search-page db history after q limit)
+                              (activity-page-rows db history after (inc (long limit))))])))]
+    (when-let [[history rows] page]
+      (activity-page-projection
+        history
+        (if search? rows (mapv #(<-blob (:payload %)) rows))
+        after
+        limit))))
 
 ;; Automations
 

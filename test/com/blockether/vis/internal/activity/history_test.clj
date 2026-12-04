@@ -4,7 +4,10 @@
             [com.blockether.vis.contract.activity :as contract]
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [com.blockether.vis.internal.persistance.sqlite.core :as sqlite]
+            [clojure.string :as str]
+            [lazytest.core :refer [defdescribe expect it]]
+            [next.jdbc :as jdbc]))
 
 (h/use-mem-store!)
 
@@ -195,7 +198,29 @@
       (expect (empty? (:rows (db/db-activity-page store sid aid {:q "private-test-value"}))))
       (expect (= [(last ids)]
                  (mapv :id (:rows (db/db-activity-page store sid aid {:q "Outcome 299"})))))
-      ;; Search decodes parts of the history in parallel; a page holds the first matches.
+      (let [query! sqlite/query!
+            batches (atom [])
+            expected (db/db-activity-page store sid aid {:limit 2})
+            all-bytes (:bytes (first (sqlite/query! store {:select [[[:sum [:length :payload]] :bytes]]
+                                                           :from :activity_invocation
+                                                           :where [:= :history_id aid]})))
+            page (with-redefs [sqlite/query! (fn [store query]
+                                              (let [rows (query! store query)]
+                                                (when (= :activity_invocation (:from query))
+                                                  (swap! batches conj [(count rows) (reduce + (map #(alength ^bytes (:payload %)) rows))]))
+                                                rows))]
+                   (db/db-activity-page store sid aid {:q "Read record" :limit 2}))
+            plan (jdbc/execute! (:datasource store)
+                                ["EXPLAIN QUERY PLAN SELECT sequence, payload FROM activity_invocation WHERE history_id = ? AND sequence > ? AND visible = ? ORDER BY sequence LIMIT ?"
+                                 aid 0 1 32])]
+        (expect (= expected page))
+        (expect (= 1 (count @batches)))
+        (expect (<= 3 (ffirst @batches) 32))
+        (expect (< 0 (second (first @batches)) all-bytes))
+        (expect (some #(str/includes? (:detail %) "history_id=? AND sequence>?") plan))
+        (expect (= (db/db-activity-page store sid aid {:after (get-in page [:history :next-after]) :limit 2})
+                   (db/db-activity-page store sid aid {:q "Read record" :after (get-in page [:history :next-after]) :limit 2}))))
+      ;; A search page holds the first matches across keyset reads.
       (let [found (mapv :id (:rows (db/db-activity-page store sid aid {:q "Record 2"})))]
         (expect (< 11 (count found)))
         (expect (= (take (count found) (mapv ids (concat [2] (range 20 30) (range 200 300))))
@@ -226,6 +251,7 @@
 
       (db/db-activity-apply! store sid aid start)
       (expect (empty? (:rows (db/db-activity-page store sid aid {}))))
+      (expect (empty? (:rows (db/db-activity-page store sid aid {:q "Read file"}))))
       (expect (= :activity/lifecycle
                  (try (db/db-activity-apply! store sid aid start)
                       nil
