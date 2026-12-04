@@ -35,6 +35,24 @@ def tool(id="echo", **rows):
     }
 
 
+def test_bind_reply_keeps_grants_and_runtime_prompt_out_of_the_declaration(tmp_path):
+    extension = Extension(declaration=descriptor(prompt="Common text."))
+    extension.grant(tmp_path, reason="Read the toolchain.")
+    extension.prompt = "Runtime text."
+    declaration = extension.to_declaration()
+    reply = extension._bind_reply()
+
+    assert declaration["prompt"] == "Common text."
+    assert "grants" not in declaration
+    assert reply == {
+        "bound": [],
+        "prompt": "Runtime text.",
+        "grants": [{"path": str(tmp_path), "mode": "read", "reason": "Read the toolchain."}],
+    }
+    with pytest.raises(RuntimeError, match="bind"):
+        extension.grant(tmp_path, reason="Too late.")
+
+
 def test_catalog_reads_the_frozen_json_without_running_code():
     data = descriptor(
         tools=[

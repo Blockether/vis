@@ -544,6 +544,8 @@ class Extension:
                 ("activation", activation),
                 ("context", ctx),
             ):
+                if callback_kind == "prompt" and isinstance(fn, str):
+                    continue
                 if fn is not None:
                     if not callable(fn):
                         raise TypeError(
@@ -963,8 +965,12 @@ class Extension:
     ) -> None:
         """Declare a path that a jailed child process needs."""
         if self._package is not None:
-            raise TypeError("Declare grants in vis-extension.json")
-        self._add("grants", lambda: Grant(path, mode, reason=reason))
+            grant = Grant(path, mode, reason=reason)
+            self._package.add_grant(
+                {"path": grant.path, "mode": grant.mode, "reason": grant.reason}
+            )
+        else:
+            self._add("grants", lambda: Grant(path, mode, reason=reason))
 
     def app(
         self,
@@ -1077,6 +1083,14 @@ class Extension:
                 self._package.declaration
             ), self._package.callbacks
         return project(self._compile()._spec())
+
+    def _bind_reply(self) -> dict[str, Any]:
+        reply: dict[str, Any] = {"bound": []}
+        if self._package is not None and self._package.grants:
+            reply["grants"] = _extension_bindings.to_wire(self._package.grants)
+        if isinstance(self.prompt, str):
+            reply["prompt"] = self.prompt
+        return reply
 
     def to_declaration(self) -> dict[str, object]:
         """Return the JSON declaration. Callback IDs refer to local implementations."""

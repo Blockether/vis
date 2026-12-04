@@ -45,13 +45,13 @@ def __vis_seal__(value):
 
 
 _vis_package = None
+_vis_bind_reply = None
 
 
 def __vis_prepare_extension__(descriptor_json):
     """Normalize a host-validated descriptor before any package code runs."""
     global _vis_package
     _vis_package = _vis_bindings.PackageBindings(_vis_json.loads(descriptor_json))
-    return _vis_package.normalized
 
 
 def _vis_exec_entry(source, filename, attributes):
@@ -71,7 +71,7 @@ def _vis_exec_entry(source, filename, attributes):
 
 def __vis_load_extension__(source, filename, attributes):
     """Run the entry and discover its declaration in this host binding."""
-    global _vis_base
+    global _vis_base, _vis_bind_reply
     if _vis_package is not None:
         _vis_base = _vis_replace(_vis_base, owner=_vis_package.declaration["name"])
     with _vis_binding.bind(
@@ -104,10 +104,14 @@ def __vis_load_extension__(source, filename, attributes):
                 _vis_callables["app_hook"] = __vis_app_hook__
                 if _vis_package is None:
                     _vis_backend.registration["spec"] = spec
+                else:
+                    _vis_bind_reply = declaration._bind_reply()
 
 
 def __vis_registration__():
-    """Return the JSON declaration, or None when the file has none."""
+    """Return the sealed registration and its package bind reply, if any."""
+    if _vis_package is not None:
+        return {**_vis_package.normalized, "_bind_reply": _vis_bind_reply}
     return _vis_backend.registration["spec"]
 
 

@@ -41,7 +41,8 @@
             (reduce (fn [packages id]
                       (reduce (fn [packages {:strs [name path]}]
                                 (assoc packages name {:package-root path :runtime-id id
-                                                      :state-scope [scope directory]}))
+                                                      :state-scope [scope directory]
+                                                      :approved-install? true}))
                               packages
                               (install/installed id (io/file directory))))
                     packages ids))

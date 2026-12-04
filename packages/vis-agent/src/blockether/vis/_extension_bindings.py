@@ -354,6 +354,7 @@ class PackageBindings:
             )
         self.declaration: Mapping[str, Any] = freeze(declaration)  # type: ignore[assignment]
         self._finished = False
+        self.grants: list[JSON] = []
         self.slots: dict[_Site, str] = {}
         self.tools: dict[_Site, JSON] = {}
         self.callbacks: dict[str, Callable[..., Any]] = {}
@@ -361,6 +362,11 @@ class PackageBindings:
         self.app_hooks: dict[str, Callable[..., Any]] = {}
         self.exposed: dict[str, object] = {}
         self.normalized = self._normalize(to_wire(self.declaration))
+
+    def add_grant(self, grant: JSON) -> None:
+        if self._finished:
+            raise RuntimeError("Call Extension.grant during package bind")
+        self.grants.append(grant)
 
     def _normalize(self, data: JSON) -> JSON:
         defs = data.get("$defs", {})

@@ -103,6 +103,9 @@ For custom Activity output, use `Activity(render=render)` with `@ext.tool` or `@
 Put the presenter, label, and `show_start` in JSON. Put environment names in `env` in JSON.
 Vis resolves these names before it runs `extension.py`.
 
+Use `Extension(prompt="...")` or set `ext.prompt` to add text for Python sessions. Vis puts that
+text after the common `prompt` from `vis-extension.json`.
+
 To read help outside Vis, load the same JSON as a package resource. Pass the parsed data to
 `Catalog(Extension(declaration=data))`. No tools run. A version 1 package or a script without a
 package descriptor still declares its tools in Python.
@@ -538,8 +541,11 @@ async def read_status():
 
 ### Toolchain grants
 
-`ext.grant(path, mode="read", reason=...)` requests access to a host path for jailed child processes.
-Use `mode="read_write"` only if a tool must write there. See the [approval rules](jail.md).
+Declare fixed paths in `vis-extension.json`. If a path depends on the host, call
+`ext.grant(path, mode="read", reason=...)` when the extension loads. Vis accepts new paths at load
+time only for an installed package that you approved with `--trust`. Vis checks the path and its
+mode, and adds accepted grants to the extension's jailed child processes, not the model's shell.
+Use `mode="read_write"` only if a tool must write there. See [process jail rules](jail.md).
 
 ### Background work and reload
 

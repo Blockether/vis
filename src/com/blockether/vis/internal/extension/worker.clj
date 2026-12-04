@@ -270,9 +270,6 @@
                   (throw (ex-info "The runtime did not bind every declared contribution." {})))
                 (when-not (every? (into declared declaration/runtime-callbacks) bound)
                   (throw (ex-info "The runtime bound an unknown contribution." {}))))
-              (when-let [prompt (get reply "prompt")]
-                (when (> (alength (.getBytes ^String prompt StandardCharsets/UTF_8)) 16384)
-                  (throw (ex-info "The runtime prompt exceeds 16 KiB." {}))))
               (when (and @binding (not= @binding reply))
                 (throw (ex-info "The runtime binding changed after restart." {})))
               (vreset! binding reply)
@@ -510,7 +507,7 @@
 
 (defn register!
   "Bind a package before publishing it. Keep the existing worker if binding fails."
-  [pool {:keys [scope package-root runtime-id environment state-dir state-scope startup-timeout-ms timeout-ms]
+  [pool {:keys [scope package-root runtime-id environment approved-install? state-dir state-scope startup-timeout-ms timeout-ms]
          :or {startup-timeout-ms 5000}}]
   (let [root (.getCanonicalFile (io/file package-root))
         runtime-id (or runtime-id (:runtime-id environment))
@@ -521,7 +518,7 @@
         prepared (prepared-data root)
         home (services/extension-setting-home-root environment)
         key [scope name]
-        install [root contract descriptor implementation prepared home]]
+        install [root contract descriptor implementation prepared home approved-install?]]
     (when-not (and scope (string? implementation) (some #{"extension"} (get descriptor "roles")))
       (throw (ex-info "Choose a registered implementation for this package." {:runtime-id runtime-id})))
     (locking pool
@@ -550,21 +547,13 @@
                     declared (-> (reduce (fn [m id]
                                            (cond-> m (contains? bound id) (assoc id (or (get m id) true))))
                                          contract declaration/runtime-callbacks)
-                                 (update "grants" #(vec (distinct (concat % (get reply "grants"))))))
+                                 (registration/with-bind-grants! reply approved-install?))
                     spec (registry-spec (assoc entry :contract declared))
                     prompt-key (extension/prompt-key (or (get contract "prompt_audience")
                                                          (get-in contract ["prompt" "audience"])))
                     entry (assoc entry :contract declared
                                  :spec (extension/build-extension
-                                         (cond-> spec
-                                           (not-empty prompt)
-                                           (update prompt-key
-                                                   (fn [prior]
-                                                     (fn [env]
-                                                       (str/join "\n\n"
-                                                                 (keep not-empty
-                                                                       [(if (fn? prior) (prior env) prior)
-                                                                        (when (= runtime-id (:runtime-id env)) prompt)]))))))))]
+                                         (registration/with-bind-prompt spec prompt-key runtime-id prompt)))]
                 (vreset! (:callback-spec entry) (:spec entry))
                 (swap! pool assoc key entry)
                 (when prior (stop-entry! prior))

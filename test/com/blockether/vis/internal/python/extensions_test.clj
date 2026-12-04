@@ -2725,6 +2725,66 @@ def echo(value: str) -> Reply:
 ")
 
 (defdescribe
+  package-bind-grants-test
+  (it "gives only the installed package's jailed child its bind grant"
+      (let [store (ps/db-create-connection! :memory)
+            dir (temp-dir)
+            outside (.toFile (Files/createTempDirectory (.toPath (io/file (System/getProperty "user.home")))
+                                                        ".vis-bind-grant-test-" (make-array FileAttribute 0)))
+            allowed (io/file outside "toolchain")
+            denied (io/file outside "outside.txt")
+            snapshot (io/file dir "vis-bind-fixture" "1.0.0")
+            current (io/file dir "vis-bind-fixture" "current")]
+        (io/make-parents (io/file allowed "tool.txt"))
+        (spit (io/file allowed "tool.txt") "tool data")
+        (spit denied "unrelated data")
+        (write-ext! snapshot "vis-extension.json"
+                    (json-text (-> (binding-descriptor "Read the tool file.")
+                                   (assoc "prompt" "Common text.")
+                                   (assoc-in ["tools" 0 "result"] {"type" "string"}))))
+        (write-ext! snapshot "extension.py"
+                    (str "from blockether import vis\n"
+                         "from shlex import quote\n"
+                         "ext = vis.Extension(prompt='Runtime text.')\n"
+                         "ext.grant(" (json-text (.getCanonicalPath allowed))
+                         ", 'read', reason='Read the toolchain.')\n"
+                         "@ext.tool\ndef echo(value):\n"
+                         "    result = vis.Bash('cat ' + quote(value), cwd=" (json-text (.getCanonicalPath dir))
+                         ", is_jailed=True).wait(timeout=10)\n"
+                         "    return result['out'] if result['exit'] == 0 else 'denied'\n"))
+        (try
+          (let [result (pyx/reload-python-extensions! {:dirs [(str snapshot)]})]
+            (expect (= 1 (:failed result)))
+            (expect (str/includes? (:error (first (pyx/load-failures))) "--trust")))
+          (Files/createSymbolicLink (.toPath current) (.getFileName (.toPath snapshot))
+                                    (make-array FileAttribute 0))
+          (let [result (pyx/reload-python-extensions! {:dirs [(str dir)]})
+                ext (registered "vis-bind-fixture")]
+            (expect (= 0 (:failed result)) (pr-str (pyx/load-failures)))
+            (when ext
+              (let [prompt (fn [id]
+                             (-> (#'prompt-context/extensions-prompt-block {:runtime-id id} [ext] false)
+                                 :parts first :content))]
+                (expect (str/ends-with? (str (prompt "python")) "Common text.\n\nRuntime text.\n"))
+                (expect (str/ends-with? (str (prompt "other")) "Common text.\n")))
+              (with-sdk-gateway
+                store
+                (fn []
+                  (let [env {:db-info store :session-id (db-test/store-session! store {:channel :api})
+                             :workspace {:root (.getCanonicalPath dir)}}
+                        echo (symbol-fn ext 'echo)]
+                    (with-redefs [lp/env-for (constantly env)
+                                  config/load-config-raw (constantly {"jail" {"enabled" true}})]
+                      (binding [extension/*current-environment* env]
+                        (let [inside (echo (.getCanonicalPath (io/file allowed "tool.txt")))
+                              outside (echo (.getCanonicalPath denied))]
+                          (expect (= "tool data" (:result inside)) (pr-str inside))
+                          (expect (= "denied" (:result outside)) (pr-str outside))))))))))
+          (finally (pyx/reload-python-extensions! {:dirs []})
+                   (ps/db-dispose-connection! store)
+                   (fs/delete-tree outside))))))
+
+(defdescribe
   bind-only-python-package-test
   (it
     "does not reuse a registration manifest after the descriptor bytes change"

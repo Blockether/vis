@@ -1489,14 +1489,13 @@
                  "                __vis_site__ + __vis_pathos__.sep)):\n"
                  "        del __vis_pathsys__.modules[__vis_name__]\n"))
           (exec-in! ctx bootstrap-python)
-          (let [registration (when descriptor
-                               (run-in ctx (str "__vis_prepare_extension__("
-                                                (python-string-literal (json/write-json-str descriptor))
-                                                ")")))]
-            (exec-in! ctx (postponed-annotations-python source))
-            ;; The load opened every view key that the extension still uses.
-            (view/close-unclaimed-stale! label)
-            (if descriptor registration (run-in ctx "__vis_registration__()"))))))))
+          (when descriptor
+            (run-in ctx (str "__vis_prepare_extension__("
+                             (python-string-literal (json/write-json-str descriptor)) ")")))
+          (exec-in! ctx (postponed-annotations-python source))
+          ;; The load opened every view key that the extension still uses.
+          (view/close-unclaimed-stale! label)
+          (run-in ctx "__vis_registration__()"))))))
 
 (defn- context-opener
   "The fn that opens pending namespace `ctx` in `worker`. It evaluates the extension.
@@ -1545,7 +1544,8 @@
                                (fn []))))
            {:context ctx
             :sealed sealed
-            :registration (unseal ctx registration-site (python-declaration/registration sealed))})
+            :bind-reply (get sealed "_bind_reply")
+            :registration (unseal ctx registration-site (python-declaration/registration (dissoc sealed "_bind_reply")))})
          (catch Throwable t (discard-context! ctx) (throw t)))))
 
 (defn- deferred-extension-context!
@@ -1570,7 +1570,8 @@
     (swap! pending-contexts assoc ctx open)
     (swap! live-contexts conj ctx)
     {:context ctx
-     :registration (unseal ctx registration-site (python-declaration/registration sealed))}))
+     :bind-reply (get sealed "_bind_reply")
+     :registration (unseal ctx registration-site (python-declaration/registration (dissoc sealed "_bind_reply")))}))
 
 (defn- source-entry
   [ext-name source-ctx]
@@ -3859,6 +3860,16 @@ __import__('vis_sdk').load()
         (tel/log!
           {:level :debug :id ::manifest-write-failed :data {:file path :error (ex-message t)}})))))
 
+(defn- installed-entry?
+  "True for an entry reached through the package install pointer."
+  [^File entry]
+  (let [parent (.getParentFile entry)]
+    (boolean
+      (when (and parent (= "current" (.getName parent)) (Files/isSymbolicLink (.toPath parent)))
+        (let [target (Files/readSymbolicLink (.toPath parent))]
+          (and (= target (.getFileName target))
+               (re-matches #"[0-9][0-9A-Za-z.+!-]*" (str target))))))))
+
 (defn- package-descriptor
   [^File snap ^File entry metadata]
   (when (and (= "extension.py" (.getName entry)) (.isFile (io/file snap "vis-extension.json")))
@@ -3954,7 +3965,10 @@ __import__('vis_sdk').load()
          (when (nil? reg)
            (throw (ex-info (str "No Extension in " (.getName f))
                            {:type ::no-registration :file path})))
-         (let [spec (registration->spec ctx reg)
+         (let [reply (:bind-reply initialized)
+               spec (-> (registration->spec ctx (declaration/with-bind-grants! reg reply (installed-entry? f)))
+                        (declaration/with-bind-prompt (extension/prompt-key (get reg "prompt_audience"))
+                                                      "python" (get reply "prompt")))
                ;; #399: a glob entry never replaces another file's extension by name.
                _ (when-let [owner (when claimed (claimed (:ext/name spec)))]
                    (throw (ex-info (str "Extension `"
@@ -4124,7 +4138,7 @@ __import__('vis_sdk').load()
          (into (vec preparation-failures) (:failures globbed))
 
          files
-         (mapv #(.getCanonicalFile ^File %) (scan dirs (:files globbed)))
+         (vec (scan dirs (:files globbed)))
 
          blocked
          (into {} (map (juxt :file identity)) preparation-failures)
@@ -4165,7 +4179,7 @@ __import__('vis_sdk').load()
                                              (catch Throwable _ ::unreadable-source))
                                         (if error ::invalid-sources (code-sha-for roots))]))
                                    files)
-                             [::preparation preparation-failures]))
+                             [::preparation preparation-failures (mapv installed-entry? files)]))
 
          prepared
          (atom {})]
@@ -4244,6 +4258,7 @@ __import__('vis_sdk').load()
              {:sha sha
               :code-sha source-sha
               :plan (plan-inputs (get plans f))
+               :installed? (installed-entry? f)
               :environment (when-let [project (:project (get plans f))]
                              (try (shared-environment? project-root project)
                                   (catch Throwable _ ::unknown-environment)))
@@ -4380,7 +4395,7 @@ __import__('vis_sdk').load()
 
                        (swap! failures conj
                          (merge (select-keys (ex-data t) [:changed-inputs :changed-distributions])
-                                {:file (str f)
+                                {:file path
                                  :project-root project-root
                                  :error error
                                  :older-vis-api? (boolean hint)

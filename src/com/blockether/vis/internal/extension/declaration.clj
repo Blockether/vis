@@ -1,11 +1,14 @@
 (ns com.blockether.vis.internal.extension.declaration
   "Adapt a validated extension declaration to the engine registry."
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.extension-ids :as contract]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.config.core :as config]
-            [com.blockether.vis.internal.sandbox.policy :as security-policy]))
+            [com.blockether.vis.internal.sandbox.policy :as security-policy]
+            [taoensso.telemere :as tel]))
 
 (defn- refuse! [message data] (throw (ex-info message (assoc data :vis/user-error true))))
 
@@ -62,14 +65,69 @@
                      (mapcat #(cons (get % "name") (get % "aliases")) parameters))))
   contract)
 
+(defn- checked-grant
+  [name grant]
+  (security-policy/extension-grant name grant
+                                   {:home (System/getProperty "user.home") :vis-home (config/config-dir)}))
+
+(defn with-bind-grants!
+  "Validate the bind reply and add grants covered by the package install approval."
+  [contract reply approved-install?]
+  (when (some? reply)
+    (when-not (document/valid? "runtime-protocol" "bind_result" reply)
+      (refuse! "Invalid bind reply from the extension." {}))
+    (when-let [prompt (get reply "prompt")]
+      (when (> (alength (.getBytes ^String prompt java.nio.charset.StandardCharsets/UTF_8)) 16384)
+        (refuse! "The runtime prompt exceeds 16 KiB." {}))))
+  (if-let [requested (seq (get reply "grants"))]
+    (let [name (get contract "name")
+          declared (get contract "grants")
+          permission (juxt :path :mode)
+          approved (into #{} (map (comp permission (partial checked-grant name))) declared)
+          added (into []
+                      (keep (fn [{:strs [mode reason] :as grant}]
+                              (let [{:keys [path] :as checked} (checked-grant name grant)]
+                                (when-not (contains? approved (permission checked))
+                                  (when-not approved-install?
+                                    (refuse! (str "Extension '" name "' requested " mode " for " (wire/json-str path)
+                                                  " (" reason "). Review the source and install it with --trust.")
+                                             {:extension name :grant checked}))
+                                  (when-not (.exists (io/file path))
+                                    (refuse! (str "Extension '" name "' grant path does not exist: " (wire/json-str path))
+                                             {:extension name :grant checked}))
+                                  grant))))
+                      requested)]
+      (when (seq added)
+        (tel/log! {:level :info :id ::bind-grants :data {:extension name :grants added}
+                   :msg "Extension requested filesystem grants at bind."}))
+      (assoc contract "grants" (into (vec declared) (distinct added))))
+    contract))
+
+(defn with-bind-prompt
+  "Append the bind reply's text to the common prompt for sessions of this runtime."
+  [spec prompt-key runtime-id prompt]
+  (cond-> spec
+    (not-empty prompt)
+    (update prompt-key
+            (fn [prior]
+              (fn [env]
+                (str/join "\n\n" (keep not-empty [(if (fn? prior) (prior env) prior)
+                                              (when (= runtime-id (:runtime-id env)) prompt)])))))))
+
+(defn- grant-finding
+  [name {:keys [path mode reason]}]
+  {:level :info :check-id ::filesystem-grant
+   :message (str "Extension '" name "' grants " (case mode :read "read" :read-write "read_write")
+                 " access to " (wire/json-str path) " (" reason ").")})
+
 (defn registry-spec
   "Combine the shared fields with contributions that bind callbacks in the runtime."
   [contract {:keys [source-ns alias kind]} contributions]
   (let [{:strs [name description version env grants skills]}
         contract
 
-        protected
-        {:home (System/getProperty "user.home") :vis-home (config/config-dir)}]
+        checked
+        (mapv (partial checked-grant name) grants)]
 
     (cond-> (assoc contributions
               :ext/name name
@@ -77,7 +135,13 @@
               :ext/kind kind
               :ext/source-nses [source-ns]
               :ext/env (mapv #(hash-map :name % :required? true) env)
-              :ext/grants (mapv #(security-policy/extension-grant name % protected) grants))
+              :ext/grants checked)
+      (seq checked)
+      (update :ext/doctor-fn
+              (fn [prior]
+                (fn [environment]
+                  (into (vec (when prior (prior environment))) (map (partial grant-finding name)) checked))))
+
       alias
       (assoc-in [:ext/engine :ext.engine/alias] alias)
 
