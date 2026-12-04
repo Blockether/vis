@@ -11,77 +11,10 @@
 # reach it) and `when`/`optional` for roots that only exist on some hosts.
 workspace:
   filesystem:
-    - id: fff
-      path: ~/fff
-      description: FFF fork — fuzzy file finder and grep engine.
-    - id: clj-fff
-      path: ~/clj-fff
-      description: Clojure bindings for FFF.
-    - id: clj-parinferish
-      path: ~/clj-parinferish
-      description: Structural balancing for Clojure edits.
-    - id: lanterna
-      path: ~/lanterna
-      description: Lanterna fork. Release -> move the com.blockether/lanterna pin in the TUI extension.
-    - id: spel
-      path: ~/spel
-      description: Spel browser automation CLI and runtime.
-    - id: svar
-      path: ~/svar
-      description: Structured LLM output and model routing.
-    - id: skjema
-      path: ~/skjema
-      description: JSON Schema 2020-12 validator for EDN, native-image safe.
-    - id: clj-imaging
-      path: ~/clj-imaging
-      description: AWT-free imaging over a Rust cdylib.
-    - id: vis-python-runtime
-      path: ~/vis-python-runtime
-      description: Embedded CPython of the sandbox, pinned in deps.edn.
-    - id: vis-runtime-babashka
-      path: ~/vis-runtime-babashka
-      description: Babashka runtime package of Vis, pinned in runtimes.lock.
-      optional: true
-    # Sources of the language extensions pinned under `extensions:` below.
-    # Each is released from its own repo, then its version is bumped here.
-    - id: vis-lang-interface
-      path: ~/vis-lang-interface
-      description: Result contract of the language extensions.
-      optional: true
-    - id: vis-lang-clojure
-      path: ~/vis-lang-clojure
-      description: clj extension — format, lint, Lazytest, nREPL.
-      optional: true
-    - id: vis-lang-python
-      path: ~/vis-lang-python
-      description: py extension — ruff, pytest, REPL.
-      optional: true
-    - id: vis-lang-javascript
-      path: ~/Projects/blockether/vis-lang-javascript
-      description: js extension — tests and REPL.
-      optional: true
-    # Source of the vis-decisions extension. Each user pins its release in their own
-    # vis.yml, because its training dependencies are large.
-    - id: vis-decisions
-      path: ~/vis-decisions
-      description: vis-decisions extension — trains decision models, exports ONNX.
-      optional: true
-    - id: infrastructure
-      path: ~/infrastructure
-      description: Private operations. Nothing about it goes into this repository.
-    - id: blockether-com
-      path: ~/blockether.com
-      description: Blockether website.
-    - id: actions-runner
-      path: ~/actions-runner
-      description: GitHub Actions runner — diagnostics and version.
-      access: read-only
-      search: false
     # (`~/.vis` — Vis' own session folder — is granted implicitly by the engine.)
     # The Node/Vite cache for the companion build, granted so a jailed build
     # resolves what it already downloaded, but kept OUT of the default search
-    # sweep. The Clojure and Python toolchains grant their own caches and
-    # configuration from their own extensions, so neither needs a root here.
+    # sweep.
     - id: npm
       path: ~/.npm
       description: Node cache of the Companion build.
@@ -95,7 +28,7 @@ toggles:
 
 # ── Extensions ───────────────────────────────────────────────────────────────
 # Packages from Extension Center (https://vis.blockether.com/extensions/). The
-# KEY is the `project.name` from the package's pyproject.toml. Install or
+# Use the package name as the key. Install or
 # refresh what is declared here with:
 #   vis-agent extension sync --project --trust
 extensions:
