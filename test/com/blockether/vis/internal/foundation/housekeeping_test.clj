@@ -998,7 +998,7 @@
           (expect (zero? (long (swept (+ now 60000)))))
           (expect (.isFile kept)))
         (expect (= 1 (swept (+ now (long housekeeping/default-log-sweep-interval-ms)))))))
-  ;; Regression: the gateway of the Python SDK has its own `vis.logs.dir` and the Vis home
+  ;; Regression: an SDK gateway has its own `vis.logs.dir` and shares the Vis home
   ;; of the user. One stamp for both log folders let the first gateway hold the other back.
   (it "sweeps the log folder of each process that shares one Vis home"
       (let [cache

@@ -1,5 +1,5 @@
 (ns com.blockether.vis.internal.foundation.tool-errors-test
-  "Public tool refusals stay short, actionable and distinct from Python failures."
+  "Public tool refusals stay short and actionable."
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.core]
