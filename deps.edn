@@ -106,9 +106,11 @@
          :replace-deps {clj-kondo/clj-kondo {:mvn/version "2026.08.04"}}}
   :native {:extra-deps {com.github.clj-easy/graal-build-time {:mvn/version "1.0.6"}}}
   ;; The whole-repo suite. :extra-paths is the classpath, the bare paths after `lazytest.main` are
-  ;; what Lazytest walks (`dev` is classpath-only); keep them in step. The first --hook bans remote
-  ;; HTTP. The second registers the built-in extensions before the first test. The third selects
-  ;; the namespaces of the run before Lazytest loads them (see test-selection).
+  ;; what Lazytest walks (`dev` is classpath-only); keep them in step. It walks `test/com`, not
+  ;; `test`: `test/resources` has fixture sources, such as a Babashka extension, that the classpath
+  ;; cannot load. The first --hook bans remote HTTP. The second registers the built-in extensions
+  ;; before the first test. The third selects the namespaces of the run before Lazytest loads them
+  ;; (see test-selection).
   ;; The -D paths keep diagnostic logs, sandbox snapshots, global extensions and the default
   ;; session DB out of the real ~/.vis: a test must never open the running gateway's database or run
   ;; the user's extensions.
@@ -126,7 +128,7 @@
                      "com.blockether.vis.test-network-guard/no-network" "--hook"
                      "com.blockether.vis.test-builtins/builtins" "--hook"
                      "com.blockether.vis.test-selection/selection" "--hook"
-                     "com.blockether.vis.internal.gateway.response-check/answers" "test"]}
+                     "com.blockether.vis.internal.gateway.response-check/answers" "test/com"]}
   ;; Run the normal Lazytest suite under the coverage compiler only when requested.
   :coverage {:classpath-overrides {org.clojure/clojure nil}
              :extra-deps {com.github.flow-storm/clojure {:mvn/version "1.12.5-1"}
