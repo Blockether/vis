@@ -377,12 +377,11 @@
   "The exit code that the command echoed as its last stdout line, or nil."
   [stages lines]
   (when-let [[_ name] (some->> (peek stages) (re-matches echoed-exit-re))]
-    (some->> (last (filter #(= "stdout" (get % "stream")) lines))
-             (#(get % "text"))
-             str/trim
-             (re-matches (re-pattern (str "\\Q" name "\\E=(-?\\d{1,9})")))
-             second
-             parse-long)))
+    (let [prefix (str name "=")
+          line (some #(when (= "stdout" (get % "stream")) %) (rseq lines))
+          text (some-> (get line "text") str/trim)]
+      (when (and text (str/starts-with? text prefix))
+        (some->> (subs text (count prefix)) (re-matches #"-?[0-9]{1,9}") parse-long)))))
 
 (defn- shell-outcome
   "What the reader must know before the row opens, or nil. A failure names its first error

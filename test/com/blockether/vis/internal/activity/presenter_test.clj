@@ -87,6 +87,21 @@
                        %))
         wire/->wire)))
 
+(defdescribe echoed-shell-exit-test
+  (it "reads only the last stdout line and only the echoed variable"
+      (let [stages ["go" "; echo EXIT=${PIPESTATUS[0]}"]
+            line (fn [stream text] {"stream" stream "text" text})
+            compile-pattern re-pattern
+            compiled (atom 0)]
+        (with-redefs [re-pattern (fn [pattern] (swap! compiled inc) (compile-pattern pattern))]
+          (doseq [[stdout code] [["EXIT=0" 0] [" EXIT=-4  " -4] ["EXIT=-123456789" -123456789]
+                                 ["EXIT=1234567890" nil] ["OTHER_EXIT=2" nil] ["EXIT_EXTRA=2" nil]
+                                 ["EXIT=+2" nil] ["EXIT=2tail" nil] ["EXIT=" nil]]]
+            (expect (= code (#'presenter/echoed-exit stages [(line "stdout" "EXIT=7")
+                                                            (line "stdout" stdout)
+                                                            (line "stderr" "EXIT=3")])))))
+        (expect (zero? @compiled)))))
+
 (defdescribe result-fixture-test
              (it "matches the shared result-view fixture and satisfies the portable contract"
                  (let [actual
