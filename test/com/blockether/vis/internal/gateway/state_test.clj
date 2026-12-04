@@ -1638,7 +1638,7 @@
   "A client's gallery used to be derived from the transcript rows it happened to
    hold. The transcript is read newest-page-first, so a long session listed only
    the artifacts the reader had already scrolled back to. This index answers the
-   WHOLE session in one metadata read."
+   WHOLE session without reading any payload."
   (it
     "indexes every produced artifact with the turn that made it"
     (let [sid
@@ -1647,6 +1647,9 @@
           turns
           [{:id "soul-0"} {:id "soul-1"} {:id "soul-2"}]
 
+          full-reads
+          (atom 0)
+
           att
           (fn [m]
             (merge {:kind "image" :media-type "image/png" :audience "both" :size 10 :position 0}
@@ -1654,7 +1657,9 @@
 
       (with-redefs-fn {#'lp/db-info (constantly ::db)
                        #'persistance/db-list-session-turns (fn [_ _]
+                                                             (swap! full-reads inc)
                                                              turns)
+                       #'persistance/db-list-session-turns-meta (fn [_ _] turns)
                        #'persistance/db-list-session-attachments-meta
                        (fn [_ _]
                          [;; A user's own uploaded image: no iteration, not an artifact the
@@ -1694,11 +1699,12 @@
             ;; index 0 even though `hidden.png` sorts ahead of it.
             (expect (= [0 1 0] (mapv :index rows)))
             (expect (= ["i1" "i1" "i9"] (mapv :iteration_id rows)))
-            (expect (= 3 (:version (last rows)))))))))
+            (expect (= 3 (:version (last rows))))
+            (expect (zero? @full-reads)))))))
   (it "is empty, never an exception, when the read fails"
       (with-redefs-fn {#'lp/db-info (constantly ::db)
-                       #'persistance/db-list-session-turns (fn [_ _]
-                                                             (throw (ex-info "nope" {})))}
+                       #'persistance/db-list-session-turns-meta (fn [_ _]
+                                                                  (throw (ex-info "nope" {})))}
         (fn []
           (expect (= [] (state/session-artifacts (java.util.UUID/randomUUID))))))))
 

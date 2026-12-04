@@ -4503,9 +4503,8 @@
    A transcript is read newest-page-first, so a client that derives its gallery
    from the rows it happens to HOLD can only list what the reader already
    scrolled past: a 200-turn session opens on an empty sheet and grows one page
-   at a time. This answers the whole session in ONE metadata query — never a
-   byte of payload — and the client fetches the blobs it renders from
-   `GET /v1/sessions/:sid/iterations/:iid/attachments/:idx`.
+   at a time. This reads only metadata for the whole session. The client
+   gets the blobs from `GET /v1/sessions/:sid/iterations/:iid/attachments/:idx`.
 
    The rows are the SAME [[attachment-descriptors]] the live frame and the
    transcript ship, with `:turn` and `:turn_id` added: the 1-based ordinal of the
@@ -4524,7 +4523,7 @@
           (into {}
                 (map-indexed (fn [i turn]
                                [(str (:id turn)) (inc (long i))]))
-                (persistance/db-list-session-turns db sid))
+                (persistance/db-list-session-turns-meta db sid))
 
           rows
           (->> (persistance/db-list-session-attachments-meta db sid)
