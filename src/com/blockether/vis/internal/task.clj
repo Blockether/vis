@@ -63,23 +63,29 @@
        (sort-by :number)
        (mapv public-row)))
 
-(defn- wire-row [entry]
-  (when (and entry (not (false? (:listed? entry))))
-    (let [{:keys [id kind] :as row} (:row entry)]
-      (cond-> (assoc row :name (str id " " (or (:public-name entry) (name kind))))
-        (:cancel-reason row) (update :cancel-reason #(str/replace (name %) "-" "_"))
-        (:error row) (assoc :error "Task failed")))))
+(defn- wire-row
+  [{:keys [row public-name]}]
+  (when-let [{:keys [id kind]} row]
+    (cond-> (assoc row :name (str id " " (or public-name (name kind))))
+      (:cancel-reason row) (update :cancel-reason #(str/replace (name %) "-" "_"))
+      (:error row) (assoc :error "Task failed"))))
+
+(defn- listed-row [entry]
+  (when-not (false? (:listed? entry)) (wire-row entry)))
+
+(defn- lookup-row [entry]
+  (if (:lookup? entry) (wire-row entry) (listed-row entry)))
 
 (defn- swept-state [registry session id]
-  (wire-row (get-in registry [(str session) :swept-receipts id])))
+  (lookup-row (get-in registry [(str session) :swept-receipts id])))
 
 (defn wire-state [session id]
   (let [registry @sessions]
-    (or (wire-row (get-in registry (key-for session id)))
+    (or (lookup-row (get-in registry (key-for session id)))
         (swept-state registry session id))))
 
 (defn wire-tasks [session]
-  (into [] (comp (remove :acknowledged?) (keep wire-row))
+  (into [] (comp (remove :acknowledged?) (keep listed-row))
         (sort-by :number (vals (get-in @sessions [(str session) :entries])))))
 
 (defn at-publication-cursor
@@ -100,7 +106,7 @@
 
 (defn- publish-row! [session event entry]
   (when-let [publish @publisher]
-    (when-let [row (wire-row entry)]
+    (when-let [row (listed-row entry)]
       (enqueue! #(when (publish (str session) event row)
                    (when (contains? #{"task.started" "task.ended"} event)
                      (when-let [ack! (get-in entry [:durability :published!])]
@@ -214,7 +220,7 @@
     (if (> (count line) (long label-cap)) (str (subs line 0 (dec (long label-cap))) "…") line)))
 
 (defn- register!
-  [session {:keys [kind name label origin detachable? guest-data guest? public-name listed?]
+  [session {:keys [kind name label origin detachable? guest-data guest? public-name listed? lookup?]
             :or {kind :tool detachable? true guest? true listed? true}} extra]
   (let [sid (str session)
         ticket (call-id)
@@ -247,7 +253,7 @@
                :entries (assoc (get-in @sessions [sid :entries]) id
                                (merge {:row row :number n :signal (promise) :detachable? detachable? :listed? listed?
                                        :ticket ticket :admission *admission* :guest? guest? :guest-data guest-data
-                                       :public-name public-name :durability durability}
+                                       :public-name public-name :durability durability :lookup? lookup?}
                                       extra)))
         (when (and parent-path (:manual? extra) (get-in @sessions (conj parent-path :cancel-on-request?)))
           (swap! sessions update-in (conj parent-path :handoff-rollbacks) (fnil conj [])
@@ -290,7 +296,8 @@
 (defn start-manual!
   "Register work whose owner will call `complete!` with an outcome function once
    it ends. Its interrupt is installed before the row becomes visible.
-   `:on-observed` gets the outcome each time a guest reads it."
+   `:on-observed` gets the outcome each time a guest reads it. `:lookup?` lets
+   a holder of the Task ID read or acknowledge an unlisted Task."
   [session opts interrupt]
   (let [extra (merge (select-keys opts [:resource :snapshot :shell-snapshot :external-settlement? :admit :detach-reason
                                              :on-observed :logs])
@@ -344,17 +351,29 @@
   "Read a Task without acknowledging its result. A live snapshot runs outside the lock."
   ([session id] (status session id false))
   ([session id wire?]
-   (let [path (key-for session id)
-         {:keys [row snapshot ticket]} (get-in @sessions path)]
+   (let [path
+         (key-for session id)
+
+         {:keys [row snapshot ticket]}
+         (get-in @sessions path)]
+
      (or (when row
-           (let [record (when snapshot (snapshot id))
-                 entry (get-in @sessions path)]
+           (let [record
+                 (when snapshot (snapshot id))
+
+                 entry
+                 (get-in @sessions path)]
+
              (when (identical? ticket (:ticket entry))
-               (let [{:keys [value] :as outcome} (:outcome entry)]
-                 (cond-> {:task (if wire? (wire-row entry) (:row entry))}
-                   (or (:record outcome) record) (assoc :record (or (:record outcome) record))
-                   (and (contains? outcome :value)
-                         (= :council (get-in entry [:guest-data :readiness]))) (assoc :value value))))))
+               (when-let [row (if wire? (lookup-row entry) (:row entry))]
+                 (let [{:keys [value] :as outcome} (:outcome entry)]
+                   (cond-> {:task row}
+                     (or (:record outcome) record)
+                     (assoc :record (or (:record outcome) record))
+
+                     (and (contains? outcome :value)
+                          (= :council (get-in entry [:guest-data :readiness])))
+                     (assoc :value value)))))))
          (when-let [task (and wire? (swept-state @sessions session id))]
            {:task task})))))
 
@@ -653,7 +672,10 @@
         (get-in @sessions [(str session) :entries])))
 
 (defn- keep-swept-receipts [receipts ended]
-  (->> (concat (vals receipts) (map #(select-keys % [:row :number :public-name]) ended))
+  (->> (concat (vals receipts)
+               (into [] (comp (filter lookup-row)
+                              (map #(select-keys % [:row :number :public-name :listed? :lookup?])))
+                     ended))
        (sort-by :number >)
        (take receipt-cap)
        (into {} (map (juxt #(get-in % [:row :id]) identity)))))

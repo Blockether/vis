@@ -1071,23 +1071,34 @@
         {:signal (poll-bus-stream! stream (or wait_ms 0))}
         (do (swap! subscriptions dissoc id) {:is-closed (bus/unsubscribe! owner id)})))))
 
+(defn end-inputs!
+  "Stop and forget the input receipts that match `owned?`."
+  [inputs owned?]
+  (doseq [receipt (locking inputs
+                    (let [receipts (filter owned? (vals @inputs))]
+                      (swap! inputs #(apply dissoc % (map :id receipts)))
+                      receipts))]
+    (view/stop-input! receipt)))
+
 (defn- input-service!
-  [{:keys [inputs active]} sid {:strs [op id request wait_ms]}]
+  [{:keys [inputs active call-owned-input?]} sid call {:strs [op id request wait_ms]}]
   (when-not sid (throw (ex-info "Ask for input in a session." {})))
   (case op
     "open"
     (locking inputs
-      (when (= closed @active) (throw (InterruptedException.)))
+      (when (or (= closed @active) (not @call)) (throw (InterruptedException.)))
       (when (>= (count @inputs) 64)
         (throw (ex-info "Read a finished input request before opening another." {})))
       (let [receipt (view/start-input! (assoc request "session_id" (str sid)))]
-        (swap! inputs assoc (:id receipt) (assoc receipt :session sid))
+        (swap! inputs assoc (:id receipt) (cond-> (assoc receipt :session sid)
+                                          call-owned-input? (assoc :call call)))
         {:id (:id receipt)}))
 
     ("poll" "cancel")
     (let [receipt (get @inputs id)]
-      (when-not (and receipt (= sid (:session receipt)))
-        (throw (ex-info "This worker does not own that input request in this session." {})))
+      (when-not (and receipt (= sid (:session receipt))
+                     (or (nil? (:call receipt)) (identical? call (:call receipt))))
+        (throw (ex-info "This call does not own that input request." {})))
       (if (= "cancel" op)
         {:is-cancelled (boolean (view/cancel-input! receipt))}
         (when-let [answer (deref (:promise receipt) (long (or wait_ms 0)) nil)]
@@ -1358,7 +1369,7 @@
       (bus-stream! (get contract "name") (:session-id environment) entry payload)
 
       "input-cancel"
-      (input-service! entry (:session-id environment) payload)
+      (input-service! entry (:session-id environment) call payload)
 
       "gateway-request"
       (gateway-request! owner environment background? payload)

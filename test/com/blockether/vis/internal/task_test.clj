@@ -346,3 +346,32 @@
             (deliver finish true)
             (deliver release true)
             (task/sweep! sid :session-close))))))
+
+(defdescribe
+  direct-receipt-test
+  (it "reads an opt-in receipt by ID without listing private Tasks"
+      (let [sid
+            (random-uuid)
+
+            start
+            (fn [lookup?]
+              (get-in (task/start-manual! sid
+                                          {:name "private" :listed? false :lookup? lookup?}
+                                          (fn [_]
+                                            nil))
+                      [:row :id]))
+
+            id
+            (start true)
+
+            private
+            (start false)]
+
+        (try (expect (empty? (task/wire-tasks sid)))
+             (expect
+               (document/valid? "gateway" "task_status" (wire/->wire (task/status sid id true))))
+             (expect (nil? (task/status sid private true)))
+             (task/sweep! sid :worker-death)
+             (expect (= :cancelled (:state (task/wire-state sid id))))
+             (expect (nil? (task/wire-state sid private)))
+             (finally (task/sweep! sid :session-close))))))

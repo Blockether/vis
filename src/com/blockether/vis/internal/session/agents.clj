@@ -1171,7 +1171,7 @@
                                   :origin (or session-tasks/*origin* host/*task-origin*)
                                   :guest-data {:readiness :council :cancel-on-await false}
                                   :public-name "council.changed"
-                                  :listed? false
+                                  :listed? false :lookup? true
                                   :detachable? false :external-settlement? true}
                             (fn [_]
                               (when-let [complete!

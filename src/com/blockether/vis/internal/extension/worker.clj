@@ -100,9 +100,7 @@
   (locking subscriptions
     (doseq [[id {:keys [owner]}] (first (reset-vals! subscriptions {}))]
       (bus/unsubscribe! owner id)))
-  (locking inputs
-    (doseq [receipt (vals (first (reset-vals! inputs {})))]
-      (view/stop-input! receipt))))
+  (services/end-inputs! inputs (constantly true)))
 
 (def ^:private ^:dynamic *exchange-thread*
   "The only host thread that can send a nested request on paused worker connections."
@@ -291,13 +289,15 @@
               (view/close-owned-by! old))
             (let [process (assoc (transport/start! (assoc entry :workspace-access access))
                             :workspace-access access)]
-              (try (expect-value! "hello"
-                                  (exchange!
-                                    process
-                                    {:op "hello" :role "extension" :protocol-version 1 :limits {}}
-                                    nil
-                                    startup-timeout-ms))
-                   (let [reply (expect-value! "bind"
+              (try (let [{:strs [capabilities]}
+                         (expect-value! "hello"
+                                        (exchange!
+                                          process
+                                          {:op "hello" :role "extension" :protocol-version 1 :limits {}}
+                                          nil
+                                          startup-timeout-ms))
+
+                         reply (expect-value! "bind"
                                               (exchange! process
                                                          {:op "bind"
                                                           :package-dir (str root)
@@ -310,7 +310,7 @@
                      (when (and @binding (not= @binding reply))
                        (throw (ex-info "The runtime binding changed after restart." {})))
                      (vreset! binding reply)
-                     (reset! worker process))
+                     (reset! worker (assoc process :call-owned-input? (some #{"call_owned_input"} capabilities))))
                    (catch Throwable t (stop-process! process) (throw t)))))))))
 
 (defn- cancel-worker!
@@ -364,7 +364,7 @@
                                                         (finally (stop!))))
                  service (partial run-service
                                   (assoc (merge entry
-                                                (select-keys process [:subscriptions :inputs :active]))
+                                                (select-keys process [:subscriptions :inputs :active :call-owned-input?]))
                                     :view-owner process :worker-scratch (str (:dir process)))
                                   environment
                                   call
@@ -386,7 +386,9 @@
                       (services/cancel-shells! entry #(identical? call (:call %)))
                       (stop!))
                     (if (cancellation/cancelled? token) (throw (InterruptedException.)) (throw t)))
-                  (finally (reset! call false) (when dispose! (dispose!))))))
+                  (finally (reset! call false)
+                           (try (services/end-inputs! (:inputs process) #(identical? call (:call %)))
+                                (finally (when dispose! (dispose!))))))))
          (finally (when-not active (.unlock calls))))))
 
 (defn- invoke-tool!

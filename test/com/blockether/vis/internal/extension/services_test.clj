@@ -2,7 +2,8 @@
   (:require [clojure.java.io :as io]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.extension.services :as services]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [com.blockether.vis.internal.view.core :as view]
+            [lazytest.core :refer [defdescribe expect it throws?]]))
 
 (defdescribe service-boundary
              (it "does not require a namespace named for a specific runtime"
@@ -46,3 +47,42 @@
       (expect (= [] (services/dispatch! "contract-problems" ["common" "non_blank_string" "name"] {})))
       (expect (seq (services/dispatch! "contract-problems" ["common" "non_blank_string" ""] {})))
       (expect (seq (services/dispatch! "contract-problems" ["runtime-protocol" "#" {}] {})))))
+
+(defdescribe
+  deferred-input-service
+  (it
+    "does not let a nested or later call use an open input receipt"
+    (let [inputs
+          (atom {})
+
+          owner
+          (atom true)
+
+          stopped
+          (atom [])
+
+          receipt
+          {:id "input" :promise (promise)}
+
+          run!
+          (fn [call payload]
+            (services/dispatch! "input-cancel"
+                                payload
+                                {:entry {:inputs inputs :active (atom nil) :call-owned-input? true}
+                                 :environment {:session-id "same-session"}
+                                 :call call}))]
+
+      (with-redefs [view/start-input!
+                    (constantly receipt)
+
+                    view/stop-input!
+                    #(swap! stopped conj (:id %))]
+
+        (expect (= {:id "input"} (run! owner {"op" "open" "request" {}})))
+        (let [poll {"op" "poll" "id" "input"}]
+          (expect (throws? clojure.lang.ExceptionInfo #(run! (atom true) poll)))
+          (expect (nil? (run! owner poll)))
+          (services/end-inputs! inputs #(identical? owner (:call %)))
+          (expect (= ["input"] @stopped))
+          (expect (empty? @inputs))
+          (expect (throws? clojure.lang.ExceptionInfo #(run! owner poll))))))))

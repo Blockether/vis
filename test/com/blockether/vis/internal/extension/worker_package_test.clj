@@ -9,14 +9,22 @@
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
+            [com.blockether.vis.internal.gateway.server :as gateway]
+            [com.blockether.vis.internal.gateway.stdio :as stdio]
+            [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.persistance.sqlite.core :as sqlite]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as sessions]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process-package-test :as fixture]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.sandbox.policy :as security]
+            [com.blockether.vis.internal.session.agents :as agents]
+            [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.task :as task]
+            [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File IOException]
@@ -867,3 +875,119 @@
                 (expect (= path (get (first (install/installed "toy" destination)) "path")))
                 (expect (= denied (refusal #(register! :no-receipt path)))))))
           (finally (worker/close! pool) (fs/delete-tree root)))))))
+
+(defdescribe
+  sdk-extension-async
+  (it
+    "routes nested async tools, deferred input and Task cancellation through one worker"
+    (when-not (fs/windows?)
+      (let [root
+            (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-extension-async-"})))
+
+            pool
+            (worker/pool)
+
+            store
+            (db/db-create-connection! :memory)
+
+            sid
+            (sessions/store-session! store {:title "Async caller"})
+
+            handler
+            (#'gateway/app nil [])
+
+            env
+            {:runtime-id runtime-id
+             :db-info store
+             :session-id sid
+             :workspace/root (str root)
+             :host-exchange (fn [env _method _path frame extra]
+                              (binding [loop/*local-host-environment* env]
+                                (stdio/dispatch #(handler (merge % extra {:vis.host/exchange true}))
+                                                frame)))}
+
+            opened
+            (atom nil)
+
+            stopped
+            (atom [])
+
+            cancelled
+            (atom [])]
+
+        (try
+          (binding [packages/*registry* (atom {})]
+            (with-redefs [paths/extension-approvals-dir (constantly (str (io/file root "receipts")))
+                          ;; Keep the real Task in flight without starting a subagent.
+                          agents/settle-idle-watches! (constantly nil)
+                          view/start-input! (fn [request]
+                                              (let [receipt {:id (str (random-uuid))
+                                                             :promise (promise)}]
+                                                (expect (= (str sid) (get request "session_id")))
+                                                (deliver @opened receipt)
+                                                receipt))
+                          view/cancel-input! (fn [{:keys [id]}]
+                                               (swap! cancelled conj id)
+                                               true)
+                          view/stop-input! (fn [{:keys [id]}]
+                                             (swap! stopped conj id))]
+
+              (stage-runtime! (io/file root "runtimes"))
+              (let [source (.getParentFile (runtime-fixture/source-file
+                                             runtime-id
+                                             "test/fixtures/sdk-async/vis-extension.json"))
+                    row (install/install! {:source (str source)
+                                           :directory (io/file root "extensions")
+                                           :scope :project
+                                           :runtime runtime-id
+                                           :trust true})
+                    entry (worker/register! pool
+                                            {:scope :async
+                                             :package-root (get row "path")
+                                             :environment env
+                                             :approved-install? true
+                                             :timeout-ms 6000})
+                    specs (atom [(:spec entry)])
+                    env (assoc env
+                          :extensions specs
+                          :active-extensions specs)
+                    invoke (partial worker/invoke-object! entry env)]
+
+                (expect (= {"nested" "before" "after" "after"} (invoke "outer" {})))
+                (reset! opened (promise))
+                (let [job (future (invoke "deferred" {"cancel" false}))]
+                  (try (let [{:keys [id promise]} (deref @opened 3000 nil)]
+                         (expect (some? id))
+                         (expect (not (realized? job)))
+                         (deliver promise
+                                  {:is-submitted true
+                                   :reason "submitted"
+                                   :request-id id
+                                   :values {"name" "Ada"}})
+                         (expect (= {"reason" "submitted" "name" "Ada"}
+                                    (deref job 3000 ::timeout))))
+                       (finally (future-cancel job))))
+                (reset! opened (promise))
+                (expect (= {"reason" "cancelled"} (invoke "deferred" {"cancel" true})))
+                (expect (= [(:id @@opened)] @cancelled @stopped))
+                (expect (= {"requested" true "cancelled" true} (invoke "task" {})))
+                (reset! opened (promise))
+                (let [token (cancellation/cancellation-token)
+                      ^Process process (:process @(:worker entry))
+                      job (future (try (worker/invoke-object! entry
+                                                              (assoc env :cancel-token token)
+                                                              "deferred"
+                                                              {"cancel" false})
+                                       (catch InterruptedException _ ::cancelled)))]
+
+                  (try (expect (some? (deref @opened 3000 nil)))
+                       (cancellation/cancel! token :person)
+                       (expect (= ::cancelled (deref job 3000 ::timeout)))
+                       (expect (not (.isAlive process)))
+                       (expect (= [(:id @@opened)] (subvec @stopped 1)))
+                       (expect (= {"nested" "before" "after" "after"} (invoke "outer" {})))
+                       (finally (future-cancel job)))))))
+          (finally (worker/close! pool)
+                   (task/sweep! sid :session-close)
+                   (sqlite/db-close! store)
+                   (fs/delete-tree root)))))))
