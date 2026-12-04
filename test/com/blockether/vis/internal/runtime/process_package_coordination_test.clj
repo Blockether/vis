@@ -112,7 +112,8 @@
               toggles/enabled?
 
               source
-              (str "import json\nprint(json.dumps([await read_session(turn=1), "
+              (str "import json\nsaved_list_sessions = list_sessions\n"
+                   "print(json.dumps([await read_session(turn=1), "
                    "await list_sessions(limit=1), await get_session(), "
                    "await main_agent_instructions()], sort_keys=True))")]
 
@@ -143,8 +144,8 @@
                  (run-block!
                    env
                    (str "from vis_runtime import VisToolError\n"
-                        "try:\n    await list_sessions()\n"
-                        "except VisToolError as fault:\n    print(fault.vis_data['code'])"))))))))))
+                        "try:\n    await saved_list_sessions()\n"
+                        "except VisToolError as fault:\n    del saved_list_sessions\n    print(fault.vis_data['code'])"))))))))))
 
 (defdescribe
   council-and-fold-test

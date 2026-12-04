@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.packages-test :as package-fixtures]
             [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.runtime.python :as compiled-runtime]
             [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.sandbox.policy :as policy]
             [com.blockether.vis.internal.sandbox.scoped-policy :as scoped-policy]
@@ -122,6 +123,8 @@
         (io/copy in target)))))
 
 (def ^:dynamic ^:private *adapter* nil)
+
+(def ^:private compiled-id (:id (runtime/descriptor compiled-runtime/adapter)))
 
 (defn- run-with-package
   [run root]
@@ -354,12 +357,12 @@
             (fn [port]
               (with-redefs [scoped-policy/snapshot (constantly settings)]
                 (binding [activation/*boot-view* (atom nil)
-                          runtime/*adapters* (atom {})
+                          runtime/*adapters* (atom {compiled-id compiled-runtime/adapter})
                           workspace/*workspace-root* (str work)]
 
                   (let [package (loop-env/create-environment router
                                                              {:db :memory :runtime-id "n5-package"})
-                        compiled (loop-env/create-environment router {:db :memory})
+                        compiled (loop-env/create-environment router {:db :memory :runtime-id compiled-id})
                         shape
                         (str "print(json.dumps([sorted(session), sorted(session.workspace), "
                              "sorted(k for k, v in globals().items() if isinstance(v, Path))]))")]
@@ -547,7 +550,7 @@
                      (atom nil)
 
                      runtime/*adapters*
-                     (atom {})
+                     (atom {compiled-id compiled-runtime/adapter})
 
                      workspace/*workspace-root*
                      (str work)]
@@ -598,7 +601,7 @@
                      (mapv #(select-keys (run-block! env %) [:error :stdout]) [start later]))))
 
            compiled
-           (exercise "python")
+           (exercise compiled-id)
 
            packaged
            (exercise "n5-package")]
@@ -783,7 +786,7 @@
                     (atom nil)
 
                     runtime/*adapters*
-                    (atom {})
+                    (atom {compiled-id compiled-runtime/adapter})
 
                     workspace/*workspace-root*
                     (str work)]
@@ -803,7 +806,7 @@
                                                                (:session-id environment)))))))
 
                   compiled
-                  (run! "python")
+                  (run! compiled-id)
 
                   packaged
                   (run! "n5-package")
@@ -884,13 +887,13 @@
                     (atom nil)
 
                     runtime/*adapters*
-                    (atom {})
+                    (atom {compiled-id compiled-runtime/adapter})
 
                     workspace/*workspace-root*
                     (str work)]
 
             (let [compiled
-                  (run! "python")
+                  (run! compiled-id)
 
                   package
                   (run! "n5-package")
@@ -1112,13 +1115,13 @@
                     (atom nil)
 
                     runtime/*adapters*
-                    (atom {})
+                    (atom {compiled-id compiled-runtime/adapter})
 
                     workspace/*workspace-root*
                     (str work)]
 
             (let [compiled
-                  (run! "python")
+                  (run! compiled-id)
 
                   package
                   (run! "n5-package")]

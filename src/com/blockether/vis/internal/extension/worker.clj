@@ -34,6 +34,9 @@
 
 (def ^:private host-document "extension-host")
 
+;; The Linux jail mounts system libraries before the worker can connect.
+(def ^:private startup-ms 30000)
+
 (def ^:private service-table
   (delay (get (document/schema-document host-document) "x-vis-services")))
 
@@ -505,7 +508,7 @@
   "Bind a package before publishing it. Keep the existing worker if binding fails."
   [pool {:keys [scope package-root runtime-id environment approved-install? executable-approval
                      state-dir state-scope startup-timeout-ms timeout-ms]
-         :or {startup-timeout-ms 5000}}]
+         :or {startup-timeout-ms startup-ms}}]
   (let [root (.getCanonicalFile (io/file package-root))
         runtime-id (or runtime-id (:runtime-id environment))
         descriptor (or (packages/descriptor runtime-id)

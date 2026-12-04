@@ -18,11 +18,12 @@
             [com.blockether.vis.internal.python.worker :as worker]
             [com.blockether.vis.internal.python.worker-peer :as worker-peer]
             [com.blockether.vis.internal.python.runtime]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.sandbox.jail]
             [com.blockether.vis.internal.util]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis-python-runtime]
-            [lazytest.core :refer [defdescribe describe expect it]]
+            [lazytest.core :refer [around-each defdescribe describe expect it]]
             [taoensso.telemere :as tel])
   (:import (java.util.concurrent FutureTask)
            (java.util.concurrent.atomic AtomicLong)))
@@ -2271,6 +2272,10 @@ print(worker_value)"))))
           (expect (not (contains? (get-in snapshot [:outbound :last-completed]) :thread)))))))
 
 (defdescribe worker-failed-block-test
+  (around-each [run]
+    ;; Test how a block failure settles, not how worker RSS triggers replacement.
+    (binding [lifecycle/*rss-limit-bytes* 0]
+      (run)))
   (it "keeps previous Tasks across a discarded block and cancels that block's Tasks"
       (let [sid (str (random-uuid))
             gates {"kept" (promise) "cancel" (promise) "discard" (promise)}
