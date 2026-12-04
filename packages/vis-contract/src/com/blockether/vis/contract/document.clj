@@ -5,6 +5,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.skjema.core :as skjema]
+            [com.blockether.vis.contract.extension-result :as extension-result]
             [com.blockether.vis.contract.wire :as wire]))
 
 (set! *warn-on-reflection* true)
@@ -113,7 +114,12 @@
   "JSON Schema errors for `value`, or nil when it satisfies the document root or
    named definition. Clojure keyword maps are normalized to their JSON spelling
    before definition validation."
-  ([document-name value] (skjema/explain (compiled-schema document-name nil) value))
+  ([document-name value]
+   (or (skjema/explain (compiled-schema document-name nil) value)
+       (when (= "extension" document-name)
+         (when-let [problem (extension-result/problem
+                              (get (schema-document "extension") "x-vis-result-schema-children") value)]
+           {:errors [{:keyword "package-ref" :error problem}]}))))
   ([document-name definition value]
    (skjema/explain (compiled-schema document-name definition) (wire/->wire value))))
 
@@ -208,7 +214,7 @@
           (rest (str/split (str pointer) #"/" -1))))
 
 (defn- error-lines
-  [value prefix {:keys [instanceLocation keyword params]}]
+  [value prefix {:keys [instanceLocation keyword params error]}]
   (let [table
         (get @error-messages "keywords")
 
@@ -219,6 +225,9 @@
         #(rule-line (str prefix instanceLocation) % keyword)]
 
     (case keyword
+      "package-ref"
+      [(line error)]
+
       "required"
       [(line (render (get table keyword) {"property" (clip-name (:missingProperty params))}))]
 
@@ -346,7 +355,9 @@
   "JSON Schema errors without converting Clojure values into JSON spellings."
   [document-name definition value]
   (if (json-value? value)
-    (skjema/explain (compiled-schema document-name definition) value)
+    (if definition
+      (skjema/explain (compiled-schema document-name definition) value)
+      (explain document-name value))
     {:errors [{:message "value is not JSON data" :value value}]}))
 
 (defn valid-json?

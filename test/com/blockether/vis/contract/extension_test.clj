@@ -105,6 +105,37 @@
               (json/read-json (slurp (io/resource (str "vis-contract/fixtures/" fixture))))]
 
         (expect (not (document/valid? "extension" contract)) label)))
+  (it "accepts package result definitions and refuses invalid or dangling definitions"
+      (let [fixture (json/read-json (slurp (io/resource "vis-contract/fixtures/extension-definitions.json")))]
+        (expect (document/valid? "extension" fixture))
+        (expect (not (document/valid? "extension" (assoc fixture "$defs" {"bad/name" true}))))
+        (expect (not (document/valid? "extension" (assoc-in fixture ["$defs" "UserName"] 12))))
+        (let [limit (get-in (document/schema-document "extension")
+                            ["properties" "$defs" "maxProperties"])
+              defs (into {} (map #(vector (str "Result" %) true)) (range (inc limit)))]
+          (expect (not (document/valid? "extension" (assoc fixture "tools" [] "$defs" defs)))))
+        (doseq [[path owner ref]
+                [[["tools" 0 "result"] "lookup" "#/$defs/Missing"]
+                 [["$defs" "LookupResult" "properties" "user_name"] "LookupResult" "#/$defs/Absent"]]]
+          (let [invalid (assoc-in fixture path {"$ref" ref})
+                text (document/explain-text (document/explain "extension" invalid) invalid)]
+            (expect (re-find (re-pattern owner) text))
+            (expect (.contains ^String text ref))))))
+  (it "projects package definitions from a Babashka terminal form"
+      (let [source (str "(ns fixture.core) (defn- lookup [] {}) "
+                        "{:vis/extension {:name \"vis-definitions\" :description \"Return a name.\" "
+                        "\"$defs\" {\"UserName\" {\"type\" \"object\" \"properties\" {\"user-name\" true}}} "
+                        ":tools [{:id :lookup :doc \"Return a name.\" :fn #'lookup :parameters [] "
+                        ":result {\"$ref\" \"#/$defs/UserName\"}}]}}")
+            descriptor (babashka/read-source! "extension.bb" source)]
+        (expect (= {"UserName" {"type" "object" "properties" {"user-name" true}}}
+                   (get descriptor "$defs")))))
+  (it "refuses package reference cycles that do not descend into the result"
+      (let [fixture (json/read-json (slurp (io/resource "vis-contract/fixtures/extension-definitions.json")))
+            cycle (assoc fixture "$defs" {"LookupResult" {"allOf" [{"$ref" "#/$defs/UserName"}]}
+                                           "UserName" {"$ref" "#/$defs/LookupResult"}})
+            text (document/explain-text (document/explain "extension" cycle) cycle)]
+        (expect (re-find #"cycle.*#/\$defs/" text))))
   (it "accepts a tool with a shared result schema reference"
       (let [result {"$ref"
                     "https://vis.blockether.com/schema/language-result.json#/$defs/format_result"}]

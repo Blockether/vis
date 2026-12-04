@@ -465,6 +465,18 @@
           (expect (= ::worker/tool-error (:type (ex-data e))))
           (expect (= "No greeting." (ex-message e)))
           (expect (identical? process (:process @worker)))))
+    (it "checks a result against the definitions in its package"
+        (let [fixture (json/read-json (slurp (io/resource "vis-contract/fixtures/extension-definitions.json")))]
+          (set-tool! #(-> %
+                          (assoc "$defs" (get fixture "$defs"))
+                          (assoc-in ["tools" 0 "result"] (get-in fixture ["tools" 0 "result"])))
+                     (str "(ns vis-greeter.core) (defn greet [name]"
+                          " {:user_name name :next {:user_name (if (= name \"Ada\") name 42)}})"))
+          (let [entry (register!)]
+            (expect (= {"user_name" "Ada" "next" {"user_name" "Ada"}}
+                       (worker/invoke! entry {} "greet" ["Ada"])))
+            (let [e (error-of #(worker/invoke! entry {} "greet" ["Bob"]))]
+              (expect (= ::worker/invalid-result (:type (ex-data e))))))))
     (it "rejects a result outside the schema"
         (set-tool! identity "(ns vis-greeter.core) (defn greet [_] 42)")
         (let [entry

@@ -1,0 +1,57 @@
+{
+  "contract_version": 2,
+  "name": "vis-definitions",
+  "description": "Return a named result.",
+  "tools": [
+    {
+      "id": "lookup",
+      "doc": "Return a name.",
+      "handler": "lookup",
+      "parameters": [],
+      "result": {
+        "$ref": "#/$defs/LookupResult"
+      }
+    }
+  ],
+  "implementations": {
+    "babashka": {
+      "entry": "babashka/extension.bb",
+      "ns": "fixture.core"
+    },
+    "python": {
+      "entry": "extension.py"
+    }
+  },
+  "$defs": {
+    "LookupResult": {
+      "type": "object",
+      "required": [
+        "user_name"
+      ],
+      "properties": {
+        "user_name": {
+          "$ref": "#/$defs/UserName"
+        },
+        "next": {
+          "$ref": "#/$defs/LookupResult"
+        }
+      },
+      "$id": "https://fixture.invalid/result",
+      "examples": [
+        {
+          "user_name": "Ada",
+          "$ref": "#/$defs/ExampleText"
+        },
+        {
+          "user_name": "Bob",
+          "$ref": "https://vis.blockether.com/schema/example.json#/$defs/Literal"
+        }
+      ]
+    },
+    "UserName": {
+      "type": "string"
+    }
+  },
+  "version": "1.0.0",
+  "category": "tools"
+}

@@ -19,7 +19,13 @@ const ajv = new Ajv2020({
     return readSchema(uri.slice(base.length));
   },
 });
-const validate = await ajv.compileAsync(await readSchema('extension.json'));
+const extension = await readSchema('extension.json');
+const validate = await ajv.compileAsync(extension);
 const output = new URL('./.generated/', import.meta.url);
 await mkdir(output, { recursive: true });
-await writeFile(new URL('extension-validator.cjs', output), standaloneCode(ajv, validate));
+await writeFile(
+  new URL('extension-validator.cjs', output),
+  standaloneCode(ajv, validate) +
+    '\nmodule.exports.resultSchemaChildren = ' +
+    JSON.stringify(extension['x-vis-result-schema-children']) + ';\n',
+);

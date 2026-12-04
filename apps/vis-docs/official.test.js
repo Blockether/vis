@@ -174,3 +174,15 @@ test('the Center accepts the shared v2 fixture and rejects its invalid variants'
     expect(() => extensionContract(JSON.stringify(descriptor)), label).toThrow('Invalid vis-extension.json');
   }
 });
+
+test('the Center checks package result references', () => {
+  const path = '../../packages/vis-contract/resources/vis-contract/fixtures/extension-definitions.json';
+  const fixture = JSON.parse(readFileSync(path, 'utf8'));
+  expect(extensionContract(JSON.stringify(fixture))).toEqual(fixture);
+  fixture.tools[0].result.$ref = '#/$defs/Absent';
+  expect(() => extensionContract(JSON.stringify(fixture))).toThrow(/lookup.*#\/\$defs\/Absent/);
+  fixture.tools[0].result.$ref = '#/$defs/LookupResult';
+  fixture.$defs.LookupResult = { allOf: [{ $ref: '#/$defs/UserName' }] };
+  fixture.$defs.UserName = { $ref: '#/$defs/LookupResult' };
+  expect(() => extensionContract(JSON.stringify(fixture))).toThrow(/cycle.*#\/\$defs\//);
+});

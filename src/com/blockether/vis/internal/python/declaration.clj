@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.python.declaration
   "Bind declaration callback IDs to the existing Python callback adapters."
-  (:require [com.blockether.vis.internal.extension.declaration :as declaration]))
+  (:require [com.blockether.vis.internal.extension.declaration :as declaration]
+            [com.blockether.vis.internal.extension.result :as result-schema]))
 
 (defn- callable [id] {"__vis_callable__" id})
 
@@ -17,19 +18,21 @@
       (assoc key (callable (get row "handler")))))
 
 (defn- symbol-row
-  [{:strs [id contract] :as tool}]
+  [defs {:strs [id contract result] :as tool}]
   (let [parameters (get contract "parameters")]
-    (-> tool
-        (dissoc "id" "parameters" "result")
-        (handler-> "fn")
-        (assoc "name" id
-               "marker" "symbol"
-               "params" (into []
-                              (comp (filter #(#{"positional_only" "positional_or_keyword"}
-                                               (get % "kind")))
-                                    (map #(get % "name")))
-                              parameters)
-               "varargs" (boolean (some #(= "var_positional" (get % "kind")) parameters))))))
+    (cond-> (-> tool
+                (dissoc "id" "parameters" "result")
+                (handler-> "fn")
+                (assoc "name" id
+                       "marker" "symbol"
+                       "params" (into []
+                                      (comp (filter #(#{"positional_only" "positional_or_keyword"}
+                                                       (get % "kind")))
+                                            (map #(get % "name")))
+                                      parameters)
+                       "varargs" (boolean (some #(= "var_positional" (get % "kind")) parameters))))
+      (not= true result)
+      (assoc :result-check (result-schema/result-check defs result)))))
 
 (defn- app-fields
   [reg {:strs [placement handler] :as row}]
@@ -41,7 +44,11 @@
   (when (some? contract)
     (let [{:strs [tools groups activation context prompt prompts hooks slash_commands keybindings
                   settings apps automations providers network_filters prompt_audience]}
-          (declaration/validate! contract)]
+          (declaration/validate! contract)
+
+          symbol-row
+          (partial symbol-row (get contract "$defs"))]
+
       (when-not (= "python" (get contract "runtime"))
         (throw (ex-info "A Python worker must return a Python declaration." {})))
       (cond-> (-> (select-keys contract ["name" "description" "version" "alias" "env" "grants"])

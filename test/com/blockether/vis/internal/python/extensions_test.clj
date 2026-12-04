@@ -2622,6 +2622,37 @@ ext.tool(check_activity, tag='observation', activity=vis.activity.Activity(label
                         (doseq [call calls]
                           (future-cancel (:result call))))))))))
 
+(defdescribe python-package-result-test
+  (it "checks Python tool results against package definitions"
+      (let [source
+            (str "import json\nfrom dataclasses import dataclass\nfrom blockether import vis\n"
+                 "class Example(vis.Extension):\n"
+                 "    def _declaration(self):\n"
+                 "        spec, callbacks = super()._declaration()\n"
+                 "        fixture = json.loads(" (pr-str (slurp (io/resource
+                                                              "vis-contract/fixtures/extension-definitions.json"))) ")\n"
+                 "        spec['$defs'] = fixture['$defs']\n"
+                 "        spec['tools'][0]['result'] = fixture['tools'][0]['result']\n"
+                 "        return spec, callbacks\n"
+                 "@dataclass\n"
+                 "class NameResult:\n"
+                 "    user_name: str | int\n"
+                 "extension = Example('vis-package-result', description='Return a name.')\n"
+                 "@extension.tool\n"
+                 "def lookup(valid: bool) -> NameResult:\n"
+                 "    \"\"\"Return a name.\"\"\"\n"
+                 "    return NameResult('Ada' if valid else 42)\n")]
+        (with-fresh-loaded {"package_result.py" source}
+          (fn [load _]
+            (expect (= 1 (:loaded load)) (pr-str load))
+            (let [invoke (symbol-fn (registered "vis-package-result") 'lookup)
+                  success (invoke true)
+                  failure (invoke false)]
+              (expect (extension/envelope-success? success) (pr-str success))
+              (expect (= "Ada" (get-in success [:result "__vis_attrs__" "user_name"])))
+              (expect (not (extension/envelope-success? failure)))
+              (expect (str/includes? (pr-str failure) "outside its result schema"))))))))
+
 ;; Loading + registry
 (defdescribe load-and-register-test
              (it "loads a file and keeps each flat function's exact declared public name"

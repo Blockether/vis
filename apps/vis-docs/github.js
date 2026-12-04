@@ -1,5 +1,6 @@
 import { parse } from 'smol-toml';
 import validateExtension from './.generated/extension-validator.cjs';
+import { resultReferenceProblem } from './extension-result.js';
 
 export class RequestError extends Error {
   constructor(message, status = 400) {
@@ -223,6 +224,8 @@ export function extensionContract(text) {
       'Invalid vis-extension.json at ' + (field || '/') + ': ' + (message || keyword) + '.',
     );
   }
+  const problem = resultReferenceProblem(contract, validateExtension.resultSchemaChildren);
+  if (problem) throw new RequestError(`Invalid vis-extension.json: ${problem}`);
   return contract;
 }
 // Catalog releases use a canonical, sortable subset of PEP 440; the SDK checks runtime requirements.

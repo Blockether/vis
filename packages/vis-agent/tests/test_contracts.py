@@ -72,6 +72,20 @@ def test_extension_package_v2_uses_the_shared_schema():
         assert _contracts.problems("extension", None, descriptor), label
 
 
+def test_extension_package_definitions():
+    path = (Path(__file__).resolve().parents[2] /
+            "vis-contract/resources/vis-contract/fixtures/extension-definitions.json")
+    value = json.loads(path.read_text(encoding="utf-8"))
+    assert _contracts.problems("extension", None, value) == []
+    value["tools"][0]["result"]["$ref"] = "#/$defs/Absent"
+    assert any("lookup" in msg and "#/$defs/Absent" in msg
+               for msg in _contracts.problems("extension", None, value))
+    value["tools"][0]["result"]["$ref"] = "#/$defs/LookupResult"
+    value["$defs"]["LookupResult"] = {"allOf": [{"$ref": "#/$defs/UserName"}]}
+    value["$defs"]["UserName"] = {"$ref": "#/$defs/LookupResult"}
+    assert any("cycle" in msg for msg in _contracts.problems("extension", None, value))
+
+
 def test_python_extension_emits_a_json_declaration():
     from blockether import vis
 

@@ -5,7 +5,26 @@
   "description": "The shared extension declaration for Python and Babashka, with package metadata for publication.",
   "type": "object",
   "additionalProperties": false,
+  "x-vis-result-schema-children": {
+    "same": {
+      "single": ["not", "if", "then", "else"],
+      "array": ["allOf", "anyOf", "oneOf"],
+      "map": ["dependentSchemas", "dependencies"]
+    },
+    "other": {
+      "single": ["additionalProperties", "unevaluatedProperties", "propertyNames", "items", "contains", "unevaluatedItems", "contentSchema"],
+      "array": ["prefixItems"],
+      "map": ["$defs", "definitions", "properties", "patternProperties"]
+    }
+  },
   "properties": {
+    "$defs": {
+      "description": "Named result schemas of this package. Use #/$defs/<name> to refer to one.",
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": {"maxLength": 128, "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"},
+      "additionalProperties": {"$ref": "https://json-schema.org/draft/2020-12/schema"}
+    },
     "contract_version": {"enum": [1, 2]},
     "name": {"$ref": "common.json#/$defs/non_blank_string"},
     "version": {"type": "string", "maxLength": 80, "minLength": 1},
@@ -273,7 +292,7 @@
         },
         "result": {
           "$ref": "https://json-schema.org/draft/2020-12/schema",
-          "description": "A JSON Schema for the result data. Use the full schema ID and definition pointer for a shared language result."
+          "description": "A JSON Schema for the result data. Use #/$defs/<name> for a package definition, or the full schema ID and pointer for a shared Vis definition."
         },
         "tag": {"$ref": "symbol.json#/$defs/callable/properties/tag"},
         "handler": {"$ref": "#/$defs/handler"},

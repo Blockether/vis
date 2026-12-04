@@ -5,7 +5,6 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.walk :as walk]
-            [com.blockether.skjema.core :as skjema]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.extension-declaration :as declaration]
             [com.blockether.vis.contract.wire :as wire]
@@ -19,6 +18,7 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.declaration :as registration]
             [com.blockether.vis.internal.extension.implementation :as implementation]
+            [com.blockether.vis.internal.extension.result :as result-schema]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
@@ -312,31 +312,8 @@
 
 (defn- kebab [id] (str/replace id "_" "-"))
 
-(defn- schema-documents
-  [schema]
-  (letfn [(refs [doc]
-            (into #{}
-                  (keep (fn [node]
-                          (when (and (map-entry? node) (#{"$ref" "$dynamicRef"} (key node)))
-                            (let [ref (str (val node))]
-                              (document/ref-document
-                                (if (str/includes? ref "#") ref (str ref "#")))))))
-                  (tree-seq coll? seq doc)))]
-    (loop [pending
-           (seq (refs schema))
-
-           registry
-           {}]
-
-      (if-let [name (first pending)]
-        (if (contains? registry name)
-          (recur (next pending) registry)
-          (let [doc (document/schema-document name)]
-            (recur (into (vec (rest pending)) (refs doc)) (assoc registry name doc))))
-        (into {} (map (juxt #(get % "$id") identity)) (vals registry))))))
-
 (defn- compile-tool
-  [{:strs [parameters result] :as tool}]
+  [defs {:strs [parameters result] :as tool}]
   (let [required
         (filterv #(get % "required") parameters)
 
@@ -346,10 +323,7 @@
     {:tool tool
      :required required
      :optional optional
-     :validator (skjema/compile-schema result
-                                       {:base (get (document/schema-document "extension") "$id")
-                                        :registry (schema-documents result)
-                                        :format-assertion true})}))
+     :validator (result-schema/compile-result defs result)}))
 
 (defn- resolve-options
   [id parameters options]
@@ -1297,12 +1271,8 @@
                                {:type
                                 (if (= "unsupported" error-type) :vis/unsupported ::tool-error)
                                 :tool id})))
-             (when-let [explanation (skjema/explain validator value)]
-               (throw (ex-info (str "Babashka tool " id
-                                    " returned a value outside its result schema: "
-                                    (document/explain-text explanation value))
-                               {:type ::invalid-result :tool id})))
-             value)
+             (result-schema/check! validator (str "Babashka tool " id) value
+                                   {:type ::invalid-result :tool id}))
            (finally (locking dir (delete-temp! (first (reset-vals! dir ::closed)))))))))
 
 (defn setting-spec
@@ -1503,7 +1473,7 @@
                          :tools (into {}
                                       (map (fn [[group tool]]
                                              [(declaration/tool-id group (get tool "id"))
-                                              (compile-tool tool)]))
+                                              (compile-tool (get contract "$defs") tool)]))
                                       (declaration/tools contract))}
                   entry (assoc entry :spec (extension/build-extension (registry-spec entry)))]
 

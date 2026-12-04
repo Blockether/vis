@@ -228,6 +228,9 @@
           field-name
           (fn [k v]
             (case k
+              "$defs"
+              (json-data v)
+
               "tools"
               (rows v #(project-tool handler-info handlers nil %))
 

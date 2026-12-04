@@ -47,6 +47,7 @@
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.result :as result-schema]
             [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
@@ -281,6 +282,7 @@
    order, so only this shape compares one declaration across two loads."
   [x]
   (cond (sealed-callable? x) ::callable
+        (::result-schema/contract (meta x)) (::result-schema/contract (meta x))
         (map? x) (into {}
                        (map (fn [[k v]]
                               [k (sealed-shape v)]))
@@ -2504,6 +2506,17 @@
 
 (declare live-symbol-fn)
 
+(defn- result-data
+  "The JSON data of a result, without the Python record transport fields."
+  [value]
+  (cond (map? value) (let [fields (get value "__vis_attrs__")]
+                       (update-vals (if (and (map? fields) (string? (get value "__vis_object__")))
+                                      fields
+                                      value)
+                                    result-data))
+        (vector? value) (mapv result-data value)
+        :else value))
+
 (defn- tool-adapter
   "Observed-tool fn for one Python-backed symbol. Return value = success
    payload; a raised Python exception = failure envelope (message + trace
@@ -2518,10 +2531,14 @@
    `[ext-name sym]` - rebuilding the file's context when the registry itself is
    stale - and retry the call ONCE. A live context means a genuine Python error,
    which stays a plain failure envelope."
-  [ext-name sym ctx pyfn]
+  [ext-name sym ctx pyfn check-result]
   (fn [& args]
     (let [argv (vec args)]
-      (try (extension/success {:result (call-py-ext ext-name nil ctx pyfn argv)})
+      (try (let [value (call-py-ext ext-name nil ctx pyfn argv)]
+             (when check-result
+               (check-result (str "Python tool " sym) (result-data value)
+                             {:type ::invalid-result ::call-started true}))
+             (extension/success {:result value}))
            (catch Throwable t
              (when (:vis/task-cancelled (ex-data t)) (throw t))
              (if-let [fresh (and (not *healing-symbol*)
@@ -2821,7 +2838,8 @@
 (defn- ->symbol-entry
   "Turn one Python callable registration into an ordinary observed tool entry."
   [ext-name ctx sym spec]
-  (assoc (extension/python-symbol-entry sym spec (tool-adapter ext-name sym ctx (get spec "fn")))
+  (assoc (extension/python-symbol-entry
+           sym spec (tool-adapter ext-name sym ctx (get spec "fn") (:result-check spec)))
          :ext.symbol/python-task? true
           :ext.symbol/detachable? (not= false (get spec "detachable"))))
 
