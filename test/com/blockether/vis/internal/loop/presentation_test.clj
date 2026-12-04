@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.loop.presentation-test
   (:require [clojure.string :as str]
             [com.blockether.svar.core :as svar]
+            [com.blockether.vis.contract.content :as content-contract]
             [com.blockether.vis.internal.content :as content]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.iteration :as iteration]
@@ -122,6 +123,19 @@
         (expect (= (mapv :block (content/presentation-records prefix false))
                    (subvec (:presentation-content result) 0 2)))
         (expect (= "answer" (get (last (:presentation-content result)) "phase")))))
+  (it "validates each committed record only once during repair"
+      (let [prefix (apply str (repeat 64 progress))
+            expected (content/presentation-content (str prefix answer))
+            validate content-contract/block-valid?
+            calls (atom 0)
+            result (with-redefs [content-contract/block-valid? (fn [block]
+                                                                (when (= "conversation" (get block "type"))
+                                                                  (swap! calls inc))
+                                                                (validate block))]
+                     (:result (present (str prefix "broken\n") (response answer))))]
+        (expect (= :repaired (:presentation-status result)))
+        (expect (= expected (:presentation-content result)))
+        (expect (= 65 @calls))))
   (it "rejects a progress-only repair without starting another request"
       (let [{:keys [result calls]} (present progress (response progress))]
         (expect (= 1 (count calls)))

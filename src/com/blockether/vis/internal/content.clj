@@ -226,51 +226,94 @@
              block)))
        (catch Exception _ (throw (presentation-error :invalid-record index)))))
 
+(defn- scan-presentation
+  "Read each record once. `:end` marks the valid prefix of complete lines."
+  ([text final?] (scan-presentation text final? 0 0))
+  ([^String text final? prefix-chars prefix-records]
+   (let [limit (long (:max-projection-chars voice-contract/limits))
+         max-records (long (:max-speech-segments voice-contract/limits))
+         length (.length text)
+         prefix-chars (long prefix-chars)
+         prefix-records (long prefix-records)]
+     (loop [offset 0
+            records []]
+       (let [newline (.indexOf text (int \newline) (int offset))
+             complete? (not (neg? newline))
+             line-end (if complete? newline length)
+             end (if complete? (inc newline) length)
+             index (+ prefix-records (count records))]
+         (cond
+           (or (= offset length) (and (not complete?) (not final?)))
+           {:end offset :records records}
+
+           (> (+ prefix-chars end) limit)
+           {:end offset :records records :error (presentation-error :too-large 0)}
+
+           :else
+           (let [line (.substring text offset line-end)
+                 block (when-not (str/blank? line)
+                         (if (>= index max-records)
+                           (presentation-error :too-many-records index)
+                           (try (presentation-record line index)
+                                (catch clojure.lang.ExceptionInfo e e))))]
+             (if (instance? clojure.lang.ExceptionInfo block)
+               {:end offset :records records :error block}
+               (let [records (cond-> records block (conj {:block block :start offset :end end :index index}))]
+                 (if complete?
+                   (recur end records)
+                   {:end offset :records records}))))))))))
+
 (defn presentation-records
   "Read complete JSON lines into canonical blocks with source spans. Ignore only an incomplete last line."
   [raw final?]
   (let [text (str raw)]
     (when (> (count text) (:max-projection-chars voice-contract/limits))
       (throw (presentation-error :too-large 0)))
-    (loop [lines (seq (str/split text #"\n" -1))
-           offset 0
-           records []]
+    (let [{:keys [records error]} (scan-presentation text final?)]
+      (when error (throw error))
+      records)))
 
-      (if-let [line (first lines)]
-        (let [complete? (< (+ offset (count line)) (count text))
-              end (+ offset (count line) (if complete? 1 0))]
+(defn presentation-prefix
+  "Read complete valid records up to the first invalid line or the size limit."
+  [raw]
+  (:records (scan-presentation (str raw) false)))
 
-          (if (and (or complete? final?) (not (str/blank? line)))
-            (do (when (>= (count records) (:max-speech-segments voice-contract/limits))
-                  (throw (presentation-error :too-many-records (count records))))
-                (recur (next lines)
-                       end
-                       (conj records
-                             {:block (presentation-record line (count records))
-                              :start offset
-                              :end end
-                              :index (count records)})))
-            (recur (next lines) end records)))
-        records))))
+(defn- presentation-outcome-error
+  [blocks]
+  (let [conversation? (some #(= "conversation" (get % "type")) blocks)
+        answer? (some #(and (= "conversation" (get % "type")) (= "answer" (get % "phase"))) blocks)
+        silent? (some #(= "silence" (get % "type")) blocks)]
+    (cond (and silent? conversation?) (presentation-error :conflicting-silence 0)
+          (not (or answer? silent?)) (presentation-error :missing-outcome 0))))
+
+(defn recoverable-presentation
+  "Answer final `:content` or the committed `:prefix` and its `:blocks` for repair."
+  [^String text]
+  (let [{:keys [records end error]} (scan-presentation text true)
+        blocks (mapv :block records)]
+    (if (or error (presentation-outcome-error blocks))
+      {:prefix (.substring text 0 end)
+       :blocks (if (> (long (or (:end (peek records)) 0)) (long end)) (pop blocks) blocks)}
+      {:content blocks})))
 
 (defn presentation-content
   "Validate a final presentation. Require a conversational answer or explicit silence, never progress alone."
   [raw]
-  (let [blocks
-        (mapv :block (presentation-records raw true))
-
-        conversation?
-        (some #(= "conversation" (get % "type")) blocks)
-
-        answer?
-        (some #(and (= "conversation" (get % "type")) (= "answer" (get % "phase"))) blocks)
-
-        silent?
-        (some #(= "silence" (get % "type")) blocks)]
-
-    (when (and silent? conversation?) (throw (presentation-error :conflicting-silence 0)))
-    (when-not (or answer? silent?) (throw (presentation-error :missing-outcome 0)))
+  (let [blocks (mapv :block (presentation-records raw true))]
+    (when-let [error (presentation-outcome-error blocks)] (throw error))
     blocks))
+
+(defn repaired-presentation
+  "Validate the repair suffix and join it to the committed blocks without reading the prefix again."
+  [prefix committed raw]
+  (let [{:keys [records error]} (scan-presentation (str raw) true (count prefix) (count committed))
+        suffix (mapv :block records)
+        blocks (into committed suffix)]
+    (when-let [error (or error (presentation-outcome-error suffix) (presentation-outcome-error blocks))]
+      (throw error))
+    (let [spoken (into #{} (keep #(when (= "conversation" (get % "type")) (get % "text"))) committed)]
+      (when-not (some #(and (= "conversation" (get % "type")) (contains? spoken (get % "text"))) suffix)
+        blocks))))
 
 (defn- markdown-content
   "Keep the full answer as prose. Convert each reserved speech fence into a separate speech block."

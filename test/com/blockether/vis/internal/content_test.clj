@@ -40,6 +40,16 @@
         (expect (= 0 (:start (first complete))))
         (expect (= (inc (count raw)) (:end (first complete))))
         (expect (= complete (content/presentation-records (str raw "\n{\"type\":") false)))))
+  (it "keeps complete spans before malformed or oversized lines"
+      (let [line (wire/json-str {"type" "conversation" "phase" "progress" "text" "Café."})
+            prefix (str " \r\n" line "\r\n\n")
+            expected (content/presentation-records prefix false)]
+        (expect (= [3 (- (count prefix) 1)] ((juxt :start :end) (first expected))))
+        (with-redefs [voice/limits (assoc voice/limits :max-projection-chars (count prefix))]
+          (doseq [tail ["bad\n" line (str line "\n")]]
+            (expect (= expected (content/presentation-prefix (str prefix tail))))
+            (expect (= {:prefix prefix :blocks (mapv :block expected)}
+                       (content/recoverable-presentation (str prefix tail))))))))
   (it "keeps stable identities across equivalent serialization"
       (let [a
             "{\"type\":\"conversation\",\"phase\":\"answer\",\"text\":\"Ready.\"}"

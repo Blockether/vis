@@ -482,27 +482,6 @@
   (and (true? (get (:turn/features environment) "voice_projection"))
        (true? (get (:turn/features environment) "voice_segments"))))
 
-(defn- presentation-prefix
-  "Keep only complete valid records before the first invalid line. Never revise a committed record."
-  [raw]
-  (loop [lines
-         (seq (str/split (str raw) #"\n" -1))
-
-         prefix
-         ""]
-
-    (if (next lines)
-      (let [candidate
-            (str prefix (first lines) "\n")
-
-            valid?
-            (try (content/presentation-records candidate false)
-                 true
-                 (catch clojure.lang.ExceptionInfo _ false))]
-
-        (if valid? (recur (next lines) candidate) prefix))
-      prefix)))
-
 (defn- sum-presentation-usage
   "Add numeric usage fields without adding provider labels."
   [a b]
@@ -521,23 +500,21 @@
     (if-not (and (= :end (:stop-reason result)) (empty? (:tool-calls result)))
       (assoc result
         :presentation-content (mapv :block
-                                    (content/presentation-records (presentation-prefix
-                                                                    (str (:content result) "\n"))
-                                                                  false)))
+                                    (content/presentation-prefix (str (:content result) "\n"))))
       (let [raw
             (str (:content result))
 
             accepted
-            (try (content/presentation-content raw) (catch clojure.lang.ExceptionInfo _ nil))]
+            (content/recoverable-presentation raw)]
 
-        (if accepted
-          (assoc result :presentation-content accepted)
+        (if-let [blocks (:content accepted)]
+          (assoc result :presentation-content blocks)
           (let
             [prefix
-             (presentation-prefix raw)
+             (:prefix accepted)
 
              committed
-             (mapv :block (content/presentation-records prefix false))
+             (:blocks accepted)
 
              failure
              (conj
@@ -600,18 +577,7 @@
              repaired
              (when (and (= :end (:stop-reason repair)) (empty? (:tool-calls repair)))
                (try
-                 ;; The repair must itself contain an outcome, not only progress.
-                 (let [suffix
-                       (content/presentation-content (:content repair))
-
-                       spoken
-                       (set (keep #(when (= "conversation" (get % "type")) (get % "text"))
-                                  committed))]
-
-                   (when-not (some #(and (= "conversation" (get % "type"))
-                                         (contains? spoken (get % "text")))
-                                   suffix)
-                     (content/presentation-content (str prefix (:content repair)))))
+                 (content/repaired-presentation prefix committed (:content repair))
                  (catch clojure.lang.ExceptionInfo _ nil)))]
 
             (-> result
@@ -3808,7 +3774,7 @@
             err-presentation
             (when (handsfree? environment)
               (mapv :block
-                    (content/presentation-records (presentation-prefix err-partial-content) false)))
+                    (content/presentation-prefix err-partial-content)))
             err-api-usage (or (:api-usage iteration-result) (:api-usage err-data))
             tc (accounting/response-cost turn-pricing
                                          err-api-usage
