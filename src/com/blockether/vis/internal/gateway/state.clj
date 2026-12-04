@@ -1195,9 +1195,6 @@
   (let [lock (event-store/lock-for sid)]
     (locking lock
       (let [entry (session-entry sid)
-            window (replay-window entry cursor replay)
-            n (page-of window)
-            page (subvec window 0 n)
             through (:next-seq entry 0)
             floor (:evicted-through entry 0)]
         (cond
@@ -1207,13 +1204,19 @@
           (< cursor floor)
           {:events [(replay-gap sid floor)] :cursor floor}
 
+          (= cursor through)
+          {:events [] :cursor through}
+
           :else
-          (try {:events (load-page! sid entry page)
-                :cursor (if (< n (count window)) (get (peek page) "seq") through)}
-               (catch clojure.lang.ExceptionInfo e
-                 (if (= ::replay-unavailable (:type (ex-data e)))
-                   {:events [(replay-gap sid through)] :cursor through}
-                   (throw e)))))))))
+          (let [window (replay-window entry cursor replay)
+                n (page-of window)
+                page (subvec window 0 n)]
+            (try {:events (load-page! sid entry page)
+                  :cursor (if (< n (count window)) (get (peek page) "seq") through)}
+                 (catch clojure.lang.ExceptionInfo e
+                   (if (= ::replay-unavailable (:type (ex-data e)))
+                     {:events [(replay-gap sid through)] :cursor through}
+                     (throw e))))))))))
 
 (defn- fan-out!
   "Deliver `event` to every local SSE sink for `sid`. Runs on the APPENDING
@@ -1863,6 +1866,9 @@
           (when-let [ends (:recovered-task-ends entry)]
             (let [page (into [] (comp (take *replay-page-count*) (map val)) (subseq ends > cursor))]
               (when (seq page) {:cursor (get (peek page) "seq") :events page})))
+
+          (and (= cursor current) (<= floor cursor))
+          {:events [] :cursor current}
 
           (<= floor cursor current)
           (let [ends (filterv #(and (= "task.ended" (get % "type"))

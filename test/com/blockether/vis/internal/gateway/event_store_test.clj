@@ -513,6 +513,29 @@
                                       (when (< cursor through)
                                         (recur cursor)))))))))))))))))))
 
+(defdescribe idle-replay-poll-test
+  (it "does not visit descriptors at the head or outside the retained range"
+      (let [sid "idle-poll"
+            scans (atom 0)
+            entry (fn [_]
+                    {:next-seq 2005 :evicted-through 5
+                     :events (map (fn [n]
+                                    (swap! scans inc)
+                                    {"seq" n "type" "task.ended"})
+                                  (range 6 2006))})]
+        (with-redefs-fn {#'state/session-entry entry}
+          (fn []
+            (doseq [mode [:full :settled]]
+              (expect (= {:events [] :cursor 2005} (state/events-page sid 2005 mode)))
+              (doseq [[at reset-to] [[4 5] [2006 2005]]]
+                (let [{:keys [events cursor]} (state/events-page sid at mode)]
+                  (expect (= reset-to cursor (get (first events) "seq")))
+                  (expect (= "event.elided" (get (first events) "type"))))))
+            (expect (= {:events [] :cursor 2005} (state/task-events-since sid 2005)))
+            (expect (nil? (state/task-events-since sid 4)))
+            (expect (nil? (state/task-events-since sid 2006)))))
+        (expect (zero? @scans)))))
+
 (defdescribe bounded-replay-page-test
   (it "pages Task settlements by bytes and count before loading bodies"
       (with-replay
