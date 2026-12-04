@@ -3541,22 +3541,24 @@
                    {:role :user :text "/reload"} {:role :user :text "second prompt"}]))))
   ;; Regression for #360: a `/goal` command is prompt content, so the ring keeps it.
   (it "a saveable command is remembered and hydrated with its full text"
-      (let [db {:saveable-slashes #{"/goal" "/team plan"}}]
+      (let [db {:session {:id "active"}
+                :slash-catalogs {"active" {:saveable #{"/goal" "/team plan"}}}}]
         (expect (= ["/goal fix the parser --budget 5"]
                    (:input-history (#'state/remember-input db "/goal fix the parser --budget 5"))))
         (expect (= ["/team plan the release"]
                    (:input-history (#'state/remember-input db "/team plan the release"))))
-        (expect (nil? (:input-history (#'state/remember-input db "/goalie keep out"))))
-        (expect (nil? (:input-history (#'state/remember-input db "/team status"))))
-        (expect (nil? (:input-history (#'state/remember-input db "/reload"))))
+        (expect (empty? (:input-history (#'state/remember-input db "/goalie keep out"))))
+        (expect (empty? (:input-history (#'state/remember-input db "/team status"))))
+        (expect (empty? (:input-history (#'state/remember-input db "/reload"))))
         (expect (= ["/goal ship it" "second prompt"]
                    (#'state/history-user-texts
                     db
                     [{:role :user :text "/goal ship it"} {:role :user :text "/reload"}
                      {:role :user :text "second prompt"}])))))
-  (it "takes the saveable commands from the slash catalog"
-      (let [saveable-fn (:fn (get @@#'state/event-registry :saveable-slashes))]
-        (expect (= #{"/goal"} (:saveable-slashes (saveable-fn {} [:saveable-slashes ["/goal"]]))))))
+  (it "takes the saveable commands only from the current session catalog"
+      (let [db {:session {:id "active"}
+                :slash-catalogs {"other" {:saveable #{"/goal"}}}}]
+        (expect (empty? (:input-history (#'state/remember-input db "/goal other session"))))))
   (it "a recalled line keeps the slash overlay shut"
       (let [event-fn
             (fn [id]

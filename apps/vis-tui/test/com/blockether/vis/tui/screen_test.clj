@@ -32,6 +32,7 @@
             [com.blockether.vis.tui.terminal-image :as timg]
             [com.blockether.vis.tui.terminals :as term]
             [com.blockether.vis.tui.virtual :as virtual]
+            [com.blockether.vis.tui.workspace :as workspace]
             [com.blockether.vis.tui.external-opener :as opener]
             [taoensso.telemere :as tel]
             [lazytest.core :refer [defdescribe describe it expect]])
@@ -401,8 +402,6 @@
 (def ^:private submit-input! (deref #'screen/submit-input!))
 
 (def ^:private registry-slash-commands (deref #'screen/registry-slash-commands))
-
-(def ^:private registry-slash-commands-cache (deref #'screen/registry-slash-commands-cache))
 
 (def ^:private start-deferred-gateway-slash-load!
   (deref #'screen/start-deferred-gateway-slash-load!))
@@ -777,56 +776,95 @@
         ;; `workspace` is a group root (parent of `apply`); its run-fn only
         ;; reprints the child list the palette already shows, so it is
         ;; suppressed. The child `workspace.apply` and the leaf `voice` stay.
-        (let [ids (mapv :id (registry-slash-commands))]
+        (let [ids (mapv :id (registry-slash-commands {}))]
           (expect (= #{:workspace.apply :voice} (set ids))))))
   ;; Regression, Vis session ae259fdd-2712-4591-8f12-e1cdff30b208: the TUI
   ;; constructed a second CPython runtime just to discover Python slash commands.
   (it
     "fetches the gateway slash catalog asynchronously"
-    (let [previous
-          @registry-slash-commands-cache
+    (let [db (atom {:session {:id "session-1"}})
+          worker (atom nil)
+          gateway-calls (atom [])
+          events (atom [])]
+      (with-redefs [state/app-db db
+                    vis/worker-future (fn [name task]
+                                        (reset! worker [name task])
+                                        ::scheduled)
+                    vis/gateway-session-slashes
+                    (fn [session-id channel]
+                      (swap! gateway-calls conj [session-id channel])
+                      [{"name" "/voice" "doc" "Voice toggle"}
+                       {"name" "/python-echo" "doc" "Echo" "saveable" true}])
+                    vis/gateway-session-keybindings (constantly [])
+                    vis/registered-slashes
+                    (constantly [{:slash/name "voice"
+                                  :slash/doc "Voice toggle"
+                                  :slash/ui {:kind :navigator}}])
+                    state/dispatch #(swap! events conj %)]
+        (expect (= ::scheduled (start-deferred-gateway-slash-load! "session-1")))
+        (expect (= "tui-gateway-slash-load" (first @worker)))
+        (expect (empty? @gateway-calls))
+        ((second @worker))
+        (let [commands (registry-slash-commands @db)]
+          (expect (= [["session-1" :tui]] @gateway-calls))
+          (expect (= [:voice :python-echo] (mapv :id commands)))
+          (expect (= :navigator (get-in (first commands) [:slash/spec :slash/ui :kind])))
+          (expect (= [false true] (mapv :slash/saveable? commands)))
+          (expect (= #{"/python-echo"} (get-in @db [:slash-catalogs "session-1" :saveable])))
+          (expect (= [[:bump-render-version] [:bump-render-version]] @events)))))))
 
-          worker
-          (atom nil)
-
-          gateway-calls
-          (atom [])
-
-          events
-          (atom [])]
-
-      (try (reset! registry-slash-commands-cache [:stale])
-           (with-redefs [vis/worker-future
-                         (fn [name task]
-                           (reset! worker [name task])
-                           ::scheduled)
-
-                         vis/gateway-session-slashes
-                         (fn [session-id channel]
-                           (swap! gateway-calls conj [session-id channel])
-                           [{"name" "/voice" "doc" "Voice toggle"}
-                            ;; #360: an extension command declares itself saveable.
-                            {"name" "/python-echo" "doc" "Echo" "saveable" true}])
-
-                         vis/registered-slashes
-                         (constantly [{:slash/name "voice"
-                                       :slash/doc "Voice toggle"
-                                       :slash/ui {:kind :navigator}}])
-
-                         state/dispatch
-                         #(swap! events conj %)]
-
-             (expect (= ::scheduled (start-deferred-gateway-slash-load! "session-1")))
-             (expect (= "tui-gateway-slash-load" (first @worker)))
-             ((second @worker))
-             (expect (= [["session-1" :tui]] @gateway-calls))
-             (expect (= [:voice :python-echo] (mapv :id @registry-slash-commands-cache)))
-             (expect (= :navigator
-                        (get-in (first @registry-slash-commands-cache)
-                                [:slash/spec :slash/ui :kind])))
-             (expect (= [false true] (mapv :slash/saveable? @registry-slash-commands-cache)))
-             (expect (= [[:saveable-slashes ["/python-echo"]] [:bump-render-version]] @events)))
-           (finally (reset! registry-slash-commands-cache previous))))))
+(defdescribe session-slash-catalog-test
+  (it "does not consult the terminal workspace for completions"
+      (let [reads (atom 0)]
+        (with-redefs [state/app-db (atom {:session {:id "remote"}})
+                      workspace/cwd (fn [] (swap! reads inc) "/tmp")
+                      vis/registered-slashes (constantly [])]
+          (#'screen/menu-commands nil)
+          (expect (zero? @reads)))))
+  (it "does not show a late catalog from another session"
+      (let [db (atom {:session {:id "A"}})
+            workers (atom [])
+            calls (atom [])
+            reply (atom (fn [sid] [{"name" "/same" "doc" sid "saveable" (= sid "A")}]))]
+        (with-redefs [state/app-db db
+                      vis/worker-future (fn [_ f] (swap! workers conj f))
+                      vis/gateway-session-slashes (fn [sid _] (swap! calls conj sid) (@reply sid))
+                      vis/gateway-session-keybindings (constantly [])
+                      vis/refresh-cached-routers! (constantly nil)
+                      vis/registered-slashes (constantly [])
+                      state/dispatch (constantly nil)]
+          (with-redefs-fn {#'screen/last-extensions-reload (atom nil)}
+            #(do
+               (add-watch db ::catalog #'screen/load-slashes-on-session-change!)
+               (start-deferred-gateway-slash-load! "A")
+               (swap! db assoc :session {:id "B"})
+               (doseq [work (reverse @workers)] (work))
+               (expect (= ["B"] (mapv :doc (registry-slash-commands @db))))
+               (expect (empty? (get-in @db [:slash-catalogs "B" :saveable])))
+               (swap! db assoc :session {:id "A"})
+               (expect (= ["A"] (mapv :doc (registry-slash-commands @db))))
+               (expect (= #{"/same"} (get-in @db [:slash-catalogs "A" :saveable])))
+               (expect (= 2 (count @workers)))
+               (reset! reply (constantly []))
+               (#'screen/refresh-slash-commands-after-reload! "B" "reload")
+               ((peek @workers))
+               (expect (= [] (registry-slash-commands @db)))
+               (expect (= #{} (get-in @db [:slash-catalogs "A" :saveable])))
+               (expect (= ["B" "A" "A"] @calls)))))))
+  (it "discards a response started before extension reload"
+      (let [db (atom {:session {:id "A"}})
+            refresh! #'screen/refresh-gateway-slash-commands!]
+        (with-redefs [state/app-db db
+                      vis/registered-slashes (constantly [])
+                      state/dispatch (constantly nil)
+                      vis/gateway-session-slashes
+                      (fn [_ _]
+                        (swap! db dissoc :slash-catalogs)
+                        (with-redefs [vis/gateway-session-slashes (constantly [{"name" "/new"}])]
+                          (refresh! "A"))
+                        [{"name" "/old"}])]
+          (refresh! "A")
+          (expect (= ["/new"] (mapv :slash/text (registry-slash-commands @db))))))))
 
 ;; User request: a session export has a key and a menu, and no slash command. Typed
 ;; slash text offers the palette commands, so `/e` showed `/export-session`.
@@ -834,8 +872,7 @@
              (it "keeps the export out of the typed slash commands"
                  (let [old-db @state/app-db]
                    (try (reset! state/app-db {:messages [{:role :user}]})
-                        (with-redefs-fn {#'screen/registry-slash-commands (constantly [])
-                                         #'screen/template-slash-commands (constantly [])}
+                        (with-redefs-fn {#'screen/registry-slash-commands (constantly [])}
                           #(let [ids (set (map :id ((deref #'screen/menu-commands) nil)))]
                              (expect (contains? ids :fork-session)) (expect (not
                                                                               (contains?

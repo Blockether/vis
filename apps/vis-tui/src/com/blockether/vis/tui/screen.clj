@@ -60,7 +60,6 @@
     [com.blockether.vis.tui.header-model :as vis-header]
     [com.blockether.vis.tui.paths :as vis-paths]
     [com.blockether.vis.tui.workspace :as workspace]
-    [com.blockether.vis.tui.prompt-templates :as prompt-templates]
     [com.blockether.vis.tui.tty :as tty]
     [taoensso.telemere :as tel])
   (:import [com.googlecode.lanterna SGR TerminalPosition TerminalSize]
@@ -1447,25 +1446,15 @@
          (mapv slash-spec->menu-command (filter leaf? specs)))
        (catch Throwable _ [])))
 
-(def ^:private registry-slash-commands-cache
-  "Memo cell for the slash catalog displayed by this TUI. It starts with the local
-   manifest-only catalog, then the first-frame worker replaces it with the gateway's
-   complete Clojure + Python + prompt-template catalog."
-  (atom nil))
-
-(defn- store-slash-catalog!
-  "Cache a non-empty slash catalog and give the state its saveable commands (#360)."
-  [commands]
-  (reset! registry-slash-commands-cache commands)
-  (state/dispatch [:saveable-slashes (keep #(when (:slash/saveable? %) (:slash/text %)) commands)]))
+(defn- active-slash-session-id
+  [db]
+  (some-> (get-in db [:session :id]) str))
 
 (defn- registry-slash-commands
-  "The latest non-empty slash catalog. Reading it never performs I/O or starts Python."
-  []
-  (or @registry-slash-commands-cache
-      (let [v (local-registry-slash-commands)]
-        (when (seq v) (store-slash-catalog! v))
-        v)))
+  "Read the active session catalog. Use local commands until the gateway replies."
+  [db]
+  (or (get-in db [:slash-catalogs (active-slash-session-id db) :commands])
+      (local-registry-slash-commands)))
 
 (defn- gateway-slash-row->menu-command
   "Adapt one strings-keyed gateway catalog row without importing executable handlers."
@@ -1504,24 +1493,51 @@
        :slash/usage slash-text
        :slash/saveable? (true? (get row "saveable"))})))
 
+(defn- finish-slash-request!
+  [session-id request catalog]
+  (let [path [:slash-catalogs session-id]
+        [before after]
+        (swap-vals! state/app-db
+                    (fn [db]
+                      (if (identical? request (get-in db (conj path :request)))
+                        (if catalog
+                          (assoc-in db path catalog)
+                          (update db :slash-catalogs dissoc session-id))
+                        db)))]
+    (when (and catalog (not (identical? before after))
+               (= session-id (active-slash-session-id after)))
+      (state/dispatch [:bump-render-version]))))
+
 (defn- refresh-gateway-slash-commands!
-  "Fetch the complete catalog from the gateway. Local rows win by path so their TUI-only
-   UI intents remain executable; gateway-only Python rows stay inert presentation data."
+  "Fetch an absent session catalog. Local rows keep their TUI actions."
   [session-id]
-  (let [local
-        (local-registry-slash-commands)
-
-        local-by-text
-        (into {} (map (juxt :slash/text identity)) local)
-
-        remote
-        (keep gateway-slash-row->menu-command (vis/gateway-session-slashes session-id :tui))
-
-        commands
-        (mapv #(get local-by-text (:slash/text %) %) remote)]
-
-    (when (seq commands) (store-slash-catalog! commands) (state/dispatch [:bump-render-version]))
-    commands))
+  (let [path [:slash-catalogs session-id]
+        request (Object.)
+        [before _] (swap-vals! state/app-db #(if (get-in % path)
+                                             %
+                                             (assoc-in % path {:request request})))]
+    (when-not (get-in before path)
+      (try (let [local-by-text (into {} (map (juxt :slash/text identity))
+                                      (local-registry-slash-commands))
+                 commands (into []
+                                (comp (keep gateway-slash-row->menu-command)
+                                      (map (fn [command]
+                                             (if-let [spec (get-in local-by-text [(:slash/text command)
+                                                                               :slash/spec])]
+                                               (assoc command :slash/spec spec)
+                                               command))))
+                                (vis/gateway-session-slashes session-id :tui))]
+             (finish-slash-request! session-id request
+                                    {:commands commands
+                                     :saveable (into #{}
+                                                     (comp (filter :slash/saveable?)
+                                                           (map :slash/text))
+                                                     commands)}))
+           (catch Throwable t
+             (finish-slash-request! session-id request nil)
+             (tel/log! {:level :warn :id ::gateway-slash-command-load-failed
+                        :data {:error (ex-message t)}}
+                       "Gateway slash-command loading failed."))))))
 
 (defonce ^:private last-refused-keybindings (atom nil))
 
@@ -1554,47 +1570,30 @@
   (vis/worker-future
     "tui-gateway-slash-load"
     (fn []
-      (try (when session-id (refresh-gateway-slash-commands! session-id))
-           (catch Throwable t
-             (tel/log!
-               {:level :warn :id ::gateway-slash-command-load-failed :data {:error (ex-message t)}}
-               "Gateway slash-command loading failed.")))
+      (when session-id (refresh-gateway-slash-commands! session-id))
       (try (when session-id (refresh-gateway-keybindings! session-id))
            (catch Throwable t
              (tel/log!
                {:level :warn :id ::gateway-keybinding-load-failed :data {:error (ex-message t)}}
                "Gateway key-binding loading failed."))))))
 
+(defn- load-slashes-on-session-change!
+  [_ _ before after]
+  (when-let [id (active-slash-session-id after)]
+    (when (and (not= id (active-slash-session-id before))
+               (not (get-in after [:slash-catalogs id])))
+      (vis/worker-future "tui-session-slash-load" #(refresh-gateway-slash-commands! id)))))
+
 (defonce ^:private last-extensions-reload (atom nil))
 
 (defn- refresh-slash-commands-after-reload!
-  "Load the gateway slash catalog again after a reload in any client (#393). Each tab
-   stream carries the same reload id, so one reload loads the catalog once."
+  "Discard old catalogs and request the active session catalog once per reload."
   [session-id reload-id]
   (when (and reload-id (not= reload-id (first (reset-vals! last-extensions-reload reload-id))))
-    ;; A reload can add or drop providers. The next paint reads the router again.
-    (vis/refresh-cached-routers!)
-    (start-deferred-gateway-slash-load! session-id)))
-
-(defn- template-slash-commands
-  "Prompt templates as typed-`/` palette entries: `.vis/prompts/*.md`,
-   and `~/.vis/prompts/*.md`. The file cache checks for changes, so new
-   templates can appear during a session. Selecting one
-   submits the plain `/name` text; the engine expands it (registered
-   slashes always win over a same-named template, so shadowed names are
-   filtered by the caller)."
-  []
-  (try (mapv (fn [{:keys [name description]}]
-               (let [desc (when-not (str/blank? (str description)) (str description))]
-                 {:id (keyword (str "template." name))
-                  :label (or desc name)
-                  :doc desc
-                  :slash/name name
-                  :slash/path [name]
-                  :slash/text (str "/" name)
-                  :slash/usage (str "/" name " [args]")}))
-             (prompt-templates/file-templates))
-       (catch Throwable _ [])))
+    (let [db (swap! state/app-db dissoc :slash-catalogs)]
+      ;; A reload can add or drop providers. The next paint reads the router again.
+      (vis/refresh-cached-routers!)
+      (start-deferred-gateway-slash-load! (or (active-slash-session-id db) session-id)))))
 
 (defn- command-palette-extra-commands
   "Built-in team inspection is also reachable without a pointer."
@@ -1625,19 +1624,12 @@
    discovers `/workspace`, `/voice`, etc. Ctrl+K itself uses
    `command-palette-extra-commands` and remains minimal."
   [_screen]
-  (let [base
-        (vec (concat (remove #(contains? palette-only-commands (:id %))
-                       (dlg/palette-commands-for
-                         {:has-turns? (boolean (seq (:messages @state/app-db)))
-                          :thinking-summary? (state/thinking-summary-configurable? @state/app-db)}))
-                     (registry-slash-commands)))
-
-        ;; A registered slash shadows a same-named template (engine
-        ;; precedence) — drop the duplicate suggestion.
-        taken
-        (into #{} (keep :slash/text) base)]
-
-    (into base (remove #(contains? taken (:slash/text %)) (template-slash-commands)))))
+  (let [db @state/app-db]
+    (into (filterv #(not (contains? palette-only-commands (:id %)))
+                   (dlg/palette-commands-for
+                     {:has-turns? (boolean (seq (:messages db)))
+                      :thinking-summary? (state/thinking-summary-configurable? db)}))
+          (registry-slash-commands db))))
 
 (defn- slash-command-for-input
   [screen input-state]
@@ -12615,6 +12607,7 @@
                                  ;; local or already asynchronous.
                                  (vreset! startup-task ::settled)
                                  (when-not (contains? @launch-member-ids* (str id)) (persist-tabs!))
+                                 (add-watch state/app-db ::slash-catalog load-slashes-on-session-change!)
                                  (vreset! gateway-slash-load
                                           (start-deferred-gateway-slash-load! id))
                                  (when (and (:resume opts) (not (:dialog-open? @state/app-db)))
@@ -12753,6 +12746,8 @@
              ;; eventually hold references to dead atoms).
              (try (vis/unwatch-notifications! :tui-screen) (catch Throwable _ nil))
              (try (vis/unwatch-router! :tui-screen) (catch Throwable _ nil))
+             (remove-watch state/app-db ::slash-catalog)
+             (swap! state/app-db dissoc :slash-catalogs)
              (try (vis/remove-channel-event-listener! :tui :tui-screen) (catch Throwable _ nil))
              (when-let [dispose! @toggle-listener-dispose]
                (try (dispose!) (catch Throwable _ nil)))

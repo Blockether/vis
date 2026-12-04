@@ -1147,14 +1147,14 @@
 
 (defn- saveable-command?
   "True when `text` runs a slash command whose definition declares it saveable.
-   `:saveable-slashes` holds the full slash texts, such as `/goal`, from the catalog."
+   The session catalog holds the full slash texts, such as `/goal`."
   [db text]
   (let [t (str/triml (str text))]
     (boolean (some (fn [slash]
                      (and (str/starts-with? t slash)
                           (or (= (count t) (count slash))
                               (Character/isWhitespace (.charAt ^String t (count slash))))))
-                   (:saveable-slashes db)))))
+                   (get-in db [:slash-catalogs (input-history-session-id db) :saveable])))))
 
 (defn- remembered-text?
   "True when `text` belongs in the recall ring: a prompt or a saveable command (#360)."
@@ -3946,11 +3946,6 @@
                 :attachment-focus? (boolean (and (:attachment-focus? db) (seq attachments))))
         (seq tokens)
         (update :input #(input/paste-text (or % (input/empty-input)) (str/join " " tokens)))))))
-
-;; The slash catalog names the commands that the recall ring keeps (#360).
-(reg-event-db :saveable-slashes
-              (fn [db [_ texts]]
-                (assoc db :saveable-slashes (set texts))))
 
 (reg-event-db :focus-attachments
               (fn [db _]
