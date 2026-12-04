@@ -189,21 +189,6 @@
           (dissoc :resource)))
     record))
 
-(defonce ^:private cached-records
-  ;; Only SUCCESS is cached, and NEVER at the top level: `graal-build-time` initializes
-  ;; this namespace inside the BUILDER, so a `def` bakes every parsed record into the
-  ;; image heap of every process. A bad resource throws naming itself on every ask
-  ;; instead of once, far away, at load.
-  (atom nil))
-
-(defonce ^:private skill-cache
-  ;; `{:skills <what discovery gave> :entries <the entries built from it>}`. Discovery
-  ;; already memoizes the PARSE; this memoizes the string building, which is the other
-  ;; half of a corpus read: a body larger than the file it came from was built again on
-  ;; every `apropos`. Keyed by the discovered value itself — discovery hands back the
-  ;; same maps until a `SKILL.md` changes, and two equal sets build equal entries.
-  (atom nil))
-
 (defonce ^:private invalidation
   ;; How many times the corpus was told that its sources changed. `pages` of the docs
   ;; site and every derived cache read this instead of a `generation` of their own.
@@ -216,44 +201,88 @@
   []
   @invalidation)
 
+(defonce ^:private cached-records
+  ;; `{:revision <r> :records [...]}`: the read TAGGED with the revision it belongs to.
+  ;; Only SUCCESS is cached, and NEVER at the top level: `graal-build-time` initializes
+  ;; this namespace inside the BUILDER, so a `def` bakes every parsed record into the
+  ;; image heap of every process. A bad resource throws naming itself on every ask
+  ;; instead of once, far away, at load.
+  (atom nil))
+
+(defonce ^:private skill-cache
+  ;; `{:revision <r> :skills <what discovery gave> :entries <the entries built from it>}`.
+  ;; Discovery already memoizes the PARSE; this memoizes the string building, which is
+  ;; the other half of a corpus read: a body larger than the file it came from was built
+  ;; again on every `apropos`. Keyed by the discovered value itself — discovery hands
+  ;; back the same maps until a `SKILL.md` changes, and two equal sets build equal entries.
+  (atom nil))
+
+(defn- cache-entry
+  "`cached` when it belongs to the CURRENT corpus revision, else nil.
+
+   The tag is what makes `/reload` observable. A reader that sampled the revision before
+   a reload and stored after it would otherwise put the text the reload dropped back in
+   front of the next ask, and the read path had no way to tell that entry from a fresh
+   one. Tagged, that late write is simply not current."
+  [cached]
+  (when (and cached (= (:revision cached) (revision))) cached))
+
+(defn- store-if-fresh!
+  "Store `value` in `cache`, which carries the `started-at` revision it was read under.
+   Refused when the corpus moved on meanwhile — that value is history — and when the slot
+   already holds a NEWER revision. A read of the current revision replaces whatever is
+   there, because two reads of one revision answer the same corpus and the later one is
+   never the worse answer. `swap!`, so the check and the write are one step."
+  [cache started-at value]
+  (swap! cache
+         (fn [cur]
+           (let [current (revision)]
+             (if (and (= started-at current) (or (nil? cur) (<= (:revision cur) started-at)))
+               value
+               cur))))
+  nil)
+
 (defn- manifest-records
   "Every static record the manifest names, in manifest order and already whole:
    checked against `:vis.doc/record` and carrying its `:text`.
 
-   Read on the FIRST ask, then cached: a distribution's documents cannot change under
-   a running process, so the resources stay resources and nothing is baked into a
-   native image. `forget-records!` is how an edited page becomes visible in a
-   development JVM.
+   Read on the FIRST ask, then cached for the revision it was read under: a distribution's
+   documents cannot change under a running process, so the resources stay resources and
+   nothing is baked into a native image. `forget-records!` is how an edited page becomes
+   visible in a development JVM.
 
-   A read that was already in flight when `forget-records!` ran keeps its answer for
-   its own caller but STORES nothing: the revision it captured is no longer the
-   current one, and caching under it would put the text the reload dropped back in
-   front of the next ask."
+   A read that was already in flight when `forget-records!` ran keeps its answer for its
+   own caller but stores nothing it can be served from: the revision it captured is no
+   longer the current one, and [[cache-entry]] refuses its entry."
   []
-  (or @cached-records
-      (let [started-at
-            (revision)
+  (if-let [cached (cache-entry @cached-records)]
+    (:records cached)
+    (let [started-at
+          (revision)
 
-            records
-            (into []
-                  (comp (mapcat (fn [[resource value]]
-                                  (map #(checked-record resource %) value)))
-                        (map resolved-record))
-                  (map vector
-                       (manifest/apropos-resource-paths)
-                       (manifest/read-apropos-resources)))]
-        (when (= started-at (revision)) (reset! cached-records records))
-        records)))
+          records
+          (into []
+                (comp (mapcat (fn [[resource value]]
+                                (map #(checked-record resource %) value)))
+                      (map resolved-record))
+                (map vector
+                     (manifest/apropos-resource-paths)
+                     (manifest/read-apropos-resources)))]
+      (store-if-fresh! cached-records started-at {:revision started-at :records records})
+      records)))
 
 (defn forget-records!
   "Drop the cached read so the next ask reaches for the resources again — what
    `/reload` calls. In a binary the resources are frozen and this costs one re-read;
    in a development JVM it is what makes an edited page visible without a restart.
-   Every derived cache is dropped too, so no answer outlives the read it came from."
+   Every derived cache is dropped too, so no answer outlives the read it came from.
+
+   The revision moves FIRST: an entry a reader is about to store is stale from that
+   moment on, whatever order the two of us reach the cache atom in."
   []
+  (swap! invalidation inc)
   (reset! cached-records nil)
   (reset! skill-cache nil)
-  (swap! invalidation inc)
   nil)
 
 (defn- skill-entries*
@@ -295,21 +324,25 @@
    Built ONCE per discovered set: the parse is already cached, so the only work left
    here is joining every body into its entry text, which `skill-entries*` drops when
    discovery answers the same value again. Like [[manifest-records]], a read that
-   spans a `forget-records!` stores nothing."
+   spans a `forget-records!` stores nothing it can be served from: its entry is tagged
+   with a revision that is no longer current."
   []
-  (let [started-at
-        (revision)
+  (let [cached
+        (cache-entry @skill-cache)
 
         skills
-        (discovery/skills)
+        (discovery/skills)]
 
-        cached
-        @skill-cache]
     (if (and cached (= skills (:skills cached)))
       (:entries cached)
-      (let [entries (skill-entries* skills)]
-        (when (= started-at (revision))
-          (reset! skill-cache {:skills skills :entries entries}))
+      (let [started-at
+            (revision)
+
+            entries
+            (skill-entries* skills)]
+        (store-if-fresh! skill-cache
+                         started-at
+                         {:revision started-at :skills skills :entries entries})
         entries))))
 
 (register-source! :manifest-apropos #'manifest-records)

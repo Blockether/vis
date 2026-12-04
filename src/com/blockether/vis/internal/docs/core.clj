@@ -232,7 +232,8 @@
   ;; `{:revision <corpus revision> :site <collect*>}`. A distribution's documents cannot
   ;; change under a running process, so the site is rendered ONCE — and rendered again
   ;; only when the corpus says it read its sources again, which is what `/reload` asks
-  ;; for. One atom read per page, no freshness check.
+  ;; for. One atom read per request, and the TAG decides: a render that a reload overtook
+  ;; is not current, so it is never served.
   (atom nil))
 
 (defn collect
@@ -245,11 +246,23 @@
         cached @rendered]
     (if (and cached (= started-at (:revision cached)))
       (:site cached)
-      (let [site (collect*)]
-        ;; A `/reload` that landed while this render ran already dropped the read the
-        ;; pages came from: serve this request, store nothing under a stale revision.
-        (when (= started-at (doc-corpus/revision))
-          (reset! rendered {:revision started-at :site site}))
+      (let [site
+            (collect*)
+
+            ;; A `/reload` that landed while this render ran already dropped the read the
+            ;; pages came from: serve this request, and let the tag keep the entry from
+            ;; being served under the new revision. A `swap!`, so a render that started
+            ;; later cannot be overwritten by one that started earlier.
+            entry
+            {:revision started-at :site site}]
+
+        (swap! rendered
+               (fn [cur]
+                 (let [current (doc-corpus/revision)]
+                   (if (and (= started-at current)
+                            (or (nil? cur) (<= (:revision cur) started-at)))
+                     entry
+                     cur))))
         site))))
 
 ;; theme (VIS palette) — enterprise docs layout
@@ -430,23 +443,41 @@
            "href" (str (href mode slug) (when id (str "#" id)))
            "text" text})))
 
-(def ^:private search-json
-  "The whole manual as one JSON document per serving `mode` — only the result
-   hrefs differ. Kept per corpus revision, one entry PER MODE: the corpus cannot change
-   under a running process, so each mode is rendered once until `/reload` re-reads it,
-   and a live request between two static writes does not throw the static answer away."
-  (let [memo (atom nil)]
-    (fn [mode]
-      (let [revision (doc-corpus/revision)
-            cached @memo]
-        (if (and cached (= revision (:revision cached)))
-          (or (get-in cached [:bodies mode])
-              (let [body (json/write-json-str {"pages" (search-entries (collect) mode)})]
-                (swap! memo update :bodies assoc mode body)
-                body))
-          (let [body (json/write-json-str {"pages" (search-entries (collect) mode)})]
-            (swap! memo (constantly {:revision revision :bodies {mode body}}))
-            body))))))
+(defonce ^:private search-json-memo
+  ;; `{:revision <corpus revision> :bodies {mode json}}`. One entry PER MODE, and every
+  ;; entry belongs to the revision it was built from: a live request between two static
+  ;; writes keeps the static answer, and a build that a reload overtook cannot land in
+  ;; the new revision's cache.
+  (atom nil))
+
+(defn- search-json
+  "The whole manual as one JSON document per serving `mode` — only the result hrefs
+   differ. Kept per corpus revision: the corpus cannot change under a running process, so
+   each mode is rendered once until `/reload` re-reads it."
+  [mode]
+  (let [revision
+        (doc-corpus/revision)
+
+        cached
+        @search-json-memo]
+
+    (if (and cached (= revision (:revision cached)) (contains? (:bodies cached) mode))
+      (get-in cached [:bodies mode])
+      (let [body
+            (json/write-json-str {"pages" (search-entries (collect) mode)})]
+
+        (swap! search-json-memo
+               (fn [cur]
+                 (cond (nil? cur) {:revision revision :bodies {mode body}}
+                       (and (= revision (:revision cur)) (= revision (doc-corpus/revision)))
+                       (assoc-in cur [:bodies mode] body)
+                       ;; An OLDER revision sits there and this build is the current one:
+                       ;; it replaces it. A newer revision is cached, so this one cannot
+                       ;; be served and lands nowhere.
+                       (and (>= revision (:revision cur)) (= revision (doc-corpus/revision)))
+                       {:revision revision :bodies {mode body}}
+                       :else cur)))
+        body))))
 
 (def ^:private prism-js (delay (slurp (io/resource "vis-transcript/prism.min.js"))))
 

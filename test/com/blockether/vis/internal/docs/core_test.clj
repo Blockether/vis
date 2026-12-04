@@ -506,6 +506,36 @@
           (finally (doc-corpus/forget-records!))))))
 
 (defdescribe
+  stale-revision-entry-test
+  "A build that a `/reload` overtook must not land in the new revision's cache: an entry
+   carries the revision it was built from, so it is neither served nor able to displace a
+   current one."
+  (it "serves the CURRENT site even when an older render sits in the cache"
+      (let [rendered (deref #'docs/rendered)
+            started (doc-corpus/revision)]
+        (doc-corpus/forget-records!)
+        (try
+          (reset! rendered {:revision started :site {:pages [] :title "stale"}})
+          (let [site (docs/collect)]
+            (expect (not= "stale" (:title site)))
+            (expect (seq (:pages site))))
+          (expect (= (doc-corpus/revision) (:revision @rendered)))
+          (finally (doc-corpus/forget-records!)))))
+  (it "serves the CURRENT search index even when an older body sits in the cache"
+      (let [memo (deref #'docs/search-json-memo)
+            search-json (deref #'docs/search-json)
+            started (doc-corpus/revision)]
+        (doc-corpus/forget-records!)
+        (try
+          (reset! memo {:revision started :bodies {:static "{\"pages\":[]}"}})
+          (let [body (search-json :static)]
+            (expect (not= "{\"pages\":[]}" body))
+            (expect (string? body))
+            (expect (str/includes? body "\"href\"")))
+          (expect (= (doc-corpus/revision) (:revision @memo)))
+          (finally (doc-corpus/forget-records!))))))
+
+(defdescribe
   docs-page-canon-test
   "One canonical page shape, so the pages read as ONE manual instead of sixteen
    documents: the contract is stated in the `docs` ns docstring and checked here."

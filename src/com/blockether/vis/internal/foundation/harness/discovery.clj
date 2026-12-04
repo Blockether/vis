@@ -665,27 +665,37 @@
   [skill]
   (when-not (= :vis-package (:tool skill)) (if (:project-root skill) "project" "global")))
 
+(defn- owner-enabled?
+  "True when the extension `owner` is not Off. Reads Auto/On/Off only until the
+   extension that OWNS it, in registry order, and no further: the mode of an extension
+   no skill in the list follows answers no question."
+  [env owner live]
+  (boolean (some #(and (= owner (:ext/name %))
+                       (not= "off" (scoped/engine-mode env % live)))
+                 (extension/registered-extensions))))
+
 (defn- enabled-packages
-  "The names of the registered extensions that are not Off, read ONCE for a whole
-   list of skills: a packaged skill follows its extension, and asking each skill its
-   own way scanned every extension per skill. Pass it as a delay: a list of skills that
-   all carry their own switch must not scan every extension for nothing."
-  [env live]
-  (into #{}
-        (comp (remove #(= "off" (scoped/engine-mode env % live)))
-              (map :ext/name))
-        (extension/registered-extensions)))
+  "`{<extension name> <not Off>}` for the OWNERS of a list of skills, resolved ONCE for
+   the whole list: a packaged skill follows its extension, and asking each skill its own
+   way scanned the registry per skill. A list whose skills all carry their own switch has
+   no owner and scans nothing; a list with one packaged skill reads as far as that
+   extension and stops, exactly like a single [[skill-enabled?]] check."
+  [env skills live]
+  (into {}
+        (map (fn [owner] [owner (delay (owner-enabled? env owner live))]))
+        (distinct (into [] (comp (remove own-setting?) (keep #(get-in % [:package :name]))) skills))))
 
 (defn- skill-enabled*?
-  "[[skill-enabled?]] with the extensions' modes already read into `packages`, a set or
-   a delay of one. Only a skill without its own switch forces it."
-  [env skill live packages]
+  "[[skill-enabled?]] with the owners' modes read ONCE into `owners`, a map of
+   `{<extension name> <delay of a boolean>}`. Only a skill without its own switch looks
+   at it, and only its own owner is forced."
+  [env skill live owners]
   (cond (some->> (skill-source skill)
                  (scoped/source-enabled? env)
                  not)
         false
         (own-setting? skill) (scoped/resource-enabled? env :skills (:name skill) live)
-        :else (contains? (force packages) (get-in skill [:package :name]))))
+        :else (boolean (force (get owners (get-in skill [:package :name]))))))
 
 (defn skill-enabled?
   "Live gate for one discovered skill. A skill from a configuration tier that the
@@ -697,11 +707,7 @@
   ([env skill live]
    (if (own-setting? skill)
      (skill-enabled*? env skill live nil)
-     ;; ONE skill: stop at the extension that owns it. Reading every mode of the
-     ;; registry is the right answer for a whole list ([[skills]]) and a waste for one.
-     (boolean (some #(and (= (get-in skill [:package :name]) (:ext/name %))
-                          (not= "off" (scoped/engine-mode env % live)))
-                    (extension/registered-extensions))))))
+     (owner-enabled? env (get-in skill [:package :name]) live))))
 
 (defonce ^:private registered-skills
   ;; `{:skills <the discovered list> :names [...]}`. The corpus asks `skills` on
@@ -739,9 +745,9 @@
         live
         (delay (scoped/live-values env))
 
-        packages
-        (delay (enabled-packages env live))]
+        owners
+        (delay (enabled-packages env skills live))]
 
-    (filterv #(skill-enabled*? env % live packages) skills)))
+    (filterv #(skill-enabled*? env % live @owners) skills)))
 
 (defn commands [] (:commands (ensure!)))

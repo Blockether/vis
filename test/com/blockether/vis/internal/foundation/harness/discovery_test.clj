@@ -499,8 +499,26 @@
           (fn []
             (binding [extension/*current-environment* {}]
               (expect (= ["a" "b" "c"] (mapv :name (d/skills))))
-              ;; One read per registered extension, not per skill.
-              (expect (= 2 @modes)))))))
+              ;; Three skills, ONE owner, one mode read: theirs.
+              (expect (= 1 @modes)))))))
+  (it "reads only as far as the owner of a list's one packaged skill"
+      (let [modes (atom 0)
+            registry [{:ext/name "other-a"} {:ext/name "other-b"} {:ext/name "vis-ext"}]]
+        (with-redefs-fn {#'d/ensure! (fn [] {:skills [{:name "a" :description "A." :body "Body."}
+                                                      {:name "b" :description "B." :body "Body."}
+                                                      {:name "solo"
+                                                       :description "Packaged."
+                                                       :body "Body."
+                                                       :settings? false
+                                                       :tool :vis-package
+                                                       :package {:name "vis-ext"}}]})
+                         #'extension/registered-extensions (fn [] registry)
+                         #'scoped/engine-mode (fn [& _] (swap! modes inc) "auto")}
+          (fn []
+            (binding [extension/*current-environment* {}]
+              (expect (= ["a" "b" "solo"] (mapv :name (d/skills))))
+              ;; ONE read: only the owner's mode is asked for, and no local skill asks.
+              (expect (= 1 @modes)))))))
   (it "reads no extension mode for a list of skills that all carry their own switch"
       (let [modes (atom 0)]
         (with-redefs-fn {#'d/ensure! (fn [] {:skills [{:name "local-a" :description "A." :body "Body."}

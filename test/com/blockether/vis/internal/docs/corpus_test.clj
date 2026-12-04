@@ -270,6 +270,27 @@ Whole skill body."}
           (finally (dc/forget-records!))))))
 
 (defdescribe
+  late-store-test
+  "A reader that sampled the revision BEFORE a reload and reaches the cache AFTER it
+   would put the text the reload dropped back in front of the next ask, and nothing in
+   the entry said which revision it came from. The entry is tagged now, so that write is
+   simply not current."
+  (it "never serves an entry stored under the revision a reload dropped"
+      (let [cache (deref #'dc/cached-records)
+            started (dc/revision)
+            stale [{:name "probe-call" :kind "function" :text "Old contract."}]]
+        (dc/forget-records!)
+        (try
+          ;; What the late writer stores: its own old records, under the revision it read.
+          (reset! cache {:revision started :records stale})
+          (expect (not= "probe-call"
+                        (some #(when (= "probe-call" (:name %)) (:name %)) (dc/entries)))
+                  "an entry of the dropped revision was served as the corpus")
+          ;; And the cache holds a CURRENT entry afterwards, so the next ask is free.
+          (expect (= (dc/revision) (:revision @cache)))
+          (finally (dc/forget-records!))))))
+
+(defdescribe
   revision-test
   "`revision` is the freshness token the docs site keys its one render on."
   (it "moves only when the corpus is told that its sources changed"
