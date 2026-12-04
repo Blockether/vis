@@ -76,24 +76,27 @@
         :else (str k)))
 
 (defn- json-encodable
-  "Rewrite ONLY what charred REFUSES to encode: non-string map keys and
-   non-finite doubles (a pandas `NaN`, a `x/0.0`). Everything else passes
-   through untouched, so no persisted spelling changes. Without this the
-   encoder throws mid-write and the caller loses the whole column — the final
-   answer content of a settled turn — over one exotic value inside it."
+  "Prepare SQL JSON without changing its stored spelling. Convert map keys to
+   strings and non-finite floating-point values to null. Refuse keys that
+   would share a name in the same object."
   [x]
-  (cond (map? x) (persistent! (reduce-kv (fn [m k v]
-                                           (assoc! m (json-key k) (json-encodable v)))
-                                         (transient {})
-                                         x))
+  (cond (map? x) (let [result (persistent! (reduce-kv (fn [m k v]
+                                                        (assoc! m (json-key k) (json-encodable v)))
+                                                      (transient {})
+                                                      x))]
+                   (when-not (= (count x) (count result))
+                     (throw (ex-info "Duplicate key in SQL JSON object"
+                                     {:type :vis.persistence/json-key-collision})))
+                   result)
         (coll? x) (mapv json-encodable x)
         (and (float? x) (not (Double/isFinite (double x)))) nil
         :else x))
 
 (defn ->json
-  "Serialize a value to a JSON TEXT column. Nil in, nil out."
-  [m]
-  (when m (json/write-json-str (json-encodable m))))
+  "Serialize SQL JSON, not wire JSON. Key names keep namespaces and punctuation.
+   Nil maps to SQL NULL; false maps to the JSON text `false`."
+  [value]
+  (when (some? value) (json/write-json-str (json-encodable value))))
 
 (defn <-json
   "Parse a JSON TEXT column. STRINGS-ONLY: keys come back as VERBATIM STRINGS -

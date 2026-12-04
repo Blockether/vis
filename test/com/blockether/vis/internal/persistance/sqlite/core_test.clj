@@ -6448,3 +6448,19 @@
           (expect (= 300 (:last-request-tokens (usage fork t4))))
           (tokens! t4 700)
           (expect (= {:last-request-tokens 700 :last-request-turn-id t4} (usage fork "none")))))))
+
+(defdescribe terminal-content-json-dialect-test
+  (it "refuses a collision without settling the turn and keeps valid key spelling"
+      (let [db (h/store)
+            sid (h/store-session! db {})
+            tid (persistance/db-store-session-turn! db {:parent-session-id sid :status :running})
+            content [{:tool/result {:some-value false}}]]
+        (expect (= :vis.persistence/json-key-collision
+                   (try (persistance/db-update-session-turn!
+                          db tid {:status :done :content [{:tool/result 1 "tool/result" 2}]})
+                        nil
+                        (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+        (expect (= :running (:status (persistance/db-read-session-turn db sid tid))))
+        (expect (true? (persistance/db-update-session-turn! db tid {:status :done :content content})))
+        (expect (= [{"tool/result" {"some-value" false}}]
+                   (:content (persistance/db-read-session-turn db sid tid)))))))

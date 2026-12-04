@@ -25,3 +25,21 @@
       (expect (= "{\"v\":\"1970-01-01T00:00:00Z\"}" (codec/->json {:v (java.util.Date. 0)})))
       (expect (= "{\"v\":[1]}" (codec/->json {:v #{1}})))
       (expect (= "{\"v\":1.5}" (codec/->json {:v 1.5})))))
+
+(defdescribe sql-json-dialect-test
+  (it "preserves namespaced keys, literal punctuation and false"
+      (expect (= {"event/type" "llm.routing/provider-retry" "asked?" false "other-name" false}
+                 (codec/<-json (codec/->json {:event/type :llm.routing/provider-retry
+                                              'asked? false "other-name" false}))))
+      (expect (= "false" (codec/->json false)))
+      (expect (false? (codec/<-json (codec/->json false))))
+      (expect (nil? (codec/->json nil))))
+  (it "rejects keys that would share a stored name even in nested content"
+      (doseq [content [{:x 1 "x" 2}
+                       {:nested [{:event/type "one" 'event/type "two"}]}
+                       [{1 "one" "1" "two"}]
+                       {nil 1 "null" 2}]]
+        (expect (= :vis.persistence/json-key-collision
+                   (try (codec/->json content)
+                        nil
+                        (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))))
