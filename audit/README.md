@@ -1,6 +1,6 @@
 # Vis — Security & Dependency Audit
 
-> Generated 2026-12-03.
+> Generated 2026-12-04.
 
 Vis is a coding agent that runs Python, uses tools to inspect and change
 projects, and stores sessions locally. The `vis-agent` wrapper starts a JVM
@@ -30,8 +30,8 @@ compliance.
 
 - **Source repository:** <https://github.com/Blockether/vis> — issues, releases, CI and the Security tab.
 - **Primary language:** Clojure 1.12 on the JVM (Java 25 / GraalVM), compiled to a native image.
-- **Direct dependency coordinates:** 55 unique, across 5 `deps.edn` modules (root + siblings).
-- **Total direct jar size:** ~113 MB; most space is used by Python and optional speech components (§8).
+- **Direct dependency coordinates:** 51 unique, across 6 `deps.edn` modules (root + siblings).
+- **Total direct jar size:** ~110 MB; most space is used by Python and optional speech components (§8).
 - **Licenses:** dependencies include EPL, MIT, Apache-2.0, BSD and UPL — **copyleft exception(s) flagged in §6.**
 - **Vulnerability scans:** [clj-watson](https://github.com/clj-holmes/clj-watson) runs on dependency changes, weekly and on request. Results are published to GitHub Security (§7).
 
@@ -161,7 +161,6 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `com.github.seancorfield/honeysql` | `2.7.1437` | EPL-2.0 | 43 KB | 3rd-party |
 | `com.github.seancorfield/next.jdbc` | `1.3.1118` | EPL-2.0 | 55 KB | 3rd-party |
 | `com.google.zxing/core` | `3.5.4` | Apache-2.0 | 596 KB | 3rd-party |
-| `com.taoensso/nippy` | `3.8.0` | EPL-1.0 | 52 KB | 3rd-party |
 | `com.taoensso/telemere` | `1.2.1` | EPL-1.0 | 59 KB | 3rd-party |
 | `com.taoensso/telemere-slf4j` | `1.2.1` | EPL-1.0 | 19 KB | 3rd-party |
 | `com.taoensso/trove` | `1.1.0` | EPL-1.0 | 17 KB | 3rd-party |
@@ -183,13 +182,9 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `org.commonmark/commonmark` | `0.29.0` | BSD-2-Clause | 211 KB | 3rd-party |
 | `org.commonmark/commonmark-ext-gfm-strikethrough` | `0.29.0` | BSD-2-Clause | 13 KB | 3rd-party |
 | `org.commonmark/commonmark-ext-gfm-tables` | `0.29.0` | BSD-2-Clause | 23 KB | 3rd-party |
-| `org.flywaydb/flyway-core` | `12.11.0` | Apache-2.0 | 791 KB | 3rd-party |
-| `org.flywaydb/flyway-database-nc-sqlite` | `12.11.0` | Apache-2.0 | 6 KB | 3rd-party |
-| `org.xerial/sqlite-jdbc` | `3.54.1.0` | Apache-2.0 | 11.6 MB | 3rd-party |
 | `org.yamlstar/yamlstar` | `0.1.21` | MIT | 28 KB | 3rd-party |
 | `ring/ring-core` | `1.15.5` | MIT | 34 KB | 3rd-party |
 | `slipset/deps-deploy` | `0.2.5` | EPL-1.0 | 8 KB | 3rd-party |
-| `tools.jackson.core/jackson-databind` | `3.2.4` | Apache-2.0 | 1.9 MB | 3rd-party |
 
 ### `vis-tui` module
 
@@ -212,6 +207,12 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `com.github.k2-fsa.sherpa-onnx/sherpa-onnx-jvm` | `v1.13.8` | Apache-2.0 | 183 KB | 3rd-party |
 | `com.microsoft.onnxruntime/onnxruntime` | `1.30.0` | MIT | 53.0 MB | 3rd-party |
 
+### `vis-store-jdbc` module
+
+| Dependency | Version | License | Jar size | Ownership |
+|---|---|---|---|---|
+| `org.xerial/sqlite-jdbc` | `3.54.1.0` | Apache-2.0 | 11.6 MB | 3rd-party |
+
 ---
 
 ## 6. Licenses & code ownership
@@ -220,9 +221,9 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 
 | License | Count |
 |---|---|
-| EPL-1.0 | 17 |
-| Apache-2.0 | 14 |
+| EPL-1.0 | 16 |
 | MIT | 12 |
+| Apache-2.0 | 11 |
 | BSD-2-Clause | 3 |
 | EPL-2.0 | 3 |
 | Bouncy Castle Licence | 2 |
@@ -314,7 +315,6 @@ Direct artifacts of at least 1 MB:
 | `com.github.flow-storm/clojure` | `1.12.5-1` | 4.1 MB |
 | `org.clojure/clojure` | `1.12.6` | 4.0 MB |
 | `org.jcodec/jcodec` | `0.2.5` | 2.0 MB |
-| `tools.jackson.core/jackson-databind` | `3.2.4` | 1.9 MB |
 | `com.blockether/svar` | `0.7.254` | 1.4 MB |
 | `org.bouncycastle/bcpkix-jdk18on` | `1.85` | 1.3 MB |
 | `org.apache.commons/commons-compress` | `1.28.0` | 1.1 MB |
