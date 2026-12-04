@@ -62,7 +62,7 @@ import sys
 from blockether.vis import _binding, _declare, _logging, _records, _symbols, errors
 from blockether.vis._backend.host import HostBackend
 assert 'blockether.vis._entities.view' not in sys.modules
-from blockether.vis import _shell_result, _structured
+from blockether.vis import _shell_result
 assert 'blockether.vis._types_generated' not in sys.modules
 """
     result = subprocess.run(
