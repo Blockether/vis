@@ -224,18 +224,30 @@ def test_host_only_fields_reach_the_gateway(options, gateway):
     assert state["manifests"] == {}
 
 
+def test_gateway_accepts_a_plain_tool(gateway):
+    extension = Extension("plain", description="Plain application tools.")
+
+    @extension.tool
+    def read():
+        """Read no application data."""
+        return None
+
+    with connected(gateway, extension) as bindings:
+        assert "activity" not in bindings.manifest[0]["symbols"][0]
+        assert bindings.dispatch(
+            {"id": "plain", "name": "read", "args": [], "kwargs": {}}
+        ) == {"status": "success", "result": None}
+
+
 def test_gateway_requires_activity_and_unique_names(gateway):
     def read():
         """Read no application data."""
         return None
 
-    missing = Extension("bad", description="Missing Activity.")
-    missing.tool(read)
     attached = Extension("attached", description="No detached calls.")
     attached.tool(read, activity=ui_activity.Activity(label="Read"), detachable=False)
     client, state, _ = gateway
     for declarations, code in (
-        ([missing], "invalid_client_extension"),
         ([attached], "invalid_client_extension"),
         ([extension(read), extension(read)], "client_extension_conflict"),
     ):
