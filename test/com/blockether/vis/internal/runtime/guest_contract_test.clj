@@ -217,7 +217,7 @@
     (try
       ;; Use the staged executable with the pinned guest sources.
       (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
-        (io/copy (runtime-fixture/source-file "babashka" source) (io/file installed source)))
+        (io/copy (runtime-fixture/source-file "babashka" (str "src/" source)) (io/file installed source)))
       (spit sample-file "first\nsecond\nthird\n")
       (with-redefs [guest/handler (fn [ctx tool]
                                   (if (= "fixture_error" tool)
@@ -457,7 +457,7 @@
 
             (try
               (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
-                (io/copy (runtime-fixture/source-file "babashka" source)
+                (io/copy (runtime-fixture/source-file "babashka" (str "src/" source))
                          (io/file installed source)))
               (let [context (runtime/start! adapter {:environment env :bindings bindings})]
                 (try

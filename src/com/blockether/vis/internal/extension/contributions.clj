@@ -37,6 +37,22 @@
         ext-name
         (invoke env id (callbacks/slash-payload sctx (public-environment env)))))))
 
+(defn- keybinding-spec
+  [name invoke row]
+  (cond-> (callbacks/command-keybinding row)
+    (contains? row "handler")
+    (assoc :run true
+           :run-fn (fn [{:keys [key group channel]}]
+                     (let [env extension/*current-environment*
+                           payload (assoc (public-environment env)
+                                     "key" (str key) "group" (some-> group str) "channel" (some-> channel clojure.core/name))
+                           result (invoke env (declaration/callback-id "keybindings" (get row "key")) payload)
+                           {:slash/keys [status title body]} (if (nil? result) {:slash/status :ok}
+                                                               (callbacks/slash-result name result))]
+                       (cond-> {"status" (clojure.core/name status)}
+                         title (assoc "title" title)
+                         body (assoc "body" body)))))))
+
 (defn- lifecycle-hook
   [phase id doc invoke]
   {:phase (keyword phase)
@@ -192,7 +208,7 @@
   (mapv #(provider name invoke %) providers))
 
 (defn- declared-contributions
-  [{:strs [name apps network_filters] :as contract} invoke]
+  [{:strs [name apps] :as contract} network-ids invoke]
   (merge (app-metadata contract)
          {:ext/automations (automation-metadata contract
                                                 (fn [key env payload]
@@ -201,13 +217,13 @@
                                                     (declaration/callback-id "automations" key)
                                                     (merge (public-environment env) payload))))
           :ext/providers (provider-contributions contract invoke)
-          :ext/network-filters (mapv (fn [index]
+          :ext/network-filters (mapv (fn [id]
                                        (callbacks/network-filter
                                          name
                                          #(invoke extension/*current-environment*
-                                                  (declaration/callback-id "network_filters" index)
+                                                  id
                                                   %)))
-                                     (range (count network_filters)))}
+                                     network-ids)}
          (when (seq apps)
            (let [ids (into #{} (map #(declaration/callback-id "apps" (get % "key"))) apps)]
              {:ext/app-hook-fn (fn [env {:keys [hook key view-id]}]
@@ -223,9 +239,9 @@
 (defn contributions
   "Build the engine descriptor from validated data and a worker invocation function."
   [{:strs [name hooks slash_commands keybindings activation context prompt] :as contract}
-   invoke enqueue!]
+   network-ids invoke enqueue!]
   (cond-> (merge
-            (declared-contributions contract invoke)
+            (declared-contributions contract network-ids invoke)
             {:ext/slash-commands (mapv (fn [row]
                                          (callbacks/slash-spec
                                            row
@@ -234,7 +250,7 @@
                                                                                    (get row "name"))
                                                           invoke)))
                                        slash_commands)
-             :ext/keybindings (mapv callbacks/command-keybinding keybindings)
+             :ext/keybindings (mapv (partial keybinding-spec name invoke) keybindings)
              :ext/op-hooks (into []
                                  (mapcat (fn [{:strs [id] :as row}]
                                            (let [rpc (declaration/callback-id "hooks" id)]

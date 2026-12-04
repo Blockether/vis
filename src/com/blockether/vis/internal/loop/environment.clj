@@ -2769,7 +2769,7 @@
 (defn- declared-apps
   "The apps that the extensions of session `session-id` declare for each session. A
    session with an environment answers from its own extensions. Another session
-   answers from the extensions of its saved workspace: nothing starts for it. An
+   answers from the bound extensions of its saved workspace. An
    unknown session has none. A nil `session-id` answers the global apps of the
    global extensions."
   [session-id]
@@ -2785,11 +2785,12 @@
       (let [db-info (persistance/db-shared-connection! (config/resolve-db-spec))
             sid (persistance/db-resolve-session-id db-info session-id)]
         (when-let [workspace (saved-workspace db-info sid)]
-          (extension/with-context {:env {:session-id session-id :workspace/root (:root workspace)}}
-            (if (= "babashka" (:runtime-id (persistance/db-get-session db-info sid)))
-              (for-agent db-info sid (package-catalog/app-catalog false))
-              (do (python-extensions/ensure-python-extensions-loaded!)
-                  (for-agent db-info sid (extension/session-apps))))))))))
+          (let [id (:runtime-id (persistance/db-get-session db-info sid))]
+            (extension/with-context {:env {:session-id session-id :workspace/root (:root workspace) :runtime-id id}}
+              (if (package-catalog/extension-runtime? id)
+                (for-agent db-info sid (package-catalog/app-catalog false))
+                (do (python-extensions/ensure-python-extensions-loaded!)
+                    (for-agent db-info sid (extension/session-apps)))))))))))
 
 ;; Keep the Var so namespace reloads retain live wiring.
 (defonce ^:private _app-declare (view/set-declarer! #'declared-apps))

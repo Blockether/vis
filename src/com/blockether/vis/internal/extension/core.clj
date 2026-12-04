@@ -3644,18 +3644,23 @@
   ([] (keybindings (workspace/cwd-root)))
   ([root] (extension-keybindings (registered-extensions root))))
 
+(defn find-keybinding-fn
+  "Find a bound function in an extension catalog."
+  [extensions extension group key]
+  (some (fn [ext]
+          (when (= extension (:ext/name ext))
+            (some #(when (and (:run-fn %) (= key (:key %)) (= group (or (:group %) "Extensions")))
+                     (:run-fn %))
+                  (:ext/keybindings ext))))
+        extensions))
+
 (defn run-keybinding-fn
   "The `:run-fn` of the run binding that `extension` declares for `key` in
    `group`, or nil. `group` is the group that `keybindings` lists, so `Extensions`
    matches a binding that names no group."
   ([extension group key] (run-keybinding-fn (workspace/cwd-root) extension group key))
   ([root extension group key]
-   (some (fn [ext]
-           (when (= extension (:ext/name ext))
-             (some #(when (and (:run-fn %) (= key (:key %)) (= group (or (:group %) "Extensions")))
-                      (:run-fn %))
-                   (:ext/keybindings ext))))
-         (registered-extensions root))))
+   (find-keybinding-fn (registered-extensions root) extension group key)))
 
 (defn current-extension-grants
   "Filesystem grants of the extension that runs the current callback, or nil.

@@ -1086,8 +1086,12 @@ class Extension:
 
     def _bind_reply(self) -> dict[str, Any]:
         reply: dict[str, Any] = {"bound": []}
-        if self._package is not None and self._package.grants:
-            reply["grants"] = _extension_bindings.to_wire(self._package.grants)
+        if self._package is not None:
+            reply["bound"] = sorted(
+                self._package.targets[cid] for cid in self._package.callbacks
+            )
+            if self._package.grants:
+                reply["grants"] = _extension_bindings.to_wire(self._package.grants)
         if isinstance(self.prompt, str):
             reply["prompt"] = self.prompt
         return reply

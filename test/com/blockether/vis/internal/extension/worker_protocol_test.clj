@@ -6,6 +6,8 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.implementation :as implementation]
+            [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
@@ -33,7 +35,11 @@
     (doseq [name ["bb.edn" "vis-runtime.json" "package_tool.clj"
                   "extension_worker.clj" "extension_bindings.clj"
                   "extension_sdk.bb" "extension_ui.bb"]]
-      (io/copy (runtime-fixture/source-file "babashka" name) (io/file dir name)))
+      (io/copy (runtime-fixture/source-file "babashka"
+                                              (case name
+                                                "vis-runtime.json" name
+                                                "extension_ui.bb" (str "generated/" name)
+                                                (str "src/" name))) (io/file dir name)))
     (io/copy binary (io/file dir "bb"))
     (.setExecutable (io/file dir "bb") true true)
     (packages/register! dir)))
@@ -99,3 +105,56 @@
             (.delete manifest)
             (expect (try (install! source store) false
                          (catch Exception t (str/includes? (ex-message t) "Add a regular vis-extension.json")))))))))
+
+(defdescribe callback-coverage
+  (it "omits an unimplemented row from a session and names it for a single implementation"
+      (with-runtime
+        (fn [root]
+          (let [source (fixture! root)
+                manifest (io/file source "vis-extension.json")
+                declaration (assoc (json/read-json (slurp manifest)) "context" {"handler" "context"})
+                store (doto (io/file root "store") .mkdir)
+                pool (worker/pool)
+                env {:runtime-id "babashka" :extension/package-scope :session}]
+            (binding [implementation/*bind-evidence* (atom {})]
+              (try
+                (spit manifest (wire/json-str declaration))
+                (let [installed (install! source store)]
+                  (expect (= ["context"]
+                             (try (worker/register! pool {:scope :single :package-root (get installed "path")
+                                                          :environment env :approved-install? true})
+                                  (catch clojure.lang.ExceptionInfo e (:unbound-callbacks (ex-data e)))))))
+                (spit manifest (wire/json-str (-> declaration
+                                                (assoc "version" "1.0.1")
+                                                (assoc-in ["implementations" "other"] "other.ext"))))
+                (let [installed (install! source store)
+                      entry (worker/register! pool {:scope :partial :package-root (get installed "path")
+                                                    :environment env :approved-install? true})]
+                  (expect (= ["greet"] (get @(:binding entry) "bound")))
+                  (expect (nil? (get-in entry [:spec :ext/ctx-fn])))
+                  (expect (= "Hello, Ada!" (worker/invoke! entry env "greet" ["Ada"]))))
+                (finally (worker/close! pool))))))))
+
+  (it "checks the union only after every implementation of the same installed source reports"
+      (let [dir (.toFile (Files/createTempDirectory "vis-bind-coverage-" (make-array FileAttribute 0)))
+            first-root (doto (io/file dir "first") .mkdir)
+            second-root (doto (io/file dir "second") .mkdir)
+            other-root (doto (io/file dir "other-source") .mkdir)
+            declaration {"name" "vis-example" "version" "1.0.0"
+                         "implementations" {"first" "first.ext" "second" "second.ext"}
+                         "context" {"handler" "ctx"}
+                         "hooks" [{"id" "review"}]}
+            receipt (assoc (select-keys declaration ["name" "version"]) "source" "/test/source")
+            report! #(implementation/check-callback-coverage! declaration %1 true %2 %3)]
+        (try
+          (doseq [[root data] [[first-root receipt] [second-root receipt]
+                               [other-root (assoc receipt "source" "/test/other")]]]
+            (spit (io/file root "receipt.json") (wire/json-str data)))
+          (binding [implementation/*bind-evidence* (atom {})]
+            (expect (nil? (report! first-root "first" #{"context"})))
+            (expect (nil? (report! other-root "second" #{})))
+            (expect (= ["hooks/review"]
+                       (try (report! second-root "second" #{})
+                            (catch clojure.lang.ExceptionInfo e (:unbound-callbacks (ex-data e))))))
+            (expect (nil? (report! second-root "second" #{"hooks/review"}))))
+          (finally (checkpoint/delete-tree! dir))))))

@@ -3,10 +3,8 @@
   "Load installed packages for a session runtime. The gateway owns one
    pool of package workers. Each session environment owns its workers in that pool."
   (:require [clojure.java.io :as io]
-            [com.blockether.vis.internal.extension.contributions :as contributions]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.worker :as worker]
-            [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.registry :as registry]
@@ -14,7 +12,6 @@
             [com.blockether.vis.internal.runtime.packages :as runtime-packages]
             [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [com.blockether.vis.internal.extension.implementation :as implementation]
             [taoensso.telemere :as tel]))
 
 (defonce ^:private workers
@@ -50,63 +47,52 @@
           (cond->> (config/extension-package-scopes)
             tier (filter #(= tier (:scope %))))))
 
-(defn- catalog
-  [tier]
-  (keep (fn [[name {:keys [package-root] :as opts}]]
-          (try [name opts
-                (implementation/read-source! (.getCanonicalFile (io/file package-root)))]
-               (catch Exception t
-                 (tel/log! {:level :warn
-                            :id ::descriptor-failed
-                            :data {:package name :error (ex-message t)}})
-                 nil)))
-        (installed-packages tier (extension-runtimes))))
-
 (defn- host-entry!
   [root {:keys [runtime-id] :as opts}]
-  (let [env {:runtime-id runtime-id :workspace/root root}]
-    (worker/register! @workers
-                      (assoc opts
-                        :scope [::host root]
-                        :environment env))))
+  (worker/register! @workers
+                    (assoc opts :scope [::host root]
+                           :environment {:runtime-id runtime-id :workspace/root root})))
+
+(defn- catalog
+  [tier ids root]
+  (keep (fn [[name opts]]
+          (try [name opts (:spec (host-entry! root opts))]
+               (catch Exception t
+                 (tel/log! {:level :warn :id ::package-failed
+                            :data {:package name :error (ex-message t)}})
+                 nil)))
+        (installed-packages tier ids)))
 
 (defn app-catalog
-  "List the app shortcuts of the workspace or the gateway without starting a worker."
+  "List the bound app shortcuts of the workspace or the gateway."
   [global?]
-  (let [slot (if global? :ext/global-app :ext/session-app)]
+  (let [slot (if global? :ext/global-app :ext/session-app)
+        id (:runtime-id extension/*current-environment*)]
     (into []
-          (keep (fn [[name _ contract]]
-                  (when-let [app (get (contributions/app-metadata contract) slot)]
+          (keep (fn [[name _ spec]]
+                  (when-let [app (get spec slot)]
                     (assoc app :extension name))))
-          (catalog (when global? "global")))))
+          (catalog (when global? "global")
+                   (if id [id] (extension-runtimes))
+                   (when-not global? (workspace/cwd-root))))))
 
 (defn run-global-app!
-  "Run a declared global app in its gateway-owned worker."
+  "Run a bound global app in its gateway-owned worker."
   [{:keys [extension] :as app}]
-  (when-let [[_ opts _] (some #(when (= extension (first %)) %) (catalog "global"))]
-    (let [spec (:spec (host-entry! nil opts))]
-      (extension/run-app-hook {:extensions (atom [spec])} extension app))))
+  (when-let [[_ _ spec] (some #(when (= extension (first %)) %)
+                              (catalog "global" (extension-runtimes) nil))]
+    (extension/run-app-hook {:extensions (atom [spec])} extension app)))
 
 (defn sync-host-catalog!
-  "Publish installed provider and setting descriptors for one scope.
-   Their handlers load on use. Return the automation metadata for the scheduler."
+  "Publish bound providers and settings for one scope, and return automation metadata."
   [root]
   (binding [workspace/*workspace-root* root
             sources/*config-sources* nil]
-    (let [rows (vec (catalog (if root "project" "global")))
-          host-rows (mapv
-                      (fn [[name opts contract]]
-                        (let [invoke
-                              (fn [env id payload]
-                                (worker/dispatch-callback! (host-entry! root opts) env id payload))]
-                          {:ext/name name
-                           :ext/providers (contributions/provider-contributions contract invoke)
-                           :ext/toggles (mapv #(assoc (worker/setting-spec invoke %) :owner name)
-                                              (get contract "settings"))
-                           :ext/automations (contributions/automation-metadata contract
-                                                                              (constantly nil))}))
-                      rows)]
-
+    (let [rows (vec (catalog (if root "project" "global") (extension-runtimes) root))
+          host-rows (mapv (fn [[name _ spec]]
+                            (-> (select-keys spec [:ext/name :ext/providers :ext/toggles :ext/automations])
+                                (update :ext/toggles #(mapv (fn [setting] (assoc setting :owner name)) %))))
+                          rows)]
       (worker/prune-scope! @workers [::host root] (set (map first rows)))
       (registry/set-package-providers! root host-rows)
       (toggles/set-package-toggles! root host-rows)
@@ -120,30 +106,19 @@
                       (and (= extension (:ext/name ext))
                            (some #(= key (:key %)) (:ext/automations ext))))
                     (extension/registered-extensions root))
-      (some (fn [[name opts contract]]
+      (some (fn [[name opts spec]]
               (when (and (= name extension)
-                         (some #(= key (get % "key")) (get contract "automations")))
+                         (some #(= key (:key %)) (:ext/automations spec)))
                 (:runtime-id opts)))
-            (catalog (if root "project" "global"))))))
+            (catalog (if root "project" "global") (extension-runtimes) root)))))
 
 (defn command-catalog
-  "Read slash and keybinding metadata from installed descriptors without starting a worker."
+  "List bound slash commands and keybindings for the active runtime."
   []
-  (into []
-        (keep (fn [[name {:keys [package-root]}]]
-                (try (let [{:strs [slash_commands keybindings]} (implementation/read-source!
-                                                                  (.getCanonicalFile
-                                                                    (io/file package-root)))]
-                       {:ext/name name
-                        :ext/slash-commands
-                        (mapv #(dissoc (callbacks/slash-spec % nil) :slash/run-fn) slash_commands)
-                        :ext/keybindings (mapv callbacks/command-keybinding keybindings)})
-                     (catch Exception t
-                       (tel/log! {:level :warn
-                                  :id ::command-catalog-failed
-                                  :data {:package name :error (ex-message t)}})
-                       nil))))
-        (installed-packages nil (extension-runtimes))))
+  (let [env extension/*current-environment*]
+    (mapv (fn [[_ _ spec]] (select-keys spec [:ext/name :ext/slash-commands :ext/keybindings]))
+          (catalog nil (if-let [id (:runtime-id env)] [id] (extension-runtimes))
+                   (workspace/cwd-root)))))
 
 (defn session-extensions
   "Resolve the installed snapshots for this session. Keep the last working package

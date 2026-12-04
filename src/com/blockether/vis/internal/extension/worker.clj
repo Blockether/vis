@@ -264,12 +264,7 @@
                                        (exchange! process {:op "bind" :package-dir (str root) :declaration contract
                                                            :implementation implementation :prepared prepared}
                                                   nil startup-timeout-ms))]
-              (let [bound (set (get reply "bound"))
-                    declared (into (set (keys (:tools entry))) (declaration/callbacks contract))]
-                (when-not (every? bound declared)
-                  (throw (ex-info "The runtime did not bind every declared contribution." {})))
-                (when-not (every? (into declared declaration/runtime-callbacks) bound)
-                  (throw (ex-info "The runtime bound an unknown contribution." {}))))
+              (registration/checked-bound! contract reply)
               (when (and @binding (not= @binding reply))
                 (throw (ex-info "The runtime binding changed after restart." {})))
               (vreset! binding reply)
@@ -487,6 +482,7 @@
                               :extension/tool-contract tool)))
                         (declaration/tools contract))}}
         (contributions/contributions contract
+                                     (:network-ids entry)
                                     (partial invoke-callback! entry)
                                     (partial enqueue-hook! entry))))))
 
@@ -543,12 +539,12 @@
               (ensure-worker! entry)
               (let [reply @(:binding entry)
                     prompt (get reply "prompt")
-                    bound (set (get reply "bound"))
-                    declared (-> (reduce (fn [m id]
-                                           (cond-> m (contains? bound id) (assoc id (or (get m id) true))))
-                                         contract declaration/runtime-callbacks)
+                    bound (registration/checked-bound! contract reply)
+                    declared (-> (registration/bound-contract contract bound true)
                                  (registration/with-bind-grants! reply approved-install?))
-                    spec (registry-spec (assoc entry :contract declared))
+                    _ (implementation/check-callback-coverage! contract root approved-install? runtime-id bound)
+                    spec (registry-spec (assoc entry :contract declared
+                                               :network-ids (registration/bound-network-ids contract bound)))
                     prompt-key (extension/prompt-key (or (get contract "prompt_audience")
                                                          (get-in contract ["prompt" "audience"])))
                     entry (assoc entry :contract declared

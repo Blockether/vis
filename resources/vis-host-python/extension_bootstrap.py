@@ -109,7 +109,7 @@ def __vis_load_extension__(source, filename, attributes):
 
 
 def __vis_registration__():
-    """Return the sealed registration and its package bind reply, if any."""
+    """Return the sealed registration and the IDs the package bound."""
     if _vis_package is not None:
         return {**_vis_package.normalized, "_bind_reply": _vis_bind_reply}
     return _vis_backend.registration["spec"]

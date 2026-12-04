@@ -60,7 +60,7 @@
 (defdescribe
   babashka-session-packages
   (when-let [archive (runtime-fixture/archive "babashka")]
-    (it "publishes installed Babashka contributions before a session starts"
+    (it "binds installed Babashka contributions before a session starts"
         (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-catalog-"
                                                            (make-array FileAttribute 0)))
               package (io/file dir "source")
@@ -79,10 +79,9 @@
                 (expect (= ["bb-contributions"] (mapv :ext/name rows)))
                 (expect (= "review" (:key (first (package-catalog/app-catalog false)))))
                 (expect (= "babashka" (package-catalog/automation-runtime root "bb-contributions" "manual")))
-                (expect (empty? (owned-workers [::package-catalog/host root])))
+                (expect (seq (owned-workers [::package-catalog/host root])))
                 (expect (= "test-token" (:token ((:provider/get-token-fn provider)))))
-                (expect (some #{"project"} (:scopes setting)))
-                (expect (seq (owned-workers [::package-catalog/host root]))))
+                (expect (some #{"project"} (:scopes setting))))
               (finally (package-catalog/close!)
                        (registry/set-package-providers! root [])
                        (toggles/set-package-toggles! root [])

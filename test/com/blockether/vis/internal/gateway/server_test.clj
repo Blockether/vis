@@ -2449,6 +2449,9 @@
                     (fn []
                       (throw (AssertionError. "Loaded Python.")))
 
+                    package-catalog/extension-runtime?
+                    #(= "babashka" %)
+
                     package-catalog/command-catalog
                     (constantly [{:ext/name "bbsdk"
                                   :ext/slash-commands

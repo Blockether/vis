@@ -42,11 +42,12 @@
 
 (defn registration
   "Validate the JSON declaration before binding any callbacks."
-  [contract]
+  [contract reply]
   (when (some? contract)
     (let [{:strs [tools groups activation context prompt hooks slash_commands keybindings
                   settings apps automations providers network_filters prompt_audience]}
-          (declaration/validate! contract)
+          (cond-> (declaration/validate! contract)
+            reply (declaration/bound-contract (declaration/checked-bound! contract reply) false))
 
           symbol-row
           (partial symbol-row (get contract "$defs"))]

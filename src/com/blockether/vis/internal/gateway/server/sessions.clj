@@ -27,8 +27,8 @@
    {:name "/new-session" :doc "Create and open a new session. Optional text starts its first turn."}
    {:name "/sessions" :doc "Return to the session list."}])
 
-(defn- babashka-command-catalog
-  "List the installed command metadata in a Babashka session's workspace."
+(defn- package-command-catalog
+  "List bound commands in the session workspace."
   []
   (let [packages (package-catalog/command-catalog)
         names (into #{} (map :ext/name) packages)]
@@ -58,14 +58,15 @@
                       nil)]
 
         (if channel
-          (extension/with-context {:env {:session-id sid :workspace/root root}}
+          (extension/with-context {:env {:session-id sid :workspace/root root
+                                                         :runtime-id (state/session-runtime-id sid)}}
                                   (let [native (when (= :web channel) web-native-slashes)
                                         commands
-                                        (if (= "babashka" (state/session-runtime-id sid))
+                                        (if (package-catalog/extension-runtime? (:runtime-id extension/*current-environment*))
                                           (slash/slash-palette channel
                                                                native
                                                                (mapcat :ext/slash-commands
-                                                                       (babashka-command-catalog)))
+                                                                       (package-command-catalog)))
                                           (do (python-extensions/ensure-python-extensions-loaded!)
                                               (slash/slash-palette channel native)))]
 
@@ -82,10 +83,11 @@
   (if-let [sid (http/path-sid request)]
     (if-let [info (state/session-workspace-info sid)]
       (let [root (get info "root")]
-        (extension/with-context {:env {:session-id sid :workspace/root root}}
+        (extension/with-context {:env {:session-id sid :workspace/root root
+                                                         :runtime-id (state/session-runtime-id sid)}}
                                 (let [bindings
-                                      (if (= "babashka" (state/session-runtime-id sid))
-                                        (extension/extension-keybindings (babashka-command-catalog))
+                                      (if (package-catalog/extension-runtime? (:runtime-id extension/*current-environment*))
+                                        (extension/extension-keybindings (package-command-catalog))
                                         (do (python-extensions/ensure-python-extensions-loaded!)
                                             (extension/keybindings)))]
                                   (http/json-response {:keybindings bindings}))))
@@ -117,9 +119,12 @@
                       (or group "Extensions")]
 
                   (extension/with-context
-                    {:env {:session-id sid :workspace/root (get info "root") :channel :tui}}
-                    (python-extensions/ensure-python-extensions-loaded!)
-                    (if-let [run! (extension/run-keybinding-fn extension group key)]
+                    {:env {:session-id sid :workspace/root (get info "root") :channel :tui
+                           :runtime-id (state/session-runtime-id sid)}}
+                    (if-let [run! (if (package-catalog/extension-runtime? (:runtime-id extension/*current-environment*))
+                                    (extension/find-keybinding-fn (package-command-catalog) extension group key)
+                                    (do (python-extensions/ensure-python-extensions-loaded!)
+                                        (extension/run-keybinding-fn extension group key)))]
                       (http/json-response
                         (try (run! {:key key :group group :channel :tui})
                              (catch Throwable t

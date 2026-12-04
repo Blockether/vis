@@ -53,6 +53,28 @@ def test_bind_reply_keeps_grants_and_runtime_prompt_out_of_the_declaration(tmp_p
         extension.grant(tmp_path, reason="Too late.")
 
 
+def test_bind_reply_lists_only_implemented_callbacks():
+    extension = Extension(
+        declaration=descriptor(
+            implementations={"python": "extension.py", "other": "entry#example"},
+            tools=[tool()],
+            context={"handler": "make_context"},
+            slash_commands=[{"name": "review", "handler": "review"}],
+        )
+    )
+
+    @extension.tool
+    def echo():
+        return "value"
+
+    @extension.callback("context")
+    def make_context(env):
+        return {}
+
+    assert extension.to_declaration()["slash_commands"][0]["name"] == "review"
+    assert extension._bind_reply()["bound"] == ["context", "echo"]
+
+
 def test_catalog_reads_the_frozen_json_without_running_code():
     data = descriptor(
         tools=[

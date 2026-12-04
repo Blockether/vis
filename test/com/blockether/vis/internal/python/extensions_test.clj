@@ -2786,6 +2786,28 @@ def echo(value: str) -> Reply:
 
 (defdescribe
   bind-only-python-package-test
+  (it "publishes only local callbacks from a declaration shared by two runtimes"
+      (let [descriptor (assoc (binding-descriptor "Return a value.")
+                         "context" {"handler" "context"}
+                         "slash_commands" [{"name" "other", "handler" "other", "doc" "Run the other entry."}])
+            source (str bind-fixture-source "
+@ext.callback('context')
+def context(env): return {'local': True}
+")]
+        (with-fresh-loaded
+          {"extension.py" source
+           "vis-extension.json" (json-text (assoc-in descriptor ["implementations" "other"] "other.ext"))}
+          (fn [loaded _]
+            (expect (= 0 (:failed loaded)) (pr-str (pyx/load-failures)))
+            (let [spec (registered "vis-bind-fixture")]
+              (expect (fn? (:ext/ctx-fn spec)))
+              (expect (empty? (:ext/slash-commands spec))))))
+        (with-fresh-loaded
+          {"extension.py" source "vis-extension.json" (json-text descriptor)}
+          (fn [loaded _]
+            (expect (= 1 (:failed loaded)))
+            (expect (some #(str/includes? (:error %) "no runtime bound: slash_commands/other")
+                          (pyx/load-failures)))))))
   (it
     "does not reuse a registration manifest after the descriptor bytes change"
     (with-shared-packages

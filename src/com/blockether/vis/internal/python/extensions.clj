@@ -1545,7 +1545,7 @@
            {:context ctx
             :sealed sealed
             :bind-reply (get sealed "_bind_reply")
-            :registration (unseal ctx registration-site (python-declaration/registration (dissoc sealed "_bind_reply")))})
+            :registration (unseal ctx registration-site (python-declaration/registration (dissoc sealed "_bind_reply") (get sealed "_bind_reply")))})
          (catch Throwable t (discard-context! ctx) (throw t)))))
 
 (defn- deferred-extension-context!
@@ -1570,8 +1570,9 @@
     (swap! pending-contexts assoc ctx open)
     (swap! live-contexts conj ctx)
     {:context ctx
+     :sealed sealed
      :bind-reply (get sealed "_bind_reply")
-     :registration (unseal ctx registration-site (python-declaration/registration (dissoc sealed "_bind_reply")))}))
+     :registration (unseal ctx registration-site (python-declaration/registration (dissoc sealed "_bind_reply") (get sealed "_bind_reply")))}))
 
 (defn- source-entry
   [ext-name source-ctx]
@@ -3969,6 +3970,10 @@ __import__('vis_sdk').load()
                spec (-> (registration->spec ctx (declaration/with-bind-grants! reg reply (installed-entry? f)))
                         (declaration/with-bind-prompt (extension/prompt-key (get reg "prompt_audience"))
                                                       "python" (get reply "prompt")))
+               _ (when descriptor
+                   (implementation/check-callback-coverage!
+                     descriptor (.getParentFile (.getCanonicalFile f)) (installed-entry? f)
+                     (get-in initialized [:sealed "runtime"]) (set (get reply "bound"))))
                ;; #399: a glob entry never replaces another file's extension by name.
                _ (when-let [owner (when claimed (claimed (:ext/name spec)))]
                    (throw (ex-info (str "Extension `"

@@ -356,6 +356,7 @@ class PackageBindings:
         self._finished = False
         self.grants: list[JSON] = []
         self.slots: dict[_Site, str] = {}
+        self.targets: dict[str, str] = {}
         self.tools: dict[_Site, JSON] = {}
         self.callbacks: dict[str, Callable[..., Any]] = {}
         self.keyword_maps: dict[str, _Keywords] = {}
@@ -374,7 +375,7 @@ class PackageBindings:
         data.setdefault("alias", data["name"].removeprefix("vis-").replace("-", "_"))
 
         def rewrite(
-            row: JSON, field: str, kind: str, name: str, *, app: bool = False
+            row: JSON, field: str, kind: str, name: str, target: str, *, app: bool = False
         ) -> None:
             handler = row.get(field)
             if handler is None:
@@ -383,7 +384,9 @@ class PackageBindings:
             if site in self.slots:
                 raise ValueError(f"Duplicate Python slot {kind} {name!r} ({field})")
             self.slots[site] = handler
-            row[field] = ("vis-json:" if app else "") + _id(site)
+            cid = _id(site)
+            self.targets[cid] = target
+            row[field] = ("vis-json:" if app else "") + cid
 
         def tool(row: JSON, group: str | None = None) -> None:
             name = row["id"] if group is None else f"{group}.{row['id']}"
@@ -396,6 +399,7 @@ class PackageBindings:
             site = ("tool", name, "handler")
             self.slots[site] = row["id"]
             self.tools[site] = row
+            self.targets[_id(site)] = name
 
         for row in data["tools"]:
             tool(row)
@@ -404,7 +408,7 @@ class PackageBindings:
                 tool(row, group["namespace"])
         for kind in ("activation", "context", "prompt"):
             if isinstance(data.get(kind), dict):
-                rewrite(data[kind], "handler", kind, kind)
+                rewrite(data[kind], "handler", kind, kind, kind)
         for field, kind, key in (
             ("hooks", "hook", "id"),
             ("slash_commands", "slash", "name"),
@@ -414,12 +418,15 @@ class PackageBindings:
             ("app_actions", "app_action", "id"),
             ("network_filters", "network_filter", "id"),
         ):
-            for row in data.get(field, []):
+            for index, row in enumerate(data.get(field, [])):
+                name = row.get(key, row.get("handler", ""))
+                target = f"{field}/{index if kind == 'network_filter' else name}"
                 rewrite(
                     row,
                     "handler",
                     kind,
-                    row.get(key, row.get("handler", "")),
+                    name,
+                    target,
                     app=kind in {"app", "app_action"},
                 )
         for row in data.get("settings", []):
@@ -428,10 +435,16 @@ class PackageBindings:
                     f"Setting {row['id']!r}: Python does not support validate_fn"
                 )
             for slot in ("on_change", "read", "write"):
-                rewrite(row, slot, "setting", row["id"])
+                rewrite(row, slot, "setting", row["id"], f"settings/{row['id']}/{slot}")
         for row in data.get("providers", []):
             for slot in row.get("callbacks", {}):
-                rewrite(row["callbacks"], slot, "provider", row["id"])
+                rewrite(
+                    row["callbacks"],
+                    slot,
+                    "provider",
+                    row["id"],
+                    f"providers/{row['id']}/{slot}",
+                )
         return data
 
     def bind(
@@ -520,7 +533,7 @@ class PackageBindings:
             raise ValueError(f"Unknown Python binding for method {fn.__qualname__!r}")
         missing = [
             f"{kind} {name!r} ({slot})"
-            for kind, name, slot in self.slots
+            for kind, name, slot in self.tools
             if _id((kind, name, slot)) not in self.callbacks
         ]
         if missing:

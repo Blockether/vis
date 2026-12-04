@@ -61,14 +61,14 @@
                                      "vis-contract/fixtures/extension-declaration.json")))
 
             reg
-            (python/registration fixture)]
+            (python/registration fixture nil)]
 
         (expect (= fixture (declaration/validate! fixture)))
         (expect (= {"__vis_callable__" "guard"} (get-in reg ["op_hooks" 0 "fn"])))
         (expect (= {"__vis_callable__" "read"} (get-in reg ["settings" 0 "read"])))
         (expect (= {"__vis_callable__" "token"} (get-in reg ["providers" 0 "get_token_fn"])))
         (expect (= ":home" (get-in reg ["session_app" "open"])))
-        (expect (try (python/registration (assoc-in fixture ["hooks" 0 "handler"] {"invalid" true}))
+        (expect (try (python/registration (assoc-in fixture ["hooks" 0 "handler"] {"invalid" true}) nil)
                      false
                      (catch clojure.lang.ExceptionInfo e (:vis/user-error (ex-data e)))))))
   (it "reads the authored declaration of the dual-runtime example"
