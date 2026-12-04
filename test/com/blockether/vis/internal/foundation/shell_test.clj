@@ -23,6 +23,7 @@
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.test-python-context :as tpc]
+            [com.blockether.vis.test-session :as session]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -38,7 +39,7 @@
                                                    "foundation-core"))))))])
 
 ;; The impls are private (named for clarity inside the ns); reach them by var
-;; so tests drive the real gate/render contract without the Python wrapper.
+;; so tests exercise the host gate and render contract directly.
 (def ^:private bash-run* @#'shell/shell-run-impl)
 
 (defn- bash-bg*
@@ -708,7 +709,7 @@
             (expect (= 3 (get r "exit")))
             (expect (number? (get r "duration_ms")))
             ;; ONE result shape: every key of `shell-result-base` is present on every
-            ;; result of every stage, so model Python indexes any field directly and
+            ;; result of each stage, so a caller can read each field directly and
             ;; never branches on which shape came back.
             (expect (some? (get r "pid")))
             (expect (false? (get r "timed_out")))
@@ -731,7 +732,7 @@
                        (binding [workspace/*workspace-root* (workspace/trunk-root)]
                          (let [r (bash-run* {} "echo only-out")]
                            (expect (= "only-out\n" (get r "out")))
-                           ;; TOTAL shape: model Python indexes r["out"]/r["exit"]
+                           ;; Each reply has both "out" and "exit"
                            ;; directly — a missing key used to KeyError and spin.
                            (expect (contains? r "out"))
                            (expect (= 0 (get r "exit"))))
@@ -807,7 +808,7 @@
                          (let [r (bash-run* {} "sleep 30" {"timeout_secs" 1})]
                            (expect (true? (get r "timed_out")))
                            (expect (= 1 (:timeout-secs (meta r))))
-                           ;; "exit" stays PRESENT and nil (Python None) on timeout.
+                           ;; The "exit" key stays present and nil on timeout.
                            (expect (contains? r "exit"))
                            (expect (nil? (get r "exit"))))))))
   (it "rejects a cwd outside every allowed filesystem root"
@@ -2074,7 +2075,7 @@
                                                    {"command" {"op" "logs" "id" "build" "n" 30}}))]
                    (expect (some? msg))
                    (expect (str/includes? msg "\"op\": \"logs\""))))
-             (it "coerces a java.util.List, the Python spelling of that argv array"
+             (it "coerces a java.util.List as an argv array"
                  (binding [workspace/*workspace-root* (workspace/trunk-root)]
                    (let [argv (java.util.ArrayList. ["printf" "%s" "two words"])
                          r (:result (shell* {} {"command" argv}))]
@@ -2862,31 +2863,6 @@
              (expect (= [true false] (py c "[callable(bash), 'run' in globals()]")))
              (finally (swap! (deref #'loop-env/cache) dissoc (:id cached))
                       (toggles/set-enabled! "bash" before)))))
-  ;; Regression, issue #345: `--toggles shell=true` with `--session-id` lost the
-  ;; override. The turn worker built the session environment without the CLI
-  ;; overrides, and the cold sandbox took its globals from that environment, not
-  ;; from the turn's settings snapshot.
-  (it "binds shell in a cold sandbox from the turn's settings snapshot"
-      (let [env
-            (loop-env/create-environment {:providers [{:id :lmstudio}]} {:db :memory})
-
-            bound
-            (atom ::not-run)]
-
-        (try (reset! (:config/toggles env) {"bash" false})
-             (with-redefs [turn/run-turn! (fn [environment & _]
-                                            (reset! bound (:stdout (#'python-exec/run-python-code
-                                                                    (ep/python-context environment)
-                                                                    "print('bash' in globals())"
-                                                                    :env
-                                                                    environment)))
-                                            (throw (ex-info "stop after the sandbox check" {})))]
-               (try (turn/turn! env
-                                [{:role "user" :content "probe"}]
-                                {:settings-snapshot {"bash" true}})
-                    (catch clojure.lang.ExceptionInfo _ nil)))
-             (expect (= "True\n" @bound) (pr-str @bound))
-             (finally (loop-env/dispose-environment! env)))))
   ;; Session 3bcf13c4-499f-4033-9523-684d466bbcfa: the block wall gives a shell
   ;; wait no extra time, so the wait must park that wall.
   (it "parks the block wall while a shell call waits"
@@ -2930,6 +2906,26 @@
                                  "running = not b.done()\n"
                                  "s = b.cancel()\n" "[b['stage'], l['stage'], not running, s]"))))
              (finally (resources/stop-all! sid))))))
+
+(defdescribe shell-turn-settings-test
+  {:context session/contexts}
+  ;; Regression, issue #345: an existing session lost the override for a cold worker.
+  (it "binds shell in a cold sandbox from the turn's settings snapshot"
+      (let [env (session/create-environment {:providers [{:id :lmstudio}]} {:db :memory})
+            bound (atom ::not-run)]
+        (try (reset! (:config/toggles env) {"bash" false})
+             (with-redefs [turn/run-turn! (fn [environment & _]
+                                            (reset! bound
+                                              (session/call-service! environment "session.bash"
+                                                                     {"options" {"command" "printf ready"}}))
+                                            (throw (ex-info "stop after the sandbox check" {})))]
+               (binding [toggles/*invocation-overrides* {"bash" false}]
+                 (try (turn/turn! env
+                                  [{:role :user :content "probe"}]
+                                  {:settings-snapshot {"bash" true}})
+                      (catch clojure.lang.ExceptionInfo _ nil))))
+             (expect (contains? (get @bound "value") "snapshot") (pr-str @bound))
+             (finally (loop-env/dispose-environment! env))))))
 
 (defn- interrupt-during
   "Run `code` in a fresh session's own context on its own thread, let it reach the
