@@ -8,7 +8,7 @@
    `sys.__stdout__`, which `capture-program-run` buffers."
   (:require [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.python.env :as env]
-            [com.blockether.vis.internal.main]
+            [com.blockether.vis.compat.standalone-cli]
             [com.blockether.vis.internal.python.project]
             [com.blockether.vis.internal.python.test-runner]
             [com.blockether.vis.test-python-context :as tpc]
@@ -16,7 +16,7 @@
 
 (def ^:private python-cli-context tpc/cli-context)
 
-(def ^:private run-python-source! #'com.blockether.vis.internal.main/run-python-source!)
+(def ^:private run-python-source! #'com.blockether.vis.compat.standalone-cli/run-python-source!)
 
 (defn- capture-cli-run
   "Run a CLI helper, capturing the real terminal output and exit code."
@@ -150,10 +150,10 @@
                    (expect (= 0 exit) out)
                    (expect (re-find #"python-reexecution-ok" out) out))))
 
-(def ^:private parse-python-cli-args #'com.blockether.vis.internal.main/parse-python-cli-args)
+(def ^:private parse-python-cli-args #'com.blockether.vis.compat.standalone-cli/parse-python-cli-args)
 
 (def ^:private python-cli-env-overrides->map
-  #'com.blockether.vis.internal.main/python-cli-env-overrides->map)
+  #'com.blockether.vis.compat.standalone-cli/python-cli-env-overrides->map)
 
 (defdescribe
   parse-python-cli-args-test
@@ -257,7 +257,7 @@
           (let [{:keys [exit out]}
                 (capture-program-run
                   ctx
-                  #(#'com.blockether.vis.internal.main/run-python-module! ctx "async_cli_probe"))]
+                  #(#'com.blockether.vis.compat.standalone-cli/run-python-module! ctx "async_cli_probe"))]
             (expect (= 7 exit) out)
             (expect (re-find #"module-result 42 argument" out) out))
           (let [{:keys [exit out]}
@@ -286,7 +286,7 @@
           (let [{:keys [exit out]}
                 (capture-program-run
                   ctx
-                  #((var-get #'com.blockether.vis.internal.main/run-python-module!) ctx "pytest"))]
+                  #((var-get #'com.blockether.vis.compat.standalone-cli/run-python-module!) ctx "pytest"))]
             ;; pytest's own code, not a flattened 1: a collection error is
             ;; ExitCode.INTERRUPTED (2), and the point of the case is that the
             ;; module runner hands the guest's status back untouched.
@@ -317,7 +317,7 @@
                     (let [{:keys [exit out]}
                           (capture-program-run
                             ctx
-                            #((var-get #'com.blockether.vis.internal.main/run-python-module!)
+                            #((var-get #'com.blockether.vis.compat.standalone-cli/run-python-module!)
                                 ctx
                                 module))]
                       (expect (= 0 exit))
@@ -352,7 +352,7 @@
                (try (let [{:keys [exit out]}
                           (capture-program-run
                             ctx
-                            #((var-get #'com.blockether.vis.internal.main/run-python-file!)
+                            #((var-get #'com.blockether.vis.compat.standalone-cli/run-python-file!)
                                 ctx
                                 (.toString file)))]
                       (expect (= 7 exit))
@@ -400,7 +400,7 @@
            (let [{:keys [exit out]}
                  (capture-program-run
                    ctx
-                   #((var-get #'com.blockether.vis.internal.main/run-python-module!) ctx "pytest"))]
+                   #((var-get #'com.blockether.vis.compat.standalone-cli/run-python-module!) ctx "pytest"))]
              (expect (= 0 exit) out)
              (expect (re-find #"1 passed" out) out))
            (finally (env/dispose-python-context! ctx) (delete-tree! dir))))))
@@ -541,7 +541,7 @@
             (.toString dir)
 
             select
-            #'com.blockether.vis.internal.main/python-cli-project-environment]
+            #'com.blockether.vis.compat.standalone-cli/python-cli-project-environment]
 
         (try (expect (nil? (select cwd {} false)))
              (spit (java.io.File. cwd "pyproject.toml") "[project]\nname = 'fixture'\n")
@@ -567,7 +567,7 @@
         (try (.mkdirs (java.io.File. (.toFile dir) ".venv/lib/python0.0/site-packages"))
              (doseq [environment [{} {"UV_PROJECT_ENVIRONMENT" "missing"}]]
                (let [message (try
-                               (#'com.blockether.vis.internal.main/activate-python-cli-environment!
+                               (#'com.blockether.vis.compat.standalone-cli/activate-python-cli-environment!
                                 ctx
                                 (.toString dir)
                                 environment)

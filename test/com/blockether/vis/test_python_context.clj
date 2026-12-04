@@ -67,16 +67,16 @@
    the installs themselves starts the CLI in its own process, with its own packages."
   [options]
   (let [share
-        @(requiring-resolve 'com.blockether.vis.internal.main/share-python-cli-installs!)
+        @(requiring-resolve 'com.blockether.vis.compat.standalone-cli/share-python-cli-installs!)
 
         packages
         (.getCanonicalPath (io/file "target" "vis-python-cli-packages-test"))]
 
     (with-redefs-fn {(requiring-resolve
-                       'com.blockether.vis.internal.main/share-python-cli-installs!)
+                       'com.blockether.vis.compat.standalone-cli/share-python-cli-installs!)
                      (fn [ctx _packages]
                        (share ctx packages))}
-      #(@(requiring-resolve 'com.blockether.vis.internal.main/python-cli-context) options))))
+      #(@(requiring-resolve 'com.blockether.vis.compat.standalone-cli/python-cli-context) options))))
 
 (defonce ^:private contexts (atom {}))
 
