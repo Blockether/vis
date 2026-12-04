@@ -277,7 +277,7 @@
                                  (constantly {:loaded 0 :failed 1})
 
                                  pyx/load-failures
-                                 #(deref failures)
+                                 (fn [& _] @failures)
 
                                  pyx/loaded-python-extensions
                                  #(deref loaded)]

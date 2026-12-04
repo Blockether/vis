@@ -127,7 +127,9 @@
   (around-each [run]
     (let [dir (.toFile (Files/createTempDirectory "vis-proxy-publish" (make-array FileAttribute 0)))]
       (try (with-redefs-fn {#'gateway-sandbox/live-ports-dir (constantly dir)
-                            #'gateway-sandbox/extra-reserved-ports (atom #{})}
+                            #'gateway-sandbox/extra-reserved-ports (atom #{})
+                             #'gateway-sandbox/proxy-state (atom nil)
+                             #'gateway-sandbox/front-doors (atom nil)}
              run)
            (finally (doseq [file (reverse (file-seq dir))]
                       (io/delete-file file true))))))
