@@ -64,39 +64,71 @@
                         source
                         (assoc options :timeout-ms (or (:timeout-ms options) 10000)))))
 
-(defdescribe network-request
-             (it "does not turn a host open-egress policy into a package worker grant"
-                 (doseq [mode ["none" "proxy" "policy"]]
-                   (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
-                         base {:disabled? true :net-enabled? true :loopback-port 1234}
-                         policy (#'process/launch-policy descriptor base)
-                         confinement (jail/runtime-policy policy)]
+(defdescribe
+  root-slots
+  (it "keeps an explicit read-only root inside a writable parent"
+      (let [parent (fs/absolutize "project")
+            child (str (.resolve parent "library"))
+            grants {:read-only-roots #{child} :write-roots [parent]}]
 
-                     (expect (= :off (:network confinement)))
-                     (expect (empty? (:inbound confinement))))))
-             (it "keeps a scoped proxy and grants direct loopback only in policy mode"
-                 (doseq [mode ["none" "proxy" "policy"]]
-                   (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
-                         base {:net-enabled? true
-                               :proxy-port 2345
-                               :proxy-token "example"
-                               :loopback-direct? true
-                               :loopback-deny-ports [2345]
-                               :ca-file "ca.pem"}
-                         policy (#'process/launch-policy descriptor base)]
+        (expect (= "read-only" (get (#'process/root-slot grants ["library_path" child]) "mode")))
+        (expect (= "read-write" (get (#'process/root-slot grants ["project_root_path" (str parent)])
+                                    "mode"))))))
 
-                     (expect (= (case mode
-                                  "none"
-                                  :off
+(defdescribe
+  network-request
+  (it "uses the session proxy and does not grant a direct connection"
+      (let [descriptor
+            {"sandbox" {"network" {"session" "proxy"}}}
 
-                                  "proxy"
-                                  {:proxy 2345}
+            base
+            {:proxy-port 2345
+             :worker-proxy-port 3456
+             :proxy-token "example"
+             :loopback-direct? true
+             :inbound-ports [4567]}
 
-                                  "policy"
-                                  {:proxy 2345 :loopback? true :loopback-deny [2345]})
-                                (:network (jail/runtime-policy policy))))
-                     (expect (= (not= "none" mode)
-                                (boolean (some #{"ca.pem"} (:allow-read policy)))))))))
+            policy
+            (#'process/launch-policy descriptor base)
+
+            confinement
+            (jail/runtime-policy policy)]
+
+        (expect (= {:proxy 3456} (:network confinement)))
+        (expect (empty? (:inbound confinement)))
+        (expect (= {"http_proxy" "http://127.0.0.1:3456" "all_proxy" "http://127.0.0.1:3456"}
+                   (select-keys (jail/proxy-env policy) ["http_proxy" "all_proxy"])))))
+  (it "does not turn a host open-egress policy into a package worker grant"
+      (doseq [mode ["none" "proxy" "policy"]]
+        (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
+              base {:disabled? true :net-enabled? true :loopback-port 1234}
+              policy (#'process/launch-policy descriptor base)
+              confinement (jail/runtime-policy policy)]
+
+          (expect (= :off (:network confinement)))
+          (expect (empty? (:inbound confinement))))))
+  (it "keeps a scoped proxy and grants direct loopback only in policy mode"
+      (doseq [mode ["none" "proxy" "policy"]]
+        (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
+              base {:net-enabled? true
+                    :proxy-port 2345
+                    :proxy-token "example"
+                    :loopback-direct? true
+                    :loopback-deny-ports [2345]
+                    :ca-file "ca.pem"}
+              policy (#'process/launch-policy descriptor base)]
+
+          (expect (= (case mode
+                       "none"
+                       :off
+
+                       "proxy"
+                       {:proxy 2345}
+
+                       "policy"
+                       {:proxy 2345 :loopback? true :loopback-deny [2345]})
+                     (:network (jail/runtime-policy policy))))
+          (expect (= (not= "none" mode) (boolean (some #{"ca.pem"} (:allow-read policy)))))))))
 
 (defdescribe
   session-worker

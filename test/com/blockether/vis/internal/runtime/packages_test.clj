@@ -231,21 +231,27 @@ esac
          (fn [operation request overrides]
            (packages/tool! "toy" operation request (merge options overrides))))))
 
+(defn with-local-http-server
+  "Run `f` with the port of a local HTTP server that answers 204."
+  [f]
+  (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+    (try (.createContext server
+                         "/"
+                         (reify
+                           HttpHandler
+                             (^void handle
+                               [_ ^HttpExchange exchange]
+                               (with-open [response exchange]
+                                 (.sendResponseHeaders response 204 -1)))))
+         (.start server)
+         (f (.getPort (.getAddress server)))
+         (finally (.stop server 0)))))
+
 (defn- with-network-tool
   [f]
   (with-tool (fn [_ tool]
-               (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
-                 (try (.createContext server
-                                      "/"
-                                      (reify
-                                        HttpHandler
-                                          (^void handle
-                                            [_ ^HttpExchange exchange]
-                                            (with-open [response exchange]
-                                              (.sendResponseHeaders response 204 -1)))))
-                      (.start server)
-                      (f #(tool :connect {"port" (.getPort (.getAddress server))} %))
-                      (finally (.stop server 0)))))))
+               (with-local-http-server (fn [port]
+                                         (f #(tool :connect {"port" port} %)))))))
 
 (def ^:private no-network {"ok" true "direct" false "proxy" false "ca" false})
 

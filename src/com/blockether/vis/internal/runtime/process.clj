@@ -5,13 +5,16 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
+            [com.blockether.vis.internal.context.loop :as ctx-loop]
+            [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
-            [com.blockether.vis.internal.util :as util])
+            [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.internal.workspace.core :as workspace])
   (:import (java.io BufferedInputStream
                     ByteArrayOutputStream
                     Closeable
@@ -90,8 +93,7 @@
   (when channel (try (.close channel) (catch IOException _ nil))))
 
 (defn- finish!
-  [{:keys [^Process process socket close! stop-reason stop-lock serial
-           request-worker tools]
+  [{:keys [^Process process socket close! stop-reason stop-lock serial request-worker tools]
     :as context} reason]
   (locking stop-lock
     (when (compare-and-set! stop-reason nil reason)
@@ -268,9 +270,21 @@
         (get-in descriptor ["sandbox" "network" "session"])
 
         proxy-port
-        (when (#{"proxy" "policy"} network) (:proxy-port base))]
+        (when (and (not (:disabled? base)) (#{"proxy" "policy"} network))
+          (or (when (= "proxy" network) (:worker-proxy-port base)) (:proxy-port base)))]
 
     (cond-> (dissoc base :disabled? :net-enabled?)
+      (not (:write-limited? base))
+      (update :deny-write (fnil into []) (:allow-read base))
+
+      proxy-port
+      (assoc :proxy-port
+        proxy-port :all-proxy-http?
+        true)
+
+      (and proxy-port (= proxy-port (:worker-proxy-port base)))
+      (dissoc :proxy-token)
+
       (not (and proxy-port (= "policy" network)))
       (dissoc :inbound-ports :loopback-port :loopback-direct? :loopback-deny-ports)
 
@@ -308,10 +322,18 @@
 
 (defn- launch!
   [{:keys [runtime-dir] :as descriptor} environment]
-  (let [policy
-        (launch-policy descriptor
-                       (some-> (:jail-policy-fn environment)
-                               (apply [])))
+  (let [base
+        (when-let [policy-fn (:jail-policy-fn environment)]
+          (policy-fn))
+
+        roots
+        (if (:disabled? base)
+          (keep identity [(workspace/workspace-root environment)])
+          (when-let [roots-fn (:roots-fn base)]
+            (roots-fn)))
+
+        policy
+        (launch-policy descriptor (assoc base :roots-fn (constantly (vec roots))))
 
         {:keys [root control-socket scratch-dir close!] :as prepared}
         (package-process/prepare! runtime-dir {:control? true :policy policy})
@@ -321,7 +343,8 @@
 
     (try
       (with-open [listener (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
-        (let [argv (packages/expand-command
+        (let [limits (assoc (package-process/worker-limits prepared) "frame_bytes" frame-limit)
+              argv (packages/expand-command
                      (assoc descriptor :runtime-dir root)
                      :session
                      {:control_socket control-socket :scratch_dir scratch-dir :package_dir root})
@@ -349,17 +372,20 @@
                 context (vreset! resources (assoc context :socket socket))
                 in (BufferedInputStream. (Channels/newInputStream socket))
                 context (assoc context :in in)
-                reply (request!
-                        context
-                        "hello"
-                        {"protocol_version" 1 "role" "session" "limits" {"frame_bytes" frame-limit}}
-                        "hello_result"
-                        (max 0 (quot (- deadline (System/nanoTime)) 1000000))
-                        nil)]
+                reply (request! context
+                                "hello"
+                                {"protocol_version" 1 "role" "session" "limits" limits}
+                                "hello_result"
+                                (max 0 (quot (- deadline (System/nanoTime)) 1000000))
+                                nil)]
 
             ;; Set a finite lifetime even if a worker exits between blocks.
             (.thenRun (.onExit process) ^Runnable #(finish! context :exited))
-            (assoc context :capabilities (set (get reply "capabilities"))))))
+            (assoc context
+              :capabilities (set (get reply "capabilities"))
+              :read-only-roots (set (get-in limits ["filesystem" "read"]))
+              :write-roots (mapv #(Path/of ^String % (make-array String 0))
+                                 (get-in limits ["filesystem" "write"]))))))
       (catch Throwable t
         (if-let [context @resources]
           (finish! context :failed)
@@ -393,6 +419,36 @@
                             (map (fn [[row invoke]]
                                    [(get row "tool") invoke]))
                             rows))))))
+
+(defn- root-slot
+  [{:keys [read-only-roots write-roots]} [name path]]
+  (let [absolute
+        (Path/of ^String path (make-array String 0))
+
+        writable?
+        (if (contains? read-only-roots path)
+          (some #{absolute} write-roots)
+          (some #(.startsWith absolute ^Path %) write-roots))]
+
+    {"name" name "path" path "mode" (if writable? "read-write" "read-only")}))
+
+(defn- bind-context!
+  [{:keys [capabilities] :as context} environment]
+  (when (contains? capabilities "session_context")
+    (when-let [snapshot (ctx-loop/session-snapshot environment)]
+      (let [session (renderer/project-ctx snapshot)
+            roots (workspace/path-bindings (get session "workspace")
+                                           (or (workspace/workspace-root environment)
+                                               (workspace/cwd))
+                                           (System/getProperty "user.home"))]
+
+        (request-default! context
+                          "bind_data"
+                          {"slots" {"session_context" {"session" (wire/->wire session)
+                                                       "filesystem_roots"
+                                                       (mapv (partial root-slot context)
+                                                             roots)}}}
+                          nil)))))
 
 (defn- save-output!
   [^ByteArrayOutputStream out {:strs [data]}]
@@ -467,6 +523,7 @@
 
     (binding [extension/*tool-event-sink* tool-event-fn]
       (try
+        (bind-context! context environment)
         (let [{replacement "source" problems "problems"} (when (contains? (:capabilities context)
                                                                           "check_source")
                                                            (request! context
@@ -579,12 +636,16 @@
         (install! [_ _] descriptor)
         (start! [_ {:keys [environment bindings package-bindings]}]
           (let [context (cond-> (launch! descriptor environment)
-                          package-bindings (assoc :declared-only? true))]
+                          package-bindings
+                          (assoc :declared-only? true))]
             (try (bind-tools! context
                               (if package-bindings
                                 (package-bindings)
-                                (map (fn [[sym val]] {:sym sym :val val}) bindings))
+                                (map (fn [[sym val]]
+                                       {:sym sym :val val})
+                                     bindings))
                               [])
+                 (bind-context! context environment)
                  context
                  (catch Throwable t (finish! context :failed) (throw t)))))
         (probe [_ environment]

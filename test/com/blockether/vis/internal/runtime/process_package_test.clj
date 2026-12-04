@@ -9,7 +9,10 @@
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.packages-test :as package-fixtures]
             [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.sandbox.policy :as policy]
+            [com.blockether.vis.internal.sandbox.scoped-policy :as scoped-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.goals :as goals]
@@ -262,6 +265,85 @@
             (expect (nil? (:stdout refused)))
             (expect (nil? (live-state environment))))
           (expect (= "42\n" (:stdout (run-block! environment "print(fixture_slot)")))))))
+  (it
+    "binds the compiled session view and enforces workspace grants"
+    (when-not (fs/windows?)
+      (fs/with-temp-dir
+        [root {:prefix "vis-runtime-grants-"}]
+        (let [work
+              (fs/create-dirs (fs/path root "work"))
+
+              library
+              (fs/create-dirs (fs/path root "library"))
+
+              outside
+              (fs/path root "outside.txt")
+
+              settings
+              (policy/snapshot {"workspace" {"filesystem" [{"id" "library"
+                                                            "path" (str library)
+                                                            "python_name" "library_path"
+                                                            "access" "read-only"}]}
+                                "jail" {"enabled" true
+                                        "filesystem" {"allow" ["library"]}
+                                        "network" {"allowed_domains" ["127.0.0.1"]}}}
+                               {:base-dir (str work)})
+
+              router
+              (svar/make-router [{:id :lmstudio
+                                  :api-key "test"
+                                  :base-url "http://127.0.0.1:1234/v1"
+                                  :models [{:name "fixture"}]}])]
+
+          (spit (str (fs/path library "marker.txt")) "read grant")
+          (spit (str outside) "not granted")
+          (package-fixtures/with-local-http-server
+            (fn [port]
+              (with-redefs [scoped-policy/snapshot (constantly settings)]
+                (binding [activation/*boot-view* (atom nil)
+                          runtime/*adapters* (atom {})
+                          workspace/*workspace-root* (str work)]
+
+                  (let [package (loop-env/create-environment router
+                                                             {:db :memory :runtime-id "n5-package"})
+                        compiled (loop-env/create-environment router {:db :memory})
+                        shape
+                        (str "print(json.dumps([sorted(session), sorted(session.workspace), "
+                             "sorted(k for k, v in globals().items() if isinstance(v, Path))]))")]
+
+                    (try
+                      (let [expected (run-block! compiled shape)
+                            actual (run-block! package shape)]
+
+                        (expect (nil? (:error expected)) (pr-str expected))
+                        (expect (nil? (:error actual)) (pr-str actual))
+                        (expect (= (wire/parse-json (str/trim (:stdout expected)))
+                                   (wire/parse-json (str/trim (:stdout actual))))
+                                (pr-str [expected actual])))
+                      (let [answer
+                            (run-block!
+                              package
+                              (str "print((library_path / 'marker.txt').read_text())\n"
+                                   "print((project_root_path / 'written.txt').write_text('ok'))\n"
+                                   "view = session.workspace\n"
+                                   "try:\n  view['root'] = 'elsewhere'\n"
+                                   "except TypeError:\n  print('context is read-only')"))]
+                        (expect (= "read grant\n2\ncontext is read-only\n" (:stdout answer))
+                                (pr-str answer))
+                        (expect (= "ok" (slurp (str (fs/path work "written.txt"))))))
+                      (doseq [source ["(library_path / 'marker.txt').write_text('denied')"
+                                      "(project_root_path.parent / 'outside.txt').read_text()"
+                                      (str "socket.create_connection(('127.0.0.1', "
+                                           port
+                                           "), timeout=2)")]]
+                        (let [answer (run-block! package source)]
+                          (expect (str/includes? (get-in answer [:error :message] "")
+                                                 "PermissionError")
+                                  (pr-str answer))))
+                      (finally (doseq [environment [package compiled]]
+                                 (loop-env/dispose-environment! environment)
+                                 (checkpoint/delete-tree! (checkpoint/snapshot-dir
+                                                            (:session-id environment)))))))))))))))
   (it "streams both outputs without repeating them in the block result"
       (with-session
         (fn [environment]

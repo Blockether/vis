@@ -391,5 +391,6 @@
             (drop-while #(not= "eval" (get % "op")) cancelled)]
 
         (expect (= (documented-frames)
-                   [(vec (take 4 run)) (fixed-block-id (butlast evaluation) "block-1")
+                   [(update-in (vec (take 4 run)) [0 "limits"] dissoc "filesystem" "proxy")
+                    (fixed-block-id (butlast evaluation) "block-1")
                     (into [stop] (fixed-block-id cancel "block-2"))]))))))

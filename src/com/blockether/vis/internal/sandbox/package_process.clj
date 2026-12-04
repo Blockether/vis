@@ -107,6 +107,16 @@
          (prepare-unix! root control? (dissoc policy :disabled?)))
        (catch Exception e (if (:vis/user-error (ex-data e)) (throw e) (refuse! (ex-message e) e)))))
 
+(defn worker-limits
+  "Return the prepared filesystem and network grants as session worker data."
+  [{:keys [windows-jail policy]}]
+  (if windows-jail
+    {}
+    (let [{:keys [read-only read-write network]} (jail/runtime-policy policy)]
+      {"filesystem" {"read" (vec (distinct (map str read-only)))
+                     "write" (vec (distinct (map str read-write)))}
+       "proxy" (boolean (:proxy network))})))
+
 (defn spawn!
   "Start `argv` in the prepared jail. Use :work? for the private scratch as
    the working directory. :extra-environment contains approved host values."
