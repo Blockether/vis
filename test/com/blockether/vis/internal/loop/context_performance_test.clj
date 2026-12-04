@@ -166,7 +166,7 @@
             (expect (< (get-in @context ["engine_iter_weights" "t1/i4"]) before))))))
   (it "shares one render for fold weights and the canonical provider request"
       (let [entries (history 4)
-            render #'transcript/conversation-suffix-groups
+            render @#'transcript/conversation-suffix-groups
             base {:messages [{:role "user" :content "Run it"}]}
             context (atom {})
             expected-context (atom {})
@@ -180,7 +180,9 @@
             (reset! calls [])
             (with-redefs-fn {#'transcript/conversation-suffix-groups
                              (fn
-                               ([trailer target] (render trailer target nil))
+                               ([trailer target]
+                                (swap! calls conj trailer)
+                                (render trailer target nil))
                                ([trailer target opts]
                                 (swap! calls conj trailer)
                                 (render trailer target opts)))}

@@ -65,8 +65,8 @@
   (it "splits the published topic once and skips routing and JSON work for other sessions"
       (let [ext (fresh)
             ctx (keyword (fresh))
-            split #'bus/words
-            match #'bus/matches-words?
+            split @#'bus/words
+            match @#'bus/matches-words?
             encode wire/canonical-json-str
             calls (atom [])
             publisher {:owner ext :session "a"}
