@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     paths:
-      - specs/tla/**
+      - resources/tla/**
       - bin/check-tla
       - .github/workflows/tla.yml
       - src/com/blockether/vis/internal/runtime/**
@@ -17,7 +17,7 @@ on:
       - src/com/blockether/vis/internal/loop.clj
   pull_request:
     paths:
-      - specs/tla/**
+      - resources/tla/**
       - bin/check-tla
       - .github/workflows/tla.yml
       - src/com/blockether/vis/internal/runtime/**
@@ -46,5 +46,5 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/vis-tla
-          key: vis-tla-${{ hashFiles('specs/tla/everystate.lock') }}
+          key: vis-tla-${{ hashFiles('resources/tla/everystate.lock') }}
       - run: bin/check-tla

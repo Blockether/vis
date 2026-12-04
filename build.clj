@@ -463,6 +463,8 @@
       (compile-jail! basis))
     (write-package-pom! pkg class-dir basis)
     (b/copy-dir {:src-dirs srcs :target-dir class-dir})
+    ;; TLA+ models live in resources/tla/ of Vis and of runtime libraries. They are not product files.
+    (b/delete {:path (str class-dir "/tla")})
     (b/jar {:class-dir class-dir :jar-file jar-file})
     (let [result {:pkg pkg :lib lib :class-dir class-dir :jar-file jar-file}]
       (install-local! result)
@@ -808,6 +810,8 @@
     (println "AOT compiling every ns across" (count srcs) "source roots…")
     ;; copy source resources, including the one closed Vis manifest
     (b/copy-dir {:src-dirs srcs :target-dir native-class-dir})
+    ;; TLA+ models are not product files.
+    (b/delete {:path (str native-class-dir "/tla")})
     ;; sweep agent-session state (.omc/) that lands INSIDE source trees when
     ;; an agent runs with its cwd there — copy-dir happily copies it, and it
     ;; once shipped agent-replay transcripts in the uberjar. Deleted here so

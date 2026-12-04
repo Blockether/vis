@@ -1121,7 +1121,7 @@
     (doseq [[after finish] ended] (finish (outcome after)))))
 
 ;; Regression, user report: a council.changed watch stayed in the Task panel for hours after
-;; the turn that made it ended. specs/tla/runtime/CouncilRequestWatch.tla holds the rules.
+;; the turn that made it ended. resources/tla/runtime/CouncilRequestWatch.tla holds the rules.
 (defn end-request-watches!
   "Cancel each pending council.changed watch of `owner`. Each turn end calls it, also a cancel."
   [owner]

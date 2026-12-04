@@ -711,7 +711,7 @@
                     (finally (deliver finish-publish true) (future-cancel asking)))))))))))
 
 ;; Regression, user report: a council.changed watch stayed in the Task panel for 411 minutes
-;; after its turn ended. specs/tla/runtime/CouncilRequestWatch.tla holds the rules.
+;; after its turn ended. resources/tla/runtime/CouncilRequestWatch.tla holds the rules.
 (defdescribe council-watch-lifetime-test
   (it "keeps the watch out of client Task rows and cancels it at the end of its turn"
       (let [db (h/store)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the TLA+ models under a specs directory with the pinned everystate checker.
+"""Check the TLA+ models under a models directory with the pinned everystate checker.
 
 Each `<Name>.cfg` and `<Name>.<variant>.cfg` checks `<Name>.tla` in the same directory.
 An `expected.txt` file in each model directory gives the result of each config
@@ -109,7 +109,7 @@ def main():
         i = args.index("--only")
         only = args[i + 1]
         del args[i : i + 2]
-    specs = Path(args[0]).resolve() if args else (HERE.parent / "specs" / "tla").resolve()
+    specs = Path(args[0]).resolve() if args else (HERE.parent / "resources" / "tla").resolve()
     bootstrap(specs)
     import everystate as es
     table = expectations(specs)

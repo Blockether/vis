@@ -37,7 +37,8 @@ this file. Each model states, in its header, the assumptions that another model 
   `faults/<Name>_<case>.tla` with a `.cfg`. A proposed change is `<Name>.proposal.cfg` or `<Name>.proposal.tla`.
 - Check: `bin/check-tla` checks each config against `expected.txt` in its model directory, with the pinned checker
   from `everystate.lock`. A line is `<config> pass` or `<config> fail <Property>`. Use `--only <text>` for one model.
-- Directories: `jail/` (host side of the jail), `runtime/` (sandbox runtime in Vis), `server/` (gateway),
-  `contract/` (wire contract of `packages/vis-contract/`). The jail library has its models in `~/vis-jail/specs/tla/`,
-  the embedded runtime in `~/vis-python-runtime/specs/tla/`. Each repository has the same runner.
+- Directories: `jail/` (host side of the jail), `runtime/` (host side of the guest runtimes), `server/` (gateway),
+  `contract/` (wire contract of `packages/vis-contract/`). Each runtime repository has the models of its guest side
+  in `resources/tla/`: `~/vis-python-runtime/resources/tla/` and `~/vis-runtime-babashka/resources/tla/`. The jail
+  library has its models in `~/vis-jail/specs/tla/`. Each repository has the same runner.
 - Text in these files is Simplified English (ASD-STE100).

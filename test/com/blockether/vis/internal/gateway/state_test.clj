@@ -4660,7 +4660,7 @@
              (fn []
                (#'state/note-stop! "lead" {:status "cancelled"})
                (expect (true? (state/council-wake-eligible? ::db "lead"))))))
-    ;; specs/tla/runtime/CouncilLeaderWake.tla: a restart empties the registry, not the store.
+    ;; resources/tla/runtime/CouncilLeaderWake.tla: a restart empties the registry, not the store.
     (it "keeps a stopped session idle after a gateway restart"
         (run nil
              (fn []
