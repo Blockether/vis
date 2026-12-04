@@ -27,7 +27,7 @@
             [taoensso.telemere :as tel])
   (:import [java.io File]
            [java.lang ProcessBuilder$Redirect]
-           [java.nio.file CopyOption Files OpenOption StandardCopyOption]
+           [java.nio.file CopyOption Files OpenOption Paths StandardCopyOption]
            [java.util List]
            [java.util.concurrent TimeUnit]))
 
@@ -111,6 +111,26 @@
                 preset-slots))
         (get value "custom")))
 
+(defonce ^:private bundled-sizes
+  ;; `{[preset slot] size}`: the size of a bundled WAV, known without reading it. A cue
+  ;; compares the temporary copy against this size, so a play costs no read.
+  (atom {}))
+
+(defn- bundled-size
+  "Size in bytes of the bundled resource `resource` for `preset` and `slot`, read
+   into memory only when the resource is not a plain file."
+  ^long [resource preset slot]
+  (or (get @bundled-sizes [preset slot])
+      (let [size (if (instance? java.net.URL resource)
+                   (try (Files/size (Paths/get (.toURI ^java.net.URL resource)))
+                        (catch Exception _ nil))
+                   nil)
+            size (long (or size
+                           (with-open [in (io/input-stream resource)]
+                             (alength (.readAllBytes in)))))]
+        (swap! bundled-sizes assoc [preset slot] size)
+        size)))
+
 (defn- bundled-file
   "A file copy of the bundled sound of `preset` and `slot` in the temporary
    directory. The copy is written again when it is absent or has another size,
@@ -121,25 +141,25 @@
             (throw (ex-info "Bundled sound is missing"
                             {:type :vis.sounds/missing-bundle :preset preset :slot slot})))
 
-        content
-        (with-open [in (io/input-stream resource)]
-          (.readAllBytes in))
-
         target
         (io/file (paths/temp-dir) "vis-sounds" preset (str slot ".wav"))]
 
-    (when-not (and (.isFile target) (= (.length target) (alength ^bytes content)))
-      (io/make-parents target)
-      (let [temporary (File/createTempFile "sound-" ".wav" (.getParentFile target))]
-        (try (Files/write (.toPath temporary)
-                          ^bytes content
-                          ^"[Ljava.nio.file.OpenOption;" (make-array OpenOption 0))
-             (Files/move (.toPath temporary)
-                         (.toPath target)
-                         (into-array CopyOption
-                                     [StandardCopyOption/ATOMIC_MOVE
-                                      StandardCopyOption/REPLACE_EXISTING]))
-             (finally (.delete temporary)))))
+    (when-not (and (.isFile target) (= (.length target) (bundled-size resource preset slot)))
+      (let [content
+            (with-open [in (io/input-stream resource)]
+              (.readAllBytes in))]
+
+        (io/make-parents target)
+        (let [temporary (File/createTempFile "sound-" ".wav" (.getParentFile target))]
+          (try (Files/write (.toPath temporary)
+                            ^bytes content
+                            ^"[Ljava.nio.file.OpenOption;" (make-array OpenOption 0))
+               (Files/move (.toPath temporary)
+                           (.toPath target)
+                           (into-array CopyOption
+                                       [StandardCopyOption/ATOMIC_MOVE
+                                        StandardCopyOption/REPLACE_EXISTING]))
+               (finally (.delete temporary))))))
     target))
 
 (defn slot-file
@@ -173,12 +193,31 @@
 
 (defn- os-name [] (str/lower-case (str (System/getProperty "os.name"))))
 
+(def ^:private path-separator
+  ;; The matcher depends on the platform separator only, so it is built once.
+  (re-pattern (java.util.regex.Pattern/quote File/pathSeparator)))
+
+(defonce ^:private path-dirs*
+  ;; `{:path text :dirs [text]}`: PATH split once per value. The executability test
+  ;; stays per call, so a player installed while Vis runs still plays the next sound.
+  (atom nil))
+
+(defn- path-dirs
+  "The PATH directories of the current process, split once per PATH value."
+  []
+  (let [text (str (System/getenv "PATH"))
+        cached @path-dirs*]
+    (if (= text (:path cached))
+      (:dirs cached)
+      (let [dirs (str/split text path-separator)]
+        (reset! path-dirs* {:path text :dirs dirs})
+        dirs))))
+
 (defn- on-path
   "The executable `program` on PATH, or nil. Resolved on each call, so a player
    that is installed while Vis runs plays the next sound."
   [program]
-  (some #(let [f (io/file % program)] (when (.canExecute f) (str f)))
-        (str/split (str (System/getenv "PATH")) (re-pattern File/pathSeparator))))
+  (some #(let [f (io/file % program)] (when (.canExecute f) (str f))) (path-dirs)))
 
 (defn player-command
   "The command that plays `path` on this platform, or nil when no player exists."

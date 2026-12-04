@@ -123,3 +123,20 @@
                                             "vis-contract/fixtures/setting-presets.json")))]
         (doseq [{:strs [value reason]} (get fixture "invalid_values")]
           (expect (string? (or (sounds/problem value) (sounds/file-problem value))) reason)))))
+
+(defdescribe
+  bundled-cue-costs-no-file-read
+  ;; PM-4: every play read the whole bundled WAV only to compare its size.
+  (it "compares sizes without reading the bundled sound"
+      (let [sizes (deref #'sounds/bundled-sizes)
+            path (java.nio.file.Paths/get (.toURI (io/resource "vis-sounds/soft/finish.wav")))
+            open io/input-stream
+            opens (atom 0)]
+        (reset! sizes {})
+        (try (with-redefs [io/input-stream (fn [& args] (swap! opens inc) (apply open args))]
+               (dotimes [_ 5]
+                 (expect (some? (sounds/cue-file {"active" "soft" "custom" []} :finish))))
+               ;; the size comes from the filesystem for a bundled file
+               (expect (= 0 @opens))
+               (expect (= (java.nio.file.Files/size path) (get @sizes ["soft" "finish"]))))
+             (finally (reset! sizes {}))))))
