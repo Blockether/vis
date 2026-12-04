@@ -2108,7 +2108,7 @@ def _snapshot(manifest):
     head = json.dumps(manifest).encode()
     return (
         b"VISSNAP\0"
-        + (1).to_bytes(4, "big")
+        + (3).to_bytes(4, "big")
         + len(head).to_bytes(4, "big")
         + head
         + b"x"
@@ -2116,7 +2116,7 @@ def _snapshot(manifest):
 
 
 def test_session_snapshot_export_and_restore_round_trip():
-    data = _snapshot({"format_version": 1, "root_session_id": "S1"})
+    data = _snapshot({"format_version": 3, "root_session_id": "S1"})
 
     def respond(method, path, body):
         if method == "GET":
@@ -2139,7 +2139,7 @@ def test_session_snapshot_export_and_restore_round_trip():
 
 
 def test_snapshot_info_reads_the_manifest_without_a_request():
-    manifest = {"format_version": 1, "counts": {"sessions": 2}}
+    manifest = {"format_version": 3, "counts": {"sessions": 2}}
     assert Session.snapshot_manifest(_snapshot(manifest)) == manifest
     assert asyncio.run(aio.Session.snapshot_manifest(_snapshot(manifest))) == manifest
     with pytest.raises(ValueError, match="not a Vis session snapshot"):

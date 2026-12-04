@@ -14388,7 +14388,7 @@
       "additionalProperties": false,
       "properties": {
         "format_version": {
-          "enum": [1, 2]
+          "enum": [3]
         },
         "vis_version": {
           "type": "string"

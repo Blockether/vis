@@ -335,7 +335,7 @@ def snapshot_manifest(data: bytes) -> dict[str, JSONValue]:
         raise ValueError("This file is not a Vis session snapshot")
     version = int.from_bytes(view[8:12], "big", signed=True)
     length = int.from_bytes(view[12:16], "big", signed=True)
-    if version != 1:
+    if version != 3:
         raise ValueError(f"Unsupported session snapshot format version {version}")
     if length < 0 or 16 + length > len(view):
         raise ValueError("The session snapshot manifest is damaged")
