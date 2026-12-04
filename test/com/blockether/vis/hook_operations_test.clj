@@ -45,12 +45,16 @@
                  (map second (re-seq #"@ext\.method[^\n]*\n\s*def\s+(\w+)" text))
                  (map second (re-seq #"ext\.tool\(\s*(\w+)" text))))))
 
+(def ^:private door-handle
+  ;; `<root>.<handle>`, such as `linear.search`: one dot, and a name on each side.
+  #"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
+
 (defn- door-handle?
   "True when `name` names a handle of a door, such as `linear.search`. The
    extension that owns the door names the handle, so a file alone cannot resolve
    it; the engine reports an unknown one as `:kind :door` at load."
   [^String name]
-  (str/includes? name "."))
+  (boolean (re-matches door-handle name)))
 
 (defn- documents
   "Every file a reader copies a hook declaration from: the examples and the manual."
@@ -75,4 +79,15 @@
         (doseq [[file {:keys [names ops]}] hooks
                 name names]
           (expect (or (contains? ops name) (door-handle? name))
-                  (str file ": the hook names `" name "`, which is no operation"))))))
+                  (str file ": the hook names `" name "`, which is no operation")))))
+  (it "reads a name from a list constant and accepts only a real handle"
+      ;; Regression: the check accepted any name with a dot, so a malformed
+      ;; `STEPS = ["py3", "."]` passed.
+      (expect (= ["py3" "bash"]
+                 (op-names
+                   (str "STEPS = [\"py3\", \"bash\"]\n" "ext.hook(when=\"before\", op=STEPS)"))))
+      (expect (door-handle? "linear.search"))
+      (expect (not (door-handle? ".")))
+      (expect (not (door-handle? "linear.")))
+      (expect (not (door-handle? ".search")))
+      (expect (not (door-handle? "py3")))))
