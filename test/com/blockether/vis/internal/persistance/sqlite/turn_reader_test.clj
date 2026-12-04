@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.persistance.sqlite.turn-reader-test
   (:require [com.blockether.vis.internal.persistance.core :as persistence]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
+            [com.blockether.vis.internal.storage-codec :as codec]
             [clojure.string :as str]
             [lazytest.core :refer [defdescribe it expect]]
             [next.jdbc :as jdbc]))
@@ -107,3 +108,44 @@
                    (persistence/db-session-turn-window db "missing" 1 nil)))
         (expect (= 1 (count @sql)))
         (expect (not (str/includes? (first @sql) "ROW_NUMBER"))))))
+
+(defdescribe display-iteration-read-test
+  (it "decodes code and fallback prose once and leaves out request health at JDBC"
+      (let [db (h/store)
+            sid (h/store-session! db {})
+            tid (persistence/db-store-session-turn! db {:parent-session-id sid})
+            code "print('source')"
+            prose "fallback prose"
+            health {:budget-tokens 30}
+            options {:request-health? false}
+            _ (h/store-iteration! db {:session-turn-id tid :code code :stdout "source"
+                                       :assistant-prose prose :tokens {"input" 1} :request-health health})
+            _ (h/store-iteration! db {:session-turn-id tid :code "" :assistant-prose "   "})
+            _ (h/store-iteration! db {:session-turn-id tid :code "" :assistant-prose "raw prose"
+                                       :presentation-content "display prose"})
+            [fallback blank raw :as full] (persistence/db-list-session-turn-iterations db tid)
+            decode codec/decode
+            execute! jdbc/execute!
+            reads (atom [])
+            decoded (atom [])
+            shown (with-redefs [codec/decode (fn [value & opts] (let [data (apply decode value opts)]
+                                                             (when (empty? opts) (swap! decoded conj data))
+                                                             data))
+                                  jdbc/execute! (fn [store statement & opts]
+                                                      (let [rows (apply execute! store statement opts)]
+                                                        (when (str/starts-with? (first statement) "SELECT i.")
+                                                          (swap! reads into rows))
+                                                        rows))]
+                    (get (persistence/db-list-session-turns-iterations db [tid] options) (str tid)))]
+        (expect (= (mapv #(dissoc % :request-health) full) shown))
+        (expect (= code (get-in fallback [:forms 0 :src])))
+        (expect (= prose (:assistant-prose fallback)))
+        (expect (not (contains? blank :assistant-prose)))
+        (expect (= "raw prose" (:assistant-prose raw)))
+        (expect (= health (:request-health fallback)))
+        (expect (= 3 (count @reads)))
+        (expect (not-any? #(contains? % :request_health) @reads))
+        (expect (= 1 (count (filter #{code} @decoded))))
+        (expect (= 1 (count (filter #{prose} @decoded))))
+        (expect (= (zipmap (map (comp str :id) shown) shown)
+                   (persistence/db-list-iterations db (map :id shown) options))))))

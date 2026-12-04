@@ -7476,21 +7476,38 @@
       (assoc :llm-routing-trace (vec (:trace routing))))
     iteration))
 
+(def ^:private display-iteration-columns
+  "The iteration columns a display read uses, without request health."
+  [:id :position :status :created_at :finished_at :code :tool_calls
+   :council_input :council_publications :user_input :eval_duration_ms :llm_full_duration_ms
+   :llm_thinking :llm_assistant_raw :llm_assistant_prose
+   :presentation_content :presentation_status :presentation_repair
+   :llm_actual_provider :llm_actual_model :llm_selected_provider :llm_selected_model
+   :is_llm_fallback :is_llm_returned_empty_code :input_tokens :input_regular_tokens
+   :input_cache_write_tokens :input_cache_read_tokens :prompt_cache_reusable_tokens
+   :prompt_cache_continuity :output_tokens :output_reasoning_tokens :cost_usd])
+
+(def ^:private qualified-display-iteration-sql
+  (str/join ", " (map #(str "i." (name %)) display-iteration-columns)))
+
 (defn- row->iteration
   [row]
   ;; DB column is `tool_calls`; the in-memory iteration key stays `:forms`
   ;; (the executed tool-call records the resume/replay path reads).
-  (let [forms-vec (<-blob (:tool_calls row))]
+  (let [forms-vec (<-blob (:tool_calls row))
+        code (when-some [value (:code row)] (<-blob value))
+        raw-prose? (some? (:llm_assistant_raw row))
+        prose (<-blob (if raw-prose? (:llm_assistant_raw row) (:llm_assistant_prose row)))]
     (cond-> {:id (->uuid (:id row))
              :type :iteration
              :position (:position row)
              :status (->kw-back (:status row))
              :created-at (->date (:created_at row))}
       (some? (:code row))
-      (assoc :code (<-blob (:code row)))
+      (assoc :code code)
 
       (some? forms-vec)
-      (assoc :forms (forms-with-code-source forms-vec (<-blob (:code row))))
+      (assoc :forms (forms-with-code-source forms-vec code))
 
       (:council_input row)
       (assoc :council-input (<-blob (:council_input row)))
@@ -7522,11 +7539,8 @@
       (some? (:presentation_repair row))
       (assoc :presentation-repair (<-blob (:presentation_repair row)))
 
-      (some? (:llm_assistant_raw row))
-      (assoc :assistant-prose (<-blob (:llm_assistant_raw row)))
-
-      (and (nil? (:llm_assistant_raw row)) (not (str/blank? (<-blob (:llm_assistant_prose row)))))
-      (assoc :assistant-prose (<-blob (:llm_assistant_prose row)))
+      (or raw-prose? (not (str/blank? prose)))
+      (assoc :assistant-prose prose)
 
       (some? (:finished_at row))
       (assoc :finished-at (->date (:finished_at row)))
@@ -7656,13 +7670,14 @@
              rows (query-sql! db-info
                               (into [(str
                                        "SELECT "
-                                       (if usage-only?
+                                       (cond usage-only?
                                          (str "i.id, i.position, i.status, i.tool_calls, "
                                               "i.input_tokens, i.input_cache_write_tokens, i.input_cache_read_tokens, "
                                               "i.output_tokens, i.output_reasoning_tokens, i.cost_usd, "
                                               "i.llm_selected_provider, i.llm_selected_model, "
                                               "i.llm_actual_provider, i.llm_actual_model, i.is_llm_fallback")
-                                         "i.*")
+                                         request-health? "i.*"
+                                          :else qualified-display-iteration-sql)
                                        ", s.session_turn_soul_id AS turn_id "
                                        "FROM session_turn_iteration i "
                                        "JOIN session_turn_state s ON s.id = i.session_turn_state_id"
@@ -7698,9 +7713,7 @@
                       (with-request-roots
                         db-info
                         (cond->> (mapv (fn [row]
-                                         (attach-routing (row->iteration (cond-> row
-                                                                           (not request-health?)
-                                                                           (dissoc :request_health)))
+                                         (attach-routing (row->iteration row)
                                                          (row-routing-summary row
                                                                               (get traces (:id row) []))))
                                        rows)
@@ -7804,14 +7817,13 @@
        (let [by-id (reduce (fn [result batch]
                              (reduce
                                (fn [result row]
-                                 (assoc result (:id row) (row->iteration (cond-> row
-                                                                           (not request-health?)
-                                                                           (dissoc :request_health)))))
+                                 (assoc result (:id row) (row->iteration row)))
                                result
                                (query-sql!
                                  db-info
                                  (into [(str
-                                          "SELECT i.* FROM session_turn_iteration i WHERE i.id IN ("
+                                          "SELECT " (if request-health? "i.*" qualified-display-iteration-sql)
+                                           " FROM session_turn_iteration i WHERE i.id IN ("
                                           (str/join "," (repeat (count batch) "?"))
                                           ")")]
                                        batch))))
