@@ -258,21 +258,20 @@
         network
         (get-in descriptor ["sandbox" "network" "session"])
 
-        proxy?
-        (and (= "proxy" network) (:proxy-port base))
+        proxy-port
+        (when (#{"proxy" "policy"} network) (:proxy-port base))]
 
-        allow-policy?
-        (= "policy" network)]
+    (-> (cond-> (dissoc base :disabled? :net-enabled?)
+          (not (and proxy-port (= "policy" network)))
+          (dissoc :inbound-ports :loopback-port :loopback-direct? :loopback-deny-ports)
 
-    (-> (cond-> (dissoc base :disabled?)
-          (not allow-policy?)
-          (dissoc :inbound-ports :loopback-port :loopback-direct?)
+          (not proxy-port)
+          (dissoc :proxy-port :worker-proxy-port :proxy-token :ca-file :java-proxy? :java-trust?
+                  :java-trust-store :java-trust-store-password)
 
-          (not (or allow-policy? proxy?))
-          (dissoc :proxy-port :worker-proxy-port :net-enabled?)
-
-          proxy?
-          (dissoc :net-enabled?))
+          proxy-port
+          (update :allow-read (fnil into [])
+                  (keep base [:ca-file :java-trust-store])))
         (update :allow-read (fnil into []) [root (str socket-dir)])
         (update :deny-write (fnil into []) [root (str socket-dir)])
         (update :allow-read-write (fnil conj []) (str scratch-dir))

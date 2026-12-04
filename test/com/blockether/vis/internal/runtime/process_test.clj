@@ -8,6 +8,8 @@
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -63,6 +65,28 @@
                         environment
                         source
                         (assoc options :timeout-ms (or (:timeout-ms options) 10000)))))
+
+(defdescribe network-request
+  (it "does not turn a host open-egress policy into a package worker grant"
+      (doseq [mode ["none" "proxy" "policy"]]
+        (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
+              base {:disabled? true :net-enabled? true :loopback-port 1234}
+              policy (#'process/launch-policy descriptor base "control" "control/socket" "scratch")
+              confinement (jail/runtime-policy policy)]
+          (expect (= :off (:network confinement)))
+          (expect (empty? (:inbound confinement))))))
+  (it "keeps a scoped proxy and grants direct loopback only in policy mode"
+      (doseq [mode ["none" "proxy" "policy"]]
+        (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
+              base {:net-enabled? true :proxy-port 2345 :proxy-token "example"
+                    :loopback-direct? true :loopback-deny-ports [2345] :ca-file "ca.pem"}
+              policy (#'process/launch-policy descriptor base "control" "control/socket" "scratch")]
+          (expect (= (case mode
+                       "none" :off
+                       "proxy" {:proxy 2345}
+                       "policy" {:proxy 2345 :loopback? true :loopback-deny [2345]})
+                     (:network (jail/runtime-policy policy))))
+          (expect (= (not= "none" mode) (boolean (some #{"ca.pem"} (:allow-read policy)))))))))
 
 (defdescribe
   session-worker

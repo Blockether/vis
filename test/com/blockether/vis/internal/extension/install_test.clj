@@ -14,7 +14,8 @@
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import [java.io File]
            [java.nio.file Files Path]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute]
+           [java.util.jar JarFile]))
 
 (set! *warn-on-reflection* true)
 
@@ -152,6 +153,29 @@
                 (expect (not (.exists (io/file scope "1.1.0"))))
                 (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
                 (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))
+  (when (.isFile (package-archive))
+    (it "prepares a cold Maven dependency through the install proxy"
+        (with-test-directory
+          (fn [directory]
+            (let [source (copy-greeter! (io/file directory "source"))
+                  target (io/file directory "extensions")
+                  adapter (runtime/new-variant babashka/adapter nil)
+                  installed (runtime/install! adapter {:archive (package-archive)})]
+              (#'protocol-test/stage-runtime! directory (io/file installed "bb"))
+              (spit (io/file source "babashka/bb.edn")
+                    (pr-str {:paths ["src"]
+                             :mvn/repos {"central" {:url "https://repo.maven.apache.org/maven2/"}}
+                             :deps {'org.clojure/data.csv {:mvn/version "1.1.0"}}}))
+              (let [network {"exclude_domains" ["github.com" "githubusercontent.com"]
+                             "rules" [{"host" "repo.maven.apache.org" "methods" ["GET" "HEAD"]}]}]
+                (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true "network" network}})]
+                  (binding [runtime/*adapters* (atom {"babashka" adapter})]
+                    (let [snapshot (get (install/install! (request source target)) "path")]
+                      (expect (some (fn [^File file]
+                                      (when (str/ends-with? (.getName file) ".jar")
+                                        (with-open [jar (JarFile. file)]
+                                          (.getEntry jar "clojure/data/csv.clj"))))
+                                    (file-seq (io/file snapshot "deps")))))))))))))
   (it "stores opaque prepared data and refuses a linked artifact"
       (with-test-directory
         (fn [directory]

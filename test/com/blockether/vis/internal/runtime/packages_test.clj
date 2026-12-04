@@ -2,10 +2,15 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.sandbox.gateway :as sandbox]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
-  (:import (java.lang ProcessHandle)
+  (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
+           (java.lang ProcessHandle)
+           (java.net InetSocketAddress)
+           (java.util UUID)
            (java.nio.file Files OpenOption Path)
            (java.nio.file.attribute FileAttribute)))
 
@@ -38,6 +43,14 @@ case \"$2\" in
   large) while :; do printf '%064d' 0; done ;;
   stderr) i=0; while [ \"$i\" -lt 4096 ]; do printf '%064d' 0 >&2; i=$((i + 1)); done; printf '{\"ok\":true}' ;;
   deadline) printf '%s\\n' \"$$\" > \"$1/pid\"; while :; do :; done ;;
+  connect)
+    port=${request##*:}; port=${port%?}
+    target=\"http://127.0.0.1:$port/\"
+    direct=false; proxied=false; ca=false
+    if curl --disable --noproxy '*' -fs --max-time 2 \"$target\" >/dev/null; then direct=true; fi
+    if [ -n \"$http_proxy\" ] && curl --disable --proxy \"$http_proxy\" -fs --max-time 3 \"$target\" >/dev/null; then proxied=true; fi
+    if [ -r \"$SSL_CERT_FILE\" ]; then ca=true; fi
+    printf '{\"ok\":true,\"direct\":%s,\"proxy\":%s,\"ca\":%s}' \"$direct\" \"$proxied\" \"$ca\" ;;
   environment)
     printf '{\"ok\":true,\"requested\":\"%s\",\"other\":\"%s\",\"secret\":\"%s\",\"blocked\":\"%s\",\"startup\":\"%s\"}' \"$EXAMPLE_MODE\" \"$EXAMPLE_OTHER\" \"$EXAMPLE_API_KEY\" \"$NODE_OPTIONS\" \"$BASH_ENV\" ;;
   environment-read)
@@ -216,6 +229,62 @@ esac
       (run output
            (fn [operation request overrides]
              (packages/tool! "toy" operation request (merge options overrides)))))))
+
+(defn- with-network-tool
+  [f]
+  (with-tool
+    (fn [_ tool]
+      (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+        (try (.createContext server "/"
+                             (reify HttpHandler
+                               (^void handle [_ ^HttpExchange exchange]
+                                 (with-open [response exchange]
+                                   (.sendResponseHeaders response 204 -1)))))
+             (.start server)
+             (f #(tool :connect {"port" (.getPort (.getAddress server))} %))
+             (finally (.stop server 0)))))))
+
+(def ^:private no-network {"ok" true "direct" false "proxy" false "ca" false})
+
+(defdescribe package-network
+  (it "grants proxy-only egress and revokes the token after exit"
+      (with-network-tool
+        (fn [connect]
+          (let [registered (atom [])
+                register! sandbox/register-session!]
+            (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true}})
+                          sandbox/register-session!
+                          (fn [token policy]
+                            (register! token policy)
+                            (swap! registered conj token)
+                            token)]
+              (expect (= (assoc no-network "proxy" true "ca" true)
+                         (connect {:network :proxy :trusted? true})))
+              (expect (= 1 (count @registered)))
+              (expect (not-any? sandbox/registered? @registered))
+              (expect (= no-network (connect {:network :none :trusted? true})))
+              (expect (= no-network (connect {:network :proxy})))
+              (expect (= no-network (connect {:network :open})))
+              (expect (= (assoc no-network "direct" true)
+                         (connect {:network :open :trusted? true})))
+              (expect (= 1 (count @registered))))))))
+  (it "applies the host install policy to the proxy"
+      (with-network-tool
+        (fn [connect]
+          (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true
+                                                                  "network" {"denied_domains" ["127.0.0.1"]}}})]
+            (expect (= (assoc no-network "ca" true)
+                       (connect {:network :proxy :trusted? true})))))))
+  (it "requires a live scope for policy mode and does not widen its policy"
+      (with-network-tool
+        (fn [connect]
+          (let [token (str (UUID/randomUUID))
+                opts {:network :policy :trusted? true :session-token token}]
+            (expect (user-error? #(connect opts) "needs a live session network policy"))
+            (sandbox/register-session! token (constantly {:deny-all? true}))
+            (try (expect (= (assoc no-network "ca" true) (connect opts)))
+                 (expect (sandbox/registered? token))
+                 (finally (sandbox/unregister-session! token))))))))
 
 (defdescribe
   tool-tests

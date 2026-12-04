@@ -488,32 +488,34 @@
     (str "Keychain lookup blocked by the sandbox: a confined child cannot reach the OS"
          " credential store by default. Set `jail.keychain: true` in config to grant it.")))
 
+(defn- java-trust-options
+  [{:keys [java-trust-store java-trust-store-password]}]
+  (when java-trust-store
+    (str "\"-Djavax.net.ssl.trustStore=" java-trust-store "\""
+         " -Djavax.net.ssl.trustStoreType=PKCS12"
+         " -Djavax.net.ssl.trustStorePassword=" java-trust-store-password)))
+
 (defn- java-proxy-options
-  [{:keys [proxy-port java-trust-store java-trust-store-password java-proxy? loopback-port]}]
-  (when (and java-proxy? proxy-port)
-    (str (when loopback-port
-           ;; Keep the nREPL listener on AF_INET; its launcher binds 127.0.0.1 and
-           ;; the jail admits inbound traffic only on `loopback-port`.
-           "-Djava.net.preferIPv4Stack=true ")
-         "-Dhttp.proxyHost=127.0.0.1"
-         " -Dhttp.proxyPort="
-         proxy-port
-         " -Dhttps.proxyHost=127.0.0.1"
-         " -Dhttps.proxyPort=" proxy-port
-         ;; Empty means even loopback HTTP destinations use the policy proxy. The
-         ;; nREPL transport itself is a raw socket and is unaffected by this JVM option.
-         " -Dhttp.nonProxyHosts=" (when java-trust-store
-                                    (str " -Djavax.net.ssl.trustStore="
-                                         java-trust-store
-                                         " -Djavax.net.ssl.trustStoreType=PKCS12"
-                                         " -Djavax.net.ssl.trustStorePassword="
-                                         java-trust-store-password)))))
+  [{:keys [proxy-port java-proxy? java-trust? loopback-port] :as policy}]
+  (when proxy-port
+    (if java-proxy?
+      (str (when loopback-port
+             ;; An inbound loopback listener must bind on AF_INET.
+             "-Djava.net.preferIPv4Stack=true ")
+           "-Dhttp.proxyHost=127.0.0.1"
+           " -Dhttp.proxyPort=" proxy-port
+           " -Dhttps.proxyHost=127.0.0.1"
+           " -Dhttps.proxyPort=" proxy-port
+           ;; Loopback HTTP must also use the policy proxy.
+           " -Dhttp.nonProxyHosts="
+           (when-let [trust (java-trust-options policy)] (str " " trust)))
+      (when java-trust? (java-trust-options policy)))))
 
 (defn proxy-env
   "Environment additions for a child of an enabled policy. When a gateway proxy
    endpoint is present, common proxy and CA variables cover curl/git/Python/Bun/
-   etc.; managed JVM children additionally receive proxy plus ephemeral
-   truststore properties through JAVA_TOOL_OPTIONS. The already-confined marker
+   etc.; a host can also supply JVM options for the proxy, for its ephemeral
+   trust store, or for both. The already-confined marker
    is not ours: the runtime stamps it on every child it confines."
   [policy]
   (if (:disabled? policy)

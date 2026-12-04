@@ -5,8 +5,14 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.config.sources :as config-sources]
+            [com.blockether.vis.internal.config.validation :as validation]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
+            [com.blockether.vis.internal.sandbox.gateway :as sandbox]
             [com.blockether.vis.internal.sandbox.jail :as jail]
+            [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel])
   (:import (com.fasterxml.jackson.core JsonFactory
@@ -18,6 +24,7 @@
            (java.nio ByteBuffer)
            (java.nio.charset StandardCharsets)
            (java.nio.file Files InvalidPathException LinkOption OpenOption Path)
+           (java.util UUID)
            (java.util.concurrent CompletableFuture ExecutionException TimeUnit TimeoutException)))
 
 (set! *warn-on-reflection* true)
@@ -277,15 +284,15 @@
     bytes))
 
 (defn- read-diagnostics!
-  [^InputStream stream id operation]
+  [^InputStream stream id operation sensitive]
   (let [prefix (.readNBytes stream 8192)]
     (when (pos? (alength prefix))
       (tel/log! {:level :debug
                  :id ::tool-stderr
                  :data {:runtime-id id
                         :operation operation
-                        :stderr (util/redact-secret-text (String. prefix
-                                                                  StandardCharsets/UTF_8))}}))
+                        :stderr (util/redact-secret-text (String. prefix StandardCharsets/UTF_8)
+                                                         sensitive)}}))
     (.transferTo stream (OutputStream/nullOutputStream))))
 
 (defn- pipe!
@@ -334,7 +341,8 @@
             (pipe! done #(read-output! stdout limit))
 
             err
-            (pipe! done #(read-diagnostics! stderr id operation))
+            (pipe! done #(read-diagnostics! stderr id operation
+                                            (keep policy [:proxy-token :java-trust-store-password])))
 
             in
             (pipe! done #(with-open [stream stdin] (.write stream request)))
@@ -414,11 +422,65 @@
                {:read [] :remove #{} :environment {}}
                requests)))
 
+(defn- install-policy
+  []
+  ;; A project or a session must not change the host install policy.
+  (let [network (binding [config-sources/*config-sources* #{"global"}]
+                  (validation/network-config (or (config/load-config-raw) {})))]
+    (some-> (egress/compile-policy network)
+            (assoc :mitm? (boolean (seq (:rules network)))))))
+
+(defn- with-network-policy
+  [mode session-token run]
+  (case mode
+    :none
+    (run {})
+
+    :open
+    (run {:net-enabled? true})
+
+    (:proxy :policy)
+    (let [policy-fn
+          (if (= mode :proxy)
+            (constantly (install-policy))
+            (do (when-not (sandbox/registered? session-token)
+                  (refuse! "The package tool needs a live session network policy."))
+                #(sandbox/resolve-policy session-token)))
+
+          port
+          (sandbox/ensure-proxy!)
+
+          ca
+          (sandbox/ensure-ca!)
+
+          token
+          (str (UUID/randomUUID))
+
+          trust
+          (sandbox/ensure-java-trust!)
+
+          policy
+          (assoc trust
+            :proxy-port port
+            :proxy-token token
+            :ca-file ca
+            :java-trust? true
+            :all-proxy-http? true
+            :allow-read [ca (:java-trust-store trust)])]
+
+      (sandbox/register-session! token policy-fn)
+      (try (run policy) (finally (sandbox/unregister-session! token))))
+
+    (refuse! "Select a valid package tool network mode.")))
+
 (defn tool!
-  "Run `operation` with a JSON request map. Options: :read, :write, :network?, :placeholders,
-   :trusted? (allow approved descriptor environment requests), :timeout-ms (120000), and
-   :max-output-bytes (1048576). Return the reply with string keys."
-  [id operation request {:keys [read write network? placeholders trusted? timeout-ms max-output-bytes]}]
+  "Run `operation` with a JSON request map. Options: :read, :write, :placeholders,
+   :trusted? (allow approved environment and network requests), :timeout-ms (120000), and
+   :max-output-bytes (1048576). For trusted calls, :network is :none (default), :proxy
+   (host install policy), :policy (requires a live :session-token), or :open (host tests only).
+   Return the reply with string keys."
+  [id operation request {:keys [read write network session-token placeholders trusted? timeout-ms
+                                 max-output-bytes]}]
   (let [{:keys [runtime-dir] :as verified}
         (or (descriptor id) (refuse! (str "Register runtime " id " first.")))
 
@@ -436,6 +498,8 @@
     (when-not (and (string? operation) (re-matches #"[a-z][a-z0-9_-]*" operation))
       (refuse! "Use a package tool operation name, not a flag or command."))
     (when-not (map? request) (refuse! "Send one JSON object to the package tool."))
+    (when (jail-native/jailed?)
+      (refuse! "Cannot start the package tool inside an inherited jail."))
     (let [grants
           (when (true? trusted?) (requested-environment verified))
 
@@ -445,9 +509,7 @@
           policy
           {:allow-read read-only
            :deny-write read-only
-           :allow-read-write (mapv grant-path write)
-           :env-removals (:remove grants)
-           :net-enabled? (true? network?)}
+           :allow-read-write (mapv grant-path write)}
 
           argv
           (conj (expand-command verified :package placeholders) operation)
@@ -456,7 +518,15 @@
           (.getBytes (str (wire/json-str request) "\n") StandardCharsets/UTF_8)
 
           {:keys [stdout exit]}
-          (run-tool! argv runtime-dir policy (:environment grants) bytes timeout limit id operation)
+          (with-network-policy (if (true? trusted?) (or network :none) :none) session-token
+            (fn [network-policy]
+              (let [proxy-vars (jail/proxy-env network-policy)]
+                (run-tool! argv runtime-dir
+                           (-> (merge policy (dissoc network-policy :allow-read))
+                               (update :allow-read into (:allow-read network-policy))
+                               (assoc :env-removals (remove proxy-vars (:remove grants))))
+                           (apply dissoc (:environment grants) (keys proxy-vars))
+                           bytes timeout limit id operation))))
 
           reply
           (read-object! stdout

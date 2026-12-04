@@ -334,11 +334,8 @@
         reply (package-tool! id :prepare
                              (assoc request "snapshot" (str snapshot) "out_dir" (str out) "cache_dir" (str cache))
                              {:read [snapshot] :write [out cache] :trusted? trusted?
-                              ;; Keep the existing, explicitly trusted install policy until
-                              ;; the package tool can use a policy proxy.
-                              :network? (and (true? trusted?)
-                                             (contains? #{"proxy" "policy"}
-                                                        (get-in descriptor ["sandbox" "network" "prepare"])))})
+                              :network (some-> (get-in descriptor ["sandbox" "network" "prepare"])
+                                               keyword)})
         payload (wire/json-str (get reply "prepared"))
         reserve? #(contains? host-paths (str/lower-case %))
         artifacts (mapv #(confined-source! out % reserve?) (get reply "artifacts"))]
