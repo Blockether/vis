@@ -23,11 +23,10 @@
             [com.blockether.vis.internal.runtime.guest-render :as render]
             [com.blockether.vis.internal.runtime.guest-ui :as ui]
             [com.blockether.vis.internal.runtime.guest-wait :as guest-wait]
-            [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.workspace.core :as workspace])
-  (:import [java.nio.channels Channels SeekableByteChannel]
-           [java.util Base64]))
+  (:import [java.util Base64]))
 
 (set! *warn-on-reflection* true)
 
@@ -160,43 +159,10 @@
   (when-not (or (nil? millis) (nat-int? millis))
     (fail! "Give a time limit in milliseconds or nil.")))
 
-(defn- remaining-ms
-  [^long started millis]
-  (if (some? millis) (max 0 (- (long millis) (quot (- (System/nanoTime) started) 1000000))) 250))
-
-(defn- check-cancel!
-  [{:keys [cancel-token closed?]}]
-  (when (or (cancellation/cancelled? cancel-token)
-            (some-> closed?
-                    deref))
-    (fail! "The block was cancelled.")))
-
 (defn- wait-task
-  [{:keys [session call] :as ctx} handle & [millis]]
+  [ctx handle & [millis]]
   (validate-timeout! millis)
-  (let [id
-        (task-id! ctx handle)
-
-        started
-        (System/nanoTime)
-
-        opts
-        {:block call :token [call (Object.)] :park settings/*blocking-wall-park*}]
-
-    ;; Poll on the host. A Stop can end the wait even after the guest disconnects.
-    (try (loop []
-
-           (check-cancel! ctx)
-           (let [left
-                 (remaining-ms started millis)
-
-                 result
-                 (task/await! session id (assoc opts :timeout-ms (min 250 left)))]
-
-             (if (and (= :running (:state result)) (pos? left))
-               (recur)
-               (host/task-reply (or result {:state :missing})))))
-         (finally (task/await! session id (assoc opts :leave? true))))))
+  (session-tasks/task-reply (session-tasks/await-task! ctx (task-id! ctx handle) millis)))
 
 (defn- task-result
   [ctx handle & [millis]]
@@ -469,15 +435,6 @@
          {:guest/handler invoke :ext.symbol/fn invoke :ext.symbol/tag tag}
          options))
 
-(defn- read-media-path!
-  [environment path limit probe?]
-  (access/with-regular-file
-    environment path "file-read"
-    (fn [{:keys [^SeekableByteChannel channel verify!]}]
-      (let [data (.readNBytes (Channels/newInputStream channel) (int (if probe? limit (inc limit))))]
-        (verify!)
-        data))))
-
 (def verbs
   "Declarations for the guest operations that are not extension symbols."
   [(verb "guest_media"
@@ -485,7 +442,7 @@
          "Read media fields."
          :internal true
          :handler (fn [{:keys [environment]} rule request]
-                    (ui/media-reply rule (options request) (partial read-media-path! environment))))
+                    (ui/session-media-reply environment rule (options request))))
    (verb "__vis_page_call__"
          :observation {:pos ["request"]}
          "Read the next page, a list of pages, or one text window."

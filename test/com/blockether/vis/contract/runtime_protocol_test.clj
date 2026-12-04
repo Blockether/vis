@@ -34,6 +34,14 @@
               (expect (contains? (set (map :keyword (:errors explanation))) rule) label)
               (expect (seq (document/explain-text explanation value)) label)))))))
 
+(defdescribe session-service-fixtures-test
+             (it "validates the session service values independently of their worker frames"
+                 (let [{:strs [valid invalid]} (fixture "session-services")]
+                   (doseq [[label test-case] valid]
+                     (expect (nil? (explain-case "session-services" test-case)) label))
+                   (doseq [[label test-case] invalid]
+                     (expect (some? (explain-case "session-services" test-case)) label)))))
+
 (defdescribe
   runtime-contract-bounds-test
   (it "limits the number and length of command arguments"

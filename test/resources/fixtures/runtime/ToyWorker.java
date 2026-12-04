@@ -10,6 +10,7 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.zip.ZipInputStream;
 import java.util.regex.Pattern;
 
@@ -336,6 +337,13 @@ public class ToyWorker {
                             case "set": saved = "ChQe"; break;
                             case "set-large": saved = "QUFB".repeat(350_000); break;
                             case "get": result = "\"" + saved + "\""; break;
+                        }
+                        if (source.startsWith("host-call:")) {
+                            var parts = source.split(":", 3);
+                            var payload = new String(Base64.getDecoder().decode(parts[2]), StandardCharsets.UTF_8);
+                            send(out, "{\"id\":" + (++reverseID) + ",\"op\":\"host_call\",\"call\":\""
+                                 + block + "\",\"service\":\"" + parts[1] + "\",\"payload\":" + payload + "}");
+                            result = in.readLine();
                         }
                         if (source.equals("get")) stdout = "restored:" + saved;
                         value = "{\"stdout\":\"" + stdout + "\",\"value\":" + result + ",\"settled\":true}";

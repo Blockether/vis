@@ -926,4 +926,3 @@
         (retire-worker! [_ context]
           (session-tasks/note-prior-shells! (:task-owner context))
           (finish! context :replaced nil)))))
-)

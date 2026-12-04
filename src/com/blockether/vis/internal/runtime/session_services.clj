@@ -10,6 +10,7 @@
             [com.blockether.vis.internal.runtime.guest-discovery :as discovery]
             [com.blockether.vis.internal.runtime.guest-docs :as docs]
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
+            [com.blockether.vis.internal.runtime.session-live :as live]
             [com.blockether.vis.internal.runtime.session-shell :as shell]))
 
 (def ^:private shared-help
@@ -55,6 +56,11 @@
     {:env (env!)}
     (let [source
           (if (string? source) {"path" source} (select-keys source ["base64" "filename" "app"]))
+
+          source
+          (if (= "open" (get-in source ["app" "op"]))
+            (update-in source ["app" "view"] #(if (map? %) (dissoc % "session_id" "session-id") %))
+            source)
 
           reply
           (json/read-json ((attachment-doors "__vis_attach_page__")
@@ -149,7 +155,8 @@
               args)))]
 
     (cond-> (into
-              (into (filterv #(not= "grep" (:id %)) tools) (shell/bindings service env! call))
+              (into (filterv #(not= "grep" (:id %)) tools)
+                    (concat (shell/bindings service env! call) (live/bindings service env!)))
               [(service "fold_session"
                         "Fold completed work. Pass a gist to keep a short summary."
                         ["key"]

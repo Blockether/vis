@@ -1,7 +1,6 @@
 (ns com.blockether.vis.internal.runtime.guest-wait
   "Batch observations of tasks owned by the active session."
-  (:require [com.blockether.vis.internal.config.runtime-settings :as settings]
-            [com.blockether.vis.internal.session.cancellation :as cancellation]
+  (:require [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.task :as task]))
 
 (defn- fail!
@@ -32,30 +31,6 @@
       (fail! "The Task does not belong to this session."))
     (assoc entry :capability cap)))
 
-(defn- observe-first
-  [{:keys [session cancel-token closed? poll-ms] :or {poll-ms 250}} entries millis]
-  (let [ids
-        (mapv :id entries)
-
-        started
-        (System/nanoTime)]
-
-    (loop []
-
-      (when (or (cancellation/cancelled? cancel-token)
-                (some-> closed?
-                        deref))
-        (fail! "RuntimeError" "The block was cancelled."))
-      (let [left
-            (if (some? millis)
-              (max 0 (- millis (quot (- (System/nanoTime) started) 1000000)))
-              poll-ms)
-
-            result
-            (task/await-first! session ids (min poll-ms left) settings/*blocking-wall-park*)]
-
-        (if (and (empty? (:done result)) (seq (:pending result)) (pos? left)) (recur) result)))))
-
 (defn- entries!
   [{:keys [session]} handles]
   (when-not (and (vector? handles) (seq handles))
@@ -71,7 +46,7 @@
   [ctx handles millis]
   (let [entries (entries! ctx handles)]
     (require-bash-timeout! entries millis)
-    (assoc (observe-first ctx entries millis) :entries entries)))
+    (assoc (session-tasks/observe-first! ctx (mapv :id entries) millis) :entries entries)))
 
 (defn wait-first
   "Return the input indices, partitioned by readiness, without reading results."

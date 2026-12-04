@@ -35,6 +35,7 @@
             [ring.util.mime-type :as mime])
   (:import (java.io File)
            (java.nio.channels Channels SeekableByteChannel)
+           (java.nio.charset StandardCharsets)
            (java.nio.file Path)
            (java.util Base64)))
 
@@ -548,6 +549,16 @@
     (reply
       (record-attachment-call kind media-type b64 filename (alength ^bytes data) audience label)
       data)))
+
+(defn record-view-media!
+  "Store checked media bytes or a checked URL. A URL stays a link, not a download."
+  [{:strs [data media_type url]}]
+  (let [source (if url
+                 {"base64" (.encodeToString (Base64/getEncoder)
+                                          (.getBytes (str url "\r\n") StandardCharsets/UTF_8))
+                  "media_type" "text/uri-list"}
+                 {"base64" data "media_type" media_type})]
+    (attach-call (assoc source "audience" "user") (fn [row _] (:id row)))))
 
 (defn- guest-row
   [row]

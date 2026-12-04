@@ -6,8 +6,10 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.view :as view]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.runtime.guest-access :as access]
             [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor])
-  (:import [java.util Base64]))
+  (:import [java.nio.channels Channels SeekableByteChannel]
+           [java.util Base64]))
 
 (defn definitions
   "The definitions in the view schema."
@@ -199,6 +201,22 @@
                      (checked-canvas-picture picture canvas)
                      picture))
        "media" (resolve-source "media" request read-data)))))
+
+(defn- read-media-path!
+  [environment path limit probe?]
+  (access/with-regular-file environment
+                            path
+                            "file-read"
+                            (fn [{:keys [^SeekableByteChannel channel verify!]}]
+                              (let [data (.readNBytes (Channels/newInputStream channel)
+                                                      (int (if probe? limit (inc limit))))]
+                                (verify!)
+                                data))))
+
+(defn session-media-reply
+  "Read media fields with the confined path access of the active session."
+  [environment rule request]
+  (media-reply rule request (partial read-media-path! environment)))
 
 (defn- bounds
   []

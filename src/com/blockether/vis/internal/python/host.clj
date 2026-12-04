@@ -308,32 +308,9 @@
 (def task-reply session-tasks/task-reply)
 
 (defn start-readiness-task!
-  "Expose a host readiness observation as a sandbox Task. Cancellation ends only the observation."
-  [{:keys [on-ready! cancel! end-result validation-events]}]
-  (let [sid (task-session (first *caller*))]
-    (try
-      (let [{:keys [row complete!]}
-            (task/start-manual! sid {:name (if validation-events "View validation" "view.changed()")
-                                     :origin *task-origin*
-                                     :guest-data (if validation-events
-                                                   {:readiness :validation}
-                                                   {:readiness :view :cancel-on-await false})
-                                     :listed? (not validation-events)
-                                     :detachable? false :external-settlement? true}
-                                (fn [_] (cancel!)))]
-        (on-ready! (fn [ready]
-                     (complete! #(if (= "cancelled" ready)
-                                    {:state :cancelled}
-                                    {:state :done
-                                     :value (if validation-events
-                                              (when (= "validation" ready) (validation-events))
-                                              (cond-> {:readiness ready}
-                                                (and (= "closed" ready) end-result (realized? end-result))
-                                                (assoc :result @end-result)))}))))
-        (task/guest-task sid (:id row)))
-      (catch Throwable e
-        (cancel!)
-        (throw e)))))
+  "Expose a host readiness observation as a sandbox Task."
+  [watch]
+  (session-tasks/start-readiness-task! (task-session (first *caller*)) *task-origin* watch))
 
 (defn await-guest-task
   "Wait for an authorized guest Task. The caller supplies its session and block."

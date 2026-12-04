@@ -46,7 +46,7 @@
       (shell/sdk-task-op cap operation {})
 
       "send"
-      (do (shell/sdk-task-op cap operation (select-keys options ["text" "is_enter"])) nil)
+      (shell/sdk-task-op cap operation (select-keys options ["text" "is_enter"]))
 
       (fail! "Unknown bash handle operation."))))
 

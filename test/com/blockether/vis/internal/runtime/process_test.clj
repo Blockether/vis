@@ -2,6 +2,7 @@
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
             [com.blockether.svar.core :as svar]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.paths :as paths]
@@ -10,6 +11,7 @@
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.runtime.session-services :as services]
             [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
@@ -18,7 +20,8 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
-            [lazytest.core :refer [around around-each defdescribe expect it set-ns-context!]]))
+            [lazytest.core :refer [around around-each defdescribe expect it set-ns-context!]])
+  (:import [java.util Base64]))
 
 (set! *warn-on-reflection* true)
 
@@ -158,6 +161,99 @@
                             :digest (get-in environment [:runtime/artifact :digest])}
                            (:package-pin fresh))))
               (finally (fs/delete-tree next-root))))))))
+
+(defn- with-live-worker
+  [f]
+  (let [adapter (adapter!)
+        sid (str (random-uuid))
+        environment (assoc (environment! adapter) :session-id sid)
+        environment (assoc environment :runtime/guest-factory #(runtime/start! adapter {:environment environment}))
+        context (runtime/context environment)
+        call (fn [service payload]
+               (let [body (.encodeToString (Base64/getEncoder) (.getBytes ^String (wire/json-str payload) "UTF-8"))
+                     result (result adapter environment (str "host-call:session." service ":" body))]
+                 (expect (nil? (:error result)) (pr-str (:error result)))
+                 (get-in result [:value "value"])))]
+    (try
+      (runtime/bind-tools! adapter context (services/bindings (constantly environment) [] "toy" nil) [])
+      (f call)
+      (finally (runtime/close! adapter environment)))))
+
+(defn- open-app!
+  [call]
+  (get-in (call "attach" {"source" {"app" {"op" "open"
+                                            "view" {"placement" "attachment" "title" "Example"
+                                                    "nodes" [{"type" "heading" "id" "title" "text" "Before"}]}}}})
+          ["value" "view_id"]))
+
+(defn- app!
+  [call id operation options]
+  (call "app_operation" {"view_id" id "operation" operation "options" options}))
+
+(defdescribe
+  live-services
+  (it "uses the app owner, observes a patch, then settles a second watch on close"
+      (with-live-worker
+        (fn [call]
+          (let [id (open-app! call)
+                watch (app! call id "watch" {})
+                waits #(call "task_wait" {"mode" "one" "handles" [%] "timeout_ms" 0})
+                known #(call "task_operation" {"operation" "snapshot" "handle" %})
+                events #(app! call id "events" {"public_only" true})]
+            (expect (string? id))
+            (expect (document/valid-json? "session-services" "handle" watch) (pr-str watch))
+            (let [answer (events)]
+              (expect (document/valid-json? "session-services" "app_events_reply" answer) (pr-str answer))
+              (expect (= [] (get answer "events")) (pr-str answer)))
+            (expect (= "running" (get (known watch) "state")))
+            (expect (= "ValueError"
+                       (get-in (known (assoc watch "token" "stale")) ["__vis_file_error__" "kind"])))
+            (let [cancelled (app! call id "watch" {})]
+              (expect (true? (call "task_operation" {"operation" "cancel" "handle" cancelled})))
+              (expect (= "cancelled" (get-in (waits cancelled) ["outcomes" 0 "state"]))))
+            (expect (= [0] (get (waits watch) "pending")))
+            (expect (= "ValueError"
+                       (get-in (app! call id "events" {"timeout_ms" 100}) ["__vis_file_error__" "kind"])))
+            (with-live-worker
+              (fn [other]
+                (expect (= "ValueError" (get-in (app! other id "events" {}) ["__vis_file_error__" "kind"])))
+                (expect (= "ValueError" (get-in (other "task_operation" {"operation" "snapshot" "handle" watch})
+                                                ["__vis_file_error__" "kind"])))))
+            (let [patched (app! call id "patch" {"patch" {"ops" [{"op" "set" "node_id" "title" "text" "After"}]}})
+                  second-watch (app! call id "watch" {"after_seq" (get patched "seq")})
+                  mixed (call "task_wait" {"mode" "first" "handles" [second-watch watch] "timeout_ms" 0})
+                  closed (app! call id "close" {"ending" {"reason" "completed" "summary" "Done"}})]
+              (expect (document/valid-json? "session-services" "app_write_reply" patched) (pr-str patched))
+              (expect (document/valid-json? "session-services" "task_wait_reply" mixed) (pr-str mixed))
+              (expect (= 1 (get patched "seq")))
+              (expect (= [1] (get mixed "done")))
+              (expect (= [0] (get mixed "pending")))
+              (expect (= "done" (get-in mixed ["outcomes" 0 "state"])))
+              (expect (false? (get closed "is_open")))
+              (expect (= "closed" (get-in (waits second-watch) ["outcomes" 0 "value" "readiness"])))
+              (expect (false? (get (events) "is_open")))
+              (let [closed-watch (app! call id "watch" {})]
+                (expect (= "Done" (get-in (waits closed-watch) ["outcomes" 0 "value" "result" "summary"]))))
+              (expect (false? (get (app! call id "patch" {"patch" {"ops" [{"op" "set" "node_id" "title" "text" "Denied"}]}})
+                                   "is_open"))))))))
+  (it "returns an attachment ID for local media and admits a URL without a host fetch"
+      (with-live-worker
+        (fn [call]
+          (let [media #(call "view_media" {"operation" %1 "request" %2})
+                b64 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0ioAAAAASUVORK5CYII="
+                picture (media "picture" {"base64" b64})
+                url "https://example.test/clip.mp4"]
+            (expect (document/valid-json? "session-services" "view_media_reply" picture) (pr-str picture))
+            (expect (string? (get picture "attachment_id")))
+            (expect (= 1 (get-in picture ["fields" "width"])))
+            (expect (= {"fields" {"media_type" "image/png"}}
+                       (media "picture" {"base64" b64 "type_only" true})))
+            (let [remote (media "media" {"kind" "video" "url" url})]
+              (expect (= {"kind" "video" "url" url} (get remote "fields")))
+              (expect (string? (get remote "attachment_id"))))
+            (expect (= "ValueError" (get-in (media "media" {"kind" "video" "url" "file:///outside.mp4"})
+                                            ["__vis_file_error__" "kind"])))
+            (expect (map? (get (media "picture" {"path" "/etc/passwd"}) "__vis_file_error__"))))))))
 
 (defdescribe
   root-slots

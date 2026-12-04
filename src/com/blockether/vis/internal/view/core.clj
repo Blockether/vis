@@ -6238,7 +6238,10 @@
     (binding [*live-owner* nil]
       (recorded-app! view-id)
       (app-only! view-id "watch")
-      (watch-live! view-id opts))))
+      (let [{:keys [cell] :as watch} (watch-live! view-id opts)]
+        (if (or cell (:validation? opts))
+          watch
+          (assoc watch :end-result (doto (promise) (deliver (:result (live-ended view-id))))))))))
 
 (defn app-watch!
   "Register a sandbox app watch with the same ownership checks as [[app-json!]]."
