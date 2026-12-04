@@ -129,7 +129,7 @@
             env {:python-context-retired-atom (atom false)}
             interrupt! python-env/interrupt-guest!]
         (with-redefs-fn
-          {#'rt/await-wall (fn [_ _ timeout] (await-gate before-tag) timeout)
+          {#'rt/await-wall (fn [_ _ timeout _] (await-gate before-tag) timeout)
            #'python-env/worker-of (constantly ::peer)
            #'python-env/run-python-block
            (fn [& _]
@@ -227,7 +227,7 @@
             renew! python-env/renew-python-sandbox!]
         @old
         (with-redefs-fn
-          {#'rt/await-wall (fn [execution _ timeout] (await-gate execution) timeout)
+          {#'rt/await-wall (fn [execution _ timeout _] (await-gate execution) timeout)
            #'python-env/run-python-block (constantly {})
            #'python-exec/interrupt-block! (fn [& _] (reset! retired true))
            #'python-env/dispose-python-context! (constantly nil)
@@ -247,7 +247,7 @@
             env {:python-sandbox-factory (constantly (delay :replacement))
                  :python-context-retired-atom (atom false)}]
         (with-redefs-fn
-          {#'rt/await-wall (fn [execution _ timeout] (await-gate execution) timeout)
+          {#'rt/await-wall (fn [execution _ timeout _] (await-gate execution) timeout)
            #'python-env/run-python-block (constantly {})
            #'python-exec/interrupt-block! (constantly nil)}
           (fn []

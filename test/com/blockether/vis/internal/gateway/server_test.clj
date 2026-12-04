@@ -61,7 +61,7 @@
     [com.blockether.vis.internal.provider.service :as providers]
     [com.blockether.vis.internal.gateway.resources :as resources]
     [com.blockether.vis.internal.python.extensions :as python-extensions]
-    [com.blockether.vis.internal.channel.slash :as slash]
+    [com.blockether.vis.internal.runtime.maintenance :as maintenance]
     [com.blockether.vis.internal.workspace.core :as workspace]
     [com.blockether.vis.test-temp :as test-temp]
     [com.blockether.vis.internal.channel.file-picker :as file-picker]
@@ -2367,62 +2367,52 @@
                       (expect (= sid actual-sid))
                       {"root" root})
 
-                    python-extensions/ensure-python-extensions-loaded!
-                    (fn []
-                      (swap! loads inc)
-                      {:loaded 0 :failed 0 :changed? false})
+                    state/session-runtime-id
+                    (constantly "python")
 
-                    slash/slash-palette
-                    (fn [channel extra]
-                      (reset! seen [channel extra (.getPath (workspace/cwd))])
-                      (conj (vec extra) {:name "/rename" :doc "Rename"}))]
+                    maintenance/invoke!
+                    (fn [service]
+                      (expect (= :load-catalog service))
+                      (swap! loads inc)
+                      (reset! seen (.getPath (workspace/cwd))))
+
+                    extension/registered-extensions
+                    (constantly [{:ext/slash-commands [{:slash/name "test-command" :slash/doc "Probe."}]}])]
 
         (let [response
               (#'sessions-api/slashes-handler {:path-params {:sid (str sid)}})
 
               body
-              (wire/parse-json (:body response))]
+              (wire/parse-json (:body response))
+
+              commands
+              (mapv #(get % "name") (get body "commands"))]
 
           (expect (= 200 (:status response)))
           (expect (= 1 @loads))
-          (expect (= :web (first @seen)))
-          (expect (= ["/help" "/new-session" "/sessions"] (mapv :name (second @seen))))
-          (expect (= (.getCanonicalPath (io/file root)) (nth @seen 2)))
-          (expect (some #(= "/rename" (get % "name")) (get body "commands"))))))))
+          (expect (= ["/help" "/new-session" "/sessions"] (subvec commands 0 3)))
+          (expect (= (.getCanonicalPath (io/file root)) @seen))
+          (expect (some #{"/test-command"} commands)))))))
 
 ;; Regression, Vis session ae259fdd-2712-4591-8f12-e1cdff30b208: gateway startup
 ;; loaded Python before listening, while the TUI separately loaded the same files.
 (defdescribe slashes-handler-loads-python-on-demand-for-the-tui
-             (it "slashes handler loads python on demand for the tui"
-                 (let [sid
-                       (java.util.UUID/randomUUID)
-
-                       calls
-                       (atom [])]
-
-                   (with-redefs [state/session-workspace-info
-                                 (constantly {"root" "/tmp/vis-tui-project"})
-
-                                 python-extensions/ensure-python-extensions-loaded!
-                                 (fn []
-                                   (swap! calls conj :python)
-                                   {:loaded 1 :failed 0 :changed? true})
-
-                                 slash/slash-palette
-                                 (fn [channel extra]
-                                   (swap! calls conj [:palette channel extra])
-                                   [{:name "/python-echo" :doc "Echo"}])]
-
-                     (let [response
-                           (#'sessions-api/slashes-handler
-                            {:path-params {:sid (str sid)} :query-params {"channel" "tui"}})
-
-                           body
-                           (wire/parse-json (:body response))]
-
-                       (expect (= 200 (:status response)))
-                       (expect (= [:python [:palette :tui nil]] @calls))
-                       (expect (= "/python-echo" (get-in body ["commands" 0 "name"]))))))))
+  (it "slashes handler loads python on demand for the tui"
+      (let [sid (random-uuid)
+            catalog (atom [])]
+        (with-redefs [state/session-workspace-info (constantly {"root" "/tmp/vis-tui-project"})
+                      state/session-runtime-id (constantly "python")
+                      maintenance/invoke! (fn [service]
+                                            (expect (= :load-catalog service))
+                                            (reset! catalog
+                                                    [{:ext/slash-commands
+                                                      [{:slash/name "python-echo" :slash/doc "Echo"}]}]))
+                      extension/registered-extensions #(deref catalog)]
+          (let [response (#'sessions-api/slashes-handler
+                           {:path-params {:sid (str sid)} :query-params {"channel" "tui"}})
+                body (wire/parse-json (:body response))]
+            (expect (= 200 (:status response)))
+            (expect (= "/python-echo" (get-in body ["commands" 0 "name"]))))))))
 
 (defdescribe
   babashka-command-catalog-test
