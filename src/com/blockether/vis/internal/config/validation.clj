@@ -341,19 +341,28 @@
   [entry]
   (false? (get entry "search")))
 
+(defn- host-os-token
+  "The `when.os` token for the `os.name` value `n`, lower-cased."
+  [^String n]
+  (cond (str/includes? n "mac") "macos"
+        (str/includes? n "win") "windows"
+        (str/includes? n "linux") (if (try (str/includes? (str/lower-case (slurp "/proc/version"))
+                                                          "microsoft")
+                                           (catch Throwable _ false))
+                                    "wsl"
+                                    "linux")
+        :else "unknown"))
+
+(def ^:private host-os*
+  ;; The platform cannot change while this process lives, and `mount-env` runs on
+  ;; every config validation and keychain resolution.
+  (delay (host-os-token (str/lower-case (str (System/getProperty "os.name"))))))
+
 (defn host-os
   "This host's `when.os` token: `macos`, `windows`, `wsl` (Linux under WSL),
-   `linux`, or `unknown` when the platform can't be identified."
+   `linux`, or `unknown` when the platform can't be identified. Resolved once."
   []
-  (let [n (str/lower-case (str (System/getProperty "os.name")))]
-    (cond (str/includes? n "mac") "macos"
-          (str/includes? n "win") "windows"
-          (str/includes? n "linux") (if (try (str/includes? (str/lower-case (slurp "/proc/version"))
-                                                            "microsoft")
-                                             (catch Throwable _ false))
-                                      "wsl"
-                                      "linux")
-          :else "unknown")))
+  @host-os*)
 
 (defn- path-present?
   [p]

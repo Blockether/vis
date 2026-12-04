@@ -642,3 +642,16 @@
                          (assoc-in config ["providers" 0 "models" 0 field] value)))))
         (expect (not (config-validation/valid?
                        (assoc-in config ["providers" 0 "model_metadata" "api_key"] "test")))))))
+
+(defdescribe
+  host-os-is-resolved-once
+  ;; PM-11: every config validation and keychain resolution slurped /proc/version again.
+  (it "names each platform from its os.name value"
+      (doseq [[os-name token] [["Mac OS X" "macos"]
+                               ["Windows 11" "windows"]
+                               ["Linux" "linux"]
+                               ["Plan 9" "unknown"]]]
+        (expect (= token (#'config-validation/host-os-token (str/lower-case os-name))))))
+  (it "answers the platform of this process"
+      (expect (contains? #{"macos" "windows" "wsl" "linux" "unknown"}
+                         (config-validation/host-os)))))
