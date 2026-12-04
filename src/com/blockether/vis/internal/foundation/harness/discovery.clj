@@ -665,32 +665,61 @@
   [skill]
   (when-not (= :vis-package (:tool skill)) (if (:project-root skill) "project" "global")))
 
+(defn- enabled-packages
+  "The names of the registered extensions that are not Off, read ONCE for a whole
+   list of skills: a packaged skill follows its extension, and asking each skill its
+   own way scanned every extension per skill."
+  [env live]
+  (into #{}
+        (comp (remove #(= "off" (scoped/engine-mode env % live)))
+              (map :ext/name))
+        (extension/registered-extensions)))
+
+(defn- skill-enabled*?
+  "[[skill-enabled?]] with the extensions' modes already read into `packages`."
+  [env skill live packages]
+  (cond (some->> (skill-source skill)
+                 (scoped/source-enabled? env)
+                 not)
+        false
+        (own-setting? skill) (scoped/resource-enabled? env :skills (:name skill) live)
+        :else (contains? packages (get-in skill [:package :name]))))
+
 (defn skill-enabled?
   "Live gate for one discovered skill. A skill from a configuration tier that the
    session does not read is off. A skill without its own switch follows its
    extension: Off removes it, Auto and On keep it. Pass a delay of
-   [[scoped/live-values]] when checking several skills."
+   [[scoped/live-values]] when checking several skills; [[skills]] reads the
+   extensions' modes once for the whole list."
   ([env skill] (skill-enabled? env skill nil))
   ([env skill live]
-   (cond (some->> (skill-source skill)
-                  (scoped/source-enabled? env)
-                  not)
-         false
-         (own-setting? skill) (scoped/resource-enabled? env :skills (:name skill) live)
-         :else (let [owner (get-in skill [:package :name])]
-                 (boolean (some #(and (= owner (:ext/name %))
-                                      (not= "off" (scoped/engine-mode env % live)))
-                                (extension/registered-extensions)))))))
+   (if (own-setting? skill)
+     (skill-enabled*? env skill live nil)
+     (skill-enabled*? env skill live (enabled-packages env live)))))
+
+(defonce ^:private registered-skills
+  ;; `{:skills <the discovered list> :names [...]}`. The corpus asks `skills` on
+  ;; every `doc()` and `apropos()`, and each ask re-registered a toggle per skill
+  ;; although a registration is idempotent. One registration per discovered list:
+  ;; `ensure!` hands back the same list until a file changes, and a `/reload`
+  ;; builds a new one.
+  (atom nil))
+
+(defn- register-skills!
+  "Register the switch of each skill that has one, once per discovered list."
+  [skills]
+  (let [{registered :skills} @registered-skills]
+    (when-not (identical? skills registered)
+      (run! #(scoped/register-resource! :skills %) (into [] (comp (filter own-setting?) (map :name)) skills))
+      (reset! registered-skills {:skills skills})))
+  skills)
 
 (defn all-skills
   "Discovered skills before availability filtering. Registers each skill's switch.
    Use `:global` to exclude project skills before names are deduplicated."
   ([] (all-skills :project))
   ([scope]
-   (let [skills (if (= :global scope) (global-skills) (:skills (ensure!)))]
-     (doseq [skill (filter own-setting? skills)]
-       (scoped/register-resource! :skills (:name skill)))
-     skills)))
+   (register-skills! (if (= :global scope) (global-skills) (:skills (ensure!))))))
 
 (defn skills
   "Only skills available to this callback's session, including exact-name doc reads."
@@ -702,8 +731,11 @@
         (all-skills)
 
         live
-        (delay (scoped/live-values env))]
+        (delay (scoped/live-values env))
 
-    (filterv #(skill-enabled? env % live) skills)))
+        packages
+        (delay (enabled-packages env live))]
+
+    (filterv #(skill-enabled*? env % live @packages) skills)))
 
 (defn commands [] (:commands (ensure!)))

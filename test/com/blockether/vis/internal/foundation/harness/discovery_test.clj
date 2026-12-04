@@ -1,5 +1,7 @@
 (ns com.blockether.vis.internal.foundation.harness.discovery-test
   (:require [clojure.java.io :as io]
+            [com.blockether.vis.internal.config.scoped :as scoped]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.harness.discovery :as d]
             [com.blockether.vis.internal.workspace.git :as git]
             [com.blockether.vis.internal.workspace.core :as workspace]
@@ -443,6 +445,62 @@
                (expect (not (contains? review :settings?)))
                (expect (d/own-setting? review)))
              (finally (run! #(.delete ^java.io.File %) (reverse (file-seq snapshot))))))))
+
+(defdescribe
+  skill-toggle-registration-test
+  "The corpus asks for the skills on every `doc()` and `apropos()`, and each ask
+   registered a switch per skill again. A registration is idempotent, so that was
+   pure work on the hot path: it is now one registration per discovered list."
+  (let [skills [{:name "alpha" :description "A." :body "Body."}
+                {:name "beta" :description "B." :body "Body." :settings? false}]
+        register (fn [calls f]
+                   (fn [kind name]
+                     (swap! calls conj [kind name])
+                     (f kind name)))]
+    (it "registers each switch that a skill owns once per discovered list"
+        (let [calls (atom [])
+              real scoped/register-resource!]
+          (with-redefs-fn {#'d/ensure! (fn [] {:skills skills})
+                           #'scoped/register-resource! (register calls real)}
+            (fn []
+              (expect (= skills (d/all-skills)))
+              (expect (= skills (d/all-skills)))
+              ;; One call for `alpha`, the only skill with its own switch.
+              (expect (= [[:skills "alpha"]] @calls)))))
+    (it "registers again when discovery hands back a new list, as a reload does"
+        (let [calls (atom [])
+              real scoped/register-resource!
+              lists (atom skills)]
+          (with-redefs-fn {#'d/ensure! (fn [] {:skills @lists})
+                           #'scoped/register-resource! (register calls real)}
+            (fn []
+              (d/all-skills)
+              (reset! lists (into [] (map identity) skills))
+              (d/all-skills)
+              (expect (= 2 (count @calls))))))))))
+
+(defdescribe
+  skill-extension-mode-test
+  "A packaged skill follows its extension's Auto/On/Off, and that answer was read
+   per skill: one scan of every registered extension per packaged skill, on every
+   `apropos`."
+  (it "reads the extensions' modes once for a whole list of skills"
+      (let [modes (atom 0)
+            packaged (fn [nm] {:name nm
+                               :description "Packaged."
+                               :body "Body."
+                               :settings? false
+                               :tool :vis-package
+                               :package {:name "vis-ext"}})
+            registry [{:ext/name "vis-ext" :ext/engine {}} {:ext/name "other-ext"}]]
+        (with-redefs-fn {#'d/ensure! (fn [] {:skills [(packaged "a") (packaged "b") (packaged "c")]})
+                         #'extension/registered-extensions (fn [] registry)
+                         #'scoped/engine-mode (fn [& _] (swap! modes inc) "auto")}
+          (fn []
+            (binding [extension/*current-environment* {}]
+              (expect (= ["a" "b" "c"] (mapv :name (d/skills))))
+              ;; One read per registered extension, not per skill.
+              (expect (= 2 @modes))))))))
 
 (defdescribe config-source-skill-test
              (it "maps a skill file to its configuration tier"
