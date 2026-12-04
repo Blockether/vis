@@ -247,7 +247,7 @@
                   (expect (= "vis.yml" (get result "saved_config")))
                   (expect (= ["vis-greeter" {"source" (.getPath source)}] @declaration)))
                 (expect (= ["1.0.0"] (mapv #(get % "version") (install/installed "babashka" target))))
-                (expect (= ["9.0.0"] (mapv #(get % "version") (install/installed "python" target))))
+                (expect (empty? (install/installed "python" target)))
                 (expect (= ["current"] (mapv #(get % "status") (install/sync! "babashka" {:trust true}))))
                 (#'install/delete-tree! (.toPath (io/file (paths/extension-approvals-dir))))
                 (expect (= ["would-update"] (mapv #(get % "status") (install/sync! "babashka" {:dry-run true}))))
