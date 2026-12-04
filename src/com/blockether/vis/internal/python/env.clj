@@ -2593,11 +2593,23 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
       (throw (checkpoint/snapshot-fault :incompatible-source)))
     manifest))
 
+(defn- guest-error-type
+  "The Python exception type in the text of a guest failure, or nil."
+  [^Throwable t]
+  (some->> (ex-message t) (re-find #"^vis-python: ([A-Za-z_][\w.]*)(?::|$)") second))
+
 (defn- snapshot-guest-value [session expr]
   (let [pending (future
                   (try
                     (or (read-json (py-run session expr)) :invalid-snapshot-reply)
-                    (catch Throwable _ :snapshot-guest-error)))
+                    (catch Throwable t
+                      ;; Guest exception text can include session data. Log only the classes.
+                      (tel/log! {:level :warn
+                                 :id ::snapshot-guest-failed
+                                 :data {:error-class (.getName (class t))
+                                        :error-type (:type (ex-data t))
+                                        :guest-type (guest-error-type t)}})
+                      :snapshot-guest-error)))
         value (deref pending (long guest-budget-ms) :snapshot-guest-timeout)]
     (if (keyword? value)
       (throw (checkpoint/snapshot-fault value))

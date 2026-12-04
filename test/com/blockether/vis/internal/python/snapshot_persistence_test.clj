@@ -189,6 +189,22 @@
         (expect (some? (:revision receipt)))
         (expect (old-revision? (read-back! "budget" "restore-budget" (constantly nil))))))
 
+  (it "logs the class of a guest snapshot failure, not its text"
+      (save! "guest-error" "old")
+      (let [signals (atom [])
+            receipt (tel/with-handler ::guest-error-test (fn [signal] (swap! signals conj signal)) {:async? false}
+                      (with-redefs-fn {#'env/guest-value (capture "new")
+                                       #'env/py-run (fn [_ _]
+                                                      (throw (ex-info "vis-python: RecursionError: secret 42"
+                                                                      {:type :vis/python-worker})))}
+                        #(env/checkpoint-session-turn! "guest-error-worker" "guest-error" "turn")))]
+        (expect (= :failed (:status receipt)))
+        (expect (= [{:error-class "clojure.lang.ExceptionInfo" :error-type :vis/python-worker
+                     :guest-type "RecursionError"}]
+                   (mapv :data (filter #(= ::env/snapshot-guest-failed (:id %)) @signals))))
+        (expect (not-any? #(str/includes? (pr-str (:data %)) "secret") @signals))
+        (expect (old-revision? (read-back! "guest-error" "restore-guest-error" (constantly nil))))))
+
   (it "publishes a partial revision for an invalid module after a successful block"
       (let [sid "one-bad-value"]
         (tpc/with-own [ctx {} nil {:worker? false}]
