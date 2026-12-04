@@ -2477,7 +2477,8 @@
         stable-prompt-messages
         (do
           ;; The first prompt must describe the tools that the session bound.
-          (when (:runtime/guest environment) (runtime/context environment))
+          (when (and (:runtime/guest environment) (runtime/enterable? environment))
+            (runtime/context environment))
           (stable-prompt-messages-for static-context-str))
 
         ;; Image attachments: paths of readable image files mentioned in the
