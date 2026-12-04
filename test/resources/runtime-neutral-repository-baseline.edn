@@ -1,4 +1,4 @@
-{:total 8104
+{:total 8079
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -135,7 +135,6 @@
   "SECURITY.md" 1
   "apps/vis-companion-relay/README.md" 1
   "apps/vis-companion-relay/package-lock.json" 1
-  "apps/vis-companion/CHANGELOG.md" 19
   "apps/vis-companion/native/shortcuts/scripts/sdk_parity.py" 2
   "apps/vis-companion/scripts/session-bundle.test.mjs" 1
   "apps/vis-companion/src/components/ActivityPanel.stories.tsx" 2
@@ -223,7 +222,6 @@
   "apps/vis-tui/test/com/blockether/vis/tui/screen_test.clj" 15
   "apps/vis-tui/test/com/blockether/vis/tui/settings_test.clj" 5
   "apps/vis-tui/test/com/blockether/vis/tui/shell_gallery_test.clj" 1
-  "audit/SECURITY-FINDINGS.md" 6
   "bench/introspection/README.md" 10
   "bench/introspection/measure_static.py" 2
   "bench/introspection/tasks/introspection-council-attribution/task.toml" 1
