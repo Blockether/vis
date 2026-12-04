@@ -1,6 +1,6 @@
 (ns com.blockether.vis.internal.gateway.response-schema-test
   "Real gateway answers match the response schema that their route declares (#487)."
-  (:require [com.blockether.vis.runtime-fixture :as runtime-fixture]
+  (:require [com.blockether.vis.test-session :as session]
             [lazytest.core :refer [defdescribe expect it throws?]]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway-contract]
@@ -18,13 +18,7 @@
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.loop.environment :as environment]
-            [com.blockether.vis.internal.runtime.activation :as activation]
-            [com.blockether.vis.internal.runtime.artifact :as artifact]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
-            [com.blockether.vis.internal.runtime.python :as python]
             [com.blockether.vis.internal.session.agents :as agents]
-            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
-            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.persistance.core :as persistance]
@@ -676,49 +670,43 @@
                   (expect (document/valid-json? "gateway" "session_block" (:body run)))))))
           (finally (sqlite/db-close! store))))))
 
-(defdescribe direct-babashka-run-test
-  (let [archive (runtime-fixture/archive "babashka")]
-    (when archive
-      (it "runs blocks in the pinned Babashka worker before the first turn"
-          (let [dir (.toFile (java.nio.file.Files/createTempDirectory
-                              "vis-run-route-" (make-array java.nio.file.attribute.FileAttribute 0)))
-                store (io/file dir "store")
-                router (svar/make-router [{:id :lmstudio :api-key "test"
-                                           :base-url "http://127.0.0.1:1234/v1"
-                                           :models [{:name "model"}]}])
-                id (atom nil)]
-            (binding [activation/*boot-view* (atom nil)
-                      session-runtime/*adapters* (atom {"python" python/adapter})]
-              (try
-                (io/copy archive (io/file dir "babashka.tar.gz"))
-                (spit (io/file dir "catalog")
-                      (str "babashka " (util/sha256-hex (java.nio.file.Files/readAllBytes (.toPath archive))) "\n"))
-                (activation/activate! dir {"babashka" babashka/adapter} store)
-                (let [env (environment/create-environment router {:runtime-id "babashka"
-                                                                  :db (.getPath (io/file dir "sessions.db"))})
-                      sid (reset! id (:session-id env))
-                      handler (app)
-                      post! #(call handler :post (str "/v1/sessions/" sid "/run") {:code %})]
-                  (environment/cache-env! sid env)
-                  (binding [lp/*local-host-environment* env]
-                    (expect (= 200 (:status (post! "(def answer 42)"))))
-                    (let [{:keys [status body]} (post! "(println answer)")]
-                      (expect (= 200 status))
-                      (expect (= {"result" "42" "is_error" false} (update body "result" str/trim)))
-                      (expect (document/valid-json? "gateway" "session_block" body)))
-                    (let [{:keys [status body]} (post! "(throw (ex-info \"Block failed\" {}))")]
-                      (expect (= 200 status))
-                      (expect (true? (get body "is_error")))
-                      (expect (str/includes? (get body "result") "Block failed"))
-                      (expect (document/valid-json? "gateway" "session_block" body)))
-                    (expect (empty? (persistance/db-list-session-turns-meta (:db-info env) sid)))))
-                (finally
-                  (when @id
-                    (lp/close! @id)
-                    (checkpoint/delete-tree! (checkpoint/snapshot-dir @id)))
-                  (doseq [ref (vals (:active @activation/*boot-view*))]
-                    (artifact/release! store ref))
-                  (checkpoint/delete-tree! dir)))))))))
+(defdescribe direct-package-run-test
+             {:context session/contexts}
+             (it
+               "runs blocks in the pinned package worker before the first turn"
+               (let [router
+                     (svar/make-router [{:id :lmstudio
+                                         :api-key "test"
+                                         :base-url "http://127.0.0.1:1234/v1"
+                                         :models [{:name "model"}]}])
+
+                     env
+                     (session/create-environment router {:db :memory})
+
+                     sid
+                     (:session-id env)
+
+                     handler
+                     (app)
+
+                     post!
+                     #(call handler :post (str "/v1/sessions/" sid "/run") {:code %})]
+
+                 (try (environment/cache-env! sid env)
+                      (binding [lp/*local-host-environment* env]
+                        (expect (= 200 (:status (post! "set"))))
+                        (let [{:keys [status body]} (post! "get")]
+                          (expect (= 200 status))
+                          (expect (= {"result" "restored:ChQe" "is_error" false} body))
+                          (expect (document/valid-json? "gateway" "session_block" body)))
+                        (let [{:keys [status body]} (post! "fail")]
+                          (expect (= 200 status))
+                          (expect (true? (get body "is_error")))
+                          (expect (str/includes? (get body "result") "Block failed"))
+                          (expect (document/valid-json? "gateway" "session_block" body)))
+                        (expect (empty? (persistance/db-list-session-turns-meta (:db-info env)
+                                                                                sid))))
+                      (finally (lp/close! sid))))))
 
 (defdescribe
   session-prompt-route-test

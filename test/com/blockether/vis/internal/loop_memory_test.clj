@@ -8,7 +8,11 @@
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.attachment.storage :as storage]
             [com.blockether.vis.internal.attachment.core :as attachments]
-            [lazytest.core :refer [defdescribe it expect]]))
+            [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.test-session :as session]
+            [lazytest.core :refer [defdescribe it expect]])
+  (:import [java.util Base64]))
 
 (defn- by-turn-id
   "A `db-read-session-turns` stub built from a stub that reads one turn."
@@ -273,6 +277,7 @@
 
 (defdescribe
   active-fold-memory-test
+  {:context session/contexts}
   (it
     "releases folded active carry before the next request while disk trace and DB stay exact"
     (let [router
@@ -282,7 +287,7 @@
                               :models [{:name "model" :input-limit 1000000}]}])
 
           env
-          (loop-env/create-environment router {:db :memory})
+          (session/create-environment router {:db :memory})
 
           store
           (:db-info env)
@@ -333,10 +338,15 @@
                                        code
                                        (case i
                                          1
-                                         "print('large-payload-' * 10000)"
+                                         "write-payload"
 
                                          2
-                                         "fold_session('-t1/i1', 'settled output')"
+                                         (str "host-call:session.fold_session:"
+                                              (.encodeToString (Base64/getEncoder)
+                                                               (util/utf8 (wire/json-str
+                                                                            {"key" "-t1/i1"
+                                                                             "gist"
+                                                                             "settled output"}))))
 
                                          nil)]
 
@@ -346,9 +356,7 @@
                                            :tokens {}}
                                           (if code
                                             {:stop-reason :tool-calls
-                                             :tool-calls [{:id (str "call-" i)
-                                                           :name "py3"
-                                                           :input {:code code}}]}
+                                             :tool-calls [(session/tool-call (str "call-" i) code)]}
                                             {:stop-reason :end :tool-calls [] :content "done"}))))}
                 #(iteration/iteration-loop env "fold large output" {:session-turn-id tid}))
 
@@ -359,7 +367,9 @@
               (get-in result [:trace 0 :blocks 0 :stdout])]
 
           (expect (= 3 @requests))
-          (expect (and (seq @carry-verdicts) (every? true? @carry-verdicts)))
+          (expect (and (seq @carry-verdicts) (every? true? @carry-verdicts))
+                  (pr-str (mapv #(select-keys % [:error :result :snapshot])
+                                (get-in result [:trace 1 :blocks]))))
           (expect (and (= 2 (count @offsets)) (every? integer? @offsets)))
           (expect (= (str (apply str (repeat 10000 "large-payload-")) "\n") stdout))
           (expect (= stdout (get-in persisted [0 :forms 0 :stdout]))))

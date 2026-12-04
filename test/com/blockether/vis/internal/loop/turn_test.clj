@@ -7,7 +7,10 @@
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [com.blockether.vis.test-session :as session]
+            [lazytest.core :refer [defdescribe expect it set-ns-context!]]))
+
+(set-ns-context! session/contexts)
 
 ;; User report: a stored team card showed its leader with 0 s. The iteration loop returns no
 ;; `:duration-ms`, so every finished turn stored `duration_ms` 0.
@@ -21,7 +24,7 @@
                                 :models [{:name "model"}]}])
 
             environment
-            (loop-env/create-environment router {:db :memory})
+            (session/create-environment router {:db :memory})
 
             db
             (:db-info environment)]
@@ -44,7 +47,7 @@
 (defdescribe
   council-turn-title-test
   (it "keeps an untitled session until a user sends a request"
-      (let [environment (loop-env/create-environment ::router {:db :memory})
+      (let [environment (session/create-environment ::router {:db :memory})
             db (:db-info environment)
             sid (:session-id environment)
             title #(:title (persistance/db-get-session db sid))
@@ -74,7 +77,7 @@
   (it
     "runs the callback instead of the model and stores its outcome"
     (let [environment
-          (loop-env/create-environment ::router {:db :memory})
+          (session/create-environment ::router {:db :memory})
 
           payloads
           (atom [])
@@ -119,7 +122,7 @@
                (expect (= "The lake is down." (get-in stored [:error "message"])))))
            (finally (loop-env/dispose-environment! environment)))))
   (it "fails the turn when the callback throws, ends late or is not declared"
-      (let [environment (loop-env/create-environment ::router {:db :memory})]
+      (let [environment (session/create-environment ::router {:db :memory})]
         (swap! (:extensions environment) conj
           {:ext/name "iceberg"
            :ext/description "Lake upload."
@@ -143,7 +146,7 @@
   ;; The gateway gives the real failure through `:prepare-result`, before the turn is stored.
   (it "stores the result that the gateway prepares"
       (let [environment
-            (loop-env/create-environment ::router {:db :memory})
+            (session/create-environment ::router {:db :memory})
 
             block
             {"type" "error" "code" "command_stalled" "message" "The command did not end."}]
@@ -180,7 +183,7 @@
   (it
     "stops the callback and stores a cancelled turn when the turn is cancelled"
     (let [environment
-          (loop-env/create-environment ::router {:db :memory})
+          (session/create-environment ::router {:db :memory})
 
           token
           (cancellation/cancellation-token)
@@ -232,7 +235,7 @@
                                 :models [{:name "model"}]}])
 
             environment
-            (loop-env/create-environment router {:db :memory})
+            (session/create-environment router {:db :memory})
 
             requests
             (atom 0)]
@@ -243,9 +246,7 @@
                                                   (when (> (swap! requests inc) 10)
                                                     (throw (AssertionError. "The turn loops")))
                                                   {:stop-reason :tool-calls
-                                                   :tool-calls [{:id "step"
-                                                                 :name "py3"
-                                                                 :input {:code "print('step')"}}]})]
+                                                   :tool-calls [(session/tool-call "step" "step")]})]
                      (turn/run-turn! environment "do the work" {}))]
 
                (expect (= 3 @requests))

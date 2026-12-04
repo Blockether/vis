@@ -315,6 +315,7 @@ public class ToyWorker {
         testBoundary(root, scratch);
         var mismatch = Files.exists(root.resolve("mismatch"));
         var evalPark = Files.exists(root.resolve("eval-park"));
+        var sessionServices = Files.exists(root.resolve("session-services"));
         try (var socket = SocketChannel.open(StandardProtocolFamily.UNIX)) {
             socket.connect(UnixDomainSocketAddress.of(args[0]));
             var in = new BufferedReader(new InputStreamReader(Channels.newInputStream(socket), StandardCharsets.UTF_8));
@@ -336,7 +337,8 @@ public class ToyWorker {
                         value = "{\"protocol_version\":" + (mismatch ? 2 : 1)
                             + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\",\"migrate_state\""
                             + (System.getProperty("os.name").startsWith("Windows") ? "" : ",\"chunked_session\"")
-                            + (evalPark ? ",\"eval_park\"" : "") + "]}";
+                            + (evalPark ? ",\"eval_park\"" : "")
+                            + (sessionServices ? ",\"session_services\"" : "") + "]}";
                         break;
                     case "bind":
                         extension = Path.of(field(line, "package_dir"));
@@ -381,6 +383,11 @@ public class ToyWorker {
                             case "chunk-restored": result = Integer.toString(transfer.restored); break;
                             case "crash": return;
                             case "garbage": send(out, "not JSON"); return;
+                            case "fail":
+                                send(out, "{\"id\":" + id + ",\"value\":{\"stdout\":\"\",\"settled\":true,"
+                                    + "\"error\":{\"code\":\"block-failed\",\"message\":\"Block failed\"}}}");
+                                continue;
+                            case "write-payload": stdout = "large-payload-".repeat(10_000) + "\\n"; break;
                             case "wrong-block":
                                 send(out, "{\"event\":\"output\",\"block\":\"other\",\"stream\":\"stdout\",\"data\":\"other\"}");
                                 break;

@@ -6,7 +6,10 @@
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.iteration :as iteration]
             [com.blockether.vis.internal.loop.transcript :as transcript]
-            [lazytest.core :refer [defdescribe it expect]]))
+            [com.blockether.vis.test-session :as session]
+            [lazytest.core :refer [defdescribe it expect set-ns-context!]]))
+
+(set-ns-context! session/contexts)
 
 (def ^:private environment {:turn/features {"voice_projection" true "voice_segments" true}})
 
@@ -42,7 +45,7 @@
            environment
            model
            (merge {:messages [{:role "user" :content "Check it"}]
-                   :tools [{:name "py3"}]
+                   :tools [{:name "fixture_block"}]
                    :on-chunk identity
                    :cancel-fn (constantly false)}
                   ask-opts)
@@ -145,7 +148,7 @@
   (it "does not execute tool calls returned by a repair"
       (let [{:keys [result calls]} (present "done"
                                             {:stop-reason :tool-calls
-                                             :tool-calls [{:name "py3"
+                                             :tool-calls [{:name "fixture_block"
                                                            :input {:code "print(42)"}}]})]
         (expect (= 1 (count calls)))
         (expect (= :failed (:presentation-status result)))
@@ -183,7 +186,7 @@
                       result))))))
   (it "never repairs a tool iteration"
       (let [result
-            {:stop-reason :tool-calls :tool-calls [{:name "py3"}] :content progress}
+            {:stop-reason :tool-calls :tool-calls [{:name "fixture_block"}] :content progress}
 
             presented
             (#'iteration/final-presentation environment model {} result)]
@@ -205,7 +208,7 @@
   (it "finalizes presentation failure without retrying the task"
       (doseq [[repair expected-status expected-type] [[answer :repaired "conversation"]
                                                       ["invalid" :failed "notice"]]]
-        (let [env (assoc (loop-env/create-environment ::router {:db :memory})
+        (let [env (assoc (session/create-environment ::router {:db :memory})
                     :turn/features (:turn/features environment))
               calls (atom 0)]
 

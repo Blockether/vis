@@ -12,9 +12,12 @@
             [com.blockether.vis.internal.attachment.linked-reports :as reports]
             [com.blockether.vis.internal.gateway.server]
             [com.blockether.vis.internal.gateway.server.turns]
-            [lazytest.core :refer [defdescribe expect it]])
+            [com.blockether.vis.test-session :as session]
+            [lazytest.core :refer [defdescribe expect it set-ns-context!]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
+
+(set-ns-context! session/contexts)
 
 (defdescribe
   local-report-delivery-test
@@ -34,7 +37,7 @@
                               :models [{:name "model"}]}])
 
           environment
-          (loop-env/create-environment router {:db :memory})
+          (session/create-environment router {:db :memory})
 
           db
           (:db-info environment)

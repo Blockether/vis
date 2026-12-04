@@ -4,7 +4,10 @@
             [com.blockether.vis.internal.loop.transcript :as transcript]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.util :as util]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [com.blockether.vis.test-session :as session]
+            [lazytest.core :refer [defdescribe expect it set-ns-context!]]))
+
+(set-ns-context! session/contexts)
 
 (defdescribe request-cache-does-not-retain-message-payloads-test
              (it "request cache does not retain message payloads"
@@ -185,7 +188,7 @@
           (atom nil)]
 
       (try
-        (let [environment (loop-env/create-environment ::router {:db db-path})]
+        (let [environment (session/create-environment ::router {:db db-path})]
           (try (reset! session-id (:session-id environment))
                (reset! (:standing-ctx-atom environment) {:block "standing" :baseline {}})
                (#'transcript/note-prompt-cache-request!
@@ -210,7 +213,7 @@
                (expect (nil? (get-in @(:prompt-cache-history-atom environment)
                                      [route :completed-turn])))
                (finally (loop-env/dispose-environment! environment))))
-        (let [environment (loop-env/create-environment ::router {:db db-path :session @session-id})]
+        (let [environment (session/create-environment ::router {:db db-path :session @session-id})]
           (try (let [history @(:prompt-cache-history-atom environment)
                      state (#'transcript/load-prompt-cache-state
                             (:db-info environment)
