@@ -3,6 +3,7 @@
   (:require [com.blockether.vis.contract.config :as contract-config]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.python-surface :as python]))
 
 (def python-id (:id python/descriptor))
@@ -59,12 +60,15 @@
   []
   (->> (into {python-id python/descriptor}
              (map (fn [[id adapter]] [id (descriptor adapter)])) @*adapters*)
-       vals (sort-by :id) vec))
+       vals
+       (remove #(packages/operation-unavailable? (packages/descriptor (:id %)) :session))
+       (sort-by :id) vec))
 
 (defn require-available!
   "Refuse a runtime ID that cannot start a session."
   [id]
   (contract-config/assert-runtime-id! id)
+  (packages/require-operation! (packages/descriptor id) :session)
   (let [runtime (some #(when (= id (:id %)) %) (descriptors))]
     (cond (nil? runtime)
           (throw (ex-info (str "Unknown session runtime: " (wire/json-str id))

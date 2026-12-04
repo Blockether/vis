@@ -47,7 +47,9 @@
 (defn- register-package-adapter!
   [compiled id]
   (when-let [descriptor (packages/descriptor id)]
-    (when (and (some #{"session"} (get descriptor "roles")) (not (contains? compiled id)))
+    (when (and (some #{"session"} (get descriptor "roles"))
+               (not (packages/operation-unavailable? descriptor :session))
+               (not (contains? compiled id)))
       (locking runtime/*adapters*
         (let [current (get @runtime/*adapters* id)
               previous (::package (meta current))]
@@ -125,7 +127,8 @@
 (defn- pinned-package!
   [id version digest]
   (if-let [descriptor (packages/descriptor id version digest)]
-    (packages/verify! descriptor)
+    (do (packages/require-operation! descriptor :session)
+        (packages/verify! descriptor))
     (packages/unavailable! id digest)))
 
 (defn check-session-pin!

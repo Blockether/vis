@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.sandbox.gateway :as sandbox]
+            [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
@@ -96,6 +97,26 @@ esac
 
 (defdescribe
   descriptor-tests
+  (it "refuses unknown platforms and contradictory command settings in the package store"
+      (doseq [platforms [{"linux-unlisted" {"unavailable" ["tool"]}}
+                         {"windows-x64" {"commands" {"package" ["run"]} "unavailable" ["tool"]}}]]
+        (fixture! "bad-platform/toy/1.0.0" (assoc manifest "platforms" platforms))
+        (expect (user-error? #(packages/discover! (fs/path *root* "bad-platform"))
+                             "Correct vis-runtime.json"))
+        (expect (nil? (packages/descriptor "toy")))))
+  (it "rejects an unavailable tool without preparing the jail and leaves the worker command active"
+      (let [token (#'packages/platform-token)
+            dir (fixture! "no-tool" (assoc manifest
+                                      "commands" {"package" ["not-in-this-package"]
+                                                  "extension" ["run" "${control_socket}"]}
+                                      "platforms" {token {"unavailable" ["tool"]}}))
+            descriptor (packages/register! dir)
+            error (with-redefs [package-process/prepare! (fn [& _] (throw (AssertionError. "Unexpected jail preparation")))]
+                    (refusal #(packages/tool! "toy" :echo {} {})))]
+        (expect (= {:type :runtime-unsupported-platform :operation "tool" :platform token}
+                   (select-keys (ex-data error) [:type :operation :platform])))
+        (expect (= [(str (fs/path (:runtime-dir descriptor) "run")) "socket"]
+                   (packages/expand-command descriptor :extension {:control_socket "socket"})))))
   (it "reads a verified descriptor and uses the active platform override"
       (let [token
             (#'packages/platform-token)

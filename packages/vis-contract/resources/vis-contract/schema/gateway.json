@@ -4246,6 +4246,10 @@
             "400": {
               "schema": "error_response",
               "description": "The request or selected runtime is not valid."
+            },
+            "409": {
+              "schema": "error_response",
+              "description": "The selected runtime does not support sessions on this platform."
             }
           },
           "tag": "mutation",

@@ -22,7 +22,7 @@
 (defonce reload-epoch (atom 0))
 
 (defn extension-runtime?
-  "True when the registered runtime supplies a worker for extensions."
+  "True when the runtime package owns extension loading. Do not select another loader for a disabled worker."
   [id]
   (boolean (some #{"extension"} (get (runtime-packages/descriptor id) "roles"))))
 
@@ -47,7 +47,8 @@
                                       packages)))
                               packages
                               (install/installed id (io/file directory))))
-                    packages ids))
+                    packages (remove #(runtime-packages/operation-unavailable?
+                                        (runtime-packages/descriptor %) :extension) ids)))
           (sorted-map)
           (cond->> (config/extension-package-scopes)
             tier (filter #(= tier (:scope %))))))

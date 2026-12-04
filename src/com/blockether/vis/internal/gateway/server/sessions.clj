@@ -18,6 +18,7 @@
             [com.blockether.vis.internal.gateway.view :as gw-view]
             [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
+            [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.runtime :as session-runtime]
             [com.blockether.vis.internal.session.snapshot :as snapshot]
             [com.blockether.vis.internal.workspace.core :as workspace]))
@@ -319,7 +320,7 @@
                            (http/public-error-response status code "Select an installed runtime from GET /v1/runtimes." extra)
                            (= code :runtime-unavailable)
                            (http/public-error-response status code "Select an available session runtime." extra)
-                           (= code :runtime-package-unavailable)
+                           (packages/selection-error? code)
                            (http/runtime-package-error e)
                            (= code :extension/unknown)
                            (http/public-error-response status code "Select a known extension." extra)
@@ -1081,7 +1082,7 @@
     (let [{through "through_turn_id"} (http/body-json request)]
       (try (http/json-response {:session (state/fork-session! sid through)})
            (catch clojure.lang.ExceptionInfo e
-             (if (= :runtime-package-unavailable (:type (ex-data e)))
+             (if (packages/selection-error? (:type (ex-data e)))
                (http/runtime-package-error e)
                (http/error-response 409 (:type (ex-data e) :session/fork-failed) (ex-message e))))))
     (http/session-404 (get-in request [:path-params :sid]))))
@@ -1143,7 +1144,7 @@
     :session/unsupported-version
     (http/public-error-response 400 :session/unsupported-version (ex-message e))
 
-    :runtime-package-unavailable
+    (:runtime-package-unavailable :runtime-unsupported-platform)
     (http/runtime-package-error e)
 
     (:unknown-runtime :runtime-unavailable)

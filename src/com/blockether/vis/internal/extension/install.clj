@@ -670,6 +670,7 @@
     override-directory :directory}]
   (when-not (= true trust) (fail! "Review the source and pass --trust to install."))
   (check-runtime! runtime)
+  (packages/require-operation! (packages/descriptor runtime) :package)
   (when (and revision (not (and (string? revision) (re-matches sha-pattern revision))))
     (fail! "Use a full lowercase Git commit SHA."))
   (when (and revision version) (fail! "Choose --revision or --version, not both."))

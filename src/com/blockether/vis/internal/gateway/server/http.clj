@@ -5,6 +5,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.util :as util]))
 
 ;; Ring helpers
@@ -55,10 +56,10 @@
   (error-response status type (util/redact-secret-text message) (assoc extra :is_public true)))
 
 (defn runtime-package-error
-  "Return the public error for a missing reviewed release. Throw other errors."
+  "Return the public error for a package selection failure. Throw other errors."
   [e]
   (let [{:keys [status type runtime-id]} (ex-data e)]
-    (if (= :runtime-package-unavailable type)
+    (if (packages/selection-error? type)
       (public-error-response status type (ex-message e) :runtime_id runtime-id)
       (throw e))))
 

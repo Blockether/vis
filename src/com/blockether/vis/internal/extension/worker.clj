@@ -507,10 +507,11 @@
          :or {startup-timeout-ms 5000}}]
   (let [root (.getCanonicalFile (io/file package-root))
         runtime-id (or runtime-id (:runtime-id environment))
-        {:keys [contract implementation]} (implementation/select! root runtime-id)
-        name (get contract "name")
         descriptor (or (packages/descriptor runtime-id)
                        (throw (ex-info "Register the extension runtime first." {:runtime-id runtime-id})))
+        _ (packages/require-operation! descriptor :extension)
+        {:keys [contract implementation]} (implementation/select! root runtime-id)
+        name (get contract "name")
         prepared (prepared-data root)
         home (services/extension-setting-home-root environment)
         key [scope name]

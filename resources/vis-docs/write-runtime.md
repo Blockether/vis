@@ -77,7 +77,7 @@ sets the allowed fields and their limits.
 | `protocol_version` | Use `1` for `vis-runtime/1`. |
 | `roles` | Use `session` to run session code. The schema also defines `extension` for extension tools and callbacks. |
 | `commands` | Argument arrays. A `session` role needs `session`. An `extension` role needs `package` and `extension`. |
-| `platforms` | Optional command overrides by operating system and CPU. For example, `darwin-arm64` can replace `commands.session` without replacing other commands. |
+| `platforms` | Optional command settings by operating system and CPU. See [Platform settings](#platform-settings). |
 | `sandbox` | Optional [requests for access](#sandbox-requests). |
 | `session.tool` | The model tool `name`, its `source_parameter`, and the path to its text `description`. |
 | `session.state` | Set `ephemeral` to a reason if the worker has no saved state. For saved state, set `format_id` and `format_version`. |
@@ -88,6 +88,18 @@ Use package-relative paths for the description and prompts. Save those files as 
 The gateway starts each command without a shell. It replaces `${runtime_dir}` with the runtime
 package path and `${control_socket}` with the socket path for a worker. It also supplies
 `${scratch_dir}` or `${package_dir}` where the launch operation provides those paths.
+
+### Platform settings
+
+Use `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, or `windows-x64` as keys in `platforms`.
+Under each key, `commands` replaces only the commands that it names.
+`unavailable` lists the operations to disable: `session`, `extension`, or `tool`.
+The name `tool` refers to `commands.package`.
+Keep the default command in `commands`. Do not override and disable it on the same platform.
+
+For example, Echo sets `platforms.windows-x64.unavailable` to `["session"]`.
+Vis refuses a session on that platform before it starts a worker. The API returns `409` with `runtime-unsupported-platform`.
+The setting does not affect other operations.
 
 ## Session frames
 

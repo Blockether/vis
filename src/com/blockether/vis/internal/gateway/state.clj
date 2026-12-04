@@ -70,6 +70,7 @@
     [com.blockether.vis.internal.session.atif-import :as atif-import]
     [com.blockether.vis.internal.session.runtime :as session-runtime]
     [com.blockether.vis.internal.runtime.activation :as runtime-activation]
+    [com.blockether.vis.internal.runtime.packages :as runtime-packages]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
     [com.blockether.vis.internal.session.snapshot :as snapshot]
     [com.blockether.vis.internal.config.sources :as sources]
@@ -9840,7 +9841,7 @@
                              (checkpoint/fork! sid fork-id remap whole? format))))))})
                 (throw (ex-info "Could not fork this session" {:type :session/fork-failed})))
             (catch Exception e
-              (if (= :runtime-package-unavailable (:type (ex-data e)))
+              (if (runtime-packages/selection-error? (:type (ex-data e)))
                 (throw e)
                 (throw (ex-info "Could not fork this session" {:type :session/fork-failed} e))))
             (finally

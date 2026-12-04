@@ -9,6 +9,7 @@
   "commands": {
     "session": ["jre/bin/java", "-cp", "${runtime_dir}", "EchoWorker", "${control_socket}"]
   },
+  "platforms": {"windows-x64": {"unavailable": ["session"]}},
   "sandbox": {
     "boot_read": ["."],
     "network": {"session": "none"}

@@ -694,6 +694,7 @@
   (when-not (and (some #{"session"} roles)
                  (= descriptor (packages/descriptor id version (:digest descriptor))))
     (fail! :runtime/package "Register a runtime package with the session role first."))
+  (packages/require-operation! descriptor :session)
   (let [{:strs [tool state prompts]}
         session
 

@@ -169,9 +169,46 @@
                     " to a regular file inside the runtime package, without links.")))
     exe))
 
+(defn- operation-name
+  [command]
+  (let [name (role-name command)]
+    (if (= "package" name) "tool" name)))
+
+(defn operation-unavailable?
+  "Return true if the descriptor disables this command on the current platform."
+  [descriptor command]
+  (boolean (some #{(operation-name command)}
+                 (get-in descriptor ["platforms" (platform-token) "unavailable"]))))
+
+(defn require-operation!
+  "Refuse a command that the descriptor disables on the current platform."
+  [descriptor command]
+  (when (operation-unavailable? descriptor command)
+    (let [id
+          (get descriptor "id")
+
+          operation
+          (operation-name command)
+
+          platform
+          (platform-token)]
+
+      (refuse! (str "Runtime " id " does not support " operation " on " platform ".")
+               {:status 409
+                :type :runtime-unsupported-platform
+                :runtime-id id
+                :operation operation
+                :platform platform}))))
+
+(defn selection-error?
+  "Return true for a typed package selection error."
+  [type]
+  (contains? #{:runtime-package-unavailable :runtime-unsupported-platform} type))
+
 (defn expand-command
   "Return the argv for `role`. Use keyword keys for placeholder values. The package root always supplies :runtime_dir."
   [{:keys [runtime-dir] :as descriptor} role placeholders]
+  (require-operation! descriptor role)
   (let [args (get-in descriptor ["commands" (role-name role)])]
     (when-not (seq args)
       (refuse! (str "Add the " (role-name role) " command to " descriptor-name ".")))
@@ -202,8 +239,9 @@
 
     (when-let [problems (document/explain "runtime-package" value)]
       (refuse! (str "Correct " descriptor-name ": " (document/explain-text problems value))))
-    (let [commands (merge (get value "commands")
-                          (get-in value ["platforms" (platform-token) "commands"]))]
+    (let [commands (into {} (remove (fn [[command _]] (operation-unavailable? value command)))
+                         (merge (get value "commands")
+                                (get-in value ["platforms" (platform-token) "commands"])))]
       (doseq [[_ [exe & args]] commands]
         (executable! root (expand-argument exe {:runtime_dir root}))
         ;; Check placeholder names now. The host supplies these values at launch.
@@ -731,7 +769,9 @@
   [id operation request
    {:keys [read write network session-token placeholders trusted? timeout-ms max-output-bytes]}]
   (let [{:keys [runtime-dir] :as verified}
-        (verify! (or (descriptor id) (refuse! (str "Register runtime " id " first."))))
+        (let [descriptor (or (descriptor id) (refuse! (str "Register runtime " id " first.")))]
+          (require-operation! descriptor :package)
+          (verify! descriptor))
 
         operation
         (role-name operation)

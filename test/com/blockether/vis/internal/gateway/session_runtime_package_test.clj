@@ -194,8 +194,10 @@
                     (expect (= id (get row "runtime_id")))
                     row))]
 
-            (expect (some #(= [id language tool-name] (mapv % ["id" "language" "tool_name"]))
-                          listing))
+            (if (packages/operation-unavailable? descriptor :session)
+              (expect (not-any? #(= id (get % "id")) listing))
+              (expect (some #(= [id language tool-name] (mapv % ["id" "language" "tool_name"]))
+                            listing)))
             (run handler root create!))))
       (finally (doseq [sid @sessions]
                  (loop/close! sid))
@@ -238,6 +240,44 @@
                           (call handler :post "/v1/sessions" {:runtime_id "Not_Valid" :root root}))
                         "error")]
             (expect (str/includes? (get error "message") "Start with a letter."))))))))
+
+(defdescribe
+  package-platform-support
+  (it
+    "refuses a session before launch and still runs the package tool"
+    (let [platform
+          (#'packages/platform-token)
+
+          command
+          (if (fs/windows?) ["ToyWorker.exe"] ["jre/bin/java" "-cp" "${runtime_dir}" "ToyWorker"])
+
+          descriptor
+          (assoc toy/descriptor
+            "roles" ["session" "extension"]
+            "commands" {"session" ["not-in-this-package" "${control_socket}"]
+                        "extension" (into command
+                                          ["${control_socket}" "${scratch_dir}" "${runtime_dir}"])
+                        "package" (into command ["${runtime_dir}" "${scratch_dir}"])}
+            "platforms" {platform {"unavailable" ["session"]}})]
+
+      (with-runtime-package!
+        descriptor
+        (fn [dir]
+          (toy/install! dir)
+          (spit (io/file dir "vis-runtime.json") (wire/json-str descriptor)))
+        (fn [handler root _]
+          (let [request
+                {:runtime_id "toy" :root root}
+
+                error
+                (get (response! 409 "error_response" (call handler :post "/v1/sessions" request))
+                     "error")]
+
+            (expect (= ["runtime-unsupported-platform" "toy" true]
+                       (mapv error ["type" "runtime_id" "is_public"])))
+            (expect (str/includes? (get error "message") (str "session on " platform))))
+          (expect (= {"ok" true "request" {"value" 42}}
+                     (packages/tool! "toy" :echo {"value" 42} {}))))))))
 
 (defn- package-release!
   [dir version]

@@ -32,7 +32,7 @@
         }
       }
     },
-    "Both roles with platform overrides": {
+    "Both roles with platform overrides and unavailable operations": {
       "value": {
         "descriptor_version": 1,
         "id": "example",
@@ -48,7 +48,8 @@
         },
         "platforms": {
           "windows-x64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
-          "darwin-arm64": {"commands": {}}
+          "darwin-arm64": {"commands": {}, "unavailable": ["tool"]},
+          "darwin-x64": {"unavailable": ["session", "extension"]}
         },
         "sandbox": {
           "boot_read": [".", "support/boot"],
@@ -65,6 +66,21 @@
     }
   },
   "invalid": {
+    "A platform both overrides and disables its package tool": {
+      "definition": "platform",
+      "rule": "not",
+      "value": {"commands": {"package": ["bin/example.exe", "package-tool"]}, "unavailable": ["tool"]}
+    },
+    "A platform both overrides and disables its session worker": {
+      "definition": "platform",
+      "rule": "not",
+      "value": {"commands": {"session": ["bin/example.exe"]}, "unavailable": ["session"]}
+    },
+    "A platform both overrides and disables its extension worker": {
+      "definition": "platform",
+      "rule": "not",
+      "value": {"commands": {"extension": ["bin/example.exe"]}, "unavailable": ["extension"]}
+    },
     "An environment variable name has a lowercase letter": {
       "definition": "sandbox",
       "rule": "pattern",
@@ -286,8 +302,8 @@
         "platforms": {"linux-x64": {"commands": {"extension": ["${runtime_dir}/bin/example", "${control_socket}"]}}}
       }
     },
-    "The platform key has no architecture": {
-      "rule": "pattern",
+    "The platform key is not supported": {
+      "rule": "enum",
       "value": {
         "descriptor_version": 1,
         "id": "toy",
@@ -302,7 +318,7 @@
           "state": {"ephemeral": "This runtime does not save state."},
           "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
         },
-        "platforms": {"linux": {"commands": {}}}
+        "platforms": {"linux-unlisted": {"commands": {}}}
       }
     },
     "Boot read cannot use a parent directory": {
