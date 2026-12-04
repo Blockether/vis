@@ -8,15 +8,18 @@
      (require (quote com.blockether.vis.internal.apropos-resource-test) :reload)
      (com.blockether.vis.internal.apropos-resource-test/regenerate!)"
   (:require [charred.api :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.docs.corpus :as corpus]
             [com.blockether.vis.internal.python.env :as ep]
+            [com.blockether.vis.internal.python.worker :as worker]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [com.blockether.vis.internal.foundation.shim-file :as shim-file]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.test-python-context :as tpc]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [lazytest.core :refer [defdescribe expect it]])
+  (:import [java.io File]))
 
 (defn- resource-file [path] (str "resources/" path))
 
@@ -279,6 +282,62 @@ def __vis_harvest__(modules, names):
 
             (do (spit (resource-file apropos) (json-text entries) :encoding "UTF-8")
                 [apropos (count entries)])))))
+
+(defn- shim-python-paths [^File root]
+  (for [^File file (sort (file-seq root))
+        :when (and (.isFile file) (str/ends-with? (.getName file) ".py"))]
+    (str/replace (str (.relativize (.toPath root) (.toPath file))) "\\" "/")))
+
+(defn- nested-shims [paths]
+  (filter #(str/includes? % "/") paths))
+
+(def ^:private sdk-entry "blockether/vis/__init__.py")
+
+(def ^:private old-entrypaths
+  ["blockether/vis/extension.py" "vis-host-python/extension.py"])
+
+(defn- sdk-entrypath? [path]
+  (or (= "extension.py" path)
+      (re-find #"(?:^|/)blockether/vis/(?:__init__|extension)\.py$" path)))
+
+(defn- staged-sdk-entries [sources]
+  (into {}
+        (filter (fn [[path resource]]
+                  (or (sdk-entrypath? path)
+                      (= sdk-entry resource)
+                      (some #{resource} old-entrypaths))))
+        sources))
+
+(defdescribe shim-source-layout-test
+  (it "keeps all host Python shims at the top level"
+      (let [paths (shim-python-paths (io/file "resources/vis-host-python"))]
+        (expect (seq paths))
+        (expect (empty? (nested-shims paths))
+                (str "Nested host shims: " (str/join ", " (nested-shims paths))))))
+  (it "stages the SDK package entrypoint from its one source resource"
+      (let [resource-urls (fn [path]
+                            (vec (enumeration-seq (.getResources (clojure.lang.RT/baseLoader) path))))
+            canonical (io/file "packages/vis-agent/src" sdk-entry)
+            staged (str "vis_engine/" sdk-entry)
+            staged-sources @@#'worker/guest-sources
+            sdk-text (slurp canonical)]
+        (expect (= [(.toURL (.toURI (.getCanonicalFile canonical)))] (resource-urls sdk-entry)))
+        (doseq [path old-entrypaths]
+          (expect (empty? (resource-urls path)) (str "Old SDK entrypoint: " path)))
+        (expect (= {staged sdk-entry} (staged-sdk-entries worker/engine-sources)))
+        (expect (= {staged sdk-text}
+                   (into {} (filter (fn [[path text]] (or (sdk-entrypath? path) (= sdk-text text))))
+                         staged-sources)))))
+  (it "reports a nested shim but accepts a flat shim"
+      (expect (= ["file/attach.py"] (nested-shims ["attach.py" "file/attach.py"]))))
+  (it "reports duplicate staged entrypoints, not other SDK package modules"
+      (expect (= {"vis_engine/blockether/vis/__init__.py" sdk-entry
+                  "vis_engine/blockether/vis/extension.py" "blockether/vis/extension.py"
+                  "copy.py" sdk-entry}
+                 (staged-sdk-entries {"vis_engine/blockether/vis/__init__.py" sdk-entry
+                                      "vis_engine/blockether/vis/extension.py" "blockether/vis/extension.py"
+                                      "copy.py" sdk-entry
+                                      "vis_engine/blockether/vis/aio/__init__.py" "blockether/vis/aio/__init__.py"})))))
 
 (defdescribe python-shim-fallback
   (it "builds all eight Python help pages without session facts"
