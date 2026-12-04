@@ -18,6 +18,8 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.python.env :as ep]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.test-session :as session]
             [com.blockether.vis.test-temp :as test-temp]
             [lazytest.core :refer
              [around-each defdescribe describe expect it set-ns-context! throws?]]))
@@ -884,7 +886,7 @@
         (expect (= :ext.foundation.editing/ls-on-file (:type (ex-data err))))
         (expect (string/includes? (ex-message err) "is a file; read it with `open`."))))
   ;; Regression, issue #267: one file in a batch of confirmed directories aborts the
-  ;; whole call instead of listing the rest — `ls` maps directories, Python reads files.
+  ;; whole call instead of listing the rest. `ls` lists directories, not files.
   (it "ls refuses a batch that mixes a directory with a file"
       (let [_
             (write-temp! "lsmixed/sub/b.txt" "x")
@@ -1166,7 +1168,7 @@
   (it "keeps a long hit line FULL in the result value (no per-line mutilation)"
       ;; rg never mutilates a hit line. The full :text lives in the result value —
       ;; pickled into `r[\"tN/iN/fN\"]` and rebound into the sandbox — so the model
-      ;; recovers the tail with `r[...][\"hits\"][i][\"text\"][N:]` in Python, no `cat`
+      ;; recovers the tail with `r[...][\"hits\"][i][\"text\"][N:]`, no `cat`
       ;; roundtrip. Only the WIRE view is bounded (64KB per-observation clip), and
       ;; that clip is non-destructive (it points back to r[...]).
       (let [huge
@@ -1307,7 +1309,7 @@
         ;; A capped page also names the answer that is NOT a page: without it, the
         ;; caller who wants "which files, how many times" rewrites the search as a
         ;; hand-rolled walk instead of asking for files-only.
-        ;; The Python runtime reads `next(r)` from the `"offset": N` field of this line.
+        ;; The `"offset": N` field names the next page.
         (expect (= (str "grep 'defdescribe'  50 hits · 11 of 136 files  capped by limit, next"
                         " \"offset\": 50; 125 more files match — add \"is_files_only\": True for"
                         " every file with its hit count")
@@ -1541,7 +1543,7 @@
         ;; a blank mixed with a real path still means everything
         (expect (= sweep (rsr ["src" ""])))))
     (it
-      "the DEFAULT sweep PRUNES vis's own ~/.vis home (its cache/ CPython is search noise) yet keeps the primary + sibling roots; the primary is NEVER pruned even when it IS ~/.vis"
+      "the DEFAULT sweep PRUNES vis's own ~/.vis home (its cache is search noise) yet keeps the primary + sibling roots; the primary is NEVER pruned even when it IS ~/.vis"
       (let [rsr
             @#'editing/resolve-search-roots
 
@@ -1934,7 +1936,7 @@
 ;; obvious reading of a two-argument search — died on ARGUMENT SHAPE instead of
 ;; searching, because the second positional meant OPTIONS and the error offered
 ;; three call shapes at once. There is ONE canonical shape now: a single options
-;; map (Python kwargs fold into that same map), so nothing positional can be
+;; map, so nothing positional can be
 ;; misread.
 (defdescribe canonical-options-map-only-test
              "`grep` takes ONE options map — never a positional query."
@@ -3457,13 +3459,7 @@
                   (warm? (lease sub true (ls-overlay sub-rel)))])))))
 
 ;; =============================================================================
-;; `ls` vs the real filesystem, and the PYTHON SANDBOX surface.
-;;
-;; Cross-check both native listing sources against the OS, minus hidden and ignored entries.
-;;
-;; And `py3` is the model's main hand: reading a file is an ORDINARY
-;; Python call (`cat`, engine-bound), and listing a directory is the `ls` SHIM — a
-;; plain function in the sandbox globals, costing no tool result at all.
+;; Compare both native `ls` sources with the filesystem, then use the package service.
 ;; =============================================================================
 
 (defdescribe
@@ -3490,20 +3486,16 @@
         (expect (not-any? #(string/starts-with? % ".") listed)))))
 
 (defdescribe
-  python-sandbox-read-surface-test
-  "`ls` is a sandbox SHIM: an ordinary call inside a `py3` block,
-   documented there, and really callable. Reading a file's bytes is plain Python."
-  (it "lists a real directory from real Python"
-      (tpc/with-own [ctx (extension/builtin-sandbox-bindings (constantly nil))]
-                    (let [result (ep/run-python-block
-                                   ctx
-                                   (str
-                                     "tree = "
-                                     "ls(\"src/com/blockether/vis/internal/foundation/editing\")\n"
-                                     "print(isinstance(tree, str) and \"core.clj\" in tree)")
-                                   "t1/i1")]
-                      (expect (nil? (:error result)))
-                      (expect (= "True\n" (:stdout result)))))))
+  package-sandbox-read-surface-test
+  {:context session/contexts}
+  (it "lists a real directory from a package"
+      (let [env (session/create-environment ::router {:db :memory})]
+        (try (let [reply (session/call-service! env "session.ls"
+                                               {"paths" "src/com/blockether/vis/internal/foundation/editing"})
+                   listing (get-in reply ["value" "__vis_page__" "text"])]
+               (expect (string? listing) (pr-str reply))
+               (expect (string/includes? (or listing "") "core.clj")))
+             (finally (loop-env/dispose-environment! env))))))
 
 ;; =============================================================================
 ;; `ls` ORDERING, and the two sources allowed to answer a listing.
@@ -3701,7 +3693,7 @@
    10 MB, so a needle living in a 20 MB log/dump made grep answer \"No file NAME
    or CONTENT matched\" — a false negative, strictly worse than the slow scan the
    fff path replaced. And every other bound on a grep is a COUNT, which says
-   nothing about time: a pathological tree could ride to the outer Python eval
+   nothing about time: a pathological tree could ride to the outer block evaluator
    wall and return nothing at all."
   (let [gt
         (grep-data-fn)
