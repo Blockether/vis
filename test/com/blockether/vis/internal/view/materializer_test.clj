@@ -1,9 +1,30 @@
 (ns com.blockether.vis.internal.view.materializer-test
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.view.materializer :as live]
             [com.blockether.vis.contract.view :as hs]
             [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [defdescribe expect it]]))
+
+(defdescribe
+  tagged-json-test
+  (it "keeps the previous JSON order without converting values twice"
+      (let [value {:image {:media-type "image/png" :size-bytes 24}
+                   :items [{:visible? true :kind :ui/image} #{:a :b :c} "<!-- vis:code 2 -->"]
+                   :wide (into {} (map #(vector (str "key-" %) %) (range 20)))}
+            canonical (wire/->wire value)
+            expected (str "image " (wire/json-str
+                                     (walk/postwalk #(if (map? %) (into (sorted-map) %) %) canonical)))
+            normalize wire/->wire
+            visits (atom 0)]
+
+        (with-redefs [wire/->wire (fn [x] (swap! visits inc) (normalize x))]
+          (normalize value)
+          (let [once (inc @visits)]
+            (reset! visits 0)
+            (expect (= expected (#'live/tagged-json "image" value)))
+            (expect (= once @visits)))))))
 
 (defdescribe
   presentation-redaction-test

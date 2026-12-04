@@ -729,7 +729,11 @@
   [tag value]
   (str tag
        " "
-       (wire/json-str (walk/postwalk #(if (map? %) (into (sorted-map) %) %) (wire/->wire value)))))
+       (wire/canonical-json-str
+          (walk/postwalk (fn [x]
+                           ;; Match the old encoder: insert sorted keys into a regular map.
+                           (if (map? x) (into {} (sort-by key x)) x))
+                         (wire/->wire value)))))
 
 (declare preview-facts)
 
