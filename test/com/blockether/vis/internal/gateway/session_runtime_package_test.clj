@@ -12,7 +12,6 @@
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.loop :as loop]
-            [com.blockether.vis.internal.loop.compaction :as compaction]
             [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as persistence]
@@ -265,11 +264,11 @@
 (defn- run-echo-example!
   [handler create-uri!]
   (let [calls (atom [])]
-    (with-redefs [extension/builtin-sandbox-bindings (constantly {'echo_text
-                                                                  (fn [text]
-                                                                    (swap! calls conj text)
-                                                                    (str "Host: " text))})
-                  compaction/compaction-verbs (constantly {})]
+    (with-redefs [extension/builtin-package-tool-bindings
+                  (constantly [{:id "echo_text"
+                                :handler (fn [text]
+                                           (swap! calls conj text)
+                                           (str "Host: " text))}])]
 
       (let [uri (create-uri! {:runtime_id "runtime-echo"})]
         (echo-turn! handler uri)

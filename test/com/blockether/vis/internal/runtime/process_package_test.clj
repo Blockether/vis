@@ -2,12 +2,16 @@
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
+            [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
-            [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import (com.blockether.vispython Native Worker)
            (java.nio.file CopyOption FileVisitOption Files LinkOption Path StandardCopyOption)
@@ -92,37 +96,82 @@
           :encoding
           "UTF-8")))
 
-(set-ns-context! [(around-each [run] (with-bindings {#'packages/*registry* (atom {})} (run)))])
+(set-ns-context! [(around-each [run]
+                               (binding [activation/*boot-view*
+                                         (atom nil)
+
+                                         runtime/*adapters*
+                                         (atom {})]
+
+                                 (with-bindings {#'packages/*registry* (atom {})} (run))))])
 
 (defdescribe
   real-session-package
-  (it "runs a block in the staged Python package through the session loop"
-      (when-not (fs/windows?)
-        (let [root
-              (fs/file (fs/create-temp-dir {:prefix "vis-real-runtime-"}))
+  (it
+    "starts a full session and calls its host tools from the staged package"
+    (when-not (fs/windows?)
+      (let [root
+            (fs/file (fs/create-temp-dir {:prefix "vis-real-runtime-"}))
 
-              id
-              (str "n5-" (random-uuid))]
+            work
+            (fs/file (fs/create-temp-dir {:prefix "vis-real-workspace-"}))
 
-          (try (stage! root)
-               (expect (= "python" (get (packages/read-descriptor! root) "id")))
-               (let [file (io/file root "vis-runtime.json")]
-                 (spit file (wire/json-str (assoc (wire/parse-json (slurp file)) "id" id))))
-               (let [adapter
-                     (process/make-adapter (packages/register! root))
+            id
+            (str "n5-" (random-uuid))
 
-                     environment
-                     ;; Start without host tools, as in process-test's worker fixture.
-                     {:runtime-id id
-                      :runtime/adapter adapter
-                      :runtime/retired? (atom false)
-                      :runtime/guest (atom nil)
-                      :runtime/guest-factory #(runtime/start! adapter {})}]
+            router
+            (svar/make-router [{:id :lmstudio
+                                :api-key "test"
+                                :base-url "http://127.0.0.1:1234/v1"
+                                :models [{:name "fixture"}]}])]
 
-                 (try (expect (= "ephemeral" (:persistence (runtime/descriptor adapter))))
-                      (let [answer
-                            (execution/run-block! environment "print(6 * 7)" {:timeout-ms 10000})]
-                        (expect (= {:stdout "42\n" :settled true}
-                                   (select-keys answer [:stdout :settled :error]))))
-                      (finally (runtime/close! adapter environment))))
-               (finally (fs/delete-tree root)))))))
+        (try
+          (stage! root)
+          (expect (= "python" (get (packages/read-descriptor! root) "id")))
+          (let [file (io/file root "vis-runtime.json")]
+            (spit file (wire/json-str (assoc (wire/parse-json (slurp file)) "id" id))))
+          (packages/register! root)
+          (spit (io/file work "fixture.txt") "First package marker\nSecond package marker\n")
+          (let [environment
+                (binding [workspace/*workspace-root* (str work)]
+                  (loop-env/create-environment router {:db :memory :runtime-id id}))
+
+                adapter
+                (runtime/adapter environment)
+
+                run!
+                #(execution/run-block! environment % {:timeout-ms 10000})]
+
+            (try
+              (expect (= id (:runtime-id environment)))
+              (expect (= "ephemeral" (:persistence (runtime/descriptor adapter))))
+              (goals/set-goal! (:db-info environment) (:session-id environment) "Test goal" 5)
+              (let
+                [answer
+                 (run!
+                   (str
+                     "print(update_goal('complete')['goal_status'])\n"
+                     "print(grep(query='package marker', paths=['fixture.txt'], limit=1, context=0))"))]
+                (expect (:settled answer) (pr-str answer))
+                (expect (nil? (:error answer)) (pr-str answer))
+                (expect (str/starts-with? (:stdout answer) "complete\n") (pr-str answer))
+                (expect (str/includes? (:stdout answer) "First package marker") (pr-str answer))
+                (expect (not (str/includes? (:stdout answer) "Second package marker"))
+                        (pr-str answer)))
+              (let [fault (run! "update_goal('invalid')")]
+                (expect (:settled fault) (pr-str fault))
+                (expect (str/includes? (get-in fault [:error :message] "")
+                                       "VisToolError: tool_failed:")
+                        (pr-str fault)))
+              (runtime/bind-data! adapter
+                                  (runtime/context environment)
+                                  'fixture_slot
+                                  {"seen" ["bound data"]})
+              (let [answer (run! "print(fixture_slot['seen'][0])")]
+                (expect (= {:stdout "bound data\n" :settled true}
+                           (select-keys answer [:stdout :settled :error]))))
+              (let [answer (run! "print('bash' in globals(), 'attach' in globals())")]
+                (expect (= {:stdout "False False\n" :settled true}
+                           (select-keys answer [:stdout :settled :error]))))
+              (finally (loop-env/dispose-environment! environment))))
+          (finally (fs/delete-tree root) (fs/delete-tree work)))))))

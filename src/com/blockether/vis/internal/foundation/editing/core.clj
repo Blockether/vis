@@ -3250,6 +3250,7 @@
     #'grep-tool
     {:activity (presenter/for-tool :grep)
      :symbol 'grep
+      :package-session? true
      :result
      (str
        "Text, not a map. Line 1 gives the hit count, the file count, and any truncation. "

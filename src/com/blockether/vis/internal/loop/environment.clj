@@ -1023,7 +1023,10 @@
                             custom (:custom-bindings @state-atom)
                             context (runtime/start! guest-adapter
                                       {:environment environment
-                                       :bindings (merge env-bindings custom)})]
+                                       :bindings (merge env-bindings custom)
+                                       :package-bindings #(extension/builtin-package-tool-bindings
+                                                            (fn [] (or (:env @(:extension-sync base))
+                                                                       base)))})]
                         (try
                           (runtime/restore! guest-adapter context session-id)
                           (doseq [[sym val] custom :when (and (some? val) (not (fn? val)))]

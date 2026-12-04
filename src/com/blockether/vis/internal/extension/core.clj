@@ -452,6 +452,7 @@
     (seq (:ext.symbol/arglists x))
     (optional-field? x :ext.symbol/contract #(contract-document/valid-json? "symbol" "callable" %))
     (optional-field? x :ext.symbol/raw? boolean?)
+    (optional-field? x :ext.symbol/package-session? boolean?)
     (optional-field? x :ext.symbol/hidden? boolean?)
     (optional-field? x :ext.symbol/binding symbol?)
     (optional-field? x :ext.symbol/task-kind #{:mcp})
@@ -873,6 +874,9 @@
 
           (:hidden? opts)
           (assoc :ext.symbol/hidden? true)
+
+          (:package-session? opts)
+          (assoc :ext.symbol/package-session? true)
 
           (:binding opts)
           (assoc :ext.symbol/binding (:binding opts))
@@ -4221,6 +4225,47 @@
               (mapcat (fn [ext]
                         (wrap-extension-thunked ext env-thunk))))
         (registered-extensions)))
+
+(defn- package-tool-binding
+  "Build a binding for a tool that takes JSON arguments and returns a JSON result.
+   Do not publish a shim door or a tool that needs a host handle as a plain call."
+  [entry target f env-thunk]
+  (when (and (fn? f) (:ext.symbol/package-session? entry))
+    (let [parameters
+          (mapv (fn [{:keys [name required?]}]
+                  {"name" name "required" (true? required?)})
+                (:ext.symbol/params entry))
+
+          expected
+          (into #{} (map #(get % "name")) parameters)
+
+          required
+          (into #{} (comp (filter #(get % "required")) (map #(get % "name"))) parameters)]
+      {:id (str target)
+       :contract {"parameters" parameters}
+       :summary (or (:ext.symbol/description entry) (:ext.symbol/doc entry) "")
+       :handler (fn [arguments]
+                  (when-not (and (map? arguments)
+                                 (every? expected (keys arguments))
+                                 (every? #(contains? arguments %) required))
+                    (throw (ex-info "The tool received invalid arguments."
+                                    {:type :tool/invalid-arguments :vis/user-error true})))
+                  (when-not (symbol-active? entry (env-thunk))
+                    (throw (ex-info "The tool is not active in this session."
+                                    {:type :tool/disabled :vis/user-error true})))
+                  (if (seq arguments) (f arguments) (f)))})))
+
+(defn builtin-package-tool-bindings
+  "Publish only built-in tools that declare a package session binding."
+  [env-thunk]
+  (manifest/initialize!)
+  (vec (for [ext (filter ext-builtin? (registered-extensions))
+             :let [fns (wrap-extension-thunked ext env-thunk)]
+             entry (ext-symbols ext)
+             :let [sym (:ext.symbol/symbol entry)
+                   row (package-tool-binding entry sym (get fns sym) env-thunk)]
+             :when row]
+         row)))
 
 (defn sandbox-shims
   "Every Python sandbox SHIM contributed across all registered extensions, in

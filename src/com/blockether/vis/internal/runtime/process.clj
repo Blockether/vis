@@ -380,10 +380,11 @@
         "summary" (apply str (take 4096 (or summary doc "")))} invoke])))
 
 (defn- bind-tools!
-  [{:keys [lock tools] :as context} bindings removals]
+  [{:keys [lock tools declared-only?] :as context} bindings removals]
   (locking lock
     (let [rows
-          (into [] (keep tool-row) bindings)
+          ;; Host functions without a package contract can depend on local state or handles.
+          (into [] (keep tool-row) (if declared-only? (filter :handler bindings) bindings))
 
           remove
           (vec (distinct (map str removals)))]
@@ -539,12 +540,13 @@
            :persistence persistence
            :available true})
         (install! [_ _] descriptor)
-        (start! [_ {:keys [environment bindings]}]
-          (let [context (launch! descriptor environment)]
+        (start! [_ {:keys [environment bindings package-bindings]}]
+          (let [context (cond-> (launch! descriptor environment)
+                          package-bindings (assoc :declared-only? true))]
             (try (bind-tools! context
-                              (map (fn [[sym val]]
-                                     {:sym sym :val val})
-                                   bindings)
+                              (if package-bindings
+                                (package-bindings)
+                                (map (fn [[sym val]] {:sym sym :val val}) bindings))
                               [])
                  context
                  (catch Throwable t (finish! context :failed) (throw t)))))

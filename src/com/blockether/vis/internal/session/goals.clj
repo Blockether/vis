@@ -345,6 +345,7 @@ Never lower the objective to reach rule 2 or rule 4.
   [(extension/symbol #'update-goal-tool
                      {:activity (presenter/for-tool :update_goal)
                       :symbol 'update_goal
+                       :package-session? true
                       :inject-env? true
                       :tag :mutation
                       :call {:pos goal-tool-params}
