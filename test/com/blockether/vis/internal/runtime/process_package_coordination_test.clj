@@ -16,7 +16,7 @@
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process-package-test :as fixture]
-            [com.blockether.vis.internal.runtime.python :as compiled-runtime]
+            [com.blockether.vis.test-direct-runtime :as compiled-runtime]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]

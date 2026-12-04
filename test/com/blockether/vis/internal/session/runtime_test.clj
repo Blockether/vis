@@ -11,7 +11,7 @@
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.execution :as guest]
-            [com.blockether.vis.internal.runtime.python :as python]
+            [com.blockether.vis.test-direct-runtime :as direct]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
@@ -74,7 +74,7 @@
 
 (defdescribe runtime-adapter-test
   (it "registers one immutable adapter and validates the wire catalog"
-      (binding [runtime/*adapters* (atom {"python" python/adapter})]
+      (binding [runtime/*adapters* (atom {"python" direct/adapter})]
         (expect (= ["python"] (mapv :id (runtime/descriptors))))
         (runtime/register! fake)
         (expect (= ["fake" "python"] (mapv :id (runtime/descriptors))))
@@ -83,7 +83,7 @@
         (expect (identical? fake (runtime/adapter {:runtime-id "fake"})))
         (expect (= "echo" (runtime/format-source fake " echo ")))))
   (it "runs a Fake turn with its own source parameter, then restores its committed files"
-      (binding [runtime/*adapters* (atom {"python" python/adapter})]
+      (binding [runtime/*adapters* (atom {"python" direct/adapter})]
         (runtime/register! fake)
         (let [environment (loop-env/create-environment (router) {:db :memory :runtime-id "fake"})
               sid (:session-id environment)

@@ -1,4 +1,4 @@
-{:total 7954
+{:total 7948
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -752,16 +752,16 @@
   "test/com/blockether/vis/internal/python_package_test.clj" 6
   "test/com/blockether/vis/internal/runtime/babashka_adapter_test.clj" 17
   "test/com/blockether/vis/internal/runtime/babashka_prompt_test.clj" 16
-  "test/com/blockether/vis/internal/runtime/babashka_sdk_test.clj" 94
-  "test/com/blockether/vis/internal/runtime/babashka_test.clj" 66
+  "test/com/blockether/vis/internal/runtime/babashka_sdk_test.clj" 88
+  "test/com/blockether/vis/internal/runtime/babashka_test.clj" 54
   "test/com/blockether/vis/internal/runtime/guest_contract_test.clj" 41
   "test/com/blockether/vis/internal/runtime/guest_file_test.clj" 4
   "test/com/blockether/vis/internal/runtime/guest_render_test.clj" 5
   "test/com/blockether/vis/internal/runtime/guest_test.clj" 15
   "test/com/blockether/vis/internal/runtime/guest_ui_test.clj" 5
-  "test/com/blockether/vis/internal/runtime/process_package_coordination_test.clj" 7
+  "test/com/blockether/vis/internal/runtime/process_package_coordination_test.clj" 6
   "test/com/blockether/vis/internal/runtime/process_package_prompt_test.clj" 2
-  "test/com/blockether/vis/internal/runtime/process_package_test.clj" 11
+  "test/com/blockether/vis/internal/runtime/process_package_test.clj" 12
   "test/com/blockether/vis/internal/sandbox/jail_test.clj" 15
   "test/com/blockether/vis/internal/sandbox/network_guard_test.clj" 17
   "test/com/blockether/vis/internal/sandbox/policy_test.clj" 13
@@ -769,7 +769,7 @@
   "test/com/blockether/vis/internal/session/agents_test.clj" 15
   "test/com/blockether/vis/internal/session/goals_boundary_test.clj" 10
   "test/com/blockether/vis/internal/session/goals_tool_test.clj" 11
-  "test/com/blockether/vis/internal/session/runtime_test.clj" 34
+  "test/com/blockether/vis/internal/session/runtime_test.clj" 30
   "test/com/blockether/vis/internal/session/titling_test.clj" 2
   "test/com/blockether/vis/internal/system_trust_test.clj" 1
   "test/com/blockether/vis/internal/task_test.clj" 23
@@ -789,7 +789,8 @@
   "test/com/blockether/vis/release_abi_test.clj" 10
   "test/com/blockether/vis/release_bundle_test.clj" 145
   "test/com/blockether/vis/runtime_neutral_test.clj" 14
-  "test/com/blockether/vis/test_builtins.clj" 4
+  "test/com/blockether/vis/test_builtins.clj" 3
+  "test/com/blockether/vis/test_direct_runtime.clj" 17
   "test/com/blockether/vis/test_python_context.clj" 27
   "test/com/blockether/vis/test_selection.clj" 15
   "test/com/blockether/vis/test_selection_test.clj" 21

@@ -28,6 +28,8 @@
   (provider-tool [adapter] "Provider tool schema, including the block source argument."))
 
 (defprotocol DirectBlockExecution
+  (prepare-direct-environment [adapter environment request]
+    "Add a lazy guest for a compatibility adapter that owns its own block lifecycle.")
   (run-direct-block! [adapter environment source options]
     "Run a compatibility adapter that owns its own block lifecycle."))
 

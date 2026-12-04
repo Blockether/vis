@@ -16,7 +16,6 @@
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
-            [com.blockether.vis.internal.foundation.workspace-ctx :as workspace-ctx]
             [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.client :as client-extensions]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -24,7 +23,6 @@
             [com.blockether.vis.internal.loop.cache-warmer :as cache-warmer]
             [com.blockether.vis.internal.loop.compaction :as compaction]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.loop.transcript :as transcript]
@@ -589,15 +587,7 @@
   [router {:keys [db session channel external-id title workspace-id sources tools origin parent-session-id
                  claimed? defer-project-extensions? runtime-id client-registration]}]
   (when-not router (anomaly/incorrect! "Missing router" {:type :vis/missing-router}))
-  ;; Everything from here to the end runs with the sandbox GUARDED: the session is
-  ;; built ~130 lines before this function returns, and workspace resolution,
-  ;; extension registration and the defs restore all still run after it. A throw in
-  ;; that stretch used to ABANDON the sandbox — and an abandoned one is never
-  ;; reclaimed, because nothing else disposes a session the loop no longer points
-  ;; at: its namespace, its host doors and the native memory behind them stay live
-  ;; for the process. So the failure path leaked worse than success ever could, on
-  ;; exactly the runs a caller would retry.
-  (let [pending (volatile! nil)
+  (let [environment-atom (atom nil)
         scratch-lease (volatile! nil)
         client-session-id (volatile! nil)]
     (try
@@ -618,7 +608,6 @@
             ;; byte-identical across processes (notably the autonomous CLI block).
             resolved-channel (or channel (:channel persisted-session) :tui)
             state-atom (atom {:custom-bindings {} :environment nil :session-id nil})
-            environment-atom (atom nil)
             environment-id (str (random-uuid))
             ;; SINGLE turn-state atom holds all per-turn cursor fields
             ;; (current-{turn-position,iteration,form-idx,iteration-id,
@@ -816,11 +805,7 @@
             security-config (:security-config policy)
             toggle-values (atom (:toggle-values policy))
             configured-rw-roots (security-policy/read-write-roots security-config)
-            ;; Engine substrate: embedded CPython (env/create-python-context builds a
-            ;; deny-by-default Python session, wires the Clojure tools as Python
-            ;; callables, and installs doc/apropos introspection). Its live roots are the
-            ;; workspace overlay plus immutable configured read/write roots. Python
-            ;; filesystem bindings consume the same roots through the environment below.
+            ;; The live workspace and configured roots also apply to host tools.
             workspace-atom (atom active-workspace)
             sandbox-roots-fn (when (or active-workspace scratch (seq configured-rw-roots))
                                (fn []
@@ -833,8 +818,6 @@
             ;; A later council.grant replaces the jail value of this child session.
             live-jail-config #(assoc (process-jail/live-jail session-id jail-config)
                                 :session/scratch scratch)
-            filesystem-policy-fn #(process-jail/runtime-policy (assoc (live-jail-config)
-                                                                 :roots-fn sandbox-roots-fn))
             jail-enabled? (not (:disabled? jail-config))
             net-cfg (:network security-config)
             ;; Host sockets stay available to the interpreter; the jail is the ONE
@@ -884,91 +867,6 @@
                           :ca-file ca-file}
                          ;; Read at every spawn, after this session took its front door (#469).
                          (when proxy? (gateway-sandbox/loopback-grant compiled-network-policy))))))
-            network-opts {;; The worker launch reads this policy before its first
-                          ;; interpreter request; the same snapshot configures its
-                          ;; runtime audit-hook backstop immediately afterwards.
-                          :worker? true
-                          :worker-policy-fn jail-policy-fn
-                          :filesystem-policy-fn filesystem-policy-fn
-                          :enabled? net-on?
-                          :jail-enabled? jail-enabled?
-                          :write-limited? (boolean (:write-limited? jail-config))
-                          :write-rules (:write-rules jail-config)
-                          :allowed-domains (:allowed-domains net-cfg)
-                          :denied-domains (:denied-domains net-cfg)
-                          :exclude-domains (:exclude-domains net-cfg)
-                          :allow-private (:allow-private net-cfg)
-                          :rules (:rules net-cfg)}
-            ;; The sandbox is a DELAY, not a value: an interpreter is what makes a
-            ;; session expensive to create, and a session that never runs Python
-            ;; never needs one. Whoever first enters Python pays for it, through
-            ;; `env/python-context`; teardown and liveness checks read the sandbox
-            ;; without building one (`env/sandbox-if-built`). This makes a fresh
-            ;; one for the session and again for `env/renew-python-sandbox!` after
-            ;; a timed-out block retires its worker, so the turn can go on.
-            new-sandbox
-            (fn []
-              (delay
-                ;; Bind the session's pinned root: whoever forces this delay, on any thread,
-                ;; builds the sandbox and loads extensions for the saved workspace (#364).
-                (binding [workspace/*workspace-root* (or (:root @workspace-atom)
-                                                         workspace/*workspace-root*)]
-                  (let [built (perf/timed :sandbox/create
-                                          (runtime/start! guest-adapter
-                                            {:bindings (merge env-bindings (:custom-bindings @state-atom))
-                                             :roots sandbox-roots-fn
-                                             ;; The extension workers start while the sandbox builds (#396).
-                                             :options (assoc network-opts
-                                                        :session-id session-id
-                                                        :on-configured
-                                                        (fn [session]
-                                                          (when-let [environment @environment-atom]
-                                                            (python-extensions/prewarm-session-contexts!
-                                                              session environment
-                                                              (some-> (:active-extensions environment)
-                                                                      deref)))))}))
-                        python-context (:python-context built)]
-
-                    (vreset! pending built)
-                    ;; Every step past the build carries its own teardown. `create-environment`'s
-                    ;; try/catch used to cover this stretch; it has long returned by the time
-                    ;; this delay runs, so the failure path has to live in here. An abandoned
-                    ;; sandbox is never reclaimed — its Python namespace is a reference cycle
-                    ;; through every function defined in it, and the host half holds one closure
-                    ;; per tool — which is why the FAILURE path leaks worse than success can.
-                    (try
-                      ;; A gateway restart or a `/resume` in a new process builds a FRESH sandbox
-                      ;; while the transcript still shows the helpers this session refined, so the
-                      ;; next call would be a NameError against code the model can read. Re-create
-                      ;; them from the snapshot `execute-code` wrote after every block.
-                      ;; Defaults and decorators can read the path bindings during replay.
-                      (env/bind-ctx! python-context
-                        {"workspace" (workspace-ctx/render-block
-                                         {:workspace {:root (workspace/cwd)}
-                                          :project-paths (:project-paths security-config)
-                                          :policy security-config})})
-                      (perf/timed :sandbox/restore-defs
-                                  (runtime/restore! guest-adapter python-context session-id))
-                      ;; Extensions installed while this sandbox was still cold skipped their
-                      ;; symbol sync; give them their globals now. The context goes in by hand
-                      ;; because reaching it through the environment would re-enter THIS delay.
-                      ;; The tools run with the environment of the last turn sync,
-                      ;; also when this build is the first or a renewed sandbox.
-                      (when-let [environment (some-> @environment-atom
-                                                     (as-> base
-                                                       (or (some-> (:extension-sync base)
-                                                                   deref
-                                                                   :env)
-                                                           base)))]
-                        (perf/timed :sandbox/sync-symbols
-                                    (sync-extension-symbols-into! python-context
-                                                                  environment
-                                                                  (prompt/active-extensions
-                                                                    environment))))
-                      built
-                      (catch Throwable t
-                        (try (env/dispose-python-context! python-context) (catch Throwable _ nil))
-                        (throw t)))))))
             env (cond-> {:environment-id environment-id
                          :session-id session-id
                          :runtime-id runtime-id
@@ -1001,9 +899,6 @@
                          :security/filesystem-roots configured-rw-roots
                          :security/no-search-roots (security-policy/no-search-roots security-config)
                          :access-view-fn access-view-fn
-                         ;; What the Python sandbox can ACTUALLY reach this session.
-                         ;; `python_exec` applies its network options.
-                         :sandbox-caps {:network network-opts}
                          ;; Live workspace pointer for sandbox confinement. run-turn!
                          ;; refreshes it so `sandbox-roots-fn` tracks the active root.
                          :workspace-atom workspace-atom
@@ -1043,14 +938,6 @@
                   ;; fresh canonical block.
                   :standing-ctx-atom (atom (:standing-ctx persisted-prompt-cache-state))
                   :state-atom state-atom
-                  ;; The session's sandbox, unbuilt until something enters Python.
-                  ;; `env/python-context` / `env/sandbox-ns` force it; teardown and
-                  ;; liveness read it through `env/sandbox-if-built` and never do.
-                  ;; It also carries what used to sit beside it as `:python-engine`
-                  ;; and `:initial-ns-keys` — both come out of the same build. The
-                  ;; atom lets `env/renew-python-sandbox!` swap in a replacement.
-                  :python-sandbox (when direct? (atom (new-sandbox)))
-                  :python-sandbox-factory (when direct? new-sandbox)
                   :runtime/retired? (atom false)
                   :runtime/guest (when-not direct? (atom nil))
                   :runtime/guest-factory
@@ -1081,11 +968,6 @@
                           (catch Throwable t
                             (runtime/cancel! guest-adapter context false)
                             (throw t))))))
-                  ;; A failed guest interrupt makes reuse of that worker unsafe even
-                  ;; while a probe can still enter around extension-owned host work.
-                  ;; A timed-out block renews the sandbox within its turn; any other
-                  ;; retirement makes the next turn abandon this environment.
-                  :python-context-retired-atom (atom false)
                   ;; A reload keeps this env when its policy reads the same again (#408).
                   ;; Other settings values do not decide the sandbox policy.
                   :policy-current? (fn []
@@ -1115,13 +997,17 @@
                   :active-extensions (atom [])
                   :bound-extension-symbols (atom #{})
                   :extension-sync (atom nil)
-                  :extensions/deferred? (boolean defer-project-extensions?))]
+                  :extensions/deferred? (boolean defer-project-extensions?))
+            env (if direct?
+                  (runtime/prepare-direct-environment guest-adapter env
+                    {:environment-fn (fn [] @environment-atom)
+                     :bindings-fn #(merge env-bindings (:custom-bindings @state-atom))
+                     :roots-fn sandbox-roots-fn})
+                  env)]
 
         (reset! environment-atom env)
         (swap! state-atom assoc :environment env :session-id session-id)
-        ;; Restore the context state when resuming. Sandbox helpers and variables
-        ;; are not in the DB: they come back from the session snapshot file
-        ;; (`python.env/restore-session-defs!`).
+        ;; The context state comes from the DB. The guest restores its own checkpoint.
         (when resolved-session-id
           ;; The latest session_turn_state.ctx (JSON BLOB) carries the persisted
           ;; context snapshot. Cursor is iter-local so we don't restore it; the
@@ -1174,7 +1060,8 @@
         ;; Best-effort: a teardown must never replace the real failure with its own.
         (when-let [sid @client-session-id]
           (try (client-extensions/detach! sid) (catch Throwable _ nil)))
-        (try (env/dispose-python-context! (:python-context @pending)) (catch Throwable _ nil))
+        (when-let [environment @environment-atom]
+          (try (runtime/close! (runtime/adapter environment) environment) (catch Throwable _ nil)))
         (when-let [release! (:release! @scratch-lease)]
           (try (release!) (catch Throwable _ nil)))
         (throw t)))))

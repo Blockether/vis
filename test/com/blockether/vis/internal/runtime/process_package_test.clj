@@ -14,7 +14,6 @@
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.packages-test :as package-fixtures]
             [com.blockether.vis.internal.runtime.process :as process]
-            [com.blockether.vis.internal.runtime.python :as compiled-runtime]
             [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.sandbox.policy :as policy]
             [com.blockether.vis.internal.sandbox.scoped-policy :as scoped-policy]
@@ -26,6 +25,7 @@
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.test-direct-runtime :as compiled-runtime]
             [lazytest.core :refer [around defdescribe expect it set-ns-context!]])
   (:import (com.blockether.vispython Native Worker)
            (java.lang ProcessHandle)
@@ -249,6 +249,8 @@
 
               (try
                 (expect (= "n5-package" (:runtime-id environment)))
+                (expect (not-any? #(contains? environment %)
+                                  [:python-sandbox :python-sandbox-factory :sandbox-caps]))
                 (expect (= "persistent" (:persistence (runtime/descriptor adapter))))
                 (goals/set-goal! (:db-info environment) (:session-id environment) "Test goal" 5)
                 (let

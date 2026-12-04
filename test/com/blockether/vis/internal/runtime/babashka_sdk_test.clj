@@ -17,7 +17,7 @@
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.guest-file-fixture :as fixture-file]
             [com.blockether.vis.internal.runtime.guest-file :as guest-file]
-            [com.blockether.vis.internal.runtime.python :as python]
+            [com.blockether.vis.test-direct-runtime :as direct]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -421,7 +421,7 @@
                 (str dir)
 
                 runtime/*adapters*
-                (atom {"python" python/adapter "babashka" babashka/adapter})]
+                (atom {"python" direct/adapter "babashka" babashka/adapter})]
 
         (runtime/install! babashka/adapter {:archive archive})
         (doseq
@@ -515,7 +515,7 @@
       (doseq [name ["b" "c" "d" "e" "f" "g" "h" "i" "j" "k"]]
         (spit (io/file dir "pages" (str name ".txt")) "window-test\n"))
       (binding [workspace/*workspace-root* (str dir)
-                runtime/*adapters* (atom {"python" python/adapter "babashka" babashka/adapter})]
+                runtime/*adapters* (atom {"python" direct/adapter "babashka" babashka/adapter})]
         (runtime/install! babashka/adapter {:archive archive})
         (let [[python babashka]
               (with-redefs [sdk/handler (fn [ctx tool]
@@ -749,7 +749,7 @@
               router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
                                          :models [{:name "model"}]}])]
           (try (binding [workspace/*workspace-root* (str dir)
-                         runtime/*adapters* (atom {"python" python/adapter "babashka" babashka/adapter})]
+                         runtime/*adapters* (atom {"python" direct/adapter "babashka" babashka/adapter})]
                  (runtime/install! babashka/adapter {:archive archive})
                  (doseq [language ["python" "babashka"]]
                    (let [env (environment/create-environment router {:runtime-id language
@@ -852,7 +852,7 @@
                                          :models [{:name "model"}]}])]
           (try
             (binding [workspace/*workspace-root* (str dir)
-                      runtime/*adapters* (atom {"python" python/adapter "babashka" babashka/adapter})]
+                      runtime/*adapters* (atom {"python" direct/adapter "babashka" babashka/adapter})]
               (runtime/install! babashka/adapter {:archive archive})
               (let [python (read-log-windows! router dir "python")
                     babashka (read-log-windows! router dir "babashka")]

@@ -1,4 +1,4 @@
-{:total 1102
+{:total 1072
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -15,7 +15,6 @@
   "src/com/blockether/vis/internal/python/worker.clj"
   "src/com/blockether/vis/internal/python/worker_peer.clj"
   "src/com/blockether/vis/internal/runtime/babashka.clj"
-  "src/com/blockether/vis/internal/runtime/python.clj"
   "src/com/blockether/vis/internal/runtime/python_surface.clj"]
  :files
  {"packages/vis-contract/resources/vis-contract/fixtures/activity-copy.json" 1
@@ -110,7 +109,7 @@
   "src/com/blockether/vis/internal/gateway/wiring.clj" 3
   "src/com/blockether/vis/internal/loop.clj" 8
   "src/com/blockether/vis/internal/loop/compaction.clj" 5
-  "src/com/blockether/vis/internal/loop/environment.clj" 141
+  "src/com/blockether/vis/internal/loop/environment.clj" 111
   "src/com/blockether/vis/internal/loop/errors.clj" 12
   "src/com/blockether/vis/internal/loop/iteration.clj" 26
   "src/com/blockether/vis/internal/loop/router.clj" 6

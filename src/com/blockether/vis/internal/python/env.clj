@@ -1351,8 +1351,7 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
    `custom-bindings` is `{symbol value}` — a function becomes a host tool, any
    other value crosses as data. `roots-fn` answers the directories the guest may
    read and write; without it the interpreter keeps whatever policy the process
-   already had. `network-opts` carries the egress rules. Its optional `:on-configured`
-   gets the session name once a worker session has its policy. `stdin` is what the
+   already had. `network-opts` carries the egress rules. `stdin` is what the
    guest reads from `sys.stdin`, or nil for none.
 
    The order matters and is the same order it has always been: the runtime
@@ -1378,10 +1377,7 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
                                    (select-keys network-opts
                                                 [:proxy-port :proxy-token :ca-file]))))]
         (pyext/configure! session policy-fn)
-        (swap! session-workers assoc session session)
-        ;; Work that needs only the session name, such as extension workers, starts here.
-        (when-let [on-configured (:on-configured network-opts)]
-          (on-configured session)))
+        (swap! session-workers assoc session session))
       (ensure-interpreter!))
     ;; The first request of a worker session starts its process.
     (perf/timed :sandbox/confine

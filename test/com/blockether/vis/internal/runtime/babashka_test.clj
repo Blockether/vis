@@ -25,7 +25,7 @@
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.packages :as packages]
-            [com.blockether.vis.internal.runtime.python :as python]
+            [com.blockether.vis.test-direct-runtime :as direct]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -115,7 +115,7 @@
             policy jail/runtime-worker-policy]
 
         (binding [activation/*boot-view* (atom nil)
-                  runtime/*adapters* (atom {"python" python/adapter})]
+                  runtime/*adapters* (atom {"python" direct/adapter})]
           (try
             (spit denied "blocked test text")
             (spit allowed "open test text")
@@ -276,7 +276,7 @@
       (with-runtime-store
         (fn [dir open! activate!]
           (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {"python" python/adapter})]
+                    runtime/*adapters* (atom {"python" direct/adapter})]
             (catalog! dir (Files/readAllBytes (.toPath archive)))
             (activate! dir)
             (let [env (open! {:runtime-id "babashka"})
@@ -302,7 +302,7 @@
       (with-runtime-store
         (fn [dir open! activate!]
           (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {"python" python/adapter})]
+                    runtime/*adapters* (atom {"python" direct/adapter})]
             (catalog! dir (Files/readAllBytes (.toPath archive)))
             (activate! dir)
             (let [allowed (io/file dir "grant.txt")
@@ -328,7 +328,7 @@
       (with-runtime-store
         (fn [dir open! activate!]
           (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {"python" python/adapter})]
+                    runtime/*adapters* (atom {"python" direct/adapter})]
             (catalog! dir (Files/readAllBytes (.toPath archive)))
             (activate! dir)
             (let [env (open! {:runtime-id "babashka"})
@@ -363,7 +363,7 @@
       (with-runtime-store
         (fn [dir open! activate!]
           (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {"python" python/adapter})]
+                    runtime/*adapters* (atom {"python" direct/adapter})]
             (catalog! dir (Files/readAllBytes (.toPath archive)))
             (activate! dir)
             (let [env (open! {:runtime-id "babashka"})
@@ -381,7 +381,7 @@
       (with-runtime-store
         (fn [dir open! activate!]
           (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {"python" python/adapter})]
+                    runtime/*adapters* (atom {"python" direct/adapter})]
             (catalog! dir (Files/readAllBytes (.toPath archive)))
             (activate! dir)
             (let [env (open! {:runtime-id "babashka"})
@@ -414,7 +414,7 @@
                 _ (aset-byte bytes 4 (unchecked-byte (bit-xor (aget bytes 4) 1)))
                 next-digest (catalog! next-dir bytes)
                 sid (binding [activation/*boot-view* (atom nil)
-                              runtime/*adapters* (atom {"python" python/adapter})]
+                              runtime/*adapters* (atom {"python" direct/adapter})]
                       (activate! first-dir)
                       (let [env (open! {:runtime-id "babashka"})]
                         (expect (= first-digest (get-in env [:runtime/artifact :digest])))
@@ -422,7 +422,7 @@
                         (environment/dispose-environment! env)
                         (:session-id env)))]
             (binding [activation/*boot-view* (atom nil)
-                      runtime/*adapters* (atom {"python" python/adapter})]
+                      runtime/*adapters* (atom {"python" direct/adapter})]
               (activate! next-dir)
               (let [reopened (open! {:session sid})
                     current (open! {:runtime-id "babashka"})]
@@ -431,7 +431,7 @@
                 (expect (not (identical? (runtime/adapter reopened) (runtime/adapter current))))
                 (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))))
             (binding [activation/*boot-view* (atom nil)
-                      runtime/*adapters* (atom {"python" python/adapter})]
+                      runtime/*adapters* (atom {"python" direct/adapter})]
               (activate! nil)
               (let [reopened (open! {:session sid})]
                 (expect (= first-digest (get-in reopened [:runtime/artifact :digest])))
@@ -444,7 +444,7 @@
   (with-runtime-store
     (fn [dir open! activate!]
       (binding [activation/*boot-view* (atom nil)
-                runtime/*adapters* (atom {"python" python/adapter})]
+                runtime/*adapters* (atom {"python" direct/adapter})]
         (catalog! dir (Files/readAllBytes (.toPath archive)))
         (activate! dir)
         (let [policy jail/runtime-worker-policy]

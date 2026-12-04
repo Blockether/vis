@@ -21,5 +21,5 @@
                     ((requiring-resolve 'com.blockether.vis.internal.session.runtime/register!)
                      (make-adapter (register-package! root))))
                   ((requiring-resolve 'com.blockether.vis.internal.session.runtime/register!)
-                   @(requiring-resolve 'com.blockether.vis.internal.runtime.python/adapter)))
+                   @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter)))
                 m))
