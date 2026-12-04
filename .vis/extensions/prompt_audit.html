@@ -25,18 +25,20 @@ h2 { font-size:11px; font-weight:700; color:var(--dim); text-transform:uppercase
 .total > b { font-size:17px; line-height:24px } .total .sp { flex:1 }
 .legend { display:flex; gap:18px; flex-wrap:wrap; font-size:11px } .legend i { display:inline-block; width:8px; height:8px; margin-right:6px }
 .part { border-bottom:1px solid var(--code-border) } .part:first-child { border-top:1px solid var(--code-border) }
-.row { display:flex; gap:12px; align-items:baseline; padding:7px 0 7px 10px; cursor:pointer; border-left:3px solid var(--c) }
+.row { display:flex; gap:12px; align-items:center; min-height:44px; padding:10px 14px 10px 12px; cursor:pointer; border-left:3px solid var(--c) }
 .row:hover { background:var(--hover) } .row .t { font-weight:700 } .row .o { flex:1 } .row .s { font-size:11px }
 .changed { color:var(--err) } .new { color:var(--footer-warning) }
-.body { display:none; padding:4px 0 12px 13px } .part.open .body { display:block }
-.md { max-height:560px; overflow:auto; padding:4px 14px 4px 0 }
-.md h1, .md h2, .md h3, .md h4 { font-size:13px; margin:14px 0 4px; color:var(--fg); text-transform:none; letter-spacing:0 }
-.md h1 { font-size:15px } .md p { margin:6px 0 } .md ul, .md ol { margin:4px 0; padding-left:22px } .md li { margin:1px 0 }
+.body { display:none; padding:4px 14px 18px 15px } .part.open .body { display:block }
+.md { padding:2px 14px 4px 0; line-height:22px; max-width:110ch }
+.md > :first-child { margin-top:4px }
+.md h1, .md h2, .md h3, .md h4 { font-size:13px; line-height:20px; margin:22px 0 6px; color:var(--fg); text-transform:none; letter-spacing:0 }
+.md h1 { font-size:15px } .md p { margin:8px 0 } .md ul, .md ol { margin:8px 0; padding-left:22px } .md li { margin:4px 0 }
 .md code { background:var(--code-bg); padding:0 3px } .md a { color:var(--link-fg) }
-.md pre { background:var(--code-bg); border:1px solid var(--code-border); padding:8px 10px; margin:8px 0; white-space:pre-wrap; word-break:break-word; font:12px/18px var(--mono) }
-.md pre code { padding:0; background:none } .md .sec { margin:14px 0 4px; font-size:11px; color:var(--dim) }
-.decide { display:flex; gap:6px; margin-top:10px }
-.dec { font-size:11px; color:var(--dim); margin-top:6px } .dec b { color:var(--fg) }
+.md pre { background:var(--code-bg); border:1px solid var(--code-border); padding:10px 12px; margin:12px 0; white-space:pre-wrap; word-break:break-word; font:12px/18px var(--mono) }
+.md pre code { padding:0; background:none } .md .sec { margin:22px 0 6px; font-size:11px; line-height:16px; color:var(--dim) }
+.only { margin:22px 0 0; padding-top:12px; border-top:1px dashed var(--code-border); font-size:11px; line-height:16px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em }
+.decide { display:flex; gap:6px; margin-top:14px; max-width:110ch }
+.dec { font-size:11px; line-height:16px; color:var(--dim); margin-top:10px } .dec b { color:var(--fg) }
 table { width:100%; border-collapse:collapse; font-size:11px } td { padding:4px 0; border-bottom:1px solid var(--code-border); vertical-align:top } td + td { padding-left:12px }
 #err { color:var(--err); font-size:11px }
 </style>
@@ -60,7 +62,18 @@ const $ = id => document.getElementById(id);
 $('logo').src = '/logo.png?t=' + encodeURIComponent(TOKEN);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => Number(n).toLocaleString('en-US');
-let state = null, current = null; const opened = new Set();
+let state = null, current = null, rows = []; const opened = new Set();
+
+// One row per prompt section: a part for one role continues the part of the same owner before it.
+function merge(parts) {
+  const out = [];
+  for (const p of parts) {
+    const last = out[out.length - 1];
+    if (last && p.audience && last.owner === p.owner) { last.tokens += p.tokens; last.sections.push(p); if (p.status !== 'same') last.status = p.status; }
+    else out.push({ key: p.key, owner: p.owner, label: p.label, tokens: p.tokens, status: p.status, sections: [p] });
+  }
+  return out;
+}
 
 // Markdown: fences, headings, lists, paragraphs, inline code, bold, http links.
 function inline(s) {
@@ -111,12 +124,13 @@ function render() {
   $('legend').innerHTML = Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, t]) => `<span><i style="background:var(--o-${k})"></i>${k} <b>${fmt(t)}</b></span>`).join('');
   $('openBox').style.display = open.length ? '' : 'none';
   $('open').innerHTML = open.map(d => `<tr><td><b>${esc(d.verdict)}</b></td><td>${esc(d.key)}${d.stale ? ' <span class="changed">changed since</span>' : ''}<div class="dim">${esc(d.note)}</div></td><td class="num"><button onclick="resolveD('${d.id}')">Close</button></td></tr>`).join('');
-  $('parts').innerHTML = parts.map((p, i) => {
-    const decs = state.decisions.filter(d => d.key === p.key && !d.resolved);
+  rows = merge(parts);
+  $('parts').innerHTML = rows.map((p, i) => {
+    const decs = state.decisions.filter(d => p.sections.some(s => s.key === d.key) && !d.resolved);
     const status = audited && p.status !== 'same' ? `<span class="s ${p.status}">${p.status}</span>` : '';
     return `<div class="part ${opened.has(p.key) ? 'open' : ''}" style="--c:${color(p.owner)}">
       <div class="row" onclick="toggle(${i})"><span class="t">${esc(p.label)}</span>${status}<span class="s dim o">${esc(p.owner)}</span><span class="num" style="width:60px">${fmt(p.tokens)}</span></div>
-      <div class="body"><div class="md">${opened.has(p.key) ? md(p.content) : ''}</div>
+      <div class="body"><div class="md">${opened.has(p.key) ? p.sections.map(s => (s.audience ? `<div class="only">${esc(s.audience)} only</div>` : '') + md(s.content)).join('') : ''}</div>
         ${decs.map(d => `<div class="dec"><b>${esc(d.verdict)}</b> ${esc(d.note)}</div>`).join('')}
         <div class="decide"><input id="n${i}" placeholder="What should change?" onkeydown="if(event.key==='Enter')save(${i}, 'rewrite')">
           <button onclick="save(${i}, 'cut')">Cut</button><button class="primary" onclick="save(${i}, 'rewrite')">Save</button></div></div></div>`;
@@ -124,9 +138,9 @@ function render() {
 }
 const notes = () => Object.fromEntries([...document.querySelectorAll('.decide input')].map(e => [e.id, e.value]));
 const rerender = () => { const n = notes(); render(); Object.entries(n).forEach(([id, v]) => { if ($(id)) $(id).value = v; }); };
-function toggle(i) { const k = current.parts[i].key; opened.has(k) ? opened.delete(k) : opened.add(k); rerender(); }
+function toggle(i) { const k = rows[i].key; opened.has(k) ? opened.delete(k) : opened.add(k); rerender(); }
 async function save(i, verdict) {
-  const p = current.parts[i], note = $('n' + i).value.trim(); if (verdict === 'rewrite' && !note) return $('n' + i).focus();
+  const p = rows[i], note = $('n' + i).value.trim(); if (verdict === 'rewrite' && !note) return $('n' + i).focus();
   try { await api('/api/decision', { variant: current.variant, key: p.key, verdict, note }); await load(); } catch (e) { $('err').textContent = e.message; }
 }
 async function resolveD(id) {
