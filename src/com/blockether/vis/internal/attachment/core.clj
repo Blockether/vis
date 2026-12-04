@@ -1416,14 +1416,36 @@
   ;; Content-keyed, so eviction only ever costs a recompute, never correctness.
   (atom {:order clojure.lang.PersistentQueue/EMPTY :entries {} :bytes 0}))
 
+(defonce ^:private digest-cache
+  ;; `{[id size] digest}`. A stored row is immutable — a re-attach mints a new id and
+  ;; a lossless compaction moves `:size` — and it REPLAYS on every later request, so
+  ;; the UTF-8 encoding and SHA-256 of a 4 MB picture (3.3 ms here, plus two transient
+  ;; multi-MB arrays) answered the same question on every turn after the first. One
+  ;; digest per row per process; `util/cached` empties the map when it fills.
+  (atom {}))
+
+(defn- content-digest
+  "The digest of the bytes `payload` carries, kept per STORE ROW. Only `:id` names a
+   row for certain: it is minted once when the row is written and never reused, while
+   a path names a file that a later turn can replace. A payload with no id — an inline
+   upload, or a file the initial request scanned — is hashed every time, exactly as
+   before."
+  ^String [{:keys [id size] :as _attachment} ^String payload]
+  (if id
+    (util/cached digest-cache
+                 512
+                 [id size]
+                 []
+                 #(.encodeToString (Base64/getUrlEncoder) (util/sha256 (util/utf8 payload))))
+    (.encodeToString (Base64/getUrlEncoder) (util/sha256 (util/utf8 payload)))))
+
 (defn- content-key
   "Cache key: the payload's own content, plus everything the verdict depends on."
-  [^String payload media-type ^long max-bytes ^long max-dimension]
-  (let [digest (util/sha256 (util/utf8 payload))]
-    (str (.encodeToString (Base64/getUrlEncoder) digest)
-         "|" media-type
-         "|" max-bytes
-         "|" max-dimension)))
+  [attachment ^String payload media-type max-bytes max-dimension]
+  (str (content-digest attachment payload)
+       "|" media-type
+       "|" max-bytes
+       "|" max-dimension))
 
 (defn- cache-get!
   "The cached verdict for `k`, or nil. A hit becomes the newest entry: eviction drops
@@ -1627,7 +1649,7 @@
 
      (when (and (media-candidate? declared) (not (str/blank? payload)))
        (let [k
-             (content-key payload declared (long max-bytes) (long max-dimension))
+             (content-key attachment payload declared (long max-bytes) (long max-dimension))
 
              verdict
              (or (cache-get! k)

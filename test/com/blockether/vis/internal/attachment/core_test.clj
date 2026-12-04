@@ -9,6 +9,7 @@
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.fixtures :as fixtures]
             [com.blockether.vis.internal.attachment.image-convert :as image-convert]
+            [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [defdescribe describe expect it]])
   (:import [java.awt.image BufferedImage]
            [java.io ByteArrayInputStream ByteArrayOutputStream File]
@@ -1223,6 +1224,40 @@
                                      (str (:reason (attachments/wire-image {:base64 (b64 bmp)
                                                                             :media-type
                                                                             "image/bmp"}))))))))))
+
+(defdescribe
+  content-digest-memo-test
+  "A stored attachment REPLAYS on every later turn, so the send gate hashed the
+   same 4 MB payload again on every request: 3.3 ms of UTF-8 encoding and SHA-256,
+   plus two transient multi-MB arrays, per image per turn. The row is immutable, so
+   its digest is read once."
+  (it "digests a stored row once, however many turns replay it"
+      (let [calls (atom 0)
+            sha util/sha256
+            row {:id "digest-probe-1"
+                 :path "/digest-probe-1.png"
+                 :filename "digest-probe-1.png"
+                 :media-type "image/png"
+                 :base64 tiny-png-b64}]
+        (with-redefs-fn {#'util/sha256 (fn [^bytes b] (swap! calls inc) (sha b))}
+          (fn []
+            (attachments/wire-image row)
+            (attachments/wire-image row)
+            (expect (= 1 @calls))
+            ;; Another row is another digest.
+            (attachments/wire-image (assoc row
+                                           :id "digest-probe-2"
+                                           :path "/digest-probe-2.png"
+                                           :filename "digest-probe-2.png"))
+            (expect (= 2 @calls))
+            ;; A row whose stored size moved is a different set of bytes.
+            (attachments/wire-image (assoc row :size 1))
+            (expect (= 3 @calls))
+            ;; A payload that names no STORE ROW is hashed every time: a path names a
+            ;; file that a later turn can replace, so it never stands for the bytes.
+            (attachments/wire-image (dissoc row :id))
+            (attachments/wire-image (dissoc row :id))
+            (expect (= 5 @calls)))))))
 
 (defdescribe
   wire-images-test
