@@ -128,3 +128,21 @@
   (it "keeps an inline code span embedded in prose inline"
       (expect (= [:ast {} [:p {} [:span {} "use "] [:c {} "some-fn"] [:span {} " here"]]]
                  (render/markdown->ast "use `some-fn` here")))))
+
+(defdescribe table-grid-render-test
+  (it "keeps an empty HTML grid and no plain output for an empty table"
+      (expect (= "<pre></pre>" (render/render [:ast [:table]] :html)))
+      (expect (= "" (render/render [:ast [:table]] :plain))))
+  (it "preserves ragged rows, UTF-16 column widths, escaping and an HTML header rule"
+      (let [table [:ast [:table
+                         [:tr [:th "X"] [:th "Z"]]
+                         [:tr [:td "😀"]]
+                         [:tr [:td [:strong "a"]] [:td "<&>"] [:td ""]]]]]
+        (expect (= "X   Z  \n😀\na   <&>"
+                   (render/render table :plain)))
+        (expect (= "<pre>X   Z  \n──  ───  ─\n😀\na   &lt;&amp;&gt;   </pre>"
+                   (render/render table :html)))))
+  (it "omits the HTML header rule when the first row starts with a data cell"
+      (let [table [:ast [:table [:tr [:td "a"] [:th "b"]] [:tr [:td "cc"]]]]]
+        (expect (= "a   b\ncc" (render/render table :plain)))
+        (expect (= "<pre>a   b\ncc</pre>" (render/render table :html))))))

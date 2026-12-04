@@ -901,63 +901,51 @@
           (recur (inc i) (next cs)))
         (.toString sb)))))
 
+(defn- table-widths
+  [rows]
+  (persistent!
+    (reduce (fn [widths row]
+              (reduce-kv (fn [widths i ^String cell]
+                           (let [width (max 1 (.length cell))]
+                             (if (> width (long (nth widths i 0)))
+                               (assoc! widths i width)
+                               widths)))
+                         widths
+                         row))
+            (transient [])
+            rows)))
+
+(defn- format-table-row
+  [widths row]
+  (let [out (StringBuilder.)]
+    (reduce-kv (fn [^StringBuilder out i ^String cell]
+                 (when (pos? (long i)) (.append out "  "))
+                 (.append out cell)
+                 (let [padding (- (long (nth widths i)) (.length cell))]
+                   (when (pos? padding) (.append out (.repeat " " (int padding)))))
+                 out)
+               out
+               row)
+    (.toString out)))
+
+(defn- table-grid
+  [node opts html-header?]
+  (let [rows (node-children node)
+        ;; Lay out plain text. The HTML renderer escapes the complete grid.
+        cells (mapv (fn [row]
+                      (mapv #(str/trim (render-plain-children (node-children %) opts))
+                            (node-children row)))
+                    rows)
+        widths (table-widths cells)
+        formatted (map #(format-table-row widths %) cells)]
+    (if (and html-header? (= :th (some-> rows first node-children first node-tag)))
+      (let [separator (str/join "  " (map #(.repeat "─" (int %)) widths))]
+        (str (first formatted) "\n" separator "\n" (str/join "\n" (rest formatted))))
+      (str/join "\n" formatted))))
+
 (defn- render-html-table
   [node opts]
-  (let [rows
-        (node-children node)
-
-        ;; Plain text, not html: the grid is wrapped in <pre> and the body
-        ;; is escape-html'd, so any <b>/<code> from html cells would surface
-        ;; as literal &lt;b&gt; markup (and throw off column widths).
-        cell-text
-        (fn [cell]
-          (-> cell
-              node-children
-              (render-plain-children opts)
-              str/trim))
-
-        all-rows
-        (mapv (fn [tr]
-                (mapv cell-text (node-children tr)))
-              rows)
-
-        widths
-        (when (seq all-rows)
-          (let [cols (apply max 0 (map count all-rows))]
-            (vec (for [i (range cols)]
-                   (apply max 1 (map #(count (or (nth % i nil) "")) all-rows))))))
-
-        pad
-        (fn [s w]
-          (str s (apply str (repeat (max 0 (- (long w) (count s))) " "))))
-
-        fmt-row
-        (fn [row]
-          (str/join "  "
-                    (map-indexed (fn [i c]
-                                   (pad (or c "") (nth widths i 0)))
-                                 row)))
-
-        sep
-        (when widths (str/join "  " (map #(apply str (repeat % "─")) widths)))
-
-        first-row-is-header?
-        (and (seq rows)
-             (= :th
-                (some-> rows
-                        first
-                        node-children
-                        first
-                        node-tag)))
-
-        body
-        (if first-row-is-header?
-          (str (fmt-row (first all-rows))
-               "\n" sep
-               "\n" (str/join "\n" (map fmt-row (rest all-rows))))
-          (str/join "\n" (map fmt-row all-rows)))]
-
-    (str "<pre>" (escape-html body) "</pre>")))
+  (str "<pre>" (escape-html (table-grid node opts true)) "</pre>"))
 
 (defn- render-html
   [node opts]
@@ -1319,39 +1307,7 @@
 
 (defn- render-plain-table
   [node opts]
-  (let [rows
-        (node-children node)
-
-        cell-text
-        (fn [cell]
-          (-> cell
-              node-children
-              (render-plain-children opts)
-              str/trim))
-
-        all-rows
-        (mapv (fn [tr]
-                (mapv cell-text (node-children tr)))
-              rows)
-
-        widths
-        (when (seq all-rows)
-          (let [cols (apply max 0 (map count all-rows))]
-            (vec (for [i (range cols)]
-                   (apply max 1 (map #(count (or (nth % i nil) "")) all-rows))))))
-
-        pad
-        (fn [s w]
-          (str s (apply str (repeat (max 0 (- (long w) (count s))) " "))))
-
-        fmt-row
-        (fn [row]
-          (str/join "  "
-                    (map-indexed (fn [i c]
-                                   (pad (or c "") (nth widths i 0)))
-                                 row)))]
-
-    (str (str/join "\n" (map fmt-row all-rows)) "\n\n")))
+  (str (table-grid node opts false) "\n\n"))
 
 (defn- render-plain
   [node opts]
