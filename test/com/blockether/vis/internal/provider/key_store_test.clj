@@ -1,6 +1,10 @@
 (ns com.blockether.vis.internal.provider.key-store-test
-  (:require [com.blockether.vis.internal.provider.key-store :as store]
-            [lazytest.core :refer [defdescribe expect it]]))
+  (:require [charred.api :as json]
+            [com.blockether.vis.internal.provider.key-store :as store]
+            [lazytest.core :refer [defdescribe expect it]])
+  (:import (java.io File)
+           (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
 
 (def ^:private book
   {:vendor "Acme"
@@ -134,3 +138,30 @@
                    (expect (every? #(= :api-key (:provider/auth-kind %)) entries))
                    (expect (every? #(ifn? (:provider/auth-fn %)) entries))
                    (expect (every? #(ifn? (:provider/auth-prompt-fn %)) entries)))))
+
+(defdescribe
+  auth-file-is-parsed-once-per-detection
+  ;; PM-9: a vendor asked plan by plan, so one detection parsed the same file per plan.
+  (it "parses the auth file once for every plan, and again after a write"
+      (let [previous (System/getProperty "vis.home")
+            dir
+            (.toFile (Files/createTempDirectory "vis-key-store" (make-array FileAttribute 0)))]
+        (try (System/setProperty "vis.home" (.getPath dir))
+             (doseq [[plan api-key] [[:coding "a"] [:token "b"]]]
+               (store/update-plan! book plan {:api_key api-key}))
+             (let [parses (atom 0)
+                   read-json json/read-json]
+               (with-redefs [json/read-json (fn [& args]
+                                              (swap! parses inc)
+                                              (apply read-json args))]
+                 (expect (= {:coding {:api-key "a"} :token {:api-key "b"}} (store/load-auth book)))
+                 (expect (= 1 @parses))
+                 (store/update-plan! book :coding {:api_key "c"})
+                 (expect (= "c" (get-in (store/load-auth book) [:coding :api-key]))
+                         "a write drops the cached read")
+                 (expect (= 2 @parses))))
+             (finally (if previous
+                        (System/setProperty "vis.home" previous)
+                        (System/clearProperty "vis.home"))
+                      (doseq [file (reverse (file-seq dir))]
+                        (.delete ^File file)))))))

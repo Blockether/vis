@@ -42,7 +42,9 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.util :as util]
-            [taoensso.telemere :as tel]))
+            [taoensso.telemere :as tel])
+  (:import [java.nio.file Files LinkOption]
+           [java.util.concurrent TimeUnit]))
 
 (defn auth-file
   "Where the book persists its keys. A FUNCTION, never a top-level `def`:
@@ -75,14 +77,47 @@
   [k]
   (keyword (str/replace (name k) "_" "-")))
 
+(defonce ^:private auth-cache
+  ;; `{path {:stamp … :value …}}`: detection asks plan by plan, so one provider with
+  ;; three plans used to parse the same file three times, and a status refresh again.
+  ;; The stamp is the file's mtime and size, so a hand edit still reads again.
+  (atom {}))
+
+(defn- file-stamp
+  "Nanosecond mtime, size and file key of `f`, or nil when it is not a file, so an
+   external edit to the auth file reads again."
+  [^java.io.File f]
+  (when (.isFile f)
+    (try (let [attrs
+               (Files/readAttributes (.toPath f)
+                                     java.nio.file.attribute.BasicFileAttributes
+                                     ^"[Ljava.nio.file.LinkOption;" (make-array LinkOption 0))]
+           [(.to (.lastModifiedTime attrs) TimeUnit/NANOSECONDS) (.size attrs) (.fileKey attrs)])
+         (catch java.io.IOException _ [(.lastModified f) (.length f) nil]))))
+
+(defn- read-auth-file
+  "Parse the whole auth file at `path`; nil when it cannot be read."
+  [^String path]
+  (try (json/read-json (slurp path) :key-fn auth-json-key) (catch Exception _ nil)))
+
 (defn load-auth
   "The WHOLE persisted map (every plan) or nil, so one read serves a caller
-   asking about any sibling plan. Never throws: an unreadable file reads as
-   'no key'."
+   asking about any sibling plan. A read is reused while the file stamp is
+   unchanged. Never throws: an unreadable file reads as 'no key'."
   [book]
-  (let [f (io/file (auth-file book))]
-    (when (.exists f)
-      (try (json/read-json (slurp f) :key-fn auth-json-key) (catch Exception _ nil)))))
+  (let [path
+        (auth-file book)
+
+        stamp
+        (file-stamp (io/file path))]
+
+    (when stamp
+      (let [cached (get @auth-cache path)]
+        (if (and cached (= (:stamp cached) stamp))
+          (:value cached)
+          (let [value (read-auth-file path)]
+            (swap! auth-cache assoc path {:stamp stamp :value value})
+            value))))))
 
 (defn- save-auth!
   "Persist the WHOLE map through the ONE JSON boundary (`wire/json-str`):
@@ -90,7 +125,8 @@
   [book auth-state]
   (let [dir (io/file (paths/vis-home))]
     (when-not (.exists dir) (.mkdirs dir))
-    (spit (auth-file book) (wire/json-str auth-state))))
+    (spit (auth-file book) (wire/json-str auth-state))
+    (swap! auth-cache dissoc (auth-file book))))
 
 (defn update-plan!
   "Merge `slice` into the file under `plan-tag` - or make it the WHOLE file when
