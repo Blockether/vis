@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.sandbox.scoped-policy :as scoped-policy]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.prompt :as prompt]
+            [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.foundation.workspace-ctx :as workspace-ctx]
             [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.client :as client-extensions]
@@ -938,6 +939,8 @@
                          :session-id session-id
                          :runtime-id runtime-id
                          :runtime/adapter guest-adapter
+                          :runtime/block-slots-fn session-services/block-slots
+                          :runtime/attachment-reader-fn attach/session-reader
                          :runtime/artifact (dissoc runtime-binding :adapter)
                          :session/scratch scratch
                          :session/scratch-release! (:release! @scratch-lease)
@@ -1031,7 +1034,8 @@
                                                tools (extension/builtin-package-tool-bindings env!)]
                                            (if (contains? capabilities "session_services")
                                              (session-services/bindings env! tools
-                                                                        (:language (runtime/descriptor guest-adapter)))
+                                                                        (:language (runtime/descriptor guest-adapter))
+                                                                        (get compaction 'fold-session))
                                              tools)))})]
                         (try
                           (runtime/restore! guest-adapter context session-id)

@@ -157,7 +157,8 @@
     [extensions
      [foundation python.extensions python.test-runner extension.worker extension.worker-transport
       extension.package-catalog extension.install extension.services
-      runtime.babashka runtime.guest runtime.activation runtime.session-shell]]
+      runtime.babashka runtime.guest runtime.activation runtime.session-shell
+      runtime.session-services]]
     ;; The agent loop.
     [loop [loop runtime.python]]
     ;; The gateway daemon, including the wiring that fills upward slots.

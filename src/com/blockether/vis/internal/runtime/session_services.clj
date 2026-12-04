@@ -3,6 +3,7 @@
   (:require [charred.api :as json]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.runtime.guest-descriptor :as descriptor]
@@ -98,9 +99,14 @@
            ["list_attachments" "attachments"] ["get_attachment" "attachment"]
            ["read_attachment" "read_attachment"] ["show_attachment" "show_attachment"]]))
 
+(defn block-slots
+  "Data that the worker uses to build the MCP handles for this block."
+  [env]
+  {"session_mcp_catalogs" (mcp/package-catalogs env)})
+
 (defn bindings
   "Add the built-in file and discovery services to the ordinary package tool bindings."
-  [env! tools language]
+  [env! tools language fold!]
   (let [store
         (pages/new-store)
 
@@ -124,7 +130,18 @@
 
     (cond-> (into
               (into (filterv #(not= "grep" (:id %)) tools) (shell/bindings service env! call))
-              [(service "ls"
+              [(service "fold_session"
+                        "Fold completed work. Pass a gist to keep a short summary."
+                        ["key"]
+                        ["gist"]
+                        (fn [{:strs [key gist]}]
+                          (extension/with-context {:env (env!)} (fold! key gist))))
+               (service "mcp_call"
+                        "Call the MCP door for a server admitted to this session."
+                        ["server"]
+                        ["tool" "arguments" "exact"]
+                        (mcp/package-call env!))
+               (service "ls"
                         (docs/shim-summary "ls")
                         []
                         ["paths" "options"]

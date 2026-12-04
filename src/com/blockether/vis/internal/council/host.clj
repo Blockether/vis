@@ -187,12 +187,13 @@
         v
         {:activity (presenter/for-tool (keyword (str name)))
          :symbol name
+         :package-session? true
          :inject-env? true
          :tag tag
          :active-fn council/enabled?
          :call {:pos (or positional []) :rest :always}
-         :params (mapv (fn [p]
-                         {:name p})
+         :params (into (mapv (fn [p] {:name p :required? true}) positional)
+                       (map (fn [p] {:name p}))
                        params)
          :description (:doc (meta v))
          :result

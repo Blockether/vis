@@ -9,7 +9,6 @@
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
-            [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.task :as task]
@@ -179,8 +178,11 @@
              (validate! "json_value" value)
              {"value" value})
            (catch InterruptedException e (throw e))
-           (catch Exception _
-             {"error" {"code" "tool_failed" "message" "The host tool call failed."}})))))
+           (catch Exception e
+             (if (#{:tool/disabled :extension/disabled} (:type (ex-data e)))
+               {"error" {"code" "tool_disabled"
+                         "message" "The tool is not active in this session."}}
+               {"error" {"code" "tool_failed" "message" "The host tool call failed."}}))))))
 
 (defn- send-host-reply!
   [context evaluation {:strs [id] :as call}]
@@ -607,9 +609,13 @@
     (binding [extension/*tool-event-sink* tool-event-fn
               capture/*attachment-sink* attachments
               capture/*attachment-reinspection-sink* reinspections
-              capture/*attachment-reader* (attach/session-reader environment)]
+              capture/*attachment-reader* (when-let [reader-fn (:runtime/attachment-reader-fn environment)]
+                                            (reader-fn environment))]
       (try
         (bind-context! context environment)
+        (when (contains? (:capabilities context) "session_services")
+          (when-let [slots-fn (:runtime/block-slots-fn environment)]
+            (request-default! context "bind_data" {"slots" (wire/->wire (slots-fn environment))} nil)))
         (let [{replacement "source" problems "problems"} (when (contains? (:capabilities context)
                                                                           "check_source")
                                                            (request! context

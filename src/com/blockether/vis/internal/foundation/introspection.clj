@@ -1856,6 +1856,7 @@
     {:record-activity? false
      :inject-env? true
      :tag :observation
+     :package-session? true
      :call {:opt-pos ["target"] :rest :auto}
      :params [{:name "target"} {:name "view" :note "index, blocks, diagnosis, usage, council, events or full"}
               {:name "search" :note "words to find in one line"}
@@ -1897,7 +1898,9 @@
     {:record-activity? false
      :inject-env? true
      :tag :observation
+     :package-session? true
      :call {:opt-pos ["target"]}
+     :params [{:name "target"}]
      :description
      (str
        "Get the descriptor of one session. `get_session()` is the current session, and "
@@ -1921,6 +1924,7 @@
     {:record-activity? false
      :inject-env? true
      :tag :observation
+     :package-session? true
      :call {:opt-pos ["search"] :rest :auto}
      :params [{:name "search"} {:name "limit"} {:name "cursor" :note "the last row's id"}]
      :description
@@ -1946,7 +1950,8 @@
   (when-not (introspection-enabled? env)
     (when-let [parent-id (parent-session-id env)]
       (when-not (same-uuid? parent-id (target-arg (first args)))
-        (throw (ex-info "With introspection off, read_session requires your parent session ID." {})))))
+        (throw (ex-info "With introspection off, read_session requires your parent session ID."
+                        {:type :tool/disabled :vis/user-error true})))))
   (apply read-session env args))
 
 (def all-symbols

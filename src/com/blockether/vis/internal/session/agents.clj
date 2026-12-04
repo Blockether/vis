@@ -2369,6 +2369,7 @@
     (fn [[v sym call params result-doc]]
       (extension/symbol v
                         (cond-> {:symbol sym
+                                 :package-session? (not (#{'council.run 'council.changed} sym))
                                  :inject-env? true
                                  :active-fn (fn [env]
                                               (enabled? (:db-info env) (:session-id env)))
@@ -2377,10 +2378,10 @@
                                  :description (cond-> (:doc (meta v)) (= sym 'council.run) (str role-doc))
                                  :result result-doc
                                  :activity (presenter/for-tool (keyword (str sym)))}
-                          (seq params)
+                          (or (seq (:pos call)) (seq params))
                           (assoc :params
-                            (mapv (fn [p]
-                                    {:name p :required? false})
+                            (into (mapv (fn [p] {:name p :required? true}) (:pos call))
+                                  (map (fn [p] {:name p :required? false}))
                                   params)))))
     (let
       [records

@@ -158,6 +158,7 @@ Returns {\"is_found\": True, \"source\", \"path\", \"bytes\": N, \"content\", \"
   (extension/symbol
     #'main-agent-instructions-tool
     {:activity (presenter/for-tool :main_agent_instructions)
+     :package-session? true
      :symbol 'main-agent-instructions
      :tag :observation
      :description

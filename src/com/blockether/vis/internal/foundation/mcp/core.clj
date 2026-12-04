@@ -1578,7 +1578,8 @@
 (def ^:private engine-names
   "The sandbox names that the engine binds itself, with no extension."
   #{"apropos" "defs" "doc" "gather" "network_filter" "network_probe" "package_paths" "print"
-    "println" "project_root_path" "session" "vis_introspection" "vis_results" "vis_runtime" "wait"})
+    "council" "fold_session" "println" "project_root_path" "session" "vis_introspection"
+    "vis_results" "vis_runtime" "wait"})
 
 (def ^:private python-keywords
   "The words that Python does not let a block write as an attribute."
@@ -2756,6 +2757,8 @@
       :inject-env? true
       :on-error-fn extension/tool-failure-on-error})])
 
+(defn- server-alias [server taken] {"python_name" (python-name server taken)})
+
 (defn- contribute
   "`:ext/ctx-fn` - proactively reconcile the daemon-wide MCP pool, then surface
    every VISIBLE server at `session[\"env\"][\"mcp\"][\"servers\"]`: its
@@ -2788,10 +2791,10 @@
         entry
         (fn [[nm spec]]
           [nm
-           {"python_name" (python-name nm taken)
-            "scope" (if (session-spec-of sid nm) "session" "global")
-            "transport" (wire-transport spec)
-            "status" (server-status sid nm spec (conn-of sid nm))}])
+           (assoc (server-alias nm taken)
+             "scope" (if (session-spec-of sid nm) "session" "global")
+             "transport" (wire-transport spec)
+             "status" (server-status sid nm spec (conn-of sid nm)))])
 
         rows
         (into (sorted-map) (map entry) (visible-servers sid))]
@@ -2844,5 +2847,41 @@
      :ext/sandbox-shims
      [{:shim/name "mcp" :shim/source "vis-host-python/mcp.py" :shim/globals ["__vis_mcp_names__"]}]
      :ext/kind "foundation"}))
+
+(defn package-catalogs
+  "Send the admitted server aliases and cached tool catalogs as block facts."
+  [env]
+  (if-let [catalogs (not-empty (guest-catalogs (update env :session-id str)))]
+    (let [taken (sandbox-names)]
+      (into (sorted-map)
+            (map (fn [[server catalog]]
+                   [server (assoc (server-alias server taken) "catalog" catalog)]))
+            catalogs))
+    {}))
+
+(defn package-call
+  "Call the observed MCP door after checking the server in the live session."
+  [env!]
+  (let [mcp-env!
+        #(update (env!) :session-id str)
+
+        call
+        (get (extension/wrap-extension-thunked vis-extension mcp-env!) 'call)]
+
+    (fn [{:strs [server tool arguments exact]}]
+      (let [env
+            (mcp-env!)
+
+            server
+            (when (string? server) (canonical-name server))]
+
+        (extension/with-context
+          {:env env}
+          (when-not (and server (contains? (visible-servers (:session-id env)) server))
+            (throw (ex-info "The MCP server is not active in this session."
+                            {:type :tool/disabled :vis/user-error true}))))
+        (cond exact (call server tool [] (or arguments {}))
+              tool (call server tool arguments)
+              :else (call server))))))
 
 (defn register! [] (extension/register-extension! vis-extension))
