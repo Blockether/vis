@@ -287,7 +287,9 @@ def _alias_keywords(
     name: str, rows: list[JSON], aliases: Mapping[str, str]
 ) -> _Keywords:
     """Use canonical names before inspecting or invoking the handler."""
-    positions = {row["name"]: i for i, row in enumerate(r for r in rows if r["required"])}
+    positions = {
+        row["name"]: i for i, row in enumerate(r for r in rows if r["required"])
+    }
 
     def keywords(args: tuple[Any, ...] | list[Any], kwargs: JSON) -> JSON:
         if aliases.keys().isdisjoint(kwargs):
@@ -375,7 +377,13 @@ class PackageBindings:
         data.setdefault("alias", data["name"].removeprefix("vis-").replace("-", "_"))
 
         def rewrite(
-            row: JSON, field: str, kind: str, name: str, target: str, *, app: bool = False
+            row: JSON,
+            field: str,
+            kind: str,
+            name: str,
+            target: str,
+            *,
+            app: bool = False,
         ) -> None:
             handler = row.get(field)
             if handler is None:

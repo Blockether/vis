@@ -47,7 +47,9 @@ def test_bind_reply_keeps_grants_and_runtime_prompt_out_of_the_declaration(tmp_p
     assert reply == {
         "bound": [],
         "prompt": "Runtime text.",
-        "grants": [{"path": str(tmp_path), "mode": "read", "reason": "Read the toolchain."}],
+        "grants": [
+            {"path": str(tmp_path), "mode": "read", "reason": "Read the toolchain."}
+        ],
     }
     with pytest.raises(RuntimeError, match="bind"):
         extension.grant(tmp_path, reason="Too late.")
@@ -100,7 +102,9 @@ def test_catalog_reads_the_frozen_json_without_running_code():
 
     assert ext.to_declaration()["tools"][0]["doc"] == "Return the value."
     cat = Catalog(ext)
-    assert cat.help("echo").text == "echo(*, text: str = 'x') -> str\n\nReturn the value."
+    assert (
+        cat.help("echo").text == "echo(*, text: str = 'x') -> str\n\nReturn the value."
+    )
     assert cat.spec("echo").parameters[0].default_source == "'x'"
 
 
@@ -182,11 +186,20 @@ def test_signature_parity(fn, diagnostic):
 
 def test_parameter_requiredness_sets_the_calling_rule():
     data = descriptor(
-        tools=[tool(parameters=[
-            {"name": "text", "type": "string", "required": True},
-            {"name": "end", "type": "string", "required": False, "default": "!"},
-            {"name": "prefix", "type": "string", "required": True},
-        ])]
+        tools=[
+            tool(
+                parameters=[
+                    {"name": "text", "type": "string", "required": True},
+                    {
+                        "name": "end",
+                        "type": "string",
+                        "required": False,
+                        "default": "!",
+                    },
+                    {"name": "prefix", "type": "string", "required": True},
+                ]
+            )
+        ]
     )
     ext = Extension(declaration=data)
 
