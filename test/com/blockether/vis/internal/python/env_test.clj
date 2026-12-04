@@ -522,7 +522,7 @@
           ["t1" "t2" "t3" "t4" "t5" "t6"]
 
           retained
-          #(set (keys (get (com.blockether.vis.contract.wire/parse-json (slurp (io/file (checkpoint-dir sid) "catalog.json"))) "turns")))]
+          #(set (keys (get (json/read-json (slurp (io/file (checkpoint-dir sid) "catalog.json"))) "turns")))]
 
       (try (tpc/with-own [ctx {} nil {:worker? false}]
                          (doseq [id ["t1" "t2" "t4" "t6"]]
