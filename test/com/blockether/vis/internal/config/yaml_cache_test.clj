@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [defdescribe expect it]]
             [yamlstar.core :as yamlstar])
@@ -314,3 +315,30 @@
             (Files/delete link)
             (Files/createSymbolicLink link (.toPath b) (make-array FileAttribute 0))
             (expect (= "Bob" (get (#'config/parse-yaml-config-map (str link)) "agent_name"))))))))
+
+(defdescribe
+  machine-store-is-schema-checked-once-while-its-file-is-unchanged
+  ;; Every settings read used to slurp and schema-check the whole ~/.vis/state.yml.
+  (it "reuses the parsed store until a write changes the file"
+      (with-config-files
+        (fn [_dir]
+          (io/make-parents (config/state-path))
+          (spit (config/state-path) "agent_name: Ada\n")
+          (config/invalidate-config-cache!)
+          (let [derives
+                (atom 0)
+
+                derive
+                config-validation/without-invalid-derived]
+            (with-redefs [config-validation/without-invalid-derived
+                          (fn [raw]
+                            (swap! derives inc)
+                            (derive raw))]
+              (let [store (config/load-global-config-raw)]
+                (expect (= "Ada" (get store "agent_name")))
+                (dotimes [_ 4]
+                  (expect (identical? store (config/load-global-config-raw))))
+                (expect (= 1 @derives)))
+              (config/update-machine-config! #(assoc % "agent_name" "Grace"))
+              (expect (= "Grace" (get (config/load-global-config-raw) "agent_name")))
+              (expect (= 2 @derives))))))))

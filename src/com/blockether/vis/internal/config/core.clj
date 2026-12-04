@@ -1405,10 +1405,17 @@
                                                                     (keys after)))))))]
       (assert-source-enabled! "global" (str (str/join ", " changed) " in ~/.vis/state.yml")))))
 
-(defn- read-machine-store
-  "Read `~/.vis/state.yml` completely, for writers and for `load-global-config-raw`.
-   Invalid derived blocks and retired keys are dropped so that a stored value
-   cannot refuse the person's next write."
+(def ^:private machine-store-cache
+  ;; `{:stamp … :value …}` memo for `read-machine-store`: every settings read (toggles,
+  ;; definitions, layer merges, MCP server lists) used to slurp and schema-check the
+  ;; whole state.yml. One mtime+size stamp of that file replaces the parse, and every
+  ;; writer goes through `invalidate-config-cache!`.
+  (atom nil))
+
+(defn- read-machine-store*
+  "Read `~/.vis/state.yml` completely: the parsed store without caching. Invalid
+   derived blocks and retired keys are dropped so that a stored value cannot refuse
+   the person's next write."
   []
   (let [raw
         (read-yaml-config-map-lenient (state-path) config-validation/without-retired-keys)
@@ -1422,6 +1429,21 @@
                  :data {:keys (vec (sort dropped)) :path (state-path)}}
                 "Ignoring a machine-written memory block the config contract rejects"))
     (dissoc config "environment")))
+
+(defn- read-machine-store
+  "Read `~/.vis/state.yml` completely, for writers and for `load-global-config-raw`,
+   reusing the parsed store while the file stamp is unchanged."
+  []
+  (let [stamp
+        (yaml-file-stamp (state-path))
+
+        cached
+        @machine-store-cache]
+    (if (and cached (= (:stamp cached) stamp))
+      (:value cached)
+      (let [value (read-machine-store*)]
+        (reset! machine-store-cache {:stamp stamp :value value})
+        value))))
 
 (defn load-global-config-raw
   "Load the machine-written global store as a config map (or nil): `~/.vis/state.yml`.
@@ -1619,7 +1641,8 @@
   []
   (reset! yaml-config-cache empty-yaml-config-cache)
   (reset! config-raw-cache nil)
-  (reset! loaded-config-cache {}))
+  (reset! loaded-config-cache {})
+  (reset! machine-store-cache nil))
 
 (defn- config-source-stamp
   "mtime+size fingerprint of every config source. Uses NIO's NANOSECOND mtime
