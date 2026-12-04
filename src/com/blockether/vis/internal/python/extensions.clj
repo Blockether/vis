@@ -524,16 +524,23 @@
 ;; `environment:` or in the workspace's `.env` belongs to the project the
 ;; extension is running in, so it is offered alongside the declared names.
 
-(def ^:private env-name-re #"^[A-Za-z_][A-Za-z0-9_]*$")
+(def ^:private env-name-rule
+  (delay (let [{:strs [pattern maxLength]}
+               (get-in (contract-document/schema-document "extension") ["properties" "env" "items"])]
+           {:pattern (re-pattern pattern) :limit maxLength})))
 
-(defn- normalize-env-names
-  "Distinct, validated env-var names from any source: `str`, regex-filtered,
-   deduped. Malformed entries are dropped. Used by BOTH the resolution path
-   (runtime values via `resolve-declared-env`) and the spec path (`:ext/env`
-   declarations in `registration->spec`), so the two never diverge on what
-   counts as a valid name."
+(defn- env-name?
+  [name]
+  (let [{:keys [pattern limit]} @env-name-rule]
+    (and (string? name) (<= (count name) limit) (re-matches pattern name))))
+
+(defn- checked-env-names
+  "Refuse invalid declarations. Do not include an invalid name in the error."
   [names]
-  (into [] (comp (map str) (filter #(re-matches env-name-re %)) (distinct)) (or names [])))
+  (when-not (or (nil? names) (and (sequential? names) (every? env-name? names)))
+    (throw (ex-info "Extension env entries must be environment variable names."
+                    {:type :extension/invalid-env})))
+  (into [] (distinct) names))
 
 (defn ^:no-doc resolve-declared-env
   "Values for the env var names an extension may see, resolved through the ONE
@@ -552,14 +559,15 @@
    empty string, so an extension's `os.environ.get(...) or default` still works)."
   ([declared] (resolve-declared-env declared config/extension-env-value))
   ([declared value-of]
-   (let [names (normalize-env-names (concat (or declared [])
-                                            (config/declared-environment-names)
-                                            (keys (config/workspace-environment-values))))]
+   (let [names (into (checked-env-names declared)
+                     (comp (map str) (filter env-name?))
+                     (concat (config/declared-environment-names)
+                             (keys (config/workspace-environment-values))))]
      (into {}
            (keep (fn [n]
                    (when-let [v (value-of n)]
                      [n v])))
-           names))))
+           (distinct names)))))
 
 (defonce
   ^:private
@@ -1654,7 +1662,7 @@
           "__vis_host_declare_env__"
           (fn [names-json]
             (let [names
-                  (try (json/read-json (str names-json) :key-fn identity) (catch Throwable _ nil))
+                  (json/read-json (str names-json) :key-fn identity)
 
                   resolved
                   (resolve-declared-env names)]
@@ -3544,7 +3552,7 @@
         declared-env
         (mapv (fn [n]
                 {:name n :required? true})
-              (normalize-env-names (get reg "env")))
+              (checked-env-names (get reg "env")))
 
         grants
         (let [protected {:home (System/getProperty "user.home") :vis-home (config/config-dir)}]
@@ -4976,7 +4984,7 @@ __import__('vis_sdk').load()
                  sealed (get saved "registration")
                  declared (mapv (fn [n]
                                   {:name n})
-                                (normalize-env-names (get sealed "env")))]
+                                (checked-env-names (get sealed "env")))]
 
              (when (and (map? sealed)
                         (= (get saved "inputs") (manifest-digest (inputs-for declared))))

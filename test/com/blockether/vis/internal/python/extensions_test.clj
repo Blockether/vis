@@ -3816,17 +3816,20 @@ ext = vis.Extension(name='env-bad', description='bad env fixture.', env='PATH')
   declared-host-env-test
   (it "resolve-declared-env reads the process environment and drops unset/malformed names"
       ;; Local config and dotenv values must never reach assertion diagnostics.
-      (with-redefs [config/current-config (constantly {})]
+      (with-redefs [config/current-config (constantly {})
+                    config/declared-environment-names (constantly ["9BAD" "" "BAD-NAME"])]
         (binding [config/*extension-dotenv-path* nil
                   config/*extension-dotenv-local-path* nil
                   config/*extension-getenv* {"PATH" "fixture-path"}]
 
           (expect (= {"PATH" "fixture-path"} (pyx/resolve-declared-env ["PATH"])))
           (expect (= {} (pyx/resolve-declared-env ["VIS_TEST_NEVER_SET_129"])))
-          (expect (= {"PATH" "fixture-path"}
-                     (pyx/resolve-declared-env ["9BAD" "" "BAD-NAME" "PATH"])))
           (expect (= {} (pyx/resolve-declared-env nil)))
           (expect (= {} (pyx/resolve-declared-env []))))))
+  (it "refuses a declared env name that does not match the contract"
+      (let [error (try (pyx/resolve-declared-env ["ÇA"] identity)
+                       (catch clojure.lang.ExceptionInfo e e))]
+        (expect (= :extension/invalid-env (:type (ex-data error))))))
   (it "a name declared only under `environment:` reaches an extension unasked"
       (let [previous @config/active-config]
         (try (reset! config/active-config {:environment {"VIS_TEST_ENV_BLOCK"

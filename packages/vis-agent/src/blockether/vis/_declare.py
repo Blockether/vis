@@ -6,6 +6,7 @@ import ast
 import inspect
 import json
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from importlib import metadata
@@ -193,12 +194,15 @@ def _validate_extension(
         raise ValueError(
             "vis.Extension env must be a list or tuple of environment variable names"
         )
-    for name in self.env:
-        if (
+    if self.env:
+        from blockether.vis._contracts import schema
+
+        rule = schema("extension")["properties"]["env"]["items"]
+        if any(
             not isinstance(name, str)
-            or not name
-            or name[0].isdigit()
-            or not all(c.isalnum() or c == "_" for c in name)
+            or len(name) > rule["maxLength"]
+            or re.fullmatch(rule["pattern"], name) is None
+            for name in self.env
         ):
             raise ValueError(
                 "vis.Extension env entries must be environment variable names"
