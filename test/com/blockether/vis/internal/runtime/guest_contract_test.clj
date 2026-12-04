@@ -171,9 +171,12 @@
         (let [context (runtime/start! adapter {:environment env})]
           (try
             (runtime/bind-data! adapter context 'label "data")
-            (with-redefs [checkpoint/read-state
-                          (constantly {:source "(defn answer [] n)" :values {"n" (.getBytes "42" "UTF-8")}})]
-              (runtime/restore! adapter context (:session-id env)))
+            (runtime/eval-block! adapter env "(def n 42) (defn answer [] n)" {:runtime/context context})
+            (let [state (runtime/capture adapter context)]
+              (runtime/eval-block! adapter env "(ns-unmap *ns* 'answer) (ns-unmap *ns* 'n)"
+                                   {:runtime/context context})
+              (with-redefs [checkpoint/read-state (constantly state)]
+                (runtime/restore! adapter context (:session-id env))))
             (let [result (runtime/eval-block!
                            adapter env
                            (str "(println label (answer))"

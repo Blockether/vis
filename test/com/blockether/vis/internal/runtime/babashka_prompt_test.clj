@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.runtime.babashka-prompt-test
-  (:require [clojure.string :as str]
+  (:require [charred.api :as json]
+            [clojure.string :as str]
             [com.blockether.vis.internal.context.engine :as engine]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.prompt :as prompt]
@@ -34,7 +35,7 @@
 
 (defdescribe
   babashka-prompt
-  (it "uses Clojure for the standing session context and the fold hint"
+  (it "uses JSON for the standing session context and Clojure for the fold hint"
       (let [ctx
             {"engine_utilization" {"last_request_tokens" 99 "auto_compress_above" 100}
              "engine_overbudget_hint_turn" 3
@@ -50,8 +51,10 @@
             hint
             (get-in (engine/session-view bb) ["session_utilization" "hint"])]
 
-        (expect (str/starts-with? standing "```clojure\n"))
         (expect (renderer/session-context-text? standing))
+        (let [[_ payload] (re-matches #"(?s)Read-only snapshot of `vis/session`:\n```json\n(.+)\n```" standing)]
+          (expect (string? payload))
+          (expect (= "/test" (get-in (json/read-json payload) ["workspace" "root"]))))
         (expect (str/includes? hint "(println (vis/fold_session \"-t2\" gist))"))
         (expect (str/includes? hint "(println (vis/fold_session \"-tN/iK\" gist))"))
         (expect (not (str/includes? hint "print(")))

@@ -42,7 +42,7 @@
       "evidence": [
         {
           "kind": "arguments",
-          "text": "[\"src/com/blockether/vis/internal/activity/presenter.clj\"]"
+          "text": "[\"src\\/com\\/blockether\\/vis\\/internal\\/activity\\/presenter.clj\"]"
         },
         {
           "kind": "diff",

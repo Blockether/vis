@@ -220,7 +220,7 @@
           "state": "succeeded",
           "evidence": [
             {
-              "text": "[\"cd apps/vis-companion && npx tsc --noEmit --ignoreConfig --strict bad.ts 2>&1 | tail -15; echo EXIT=${PIPESTATUS[0]}\"]",
+              "text": "[\"cd apps\\/vis-companion && npx tsc --noEmit --ignoreConfig --strict bad.ts 2>&1 | tail -15; echo EXIT=${PIPESTATUS[0]}\"]",
               "kind": "arguments"
             }],
           "resources": [
@@ -444,7 +444,7 @@
           "state": "succeeded",
           "evidence": [
             {
-              "text": "[\"wc -l src/com/blockether/vis/internal/activity/*.clj\"]",
+              "text": "[\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\"]",
               "kind": "arguments"
             }],
           "resources": [
@@ -587,7 +587,7 @@
           "state": "succeeded",
           "evidence": [
             {
-              "text": "[\"git push --dry-run origin refs/heads/no-such-branch-xyz\"]",
+              "text": "[\"git push --dry-run origin refs\\/heads\\/no-such-branch-xyz\"]",
               "kind": "arguments"
             }],
           "resources": [
@@ -736,7 +736,7 @@
           "state": "succeeded",
           "evidence": [
             {
-              "text": "[{\"id\" \"job-11\"}]",
+              "text": "[{\"id\":\"job-11\"}]",
               "kind": "arguments"
             }],
           "resources": [

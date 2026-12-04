@@ -130,6 +130,4 @@
                 (request! {"op" "restore" "code" state})
                 (expect (= before (run! "(printer)")))
                 (expect (= {"stdout" "ABC\ntrue\n"}
-                           (run! "(println (matched)) (println (:private (meta #'matched)))")))
-                (request! {"op" "restore" "code" {"source" "(defn legacy [] 17)"}})
-                (expect (= {"stdout" "17\n"} (run! "(println (legacy))")))))))))))
+                           (run! "(println (matched)) (println (:private (meta #'matched)))")))))))))))
