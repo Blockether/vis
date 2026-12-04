@@ -132,7 +132,7 @@
 
 (defn- check-media-url!
   [url]
-  (let [uri (try (URI. ^String url) (catch URISyntaxException _ nil))]
+  (let [^URI uri (try (URI. ^String url) (catch URISyntaxException _ nil))]
     (when-not (and uri (#{"http" "https"} (.getScheme uri))
                    (.getHost uri) (nil? (.getUserInfo uri)))
       (fail! "Give an HTTP or HTTPS media URL without credentials."))))
