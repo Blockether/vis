@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.runtime.babashka-test
-  (:require [charred.api :as json]
+  (:require [com.blockether.vis.runtime-fixture :as runtime-fixture]
+            [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.java.shell :as sh]
             [clojure.string :as str]
@@ -38,31 +39,11 @@
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent ExecutionException]))
 
-(defn- package-file
-  []
-  (let [os
-        (case (System/getProperty "os.name")
-          "Mac OS X"
-          "macos"
-
-          "Linux"
-          "linux"
-
-          nil)
-
-        arch
-        ({"aarch64" "arm64" "amd64" "x64" "x86_64" "x64"} (System/getProperty "os.arch"))
-
-        file
-        (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
-
-    (when (.isFile file) file)))
-
 (defdescribe babashka-package-requirement
              (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
                (it "has the staged Babashka package for this host"
-                   (expect (some? (package-file))
-                           "Build the package with packages/vis-runtime-babashka/build-package --archive."))))
+                   (expect (some? (runtime-fixture/archive "babashka"))
+                           "Run bin/stage-runtime-packages --fixtures target/runtime-fixtures."))))
 
 (defn- router
   []
@@ -119,7 +100,7 @@
   babashka-runtime
   (around-each [f] (with-worker-deadline f))
   ;; Optional runtime: the CI job stages the checksum-verified package first.
-  (when-let [archive (package-file)]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it
       "runs a jailed session, restores a new worker, and reads a fork without Python"
       (let [dir (temp-dir)
@@ -289,7 +270,7 @@
 (defdescribe
   babashka-lifecycle
   (around-each [f] (with-worker-deadline f))
-  (when-let [^java.io.File archive (package-file)]
+  (when-let [^java.io.File archive (runtime-fixture/archive "babashka")]
     (it "ends the turn without asking the provider when the runtime is closed"
       (with-runtime-store
         (fn [dir open! activate!]
@@ -479,7 +460,7 @@
 
 (defdescribe babashka-artifacts
   (around-each [f] (with-worker-deadline f))
-  (when-let [archive (package-file)]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "refuses unknown and mistyped attachment options before opening a file"
       (with-jailed-artifact-session archive
         (fn [dir env]

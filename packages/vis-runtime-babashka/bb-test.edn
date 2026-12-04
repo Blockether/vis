@@ -1,3 +1,0 @@
-{:paths ["test"]
- :deps {io.github.noahtheduke/lazytest {:mvn/version "2.1.0"}}
- :tasks {test {:task (apply (requiring-resolve 'lazytest.main/-main) "test" *command-line-args*)}}}

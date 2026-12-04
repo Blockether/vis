@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.runtime.babashka-adapter-test
-  (:require [charred.api :as json]
+  (:require [com.blockether.vis.runtime-fixture :as runtime-fixture]
+            [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.python.worker :as worker]
@@ -14,19 +15,6 @@
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent TimeUnit]))
-
-(defn- package-file
-  []
-  (let [os
-        ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
-
-        arch
-        ({"aarch64" "arm64" "amd64" "x64"} (System/getProperty "os.arch"))
-
-        file
-        (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
-
-    (when (.isFile file) file)))
 
 (defn- with-worker
   [archive serve! f]
@@ -142,7 +130,7 @@
 
 (defdescribe
   adapter-wire
-  (when-let [archive (package-file)]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "exchanges structured callbacks and keeps tool errors separate from transport errors"
         (let [text "a\n\"\\é"
               requests (atom [])

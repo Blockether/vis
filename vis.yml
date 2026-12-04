@@ -38,6 +38,10 @@ workspace:
     - id: vis-python-runtime
       path: ~/vis-python-runtime
       description: Embedded CPython of the sandbox, pinned in deps.edn.
+    - id: vis-runtime-babashka
+      path: ~/vis-runtime-babashka
+      description: Babashka runtime package of Vis, pinned in runtimes.lock.
+      optional: true
     # Sources of the language extensions pinned under `extensions:` below.
     # Each is released from its own repo, then its version is bumped here.
     - id: vis-lang-interface

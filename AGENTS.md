@@ -7,8 +7,9 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 - `packages/vis-contract/` schemas own shared wire keys, vocabulary and bounds. No paired catalogs.
 - Owners: `extension/core.clj` tool descriptions, params and wire keys; `config/` merged configuration;
   `resources/vis-docs/site.json` doc titles and navigation.
-- `sandbox/` is host policy, `python/` host execution. Guest runtime code is in `~/vis-python-runtime`.
+- `sandbox/` is host policy, `python/` host execution.
   Host shims are flat in `resources/vis-host-python/`.
+- `runtimes.lock` pins the bundled runtime packages. Runtime code lives in its own repository (`~/vis-python-runtime`, `~/vis-runtime-babashka`).
 - The engine runs `packages/vis-agent/src/blockether/vis/extension.py`. Nothing mirrors it.
 - A `vis.ui` builder has one path `vis.ui.<domain>[.<part>]`, one lowercase word per part, no alias
   (`test_ui_names.py`).
@@ -26,7 +27,7 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 ## Decide
 - Request changes files -> verify, commit only its changes, push to `main`. Analysis-only, preview or
   local-only -> no commit. Release or deploy -> only on request.
-- Touch a sibling repository -> finish it there too and bump its `deps.edn` pin.
+- Touch a sibling repository -> finish it there too and update its pin in `deps.edn` or `runtimes.lock`.
 - Change `packages/vis-contract/` -> change engine, TUI, Companion and SDK with it.
 - Value that another program reads -> test it against a `packages/vis-contract/` schema or fixture.
 - Defect a person or a program would see -> test that fails without the fix. Constants, prose, styles,

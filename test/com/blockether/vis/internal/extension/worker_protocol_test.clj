@@ -7,19 +7,24 @@
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
+            [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
 (defn- executable []
-  (some (fn [dir]
-          (let [file (io/file dir "bb")]
-            (when (and (.isAbsolute file) (.canExecute file)) file)))
-        (str/split (or (System/getenv "PATH") "") (re-pattern File/pathSeparator))))
+  (if-let [archive (runtime-fixture/archive "babashka")]
+    (let [adapter (runtime/new-variant babashka/adapter nil)]
+      (io/file (runtime/install! adapter {:archive archive}) "bb"))
+    (some (fn [dir]
+            (let [file (io/file dir "bb")]
+              (when (and (.isAbsolute file) (.canExecute file)) file)))
+          (str/split (or (System/getenv "PATH") "") (re-pattern File/pathSeparator)))))
 
 (defn- stage-runtime!
   [root binary]
@@ -28,7 +33,7 @@
     (doseq [name ["bb.edn" "vis-runtime.json" "package_tool.clj"
                   "extension_worker.clj" "extension_bindings.clj"
                   "extension_sdk.bb" "extension_ui.bb"]]
-      (io/copy (io/file "packages/vis-runtime-babashka" name) (io/file dir name)))
+      (io/copy (runtime-fixture/source-file "babashka" name) (io/file dir name)))
     (io/copy binary (io/file dir "bb"))
     (.setExecutable (io/file dir "bb") true true)
     (packages/register! dir)))

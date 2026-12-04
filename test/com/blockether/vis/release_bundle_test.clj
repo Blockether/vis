@@ -1147,6 +1147,51 @@
                             resource)))))))
         (finally (delete-tree! root))))))
 
+(defdescribe stage-runtime-packages-test
+  (it "builds the pinned commit and can stage it again with no remote"
+      (let [root (.toFile (Files/createTempDirectory "vis-runtime-stage-" (make-array FileAttribute 0)))
+            remote (doto (io/file root "remote") .mkdir)
+            recipe (io/file remote "build-package")
+            fixture (io/file root "vis/bin/stage-runtime-packages")
+            lock (io/file root "vis/runtimes.lock")
+            cache (io/file root "cache")
+            online (io/file root "online")
+            offline (io/file root "offline")
+            stage! (fn [destination opts override]
+                     (run-bash (into ["bash" (str fixture)] (concat opts [(str destination)]))
+                               {"VIS_RUNTIME_CACHE" (str cache) "VIS_RUNTIME_LOCAL_CHECKOUT" override}))]
+        (try
+          (io/make-parents fixture)
+          (io/copy (io/file "bin/stage-runtime-packages") fixture)
+          (git! remote "init" "-q")
+          (write-executable! recipe (str "#!/usr/bin/env bash\nset -eu\nmkdir \"$2\"\n"
+                                         "cp vis-runtime.json marker \"$2/\"\n"))
+          (spit (io/file remote "vis-runtime.json") "{\"id\":\"toy\"}\n")
+          (spit (io/file remote "marker") "pinned")
+          (git! remote "add" ".")
+          (git! remote "-c" "user.name=Vis Test" "-c" "user.email=test@example.test" "-c"
+                "commit.gpgsign=false" "commit" "-qm" "Pinned runtime")
+          (let [pin (git! remote "rev-parse" "HEAD")]
+            (spit lock (str "# Bundled runtimes\n" "file://" (.getRawPath (.toURI ^File remote)) " " pin "\n"))
+            (spit (io/file remote "marker") "not pinned")
+            (git! remote "-c" "user.name=Vis Test" "-c" "user.email=test@example.test" "-c"
+                  "commit.gpgsign=false" "commit" "-qam" "New runtime")
+            (let [{:keys [exit output]} (stage! online [] "")]
+              (expect (= 0 exit) output)
+              (expect (= "pinned" (slurp (io/file online "toy/marker")))))
+            (spit (io/file remote "marker") "local edit")
+            (let [local (io/file root "local")
+                  {:keys [exit output]} (stage! local [] (str pin "=" remote))]
+              (expect (= 0 exit) output)
+              (expect (= "local edit" (slurp (io/file local "toy/marker")))))
+            (delete-tree! remote)
+            (let [{:keys [exit output]} (stage! offline ["--fixtures"] "")]
+              (expect (= 0 exit) output)
+              (expect (= "pinned" (slurp (io/file offline "toy/source/marker"))))
+              (let [result (run-bash ["tar" "-xOzf" (str (io/file offline "toy/package.tar.gz")) "marker"] {})]
+                (expect (= {:exit 0 :output "pinned"} result)))))
+          (finally (delete-tree! root))))))
+
 (defdescribe
   stage-release-bundle-test
   (it

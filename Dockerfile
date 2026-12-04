@@ -136,7 +136,7 @@ ENV HOME=/home/vis \
 
 # build-essential + zlib headers are native-image's C toolchain, not optional.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git bash rlwrap build-essential binutils zlib1g-dev \
+        git bash jq rlwrap build-essential binutils zlib1g-dev \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /home/vis
 

@@ -11,6 +11,7 @@
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import [java.io File]
            [java.nio.file Files Path]
@@ -43,11 +44,6 @@
 
 (defn- request [source directory]
   {:source (.getPath ^File source) :directory directory :scope :project :runtime "babashka" :trust true})
-
-(defn- package-archive ^File []
-  (let [os ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
-        arch ({"aarch64" "arm64" "amd64" "x64"} (System/getProperty "os.arch"))]
-    (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))))
 
 (set-ns-context! [(around-each [run] (binding [packages/*registry* (atom {})] (run)))])
 
@@ -111,7 +107,7 @@
                 (expect (= (.getCanonicalPath source) path))
                 (expect (= (.getCanonicalPath target) (:directory opts)))
                 (expect (not (contains? opts :runtime)))))))))
-  (when (.isFile (package-archive))
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "refuses paths that leave the package during the confined files operation"
         (with-test-directory
           (fn [directory]
@@ -120,7 +116,7 @@
                   outside (doto (io/file directory "outside") .mkdir)
                   shared (io/file source "shared")
                   adapter (runtime/new-variant babashka/adapter nil)]
-              (let [installed (runtime/install! adapter {:archive (package-archive)})]
+              (let [installed (runtime/install! adapter {:archive archive})]
                 (#'protocol-test/stage-runtime! directory (io/file installed "bb")))
               (Files/createSymbolicLink (.toPath shared) (.toPath outside) attributes)
               (binding [runtime/*adapters* (atom {"babashka" adapter})]
@@ -141,7 +137,7 @@
                   adapter (runtime/new-variant babashka/adapter nil)
                   ignore (io/file target ".gitignore")
                   expected-ignore "/local-data\n# Installed packages and private installer state.\n/*/\n/.*\n"]
-              (let [installed (runtime/install! adapter {:archive (package-archive)})]
+              (let [installed (runtime/install! adapter {:archive archive})]
                 (#'protocol-test/stage-runtime! directory (io/file installed "bb")))
               (io/make-parents ignore)
               (spit ignore "/local-data")
@@ -171,14 +167,14 @@
                 (expect (not (.exists (io/file scope "1.1.0"))))
                 (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
                 (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))
-  (when (.isFile (package-archive))
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "prepares a cold Maven dependency through the install proxy"
         (with-test-directory
           (fn [directory]
             (let [source (copy-greeter! (io/file directory "source"))
                   target (io/file directory "extensions")
                   adapter (runtime/new-variant babashka/adapter nil)
-                  installed (runtime/install! adapter {:archive (package-archive)})]
+                  installed (runtime/install! adapter {:archive archive})]
               (#'protocol-test/stage-runtime! directory (io/file installed "bb"))
               (spit (io/file source "babashka/bb.edn")
                     (pr-str {:paths ["src"]

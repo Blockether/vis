@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.gateway.response-schema-test
   "Real gateway answers match the response schema that their route declares (#487)."
-  (:require [lazytest.core :refer [defdescribe expect it throws?]]
+  (:require [com.blockether.vis.runtime-fixture :as runtime-fixture]
+            [lazytest.core :refer [defdescribe expect it throws?]]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.openapi :as openapi]
@@ -674,10 +675,8 @@
           (finally (sqlite/db-close! store))))))
 
 (defdescribe direct-babashka-run-test
-  (let [os ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
-        arch ({"aarch64" "arm64" "amd64" "x64" "x86_64" "x64"} (System/getProperty "os.arch"))
-        archive (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
-    (when (.isFile archive)
+  (let [archive (runtime-fixture/archive "babashka")]
+    (when archive
       (it "runs blocks in the pinned Babashka worker before the first turn"
           (let [dir (.toFile (java.nio.file.Files/createTempDirectory
                               "vis-run-route-" (make-array java.nio.file.attribute.FileAttribute 0)))

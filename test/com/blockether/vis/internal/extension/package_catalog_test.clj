@@ -18,23 +18,11 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
-
-(defn- package-file
-  []
-  (let [os
-        ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
-
-        arch
-        ({"aarch64" "arm64" "amd64" "x64"} (System/getProperty "os.arch"))
-
-        f
-        (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
-
-    (when (.isFile f) f)))
 
 (defn- copy-tree!
   [^File from ^File to]
@@ -71,7 +59,7 @@
 
 (defdescribe
   babashka-session-packages
-  (when-let [archive (package-file)]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "publishes installed Babashka contributions before a session starts"
         (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-catalog-"
                                                            (make-array FileAttribute 0)))

@@ -29,6 +29,7 @@
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [around-each defdescribe expect it]])
   (:import [java.io File]
            [java.nio.file Files Path]
@@ -39,19 +40,8 @@
 
 (defn- test-binary
   []
-  (let [os
-        ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
-
-        arch
-        ({"aarch64" "arm64" "amd64" "x64" "x86_64" "x64"} (System/getProperty "os.arch"))
-
-        archive
-        (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))
-
-        name
-        (if (str/starts-with? (System/getProperty "os.name") "Windows") "bb.exe" "bb")]
-
-    (if (.isFile archive)
+  (let [name (if (str/starts-with? (System/getProperty "os.name") "Windows") "bb.exe" "bb")]
+    (if-let [archive (runtime-fixture/archive "babashka")]
       (let [adapter (runtime/new-variant babashka/adapter nil)]
         (io/file (runtime/install! adapter {:archive archive}) name))
       (some (fn [dir]
@@ -132,10 +122,10 @@
           (get (document/schema-document "extension-host") "x-vis-services")
 
           {:strs [bind services]}
-          (json/read-json (slurp "packages/vis-runtime-babashka/extension-services.json"))
+          (json/read-json (slurp (runtime-fixture/source-file "babashka" "extension-services.json")))
 
           sdk
-          (slurp "packages/vis-runtime-babashka/extension_sdk.bb")
+          (slurp (runtime-fixture/source-file "babashka" "extension_sdk.bb"))
 
           actual
           (into #{} (map second) (re-seq #"\(call! :([a-z-]+)\b" sdk))

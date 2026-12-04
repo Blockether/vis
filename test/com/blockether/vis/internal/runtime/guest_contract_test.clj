@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.runtime.guest-contract-test
-  (:require [charred.api :as json]
+  (:require [com.blockether.vis.runtime-fixture :as runtime-fixture]
+            [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
@@ -192,13 +193,6 @@
             (expect (try (host/council-arguments sid args) false
                          (catch clojure.lang.ExceptionInfo _ true))))))))
 
-(defn- worker-package
-  []
-  (let [os ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
-        arch ({"aarch64" "arm64" "amd64" "x64" "x86_64" "x64"} (System/getProperty "os.arch"))
-        file (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
-    (when (.isFile file) file)))
-
 (defn- tap-reader
   [^BufferedReader reader frames]
   (proxy [BufferedReader] [reader]
@@ -221,9 +215,9 @@
         send! peer/send-line!
         pump! peer/pump!]
     (try
-      ;; Use the staged executable with the guest sources in this checkout.
+      ;; Use the staged executable with the pinned guest sources.
       (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
-        (io/copy (io/file "packages/vis-runtime-babashka" source) (io/file installed source)))
+        (io/copy (runtime-fixture/source-file "babashka" source) (io/file installed source)))
       (spit sample-file "first\nsecond\nthird\n")
       (with-redefs [guest/handler (fn [ctx tool]
                                   (if (= "fixture_error" tool)
@@ -285,8 +279,8 @@
 (defdescribe contract-frames
   (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
     (it "has the staged executable for this host"
-        (expect (some? (worker-package)))))
-  (when-let [archive (worker-package)]
+        (expect (some? (runtime-fixture/archive "babashka")))))
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "accepts the frames that a Babashka worker and the host exchange"
         (let [outbound (atom [])
               inbound (atom [])]
@@ -453,7 +447,7 @@
 
 (defdescribe
   scoped-babashka-tools
-  (when-let [archive (worker-package)]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it
       "applies session access to grep roots and files in the sandbox"
       (with-scoped-search
@@ -463,7 +457,7 @@
 
             (try
               (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
-                (io/copy (io/file "packages/vis-runtime-babashka" source)
+                (io/copy (runtime-fixture/source-file "babashka" source)
                          (io/file installed source)))
               (let [context (runtime/start! adapter {:environment env :bindings bindings})]
                 (try
