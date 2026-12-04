@@ -293,8 +293,9 @@ session, the name of a handle of a door, or the gate `fs_access`. `py3` runs whe
 returns. An after hook with `is_async=True` does not delay the result. A hook receives the
 operation record with `op` and `args`.
 
-A `py3` after hook sees the writes of its block. It does not see a write from a process that the
-block started, or from a block that Vis cancelled.
+A `py3` after hook runs after the whole block, and it sees the writes that are on disk when it
+runs. A child process that the block started can still write after that moment. A cancelled block
+runs no after hook.
 
 Return `hooks.block(reason, hint=...)` from a before hook to refuse the operation.
 Use `hooks.repair(source, notes=...)` to supply replacement source with a list of reasons.
