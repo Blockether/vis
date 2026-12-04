@@ -30,7 +30,7 @@ compliance.
 
 - **Source repository:** <https://github.com/Blockether/vis> — issues, releases, CI and the Security tab.
 - **Primary language:** Clojure 1.12 on the JVM (Java 25 / GraalVM), compiled to a native image.
-- **Direct dependency coordinates:** 51 unique, across 6 `deps.edn` modules (root + siblings).
+- **Direct dependency coordinates:** 52 unique, across 6 `deps.edn` modules (root + siblings).
 - **Total direct jar size:** ~110 MB; most space is used by Python and optional speech components (§8).
 - **Licenses:** dependencies include EPL, MIT, Apache-2.0, BSD and UPL — **copyleft exception(s) flagged in §6.**
 - **Vulnerability scans:** [clj-watson](https://github.com/clj-holmes/clj-watson) runs on dependency changes, weekly and on request. Results are published to GitHub Security (§7).
@@ -143,13 +143,14 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 |---|---|---|---|---|
 | `babashka/fs` | `0.5.34` | EPL-1.0 | 35 KB | 3rd-party |
 | `babashka/process` | `0.6.25` | EPL-1.0 | 23 KB | 3rd-party |
+| `borkdude/edamame` | `1.6.44` | EPL-1.0 | 33 KB | 3rd-party |
 | `clj-kondo/clj-kondo` | `2026.08.04` | EPL-1.0 | 733 KB | 3rd-party |
 | `com.blockether/anomaly` | `1.0.1` | EPL-1.0 | 4 KB | Blockether (in-house) |
 | `com.blockether/fff` | `0.12.24` | MIT | 12 KB | Blockether (in-house) |
 | `com.blockether/imaging` | `0.1.17` | MIT | 24 KB | Blockether (in-house) |
 | `com.blockether/parinferish` | `0.2.4` | MIT | 70 KB | Blockether (in-house) |
 | `com.blockether/svar` | `0.7.254` | Apache-2.0 | 1.4 MB | Blockether (in-house) |
-| `com.blockether/vis-python-runtime` | `git:e0f12d4a9c34edbfdcaa67c4ffd16e661c7b13cd` | MIT | source checkout | Blockether (in-house) |
+| `com.blockether/vis-python-runtime` | `git:c1c1f44abca24c6554aa73f86516f779b6a2785a` | MIT | source checkout | Blockether (in-house) |
 | `com.cnuernber/charred` | `1.042` | MIT | 49 KB | 3rd-party |
 | `com.fasterxml.jackson.core/jackson-core` | `2.22.4` | Apache-2.0 | 585 KB | 3rd-party |
 | `com.fasterxml.jackson.dataformat/jackson-dataformat-cbor` | `2.22.4` | Apache-2.0 | 72 KB | 3rd-party |
@@ -221,7 +222,7 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 
 | License | Count |
 |---|---|
-| EPL-1.0 | 16 |
+| EPL-1.0 | 17 |
 | MIT | 12 |
 | Apache-2.0 | 11 |
 | BSD-2-Clause | 3 |
