@@ -97,18 +97,26 @@
           (registered-metadata pid)
 
           svar-md
-          (svar-defaults pid)]
+          (svar-defaults pid)
+
+          ;; Each lookup reaches the provider registries, so resolve it once: `cond->`
+          ;; evaluates the test and then the value.
+          base
+          (base-url pid)
+
+          api-style
+          (or (:api-style provider-md) (:api-style svar-md))]
 
       (when (or provider-md svar-md (registry/provider-by-id pid))
         (cond-> {:id pid}
           (:label provider-md)
           (assoc :label (:label provider-md))
 
-          (base-url pid)
-          (assoc :base-url (base-url pid))
+          base
+          (assoc :base-url base)
 
-          (or (:api-style provider-md) (:api-style svar-md))
-          (assoc :api-style (or (:api-style provider-md) (:api-style svar-md)))
+          api-style
+          (assoc :api-style api-style)
 
           (:default-models provider-md)
           (assoc :default-models (:default-models provider-md))

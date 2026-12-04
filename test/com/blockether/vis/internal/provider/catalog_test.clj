@@ -141,3 +141,24 @@
                    (expect (every? string?
                                    (mapcat keys (filter map? (tree-seq coll? seq extra-body))))
                            (str id " spells its preset extra-body members as JSON names")))))
+
+(defdescribe
+  template-resolves-each-lookup-once
+  ;; PM-10: `cond->` evaluates a test and then its value, so `base-url` and the
+  ;; api-style pair resolved twice per template.
+  (it "resolves the base URL and the api style once per template"
+      (with-catalog
+        (fn []
+          (let [base-url
+                catalog/base-url
+
+                calls
+                (atom 0)]
+
+            (with-redefs [catalog/base-url (fn [pid]
+                                             (swap! calls inc)
+                                             (base-url pid))]
+              (let [template (catalog/template :anthropic)]
+                (expect (= "https://anthropic.example.com" (:base-url template)))
+                (expect (= :anthropic (:api-style template))))
+              (expect (= 1 @calls))))))))
