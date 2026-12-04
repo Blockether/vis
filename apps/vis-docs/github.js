@@ -116,21 +116,16 @@ export function manifestMetadata(text) {
     throw new RequestError('pyproject.toml is not valid TOML.');
   }
   const p = data.project,
-    v = data.tool?.vis;
+    v = data.tool?.vis ?? {};
   assert(
     p &&
-      v &&
       typeof p.name === 'string' &&
       /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/.test(p.name),
-    'Declare a valid project name and tool.vis table.',
+    'Declare a valid project name.',
   );
   assert(
     typeof p.version === 'string' && p.version.length > 0 && p.version.length <= 80,
     'Declare a static project version.',
-  );
-  assert(
-    typeof p.description === 'string' && p.description.length > 0 && p.description.length <= 240,
-    'Description must contain 1–240 characters.',
   );
   assert(
     typeof p['requires-python'] === 'string' &&
@@ -150,11 +145,7 @@ export function manifestMetadata(text) {
     'Declare an unconditional vis-agent version requirement.',
   );
   assert(
-    ['tools', 'providers', 'workflows'].includes(v.category),
-    'category must be tools, providers or workflows.',
-  );
-  assert(
-    Object.keys(v).every((key) => ['category', 'source_paths', 'skills'].includes(key)),
+    v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((key) => ['category', 'source_paths', 'skills'].includes(key)),
     'tool.vis accepts category, source_paths and skills.',
   );
   const paths = v.source_paths ?? [],
@@ -190,8 +181,6 @@ export function manifestMetadata(text) {
   return {
     name: p.name.toLowerCase().replace(/[-_.]+/g, '-'),
     version: p.version,
-    description: p.description,
-    category: v.category,
     tags,
     requires_python: p['requires-python'],
     dependencies: p.dependencies,
@@ -370,6 +359,9 @@ export async function inspectRepository(source, env, guard) {
   }
   const contract = extensionContract(await textFile('vis-extension.json'));
   const { python, babashka } = contract.implementations;
+  const { description, category } = contract;
+  assert(description.length <= 240, 'Description must contain 1–240 characters.');
+  assert(['tools', 'providers', 'workflows'].includes(category), 'category must be tools, providers or workflows.');
   let metadata;
   if (python) {
     assert(
@@ -377,12 +369,12 @@ export async function inspectRepository(source, env, guard) {
       'pyproject.toml and extension.py must be files in the selected folder; set Project folder for a monorepo.',
     );
     metadata = manifestMetadata(await textFile('pyproject.toml'));
-    for (const key of ['name', 'version', 'description', 'category'])
+    for (const key of ['name', 'version'])
       assert(contract[key] === metadata[key], `vis-extension.json ${key} must match pyproject.toml.`);
   } else {
-    const { name, version, description, category } = contract;
+    const { name, version } = contract;
     metadata = {
-      name, version, description, category, tags: [], requires_python: '',
+      name, version, tags: [], requires_python: '',
       dependencies: [], source_paths: [], skills: [],
     };
   }
@@ -406,6 +398,8 @@ export async function inspectRepository(source, env, guard) {
     'Release tag must match the package version: vVERSION or PACKAGE-NAME/vVERSION.',
   );
   Object.assign(metadata, version, {
+    description,
+    category,
     release_tag: release.tag_name,
     release_url: repository_url + '/releases/tag/' + encodeURIComponent(release.tag_name),
     release_published_at: new Date(release.published_at).toISOString(),
@@ -436,7 +430,7 @@ export async function inspectRepository(source, env, guard) {
     subdirectory,
     revision: sha,
     source_url: repository_url + '/tree/' + sha + (subdirectory ? '/' + encoded(subdirectory) : ''),
-    manifest_url: repository_url + '/blob/' + sha + '/' + encoded(prefix + (python ? 'pyproject.toml' : 'vis-extension.json')),
+    manifest_url: repository_url + '/blob/' + sha + '/' + encoded(prefix + 'vis-extension.json'),
     readme_url: readme
       ? repository_url + '/blob/' + sha + '/' + encoded(prefix + readme.name)
       : null,

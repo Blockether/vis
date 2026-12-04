@@ -322,13 +322,17 @@
     (move! link destination)))
 
 (defn- stage-babashka!
-  [^Path stage ^Path snapshot ^File project ^File entry receipt contract]
-  (let [prepared (.resolve stage "snapshot")]
+  [^Path stage ^Path snapshot ^File project ^File entry receipt source]
+  (let [{:keys [contract json?]} source
+        prepared (.resolve stage "snapshot")]
     (Files/createDirectory prepared attributes)
-    (spit (.toFile (.resolve prepared "vis-extension.json")) (wire/json-str contract) :encoding "UTF-8")
+    (when json?
+      (io/copy (implementation/regular-file! project "vis-extension.json"
+                                             "Add a regular vis-extension.json file to the project.")
+               (.toFile (.resolve prepared "vis-extension.json"))))
     (copy-tree! (.toPath (.getParentFile entry)) (.resolve prepared "babashka"))
-    (when (= 2 (get contract "contract_version"))
-      (implementation/read-source! (.toFile prepared)))
+    (when-not (= (select-keys source [:contract :json?]) (implementation/source! (.toFile prepared)))
+      (fail! "The declaration changed during install. Install the package again."))
     (doseq [skill (get contract "skills")
             :let [path (if (string? skill) skill (get skill "path"))]]
       (when (contains? #{"babashka" "deps" "receipt.json" "classpath.json" "vis-extension.json"}
@@ -342,7 +346,7 @@
     (move! prepared snapshot)))
 
 (defn- install-babashka!
-  [^File destination {:keys [contract entry]} ^File project repository folder revision
+  [^File destination {:keys [contract entry] :as source} ^File project repository folder revision
    {:keys [plan managed expected]}]
   (let [{:strs [name version]} contract
         _ (when-not (re-matches release-pattern version)
@@ -387,7 +391,7 @@
                           created? (volatile! false)]
                       (try
                         (when-not existing?
-                          (stage-babashka! stage snapshot project entry receipt contract)
+                          (stage-babashka! stage snapshot project entry receipt source)
                           (vreset! created? true)
                           ;; Prepare at the final path. Babashka can cache absolute dependency paths.
                           (prepare-babashka! snapshot stage))

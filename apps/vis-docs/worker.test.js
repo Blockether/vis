@@ -424,15 +424,8 @@ test.each([
   ['invalid TOML', 'manifest', '[project', 'not valid TOML'],
   ['missing name', 'manifest', 'name = "vis-greeter"', 'project name'],
   ['missing version', 'manifest', 'version = "1.0.0"', 'static project version'],
-  [
-    'missing description',
-    'manifest',
-    'description = "Small greeting tools for Vis."',
-    'Description',
-  ],
   ['missing Python requirement', 'manifest', 'requires-python = ">=3.12"', 'requires-python'],
   ['missing SDK dependency', 'manifest', /^dependencies\s*=.*$/m, 'dependencies'],
-  ['invalid category', 'append', 'category = "other"', 'category'],
   ['source paths are not an array', 'append', 'source_paths = false', 'source_paths'],
   ['skills are not an array', 'append', 'skills = false', 'skills'],
   [
@@ -511,6 +504,20 @@ test.each([
     expect((await fixture.db.prepare('SELECT COUNT(*) AS n FROM submissions').first()).n).toBe(0);
   },
 );
+test.each([true, false])('Center reads display metadata from JSON with Python fields present: %s', async (present) => {
+  fixture.controls.contract.description = 'Description from JSON.';
+  fixture.controls.contract.category = 'workflows';
+  if (!present) fixture.controls.manifest = fixture.controls.manifest.replace(
+    /^(?:description = .*|\[tool\.vis\]|category = .*)\n/gm,
+    '',
+  );
+  const response = await post('/api/preview');
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    description: 'Description from JSON.', category: 'workflows',
+    manifest_url: expect.stringMatching(/vis-extension\.json$/),
+  });
+});
 test('Center accepts Babashka without Python metadata or files', async () => {
   delete fixture.controls.contract.implementations.python;
   delete fixture.controls.contract.prompts.python;
@@ -540,9 +547,11 @@ test('Center rejects malformed JSON at the pinned release', async () => {
 });
 test.each([
   ['no runtime declaration', (c) => { delete c.prompts; c.tools = []; c.implementations = {}; }, '/implementations'],
-  ['missing handler', (c) => delete c.tools[0].handler, 'handler'],
+  ['invalid handler', (c) => (c.tools[0].handler = ' '), 'handler'],
   ['wrong entry path', (c) => (c.implementations.python.entry = 'other.py'), '/implementations/python/entry'],
   ['wrong package name', (c) => (c.name = 'other'), 'name must match'],
+  ['wrong package version', (c) => (c.version = '1.0.1'), 'version must match'],
+  ['invalid category', (c) => (c.category = 'other'), 'category'],
 ])('Center rejects a contract with %s', async (_label, change, message) => {
   change(fixture.controls.contract);
   for (const path of ['/api/preview', '/api/submissions']) {
@@ -597,7 +606,6 @@ test('catalog display metadata accepts a skill without its own settings switch',
 });
 test('portable display metadata agrees with the shipped manifest and rejects unsafe paths', () => {
   const metadata = manifestMetadata(readFileSync('examples/vis-greeter/pyproject.toml', 'utf8'));
-  expect(metadata.category).toBe('tools');
   expect(metadata.dependencies.some((d) => d.startsWith('vis-agent'))).toBe(true);
   for (const path of ['../secret', '/tmp', 'x/../y', '.env', 'x\\y'])
     expect(() => projectFolder(path)).toThrow();

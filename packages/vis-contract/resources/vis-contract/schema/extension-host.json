@@ -432,10 +432,11 @@
           "properties": {
             "op": {"const": "load"},
             "entry": {"$ref": "extension.json#/$defs/relative_path"},
-            "contract": {"$ref": "extension.json#", "properties": {"contract_version": {"const": 2}}}
+            "contract": {"$ref": "extension.json#", "properties": {"contract_version": {"const": 2}}},
+            "json": {"type": "boolean", "description": "The package declares its handlers in vis-extension.json."}
           },
           "additionalProperties": false,
-          "required": ["op", "entry", "contract"]
+          "required": ["op", "entry", "contract", "json"]
         }
       ]
     },

@@ -71,11 +71,10 @@
         (expect (try (python/registration (assoc-in fixture ["hooks" 0 "handler"] {"invalid" true}))
                      false
                      (catch clojure.lang.ExceptionInfo e (:vis/user-error (ex-data e)))))))
-  (it "matches the Greeter publication copy to the Babashka declaration"
+  (it "reads the authored declaration of the dual-runtime example"
       (expect (= @greeter
-                 (json/read-json (with-out-str (implementation/print-manifest!
-                                                 {:directory
-                                                  "apps/vis-docs/examples/vis-greeter"}))))))
+                 (implementation/read-source!
+                   (.getCanonicalFile (io/file "apps/vis-docs/examples/vis-greeter"))))))
   (it "accepts the install guide example and matches its Python package metadata"
       (let [example
             (io/file "packages/vis-agent/examples/greeter")

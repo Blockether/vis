@@ -126,10 +126,14 @@
                     runtime/*adapters* (atom {"babashka" babashka/adapter})]
 
             (runtime/install! babashka/adapter {:archive archive})
+            (let [entry (io/file package "babashka/extension.bb")
+                  marker (io/file dir "entry-loaded")]
+              (spit entry (str "\n(spit " (pr-str (str marker)) " \"loaded\")\n") :append true))
             (with-redefs [python-extensions/ensure-python-extensions-loaded! python!
                           python-extensions/install-package! python!]
 
               (install-package! dir package)
+              (expect (not (.exists (io/file dir "entry-loaded"))))
               (install-package! dir bb-only)
               (install-package! dir callbacks)
               (let [env (environment/create-environment router
@@ -140,6 +144,7 @@
                 (try
                   (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
                   (expect (= "Hello, Ada!\n" (block! env "(println (greeter/greet \"Ada\"))")))
+                  (expect (= "loaded" (slurp (io/file dir "entry-loaded"))))
                   (expect (= "Hello, Ada?\n"
                              (block! env "(println (hello/greet \"Ada\" {:mark \"?\"}))")))
                   (expect (= 3 (count (owned-workers scope))))
@@ -162,7 +167,7 @@
                         block "(println (greeter/greet \"Ada\"))"]
 
                     (swap! environment/cache assoc sid (#'environment/new-cache-entry env))
-                    (doseq [file ["babashka/extension.bb" "vis-extension.json" "pyproject.toml"]]
+                    (doseq [file ["vis-extension.json" "pyproject.toml"]]
                       (let [f (io/file package file)]
                         (spit f (str/replace (slurp f) "1.0.0" "1.0.1"))))
                     (let [f (io/file package "babashka/extension.bb")]

@@ -1,19 +1,22 @@
 # Babashka extension tools
 
-Put the export in the last form of `babashka/extension.bb`. See the
-[Greeter example](examples/vis-greeter/babashka/extension.bb) for a declaration
-with `:fn #'greet`. A tool can use a private function. If you omit `:doc`, Vis
-uses the function's docstring. Include a matching version 2 `vis-extension.json`
-when you publish the package in Extension Center. To generate the descriptor,
-run this command from a Vis checkout. Replace `/path/to/extension` with your
-package directory.
+Use one `vis-extension.json` for each version 2 package. Python, Babashka,
+Extension Center, and tool documentation use that declaration. Write the JSON
+file in the package root. Do not generate it from the entry file.
 
-```sh
-clojure -X com.blockether.vis.internal.extension.implementation/print-manifest! \
-  :directory '"/path/to/extension"' > /path/to/extension/vis-extension.json
-```
+The [Greeter declaration](examples/vis-greeter/vis-extension.json) names the
+namespace in `implementations.babashka.ns`. Put the functions in
+[`babashka/extension.bb`](examples/vis-greeter/babashka/extension.bb).
+Set each tool's `handler` to a local Var name. If you omit `handler`, Vis uses
+the tool ID with each underscore replaced by a hyphen. Callback rows name their
+handlers in the same namespace. The Var can be private. Vis takes tool docs
+from the JSON, not from the function docstring.
 
-The command writes JSON without loading the extension.
+For a local package without `vis-extension.json`, put `{:vis/extension {...}}`
+in the last form of `babashka/extension.bb`. Use `:fn #'handler` in the tool row.
+In this form, Vis uses the function docstring if you omit `:doc`. If you have
+both declarations, delete the map or delete the JSON. Extension Center requires
+the JSON file.
 
 Version 1 packages set `implementations.babashka.ns` in `vis-extension.json`.
 For a tool ID such as `greet_user`, that format needs a public `greet-user`
@@ -26,7 +29,9 @@ Babashka. Vis adds the declared default for an omitted option. If the option
 has no default, Vis leaves its key out of the map.
 
 Return EDN data. Vis converts it to JSON and checks it against the tool's
-`result` schema. Keyword map keys use snake_case in JSON; string keys do not
+`result` schema. To share a result schema, set it once in the package's `$defs`.
+Use `{"$ref": "#/$defs/Greeting"}` to refer to the `Greeting` schema.
+Keyword map keys use snake_case in JSON. String keys do not
 change. To report a tool error, throw `(ex-info "Your message" {})`. Vis reports
 that message to the caller.
 

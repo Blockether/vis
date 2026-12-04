@@ -635,7 +635,7 @@ test('submission previews a GitHub link and pins the reviewed revision when addi
   expect($('#preview').textContent).toContain('Public GitHub repository');
   expect($('#preview').textContent).toContain('Files for each declared runtime are present.');
   expect($('#preview').textContent).toContain('vis-agent');
-  expect($('#preview a[href="' + item.manifest_url + '"]').textContent).toBe('pyproject.toml');
+  expect($('#preview a[href="' + item.manifest_url + '"]').textContent).toBe('vis-extension.json');
   expect($('#preview').textContent).toContain('not a code audit');
   expect(document.activeElement).toBe($('#submit-step'));
   $('#submit-confirm').click();

@@ -61,8 +61,8 @@
   (it "bounds the file before parsing it"
       (let [error (read-error (str good (apply str (repeat (* 128 1024) \space))))]
         (expect (re-find #"128 KiB" (ex-message error)))))
-  (it "reads the official Greeter declaration"
-      (expect (= "vis-greeter"
+  (it "reads the terminal declaration from a package file"
+      (expect (= "vis-fixture"
                  (get (declaration/read-file!
-                        (io/file "apps/vis-docs/examples/vis-greeter/babashka/extension.bb"))
+                        (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb"))
                       "name")))))

@@ -66,21 +66,76 @@
                       {})))
     {:name (str name) :doc doc}))
 
-(defn- load-declaration!
-  [entry contract]
+(defn- callback-names
+  [contract]
+  (concat
+    (keep (fn [id]
+            (when-let [row (get contract id)] [id (get row "handler")]))
+          ["activation" "context" "prompt"])
+    (for [[kind key] [["hooks" "id"] ["slash_commands" "name"] ["apps" "key"]
+                     ["app_actions" "id"] ["automations" "key"]]
+          row (get contract kind)]
+      [(declaration/callback-id kind (get row key)) (get row "handler")])
+    (map-indexed (fn [index row] [(declaration/callback-id "network_filters" index)
+                                 (get row "handler")])
+                 (get contract "network_filters"))
+    (for [{:strs [id callbacks]} (get contract "providers")
+          [slot handler] callbacks]
+      [(declaration/callback-id (declaration/callback-id "providers" id) slot) handler])
+    (for [{:strs [id] :as row} (get contract "settings")
+          slot ["read" "write" "on_change"]
+          :let [handler (get row slot)]
+          :when handler]
+      [(declaration/callback-id (declaration/callback-id "settings" id) slot) handler])))
+
+(defn- bind-names!
+  [path namespace contract]
+  (let [interns
+        (some-> (find-ns (symbol namespace)) ns-interns)
+
+        tools
+        (declaration/tools contract)
+
+        callbacks
+        (callback-names contract)
+
+        resolve!
+        (fn [handler]
+          (let [v (get interns (symbol handler))]
+            (try (local-handler-info path namespace v nil)
+                 (catch clojure.lang.ExceptionInfo e
+                   (throw (ex-info (str "Cannot bind handler " namespace "/" handler
+                                        ". " (ex-message e))
+                                   {} e))))
+            v))]
+    (when (and (nil? interns) (empty? tools) (empty? callbacks))
+      (throw (ex-info (str "Cannot find the declared namespace " namespace ".") {})))
+    {:handlers (into {}
+                     (map (fn [[group {:strs [id handler]}]]
+                            [(declaration/tool-id group id) (resolve! (or handler (kebab id)))]))
+                     tools)
+     :callbacks (into {} (map (fn [[id handler]] [id (resolve! handler)])) callbacks)}))
+
+(defn- load-entry!
+  [entry contract json?]
   (let [path
         (.getCanonicalPath (java.io.File. ^String entry))
 
         namespace
         (get-in contract ["implementations" "babashka" "ns"])
 
-        {:keys [handlers callbacks] realized :contract}
-        (declaration/project (load-file path)
-                             namespace
-                             (partial local-handler-info path namespace))]
+        form
+        (load-file path)
 
-    (when-not (= contract realized)
-      (throw (ex-info "The loaded declaration does not match the installed descriptor." {})))
+        {:keys [handlers callbacks]}
+        (if json?
+          (bind-names! path namespace contract)
+          (let [{realized :contract :as exports}
+                (declaration/project form namespace (partial local-handler-info path namespace))]
+            (when-not (= contract realized)
+              (throw (ex-info "The loaded declaration does not match the installed descriptor." {})))
+            exports))]
+
     {:tools handlers
      :callbacks callbacks
      :setting-readers (into {}
@@ -134,13 +189,13 @@
                                                        {:type :vis/unsupported}
                                                        {})))
                  :else (get reply "value")))))
-     (dispatch! [{:strs [op namespace ids entry contract id args options version payload]}]
+     (dispatch! [{:strs [op namespace ids entry contract json id args options version payload]}]
        (try (binding [extension/*host-call* (when-not (= op "load") host-call)
                       extension/*setting-readers* (:setting-readers @exports)]
               (send! {:value (case op
                                "load"
                                (do (reset! exports (if entry
-                                                     (load-declaration! entry contract)
+                                                     (load-entry! entry contract json)
                                                      {:tools (load-tools! namespace ids)}))
                                    true)
 

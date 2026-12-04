@@ -168,15 +168,26 @@
          (catch clojure.lang.ExceptionInfo e
            (invalid! file (ex-message e) (span (or (:span (ex-data e)) (meta export))))))))
 
-(defn read-file!
-  "Read a bounded UTF-8 entry file and return its descriptor."
+(defn- read-utf8!
   [^File file]
   (with-open [^InputStream in (io/input-stream file)]
     (let [bytes (.readNBytes in (inc (long max-bytes)))]
       (when (> (alength bytes) (long max-bytes))
         (invalid! file "The Babashka extension source exceeds 128 KiB." nil))
-      (read-source! file
-                    (try (str (.decode (.newDecoder StandardCharsets/UTF_8)
-                                       (ByteBuffer/wrap bytes)))
-                         (catch java.nio.charset.CharacterCodingException _
-                           (invalid! file "The Babashka extension source must be UTF-8." nil)))))))
+      (try (str (.decode (.newDecoder StandardCharsets/UTF_8)
+                         (ByteBuffer/wrap bytes)))
+           (catch java.nio.charset.CharacterCodingException _
+             (invalid! file "The Babashka extension source must be UTF-8." nil))))))
+
+(defn read-file!
+  "Read a bounded UTF-8 entry file and return its descriptor."
+  [^File file]
+  (read-source! file (read-utf8! file)))
+
+(defn reject-export!
+  "Reject a terminal declaration when the package already declares vis-extension.json."
+  [^File file]
+  (when-let [export (second (parse! file (read-utf8! file)))]
+    (invalid! file
+              "Delete the {:vis/extension ...} map or delete vis-extension.json. Use only one declaration."
+              (span (meta export)))))

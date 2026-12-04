@@ -60,39 +60,32 @@
     (refuse! "A publication descriptor cannot select its active runtime." {}))
   (registration/validate! contract))
 
-(defn- compile-declaration!
-  [project]
-  (validate! (babashka/read-file! (regular-file! project
-                                                 declaration/entry
-                                                 "Add a regular babashka/extension.bb file."))))
+(defn source!
+  "Read the declaration and identify its source without loading any code."
+  [^File project]
+  (let [root
+        (.toPath project)
 
-(defn print-manifest!
-  "Print the version 2 publication descriptor without loading the Babashka extension."
-  [{:keys [directory] :or {directory "."}}]
-  (println (wire/ordered-json-str (compile-declaration! (.getCanonicalFile (io/file directory))))))
+        json?
+        (Files/exists (.resolve root "vis-extension.json") no-follow)
+
+        entry!
+        #(regular-file! project declaration/entry "Add a regular babashka/extension.bb file.")
+
+        contract
+        (if json?
+          (validate! (read-manifest! project))
+          (validate! (babashka/read-file! (entry!))))]
+
+    (when (and json? (= 2 (get contract "contract_version"))
+               (Files/exists (.resolve root ^String declaration/entry) no-follow))
+      (babashka/reject-export! (entry!)))
+    {:contract contract :json? json?}))
 
 (defn read-source!
-  "Use the Babashka file as the source of truth when present. Check any published JSON against it."
-  [^File project]
-  (let [manifest?
-        (Files/exists (.resolve (.toPath project) "vis-extension.json") no-follow)
-
-        script?
-        (Files/exists (.resolve (.toPath project) ^String declaration/entry) no-follow)]
-
-    (if script?
-      (let [contract (compile-declaration! project)]
-        (when (and manifest? (not= contract (read-manifest! project)))
-          (refuse!
-            "vis-extension.json does not match babashka/extension.bb. Update the publication copy."
-            {:entry declaration/entry}))
-        contract)
-      (let [contract (validate! (read-manifest! project))]
-        (when (and (= 2 (get contract "contract_version"))
-                   (get-in contract ["implementations" "babashka"]))
-          (refuse! "Version 2 packages with Babashka need a regular babashka/extension.bb file."
-                   {:entry declaration/entry}))
-        contract))))
+  "Read the package declaration without loading any code."
+  [project]
+  (:contract (source! project)))
 
 (defn select!
   "Read the contract and check the requested entry only. Never select another runtime."
@@ -101,8 +94,8 @@
   (let [project
         (.getCanonicalFile (io/file directory))
 
-        contract
-        (read-source! project)
+        {:keys [contract] :as source}
+        (source! project)
 
         implementation
         (get-in contract ["implementations" id])]
@@ -110,6 +103,8 @@
     (when-not implementation
       (refuse! (str "The package has no " id " implementation.") {:runtime-id id}))
     (let [path (if (= "babashka" id) declaration/config (get implementation "entry"))]
-      {:contract contract
-       :implementation implementation
-       :entry (regular-file! project path (str "The package has no " id " entry at " path "."))})))
+      (when (and (= "babashka" id) (= 2 (get contract "contract_version")))
+        (regular-file! project declaration/entry "Add a regular babashka/extension.bb file."))
+      (assoc source
+        :implementation implementation
+        :entry (regular-file! project path (str "The package has no " id " entry at " path "."))))))

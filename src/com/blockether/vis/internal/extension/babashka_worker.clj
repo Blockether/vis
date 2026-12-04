@@ -1170,7 +1170,7 @@
     (view/close-owned-by! process)))
 
 (defn- ensure-worker!
-  [{:keys [worker closed? contract startup-timeout-ms] :as entry}]
+  [{:keys [worker closed? contract json? startup-timeout-ms] :as entry}]
   (let [process (locking worker
                   (when @closed?
                     (throw (ex-info "The Babashka extension is closed." {:type ::closed})))
@@ -1186,7 +1186,7 @@
       (try (let [{:keys [value error]}
                  (exchange! process
                             (if (= 2 (get contract "contract_version"))
-                              {:op "load" :entry declaration/entry :contract contract}
+                              {:op "load" :entry declaration/entry :contract contract :json json?}
                               {:op "load"
                                :namespace (get-in contract ["implementations" "babashka" "ns"])
                                :ids (mapv #(get % "id") (get contract "tools"))})
@@ -1415,8 +1415,8 @@
   (let [root
         (.getCanonicalFile (io/file package-root))
 
-        contract
-        (implementation/validate! (implementation/read-manifest! root))
+        {:keys [contract json?]}
+        (implementation/source! root)
 
         name
         (get contract "name")
@@ -1445,7 +1445,7 @@
           (python-extensions/extension-setting-home-root environment)
 
           install
-          [root contract executable classpath setting-home-root]]
+          [root contract json? executable classpath setting-home-root]]
 
       (locking pool
         (when (nil? @pool)
@@ -1454,6 +1454,7 @@
           (if (= install (:install current))
             current
             (let [entry {:contract contract
+                         :json? json?
                          :install install
                          :root root
                          :classpath classpath

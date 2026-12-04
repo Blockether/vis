@@ -577,10 +577,6 @@
               "properties": {
                 "implementations": {
                   "properties": {"babashka": {"$ref": "#/$defs/babashka_implementation_v2"}}
-                },
-                "tools": {"items": {"required": ["handler"]}},
-                "groups": {
-                  "items": {"properties": {"methods": {"items": {"required": ["handler"]}}}}
                 }
               }
             },

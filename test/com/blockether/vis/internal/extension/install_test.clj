@@ -45,7 +45,7 @@
       (with-redefs [runtime/descriptors (runtimes "python" "babashka")]
         (expect (= "extension.py" (get-in (implementation/select! greeter "python") [:implementation "entry"])))
         (expect (= "babashka/bb.edn" (get-in (implementation/select! greeter "babashka") [:implementation "entry"])))))
-  (it "rejects a v2 publication copy that differs from its script before preparing it"
+  (it "rejects a package with both a v2 JSON and a terminal declaration before preparing it"
       (with-test-directory
         (fn [directory]
           (let [source
@@ -58,10 +58,11 @@
                 (io/file directory "extensions")]
 
             (#'install/copy-tree! (.toPath source) (.toPath project))
-            (edit-contract! project #(assoc % "description" "Not what the script declares."))
+            (io/copy (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb")
+                     (io/file project "babashka/extension.bb"))
             (with-redefs [runtime/descriptors (runtimes "babashka")]
               (expect (str/includes? (message #(install/install! (request project target)))
-                                     "does not match babashka/extension.bb"))
+                                     "Delete the {:vis/extension ...} map or delete vis-extension.json."))
               (expect (not (.exists target))))))))
   (it "rejects an unavailable runtime, before touching the source"
       (with-redefs [runtime/descriptors (runtimes "python")]

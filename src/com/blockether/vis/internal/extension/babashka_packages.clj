@@ -47,8 +47,7 @@
   [tier]
   (keep (fn [[name {:keys [package-root] :as opts}]]
           (try [name opts
-                (implementation/validate! (implementation/read-manifest!
-                                            (.getCanonicalFile (io/file package-root))))]
+                (implementation/read-source! (.getCanonicalFile (io/file package-root)))]
                (catch Exception t
                  (tel/log! {:level :warn
                             :id ::descriptor-failed
@@ -128,7 +127,7 @@
   []
   (into []
         (keep (fn [[name {:keys [package-root]}]]
-                (try (let [{:strs [slash_commands keybindings]} (implementation/read-manifest!
+                (try (let [{:strs [slash_commands keybindings]} (implementation/read-source!
                                                                   (.getCanonicalFile
                                                                     (io/file package-root)))]
                        {:ext/name name

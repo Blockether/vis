@@ -1,5 +1,5 @@
 {
-  "method needs handler": {
+  "method handler cannot be blank": {
     "contract_version": 2,
     "name": "vis-fixture",
     "version": "1.0.0",
@@ -30,6 +30,7 @@
           {
             "id": "greet",
             "doc": "Return a greeting.",
+            "handler": " ",
             "parameters": [
               {
                 "name": "name",
