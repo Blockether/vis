@@ -248,9 +248,8 @@
       (let [stopped
             (promise)
 
-            thread
-            (Thread.
-              ^Runnable
+            monitor
+            (cancellation/worker-future "vis-worker-monitor"
               (fn []
                 (loop [shown?
                        false
@@ -286,10 +285,11 @@
                         (reset! breached? true))
                       (when notice (send! notice))
                       (recur (boolean (or notice shown?)) sample')))))
-              "vis-worker-monitor")]
+              {:platform? true})]
 
-        (.setDaemon thread true)
-        (.start thread)
         (fn []
           (deliver stopped true)
-          (.join thread 1000))))))
+          (try (deref monitor 1000 nil)
+               (catch java.util.concurrent.ExecutionException e
+                 (tel/log! {:level :warn :id ::worker-monitor-failed :error (.getCause e)})))
+          nil)))))

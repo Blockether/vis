@@ -117,12 +117,21 @@
         (fn [adapter environment _]
           (let [notices (atom [])
                 ready (promise)
+                monitor (promise)
+                worker-future cancellation/worker-future
                 on-busy (fn [notice]
                           (swap! notices conj notice)
                           (when (:busy-ms notice) (deliver ready true)))]
-            (with-redefs [lifecycle/BUSY_NOTICE_MS 10 lifecycle/BUSY_POLL_MS 10]
+            (with-redefs [lifecycle/BUSY_NOTICE_MS 10
+                          lifecycle/BUSY_POLL_MS 10
+                          cancellation/worker-future
+                          (fn [& args]
+                            (when (= "vis-worker-monitor" (first args))
+                              (deliver monitor (nth args 2)))
+                            (apply worker-future args))]
               (expect (:settled (result adapter (assoc environment :runtime/on-busy on-busy) "hello"
                                   {:output-fn (fn [_] (deref ready 5000 nil))}))))
+            (expect (= {:platform? true} (deref monitor 0 nil)))
             (expect (some #(>= (:busy-ms % 0) 10) @notices))
             (expect (= {} (peek @notices)))))))
   (it "captures state before RSS rollover and restores it from the pinned package"
