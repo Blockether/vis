@@ -123,9 +123,17 @@
 
 (def ^:dynamic ^:private *adapter* nil)
 
+(defn- run-with-package
+  [run root]
+  (binding [packages/*registry* (atom {})]
+    (binding [*adapter* (process/make-adapter (packages/register! root))]
+      (run))))
+
 (set-ns-context! [(around [run]
                           (if (fs/windows?)
-                            (run)
+                            (if-let [root (System/getenv "VIS_WINDOWS_TEST_PACKAGE")]
+                              (run-with-package run (io/file root))
+                              (run))
                             (let [root (fs/file (fs/create-temp-dir {:prefix "vis-real-runtime-"}))]
                               (try (stage! root)
                                    (expect (= "python" (get (packages/read-descriptor! root) "id")))
@@ -133,16 +141,13 @@
                                      (spit file
                                            (wire/json-str (assoc (wire/parse-json (slurp file))
                                                             "id" "n5-package"))))
-                                   (binding [packages/*registry* (atom {})]
-                                     (binding [*adapter* (process/make-adapter (packages/register!
-                                                                                 root))]
-                                       (run)))
+                                   (run-with-package run root)
                                    (finally (fs/delete-tree root))))))])
 
 (defn- environment!
   [sid]
   (let [adapter *adapter*]
-    {:runtime-id "n5-package"
+    {:runtime-id (:id (runtime/descriptor adapter))
      :session-id sid
      :environment-id (str (random-uuid))
      :runtime/adapter adapter
@@ -157,7 +162,7 @@
 
 (defn- with-session
   [f]
-  (when-not (fs/windows?)
+  (when *adapter*
     (let [sid
           (random-uuid)
 
@@ -172,6 +177,21 @@
   ([environment code] (run-block! environment code {}))
   ([environment code options]
    (execution/run-block! environment code (merge {:timeout-ms 10000} options))))
+
+(defdescribe packaged-worker-start
+  (it "negotiates hello and evaluates in the confined Windows worker"
+      (when (fs/windows?)
+        (with-session
+          (fn [environment]
+            (let [context
+                  (runtime/context environment)
+
+                  answer
+                  (run-block! environment "print(6 * 7)")]
+
+              (expect (contains? (:capabilities context) "check_source"))
+              (expect (= {:stdout "42\n" :settled true}
+                         (select-keys answer [:stdout :settled :error])))))))))
 
 (defdescribe worker-rollover
   (it "restores state in a new interpreter after RSS rollover"
