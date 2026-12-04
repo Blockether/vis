@@ -84,7 +84,7 @@
 (defdescribe
   extension-worker-package
   (it
-    "calls the declared tool in a confined interpreter and reaps it on stop"
+    "calls an approved program from a confined extension and reaps the worker"
     (when-not (fs/windows?)
       (let [root
             (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-extension-runtime-"})))

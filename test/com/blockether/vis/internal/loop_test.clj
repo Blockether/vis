@@ -10985,7 +10985,8 @@
                          (#'loop-env/reseated-extensions
                           [native (row "removed" "global" 1) (row "kept" "global" 1)
                            (row "project" "project" 1) (row "client" nil 1) (row "custom" nil 1)
-                            (assoc (row "package" nil 2) :com.blockether.vis.internal.extension.package-catalog/package true)]
+                            (assoc (row "package" nil 2)
+                                    :com.blockether.vis.internal.extension.package-catalog/package true)]
                           [native (row "kept" "global" 2) (row "shadow" "global" 1)
                            (row "added" "global" 1) (row "package" "global" 3)]
                           [(row "shadow" "project" 1) (row "project" "project" 2)]
