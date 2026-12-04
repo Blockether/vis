@@ -24,6 +24,7 @@
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.runtime.guest-display :as display]
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
+            [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -238,24 +239,11 @@
 
 (def ^:no-doc call-args callbacks/call-args)
 
-(defonce ^:private task-owners (atom {}))
-
-(defn own-tasks! [context session]
-  (swap! task-owners assoc context {:session (str (or session context)) :admission (atom true)
-                                    :prior-shells (atom nil)})
-  nil)
-
-(defn task-session [context] (get-in @task-owners [context :session] context))
-
-(defn task-admission [context] (get-in @task-owners [context :admission]))
-
-(defn prior-shells [context] (some-> (get-in @task-owners [context :prior-shells]) deref))
-
-(defn note-prior-shells!
-  "Record the shell Tasks that a failed block must not stop."
-  [context]
-  (when-let [slot (get-in @task-owners [context :prior-shells])]
-    (reset! slot (task/running-shell-ids (task-session context)))))
+(def own-tasks! session-tasks/own-tasks!)
+(def task-session session-tasks/task-session)
+(def task-admission session-tasks/task-admission)
+(def prior-shells session-tasks/prior-shells)
+(def note-prior-shells! session-tasks/note-prior-shells!)
 
 (defn council-arguments
   "Resolve Council task references against the calling session before a tool sees them."
@@ -318,16 +306,7 @@
                                    :error-data (get reply "error_data")}
         :else {:state :done :value (get reply "value")}))
 
-(defn task-reply
-  "Encode the outcome shared by guest waits and the SDK shell door."
-  [result]
-  (cond-> {"state" (name (:state result))}
-    (contains? result :value) (assoc "value" (:value result))
-    (and (:snapshot result) (not (contains? result :value))) (assoc "snapshot" (:snapshot result))
-    (:message result) (assoc "message" (:message result))
-    (:cancelling result) (assoc "cancelling" (:cancelling result))
-    (:error result) (assoc "error" (:error result))
-    (:error-data result) (assoc "error_data" (:error-data result))))
+(def task-reply session-tasks/task-reply)
 
 (defn start-readiness-task!
   "Expose a host readiness observation as a sandbox Task. Cancellation ends only the observation."
@@ -657,5 +636,5 @@
      (swap! page-stores dissoc session)
      (swap! registry dissoc session)
      (swap! task-tools dissoc session)
-     (when-not keep-task-owner? (swap! task-owners dissoc session))
+     (when-not keep-task-owner? (session-tasks/forget-owner! session))
      gone)))

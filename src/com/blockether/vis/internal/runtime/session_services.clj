@@ -8,7 +8,8 @@
             [com.blockether.vis.internal.runtime.guest-descriptor :as descriptor]
             [com.blockether.vis.internal.runtime.guest-discovery :as discovery]
             [com.blockether.vis.internal.runtime.guest-docs :as docs]
-            [com.blockether.vis.internal.runtime.guest-pages :as pages]))
+            [com.blockether.vis.internal.runtime.guest-pages :as pages]
+            [com.blockether.vis.internal.runtime.session-shell :as shell]))
 
 (defn- service
   [id summary required optional invoke]
@@ -107,7 +108,9 @@
         (some #(when (= "grep" (:id %)) %) tools)
 
         search-tools
-        (atom (if search {"grep" {:val (:handler search)}} {}))
+        (atom (cond-> {"bash" {}}
+                search
+                (assoc "grep" {:val (:handler search)})))
 
         call
         (fn [id & args]
@@ -120,7 +123,7 @@
               args)))]
 
     (cond-> (into
-              (filterv #(not= "grep" (:id %)) tools)
+              (into (filterv #(not= "grep" (:id %)) tools) (shell/bindings service env! call))
               [(service "ls"
                         (docs/shim-summary "ls")
                         []

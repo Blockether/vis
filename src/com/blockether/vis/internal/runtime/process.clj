@@ -11,6 +11,8 @@
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
+            [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -83,39 +85,56 @@
     (locking write-lock (while (.hasRemaining buffer) (.write socket buffer)))))
 
 (defn- wait-for!
-  [worker timeout-ms]
-  (let [finished (try (deref worker timeout-ms ::timed-out)
-                      (catch ExecutionException e (throw (.getCause e))))]
-    (when (= ::timed-out finished)
-      (fail! :runtime/timeout "The runtime worker did not reply before its deadline."))
-    finished))
+  ([worker timeout-ms] (wait-for! worker timeout-ms nil))
+  ([worker timeout-ms deadline]
+   (let [finished (try (if deadline
+                         (settings/await-wall worker deadline ::timed-out)
+                         (deref worker timeout-ms ::timed-out))
+                       (catch ExecutionException e (throw (.getCause e))))]
+     (when (= ::timed-out finished)
+       (fail! :runtime/timeout "The runtime worker did not reply before its deadline."))
+     finished)))
 
 (defn- close-channel!
   [^Closeable channel]
   (when channel (try (.close channel) (catch IOException _ nil))))
 
 (defn- finish!
-  [{:keys [^Process process socket close! stop-reason stop-lock serial request-worker tools]
-    :as context} reason]
-  (locking stop-lock
-    (when (compare-and-set! stop-reason nil reason)
-      (try (when (and socket (.isAlive process) (= :closed reason))
-             (let [write (cancellation/worker-future
-                           "runtime-stop"
-                           #(send! context "stop_request" {"id" (swap! serial inc) "op" "stop"}))]
-               (try (wait-for! write 75)
-                    (catch Exception _ nil)
-                    (finally (.cancel ^Future write true)))))
-           (finally (close-channel! socket)
-                    (when-let [^Future worker @request-worker]
-                      (.cancel worker true))
-                    (try (when (.isAlive process) (.destroyForcibly process))
-                         (.join (.onExit process))
-                         (finally (reset! tools {})
-                                  (close-channel! (.getOutputStream process))
-                                  (close-channel! (.getInputStream process))
-                                  (close-channel! (.getErrorStream process))
-                                  (close!))))))))
+  ([context reason] (finish! context reason (:block @(:active context))))
+  ([{:keys [^Process process socket close! stop-reason stop-lock serial request-worker tools
+            task-owner]
+     :as context} reason block]
+   (locking stop-lock
+     (when (compare-and-set! stop-reason nil reason)
+       (when task-owner
+         (let [admission
+               (session-tasks/task-admission task-owner)
+
+               sid
+               (session-tasks/task-session task-owner)]
+
+           (task/close-admission! admission)
+           (if block
+             (task/discard-block! sid block admission)
+             (task/sweep! sid :worker-death nil admission))
+           (session-tasks/forget-owner! task-owner)))
+       (try (when (and socket (.isAlive process) (= :closed reason))
+              (let [write (cancellation/worker-future
+                            "runtime-stop"
+                            #(send! context "stop_request" {"id" (swap! serial inc) "op" "stop"}))]
+                (try (wait-for! write 75)
+                     (catch Exception _ nil)
+                     (finally (.cancel ^Future write true)))))
+            (finally (close-channel! socket)
+                     (when-let [^Future worker @request-worker]
+                       (.cancel worker true))
+                     (try (when (.isAlive process) (.destroyForcibly process))
+                          (.join (.onExit process))
+                          (finally (reset! tools {})
+                                   (close-channel! (.getOutputStream process))
+                                   (close-channel! (.getInputStream process))
+                                   (close-channel! (.getErrorStream process))
+                                   (close!)))))))))
 
 (defn- cancel-block!
   [{:keys [active serial stop-reason] :as context}]
@@ -133,25 +152,51 @@
                (catch InterruptedException _ (.interrupt (Thread/currentThread)))
                (catch Exception _ nil)
                ;; Even a settled cancel can have changed globals. Retire the worker.
-               (finally (.cancel ^Future unwind true) (finish! context :cancelled))))))
+               (finally (.cancel ^Future unwind true) (finish! context :cancelled block))))))
     (finish! context :cancelled)))
 
 (defn- host-result
-  [{:keys [stop-reason tools]} {:keys [block token cancel-id]} {:strs [call service payload]}]
+  [{:keys [stop-reason tools task-owner task-admission]} {:keys [block token cancel-id origin]}
+   {:strs [call service payload]}]
   (let [handler (and (= block call)
                      (not @stop-reason)
                      (not (some-> cancel-id
                                   deref))
                      (not (cancellation/cancelled? token))
-                     (get @tools service))]
+                     (get-in @tools [service :invoke]))]
     (if-not handler
       {"error" {"code" "tool_not_bound" "message" "The tool is not bound to this block."}}
-      (try (let [value (wire/->wire (handler payload))]
+      (try (let [value (binding [session-tasks/*block* {:session (session-tasks/task-session
+                                                                   task-owner)
+                                                        :call block
+                                                        :cancel-token token
+                                                        :closed? (or cancel-id stop-reason)}
+                                 session-tasks/*origin* origin
+                                 task/*admission* task-admission]
+
+                         (wire/->wire (handler payload)))]
              (validate! "json_value" value)
              {"value" value})
            (catch InterruptedException e (throw e))
            (catch Exception _
              {"error" {"code" "tool_failed" "message" "The host tool call failed."}})))))
+
+(defn- send-host-reply!
+  [context evaluation {:strs [id] :as call}]
+  (let [result (host-result context evaluation call)]
+    (send! context (if (contains? result "error") "error" "reply") (assoc result "id" id))))
+
+(defn- dispatch-host-call!
+  [{:keys [tools] :as context} {:keys [pending] :as evaluation} {:strs [service] :as call}]
+  (if (get-in @tools [service :parallel?])
+    (let [live (swap! pending #(filterv (fn [^Future f]
+                                          (not (.isDone f)))
+                                 %))]
+      (when (>= (count live) 8) (fail! :runtime/protocol "Too many concurrent host calls."))
+      (swap! pending conj
+        (cancellation/worker-future "runtime-host-call"
+                                    (bound-fn [] (send-host-reply! context evaluation call)))))
+    (send-host-reply! context evaluation call)))
 
 (defn- reply!
   [{:keys [in reverse-id] :as context} id result-definition
@@ -172,10 +217,7 @@
                 (fail! :runtime/protocol
                        "The runtime host call does not match the active request."))
               (reset! reverse-id call-id)
-              (let [result (host-result context evaluation call)]
-                (send! context
-                       (if (contains? result "error") "error" "reply")
-                       (assoc result "id" call-id)))
+              (dispatch-host-call! context evaluation call)
               (recur (inc messages)))
             (and cancel-id (= @cancel-id (get frame "id")) (some? @cancel-id))
             (do (validate! (if (contains? frame "error") "error" "reply") frame)
@@ -211,32 +253,47 @@
           evaluation
           (when evaluation
             (assoc evaluation
+              :pending (atom [])
               :sent sent
               :worker-ready worker-ready))
 
           _
           (reset! active evaluation)
 
+          {:keys [deadline park hold]}
+          (when evaluation (settings/parkable-wall (util/now-ms) timeout-ms))
+
           worker
-          (cancellation/worker-future "runtime-request"
-                                      (bound-fn []
-                                                (send! context
-                                                       (str op "_request")
-                                                       (assoc fields
-                                                         "id" id
-                                                         "op" op))
-                                                (deliver sent true)
-                                                (reply! context id result-definition evaluation)))]
+          (binding [settings/*blocking-wall-park*
+                    (or park settings/*blocking-wall-park*)
+
+                    settings/*blocking-wall-hold*
+                    (or hold settings/*blocking-wall-hold*)]
+
+            (cancellation/worker-future "runtime-request"
+                                        (bound-fn
+                                          []
+                                          (send! context
+                                                 (str op "_request")
+                                                 (assoc fields
+                                                   "id" id
+                                                   "op" op))
+                                          (deliver sent true)
+                                          (reply! context id result-definition evaluation))))]
 
       (reset! request-worker worker)
       (deliver worker-ready worker)
       (when @stop-reason (.cancel ^Future worker true))
-      (try (wait-for! worker timeout-ms)
+      (try (wait-for! worker timeout-ms deadline)
            (catch InterruptedException e (cancel-block! context) (throw e))
            (catch Exception e
              (when-not (= :runtime/worker-error (:type (ex-data e))) (finish! context :failed))
              (throw e))
-           (finally (reset! request-worker nil) (reset! active nil))))))
+           (finally (when-let [pending (:pending evaluation)]
+                      (doseq [^Future f @pending]
+                        (.cancel f true)))
+                    (reset! request-worker nil)
+                    (reset! active nil))))))
 
 (defn- request-default!
   [context op fields result-definition]
@@ -347,7 +404,10 @@
         (package-process/prepare! runtime-dir {:control? true :policy policy})
 
         resources
-        (volatile! nil)]
+        (volatile! nil)
+
+        task-owner
+        (when (:session-id environment) (Object.))]
 
     (try
       (with-open [listener (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
@@ -359,9 +419,12 @@
               _ (.bind listener (UnixDomainSocketAddress/of ^Path control-socket))
               ^Process process (package-process/spawn! prepared argv {:work? true})
               deadline (+ (System/nanoTime) (* startup-ms 1000000))
+              _ (when task-owner (session-tasks/own-tasks! task-owner (:session-id environment)))
               context (vreset! resources
                                {:process process
                                 :close! close!
+                                :task-owner task-owner
+                                :task-admission (session-tasks/task-admission task-owner)
                                 :scratch-dir scratch-dir
                                 :serial (atom 0)
                                 :reverse-id (atom 0)
@@ -401,7 +464,7 @@
         (throw t)))))
 
 (defn- tool-row
-  [{:keys [id sym handler val contract summary doc]}]
+  [{:keys [id sym handler val contract summary doc parallel?]}]
   (when-let [invoke (or handler
                         (when (fn? val)
                           (fn [payload]
@@ -409,7 +472,7 @@
     (let [id (str (or id sym))]
       [{"tool" id
         "contract" (wire/->wire (or contract {}))
-        "summary" (apply str (take 4096 (or summary doc "")))} invoke])))
+        "summary" (apply str (take 4096 (or summary doc "")))} {:invoke invoke :parallel? parallel?}])))
 
 (defn- bind-tools!
   [{:keys [lock tools declared-only?] :as context} bindings removals]
@@ -564,6 +627,8 @@
                                       (or replacement source)
                                       timeout
                                       {:block block
+                                       :origin (assoc (select-keys extension/*op-hook-context* [:turn :iteration])
+                                                 :block block)
                                        :cancel-id cancel-id
                                        :token (:cancel-token environment)
                                        :output! (fn [event]
@@ -684,7 +749,9 @@
           (when-let [guest (:runtime/guest environment)]
             (locking guest
               (when-let [context (first (reset-vals! guest nil))]
-                (finish! context :closed)))))
+                (finish! context :closed nil))))
+          (when-let [sid (:session-id environment)]
+            (task/sweep-retired! sid)))
         (bind-tools! [_ context bindings removals] (bind-tools! context bindings removals))
         (bind-data! [_ context name value]
           (request-default! context "bind_data" {"slots" {(str name) (wire/->wire value)}} nil))

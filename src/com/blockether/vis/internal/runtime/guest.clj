@@ -127,7 +127,7 @@
 
 (defn- log-page
   [result handle opts]
-  (assoc-in (render/logs-reply result handle opts)
+  (assoc-in (render/logs-reply (assoc result "op" "_bash_logs") handle opts)
     ["__vis_page__" "data" "out"] (get result "out")))
 
 (defn- logs

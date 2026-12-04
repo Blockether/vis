@@ -58,6 +58,7 @@
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.runtime.guest-render :as guest-render]
+            [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -1719,7 +1720,7 @@
         (task/start-manual!
           session
           {:kind :bash :name (str "bash(" (wire/json-str (one-line command 72)) ")") :label command
-           :origin python-host/*task-origin*
+           :origin (or session-tasks/*origin* python-host/*task-origin*)
            :guest? (= "tool" (env-origin env))
            :shell-snapshot #(or @final (let [current (live-process-snapshot id entry)] (or @final current)))
            :logs (when log-path #(log-lines id (io/file log-path)))
@@ -2561,7 +2562,7 @@
       "await" (if-let [outcome (when (task/owns-generation? session task-id token)
                                  (task/await! session task-id
                                    {:timeout-ms (min 250 (long (get opts "timeout_ms" 0)))}))]
-                (python-host/task-reply outcome)
+                (session-tasks/task-reply outcome)
                 {"state" "missing"})
       "cancel" (boolean (and (task/owns-generation? session task-id token)
                              (task/cancel! session task-id :agent)))

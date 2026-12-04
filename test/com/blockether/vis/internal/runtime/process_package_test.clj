@@ -19,10 +19,12 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around defdescribe expect it set-ns-context!]])
   (:import (com.blockether.vispython Native Worker)
+           (java.lang ProcessHandle)
            (java.nio.file CopyOption FileVisitOption Files LinkOption Path StandardCopyOption)
            (java.util.spi ToolProvider)))
 
@@ -480,6 +482,210 @@
             (expect (str/includes? (:stdout answer) "start"))
             (expect (not (.isAlive ^Process (:process context))))
             (expect (= "5\n" (:stdout (run-block! environment "print(number)")))))))))
+
+(defn- with-shell-workspace
+  [f]
+  (when-not (fs/windows?)
+    (let [work
+          (fs/file (fs/create-temp-dir {:prefix "vis-shell-workspace-"}))
+
+          outside
+          (fs/file (fs/create-temp-file {:dir (System/getProperty "user.home")
+                                         :prefix "vis-shell-outside-"}))
+
+          router
+          (svar/make-router [{:id :lmstudio
+                              :api-key "test"
+                              :base-url "http://127.0.0.1:1234/v1"
+                              :models [{:name "fixture"}]}])]
+
+      (try (spit outside "original")
+           (spit (io/file work "vis.yml") "jail:\n  enabled: true\n")
+           (binding [activation/*boot-view*
+                     (atom nil)
+
+                     runtime/*adapters*
+                     (atom {})
+
+                     workspace/*workspace-root*
+                     (str work)]
+
+             (f outside
+                (fn [id body]
+                  (let [env (loop-env/create-environment router {:db :memory :runtime-id id})]
+                    (try (body env)
+                         (finally (loop-env/dispose-environment! env)
+                                  (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
+                                                                                      env)))))))))
+           (finally (fs/delete-tree work) (fs/delete outside))))))
+
+(defdescribe
+  shell-service-parity
+  (it
+    "runs confined commands and matches printed shell handle results across blocks"
+    (with-shell-workspace
+      (fn [outside run!]
+        (let
+          [start
+           (str/join
+             "\n"
+             ["pair = await gather(bash('printf one'), bash('printf two'))" "for item in pair:"
+              "    wait(item, timeout=4)" "    print(item.exit, item.out.strip())" "del pair, item"
+              "short = await bash('printf joined', wait=4)" "print(short.exit, short.out.strip())"
+              "del short"
+              (str "denied = await bash("
+                   (pr-str (str "printf changed > '" outside "'"))
+                   ", wait=4)") "print(denied.exit != 0)" "del denied"
+              "sh = await bash('printf \"first\\nsecond\\n\"; IFS= read -r line; printf \"got:%s\\n\" \"$line\"; sleep 40', stdin='tty')"
+              "wait(sh, timeout=0.25)" "print(sh.exit is None)"])
+
+           later
+           (str/join
+             "\n"
+             ["done, pending = wait(sh, timeout=0.1)" "print(not done, sh in pending)"
+              "del done, pending" "page = sh.logs(0, lines=1)"
+              "print(page.out.strip(), next(page).out.strip())" "del page" "sh.type('hello')"
+              "import time" "until = time.monotonic() + 3"
+              "while 'got:hello' not in sh.logs().out and time.monotonic() < until: time.sleep(0.02)"
+              "print('got:hello' in sh.logs().out)" "print(sh.cancel())" "del sh"])
+
+           exercise
+           (fn [id]
+             (run! id
+                   (fn [env]
+                     (mapv #(select-keys (run-block! env %) [:error :stdout]) [start later]))))
+
+           compiled
+           (exercise "python")
+
+           packaged
+           (exercise "n5-package")]
+
+          (expect (every? #(nil? (:error %)) compiled) (pr-str compiled))
+          (expect (every? #(nil? (:error %)) packaged) (pr-str packaged))
+          (expect (= "original" (slurp outside)))
+          (expect (= [{:stdout "0 one\n0 two\n0 joined\nTrue\nTrue\n"}
+                      {:stdout "True True\nfirst second\nTrue\nTrue\n"}]
+                     packaged))
+          (expect (= compiled packaged))))))
+  (it "rejects handles from another session and from a retired generation"
+      (with-shell-workspace
+        (fn [_ run!]
+          (run!
+            "n5-package"
+            (fn [env]
+              (let [started
+                    (run-block!
+                      env
+                      "sh = await bash('sleep 40', id='same'); print(sh.task_id, sh._generation)")
+
+                    [id token]
+                    (str/split (str/trim (:stdout started)) #" ")
+
+                    probe
+                    (str "try:\n    _session_shell_operation({'id': "
+                         (pr-str id)
+                         ", 'token': "
+                         (pr-str token)
+                         "}, 'snapshot', {})\nexcept ValueError:\n    print('refused')")]
+
+                (expect (nil? (:error started)) (pr-str started))
+                (run! "n5-package"
+                      (fn [other]
+                        (expect (= "refused\n" (:stdout (run-block! other probe))))))
+                (expect (= "True\n"
+                           (:stdout (run-block! env "print(sh.cancel()); wait(sh, timeout=4)"))))
+                (expect (nil? (:error (run-block! env
+                                                  "again = await bash('sleep 40', id='same')"))))
+                (let [logs (str/replace probe "'snapshot'" "'logs'")]
+                  (expect (:error (run-block! env logs))
+                          "the old generation must not read the new log"))))))))
+  (it
+    "starts both commands before gather finishes waiting for either command"
+    (with-shell-workspace
+      (fn [_ run!]
+        (run!
+          "n5-package"
+          (fn [env]
+            (let
+              [out
+               (run-block!
+                 env
+                 (str
+                   "left, right = await gather(\n"
+                   "    bash('until test -f shell-ready; do sleep 0.02; done; printf left', wait=4),\n"
+                   "    bash('touch shell-ready; printf right', wait=4))\n"
+                   "print(left.exit, left.out, right.exit, right.out)")
+                 {:timeout-ms 3000})]
+              (expect (= "0 left 0 right\n" (:stdout out)) (pr-str out))))))))
+  (it
+    "settles a cancelled parked wait and reaps the discarded block's process"
+    (with-shell-workspace
+      (fn [_ run!]
+        (run!
+          "n5-package"
+          (fn [env]
+            (let [ready
+                  (promise)
+
+                  token
+                  (cancellation/cancellation-token)
+
+                  sid
+                  (:session-id env)
+
+                  await-first
+                  task/await-first!]
+
+              (with-redefs [task/await-first! (fn [& args]
+                                                (deliver ready true)
+                                                (apply await-first args))]
+                (let [answer (cancellation/worker-future
+                               "package-shell-cancel-test"
+                               #(run-block! (assoc env :cancel-token token)
+                                            (str "sh = await bash('sleep 40')\n" "print(sh.pid)\n"
+                                                 "try: wait(sh, timeout=30)\n"
+                                                 "finally: print('unwind')")))]
+                  (try (expect (true? (deref ready 5000 nil)))
+                       (cancellation/cancel! token)
+                       (let [out (deref answer 5000 nil)
+                             [pid] (str/split-lines (:stdout out))
+                             ^ProcessHandle process (.orElseThrow (ProcessHandle/of (parse-long
+                                                                                      pid)))]
+
+                         (expect (:settled out) (pr-str out))
+                         (expect (= :vis/interrupted (get-in out [:error :type])))
+                         (expect (str/includes? (:stdout out) "unwind"))
+                         (.get (.onExit process) 5 java.util.concurrent.TimeUnit/SECONDS)
+                         (expect (empty? (task/running-shell-ids sid))))
+                       (finally (.cancel ^java.util.concurrent.Future answer true)))))))))))
+  (it "parks the block deadline during a wait, and reaps its process on close"
+      (with-shell-workspace
+        (fn [_ run!]
+          (run! "n5-package"
+                (fn [env]
+                  (let [out
+                        (run-block!
+                          env
+                          "sh = await bash('sleep 2; printf ready', wait=4); print(sh.out.strip())"
+                          {:timeout-ms 900})]
+                    (expect (= "ready\n" (:stdout out)) (pr-str out)))
+                  (let [out
+                        (run-block! env "sh = await bash('sleep 40'); print(sh.pid)")
+
+                        pid
+                        (parse-long (str/trim (:stdout out)))
+
+                        sid
+                        (:session-id env)
+
+                        ^ProcessHandle process
+                        (.orElseThrow (ProcessHandle/of pid))]
+
+                    (expect (.isAlive process))
+                    (runtime/close! *adapter* env)
+                    (.get (.onExit process) 5 java.util.concurrent.TimeUnit/SECONDS)
+                    (expect (empty? (task/running-shell-ids sid))))))))))
 
 (defdescribe file-service-parity
   (it
