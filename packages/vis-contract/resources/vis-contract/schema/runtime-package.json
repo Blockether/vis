@@ -5,7 +5,7 @@
   "description": "The vis-runtime.json file at the root of a runtime package.",
   "type": "object",
   "additionalProperties": false,
-  "maxProperties": 11,
+  "maxProperties": 12,
   "properties": {
     "descriptor_version": {"const": 1},
     "id": {"$ref": "#/$defs/runtime_id"},
@@ -21,7 +21,17 @@
       "additionalProperties": {"$ref": "#/$defs/platform"}
     },
     "sandbox": {"$ref": "#/$defs/sandbox"},
-    "session": {"$ref": "#/$defs/session"}
+    "session": {"$ref": "#/$defs/session"},
+    "cli": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operation": {"type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9_-]*$(?![\\s\\S])"},
+        "help": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 1024},
+        "network": {"enum": ["none", "proxy"]}
+      },
+      "required": ["operation", "help"]
+    }
   },
   "required": [
     "descriptor_version",
@@ -57,14 +67,27 @@
       "then": {"properties": {"commands": {"required": ["package", "extension"]}}},
       "else": {
         "properties": {
-          "commands": {"not": {"anyOf": [{"required": ["package"]}, {"required": ["extension"]}]}},
+          "commands": {"not": {"required": ["extension"]}},
           "platforms": {
             "additionalProperties": {
               "properties": {
-                "commands": {"not": {"anyOf": [{"required": ["package"]}, {"required": ["extension"]}]}},
+                "commands": {"not": {"required": ["extension"]}},
                 "unavailable": {"not": {"contains": {"enum": ["extension", "tool"]}}}
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {"required": ["cli"]},
+      "then": {"properties": {"commands": {"required": ["package"]}}},
+      "else": {
+        "if": {"properties": {"roles": {"not": {"contains": {"const": "extension"}}}}},
+        "then": {
+          "properties": {
+            "commands": {"not": {"required": ["package"]}},
+            "platforms": {"additionalProperties": {"properties": {"commands": {"not": {"required": ["package"]}}}}}
           }
         }
       }

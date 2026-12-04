@@ -132,6 +132,19 @@ esac
         (expect (= "toy" (get descriptor "id")))
         (expect (= ["run" "overridden"] (get-in descriptor ["commands" "package"])))
         (expect (= ["run" "${control_socket}"] (get-in descriptor ["commands" "extension"])))))
+  (it "requires a package tool for a CLI entry and refuses open network"
+      (let [cli {"operation" "args" "help" "Print the arguments."}
+            value (assoc toy/descriptor
+                         "cli" cli
+                         "platforms" {}
+                         "commands" {"session" ["run"] "package" ["run"]})
+            dir (fixture! "package" value)]
+        (expect (= cli (get (packages/read-descriptor! dir) "cli")))
+        (doseq [bad [(assoc-in value ["cli" "network"] "open")
+                     (update value "commands" dissoc "package")
+                     (assoc-in value ["cli" "operation"] "args\n")]]
+          (write! dir descriptor-name (wire/json-str bad))
+          (expect (user-error? #(packages/read-descriptor! dir) "Correct vis-runtime.json")))))
   (it "refuses a missing descriptor"
       (expect (user-error? #(packages/read-descriptor! *root*) "regular file")))
   (it "refuses a descriptor that is a link"

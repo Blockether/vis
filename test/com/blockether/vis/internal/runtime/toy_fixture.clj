@@ -66,3 +66,15 @@
                            (assoc-in ["commands" "package"] command)
                            (assoc-in ["commands" "extension"]
                                      (into command ["${control_socket}" "${scratch_dir}" "${runtime_dir}"])))))))
+
+(defn install-cli!
+  "Write the Toy session package with a command-line tool."
+  [dir]
+  (install! dir)
+  (spit (io/file dir "vis-runtime.json")
+        (wire/json-str (-> descriptor
+                           (assoc "cli" {"operation" "cli" "help" "Print Toy arguments."})
+                           (assoc-in ["commands" "package"]
+                                     ["jre/bin/java" "-cp" "${runtime_dir}" "ToyWorker"])
+                           (assoc-in ["platforms" "windows-x64" "commands" "package"]
+                                     ["ToyWorker.exe"])))))

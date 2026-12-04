@@ -218,6 +218,11 @@ public class ToyWorker {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("cli")) {
+            for (int i = 1; i < args.length; i++) System.out.printf("[%s]", args[i]);
+            System.err.print("Toy command diagnostic");
+            System.exit(17);
+        }
         if (args.length == 1) {
             extensionPackage(args[0]);
             return;

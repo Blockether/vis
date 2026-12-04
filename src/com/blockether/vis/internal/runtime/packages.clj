@@ -760,6 +760,71 @@
 
     (refuse! "Select a valid package tool network mode.")))
 
+(defn- with-prepared-tool
+  [{:keys [runtime-dir] :as descriptor} args policy grants network session-token placeholders run]
+  (with-network-policy network
+                       session-token
+                       (fn [network-policy]
+                         (let [proxy-vars
+                               (jail/proxy-env network-policy)
+
+                               policy
+                               (-> (merge policy (dissoc network-policy :allow-read))
+                                   (update :allow-read into (:allow-read network-policy))
+                                   (assoc :env-removals (remove proxy-vars (:remove grants))))
+
+                               {:keys [root scratch-dir close!] :as prepared}
+                               (package-process/prepare! runtime-dir {:policy policy})]
+
+                           (try (run (into (expand-command (assoc descriptor :runtime-dir root)
+                                                           :package
+                                                           (merge {:package_dir root
+                                                                   :scratch_dir scratch-dir}
+                                                                  placeholders))
+                                           args)
+                                     prepared
+                                     (apply dissoc (:environment grants) (keys proxy-vars)))
+                                (finally (close!)))))))
+
+(defn cli!
+  "Run a declared CLI operation in the package jail. Append args as separate tokens.
+   Close stdin and pass stdout and stderr to the supplied streams. Return the exit code."
+  [descriptor args ^OutputStream stdout ^OutputStream stderr]
+  (let [{:strs [operation network]} (or (get descriptor "cli")
+                                        (refuse! "This runtime has no command-line tool."))]
+    (with-prepared-tool
+      (verify! descriptor)
+      (into [operation] args)
+      {}
+      nil
+      (keyword (or network "none"))
+      nil
+      nil
+      (fn [argv prepared environment]
+        (let [^Process process
+              (package-process/spawn! prepared argv {:extra-environment environment})
+              done (CompletableFuture.)
+              in (.getOutputStream process)
+              out (.getInputStream process)
+              err (.getErrorStream process)]
+
+          (try (.close in)
+               (let [copies (CompletableFuture/allOf (into-array
+                                                       CompletableFuture
+                                                       [(pipe! done #(.transferTo out stdout))
+                                                        (pipe! done #(.transferTo err stderr))
+                                                        (.onExit process)]))]
+                 (-> (CompletableFuture/anyOf (into-array CompletableFuture [done copies]))
+                     (.get 120000 TimeUnit/MILLISECONDS))
+                 (.flush stdout)
+                 (.flush stderr)
+                 (.exitValue process))
+               (catch TimeoutException _ (refuse! "The runtime command timed out."))
+               (finally (when (.isAlive process) (.destroyForcibly process))
+                        (doseq [stream [in out err]]
+                          (close-pipe! stream))
+                        (.waitFor process))))))))
+
 (defn tool!
   "Run `operation` with a JSON request map. Options: :read, :write, :placeholders,
    :trusted? (allow approved environment and network requests), :timeout-ms (120000), and
@@ -800,36 +865,10 @@
           (.getBytes (str (wire/json-str request) "\n") StandardCharsets/UTF_8)
 
           {:keys [stdout exit]}
-          (with-network-policy
-            (if (true? trusted?) (or network :none) :none)
-            session-token
-            (fn [network-policy]
-              (let [proxy-vars
-                    (jail/proxy-env network-policy)
-
-                    policy
-                    (-> (merge policy (dissoc network-policy :allow-read))
-                        (update :allow-read into (:allow-read network-policy))
-                        (assoc :env-removals (remove proxy-vars (:remove grants))))
-
-                    {:keys [root scratch-dir close!] :as prepared}
-                    (package-process/prepare! runtime-dir {:policy policy})]
-
-                (try (let [argv (conj (expand-command (assoc verified :runtime-dir root)
-                                                      :package
-                                                      (merge {:package_dir root
-                                                              :scratch_dir scratch-dir}
-                                                             placeholders))
-                                      operation)]
-                       (run-tool! argv
-                                  prepared
-                                  (apply dissoc (:environment grants) (keys proxy-vars))
-                                  bytes
-                                  timeout
-                                  limit
-                                  id
-                                  operation))
-                     (finally (close!))))))
+          (with-prepared-tool verified [operation] policy grants
+                              (if (true? trusted?) (or network :none) :none)
+                              session-token placeholders
+                              #(run-tool! %1 %2 %3 bytes timeout limit id operation))
 
           reply
           (read-object! stdout
