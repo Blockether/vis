@@ -3,6 +3,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (def ^:private hook-call
@@ -45,16 +46,17 @@
                  (map second (re-seq #"@ext\.method[^\n]*\n\s*def\s+(\w+)" text))
                  (map second (re-seq #"ext\.tool\(\s*(\w+)" text))))))
 
-(def ^:private door-handle
-  ;; `<root>.<handle>`, such as `linear.search`: one dot, and a name on each side.
-  #"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
-
 (defn- door-handle?
-  "True when `name` names a handle of a door, such as `linear.search`. The
-   extension that owns the door names the handle, so a file alone cannot resolve
-   it; the engine reports an unknown one as `:kind :door` at load."
+  "True when the engine matcher of a hook name can match `name` under some door,
+   such as `linear.search` or the pattern `linear.*`. The extension that owns the
+   door names the handles, so a file alone cannot resolve them: the engine asks
+   `util/glob-under?` of the first name of each loaded door (`extension/core.clj`
+   `handle?`), and a bare `.` cannot name anything."
   [^String name]
-  (boolean (re-matches door-handle name)))
+  (let [root (first (str/split name #"[.*]" 2))]
+    (and (seq root)
+         (or (str/includes? name ".") (str/includes? name "*"))
+         (util/glob-under? (str root ".") name))))
 
 (defn- documents
   "Every file a reader copies a hook declaration from: the examples and the manual."
@@ -87,7 +89,9 @@
                  (op-names
                    (str "STEPS = [\"py3\", \"bash\"]\n" "ext.hook(when=\"before\", op=STEPS)"))))
       (expect (door-handle? "linear.search"))
+      (expect (door-handle? "linear.*"))
+      (expect (door-handle? "linear."))
+      (expect (door-handle? "li*"))
       (expect (not (door-handle? ".")))
-      (expect (not (door-handle? "linear.")))
       (expect (not (door-handle? ".search")))
       (expect (not (door-handle? "py3")))))
