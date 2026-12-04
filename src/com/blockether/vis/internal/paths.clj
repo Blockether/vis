@@ -85,12 +85,33 @@
                     :else path))
             (catch Throwable _ path))))))
 
+(def ^:private prefix-pattern-limit 8)
+
+(defonce ^:private prefix-patterns
+  ;; `{prefix Pattern}`. A rendered line carries at most three live prefixes (root, its
+  ;; `~/` spelling, home), and building the matcher cost 4.6 us per call, so a pattern
+  ;; is compiled once per prefix and the map is capped.
+  (atom {}))
+
+(defn- prefix-pattern
+  "The compiled `compact-path-text` matcher for `prefix`, built once per prefix."
+  ^Pattern [^String prefix]
+  (or (get @prefix-patterns prefix)
+      (let [pattern
+            (re-pattern
+              (str "(?<![\\p{L}\\p{N}_./\\\\:~%-])"
+                   (str/join "[/\\\\]" (map #(Pattern/quote %) (str/split (unixify prefix) #"/")))
+                   "(?:([/\\\\])(?=[^\\s\"'`),;\\]}])|[/\\\\]?(?=$|[\\s\"'`),;\\]}]))"))]
+        (swap! prefix-patterns
+               (fn [cache] (if (< (count cache) prefix-pattern-limit) (assoc cache prefix pattern) {prefix pattern})))
+        pattern)))
+
 (defn compact-path-text
   "Shorten absolute path prefixes inside DISPLAY text: `root` (and its `~/` spelling)
    becomes relative and the user's home dir becomes `~`, the spelling the footer,
    navigator and dialogs use. Embedded URL paths and sibling names that merely START
    with a prefix stay unchanged. A nil `root` shortens home alone; non-string `text`
-   passes through."
+   passes through. One matcher is compiled per prefix and reused."
   ([root text] (compact-path-text root text (System/getProperty "user.home")))
   ([root text home]
    (if-not (string? text)
@@ -98,15 +119,10 @@
      (reduce (fn [text [prefix replacement]]
                (if (str/blank? prefix)
                  text
-                 (str/replace
-                   text
-                   (re-pattern
-                     (str "(?<![\\p{L}\\p{N}_./\\\\:~%-])"
-                          (str/join "[/\\\\]"
-                                    (map #(Pattern/quote %) (str/split (unixify prefix) #"/")))
-                          "(?:([/\\\\])(?=[^\\s\"'`),;\\]}])|[/\\\\]?(?=$|[\\s\"'`),;\\]}]))"))
-                   (fn [[_ separator]]
-                     (if separator (if (= replacement ".") "" "~/") replacement)))))
+                 (str/replace text
+                              (prefix-pattern prefix)
+                              (fn [[_ separator]]
+                                (if separator (if (= replacement ".") "" "~/") replacement)))))
              text
              (distinct [[root "."] [(when root (abbreviate-home root home)) "."] [home "~"]])))))
 

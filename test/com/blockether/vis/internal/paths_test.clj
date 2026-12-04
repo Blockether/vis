@@ -86,7 +86,19 @@
         (= "/home/u2/x and https://example.test/home/u/x"
            (paths/compact-path-text nil "/home/u2/x and https://example.test/home/u/x" "/home/u")))
       (expect (nil? (paths/compact-path-text nil nil "/home/u")))
-      (expect (= "/home/u/x" (paths/compact-path-text nil "/home/u/x" nil)))))
+      (expect (= "/home/u/x" (paths/compact-path-text nil "/home/u/x" nil))))
+  (it "compiles one matcher per prefix and keeps the cache bounded"
+      ;; Every rendered output line calls this, so `re-pattern` must not run per line.
+      (let [pattern-of (deref #'paths/prefix-pattern)
+            cache (deref #'paths/prefix-patterns)]
+        (reset! cache {})
+        (expect (identical? (pattern-of "/home/u/p") (pattern-of "/home/u/p")))
+        (expect (= 1 (count @cache)))
+        (dotimes [i 10000]
+          (expect (= "edit src/a.clj" (paths/compact-path-text (str "/home/u/p" i)
+                                                               (str "edit /home/u/p" i "/src/a.clj")
+                                                               "/home/u"))))
+        (expect (<= (count @cache) 8)))))
 
 (defdescribe shell-path-test
              ;; #306: a command printed in an error must still work when it is pasted into a shell.
