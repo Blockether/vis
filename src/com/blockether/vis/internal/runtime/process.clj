@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.runtime.state-transfer :as state-transfer]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -120,9 +121,10 @@
            (task/close-admission! admission)
            (if block
              (task/discard-block! sid block admission)
-             (task/sweep! sid :worker-death nil admission))
+             (task/sweep! sid :worker-death
+                          (session-tasks/prior-shells task-owner) admission))
            (session-tasks/forget-owner! task-owner)))
-       (try (when (and socket (.isAlive process) (= :closed reason))
+       (try (when (and socket (.isAlive process) (#{:closed :replaced} reason))
               (let [write (cancellation/worker-future
                             "runtime-stop"
                             #(send! context "stop_request" {"id" (swap! serial inc) "op" "stop"}))]
@@ -161,21 +163,23 @@
     (finish! context :cancelled)))
 
 (defn- host-result
-  [{:keys [stop-reason tools task-owner task-admission]} {:keys [block token cancel-id origin]}
+  [{:keys [active stop-reason tools task-owner task-admission]}
+   {:keys [block token cancel-id origin] :as evaluation}
    {:strs [call service payload]}]
-  (let [handler (and (= block call)
-                     (not @stop-reason)
-                     (not (some-> cancel-id
-                                  deref))
-                     (not (cancellation/cancelled? token))
-                     (get-in @tools [service :invoke]))]
+  (let [closed? (reify clojure.lang.IDeref
+                  (deref [_] (or @stop-reason
+                                 (not (identical? evaluation @active))
+                                 (some-> cancel-id deref)
+                                 (cancellation/cancelled? token))))
+        handler (when (lifecycle/live-grant? (not @closed?) #{block} call)
+                  (get-in @tools [service :invoke]))]
     (if-not handler
       {"error" {"code" "tool_not_bound" "message" "The tool is not bound to this block."}}
       (try (let [value (binding [session-tasks/*block* {:session (session-tasks/task-session
                                                                    task-owner)
                                                         :call block
                                                         :cancel-token token
-                                                        :closed? (or cancel-id stop-reason)}
+                                                        :closed? closed?}
                                  session-tasks/*origin* origin
                                  task/*admission* task-admission]
 
@@ -221,7 +225,7 @@
                 (recur (inc messages)))
             (contains? frame "op")
             (let [{call-id "id" :as call} (validate! "host_call_request" frame)]
-              (when-not (and block (> call-id @reverse-id))
+              (when-not (and block (> (long call-id) (long @reverse-id)))
                 (fail! :runtime/protocol
                        "The runtime host call does not match the active request."))
               (reset! reverse-id call-id)
@@ -317,7 +321,7 @@
     (let [bytes (.readNBytes in (inc (* 4 (int limit))))
           text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap bytes)))]
 
-      (when (> (.codePointCount text 0 (.length text)) limit)
+      (when (> (.codePointCount text 0 (.length text)) (long limit))
         (fail! :runtime/package "The runtime package text exceeds its size limit."))
       text)))
 
@@ -378,7 +382,7 @@
     (or (.accept listener)
         (cond (not (.isAlive process)) (fail! :runtime/stopped
                                               "The runtime worker exited before it connected.")
-              (>= (System/nanoTime) deadline)
+              (>= (System/nanoTime) (long deadline))
               (fail! :runtime/timeout "The runtime worker did not connect before its deadline.")
               :else (do (Thread/sleep 10) (recur))))))
 
@@ -420,6 +424,10 @@
               _ (when task-owner (session-tasks/own-tasks! task-owner (:session-id environment)))
               context (vreset! resources
                                {:process process
+                                :worker-pid (.pid process)
+                                :package-pin {:id (get descriptor "id")
+                                              :version (get descriptor "version")
+                                              :digest (:digest descriptor)}
                                 :close! close!
                                 :task-owner task-owner
                                 :task-admission (session-tasks/task-admission task-owner)
@@ -434,6 +442,7 @@
                                 :write-lock (Object.)
                                 :stop-lock (Object.)})]
 
+          (lifecycle/track-process! process)
           (close-channel! (.getOutputStream process))
           (drain! (.getInputStream process))
           (drain! (.getErrorStream process))
@@ -636,7 +645,8 @@
     (source-request! context "check_source" source {} "check_source_result" timeout nil)))
 
 (defn- eval-block!
-  [environment source {:keys [timeout-ms output-fn tool-event-fn] admitted :runtime/context}]
+  [environment source {:keys [timeout-ms output-fn tool-event-fn]
+                       admitted :runtime/context breached? :runtime/rss-breached?}]
   (let [start
         (util/now-ms)
 
@@ -671,6 +681,8 @@
           environment
           {:worker-name "runtime-eval"
            :timeout-ms timeout
+           :watch! #(let [pid (:worker-pid context)]
+                      (lifecycle/watch-block! (:runtime/on-busy environment) pid pid % timeout breached?))
            :tool-event-fn tool-event-fn
            :attachment-reader (when-let [reader-fn (:runtime/attachment-reader-fn environment)]
                                 (reader-fn environment))
@@ -902,4 +914,9 @@
                     :additionalProperties false}})
       runtime/StagedCheckpoint
         (stage-checkpoint! [_ context sid previous legacy!]
-          (if (chunked? context) (stage-state! context sid previous format) (legacy!))))))
+          (if (chunked? context) (stage-state! context sid previous format) (legacy!)))
+      runtime/WorkerLifecycle
+        (retire-worker! [_ context]
+          (session-tasks/note-prior-shells! (:task-owner context))
+          (finish! context :replaced nil)))))
+)

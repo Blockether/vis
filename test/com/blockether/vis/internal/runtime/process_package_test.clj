@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.packages-test :as package-fixtures]
             [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.sandbox.policy :as policy]
             [com.blockether.vis.internal.sandbox.scoped-policy :as scoped-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -171,6 +172,18 @@
   ([environment code] (run-block! environment code {}))
   ([environment code options]
    (execution/run-block! environment code (merge {:timeout-ms 10000} options))))
+
+(defdescribe worker-rollover
+  (it "restores state in a new interpreter after RSS rollover"
+      (with-session
+        (fn [environment]
+          (let [old (runtime/context environment)]
+            (binding [lifecycle/*rss-limit-bytes* 1]
+              (expect (:settled (run-block! environment "saved_number = 42"))))
+            (expect (nil? (runtime/context-if-built environment)))
+            (expect (not (.isAlive ^Process (:process old))))
+            (expect (= "42" (str/trim (:stdout (run-block! environment "print(saved_number)")))))
+            (expect (not= (:worker-pid old) (:worker-pid (runtime/context environment)))))))))
 
 (defn- live-state
   [environment]

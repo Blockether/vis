@@ -45,6 +45,7 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.python.sdk-payload :as sdk-payload]
             [com.blockether.vis.internal.python.worker-peer :as child]
@@ -237,8 +238,13 @@
                (catch Exception _ nil))
           caller)
 
+        ^SocketChannel channel
+        (:channel peer)
+
         reply
-        (try (if (and (string? caller) (contains? @(:host-sessions peer) caller))
+        (try (if (and (string? caller)
+                       (lifecycle/live-grant? (or (nil? channel) (.isOpen channel))
+                                             @(:host-sessions peer) caller))
                {"value"
                 (binding [python-host/*guest-thread?* guest-thread?
                           python-host/*callback-call* (get message "call")]
@@ -984,6 +990,8 @@
    parent call; a child that does not leave promptly is force-killed. Without
    [[*keep-children?*]], also end every process that the worker started."
   [state]
+  (when-let [grants (:host-sessions (:peer state))]
+    (reset! grants nil))
   ;; Lifecycle cancellation is explicit, not an authorization or crash error.
   (let [[pending _] (reset-vals! (:pending (:peer state)) {})]
     (doseq [[_ waiting] pending]
@@ -1324,7 +1332,7 @@
         (and installing? (not (contains? @sessions session)))]
 
     ;; Assign before bootstrap can call the host; revoke before closing a namespace.
-    (when installing? (swap! sessions conj session))
+    (when installing? (swap! sessions #(when % (conj % session))))
     (when (= "close" op) (swap! sessions disj session))
     (try
       (child/request! peer

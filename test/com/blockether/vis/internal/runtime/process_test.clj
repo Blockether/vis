@@ -10,6 +10,7 @@
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
@@ -66,6 +67,97 @@
                         environment
                         source
                         (assoc options :timeout-ms (or (:timeout-ms options) 10000)))))
+
+(defn- with-environment
+  [f]
+  (let [router (svar/make-router [{:id :lmstudio :api-key "test"
+                                  :base-url "http://127.0.0.1:1234/v1" :models [{:name "model"}]}])]
+    (packages/register! *root*)
+    (let [environment (loop-env/create-environment router {:db :memory :runtime-id "toy"})]
+      (try (f environment)
+           (finally (loop-env/dispose-environment! environment)
+                    (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id environment))))))))
+
+(defdescribe worker-lifecycle
+  (it "revokes an old block grant on a replacement connection"
+      (when-not (fs/windows?)
+        (with-environment
+          (fn [environment]
+            (let [sid (:session-id environment)
+                  adapter (runtime/adapter environment)
+                  old (runtime/context environment)
+                  block (promise)
+                  calls (atom 0)]
+              (expect (:settled (execution/run-block! environment "hello"
+                                  {:output-fn #(deliver block (get % "block"))})))
+              (jail/grant-jail! sid {})
+              (expect (:settled (execution/run-block! environment "hello" {})))
+              (let [fresh (runtime/context environment)]
+                (expect (not (identical? old fresh)))
+                (expect (not (.isAlive ^Process (:process old))))
+                (runtime/bind-tools! adapter fresh
+                                     [{:id "probe" :handler (fn [_] (swap! calls inc) "accepted")}]
+                                     [])
+                (expect (= "accepted" (:value (result adapter environment "tool"))))
+                (expect (= "tool_not_bound" (:value (result adapter environment (str "stale:" @block)))))
+                (expect (= 1 @calls))
+                (let [new-owner (Object.)]
+                  (jail/own-grants! sid new-owner)
+                  (try (expect (= :vis/runtime-retired
+                                  (try (execution/run-block! environment "hello" {}) nil
+                                       (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+                       (finally (jail/release-grants! sid new-owner))))))))))
+  (it "signals busy and clears it before the package block returns"
+      (with-worker
+        (fn [adapter environment _]
+          (let [notices (atom [])
+                ready (promise)
+                on-busy (fn [notice]
+                          (swap! notices conj notice)
+                          (when (:busy-ms notice) (deliver ready true)))]
+            (with-redefs [lifecycle/BUSY_NOTICE_MS 10 lifecycle/BUSY_POLL_MS 10]
+              (expect (:settled (result adapter (assoc environment :runtime/on-busy on-busy) "hello"
+                                  {:output-fn (fn [_] (deref ready 5000 nil))}))))
+            (expect (some #(>= (:busy-ms % 0) 10) @notices))
+            (expect (= {} (peek @notices)))))))
+  (it "captures state before RSS rollover and restores it from the pinned package"
+      (with-environment
+        (fn [environment]
+          (let [old (runtime/context environment)
+                pid (:worker-pid old)
+                sampled (promise)
+                sample-during-block? (atom false)
+                first-sample? (atom true)
+                next-root (fs/create-temp-dir {:prefix "vis-new-release-"})]
+            (try
+              (binding [lifecycle/*rss-limit-bytes* 1024]
+                (with-redefs [lifecycle/BUSY_POLL_MS 10
+                              lifecycle/resident-bytes
+                              (fn [pids]
+                                (if (and (= [pid] pids) (compare-and-set! first-sample? true false))
+                                  (do (deliver sampled true) 2048)
+                                  0))]
+                  (expect (= :committed (get-in (execution/run-block! environment "set"
+                                                  {:output-fn (fn [_]
+                                                                (reset! sample-during-block?
+                                                                        (deref sampled 5000 nil)))})
+                                               [:snapshot :status])))))
+              (expect (true? @sample-during-block?))
+              (expect (nil? (runtime/context-if-built environment)))
+              (expect (not (.isAlive ^Process (:process old))))
+              (fs/copy-tree *root* next-root {:replace-existing true})
+              (spit (fs/file next-root "vis-runtime.json")
+                    (wire/json-str (assoc toy/descriptor "version" "2.0.0")))
+              (packages/register! next-root)
+              (expect (= "2.0.0" (get (packages/descriptor "toy") "version")))
+              (expect (= "ChQe" (:value (execution/run-block! environment "get" {}))))
+              (let [fresh (runtime/context environment)]
+                (expect (not= pid (:worker-pid fresh)))
+                (expect (= (:package-pin old) (:package-pin fresh)))
+                (expect (= {:id "toy" :version "1.0.0"
+                            :digest (get-in environment [:runtime/artifact :digest])}
+                           (:package-pin fresh))))
+              (finally (fs/delete-tree next-root))))))))
 
 (defdescribe
   root-slots

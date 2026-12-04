@@ -54,6 +54,7 @@
     [com.blockether.vis-python-runtime :as runtime]
     [com.blockether.vis.internal.loop.environment :as loop-env]
     [com.blockether.vis.internal.loop.python-exec :as python-exec]
+    [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
     [com.blockether.vis.internal.loop :as lp]
     [com.blockether.vis.internal.loop.turn :as turn]
     [com.blockether.vis.internal.context.loop :as ctx-loop]
@@ -12384,7 +12385,7 @@ def catalog_probe(names: list[str], signature: str):
             (atom [])
 
             result
-            (with-redefs-fn {#'python-exec/BUSY_NOTICE_MS 200 #'python-exec/BUSY_POLL_MS 100}
+            (with-redefs-fn {#'lifecycle/BUSY_NOTICE_MS 200 #'lifecycle/BUSY_POLL_MS 100}
               #(watchdog-block ctx
                                (assoc env
                                  :runtime/on-busy (fn [n]

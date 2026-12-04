@@ -31,6 +31,9 @@
   (stage-checkpoint! [adapter context sid previous legacy!]
     "Stage state while holding the revision pin, or call the bounded inline fallback."))
 
+(defprotocol WorkerLifecycle
+  (retire-worker! [adapter context] "Retire a worker between blocks without cancelling its work."))
+
 (defprotocol ArtifactVariants
   (new-variant [adapter artifact] "Make an uninstalled adapter for this artifact only."))
 
@@ -114,13 +117,28 @@
         (throw (ex-info "Session runtime is not enterable" {:runtime-id (:runtime-id environment)})))
       (or @guest (reset! guest ((:runtime/guest-factory environment)))))))
 
-(defn replace-worker!
-  "Discard a built guest. The next block restores its checkpoint."
-  [adapter environment]
+(defn- drop-worker!
+  [environment expected stop!]
   (when-let [guest (:runtime/guest environment)]
     (locking guest
-      (when-let [context (first (reset-vals! guest nil))]
-        (cancel! adapter context false)))))
+      (when-let [context @guest]
+        (when (or (nil? expected) (identical? expected context))
+          (reset! guest nil)
+          (stop! context))))))
+
+(defn replace-worker!
+  "Discard a built guest. If `expected` is set, do not discard a newer guest."
+  ([adapter environment] (replace-worker! adapter environment nil))
+  ([adapter environment expected]
+   (drop-worker! environment expected #(cancel! adapter % false))))
+
+(defn roll-worker!
+  "Retire the expected worker after a block. The next block restores its checkpoint."
+  [adapter environment expected]
+  (drop-worker! environment expected
+    #(if (satisfies? WorkerLifecycle adapter)
+       (retire-worker! adapter %)
+       (cancel! adapter % false))))
 
 (defn enterable? [environment]
   (and (not (some-> (:runtime/retired? environment) deref))

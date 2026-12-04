@@ -34,6 +34,7 @@
     [com.blockether.vis.internal.context.renderer :as ctx-renderer]
     [com.blockether.vis.internal.runtime.block-execution :as block-execution]
     [com.blockether.vis.internal.runtime.execution :as runtime-execution]
+    [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
     [com.blockether.vis.internal.session.runtime :as session-runtime]
     [com.blockether.vis.internal.loop.router :as loop-router]
     [com.blockether.vis.internal.loop.transcript :as transcript]
@@ -7626,14 +7627,14 @@
   ;; Session 3bcf13c4-499f-4033-9523-684d466bbcfa: a wedged block showed no sign of
   ;; its wedge for 20 minutes.
   (it "names a block busy after 30 seconds of its wall, with the time it has left"
-      (let [busy-notice @#'python-exec/busy-notice]
+      (let [busy-notice @#'lifecycle/busy-notice]
         (expect (nil? (busy-notice 300000 nil 1000 99)))
         (expect (nil? (busy-notice 300000 (+ 1000 271000) 1000 99)))
         (expect (= {:busy-ms 30000 :deadline-in-ms 270000 :cpu-percent 99}
                    (busy-notice 300000 (+ 1000 270000) 1000 99)))
         (expect (= {:busy-ms 300000 :deadline-in-ms 0} (busy-notice 300000 500 1000 nil)))))
   (it "measures the CPU of the worker between two samples"
-      (let [cpu-percent @#'python-exec/cpu-percent]
+      (let [cpu-percent @#'lifecycle/cpu-percent]
         (expect (nil? (cpu-percent nil [5000 4000])))
         (expect (nil? (cpu-percent [5000 1000] [5000 4000])))
         (expect (= 99 (cpu-percent [0 0] [5000 4950])))
@@ -7657,20 +7658,20 @@
                    ps-sample (fn [pid]
                                (swap! ps-calls conj pid)
                                (get {parent-pid 0 child-pid 500} pid))
-                   sample @#'python-exec/process-cpu-ms]
+                   sample @#'lifecycle/process-cpu-ms]
 
-               (with-redefs-fn {#'python-exec/handle-cpu-ms (constantly nil)
-                                #'python-exec/ps-cpu-ms ps-sample}
+               (with-redefs-fn {#'lifecycle/handle-cpu-ms (constantly nil)
+                                #'lifecycle/ps-cpu-ms ps-sample}
                  #(do (expect (= 500 (sample parent-pid)))
                       (expect (= #{parent-pid child-pid} (set @ps-calls)))))
                (reset! ps-calls [])
-               (with-redefs-fn {#'python-exec/handle-cpu-ms (fn [^java.lang.ProcessHandle handle]
+               (with-redefs-fn {#'lifecycle/handle-cpu-ms (fn [^java.lang.ProcessHandle handle]
                                                               (when (= parent-pid (.pid handle)) 0))
-                                #'python-exec/ps-cpu-ms ps-sample}
+                                #'lifecycle/ps-cpu-ms ps-sample}
                  #(do (expect (= 500 (sample parent-pid))) (expect (= [child-pid] @ps-calls))))
-               (with-redefs-fn {#'python-exec/handle-cpu-ms (fn [^java.lang.ProcessHandle handle]
+               (with-redefs-fn {#'lifecycle/handle-cpu-ms (fn [^java.lang.ProcessHandle handle]
                                                               (when (= parent-pid (.pid handle)) 0))
-                                #'python-exec/ps-cpu-ms (constantly nil)}
+                                #'lifecycle/ps-cpu-ms (constantly nil)}
                  #(expect (nil? (sample parent-pid))))))
            (finally (with-open [children (.descendants (.toHandle launcher))]
                       (doseq [^java.lang.ProcessHandle child (.toList children)]
@@ -7681,10 +7682,10 @@
 (defdescribe python-cpu-failure-logging-test
              ;; Regression: caught CPU sampling errors returned nil without a log.
              (doseq [[label sample failed-var event-id]
-                     [["logs a Java CPU sampling failure" #'python-exec/process-cpu-ms
-                       #'python-exec/handle-cpu-ms ::python-exec/cpu-sample-failed]
-                      ["logs a ps CPU sampling failure" #'python-exec/ps-cpu-ms #'clojure.core/slurp
-                       ::python-exec/ps-cpu-sample-failed]]]
+                     [["logs a Java CPU sampling failure" #'lifecycle/process-cpu-ms
+                       #'lifecycle/handle-cpu-ms ::lifecycle/cpu-sample-failed]
+                      ["logs a ps CPU sampling failure" #'lifecycle/ps-cpu-ms #'clojure.core/slurp
+                       ::lifecycle/ps-cpu-sample-failed]]]
                (it label
                    (let [pid (.pid (java.lang.ProcessHandle/current))
                          failure (ex-info "CPU sampling failed" {:source label})

@@ -19,7 +19,7 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.runtime.block-execution :as block-execution]
-            [com.blockether.vis.internal.runtime.execution :as guest]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.task :as task]
@@ -109,23 +109,24 @@
 
     (when (and python-context first-retirement?)
       (let [discarded? (contains? #{:discarded-invocation :unconfirmed-unwind} reason)
-            detail (if discarded?
-                     "the gateway stopped its Python process to discard the changes from an unsuccessful block"
-                     (str "its Python process did not stop (" reason "), so the gateway killed it"))]
+            detail (cond (= :rss-limit reason) "the worker exceeded its RSS limit"
+                         discarded? "the gateway stopped its Python process to discard the changes from an unsuccessful block"
+                         :else (str "its Python process did not stop (" reason "), so the gateway killed it"))]
         (env/log-sandbox-stop! (:session-id environment) :worker-retired detail)
         (try (case reason
                :discarded-invocation (env/retire-python-context! python-context detail false (::block environment))
                :unconfirmed-unwind (env/retire-python-context! python-context "block unwind was not confirmed" true
                                                                  (::block environment))
+               :rss-limit (env/retire-python-context! python-context detail false)
                (env/retire-python-context! python-context))
              (catch Throwable _ nil))
         (tel/log! {:level :warn
                    :id ::python-worker-retired
                    :error error
                    :data {:python-context python-context :reason reason}}
-                  (if discarded?
-                    "Retired the Python process to discard block changes"
-                    "Python execution did not stop; retired its session process"))))
+                  (cond (= :rss-limit reason) "Retired the worker after it exceeded its RSS limit."
+                        discarded? "Retired the Python process to discard block changes"
+                        :else "Python execution did not stop; retired its session process"))))
     (boolean first-retirement?)))
 
 (defn retire-python-context-once!
@@ -283,180 +284,6 @@
       (or (seq ended) (seq detached))
       (update :stdout #(str/join "\n" (concat ended (when-not (str/blank? %) [%]) detached))))))
 
-(def ^:private BUSY_NOTICE_MS
-  "Time that a block computes with its wall running before channels show it. A
-   tool call parks the wall, and this time starts again when the call returns."
-  30000)
-
-(def ^:private BUSY_POLL_MS
-  "Interval of the busy monitor. While a block is busy, each poll sends a new
-   notice with a new CPU sample. The event is not stored, so a channel that
-   connects late gets the next notice."
-  5000)
-
-(defn- ps-cpu-ms
-  "Total CPU time of process `pid` from `ps -o time=`, in milliseconds, or nil.
-   The output is `[[dd-]hh:]mm:ss[.cc]`."
-  [pid]
-  (try (let [^java.util.List command
-             ["ps" "-o" "time=" "-p" (str pid)]
-
-             ^Process p
-             (.start (ProcessBuilder. command))
-
-             out
-             (str/trim (slurp (.getInputStream p)))]
-
-         (when-not (.waitFor p 2 java.util.concurrent.TimeUnit/SECONDS) (.destroyForcibly p))
-         (when (re-matches #"(?:\d+-)?(?:\d+:)*\d+(?:\.\d+)?" out)
-           (let [[days clock]
-                 (if (str/includes? out "-") (str/split out #"-" 2) ["0" out])
-
-                 parts
-                 (str/split clock #":")
-
-                 secs
-                 (reduce (fn [acc part]
-                           (+ (* 60.0 acc) (Double/parseDouble part)))
-                         0.0
-                         parts)]
-
-             (Math/round (* 1000.0 (+ secs (* 86400.0 (Double/parseDouble days))))))))
-       (catch Throwable t
-         (tel/log! {:level :warn :id ::ps-cpu-sample-failed :data {:pid pid} :error t}
-                   "Could not read process CPU time with ps.")
-         nil)))
-
-(defn- handle-cpu-ms
-  [^java.lang.ProcessHandle handle]
-  (let [^java.util.Optional cpu (.totalCpuDuration (.info handle))]
-    (when (.isPresent cpu) (.toMillis ^java.time.Duration (.get cpu)))))
-
-(defn- process-cpu-ms
-  "Total CPU time of a process and its descendants, in milliseconds.
-   For this process, count only its own CPU time.
-   If Java cannot measure a process, read that process with `ps`.
-   Return nil when any process has no measurement."
-  [pid]
-  (when pid
-    (try (when-let [^java.lang.ProcessHandle handle (.orElse (java.lang.ProcessHandle/of (long pid))
-                                                             nil)]
-           (let [tree (if (= (long pid) (.pid (java.lang.ProcessHandle/current)))
-                        [handle]
-                        (with-open [children (.descendants handle)]
-                          (into [handle] (.toList children))))
-                 cpus (mapv (fn [^java.lang.ProcessHandle process]
-                              (or (handle-cpu-ms process) (ps-cpu-ms (.pid process))))
-                            tree)]
-
-             (when (every? some? cpus) (reduce + cpus))))
-         (catch Throwable t
-           (tel/log! {:level :warn :id ::cpu-sample-failed :data {:pid pid} :error t}
-                     "Could not read CPU time for the Python process tree.")
-           nil))))
-
-(defn- busy-notice
-  "Busy notice for one block, or nil while the block is not busy.
-
-   `deadline` is the epoch-ms deadline of the block wall, nil while a call parks
-   it. The wall restarts its full `timeout-ms` after each park, so the busy time
-   is the used part of that budget. The block is busy when its wall has run for
-   [[BUSY_NOTICE_MS]]. `cpu-percent` is the CPU use of the worker since the last
-   poll, or nil."
-  [timeout-ms deadline now cpu-percent]
-  (when deadline
-    (let [left
-          (max 0 (- (long deadline) (long now)))
-
-          busy
-          (- (long timeout-ms) left)]
-
-      (when (>= busy (long BUSY_NOTICE_MS))
-        (cond-> {:busy-ms busy :deadline-in-ms left}
-          cpu-percent
-          (assoc :cpu-percent cpu-percent))))))
-
-(defn- cpu-percent
-  "CPU use of the worker between two `[epoch-ms cpu-ms]` samples, in whole
-   percent, or nil."
-  [before after]
-  (when (and before after)
-    (let [[at used]
-          before
-
-          [now spent]
-          after
-
-          span
-          (- (long now) (long at))]
-
-      ;; A child can exit between samples and reduce the total. This is not idle CPU.
-      (when (and (pos? span) (>= (long spent) (long used)))
-        (Math/round (/ (* 100.0 (- (long spent) (long used))) (double span)))))))
-
-(defn- start-busy-monitor!
-  "Watch one running block and send each busy notice to `on-busy`. Answer a
-   function that stops the watch.
-
-   After a busy notice, the stop sends an empty notice, so channels drop the busy
-   line. The stop waits for that notice, so it never arrives after the block
-   result. A park sends nothing: the tool call that parks the wall shows its own
-   line."
-  [on-busy python-context deadline timeout-ms]
-  (when (fn? on-busy)
-    (let [stopped
-          (promise)
-
-          send!
-          (fn [notice]
-            (try (on-busy notice)
-                 (catch Throwable t (tel/log! {:level :debug :id ::busy-notice-failed :error t}))))
-
-          thread
-          (Thread. ^Runnable
-                   (fn []
-                     (loop [shown?
-                            false
-
-                            sample
-                            nil]
-
-                       (if (deref stopped BUSY_POLL_MS false)
-                         (when shown? (send! {}))
-                         (let [now
-                               (util/now-ms)
-
-                               at
-                               @deadline
-
-                               ;; Sample only near the notice, so a short block starts no `ps`.
-                               sampling?
-                               (and at
-                                    (<= (- (long BUSY_NOTICE_MS) (long BUSY_POLL_MS))
-                                        (- (long timeout-ms) (- (long at) now))))
-
-                               sample'
-                               (when sampling?
-                                 (some->> (process-cpu-ms (env/python-context-pid python-context))
-                                          (vector now)))
-
-                               notice
-                               (busy-notice timeout-ms at now (cpu-percent sample sample'))]
-
-                           (when notice (send! notice))
-                           (recur (boolean (or notice shown?)) sample')))))
-                   "vis-python-busy-monitor")]
-
-      (.setDaemon thread true)
-      (.start thread)
-      (fn []
-        (deliver stopped true)
-        (.join thread 1000)))))
-
-(defn- evaluate
-  [python-context code env]
-  (let [guest-error?
-        (volatile! false)
 
         result
         (extension/invoke-operation
@@ -540,7 +367,10 @@
        :evaluate #(try (evaluate python-context code env)
                        (catch Throwable e {:lru {} :forms [] :error (error e)}))
        :cancel! #(interrupt-block! python-context % env)
-       :watch! #(start-busy-monitor! (:runtime/on-busy env) python-context % timeout-ms)
+       :watch! #(lifecycle/watch-block! (:runtime/on-busy env)
+                                 (env/python-context-pid python-context)
+                                 (env/session-worker-pid python-context)
+                                 % timeout-ms (:runtime/rss-breached? env))
        :on-error
        (fn [worker cause]
          (interrupt-block! python-context worker env :stop-awaited? (cancellation/cancelled? token))
@@ -576,7 +406,7 @@
   "Prepare one context under the turn lock. Admit it at the final grant read.
    A later publication applies to the next block and cannot replace this context."
   [{:keys [session-id] :as environment}]
-  (guest/admit-block! environment ::env/context-retired (fn [_] (env/refresh-worker-grant! environment))
+  (lifecycle/admit-block! environment ::env/context-retired #(env/refresh-worker-grant! environment)
     (fn []
       (let [python-context (env/python-context environment)
             sandbox-ns (env/sandbox-ns environment)
@@ -612,7 +442,9 @@
   [environment code & {:keys [timeout-ms tool-event-fn]}]
   (binding [rt/*rlm-context* (merge rt/*rlm-context* {:rlm-phase :execute-code})]
     (let [[python-context] (admit-python-block! environment)
-           environment (assoc environment ::block (task/call-id))
+           rss-breached? (atom false)
+           worker-pid (env/session-worker-pid python-context)
+           environment (assoc environment ::block (task/call-id) :runtime/rss-breached? rss-breached?)
            sid (:session-id environment)
           token (:cancel-token environment)
           turn-id (:session-turn-id (ctx-loop/read-turn-state environment))
@@ -677,7 +509,12 @@
           (env/renew-python-sandbox! environment (partial cancellation/when-live! token)))
         (when-not (or discard? cancelled?)
           ;; Keep this block's shells if the worker exits between blocks.
-          (python-host/note-prior-shells! python-context)))
+          (python-host/note-prior-shells! python-context)
+          (when (:python-sandbox-factory environment)
+            (lifecycle/rollover! worker-pid rss-breached? save
+              (fn []
+                (when (retire-python-context-once! python-context environment :rss-limit nil)
+                  (env/renew-python-sandbox! environment (partial cancellation/when-live! token))))))))
       (when (:first-turn? save)
         (env/prune-turn-states!
           sid

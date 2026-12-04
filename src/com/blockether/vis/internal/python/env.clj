@@ -95,6 +95,11 @@
   []
   (pyext/worker-pids))
 
+(defn session-worker-pid
+  "PID of the live session worker, excluding the gateway process."
+  [session]
+  (some-> (worker-of session) pyext/worker-pid))
+
 (defn python-context-pid
   "PID of the process that runs `session`: its live worker, or this process for a
    session that it runs itself. Nil when the worker is gone."
@@ -1610,35 +1615,22 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
                                       (reset! retired false)
                                       true))))))))))))
 
-(defn- current-worker-grant
-  [sid owner]
-  (or (process-jail/worker-grant sid owner)
-      (throw (ex-info "Python environment no longer owns the session grant"
-                      {:type ::context-retired}))))
-
 (defn refresh-worker-grant!
-  "Build a worker from the current grant before a block can enter Python.
-   A failed build leaves the grant pending. A newer grant requires another build."
-  [{:keys [session-id grant-owner python-sandbox python-sandbox-factory] :as environment}]
-  (when (and grant-owner (:stale? (current-worker-grant session-id grant-owner)))
-    (locking python-sandbox
-      (loop []
-        (when-let [error (retired-context-error environment)]
-          (throw (ex-info (:message error) error)))
-        (let [grant (current-worker-grant session-id grant-owner)]
-          (when (:stale? grant)
-            (when-let [old (python-context-if-built environment)]
-              (when-not (python-context-disposed? old) (dispose-python-context! old)))
-            (let [replacement (python-sandbox-factory)]
-              @replacement
-              (with-context-lifecycle! environment
-                 (fn []
-                   (when-let [error (retired-context-error environment)]
-                     (close-python-context! (:python-context @replacement) false)
-                     (throw (ex-info (:message error) error)))
-                   (reset! python-sandbox replacement)))
-              (when-not (process-jail/worker-grant-current! session-id grant)
-                (recur)))))))))
+  "Rebuild the worker. The block owner checks the grant generation before entry."
+  [{:keys [python-sandbox python-sandbox-factory] :as environment}]
+  (locking python-sandbox
+    (when-let [error (retired-context-error environment)]
+      (throw (ex-info (:message error) error)))
+    (when-let [old (python-context-if-built environment)]
+      (when-not (python-context-disposed? old) (dispose-python-context! old)))
+    (let [replacement (python-sandbox-factory)]
+      @replacement
+      (with-context-lifecycle! environment
+        (fn []
+          (when-let [error (retired-context-error environment)]
+            (close-python-context! (:python-context @replacement) false)
+            (throw (ex-info (:message error) error)))
+          (reset! python-sandbox replacement))))))
 
 ;; =============================================================================
 ;; Session lifecycle the loop drives (dispose / probe / drain / interrupt)

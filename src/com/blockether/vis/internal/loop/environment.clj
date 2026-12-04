@@ -41,6 +41,7 @@
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
             [com.blockether.vis.internal.runtime.session-services :as session-services]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.runtime.python :as python-runtime]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
@@ -1372,59 +1373,12 @@
   (delay (rss-budget-mb (System/getenv "VIS_ENV_RSS_BUDGET_MB") (physical-memory-mb))))
 
 (defn- runtime-pids
-  "The gateway and every live Python worker it owns, once each."
+  "The gateway and every live worker it owns, once each."
   []
-  (distinct (cons (.pid (java.lang.ProcessHandle/current)) (env/python-worker-pids))))
+  (distinct (concat [(.pid (java.lang.ProcessHandle/current))]
+                    (lifecycle/process-pids) (env/python-worker-pids))))
 
-(defn- proc-rss-bytes
-  [pid]
-  (let [status-path (java.nio.file.Path/of (str "/proc/" pid "/status") (make-array String 0))]
-    (if (java.nio.file.Files/isRegularFile status-path (make-array java.nio.file.LinkOption 0))
-      (let [status (java.nio.file.Files/readString status-path)
-            kb (some-> (re-find #"(?m)^VmRSS:\s+(\d+)\s+kB" status)
-                       second
-                       parse-long)]
-
-        (* (long (or kb 0)) 1024))
-      0)))
-
-(defn- process-rss-bytes
-  "Best-effort resident set of the gateway PLUS its Python worker processes.
-   Reads procfs on Linux and one `ps` sample on macOS/other Unix hosts. Returns
-   0 when unavailable; never throws."
-  []
-  (try (let [pids
-             (vec (runtime-pids))
-
-             procfs?
-             (java.nio.file.Files/isRegularFile (java.nio.file.Path/of "/proc/self/status"
-                                                                       (make-array String 0))
-                                                (make-array java.nio.file.LinkOption 0))]
-
-         (if procfs?
-           (reduce (fn [total pid]
-                     (+ (long total) (long (proc-rss-bytes pid))))
-                   0
-                   pids)
-           (let [process (.exec (Runtime/getRuntime)
-                                ^"[Ljava.lang.String;"
-                                (into-array String ["ps" "-o" "rss=" "-p" (str/join "," pids)]))]
-             (try (if (and (.waitFor process 2 java.util.concurrent.TimeUnit/SECONDS)
-                           (zero? (.exitValue process)))
-                    (->> (slurp (.getInputStream process))
-                         str/split-lines
-                         (keep (fn [line]
-                                 (some-> line
-                                         str/trim
-                                         parse-long)))
-                         (reduce + 0)
-                         long
-                         (* 1024))
-                    0)
-                  (finally (.destroy process))))))
-       ;; Same shape as the shell's usage sampler: `ps` is best-effort, the
-       ;; cancel that interrupted it is not.
-       (catch Throwable t (cancellation/preserve-interrupt! t) 0)))
+(defn- process-rss-bytes [] (lifecycle/resident-bytes (runtime-pids)))
 
 (defn- heap-used-pct
   "Current JVM heap utilization as an integer percent of the max heap

@@ -278,6 +278,12 @@ public class ToyWorker {
                         if (source.startsWith("chunk-") && !source.equals("chunk-restored")) {
                             transfer.mode = source.substring("chunk-".length());
                         }
+                        if (source.startsWith("stale:")) {
+                            send(out, "{\"id\":" + (++reverseID) + ",\"op\":\"host_call\",\"call\":\""
+                                 + source.substring("stale:".length()) + "\",\"service\":\"" + service
+                                 + "\",\"payload\":{}}");
+                            result = "\"" + field(in.readLine(), "code") + "\"";
+                        }
                         switch (source) {
                             case "chunk-restored": result = Integer.toString(transfer.restored); break;
                             case "crash": return;
