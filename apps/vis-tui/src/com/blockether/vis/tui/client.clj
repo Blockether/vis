@@ -3251,8 +3251,6 @@
        :current (some-> (:reasoning-level settings)
                         name)})))
 
-(defn model-routing-status [& _] nil)
-
 (defn router-initialized?
   "A successful router snapshot is present and has not been invalidated."
   []

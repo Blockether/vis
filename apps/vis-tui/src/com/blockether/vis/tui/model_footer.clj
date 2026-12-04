@@ -47,19 +47,12 @@
 
         ;; DISPLAY-only model id: path-style names (google/gemma-4-12b-qat)
         ;; flatten their slashes so the chip never reads as three segments.
-        ;; `model` (the raw id) still feeds routing-status / cycle lookups.
+        ;; The cycle lookup still uses the raw id.
         display
         (let [m (vis/display-model-name model)]
           (cond (and provider m) (str provider "/" m)
                 m m
                 :else nil))
-
-        ;; When the DISPLAYED provider's circuit breaker is open (provider
-        ;; overloaded — repeated 5xx/529/stream failures), svar fails turns over
-        ;; to the next available provider. Surface it so the footer doesn't claim
-        ;; `opus` while turns actually run on `zai`.
-        overload
-        (when provider (try (vis/model-routing-status provider model) (catch Throwable _ nil)))
 
         ;; Live `n/N` for the (cycle …) hint: where the CURRENT model sits in
         ;; the C-x m cycle list. Reads the same entries the handler steps, so
@@ -74,40 +67,28 @@
 
     (when (or info pref)
       (when display
-        (cond-> [{;; ONE clickable chip carrying BOTH hints: `(C-x c)` opens the
-                  ;; fuzzy per-session picker; `(cycle C-x m)`
-                  ;; is the quick keyboard cycle. Folding the cycle hint INTO the
-                  ;; button (was a separate muted segment sitting outside it) keeps
-                  ;; every keybinding for the model control in one place. The whole
-                  ;; segment renders one `:fg-role`, so the cycle hint shares the
-                  ;; button's strong color. This is the DEFAULT, channel-level model
-                  ;; decoration every provider reuses — no per-provider footer needed.
-                  :ast [:ast {}
-                        [:p {}
-                         [:span {}
-                          (str display
-                               " ("
-                               (keymap/label-for :pick-model)
-                               ")"
-                               " (cycle "
-                               pos
-                               (keymap/label-for :cycle-model)
-                               ")")]]]
-                  :region :left
-                  :priority 2
-                  :row 0
-                  :fg-role :success
-                  :kind :footer-model
-                  :bold? true}]
-          overload
-          (conj {:ast [:ast {}
-                       [:p {}
-                        [:span {}
-                         (str "△ " (:overloaded-model overload)
-                              " overloaded → " (or (:serving-model overload)
-                                                   "no provider available"))]]]
-                 :region :left
-                 :priority 3
-                 :row 0
-                 :fg-role :warn
-                 :join-left? true}))))))
+        [{;; ONE clickable chip carrying BOTH hints: `(C-x c)` opens the
+           ;; fuzzy per-session picker; `(cycle C-x m)`
+           ;; is the quick keyboard cycle. Folding the cycle hint INTO the
+           ;; button (was a separate muted segment sitting outside it) keeps
+           ;; every keybinding for the model control in one place. The whole
+           ;; segment renders one `:fg-role`, so the cycle hint shares the
+           ;; button's strong color. This is the DEFAULT, channel-level model
+           ;; decoration every provider reuses — no per-provider footer needed.
+           :ast [:ast {}
+                 [:p {}
+                  [:span {}
+                   (str display
+                        " ("
+                        (keymap/label-for :pick-model)
+                        ")"
+                        " (cycle "
+                        pos
+                        (keymap/label-for :cycle-model)
+                        ")")]]]
+           :region :left
+           :priority 2
+           :row 0
+           :fg-role :success
+           :kind :footer-model
+           :bold? true}]))))
