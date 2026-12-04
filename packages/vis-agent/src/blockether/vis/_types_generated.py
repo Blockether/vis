@@ -1958,12 +1958,15 @@ RuntimePackageRuntimeId: TypeAlias = str
 RuntimeRuntimeId: TypeAlias = RuntimePackageRuntimeId
 
 
+RuntimeDisplayLanguage: TypeAlias = str
+
+
 class RuntimeRuntimeDescriptor(TypedDict):
     """A runtime that the gateway knows about."""
 
     id: RuntimeRuntimeId
     display_name: str
-    language: str
+    language: RuntimeDisplayLanguage
     version: str
     guest_protocol: int
     tool_name: str
@@ -3635,9 +3638,21 @@ JobEventPayload: TypeAlias = VoiceJob | JobElidedPayload
 SessionSuggestions: TypeAlias = list[JSONValue]
 
 
+RuntimeBlockKind: TypeAlias = Literal["code"]
+
+
+class TranscriptForm(TypedDict):
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
+
+
+class TranscriptIteration(TypedDict):
+    forms: NotRequired[list[TranscriptForm]]
+
+
 class TranscriptTurnsItem(TypedDict):
     turn_id: str
-    iterations: list[dict[str, JSONValue]]
+    iterations: list[TranscriptIteration]
     trace_revision: NotRequired[str]
     council: NotRequired[TurnCouncil | None]
 
@@ -3672,7 +3687,7 @@ class TurnAttachmentLink(TypedDict):
 
 
 class TurnTrace(TypedDict):
-    iterations: list[dict[str, JSONValue]] | None
+    iterations: list[TranscriptIteration] | None
     prefix_revision: NotRequired[str]
     trace_revision: NotRequired[str]
 
@@ -4710,7 +4725,8 @@ class BlockOutputData(TypedDict):
     iteration: NotRequired[int]
     code: NotRequired[str | None]
     display_code: NotRequired[str]
-    display_language: NotRequired[str]
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
     started_at_ms: NotRequired[int]
@@ -4740,7 +4756,8 @@ class BlockPreviewData(TypedDict):
     iteration: NotRequired[int]
     code: NotRequired[str | None]
     display_code: NotRequired[str]
-    display_language: NotRequired[str]
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
     started_at_ms: NotRequired[int]
@@ -4766,7 +4783,8 @@ class BlockStartedData(TypedDict):
     iteration: NotRequired[int]
     code: NotRequired[str | None]
     display_code: NotRequired[str]
-    display_language: NotRequired[str]
+    block_kind: NotRequired[RuntimeBlockKind]
+    display_language: NotRequired[RuntimeDisplayLanguage]
     comment: NotRequired[str]
     scope: NotRequired[str]
     started_at_ms: NotRequired[int]
@@ -5328,6 +5346,7 @@ class TurnProgressData(TypedDict):
     position: NotRequired[int]
     created_at: NotRequired[int]
     progress: str
+    display_language: NotRequired[RuntimeDisplayLanguage]
     iteration: NotRequired[int]
     reason: NotRequired[str]
     model: NotRequired[str]

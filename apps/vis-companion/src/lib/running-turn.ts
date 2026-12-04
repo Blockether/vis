@@ -39,13 +39,14 @@ export interface ProviderWait {
   deadline?: { inMs: number; action: 'retry' | 'timeout' };
 }
 
-/** A Python block that runs without a tool call. */
-export interface PythonBusy {
+/** A code block that runs without a tool call. */
+export interface BlockBusy {
+  displayLanguage?: string;
   /** Time since the last tool call of the block when the notice arrived. */
   busyMs: number;
   /** Device clock when the notice arrived; the clocks move from here. */
   receivedAt: number;
-  /** CPU use of the Python worker and its child processes since the last notice, when known. */
+  /** CPU use of the worker and its child processes since the last notice, when known. */
   cpuPercent?: number;
   /** Time until Vis stops the block. */
   deadlineInMs?: number;
@@ -63,8 +64,10 @@ export interface TurnProgress {
   model?: string;
   /** The silence of the model while `kind` is `provider-wait`. */
   wait?: ProviderWait;
-  /** The busy Python block while `kind` is `python`; absent when the notice ends. */
-  busy?: PythonBusy;
+  /** The busy code block while `kind` is `running-block`; absent when the notice ends. */
+  busy?: BlockBusy;
+  /** Runtime language label for a running code block. */
+  displayLanguage?: string;
   /** Readiness before the first live iteration. */
   extensionWait?: ExtensionWait;
   /** Readiness start on the device clock. */
@@ -157,11 +160,12 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function pythonBusyFromEvent(event: SseEvent): PythonBusy | undefined {
+function blockBusyFromEvent(event: SseEvent, displayLanguage?: string): BlockBusy | undefined {
   const busyMs = finiteNumber(event.busy_ms);
   if (busyMs === undefined) return undefined;
   return {
     busyMs,
+    displayLanguage,
     receivedAt: Date.now(),
     cpuPercent: finiteNumber(event.cpu_percent),
     deadlineInMs: finiteNumber(event.deadline_in_ms),
@@ -187,15 +191,15 @@ export function providerWaitDetail(wait: ProviderWait, now: number): string {
 }
 
 /**
- * The line under the ticker: `No tool call for 1m 12s · Python CPU 99% · stops in 3m 48s`.
- * A CPU use of 0% means that the block sleeps or waits for data: `Python is waiting`.
+ * Show elapsed time, CPU use and the time limit. Zero CPU use means the block is waiting.
  */
-export function pythonBusyDetail(busy: PythonBusy, now: number): string {
+export function blockBusyDetail(busy: BlockBusy, now: number): string {
   const passed = Math.max(0, now - busy.receivedAt);
   const parts = [`No tool call for ${waitClock(busy.busyMs + passed)}`];
   if (busy.cpuPercent !== undefined) {
     const cpu = Math.round(busy.cpuPercent);
-    parts.push(cpu === 0 ? 'Python is waiting' : `Python CPU ${cpu}%`);
+    const label = busy.displayLanguage || 'Runtime';
+    parts.push(cpu === 0 ? `${label} is waiting` : `${label} CPU ${cpu}%`);
   }
   if (busy.deadlineInMs !== undefined) {
     parts.push(`stops in ${waitClock(busy.deadlineInMs - passed)}`);
@@ -229,6 +233,8 @@ function formFromEvent(event: SseEvent): TranscriptForm {
     block_id: eventFormKey(event),
     scope: eventString(event, 'scope') || undefined,
     code: eventString(event, 'code') || undefined,
+    tag: eventString(event, 'tag') || undefined,
+    block_kind: event.block_kind === 'code' ? event.block_kind : undefined,
     display_code: eventString(event, 'display_code') || undefined,
     display_language: eventString(event, 'display_language') || undefined,
     comment: eventString(event, 'comment') || undefined,
@@ -600,7 +606,9 @@ export function reduceRunningTurnEvent(
 
   if (type === 'turn.progress') {
     if (turn.id && typeof event.turn_id === 'string' && event.turn_id !== turn.id) return turn;
-    const kind = eventString(event, 'progress');
+    const phase = eventString(event, 'progress');
+    const kind = phase === 'python' ? 'running-block' : phase;
+    const displayLanguage = eventString(event, 'display_language') || (phase === 'python' ? 'Python' : undefined);
     const wait = kind === 'extension-readiness' ? event.extension_wait : undefined;
     const extensionWait =
       wait &&
@@ -634,7 +642,8 @@ export function reduceRunningTurnEvent(
             phrase: eventString(event, 'phrase') || undefined,
             model: eventString(event, 'model') || undefined,
             wait: kind === 'provider-wait' ? providerWaitFromEvent(event) : undefined,
-            busy: kind === 'python' ? pythonBusyFromEvent(event) : undefined,
+            busy: kind === 'running-block' ? blockBusyFromEvent(event, displayLanguage) : undefined,
+            displayLanguage,
             extensionWait,
             extensionWaitStartedAt,
             transcription: kind === 'attachment-transcription' ? transcriptionFromEvent(event) : undefined,

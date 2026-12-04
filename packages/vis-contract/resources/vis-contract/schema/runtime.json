@@ -8,6 +8,14 @@
       "$ref": "runtime-package.json#/$defs/runtime_id",
       "description": "The ID of a session runtime. A session keeps its runtime for its lifetime."
     },
+    "block_kind": {
+      "const": "code",
+      "description": "A source block of the session runtime."
+    },
+    "display_language": {
+      "type": "string",
+      "description": "The language label from the runtime descriptor. Without a label, show plain text."
+    },
     "runtime_descriptor": {
       "type": "object",
       "additionalProperties": false,
@@ -21,7 +29,7 @@
           "minLength": 1
         },
         "language": {
-          "type": "string",
+          "$ref": "#/$defs/display_language",
           "minLength": 1
         },
         "version": {

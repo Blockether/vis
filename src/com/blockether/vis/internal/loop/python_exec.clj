@@ -676,7 +676,7 @@
         ;; A block that computes for a long time without a tool call shows how long,
         ;; how hard and when its wall stops it (`python` turn progress).
         stop-busy-monitor!
-        (start-busy-monitor! (:python/on-busy env) python-context eval-deadline timeout-ms)
+        (start-busy-monitor! (:runtime/on-busy env) python-context eval-deadline timeout-ms)
 
         timeout-sentinel
         (Object.)

@@ -78,6 +78,17 @@
                 (state/events-since sid 0))
           (when (< (System/nanoTime) deadline) (Thread/sleep 30) (recur))))))
 
+(def ^:private fixture-path
+  "packages/vis-contract/resources/vis-contract/fixtures/runtime-block.json")
+
+(defn- check-transcript-fixture!
+  [block]
+  (let [row (select-keys block ["src" "stdout" "tool_name" "block_kind" "display_language"])
+        fixture {"iterations" [{"forms" [row]}]}]
+    (if-let [path (System/getenv "VIS_WRITE_RUNTIME_BLOCK_FIXTURE")]
+      (spit path (str (wire/json-str fixture) "\n"))
+      (expect (= fixture (wire/parse-json (slurp fixture-path)))))))
+
 (defn- run-session!
   [handler created tool-name source-parameter]
   (let [sid
@@ -108,13 +119,17 @@
         (expect (str/includes? (pr-str (:messages (first @requests))) "Use the Toy rules."))
         (let [transcript (response! 200 "transcript" (call handler :get (str uri "/transcript")))
               events (state/events-since sid 0)
+              started (some #(when (= "block.started" (get % "type")) %) events)
               output (some #(when (= "block.output" (get % "type")) %) events)
               block (get-in transcript ["turns" 0 "iterations" 0 "forms" 0])]
 
           (expect (= ["set" "hello" tool-name] (mapv #(get block %) ["src" "stdout" "tool_name"]))
                   (pr-str block))
           (expect (document/valid-json? "gateway" "session_event" output))
-          (expect (= [tid "set" "hello"] (mapv output ["turn_id" "code" "stdout"]))))))
+          (expect (= [tid "set" "hello"] (mapv output ["turn_id" "code" "stdout"])))
+          (doseq [row [started output block]]
+            (expect (= ["code" (get toy/descriptor "language")] (mapv row ["block_kind" "display_language"]))))
+          (check-transcript-fixture! block))))
     (expect (= 204 (:status (call handler :post (str uri "/release")))))
     (expect (nil? (loop/live-env-for sid)))
     (expect (= (get created "runtime_id")

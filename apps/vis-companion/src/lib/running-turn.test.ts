@@ -4,7 +4,7 @@ import councilWake from '../../../../packages/vis-contract/resources/vis-contrac
 import activityFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity.json';
 import {
   providerWaitDetail,
-  pythonBusyDetail,
+  blockBusyDetail,
   reduceRunningTurnEvent,
   repairRunningTrace,
   withStoredSteps,
@@ -509,12 +509,13 @@ describe('the provider wait notice', () => {
 
 // A Python block can run for minutes without a tool call. The ticker said only
 // "running", so a busy block looked like a hung session.
-describe('the busy Python notice', () => {
+describe('the busy code block notice', () => {
   const notice = (extra: Record<string, unknown> = {}) =>
     event({
       type: 'turn.progress',
       turn_id: 'gw-thinking',
-      progress: 'python',
+      progress: 'running-block',
+      display_language: 'Echo',
       iteration: 3,
       busy_ms: 72_000,
       deadline_in_ms: 228_000,
@@ -526,7 +527,7 @@ describe('the busy Python notice', () => {
     const before = Date.now();
     const turn = reduceRunningTurnEvent(runningTurn, notice());
 
-    expect(turn?.progress).toMatchObject({ kind: 'python', iteration: 3 });
+    expect(turn?.progress).toMatchObject({ kind: 'running-block', displayLanguage: 'Echo', iteration: 3 });
     expect(turn?.progress?.busy).toMatchObject({ busyMs: 72_000, cpuPercent: 99, deadlineInMs: 228_000 });
     expect(turn?.progress?.busy?.receivedAt).toBeGreaterThanOrEqual(before);
   });
@@ -534,19 +535,25 @@ describe('the busy Python notice', () => {
   it('names the CPU use of a block that computes', () => {
     const busy = reduceRunningTurnEvent(runningTurn, notice())?.progress?.busy;
 
-    expect(busy && pythonBusyDetail(busy, busy.receivedAt + 5_000)).toBe(
-      'No tool call for 1m 17s · Python CPU 99% · stops in 3m 43s',
+    expect(busy && blockBusyDetail(busy, busy.receivedAt + 5_000)).toBe(
+      'No tool call for 1m 17s · Echo CPU 99% · stops in 3m 43s',
     );
   });
 
   // Regression, user report: a block that sleeps showed "Python CPU 0%", which
   // looked like a stopped process.
-  it('says that Python waits when the block uses no CPU', () => {
+  it('says that the runtime waits when the block uses no CPU', () => {
     const busy = reduceRunningTurnEvent(runningTurn, notice({ cpu_percent: 0 }))?.progress?.busy;
 
-    expect(busy && pythonBusyDetail(busy, busy.receivedAt)).toBe(
-      'No tool call for 1m 12s · Python is waiting · stops in 3m 48s',
+    expect(busy && blockBusyDetail(busy, busy.receivedAt)).toBe(
+      'No tool call for 1m 12s · Echo is waiting · stops in 3m 48s',
     );
+  });
+
+  it('reads the legacy phase and its language', () => {
+    const turn = reduceRunningTurnEvent(runningTurn, notice({ progress: 'python', display_language: undefined }));
+    expect(turn?.progress).toMatchObject({ kind: 'running-block', displayLanguage: 'Python' });
+    expect(turn?.progress?.busy?.displayLanguage).toBe('Python');
   });
 
   it('ends the notice when the block ends', () => {
@@ -555,7 +562,7 @@ describe('the busy Python notice', () => {
       notice({ busy_ms: undefined, deadline_in_ms: undefined, cpu_percent: undefined }),
     );
 
-    expect(turn?.progress?.kind).toBe('python');
+    expect(turn?.progress?.kind).toBe('running-block');
     expect(turn?.progress?.busy).toBeUndefined();
   });
 

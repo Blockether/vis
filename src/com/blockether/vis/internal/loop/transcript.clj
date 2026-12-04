@@ -411,11 +411,17 @@
 
     (if (re-matches #"(?i)[0-9a-f]{8}" prefix) prefix "00000000")))
 
+(defn runtime-block-display
+  "Display fields for a new code block. Read the label from the pinned runtime."
+  [{:keys [language]}]
+  (cond-> {:block-kind "code"}
+    (not (str/blank? language)) (assoc :display-language language)))
+
 (defn eval-block-role
   "Block role for the outer lifecycle event — one of the four values
    in the iteration-block role enum:
      :answer    the model's final answer to the user
-     :tool      any Python evaluation (tool call OR raw user code)
+     :tool      any runtime evaluation (tool call OR raw user code)
      :nudge     system-emitted reminders / diagnostics
      :thinking  model reasoning blocks
    The previous `:vis/error` role is gone — errors are derived from
@@ -456,7 +462,7 @@
                :answer
                :vis/answer
 
-               :python/eval))
+               :runtime/eval))
      :started-at-ms started
      :finished-at-ms finished
      :status (cond (:timeout? result) :timeout
@@ -496,7 +502,7 @@
 (defn- iteration-envelope?
   [envelope]
   (and (map? envelope)
-       (#{:python/eval :vis/guard :vis/system :vis/answer} (:op envelope))
+       (#{:runtime/eval :python/eval :vis/guard :vis/system :vis/answer} (:op envelope))
        (#{:done :error :timeout} (:status envelope))
        (pos-int? (:iteration envelope))
        (pos-int? (:form-position envelope))

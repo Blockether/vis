@@ -3506,23 +3506,24 @@
 ;; Session 3bcf13c4-499f-4033-9523-684d466bbcfa: a block that computed for 20 minutes
 ;; showed only the phrase of its last tool call, so nobody saw the wedge.
 (defdescribe
-  python-busy-progress-test
+  running-block-progress-test
   (it "publishes the busy time, the wall and the CPU of a block"
       (expect
         (= ["turn.progress" false
-            {:progress "python" :iteration 4 :busy-ms 72000 :deadline-in-ms 228000 :cpu-percent 99}]
+            {:progress "running-block" :iteration 4 :display-language "Toy" :busy-ms 72000 :deadline-in-ms 228000 :cpu-percent 99}]
            (#'state/progress-chunk->event
-            {:phase :python
+            {:phase :running-block
              :iteration 4
              :position 0
+             :display-language "Toy"
              :busy-ms 72000
              :deadline-in-ms 228000
              :cpu-percent 99})))
-      (expect (= ["turn.progress" false {:progress "python" :iteration 4}]
-                 (#'state/progress-chunk->event {:phase :python :iteration 4 :position 0}))))
+      (expect (= ["turn.progress" false {:progress "running-block" :iteration 4}]
+                 (#'state/progress-chunk->event {:phase :running-block :iteration 4 :position 0}))))
   (it "never lets the turn watchdog stop a busy block"
       (let [decision @#'state/turn-stall-decision]
-        (expect (not (:tripped? (decision {:phase :python
+        (expect (not (:tripped? (decision {:phase :running-block
                                            :started? true
                                            :produced? true
                                            :stall-timeout-ms 1000
@@ -5577,7 +5578,7 @@
           ;; A notice with clocks stays live only and never replaces the kept ticker.
           (state/append-event! sid
                                "turn.progress"
-                               {:turn_id tid :progress "python" :iteration 1 :busy_ms 60000}
+                               {:turn_id tid :progress "running-block" :iteration 1 :busy_ms 60000}
                                {:store? false})
           (let [replay (state/subscribe! sid
                                          "progress-resume"
@@ -6004,7 +6005,7 @@
                                                     nil)
                             #'state/run-turn! (fn [_sid _tid _request {:keys [stall]}]
                                                 (swap! stall #'state/advance-turn-stall-state
-                                                  {:phase :python}
+                                                  {:phase :running-block}
                                                   (System/currentTimeMillis))
                                                 (deliver entered true)
                                                 (deref release 5000 nil)

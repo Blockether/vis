@@ -30,12 +30,12 @@
    Grouped: the source the model wrote, the card op, the per-form display projections,
    the tool-call linkage, and the repair/timeout flags channels surface."
   [;; source
-   [:code "code"] [:display-code "display_code"] [:display-language "display_language"]
+   [:code "code"] [:block-kind "block_kind"]
+   [:display-code "display_code"] [:display-language "display_language"]
    [:comment "comment"] [:scope "scope"] [:started-at-ms "started_at_ms"]
    ;; A form's OWN op ("grep", "attach") — the only identity a card has. It is DATA
    ;; the executed form carried, never a symbol looked up in a registry, so a card
-   ;; cannot drift from what actually ran. Absent on a python block: a form is
-   ;; always the model's python, so its card carries no op.
+   ;; cannot drift from what actually ran. A code block does not need an op.
    [:op "op"]
    ;; display projections
    [:render-segments "render_segments"] [:result-kind "result_kind"]
@@ -440,13 +440,12 @@
     (when body {:op op :body body :collapsible? true})))
 
 (defn with-display
-  "Attach the cached formatted rendering of a form's Python source when the form did not
-   author its own `:display-code`. Result presentation is always derived locally
-   from canonical facts and is never attached to the form."
-  [form]
+  "Format old source rows that did not have a language. New rows carry their own display fields."
+  [{:keys [block-kind display-code display-language code] :as form}]
   (cond-> form
-    (and (str/blank? (str (:display-code form))) (not (str/blank? (str (:code form)))))
-    (assoc :display-code (pyfmt/beautify-python (:code form)))))
+    (and (nil? block-kind) (str/blank? display-language)
+         (str/blank? display-code) (not (str/blank? code)))
+    (assoc :display-code (pyfmt/beautify-python code))))
 
 (defn ->display
   "Project canonical display fields from a source map, dropping nils."

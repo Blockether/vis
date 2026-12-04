@@ -1172,7 +1172,7 @@
            (some? (:activity block))
            (assoc :activity (:activity block)))]
 
-     form-envelope)))
+     (merge form-envelope (select-keys block [:block-kind :display-language :display-code])))))
 
 (defn blocks->forms
   "Map a loop-side blocks vec into a vec of engine envelopes. `:cursor`

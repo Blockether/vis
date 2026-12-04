@@ -11,7 +11,7 @@
    "id" "toy"
    "version" "1.0.0"
    "display_name" "Toy"
-   "language" "example"
+   "language" "Toy"
    "protocol_version" 1
    "roles" ["session"]
    "commands" {"session" ["jre/bin/java" "-cp" "${runtime_dir}" "ToyWorker" "${control_socket}"

@@ -1554,9 +1554,11 @@ export interface TranscriptForm {
   src?: string;
   source?: string;
   code?: string;
-  /** Gateway-formatted Python, produced by the same cached formatter the TUI shows. */
+  /** A source block of the session runtime. Old forms do not have this field. */
+  block_kind?: 'code';
+  /** Source formatted for display by the runtime. */
   display_code?: string;
-  /** Highlighting language for `display_code`, authored by the tool that rendered it. */
+  /** Language label for display and highlighting. */
   display_language?: string;
   comment?: string;
   result_kind?: string;
@@ -1567,8 +1569,7 @@ export interface TranscriptForm {
   /**
    * A form's own op (`grep`, `attach`) — the only identity a card has, and
    * data the executed form carried rather than a name looked up in a
-   * registry. Absent on a python block: a form is always the model's python,
-   * and its card reads RESULT.
+   * registry. A code block does not need an op.
    */
   op?: string;
   silent?: boolean;

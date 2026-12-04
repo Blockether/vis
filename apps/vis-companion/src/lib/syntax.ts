@@ -90,8 +90,9 @@ function flattenSyntax(
 }
 
 export function highlightSegments(value: string, language: string): SyntaxSegment[] {
-  const normalized = languageAliases[language] ?? language;
-  const grammar = Prism.languages[normalized];
+  const key = language.toLowerCase();
+  const normalized = Object.hasOwn(languageAliases, key) ? languageAliases[key] : key;
+  const grammar = Object.hasOwn(Prism.languages, normalized) ? Prism.languages[normalized] : undefined;
   if (!grammar) return [{ text: value, className: CODE_DEFAULT_CLASS }];
   const out: SyntaxSegment[] = [];
   flattenSyntax(Prism.tokenize(value, grammar), CODE_DEFAULT_CLASS, out);

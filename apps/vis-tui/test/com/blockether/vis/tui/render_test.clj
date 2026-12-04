@@ -2851,25 +2851,25 @@
         (fn [chunk]
           (let [{:keys [on-chunk get-timeline]} (progress/make-progress-tracker)]
             (on-chunk {:phase :provider-call :iteration 1 :model "claude-x"})
-            (on-chunk (merge {:phase :python :iteration 1 :received-ms received} chunk))
+            (on-chunk (merge {:phase :running-block :iteration 1 :display-language "Echo" :received-ms received} chunk))
             (get-timeline)))]
 
     (it "says that Python runs and moves both clocks"
         (let [timeline (busy {:busy-ms 72000 :deadline-in-ms 228000 :cpu-percent 99})]
-          (expect (str/includes? (spinner timeline received) "Vis is running Python code (iter 1)"))
+          (expect (str/includes? (spinner timeline received) "Vis is running Echo code (iter 1)"))
           (expect (str/includes? (spinner timeline received)
-                                 "no tool call for 1m 12s · Python CPU 99% · stops in 3m 48s"))
+                                 "no tool call for 1m 12s · Echo CPU 99% · stops in 3m 48s"))
           (expect (str/includes? (spinner timeline (+ received 5000))
-                                 "no tool call for 1m 17s · Python CPU 99% · stops in 3m 43s"))))
+                                 "no tool call for 1m 17s · Echo CPU 99% · stops in 3m 43s"))))
     ;; Regression, user report: a block that sleeps showed "Python CPU 0%", which
     ;; looked like a stopped process.
     (it "says that Python waits when the block uses no CPU"
         (let [line (spinner (busy {:busy-ms 72000 :deadline-in-ms 228000 :cpu-percent 0}) received)]
-          (expect (str/includes? line "no tool call for 1m 12s · Python is waiting · stops in 3m 48s"))
+          (expect (str/includes? line "no tool call for 1m 12s · Echo is waiting · stops in 3m 48s"))
           (expect (not (str/includes? line "CPU")))))
     (it "ends the notice when the block ends"
         (let [timeline (busy {})]
-          (expect (str/includes? (spinner timeline received) "Vis is running Python code (iter 1)"))
+          (expect (str/includes? (spinner timeline received) "Vis is running Echo code (iter 1)"))
           (expect (not (str/includes? (spinner timeline received) "no tool call")))))))
 
 ;; Regression, issue #152: a run SHOWING its work on the band was reported as

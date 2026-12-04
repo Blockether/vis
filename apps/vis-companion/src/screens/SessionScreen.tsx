@@ -739,9 +739,8 @@ function runningTurnPhase(
         wait && wait.recordings > 1 ? `recording ${wait.recording} of ${wait.recordings}` : 'the recording';
       return `${agentName} is transcribing ${which}${wait?.percent == null ? '' : ` · ${wait.percent}%`}`;
     }
-    case 'python':
-      // A Python block runs. When it is busy, the line under this one says for how long.
-      return `${agentName} is running Python code ${suffix}`;
+    case 'running-block':
+      return `${agentName} is running ${progress.displayLanguage ? `${progress.displayLanguage} ` : ''}code ${suffix}`;
     case 'provider-wait':
       // The model is silent. The line under this one says for how long and what comes next.
       return `${agentName} is waiting for ${progress.model ?? 'the provider'} ${suffix}`;
@@ -6017,7 +6016,7 @@ export function SessionScreen({
             session?.agent_name ?? 'Vis',
           )}
           providerWait={connected && !runningTurn.cancelling ? runningTurn.progress?.wait : undefined}
-          pythonBusy={connected && !runningTurn.cancelling ? runningTurn.progress?.busy : undefined}
+          blockBusy={connected && !runningTurn.cancelling ? runningTurn.progress?.busy : undefined}
           startedAt={
             (connected && !runningTurn.cancelling
               ? runningTurn.progress?.extensionWaitStartedAt

@@ -12347,7 +12347,7 @@ def catalog_probe(names: list[str], signature: str):
             (with-redefs-fn {#'python-exec/BUSY_NOTICE_MS 200 #'python-exec/BUSY_POLL_MS 100}
               #(watchdog-block ctx
                                (assoc env
-                                 :python/on-busy (fn [n]
+                                 :runtime/on-busy (fn [n]
                                                    (swap! notices conj n)))
                                (str "import time\n"
                                     "t = time.time()\n" "while time.time() - t < 0.4:\n"

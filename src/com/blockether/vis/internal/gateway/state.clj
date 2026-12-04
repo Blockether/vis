@@ -1027,7 +1027,7 @@
                    event removed)))))
 
 (defn- countdown-progress?
-  "True for a progress notice with clocks: a silent provider attempt or a busy Python
+  "True for a progress notice with clocks: a silent provider attempt or a busy code
    block. Its clocks are stale after a reconnect, so the replay ring never keeps it."
   [event]
   (boolean (some #(contains? event %) ["silent_ms" "busy_ms" "deadline_in_ms"])))
@@ -2599,12 +2599,12 @@
 (def ^:private turn-progress-phases
   "Coarse 'Vis is doing X' phases surfaced to the live ticker but never pinned
    into the durable trace."
-  #{:attachment-transcription :provider-call :response-parse :python :bash-run :bash-bg
+  #{:attachment-transcription :provider-call :response-parse :running-block :bash-run :bash-bg
     :tool-start})
 
 (defn- progress-chunk->event
   "Ephemeral `turn.progress` wire event `[type store? payload]`, or nil."
-  [{:keys [phase cmd iteration reason model busy-ms deadline-in-ms cpu-percent transcription]
+  [{:keys [phase cmd iteration reason model busy-ms deadline-in-ms cpu-percent transcription display-language]
     :as chunk}]
   (when (and (turn-progress-phases phase)
              (not (and (= phase :response-parse) (= :done (:status chunk)))))
@@ -2655,7 +2655,10 @@
          (assoc :label (str label))
 
          ;; A block that computes without a tool call: how long, how hard, and when
-         ;; its wall stops it. A `python` event without these fields ends the notice.
+         ;; its wall stops it. A `running-block` event without these fields ends the notice.
+         (some? display-language)
+         (assoc :display-language display-language)
+
          (some? busy-ms)
          (assoc :busy-ms busy-ms)
 
@@ -4874,7 +4877,7 @@
    when svar's own idle/semantic stream watchdogs miss a stalled connection — the
    'calling the provider… 8m, nothing moving' hang that freezes the session's
    turn queue. Gated on [[stall-exempt-phases]] (NOT just `:provider-call`) so a
-   legitimately long tool / Python-eval phase is never force-cancelled, while a
+   long tool or code execution phase is never force-cancelled, while a
    wedge in ANY engine/provider-internal phase — including the between-iteration
    `:iteration-final` gap where the next provider call is built / auth headers
    refreshed — is still caught. Without this, such a wedge emits no terminal
@@ -5030,11 +5033,11 @@
 
 (def ^:private stall-exempt-phases
   "Phases where a running turn may legitimately produce no chunk for a long time:
-   shell/Python execution, Activity waits and local recording transcription. The
+   shell or code execution, Activity waits and local recording transcription. The
    watchdog never cancels these phases. Other phases (provider-call, reasoning/content streaming,
    response-parse, and the between-iteration `:iteration-final` gap) are
    engine/provider-internal and must never sit idle for `TURN_STALL_TIMEOUT_MS`."
-  #{:form-start :form-activity :form-result :tool-start :bash-run :bash-bg :python
+  #{:form-start :form-activity :form-result :tool-start :bash-run :bash-bg :running-block
     :attachment-transcription})
 
 (def ^:private provider-attempt-phases

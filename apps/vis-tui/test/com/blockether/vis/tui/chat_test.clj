@@ -747,7 +747,7 @@
                      (dissoc chunk :received-ms)))
           (expect (int? (:received-ms chunk)))))
     ;; A long Python block with no tool call looked like a hung session.
-    (it "a python progress event projects to :python with its busy clocks"
+    (it "a legacy progress event projects to a running block with its busy clocks"
         (let [chunk (g->c {"type" "turn.progress"
                            "progress" "python"
                            "iteration" 4
@@ -755,12 +755,14 @@
                            "deadline_in_ms" 228000
                            "cpu_percent" 99})]
           (expect
-            (= {:phase :python :iteration 4 :busy-ms 72000 :deadline-in-ms 228000 :cpu-percent 99}
+            (= {:phase :running-block :iteration 4 :display-language "Python"
+                :busy-ms 72000 :deadline-in-ms 228000 :cpu-percent 99}
                (dissoc chunk :received-ms)))
           (expect (int? (:received-ms chunk)))))
-    (it "a python progress event without busy_ms ends the notice"
-        (expect (= {:phase :python :iteration 4}
-                   (g->c {"type" "turn.progress" "progress" "python" "iteration" 4}))))))
+    (it "a running block event without busy_ms ends the notice"
+        (expect (= {:phase :running-block :iteration 4 :display-language "Echo"}
+                   (g->c {"type" "turn.progress" "progress" "running-block"
+                          "display_language" "Echo" "iteration" 4}))))))
 
 (defdescribe extension-readiness-event-test
   (it "projects readiness and its clear without inventing an iteration (#498)"

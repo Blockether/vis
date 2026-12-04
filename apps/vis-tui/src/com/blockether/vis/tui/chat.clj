@@ -1758,10 +1758,11 @@
             (merge {:deadline-in-ms (event-get event :deadline-in-ms)
                     :deadline-action (wire-keyword (event-get event :deadline-action))}))
 
-          ;; A Python block runs without a tool call. The notice names the busy time, the
-          ;; CPU use and the time to the block stop. Without `busy_ms` it ends the notice.
-          "python"
-          (cond-> {:phase :python :iteration iteration}
+          ;; Old gateways used a language as the phase name.
+          ("running-block" "python")
+          (cond-> {:phase :running-block :iteration iteration
+                   :display-language (or (event-get event :display-language)
+                                         (when (= "python" progress) "Python"))}
             (event-get event :busy-ms)
             (assoc :busy-ms
               (event-get event :busy-ms) :deadline-in-ms

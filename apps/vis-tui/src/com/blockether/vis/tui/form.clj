@@ -26,12 +26,12 @@
    Grouped: the source the model wrote, the card op, the per-form display projections,
    the tool-call linkage, and the repair/timeout flags channels surface."
   [;; source
-   [:code "code"] [:display-code "display_code"] [:display-language "display_language"]
+   [:code "code"] [:block-kind "block_kind"]
+   [:display-code "display_code"] [:display-language "display_language"]
    [:comment "comment"] [:scope "scope"] [:started-at-ms "started_at_ms"]
    ;; A form's OWN op ("grep", "attach") — the only identity a card has. It is DATA
    ;; the executed form carried, never a symbol looked up in a registry, so a card
-   ;; cannot drift from what actually ran. Absent on a python block: a form is
-   ;; always the model's python, so its card carries no op.
+   ;; cannot drift from what actually ran. A code block does not need an op.
    [:op "op"]
    ;; display projections
    [:render-segments "render_segments"] [:result-kind "result_kind"]
@@ -149,13 +149,26 @@
     (when body {:op op :body body :collapsible? true})))
 
 (defn with-display
-  "Use a form's own Python source as its `:display-code` when the form did not author
+  "Use a form's own source as its `:display-code` when the form did not author
    one. Result presentation is always derived locally from canonical facts and is
    never attached to the form."
   [form]
   (cond-> form
     (and (str/blank? (str (:display-code form))) (not (str/blank? (str (:code form)))))
     (assoc :display-code (:code form))))
+
+(defn code-language
+  "The source label. Only forms from the old wire shape have an implicit language."
+  [{:keys [block-kind display-language]}]
+  (or (some-> display-language str/trim not-empty)
+      (when-not block-kind "python")))
+
+(defn code-block?
+  "True for a runtime code block. Read old forms that have no block kind."
+  [{:keys [block-kind tag] :as form}]
+  (if block-kind
+    (= "code" block-kind)
+    (and (not= "user-bash" tag) (= "python" (code-language form)))))
 
 (defn ->display
   "Project canonical display fields from a source map, dropping nils."

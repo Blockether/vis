@@ -15464,7 +15464,7 @@
         "code": {
           "type": "string",
           "minLength": 1,
-          "description": "Python source."
+          "description": "Source in the language of the session runtime."
         }
       },
       "required": [
@@ -15526,6 +15526,28 @@
         "skipped"
       ]
     },
+    "transcript_form": {
+      "type": "object",
+      "properties": {
+        "block_kind": {
+          "$ref": "runtime.json#/$defs/block_kind"
+        },
+        "display_language": {
+          "$ref": "runtime.json#/$defs/display_language"
+        }
+      }
+    },
+    "transcript_iteration": {
+      "type": "object",
+      "properties": {
+        "forms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/transcript_form"
+          }
+        }
+      }
+    },
     "transcript": {
       "type": "object",
       "properties": {
@@ -15540,7 +15562,7 @@
               "iterations": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "$ref": "#/$defs/transcript_iteration"
                 }
               },
               "trace_revision": {
@@ -15587,7 +15609,7 @@
         "iterations": {
           "type": ["array", "null"],
           "items": {
-            "type": "object"
+            "$ref": "#/$defs/transcript_iteration"
           }
         },
         "prefix_revision": {
@@ -19642,8 +19664,11 @@
         "display_code": {
           "type": "string"
         },
+        "block_kind": {
+          "$ref": "runtime.json#/$defs/block_kind"
+        },
         "display_language": {
-          "type": "string"
+          "$ref": "runtime.json#/$defs/display_language"
         },
         "comment": {
           "type": "string"
@@ -19716,8 +19741,11 @@
         "display_code": {
           "type": "string"
         },
+        "block_kind": {
+          "$ref": "runtime.json#/$defs/block_kind"
+        },
         "display_language": {
-          "type": "string"
+          "$ref": "runtime.json#/$defs/display_language"
         },
         "comment": {
           "type": "string"
@@ -19790,8 +19818,11 @@
         "display_code": {
           "type": "string"
         },
+        "block_kind": {
+          "$ref": "runtime.json#/$defs/block_kind"
+        },
         "display_language": {
-          "type": "string"
+          "$ref": "runtime.json#/$defs/display_language"
         },
         "comment": {
           "type": "string"
@@ -20429,7 +20460,11 @@
         },
         "progress": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The phase of the turn. Running code uses running-block."
+        },
+        "display_language": {
+          "$ref": "runtime.json#/$defs/display_language"
         },
         "iteration": {
           "type": "integer",

@@ -1,4 +1,5 @@
 import { inflateSync, strFromU8 } from 'fflate';
+import { formCodeLanguage } from './transcript-display';
 import type { Session, SessionUsage, Subagent, TranscriptAttachment, TranscriptIteration, TranscriptTurn } from './types';
 
 /**
@@ -224,7 +225,7 @@ export function failedToolCalls(turns: TranscriptTurn[], listed?: readonly WireF
             turnId: turn.turn_id,
             scope: form.scope || `t${index + 1}`,
             code: typeof source === 'string' ? source.trim() : '',
-            language: form.display_language?.trim() || 'python',
+            language: formCodeLanguage(form),
             message: text.split('\n').find((line) => line.trim() !== '')?.trim() ?? '',
           },
         ];

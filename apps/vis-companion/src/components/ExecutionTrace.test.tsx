@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IterationTrace } from './ChatContent';
+import runtimeBlock from '../../../../packages/vis-contract/resources/vis-contract/fixtures/runtime-block.json';
 import { renderOpenSteps } from './trace-harness';
 import { readPythonCodeShown, setPythonCodeShown } from '../lib/transcript-display';
 import { reduceRunningTurnEvent } from '../lib/running-turn';
@@ -40,6 +41,21 @@ afterEach(() => {
 });
 
 describe('execution grouping', () => {
+  it.each(['Toy', undefined])('renders the gateway runtime block with language label %s', (language) => {
+    const source = runtimeBlock.iterations[0].forms[0];
+    expect(source.block_kind).toBe('code');
+    const form: TranscriptForm = {
+      ...source,
+      block_kind: source.block_kind as TranscriptForm['block_kind'],
+      display_language: language === undefined ? undefined : source.display_language,
+    };
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([form])} />);
+    fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
+    const code = view.getByRole('group', { name: language ? `${language} code` : 'Code' });
+    expect(code).toHaveTextContent('set');
+    expect(view.queryByLabelText('python code', { exact: false })).not.toBeInTheDocument();
+  });
+
   // #224: exercise the real event reducer, not only forms with hand-written totals.
   it.each([33, 116])('sums %s streamed executions in a collapsed group', (count) => {
     let turn = reduceRunningTurnEvent(null, { type: 'turn.started' } as SseEvent);

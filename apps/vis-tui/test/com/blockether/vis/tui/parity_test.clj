@@ -11,10 +11,12 @@
    error, this fails and BLOCKS any UX change."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [com.blockether.vis.contract.activity :as activity]
             [com.blockether.vis.tui.chat :as chat]
             [com.blockether.vis.tui.iteration :as iteration]
             [com.blockether.vis.tui.progress :as progress]
+            [com.blockether.vis.tui.render :as render]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (def ^:private it->iteration-entry
@@ -90,6 +92,18 @@
                                   "stdout" fence-stdout
                                   "duration_ms" 812
                                   "activity" activity-wire}]}))
+
+(defdescribe package-runtime-block-test
+  (it "shows the source of a package runtime from the gateway transcript"
+      (let [fixture (json/read-json (slurp (io/resource "vis-contract/fixtures/runtime-block.json")))
+            row (get-in fixture ["iterations" 0])
+            entry (it->iteration-entry {} row)
+            form (first (:forms entry))
+            visible (str/join "\n" (render/format-iteration-entry entry 80 1))]
+        (expect (= ["code" "Toy"] ((juxt :block-kind :display-language) form)))
+        (expect (str/includes? visible "set"))
+        (expect (not (str/includes? visible "Python")))
+        (expect (nil? (#'render/colored-code-lines "print(1)" nil))))))
 
 (defdescribe iteration-entry-parity-test
              (it "live and resume produce an equal canonical iteration-entry for the same fixture"

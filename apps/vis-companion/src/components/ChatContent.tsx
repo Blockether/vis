@@ -50,7 +50,13 @@ import {
   settleActivity,
   type ActivityProjection,
 } from '../lib/activity';
-import { usePythonCodeShown, useStepsSummarized, useZenMode } from '../lib/transcript-display';
+import {
+  formCodeLanguage,
+  isRuntimeCodeBlock,
+  usePythonCodeShown,
+  useStepsSummarized,
+  useZenMode,
+} from '../lib/transcript-display';
 import { isForkNotice, isLeaderCancelNotice } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import {
@@ -127,10 +133,10 @@ import type { GatewayClient } from '../lib/gateway';
 import { hasAttachmentBytes } from '../lib/attachments';
 import {
   providerWaitDetail,
-  pythonBusyDetail,
+  blockBusyDetail,
   waitClock,
   type ProviderWait,
-  type PythonBusy,
+  type BlockBusy,
 } from '../lib/running-turn';
 import { speechOutput } from '../lib/speech';
 import type { SpokenTrack } from '../lib/speech';
@@ -1615,18 +1621,8 @@ function formCode(form: TranscriptForm): string {
   return typeof source === 'string' ? source.trim() : '';
 }
 
-/** Highlighting language for a form's code block; python is the default surface. */
-function formCodeLanguage(form: TranscriptForm): string {
-  const language = (form.display_language ?? '').trim();
-  return language || 'python';
-}
-
-function isPythonForm(form: TranscriptForm): boolean {
-  return formCodeLanguage(form) === 'python' && form.tag !== 'user-bash';
-}
-
 // Source is eligible for display unless the form belongs to hidden engine chrome
-// or a slash command. The device preference controls the entire Python detail band.
+// or a slash command. The device preference controls the runtime code details.
 function showFormCode(form: TranscriptForm, code: string): boolean {
   return Boolean(code) && !hiddenForm(form);
 }
@@ -1634,7 +1630,7 @@ function showFormCode(form: TranscriptForm, code: string): boolean {
 /** Source disclosure containing a nested result fold. */
 const CollapsibleFormCode = memo(function CollapsibleFormCode({
   value,
-  language = 'python',
+  language,
   showCode,
   interrupted,
   hasActivity,
@@ -1642,7 +1638,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   children,
 }: {
   value: string;
-  language?: string;
+  language: string;
   showCode: boolean;
   interrupted: boolean;
   hasActivity: boolean;
@@ -1736,7 +1732,7 @@ const CardGrid = memo(function CardGrid({
  * Read ONCE, because two things ask it: the receipt row, in words, and the marker
  * beside it, as a ring.
  */
-function pythonFormState(
+function formExecutionState(
   form: TranscriptForm,
   live: boolean,
   activityState?: ActivityProjection['state'],
@@ -1827,7 +1823,7 @@ function formStep(
         Object.values(activity.counts).some((count) => count > 0)),
   );
   const settled = activity != null && activity.state !== 'running' && activity.state !== 'idle';
-  const state = pythonFormState(form, live, activity?.state);
+  const state = formExecutionState(form, live, activity?.state);
   const running = detected ? !settled : state === 'RUNNING';
   const mark: StepMark = running
     ? 'running'
@@ -1851,7 +1847,7 @@ function formStep(
 function executionGroup(forms: TranscriptForm[], live: boolean): TranscriptForm {
   if (forms.length === 1) return forms[0];
   const activities = forms.map((form) => formActivity(form, live));
-  const states = forms.map((form, index) => pythonFormState(form, live, activities[index]?.state));
+  const states = forms.map((form, index) => formExecutionState(form, live, activities[index]?.state));
   const state = states.includes('RUNNING')
     ? 'running'
     : states.includes('FAILED')
@@ -1860,6 +1856,7 @@ function executionGroup(forms: TranscriptForm[], live: boolean): TranscriptForm 
         ? 'cancelled'
         : 'succeeded';
   return {
+    block_kind: 'code',
     source: forms.map(formCode).filter(Boolean).join('\n\n'),
     display_language: formCodeLanguage(forms[0]),
     // Total measured execution time, not wall time across concurrent calls.
@@ -2921,7 +2918,7 @@ type Chunk =
       key: string;
       step: number;
       forms: TranscriptForm[];
-      isPython: boolean;
+      isRuntimeCode: boolean;
     }
   | { kind: 'cards'; key: string; step: number; cards: TranscriptForm[] };
 
@@ -3383,7 +3380,7 @@ const TraceSegment = memo(function TraceSegment({
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
   const paintSkip = useMeasuredPaintSkip(!settled);
-  // Summarized, a run's consecutive Python forms share one source and Activity; otherwise
+  // Summarized, a run's consecutive code blocks share one source and Activity; otherwise
   // every form keeps its own.
   const chunks = useMemo(() => {
     const built: Chunk[] = [];
@@ -3392,18 +3389,18 @@ const TraceSegment = memo(function TraceSegment({
       entry.forms.forEach((form, formIndex) => {
         if (hiddenForm(form)) return;
         const key = `${entry.index}-${formIndex}-${form.scope ?? 'form'}`;
-        const isPython = isPythonForm(form);
-        if (showFormCode(form, formCode(form)) || (!showCode && isPython)) {
+        const isRuntimeCode = isRuntimeCodeBlock(form);
+        if (showFormCode(form, formCode(form)) || (!showCode && isRuntimeCode)) {
           const pool = built.at(-1);
           if (
             summarize &&
-            isPython &&
+            isRuntimeCode &&
             !form.comment?.trim() &&
             pool?.kind === 'code' &&
-            pool.isPython
+            pool.isRuntimeCode
           )
             pool.forms.push(form);
-          else built.push({ kind: 'code', key, step, forms: [form], isPython });
+          else built.push({ kind: 'code', key, step, forms: [form], isRuntimeCode });
           return;
         }
         const cards = toolCards(form);
@@ -3551,7 +3548,7 @@ const TraceSegment = memo(function TraceSegment({
                     forms={chunk.forms}
                     live={live}
                     rises={live && chunk.step > restoredThrough}
-                    showCode={showCode || !chunk.isPython}
+                    showCode={showCode || !chunk.isRuntimeCode}
                     liveViews={liveViews}
                     attachments={attachments}
                     client={client}
@@ -3775,7 +3772,7 @@ export const IterationTrace = memo(function IterationTrace({
             entry.forms.some(
               (form) =>
                 !hiddenForm(form) &&
-                (showFormCode(form, formCode(form)) || (!showCode && isPythonForm(form))) &&
+                (showFormCode(form, formCode(form)) || (!showCode && isRuntimeCodeBlock(form))) &&
                 liveOwnerMatches(view.owner, form.activity),
             ),
           ),
@@ -4219,9 +4216,9 @@ function runningTurnPhase(turn: TranscriptTurn, agentName: string): string {
 }
 
 /** The line under a ticking phase: the wait of the model, else the busy Python block. */
-function waitDetail(now: number, wait?: ProviderWait, busy?: PythonBusy): string | null {
+function waitDetail(now: number, wait?: ProviderWait, busy?: BlockBusy): string | null {
   if (wait) return providerWaitDetail(wait, now);
-  return busy ? pythonBusyDetail(busy, now) : null;
+  return busy ? blockBusyDetail(busy, now) : null;
 }
 
 /**
@@ -4246,7 +4243,7 @@ function TurnPhaseLine({
   /** The silence of the model under a ticking phase: how long, and what Svar does next. */
   wait?: ProviderWait;
   /** A Python block under a ticking phase: how long without a tool call, and when it stops. */
-  busy?: PythonBusy;
+  busy?: BlockBusy;
   still?: boolean;
   /** A final phase keeps the same slot but has no in-progress punctuation. */
   terminal?: boolean;
@@ -4718,7 +4715,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   streaming = false,
   progressLabel,
   providerWait,
-  pythonBusy,
+  blockBusy,
   pending,
   startedAt,
   settled = false,
@@ -4737,8 +4734,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   progressLabel?: string;
   /** The silence of the model in the running provider attempt. */
   providerWait?: ProviderWait;
-  /** The running Python block when it has not called a tool for a while. */
-  pythonBusy?: PythonBusy;
+  /** The running code block when it has not called a tool for a while. */
+  blockBusy?: BlockBusy;
   /** A settled running-turn bubble is waiting for its authoritative transcript row. */
   pending?: string;
   startedAt?: number;
@@ -4875,7 +4872,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             phase={progressLabel ?? `${agentName} is working`}
             startedAt={startedAt}
             wait={providerWait}
-            busy={pythonBusy}
+            busy={blockBusy}
           />
         ) : cancelled ? (
           <TurnPhaseLine phase={settleNotice?.message ?? 'Cancelled by user.'} terminal />

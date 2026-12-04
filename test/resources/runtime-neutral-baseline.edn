@@ -1,4 +1,4 @@
-{:total 1526
+{:total 1511
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -39,7 +39,7 @@
   "packages/vis-contract/resources/vis-contract/fixtures/shell-handle.json" 2
   "packages/vis-contract/resources/vis-contract/schema/config.json" 15
   "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 8
-  "packages/vis-contract/resources/vis-contract/schema/gateway.json" 2
+  "packages/vis-contract/resources/vis-contract/schema/gateway.json" 1
   "packages/vis-contract/resources/vis-contract/schema/runtime.json" 8
   "packages/vis-contract/resources/vis-contract/schema/sdk.json" 9
   "packages/vis-contract/resources/vis-contract/schema/state.json" 3
@@ -56,7 +56,7 @@
   "src/com/blockether/vis/internal/attachment/vision_describe.clj" 1
   "src/com/blockether/vis/internal/automation/runner.clj" 1
   "src/com/blockether/vis/internal/bus.clj" 3
-  "src/com/blockether/vis/internal/channel/form.clj" 5
+  "src/com/blockether/vis/internal/channel/form.clj" 2
   "src/com/blockether/vis/internal/channel/render.clj" 3
   "src/com/blockether/vis/internal/commandline.clj" 1
   "src/com/blockether/vis/internal/config/core.clj" 7
@@ -122,7 +122,7 @@
   "src/com/blockether/vis/internal/gateway/server/sdk.clj" 1
   "src/com/blockether/vis/internal/gateway/server/sessions.clj" 16
   "src/com/blockether/vis/internal/gateway/server/settings.clj" 9
-  "src/com/blockether/vis/internal/gateway/state.clj" 35
+  "src/com/blockether/vis/internal/gateway/state.clj" 29
   "src/com/blockether/vis/internal/gateway/stdio.clj" 1
   "src/com/blockether/vis/internal/gateway/transcript_export.clj" 2
   "src/com/blockether/vis/internal/gateway/web_push.clj" 1
@@ -131,10 +131,10 @@
   "src/com/blockether/vis/internal/loop/compaction.clj" 5
   "src/com/blockether/vis/internal/loop/environment.clj" 157
   "src/com/blockether/vis/internal/loop/errors.clj" 12
-  "src/com/blockether/vis/internal/loop/iteration.clj" 30
+  "src/com/blockether/vis/internal/loop/iteration.clj" 27
   "src/com/blockether/vis/internal/loop/router.clj" 6
   "src/com/blockether/vis/internal/loop/trajectory.clj" 1
-  "src/com/blockether/vis/internal/loop/transcript.clj" 23
+  "src/com/blockether/vis/internal/loop/transcript.clj" 21
   "src/com/blockether/vis/internal/loop/turn.clj" 6
   "src/com/blockether/vis/internal/main.clj" 243
   "src/com/blockether/vis/internal/paths.clj" 2

@@ -8,6 +8,7 @@
             [com.blockether.vis.tui.app-surfaces :as app-surfaces]
             [com.blockether.vis.tui.attachments :as attach]
             [com.blockether.vis.tui.client :as vis]
+            [com.blockether.vis.tui.form :as form]
             [com.blockether.vis.tui.format :as fmt]
             [com.blockether.vis.tui.interactions :as interactions]
             [com.blockether.vis.tui.input :as input]
@@ -4447,7 +4448,7 @@
 (defn- form-fingerprint
   "Content-derived fingerprint of one form map. Captures every field
    the iteration renderer reads."
-  [{:keys [code comment display-code display-language render-segments stdout result-kind
+  [{:keys [code comment block-kind display-code display-language render-segments stdout result-kind
            result-detail error success? silent? runs activity tag]}]
   [(text-fingerprint code) (text-fingerprint comment) render-segments (text-fingerprint stdout)
    result-kind
@@ -4463,7 +4464,7 @@
    ;; (`:display-code`/`:display-language`). `:code` alone can't stand in for it —
    ;; the block renders differently once the formatted display lands, and without
    ;; these the live bubble keeps the pre-display body forever.
-   (text-fingerprint display-code) display-language])
+   (text-fingerprint display-code) display-language block-kind])
 
 (defn- iteration-fingerprint
   "Content-derived fingerprint of an iteration entry. Captures every
@@ -8821,7 +8822,8 @@
                vec)]
 
       {:code (joined-text "\n\n" (map #(or (:display-code %) (:code %)) forms))
-       :display-language "python"
+       :block-kind "code"
+       :display-language (form/code-language (first forms))
        :comment (:comment (first forms))
        :stdout (joined-text "\n" (keep #(not-empty (:stdout %)) forms))
        :error (some :error forms)
@@ -8854,20 +8856,18 @@
                   (apply merge {} (keep :vis.channel-tui/fetch activities))}})))
 
 (defn- execution-groups
-  "One source and activity per adjacent Python run; comments and other languages are boundaries."
+  "One source and Activity per run of adjacent code blocks. Comments start a new group."
   [forms]
-  (let [python? (fn [form]
-                  (and (not (str/blank? (:code form)))
-                       (not= "user-bash" (:tag form))
-                       (= "python" (or (not-empty (:display-language form)) "python"))))]
+  (let [code? (fn [form]
+                (and (not (str/blank? (:code form))) (form/code-block? form)))]
     (->> forms
          (reduce (fn [groups form]
-                   (if (and (python? form)
+                   (if (and (code? form)
                             (str/blank? (:comment form))
                             (some-> groups
                                     peek
                                     peek
-                                    python?))
+                                    code?))
                      (update groups (dec (count groups)) conj form)
                      (conj groups [form])))
                  [])
@@ -8982,7 +8982,7 @@
                       step-text-cache-gen
                       [::colored code-text code-language]
                       {:lines (cond (str/includes? code-text "\u001b[") (str/split-lines code-text)
-                                    (= "python" code-language)
+                                    (= "python" (some-> code-language str/lower-case))
                                     (str/split-lines (PythonHighlighter/highlight code-text)))})))
 
 (defn- folded-code-rows
@@ -9238,7 +9238,7 @@
           (let [fill-w
                 (max 1 (- (long fill-w) 2))
 
-                {:keys [code display-code display-language comment error success? duration-ms runs]}
+                {:keys [code display-code comment error success? duration-ms runs]}
                 form
 
                 form-artifacts
@@ -9336,13 +9336,11 @@
                 code-text
                 (str/trim (str (or (not-empty (str display-code)) code)))
 
-                ;; A pre-rendered display names its OWN language; every other code
-                ;; surface here is Python.
                 code-language
-                (or (not-empty (str display-language)) "python")
+                (form/code-language form)
 
                 show-execution-details?
-                (or show-python-code? (not= "python" code-language))
+                (or show-python-code? (not (form/code-block? form)))
 
                 ;; Source that already carries ANSI (a colored pre-rendering) keeps its
                 ;; colors and Python gets `PythonHighlighter`'s; both fold SGR-aware
@@ -9903,26 +9901,19 @@
 
         (str "  \u2014 " (str/join " \u00b7 " parts))))))
 
-(defn- python-busy-segment
-  "Suffix for the spinner row while a Python block runs without a tool call, or nil:
-
-     — no tool call for 1m 12s · Python CPU 99% · stops in 3m 48s
-     — no tool call for 1m 12s · Python is waiting · stops in 3m 48s
-
-   Both clocks move from the moment the notice arrived (`:received-ms`). The CPU
-   share covers the Python worker and its child processes since the last notice.
-   A share of 0% means that the block sleeps or waits for data, so the line says
-   that Python is waiting. At the deadline, Vis stops the block."
+(defn- block-busy-segment
+  "The time, CPU use and time limit of a busy code block."
   [iterations now-ms]
-  (let [{:keys [activity] busy :activity/busy} (last iterations)]
-    (when (and (= :python activity) (map? busy) (:busy-ms busy))
+  (let [{:keys [activity] busy :activity/busy language :activity/display-language} (last iterations)]
+    (when (and (= :running-block activity) (map? busy) (:busy-ms busy))
       (let [{:keys [busy-ms deadline-in-ms cpu-percent received-ms]} busy
+            label (or (not-empty language) "Runtime")
             passed (max 0 (- (long now-ms) (long (or received-ms now-ms))))
             parts (cond-> [(str "no tool call for " (wait-clock (+ (long busy-ms) passed)))]
                     cpu-percent
                     (conj (if (zero? (Math/round (double cpu-percent)))
-                            "Python is waiting"
-                            (str "Python CPU " (Math/round (double cpu-percent)) "%")))
+                            (str label " is waiting")
+                            (str label " CPU " (Math/round (double cpu-percent)) "%")))
 
                     deadline-in-ms
                     (conj (str "stops in " (wait-clock (- (long deadline-in-ms) passed)))))]
@@ -10051,7 +10042,11 @@
           (= :slash activity) (str agent-name " is running: " slash-label)
           (= :attachment-transcription activity)
           (transcription-phase agent-name (:activity/transcription last-iteration))
-          (= :python activity) (str agent-name " is running Python code (iter " n ")")
+          (= :running-block activity)
+          (str agent-name " is running "
+               (when-let [language (not-empty (:activity/display-language last-iteration))]
+                 (str language " "))
+               "code (iter " n ")")
           (= :provider-wait activity)
           (str agent-name " is waiting for " (or activity-model "the provider") " (iter " n ")")
           (= :provider-call activity)
@@ -10917,7 +10912,7 @@
                 elapsed-str
                 (or (progress-error-segment iterations) "")
                 (or (provider-wait-segment iterations now-ms) "")
-                (or (python-busy-segment iterations now-ms) "")))
+                (or (block-busy-segment iterations now-ms) "")))
 
          line-entry
          (fn [line]

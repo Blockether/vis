@@ -1115,7 +1115,8 @@
                 {:phase :assistant-prose :iteration iteration-position :text assistant-prose}))
           runtime-tool (runtime/session-provider-tool environment)
           source-param (or (:source-param runtime-tool) "code")
-          block-language (:language (runtime/session-descriptor environment))
+          block-display (transcript/runtime-block-display (runtime/session-descriptor environment))
+          block-language (:display-language block-display)
           blocks (if answer-md
                    []
                    (mapv (fn [tc]
@@ -1167,15 +1168,18 @@
                           {:idx (inc (long idx)) :total total-blocks :code expr})
               (when (and on-chunk (not suppress-form-start?))
                 (perf/timed :exec/form-start-chunk
-                            (on-chunk {:phase :form-start
-                                       :iteration iteration-position
-                                       :position idx
-                                       :count total-blocks
-                                       :vis/tool-name (:vis/tool-name entry)
-                                       :scope (form-scope idx)
-                                       :code expr
-                                       :render-segments render-segments
-                                       :started-at-ms (util/now-ms)})))
+                            (on-chunk (assoc block-display
+                                        :phase :form-start
+                                        :iteration iteration-position
+                                        :position idx
+                                        :count total-blocks
+                                        :vis/tool-name (:vis/tool-name entry)
+                                        :scope (form-scope idx)
+                                        :code expr
+                                        :render-segments render-segments
+                                        :started-at-ms (util/now-ms))))
+                (on-chunk {:phase :running-block :iteration iteration-position
+                           :display-language block-language}))
               ;; Stamp form-idx BEFORE eval so the
               ;; executing block's position is recorded
               ;; on the turn-state atom.
@@ -1246,13 +1250,12 @@
                                                             :activity/on-late-snapshot late-activity!
                                                            ;; A block that computes without a tool call
                                                            ;; names its busy time and its wall.
-                                                           :python/on-busy
+                                                           :runtime/on-busy
                                                            (when tool-event-fn
                                                              (fn [notice]
-                                                               (on-chunk (merge {:phase :python
-                                                                                 :iteration
-                                                                                 iteration-position
-                                                                                 :position idx}
+                                                               (on-chunk (merge {:phase :running-block
+                                                                                 :iteration iteration-position
+                                                                                 :display-language block-language}
                                                                                 notice)))))]
                                         (guest/run-block! activity-env expr (when tool-event-fn {:tool-event-fn tool-event-fn})))]
 
@@ -1289,6 +1292,12 @@
                     execution* (assoc execution
                                  :envelope envelope
                                  :role block-role)
+                    formatted (or (:display-code execution)
+                                   (when-let [adapter (runtime/adapter environment)]
+                                     (runtime/format-source adapter expr)))
+                    display (cond-> block-display
+                              (and (not (str/blank? formatted)) (not= expr formatted))
+                              (assoc :display-code formatted))
                     _ (when emit-activity!
                         (locking activity-publication
                           (when (map? (:activity execution*))
@@ -1300,24 +1309,26 @@
                 ;; Stream each block result immediately, except model-facing preflight rejections.
                 (when (and on-chunk (not preflight-error))
                   (on-chunk
-                    {:phase :form-result
-                     :iteration iteration-position
-                     :position idx
-                     :count total-blocks
-                     :scope scope
-                     :code expr
-                     :render-segments render-segments
-                     ;; The live card and replay use the same serving model and call.
-                     :vis/tool-name (:vis/tool-name entry)
-                     :svar/tool-call-id (:svar/tool-call-id entry)
-                     :llm-model (transcript/actual-llm-model resolved-model ask-result)
-                     :stdout (:stdout execution*)
-                     :error (:error execution*)
-                     :envelope (:envelope execution*)
-                     :role (:role execution*)
-                     :timeout? (boolean (:timeout? execution*))
-                     :repaired? (boolean (:repaired? execution*))}))
+                    (assoc display
+                      :phase :form-result
+                      :iteration iteration-position
+                      :position idx
+                      :count total-blocks
+                      :scope scope
+                      :code expr
+                      :render-segments render-segments
+                      ;; The live card and replay use the same serving model and call.
+                      :vis/tool-name (:vis/tool-name entry)
+                      :svar/tool-call-id (:svar/tool-call-id entry)
+                      :llm-model (transcript/actual-llm-model resolved-model ask-result)
+                      :stdout (:stdout execution*)
+                      :error (:error execution*)
+                      :envelope (:envelope execution*)
+                      :role (:role execution*)
+                      :timeout? (boolean (:timeout? execution*))
+                      :repaired? (boolean (:repaired? execution*)))))
                 {:block expr
+                 :display display
                  :execution execution*
                  :render-segments render-segments
                  :svar/tool-call-id (:svar/tool-call-id entry)
@@ -1326,6 +1337,7 @@
             code-entries)
           form-sources (mapv :block executed)
           form-executions (mapv :execution executed)
+          form-display (mapv :display executed)
           form-segments (mapv :render-segments executed)
           form-tool-ids (mapv :svar/tool-call-id executed)
           form-tool-names (mapv :vis/tool-name executed)
@@ -1339,8 +1351,9 @@
                                         code-entries))
           blocks
           (transcript/validate-iteration-blocks!
-            (mapv (fn [idx code execution segments tool-call-id tool-name]
-                    (cond-> {:id idx
+            (mapv (fn [idx code execution display segments tool-call-id tool-name]
+                    (cond-> (assoc display
+                             :id idx
                              :code code
                              ;; What the block PRINTED — Python's one success channel.
                              ;; One block = one tool call, so this is the call's whole
@@ -1372,11 +1385,7 @@
                              ;; repaired source flows here so the trailer
                              ;; can disclose the diff and the model can
                              ;; correct itself if the repair was wrong.
-                             :repaired-source (:repaired-source execution)}
-                      ;; Keep the runtime's display format separate from replayable source.
-                      (not (runtime/python-session? environment))
-                      (assoc :display-code (or (:display-code execution)
-                                              (runtime/format-source (runtime/adapter environment) code)))
+                              :repaired-source (:repaired-source execution))
 
                       ;; Render metadata is optional; `:code` remains the canonical source.
                       (seq segments)
@@ -1404,6 +1413,7 @@
                   (range)
                   form-sources
                   form-executions
+                  form-display
                   form-segments
                   form-tool-ids
                   form-tool-names))]
