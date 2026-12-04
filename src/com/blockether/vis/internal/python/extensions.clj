@@ -4252,20 +4252,10 @@
                    (and (= worker k) (view/owner-context-open? (:context row))))
                  @session-contexts)))
 
-(defn ^:no-doc close-session-contexts!
-  "Stop the session's separate trusted extension worker and forget its namespaces.
-   Teardown does not enter an interpreter that may be blocked in native code."
+(defn- forget-session-contexts!
+  "Forget the namespaces of sandbox `worker` and stop its trusted workers."
   [worker]
   (with-session-contexts
-    (pyext/close-extension-admission! worker)
-    ;; A build in progress publishes nothing for a closed session.
-    (swap! context-builds (fn [builds]
-                            (reduce-kv (fn [acc k build]
-                                         (cond-> acc
-                                           (= worker (first k))
-                                           (assoc k (assoc build :closed? true))))
-                                       builds
-                                       builds)))
     (let [locals (into []
                        (filter (fn [[[k _] _]]
                                  (= worker k)))
@@ -4279,6 +4269,48 @@
         (swap! session-contexts #(apply dissoc % (map first locals)))
         (doseq [[_ row] locals]
           (discard-context! (:context row) false)))))
+  nil)
+
+(defn- owed-task-replies
+  "The replies that running Tasks still wait for from the trusted workers of sandbox `worker`."
+  [worker]
+  (filterv (fn [[[sid id] _]] (= :running (:state (task/state sid id))))
+           (pyext/task-replies worker)))
+
+(defn- forget-after-replies!
+  "Forget sandbox `worker` when each reply in `owed` has come or its Task has ended."
+  [worker owed]
+  (future
+    (try (doseq [[[sid id] reply] owed]
+           (while (and (not (realized? reply)) (= :running (:state (task/state sid id))))
+             (deref reply 200 nil)))
+         (forget-session-contexts! worker)
+         (catch Throwable t
+           (tel/log! {:level :warn
+                      :id ::session-close-failed
+                      :data {:error (ex-message t)}
+                      :msg "Python extension teardown failed"})))))
+
+(defn ^:no-doc close-session-contexts!
+  "Stop the session's separate trusted extension worker and forget its namespaces.
+   Teardown does not enter an interpreter that may be blocked in native code.
+   A sandbox renewal keeps earlier Tasks. When such a Task waits for an extension
+   call, the worker stops after that reply. It takes no new work."
+  [worker]
+  (with-session-contexts
+    (pyext/close-extension-admission! worker)
+    ;; A build in progress publishes nothing for a closed session.
+    (swap! context-builds (fn [builds]
+                            (reduce-kv (fn [acc k build]
+                                         (cond-> acc
+                                           (= worker (first k))
+                                           (assoc k (assoc build :closed? true))))
+                                       builds
+                                       builds)))
+    (let [owed (owed-task-replies worker)]
+      (if (seq owed)
+        (forget-after-replies! worker owed)
+        (forget-session-contexts! worker))))
   nil)
 
 (defn prewarm-session-contexts!

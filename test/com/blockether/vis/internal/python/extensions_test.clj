@@ -8252,6 +8252,39 @@ ext.tool(ask_validated)
               (expect (seq @seen))
               (expect (every? second @seen) (pr-str @seen))
               (expect (empty? @@#'pyx/session-contexts))))))
+    (it "lets a kept Task get the reply of its extension call before the worker stops"
+        ;; A sandbox renewal stopped the trusted worker at once, so a Task that the
+        ;; renewal kept lost the reply of its extension call.
+        (isolated
+          (fn []
+            (let [sandbox (str (random-uuid))
+                  sid (str (random-uuid))
+                  k (worker/extension-worker-key sandbox)
+                  eventually (fn [ms f]
+                               (let [end (+ (System/currentTimeMillis) (long ms))]
+                                 (loop []
+                                   (cond (f) true
+                                         (< (System/currentTimeMillis) end) (do (Thread/sleep 10) (recur))
+                                         :else false))))
+                  state #(:state (task/state sid %))
+                  ;; The call runs past the close, without a file that the worker may not see.
+                  code "import time\ntime.sleep(3)\n"]
+              (try
+                (let [{:keys [id]} (task/start! sid {:name "extension_call" :listed? false}
+                                                #(do (worker/exec! k runtime/default-session code)
+                                                     {:state :done}))]
+                  (expect (eventually 30000 #(seq (worker/task-replies sandbox))))
+                  (pyx/close-session-contexts! sandbox)
+                  (expect (= :vis/python-extension-session-closed
+                             (try (worker/exec! k runtime/default-session "pass\n")
+                                  (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+                  (expect (worker/worker-live? k))
+                  (expect (eventually 10000 #(not= :running (state id))))
+                  (expect (= :done (state id)))
+                  (expect (eventually 10000 #(not (worker/worker-live? k)))))
+                (finally
+                  (worker/stop-worker! k)
+                  (task/sweep! sid :session-close)))))))
     (it "starts the contexts of active extensions with a context or a hook, before a call"
         (isolated
           (fn []

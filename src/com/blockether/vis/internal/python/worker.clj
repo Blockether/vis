@@ -1390,6 +1390,18 @@
                        (matching-replies peer #(contains? tasks (:task %))))))
         @workers))
 
+(defn task-replies
+  "The replies that Tasks still wait for from the trusted workers of sandbox `session`,
+   as `[task reply]` pairs. `task` is the `[session id]` of the Task."
+  [session]
+  (into [] (mapcat (fn [[key {:keys [peer]}]]
+                     (when (and peer (instance? TrustedExtensionWorker key) (= session (:session key)))
+                       (keep (fn [[id {:keys [task]}]]
+                               (when-let [reply (when task (get @(:pending peer) id))]
+                                 [task reply]))
+                             (get-in @(:rpc-state peer) [:outbound :active])))))
+        @workers))
+
 (defn- interrupt-request!
   "Interrupt the current worker for `session` without starting a replacement.
    Fail its host calls too, so a guest parked in one can unwind. The entire
