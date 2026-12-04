@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Sandbox: the gateway keeps up to 128 live sandboxes (`VIS_ENV_CACHE_MAX`). Before, the limit was 8, and a lead with many subagents lost each idle sandbox within one minute.
+
 ## [v0.9.2] - 2026-12-04
 
 ### Fixed

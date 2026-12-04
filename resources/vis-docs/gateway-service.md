@@ -284,7 +284,7 @@ Set these variables before the gateway starts:
 | --- | ---: | --- |
 | `VIS_GATEWAY_MAX_CONCURRENT_TURNS` | `50` | Turns that can run at once across all sessions |
 | `VIS_GATEWAY_EVENT_RING_MAX` | `2000` | Events per session for SSE replay |
-| `VIS_ENV_CACHE_MAX` | `8` | Idle session environments kept in memory |
+| `VIS_ENV_CACHE_MAX` | `128` | Idle session environments kept in memory |
 | `VIS_ENV_IDLE_TTL_MS` | `1800000` | Idle milliseconds before a session's Python sandbox stops |
 | `VIS_ENV_RSS_BUDGET_MB` | A third of RAM, at least `5120` and at most three quarters of RAM | Memory of the gateway and its sandboxes at which Vis stops idle sandboxes, least recently used first |
 

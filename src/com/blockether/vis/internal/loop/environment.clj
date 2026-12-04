@@ -1257,14 +1257,18 @@
   "Soft cap on resident session envs. After the TTL sweep, if the cache still
    exceeds this the reaper force-evicts the least-recently-active idle entries
    (still lock-guarded) until back under the cap. Override with
-   `VIS_ENV_CACHE_MAX`; <= 0 disables it. Default 8.
+   `VIS_ENV_CACHE_MAX`; <= 0 disables it. Default 128.
+
+   The cap counts busy and idle envs together. A lead with its subagents holds more
+   than 8 sandboxes, and a cap of 8 then stopped each idle sandbox on the next sweep.
+   A worker measured 60 to 120 MB, so `env-rss-budget-mb` bounds the memory first.
 
    A `delay`, never an eager read: `native-image` initializes this namespace at
    BUILD time, so a top-level `getenv` would ship the BUILDER's answer."
   (delay (or (some-> (System/getenv "VIS_ENV_CACHE_MAX")
                      str/trim
                      parse-long)
-             8)))
+             128)))
 
 (def ^:private env-reaper-interval-ms
   "How often the idle-env reaper wakes to sweep. Override with
