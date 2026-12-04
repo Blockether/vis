@@ -33,6 +33,9 @@ beforeEach(async () => {
   );
   await fixture.runtime.purgeCache();
 });
+function addPythonOptions(options) {
+  fixture.controls.manifest += `\n[tool.vis]\n${options}\n`;
+}
 function post(path, source = {}, headers = {}) {
   const token = (path === '/api/preview' ? 'preview' : 'submit') + '-' + ++serial;
   return fixture.runtime.dispatchFetch('https://center.example.com' + path, {
@@ -187,10 +190,8 @@ test.each(['/api/preview', '/api/submissions'])(
   '%s rejects official claims in tool.vis',
   async (path) => {
     for (const field of ['official', 'is_official', 'verified', 'badge']) {
-      fixture.controls.manifest = readFileSync(
-        'examples/vis-greeter/pyproject.toml',
-        'utf8',
-      ).replace('[tool.vis]', `[tool.vis]\n${field} = true`);
+      fixture.controls.manifest = readFileSync('examples/vis-greeter/pyproject.toml', 'utf8');
+      addPythonOptions(`${field} = true`);
       const response = await post(path, { revision: fixture.revision });
       expect(response.status).toBe(400);
       expect((await response.json()).error).toBe(
@@ -426,33 +427,13 @@ test.each([
   ['missing version', 'manifest', 'version = "1.0.0"', 'static project version'],
   ['missing Python requirement', 'manifest', 'requires-python = ">=3.12"', 'requires-python'],
   ['missing SDK dependency', 'manifest', /^dependencies\s*=.*$/m, 'dependencies'],
-  ['source paths are not an array', 'append', 'source_paths = false', 'source_paths'],
-  ['skills are not an array', 'append', 'skills = false', 'skills'],
-  [
-    'repeated skill directories',
-    'append',
-    'skills = ["skills/greeting", "skills/greeting"]',
-    'repeat',
-  ],
-  ['skills table without a path', 'append', 'skills = [{ settings = false }]', 'path'],
-  [
-    'skills table with an unknown key',
-    'append',
-    'skills = [{ path = "skills/greeting", hidden = true }]',
-    'accepts only path',
-  ],
-  [
-    'skills settings flag that is not true or false',
-    'append',
-    'skills = [{ path = "skills/greeting", settings = "no" }]',
-    'true or false',
-  ],
-  [
-    'skill directory repeated as a table',
-    'append',
-    'skills = ["skills/greeting", { path = "skills/greeting" }]',
-    'repeat',
-  ],
+  ['source paths are not an array', 'python-options', 'source_paths = false', 'source_paths'],
+  ['skills are not an array', 'skills', false, /Invalid vis-extension\.json at \/skills/],
+  ['repeated skill directories', 'skills', ['skills/greeting', 'skills/greeting'], /unique|repeat|duplicate/],
+  ['skills table without a path', 'skills', [{ settings: false }], /Invalid vis-extension\.json at \/skills/],
+  ['skills table with an unknown key', 'skills', [{ path: 'skills/greeting', hidden: true }], /Invalid vis-extension\.json at \/skills/],
+  ['skills settings flag that is not true or false', 'skills', [{ path: 'skills/greeting', settings: 'no' }], /Invalid vis-extension\.json at \/skills/],
+  ['skill directory repeated as a table', 'skills', ['skills/greeting', { path: 'skills/greeting' }], /repeats a skills directory/],
   [
     'missing entrypoint',
     'plugins/greeting',
@@ -483,23 +464,21 @@ test.each([
       const original = fixture.controls.manifest;
       fixture.controls.manifest = value === '[project' ? value : original.replace(value, '');
       expect(fixture.controls.manifest).not.toBe(original);
-    } else if (kind === 'append')
-      fixture.controls.manifest = fixture.controls.manifest.replace(
-        'category = "tools"',
-        value.startsWith('category') ? value : 'category = "tools"\n' + value,
-      );
-    else {
+    } else if (kind === 'python-options') {
+      addPythonOptions(value);
+    } else if (kind === 'skills') {
+      fixture.controls.contract.skills = value;
+    } else {
       fixture.controls.contents.set(kind, value);
-      if (kind.endsWith('/src')) fixture.controls.manifest += '\nsource_paths = ["src"]';
-      if (kind.includes('/skills/')) {
-        fixture.controls.manifest += '\nskills = ["skills/greeting"]';
-        fixture.controls.contract.skills = ['skills/greeting'];
-      }
+      if (kind.endsWith('/src')) addPythonOptions('source_paths = ["src"]');
+      if (kind.includes('/skills/')) fixture.controls.contract.skills = ['skills/greeting'];
     }
     for (const path of ['/api/preview', '/api/submissions']) {
       const response = await post(path, { revision: fixture.revision });
       expect(response.status).toBe(400);
-      expect((await response.json()).error).toContain(message);
+      const { error } = await response.json();
+      if (message instanceof RegExp) expect(error).toMatch(message);
+      else expect(error).toContain(message);
     }
     expect((await fixture.db.prepare('SELECT COUNT(*) AS n FROM submissions').first()).n).toBe(0);
   },
@@ -507,14 +486,17 @@ test.each([
 test.each([true, false])('Center reads display metadata from JSON with Python fields present: %s', async (present) => {
   fixture.controls.contract.description = 'Description from JSON.';
   fixture.controls.contract.category = 'workflows';
-  if (!present) fixture.controls.manifest = fixture.controls.manifest.replace(
-    /^(?:description = .*|\[tool\.vis\]|category = .*)\n/gm,
-    '',
-  );
+  if (present) {
+    fixture.controls.manifest += '\ndescription = "Description from TOML."\n';
+    addPythonOptions('category = "tools"\nskills = ["skills/not-in-json"]');
+  }
+  fixture.controls.contract.skills = [{ path: 'skills/greeting', settings: false }];
+  fixture.controls.contents.set('plugins/greeting/skills/greeting', [{ name: 'SKILL.md', type: 'file' }]);
   const response = await post('/api/preview');
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({
     description: 'Description from JSON.', category: 'workflows',
+    skills: ['skills/greeting'],
     manifest_url: expect.stringMatching(/vis-extension\.json$/),
   });
 });

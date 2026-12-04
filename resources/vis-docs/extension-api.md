@@ -75,8 +75,11 @@ unknown binding when the package loads.
 
 List parameters in their Python order. Set `"keyword_only": true` for Python parameters after `*`,
 whether required or optional. An optional parameter must have a JSON `default` that matches its
-Python default. Vis rejects parameter aliases, positional-only parameters, and variadic parameters
-in this mode.
+Python default. A JSON array can match a Python list or tuple. Vis rejects positional-only and
+variadic parameters in this mode.
+
+Use the canonical name in the Python handler. Callers can pass one name from `aliases` instead
+of the canonical name.
 
 Keep record classes and their annotations in Python. Vis checks the result data against `result`
 and keeps the record that a caller receives.

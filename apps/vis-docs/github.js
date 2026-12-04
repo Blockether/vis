@@ -107,7 +107,7 @@ function skillPath(entry) {
   return entry.path;
 }
 // The catalog checks portable display metadata; the SDK remains authoritative for PEP 440/508 and runtime compatibility.
-export function manifestMetadata(text) {
+export function manifestMetadata(text, { legacySkills = true } = {}) {
   assert(new TextEncoder().encode(text).length <= 128 * 1024, 'pyproject.toml exceeds 128 KiB.');
   let data;
   try {
@@ -149,7 +149,7 @@ export function manifestMetadata(text) {
     'tool.vis accepts category, source_paths and skills.',
   );
   const paths = v.source_paths ?? [],
-    skills = v.skills ?? [];
+    skills = legacySkills ? (v.skills ?? []) : [];
   assert(
     Array.isArray(paths) && paths.length <= 16,
     'source_paths must contain at most 16 relative directories.',
@@ -368,7 +368,9 @@ export async function inspectRepository(source, env, guard) {
       regular(entries, 'pyproject.toml') && regular(entries, python.entry),
       'pyproject.toml and extension.py must be files in the selected folder; set Project folder for a monorepo.',
     );
-    metadata = manifestMetadata(await textFile('pyproject.toml'));
+    metadata = manifestMetadata(await textFile('pyproject.toml'), {
+      legacySkills: contract.contract_version === 1,
+    });
     for (const key of ['name', 'version'])
       assert(contract[key] === metadata[key], `vis-extension.json ${key} must match pyproject.toml.`);
   } else {

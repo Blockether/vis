@@ -2838,6 +2838,28 @@ def respond(value: str) -> Reply:
                        (get-in (:result (echo kwargs))
                                ["__vis_attrs__" "items" 0 "__vis_attrs__" "value"]))))))))
   (it
+    "rebuilds the typed value of an alias before invoking the Python handler"
+    (let [manifest
+          (assoc-in (binding-descriptor "Return a value." "respond")
+                    ["tools" 0 "parameters"]
+                    [{"name" "value" "type" "object" "required" true
+                      "keyword_only" true "aliases" ["item"]}])
+
+          source
+          (str/replace bind-fixture-source
+                       "def respond(value: str) -> Reply:\n    return Reply([Entry(value), 'done'])"
+                       "def respond(*, value: Entry) -> Reply:\n    return Reply([Entry(value.value), 'done'])")]
+      (with-fresh-loaded
+        {"extension.py" source "vis-extension.json" (json-text manifest)}
+        (fn [loaded _]
+          (expect (= 0 (:failed loaded)) (pr-str (pyx/load-failures)))
+          (let [echo (symbol-fn (registered "vis-bind-fixture") 'echo)
+                kwargs (with-meta {"item" {"value" "Ada"}}
+                         {:com.blockether.vis.internal.python.host/keyword-arguments true})]
+            (expect (= "Ada"
+                       (get-in (:result (echo kwargs))
+                               ["__vis_attrs__" "items" 0 "__vis_attrs__" "value"]))))))))
+  (it
     "rejects missing, duplicate, unknown and mismatched Python bindings"
     (doseq
       [[source diagnostic]

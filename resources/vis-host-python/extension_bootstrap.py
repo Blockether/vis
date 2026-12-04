@@ -178,12 +178,12 @@ def __vis_bound_call__(cid, args_json, kwargs_json):
     loaded extension source (Blockether/vis#427).
     """
     fn = _vis_callables[cid]
+    args = __vis_unseal_host__(_vis_json.loads(args_json))
+    kwargs = __vis_unseal_host__(_vis_json.loads(kwargs_json))
+    if _vis_package is not None and (keywords := _vis_package.keyword_maps.get(cid)):
+        kwargs = keywords(args, kwargs)
     try:
-        args, kwargs = _vis_symbols._call_arguments(
-            fn,
-            __vis_unseal_host__(_vis_json.loads(args_json)),
-            __vis_unseal_host__(_vis_json.loads(kwargs_json)),
-        )
+        args, kwargs = _vis_symbols._call_arguments(fn, args, kwargs)
     except _vis_symbols._ArgumentMismatch as error:
         # Name the loaded source, so a caller can tell stale code from a bad value.
         source = globals().get("__vis_source_sha__") or "unknown"

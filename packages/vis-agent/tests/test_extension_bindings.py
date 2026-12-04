@@ -204,6 +204,114 @@ def test_legacy_declaration_projects_keyword_only_parameters():
     assert [row.get("keyword_only") for row in rows] == [None, True, True]
 
 
+def test_aliases_map_to_the_canonical_parameter_without_changing_help():
+    data = descriptor(
+        tools=[
+            tool(
+                parameters=[
+                    {
+                        "name": "text",
+                        "type": "string",
+                        "required": True,
+                        "aliases": ["value", "message"],
+                    }
+                ]
+            )
+        ]
+    )
+    ext = Extension(declaration=data)
+
+    @ext.tool
+    def echo(text):
+        return text
+
+    cat = Catalog(ext)
+    assert cat.help("echo").text.startswith("echo(text: str) -> str")
+    assert [row.name for row in cat.spec("echo").parameters] == ["text"]
+    _, callbacks = ext._declaration()
+    run = next(iter(callbacks.values()))
+    assert run(value="one") == "one"
+    assert run(message="two") == "two"
+    assert run(text="three") == "three"
+    for args, kwargs in [
+        ((), {"value": "one", "text": "two"}),
+        (("one",), {"value": "two"}),
+        ((), {"value": "one", "message": "two"}),
+    ]:
+        with pytest.raises(TypeError, match="echo.*alias.*text"):
+            run(*args, **kwargs)
+
+
+def test_signature_rejects_an_explicit_alias_even_if_the_parameter_count_differs():
+    ext = Extension(
+        declaration=descriptor(
+            tools=[
+                tool(
+                    parameters=[
+                        {
+                            "name": "text",
+                            "type": "string",
+                            "required": True,
+                            "aliases": ["value"],
+                        }
+                    ]
+                )
+            ]
+        )
+    )
+    with pytest.raises(
+        TypeError, match="echo.*'value' is an alias.*remove it; the SDK maps the alias"
+    ):
+        ext.tool(name="echo")(lambda text, *, value=None: text)
+
+
+@pytest.mark.parametrize(
+    "kind, declared, implementation, matches",
+    [
+        ("array", [], (), True),
+        ("array", [[1], {"parts": ["a", "b"]}], ([1], {"parts": ("a", "b")}), True),
+        ("array", [1], (True,), False),
+        ("array", [1], (1.0,), False),
+        ("array", ["a"], ("a", "b"), False),
+        ("object", {"parts": [1]}, {"parts": (1,)}, True),
+        ("object", {"parts": [1]}, {"parts": [1.0]}, False),
+        ("integer", 1, True, False),
+        ("integer", 1, 1.0, False),
+        ("number", 1, 1.0, True),
+        (["null", "number"], 1.0, 1, True),
+        ("number", 1, True, False),
+    ],
+)
+def test_defaults_compare_json_values(kind, declared, implementation, matches):
+    ext = Extension(
+        declaration=descriptor(
+            tools=[
+                tool(
+                    parameters=[
+                        {
+                            "name": "value",
+                            "type": kind,
+                            "required": False,
+                            "default": declared,
+                        }
+                    ]
+                )
+            ]
+        )
+    )
+
+    def echo(value=implementation):
+        return value
+
+    if matches:
+        ext.tool(echo)
+        _, callbacks = ext._declaration()
+        assert next(iter(callbacks.values()))() is implementation
+    else:
+        with pytest.raises(TypeError, match="echo.*default differs for 'value'"):
+            ext.tool(echo)
+
+
 def test_groups_resolve_only_declared_paths_and_keep_descriptors():
     data = descriptor(
         groups=[

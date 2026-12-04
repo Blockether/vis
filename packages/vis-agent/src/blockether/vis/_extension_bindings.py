@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
+from functools import wraps
 from hashlib import sha256
 from inspect import (
     Parameter,
@@ -31,6 +32,7 @@ from .activity import Activity
 
 JSON = dict[str, Any]
 _Site = tuple[str, str, str]
+_Keywords = Callable[[tuple[Any, ...] | list[Any], JSON], JSON]
 current: ContextVar[PackageBindings | None] = ContextVar(
     "vis.package_bindings", default=None
 )
@@ -129,10 +131,8 @@ def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
     parameters, signature = [], []
     for p in row["parameters"]:
         key, required = p["name"], p["required"]
-        if not key.isidentifier() or iskeyword(key) or p.get("aliases"):
-            raise ValueError(
-                f"Tool {name!r}: invalid Python parameter or alias for {key!r}"
-            )
+        if not key.isidentifier() or iskeyword(key):
+            raise ValueError(f"Tool {name!r}: invalid Python parameter {key!r}")
         if required == ("default" in p):
             raise ValueError(
                 f"Tool {name!r}: parameter {key!r} must have a default only if optional"
@@ -188,13 +188,22 @@ def _id(site: _Site) -> str:
     return "bind_" + sha256(json.dumps(site).encode()).hexdigest()
 
 
-def _json_default_matches(actual: Any, expected: Any) -> bool:
+def _json_default_matches(
+    actual: Any, expected: Any, *, is_number: bool = False
+) -> bool:
+    if type(expected) is list:
+        return (
+            type(actual) in (list, tuple)
+            and len(actual) == len(expected)
+            and all(
+                _json_default_matches(a, b)
+                for a, b in zip(actual, expected, strict=True)
+            )
+        )
+    if is_number and type(actual) in (int, float) and type(expected) in (int, float):
+        return actual == expected
     if type(actual) is not type(expected):
         return False
-    if type(expected) is list:
-        return len(actual) == len(expected) and all(
-            _json_default_matches(a, b) for a, b in zip(actual, expected, strict=True)
-        )
     if type(expected) is dict:
         return (
             all(type(key) is str for key in actual)
@@ -212,13 +221,21 @@ def _parameter_kind(row: JSON) -> _ParameterKind:
     )
 
 
-def _check_signature(name: str, fn: Callable[..., Any], rows: list[JSON]) -> None:
+def _check_signature(
+    name: str, fn: Callable[..., Any], rows: list[JSON], aliases: Mapping[str, str]
+) -> None:
     try:
         actual = tuple(_inert_signature(fn).parameters.values())
     except (TypeError, ValueError) as error:
         raise TypeError(
             f"Tool {name!r}: cannot inspect its signature: {error}"
         ) from None
+    for item in actual:
+        if item.name in aliases:
+            raise TypeError(
+                f"Tool {name!r}: parameter {item.name!r} is an alias for "
+                f"{aliases[item.name]!r}; remove it; the SDK maps the alias"
+            )
     if len(actual) != len(rows):
         raise TypeError(
             f"Tool {name!r}: signature does not match the declared parameter count"
@@ -234,10 +251,64 @@ def _check_signature(name: str, fn: Callable[..., Any], rows: list[JSON]) -> Non
             )
         if (item.default is Parameter.empty) != row["required"]:
             raise TypeError(f"Tool {name!r}: requiredness differs for {item.name!r}")
+        types = row["type"]
         if not row["required"] and not _json_default_matches(
-            item.default, row["default"]
+            item.default,
+            row["default"],
+            is_number=(
+                types == "number" if isinstance(types, str) else "number" in types
+            ),
         ):
             raise TypeError(f"Tool {name!r}: default differs for {item.name!r}")
+
+
+def _aliases(name: str, rows: list[JSON]) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    canonical = {row["name"] for row in rows}
+    for row in rows:
+        for alias in row.get("aliases", ()):
+            if alias in canonical or alias in aliases:
+                raise ValueError(
+                    f"Tool {name!r}: duplicate parameter or alias {alias!r}"
+                )
+            aliases[alias] = row["name"]
+    return aliases
+
+
+def _alias_keywords(
+    name: str, rows: list[JSON], aliases: Mapping[str, str]
+) -> _Keywords:
+    """Use canonical names before inspecting or invoking the handler."""
+    positions = {
+        row["name"]: i for i, row in enumerate(rows) if not row.get("keyword_only")
+    }
+
+    def keywords(args: tuple[Any, ...] | list[Any], kwargs: JSON) -> JSON:
+        if aliases.keys().isdisjoint(kwargs):
+            return kwargs
+        result = dict(kwargs)
+        for alias, canonical in aliases.items():
+            if alias not in kwargs:
+                continue
+            if canonical in result or positions.get(canonical, len(args)) < len(args):
+                raise TypeError(
+                    f"Tool {name!r}: alias {alias!r} and another value both supply "
+                    f"parameter {canonical!r}"
+                )
+            result[canonical] = result.pop(alias)
+        return result
+
+    return keywords
+
+
+def _wrap_aliases(fn: Callable[..., Any], keywords: _Keywords) -> Callable[..., Any]:
+    """Use the alias checks also when Python calls the binding without a host."""
+
+    @wraps(fn)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        return fn(*args, **keywords(args, kwargs))
+
+    return call
 
 
 def _member(obj: Any, path: str) -> tuple[Any, Any]:
@@ -279,6 +350,7 @@ class PackageBindings:
         self.slots: dict[_Site, str] = {}
         self.tools: dict[_Site, JSON] = {}
         self.callbacks: dict[str, Callable[..., Any]] = {}
+        self.keyword_maps: dict[str, _Keywords] = {}
         self.app_hooks: dict[str, Callable[..., Any]] = {}
         self.exposed: dict[str, object] = {}
         self.normalized = self._normalize(to_wire(self.declaration))
@@ -305,6 +377,10 @@ class PackageBindings:
             row.setdefault("handler", row["id"])
             row.setdefault("tag", "observation")
             row["contract"] = _contract(row, name, defs)
+            if aliases := _aliases(name, row["parameters"]):
+                self.keyword_maps[_id(("tool", name, "handler"))] = _alias_keywords(
+                    name, row["parameters"], aliases
+                )
             rewrite(row, "handler", "tool", name)
             self.tools["tool", name, "handler"] = row
 
@@ -385,11 +461,14 @@ class PackageBindings:
             _require_sync(fn, f"Python {kind} {name!r}")
             self.app_hooks["vis-json:" + cid] = fn
         if row := self.tools.get(site):
-            _check_signature(name, fn, row["parameters"])
+            rows = row["parameters"]
+            _check_signature(name, fn, rows, _aliases(name, rows))
             if activity is not None and activity.render is not None:
                 fn = activity_call(
                     fn, Activity(**row.get("activity", {}), render=activity.render)
                 )
+        if keywords := self.keyword_maps.get(cid):
+            fn = _wrap_aliases(fn, keywords)
         self.callbacks[cid] = fn
 
     def expose(self, name: str, obj: object) -> None:
