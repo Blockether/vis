@@ -1,4 +1,4 @@
-{:total 1457
+{:total 1167
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -36,7 +36,6 @@
   "packages/vis-contract/resources/vis-contract/fixtures/live-view-checks.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/sdk-legacy-v0.7.3.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/shell-handle.json" 2
-  "packages/vis-contract/resources/vis-contract/schema/config.json" 15
   "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 8
   "packages/vis-contract/resources/vis-contract/schema/gateway.json" 1
   "packages/vis-contract/resources/vis-contract/schema/runtime.json" 8
@@ -58,7 +57,6 @@
   "src/com/blockether/vis/internal/channel/form.clj" 2
   "src/com/blockether/vis/internal/channel/render.clj" 3
   "src/com/blockether/vis/internal/commandline.clj" 1
-  "src/com/blockether/vis/internal/config/core.clj" 7
   "src/com/blockether/vis/internal/config/runtime_settings.clj" 6
   "src/com/blockether/vis/internal/config/toggles.clj" 1
   "src/com/blockether/vis/internal/config/validation.clj" 1
@@ -75,7 +73,6 @@
   "src/com/blockether/vis/internal/decisions/openai.clj" 1
   "src/com/blockether/vis/internal/docs/core.clj" 4
   "src/com/blockether/vis/internal/docs/corpus.clj" 2
-  "src/com/blockether/vis/internal/doctor.clj" 11
   "src/com/blockether/vis/internal/extension/callbacks.clj" 6
   "src/com/blockether/vis/internal/extension/client.clj" 2
   "src/com/blockether/vis/internal/extension/core.clj" 96
@@ -117,25 +114,22 @@
   "src/com/blockether/vis/internal/gateway/resources.clj" 1
   "src/com/blockether/vis/internal/gateway/runtime.clj" 1
   "src/com/blockether/vis/internal/gateway/server.clj" 24
-  "src/com/blockether/vis/internal/gateway/server/evals.clj" 2
   "src/com/blockether/vis/internal/gateway/server/sdk.clj" 1
-  "src/com/blockether/vis/internal/gateway/server/sessions.clj" 10
-  "src/com/blockether/vis/internal/gateway/server/settings.clj" 9
   "src/com/blockether/vis/internal/gateway/state.clj" 29
   "src/com/blockether/vis/internal/gateway/stdio.clj" 1
   "src/com/blockether/vis/internal/gateway/transcript_export.clj" 2
   "src/com/blockether/vis/internal/gateway/web_push.clj" 1
-  "src/com/blockether/vis/internal/gateway/wiring.clj" 30
+  "src/com/blockether/vis/internal/gateway/wiring.clj" 3
   "src/com/blockether/vis/internal/loop.clj" 8
   "src/com/blockether/vis/internal/loop/compaction.clj" 5
-  "src/com/blockether/vis/internal/loop/environment.clj" 156
+  "src/com/blockether/vis/internal/loop/environment.clj" 154
   "src/com/blockether/vis/internal/loop/errors.clj" 12
   "src/com/blockether/vis/internal/loop/iteration.clj" 27
   "src/com/blockether/vis/internal/loop/router.clj" 6
   "src/com/blockether/vis/internal/loop/trajectory.clj" 1
   "src/com/blockether/vis/internal/loop/transcript.clj" 21
   "src/com/blockether/vis/internal/loop/turn.clj" 6
-  "src/com/blockether/vis/internal/main.clj" 230
+  "src/com/blockether/vis/internal/main.clj" 29
   "src/com/blockether/vis/internal/paths.clj" 2
   "src/com/blockether/vis/internal/persistance/codec.clj" 1
   "src/com/blockether/vis/internal/persistance/sqlite/aggregate_json.clj" 2
@@ -158,7 +152,6 @@
   "src/com/blockether/vis/internal/runtime/guest_ui.clj" 1
   "src/com/blockether/vis/internal/sandbox/egress_proxy.clj" 4
   "src/com/blockether/vis/internal/sandbox/jail.clj" 6
-  "src/com/blockether/vis/internal/sandbox/policy.clj" 6
   "src/com/blockether/vis/internal/sandbox/scoped_policy.clj" 1
   "src/com/blockether/vis/internal/sandbox/tls_mitm.clj" 1
   "src/com/blockether/vis/internal/session/agents.clj" 4
