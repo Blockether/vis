@@ -261,8 +261,8 @@ class PromptAudit:
         self, runtime: str | None = None, audience: str = "leader", interactive: bool | None = None
     ) -> PromptSnapshot:
         """The system prompt of one variant, each part with its owner and its status
-        against the audited baseline. `runtime` is `python` or `babashka`; absent
-        uses the runtime of this session."""
+        against the audited baseline. `runtime` is the id of a runtime that this
+        gateway has; absent uses the runtime of this session."""
         return _snapshot(_raw_prompt(runtime, audience, interactive), _read_baseline())
 
     def snapshots(self) -> tuple[PromptSnapshot, ...]:
