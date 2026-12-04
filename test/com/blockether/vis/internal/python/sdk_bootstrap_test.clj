@@ -67,6 +67,38 @@ bootstrap_checked = True
                          (expect (= 1 @updates))
                          (expect (= 1 @context-commands))))))))
 
+(defdescribe sandbox-discovery-bootstrap-failure-test
+             (it "installs later metadata when a guest table rejects its update"
+                 (let [exec! worker/exec!]
+                   (with-redefs [extension/sandbox-symbol-docs (constantly {'probe "A doc."})
+                                 extension/sandbox-symbol-signatures (constantly {'probe "probe()"})
+                                 extension/sandbox-symbol-keys (constantly {'probe "No keys."})
+                                 extension/sandbox-symbol-results (constantly {'probe "A result."})
+                                 worker/exec! (fn [key session code]
+                                                (if (re-find #"setdefault\('__vis_sigs__'.*\bprobe\b" code)
+                                                  (do (exec! key session (str "__vis_test_sigs__ = globals().get('__vis_sigs__', {})\n"
+                                                                              "__vis_sigs__ = 7"))
+                                                      (try (exec! key session code)
+                                                           (finally
+                                                             (exec! key session (str "__vis_sigs__ = __vis_test_sigs__\n"
+                                                                                     "del __vis_test_sigs__")))))
+                                                  (exec! key session code)))]
+                     (tpc/with-own [ctx {'probe (constantly nil)} nil {:worker? true}]
+                       (expect (= ["A doc." nil "No keys." "A result."]
+                                  (json/read-json
+                                    (worker/run ctx ctx
+                                                (str "[__vis_docs__.get('probe'), __vis_sigs__.get('probe'), "
+                                                     "__vis_keys__.get('probe'), __vis_results__.get('probe')]")))))))))
+             (it "keeps metadata collected before a host lookup fails"
+                 (let [later-lookups (atom 0)]
+                   (with-redefs [extension/sandbox-symbol-docs (constantly {'probe "A doc."})
+                                 extension/sandbox-symbol-signatures (fn [] (throw (ex-info "Lookup failed" {})))
+                                 extension/sandbox-symbol-keys (fn [] (swap! later-lookups inc) {})
+                                 extension/sandbox-symbol-results (fn [] (swap! later-lookups inc) {})]
+                     (tpc/with-own [ctx {'probe (constantly nil)} nil {:worker? true}]
+                       (expect (= "A doc." (json/read-json (worker/run ctx ctx "__vis_docs__.get('probe')"))))
+                       (expect (zero? @later-lookups)))))))
+
 (defdescribe sdk-bootstrap-test
              (it "loads the staged SDK ahead of an installed copy and preserves sibling packages"
                  (check-bootstrap! "test_staged_sdk_precedes_installed_copy(SDK_ROOT)"))

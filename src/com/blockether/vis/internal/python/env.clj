@@ -476,17 +476,16 @@
                 "    globals().setdefault('" dict-name
                 "', {}).setdefault(__vis_k__, __vis_v__)\n" "del __vis_k__, __vis_v__"))))
 
+(defn- update-json-python
+  [dict-name m]
+  (when (seq m)
+    (str "globals().setdefault('" dict-name "', {}).update(" (py-json-literal m) ")")))
+
 (defn- update-json!
-  "Overwrite keys in the guest metadata tables. Send one command for all nonempty tables."
-  ([session dict-name m]
-   (update-json! session [[dict-name m]]))
-  ([session tables]
-   (let [updates (keep (fn [[dict-name m]]
-                         (when (seq m)
-                           (str "globals().setdefault('" dict-name "', {}).update(" (py-json-literal m) ")")))
-                       tables)]
-     (when (seq updates)
-       (exec! session (str/join "\n" updates))))))
+  "Overwrite keys in one guest metadata table."
+  [session dict-name m]
+  (when-let [code (update-json-python dict-name m)]
+    (exec! session code)))
 
 (defn- keywordize-facts
   "The guest's JSON-keyed facts map with keyword keys, and its `:names` as strings."
@@ -1472,6 +1471,30 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
         (identical? stdin System/in) nil
         :else (slurp stdin)))
 
+(defn- install-binding-metadata!
+  "Send metadata in one command. A host error stops collection. A guest error in one
+   table does not stop updates to other tables."
+  [session custom-bindings]
+  (let [tables [["__vis_docs__" extension/sandbox-symbol-docs]
+                ["__vis_sigs__" extension/sandbox-symbol-signatures]
+                ["__vis_keys__" extension/sandbox-symbol-keys]
+                ["__vis_results__" extension/sandbox-symbol-results]]
+        updates (reduce (fn [updates [table lookup]]
+                          (try (let [metadata (lookup)
+                                     values (into {}
+                                                  (keep (fn [[sym _]]
+                                                          (when-let [text (get metadata sym)]
+                                                            [(sym->py-name sym) text])))
+                                                  custom-bindings)]
+                                 (if-let [code (update-json-python table values)]
+                                   (conj updates (str "try:\n    " code
+                                                      "\nexcept __import__('builtins').Exception:\n    pass"))
+                                   updates))
+                               (catch Throwable _ (reduced updates))))
+                        [] tables)]
+    (when (seq updates)
+      (exec! session (str/join "\n" updates)))))
+
 (defn create-python-context
   "Equip ONE session with the sandbox and answer
    `{:python-context :sandbox-ns :initial-ns-keys}`.
@@ -1578,18 +1601,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
       (set-python-binding! session sym val))
     ;; The contracts: description, signature, options vocabulary and raw result, keyed by
     ;; the same Python names the bindings above wired.
-    (try (let [by-py-name (fn [sym->text]
-                            (into {}
-                                  (keep (fn [[sym _]]
-                                          (when-let [d (get sym->text sym)]
-                                            [(sym->py-name sym) d])))
-                                  (or custom-bindings {})))]
-           (update-json! session
-                         [["__vis_docs__" (by-py-name (extension/sandbox-symbol-docs))]
-                          ["__vis_sigs__" (by-py-name (extension/sandbox-symbol-signatures))]
-                          ["__vis_keys__" (by-py-name (extension/sandbox-symbol-keys))]
-                          ["__vis_results__" (by-py-name (extension/sandbox-symbol-results))]]))
-         (catch Throwable _ nil))
+    (install-binding-metadata! session custom-bindings)
     ;; With the bash tools off the `bash` verb is simply not bound, and a
     ;; shell-shaped question would answer with silence — which reads as "no
     ;; process can be started in this product". It can; the toggle closes the
