@@ -13,6 +13,7 @@
 #   vis-agent-python/     the embedded CPython: cdylib + vendored interpreter
 #   vis-agent-native.build  the build stamp: version, commit, track, timestamp
 #   install-vis-agent     the installer, so a bundle can bootstrap itself
+#   vis-runtime-packages/  bundled runtime package directories
 #
 # The interpreter DIRECTORY is not optional. It is tens of megabytes, so
 # `clojure -T:build native` stages it beside the binary instead of embedding it
@@ -67,6 +68,9 @@ if [[ -n "$from_dir" ]]; then
         "'clojure -T:build native' writes it beside the image; without it nobody" \
         "can tell which commit an installed runtime came from."
   install -m 0644 "$from_dir/vis-agent-native.build" "$bundle/vis-agent-native.build"
+  if [[ -d "$from_dir/vis-runtime-packages" ]]; then
+    cp -R "$from_dir/vis-runtime-packages" "$bundle/vis-runtime-packages"
+  fi
 else
   [[ -x "$native" ]] || die "no native runtime at $native"
   native_dir="$(cd -P "$(dirname "$native")" && pwd)"
@@ -106,7 +110,9 @@ bytecode="$(find "$bundle/vis-agent-python" \( -name '*.pyc' -o -name __pycache_
   die "sidecar carries Python bytecode, such as $bytecode" \
       "Run pip with -B and --no-compile when the build installs packages into it."
 
-printf 'babashka\n' > "$bundle/vis-runtime-adapters"
+if [[ -z "$from_dir" ]]; then
+  "$repo_root/bin/stage-runtime-packages" "$bundle/vis-runtime-packages"
+fi
 
 tar -C "$bundle" -czf "$asset" .
 printf 'stage-release-bundle: %s (%s)\n' "$asset" "$(du -sh "$asset" | cut -f1)"

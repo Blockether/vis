@@ -56,8 +56,7 @@ For API keys, local models, and custom endpoints, read
 
 ## Choose the session runtime
 
-On the release or beta track, run `vis-agent update --runtimes babashka` before you start a Babashka
-session.
+On the release or beta track, run `vis-agent update` to install the bundled Babashka runtime.
 
 Run `vis-agent set runtime babashka` to set the machine default in `~/.vis/state.yml`. To see the
 current runtime and its source, run `vis-agent set runtime`. Without a `runtime` setting, Vis uses

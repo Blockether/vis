@@ -169,7 +169,7 @@ jobs:
         if: runner.os == 'macOS' || matrix.part == 'other'
         env:
           BABASHKA_PLATFORM: ${{ runner.os == 'macOS' && 'macos-arm64' || 'linux-x64' }}
-        run: bin/stage-babashka-package "$BABASHKA_PLATFORM" "target/vis-runtime-babashka-$BABASHKA_PLATFORM.tar.gz"
+        run: packages/vis-runtime-babashka/build-package --archive "$BABASHKA_PLATFORM" "target/vis-runtime-babashka-$BABASHKA_PLATFORM.tar.gz"
       - name: Test the Babashka runtime package
         if: runner.os == 'macOS' || matrix.part == 'other'
         env:

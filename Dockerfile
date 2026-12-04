@@ -199,12 +199,15 @@ RUN VIS_NATIVE_EXTRA_ARGS="-Duser.home=/home/vis ${VIS_NATIVE_EXTRA_ARGS}" \
 # `bin/release-native` drives exactly that, which is how an Apple-silicon Mac
 # builds the linux-arm64 asset natively, without qemu emulation. The layout
 # matches what `bin/vis-agent update` unpacks.
+RUN bin/stage-runtime-packages target/vis-runtime-packages
+
 FROM scratch AS native-export
 COPY --from=builder /build/target/vis /vis-agent-native
 COPY --from=builder /build/target/vis.build /vis-agent-native.build
 COPY --from=builder /build/target/vis-agent-python /vis-agent-python
 COPY --from=builder /build/bin/vis-agent /vis-agent
 COPY --from=builder /build/bin/install-vis-agent /install-vis-agent
+COPY --from=builder /build/target/vis-runtime-packages /vis-runtime-packages
 
 # ── Stage: model ─────────────────────────────────────────────────────────────
 # The Parakeet ASR model, published on the k2-fsa/sherpa-onnx `asr-models`

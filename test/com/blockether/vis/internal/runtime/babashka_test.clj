@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.runtime.babashka-test
   (:require [charred.api :as json]
             [clojure.java.io :as io]
+            [clojure.java.shell :as sh]
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
@@ -22,6 +23,7 @@
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.execution :as guest]
+            [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.python :as python]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -60,7 +62,7 @@
              (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
                (it "has the staged Babashka package for this host"
                    (expect (some? (package-file))
-                           "Run bin/stage-babashka-package before the Babashka tests."))))
+                           "Build the package with packages/vis-runtime-babashka/build-package --archive."))))
 
 (defn- router
   []
@@ -127,7 +129,7 @@
             db (.getPath (io/file dir "sessions.db"))
             contexts (atom [])
             sid (atom nil)
-            store (io/file dir "store")
+            package (io/file dir "runtimes" "babashka" babashka/version)
             policy jail/runtime-worker-policy]
 
         (binding [activation/*boot-view* (atom nil)
@@ -135,15 +137,15 @@
           (try
             (spit denied "blocked test text")
             (spit allowed "open test text")
-            (io/copy archive (io/file dir "babashka.tar.gz"))
-            (spit (io/file dir "catalog")
-                  (str "babashka "
-                       (util/sha256-hex (Files/readAllBytes (.toPath ^java.io.File archive)))
-                       "\n"))
-            (activation/activate! dir {"babashka" babashka/adapter} store)
+            (.mkdirs package)
+            (let [unpack (sh/sh "tar" "-xzf" (str archive) "-C" (str package))]
+              (expect (zero? (:exit unpack)) (:err unpack)))
+            (with-bindings {#'packages/*registry* (atom {})}
+              (with-redefs [paths/vis-home (constantly (str dir))]
+                (#'activation/load-boot-catalog!)))
             (expect (document/valid-json? "gateway"
-                                          "runtime_list"
-                                          (wire/->wire {:runtimes (runtime/descriptors)})))
+                                         "runtime_list"
+                                         (wire/->wire {:runtimes (runtime/descriptors)})))
             ;; Add a fixture rule at the jail compiler. The real OS must enforce it.
             (with-redefs [jail/runtime-worker-policy
                           (fn [base manifest authority]
@@ -237,8 +239,6 @@
                        (environment/dispose-environment! env))
                      (when @sid (checkpoint/delete-tree! (checkpoint/snapshot-dir @sid)))
                      (when @fork (checkpoint/delete-tree! (checkpoint/snapshot-dir @fork)))
-                     (when-let [ref (get-in @activation/*boot-view* [:active "babashka"])]
-                       (artifact/release! store ref))
                      (checkpoint/delete-tree! dir))))))))
 
 (defn- catalog!

@@ -303,11 +303,11 @@
                   (task/take-detach-notices! sid call)))))
 
 (defn- make-adapter
-  []
-  (let [installed (atom nil)]
+  [package-dir]
+  (let [installed (atom package-dir)]
     (reify
       runtime/ArtifactVariants
-      (new-variant [_ _] (make-adapter))
+      (new-variant [_ _] (make-adapter nil))
       runtime/SessionRuntime
       (descriptor [_]
         {:id "babashka"
@@ -399,4 +399,16 @@
                   :required ["code"]
                   :additionalProperties false}}))))
 
-(def adapter (make-adapter))
+(def adapter (make-adapter nil))
+
+(defn package-adapter
+  "Bind the session worker from a discovered package until it uses the common protocol."
+  [{:strs [id] :keys [runtime-dir]}]
+  (when (= id (:id (runtime/descriptor adapter)))
+    (let [dir (.toFile ^java.nio.file.Path runtime-dir)
+          worker (io/file dir "worker.clj")]
+      (when (and (.isFile worker)
+                 (not (Files/isSymbolicLink (.toPath worker)))
+                 (<= 1 (.length worker) 65536)
+                 (str/includes? (slurp worker) "\"capture_codec\""))
+        (make-adapter dir)))))

@@ -17,7 +17,7 @@
 (def ^:private release-inputs
   "The launcher and build scripts, the workflows and the version file that the test
    reads, and the test itself. Any `deps.edn` also counts, for the package build."
-  ["bin/" ".github/" "installer/" "build.clj" "VIS_VERSION"
+  ["bin/" ".github/" "installer/" "packages/vis-runtime-" "Dockerfile" "build.clj" "VIS_VERSION"
    "test/com/blockether/vis/release_bundle_test.clj"])
 
 (defn- git-lines

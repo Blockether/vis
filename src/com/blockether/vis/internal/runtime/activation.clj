@@ -1,5 +1,5 @@
 (ns com.blockether.vis.internal.runtime.activation
-  "Claim and bind the guest catalog of this process's immutable release view."
+  "Bind the runtime packages discovered at process start."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.paths :as paths]
@@ -84,7 +84,7 @@
   [id digest]
   (locking *boot-view*
     (let [{:keys [store compiled active variants]} @*boot-view*
-          adapter (get compiled id)]
+          adapter (or (get compiled id) (runtime/adapter {:runtime-id id}))]
       (or (when (= digest (get-in active [id :digest])) (get active id))
           (get variants [id digest])
           (when (satisfies? runtime/ArtifactVariants adapter)
@@ -118,12 +118,17 @@
   (when digest (artifact/pin! (:store @*boot-view*) ref))
   digest)
 
-(defn- load-boot-catalog!
-  []
-  (let [store (io/file (paths/vis-home) "runtimes")]
-    (when (.exists store) (packages/discover! store))
-    (activate! (System/getenv "VIS_RUNTIME_PACKAGE_DIR") {"babashka" babashka/adapter})))
-
+(defn- load-boot-catalog! []
+  (locking *boot-view*
+    (or @*boot-view*
+        (let [root (io/file (paths/vis-home) "runtimes")
+              descriptors (when (.exists root) (packages/discover! root))]
+          (doseq [descriptor descriptors]
+            ;; Remove this bridge when the session worker uses the common protocol.
+            (if-let [adapter (babashka/package-adapter descriptor)]
+              (runtime/register! adapter)
+              (register-package-adapter! nil (get descriptor "id"))))
+          (reset! *boot-view* {:store (artifact/root) :variants {}})))))
 (def ^:private boot-catalog (delay (load-boot-catalog!)))
 
 (defn activate-boot-catalog! [] @boot-catalog)

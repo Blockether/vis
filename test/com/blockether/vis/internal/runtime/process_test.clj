@@ -2,7 +2,9 @@
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
             [com.blockether.svar.core :as svar]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
@@ -64,6 +66,24 @@
 
 (defdescribe
   session-worker
+  (it "discovers both roles of a bundled package and registers its session adapter"
+      (when-not (fs/windows?)
+        (let [home (fs/create-temp-dir {:prefix "vis-boot-packages-"})
+              dir (fs/path home "runtimes" "toy" "1.0.0")]
+          (try
+            (fs/create-dirs dir)
+            (fs/copy-tree *root* dir {:replace-existing true})
+            (spit (fs/file dir "vis-runtime.json")
+                  (wire/json-str (-> toy/descriptor
+                                     (assoc "roles" ["session" "extension"])
+                                     (assoc-in ["commands" "package"] ["jre/bin/java"])
+                                     (assoc-in ["commands" "extension"] ["jre/bin/java"]))))
+            (with-redefs [paths/vis-home (constantly (str home))]
+              (#'activation/load-boot-catalog!)
+              (expect (= ["session" "extension"] (get (packages/descriptor "toy") "roles")))
+              (expect (= "toy" (:id (runtime/descriptor
+                                       (:adapter (activation/session-binding! "toy" nil)))))))
+            (finally (fs/delete-tree home))))))
   (it "resolves a registered session package and uses its tool and prompt text"
       (when-not (fs/windows?)
         (with-worker (fn [adapter environment context]

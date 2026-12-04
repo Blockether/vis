@@ -298,14 +298,11 @@ jobs:
         env:
           VIS_NATIVE_BIN: ${{ matrix.bin }}
         run: clojure -M:test-native --namespace com.blockether.vis.native-speech-startup-test
-      - name: Stage Babashka for the native session test
-        env:
-          BABASHKA_PLATFORM: ${{ matrix.platform }}
-        run: bin/stage-babashka-package "$BABASHKA_PLATFORM" "target/vis-runtime-babashka-$BABASHKA_PLATFORM.tar.gz"
       - name: Test the native binaries
         shell: bash
         env:
           VIS_REQUIRE_BABASHKA_E2E: '1'
+          VIS_NATIVE_RELEASE_BUNDLE: target/release-bundle
           VIS_NATIVE_BIN: ${{ matrix.bin }}
           VIS_TUI_NATIVE_BIN: target/tui-release-bundle/vis-tui
         run: clojure -M:test-native
@@ -349,35 +346,6 @@ jobs:
           set -euo pipefail
           gh release upload "$RELEASE_TAG" "$VIS_ASSET" "$VIS_TUI_ASSET" \
             --repo "$GITHUB_REPOSITORY" --clobber
-
-  # Build the same self-contained package for each upstream binary.
-  babashka:
-    name: Babashka package / ${{ matrix.platform }}
-    if: inputs.only == 'all' || inputs.only == ''
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macos-arm64, macos-x64, linux-arm64, linux-x64, windows-x64]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - name: Build the verified Babashka package
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: bin/stage-babashka-package "$PLATFORM" "vis-runtime-babashka-$PLATFORM.tar.gz"
-      - uses: ./.github/actions/require-draft-release
-        if: startsWith(inputs.tag || github.ref_name, 'v') || startsWith(inputs.tag || github.ref_name, 'beta-')
-        with:
-          tag: ${{ inputs.tag || github.ref_name }}
-      - name: Attach the runtime package to the draft
-        if: startsWith(inputs.tag || github.ref_name, 'v') || startsWith(inputs.tag || github.ref_name, 'beta-')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-          PLATFORM: ${{ matrix.platform }}
-        run: gh release upload "$RELEASE_TAG" "vis-runtime-babashka-$PLATFORM.tar.gz" --repo "$GITHUB_REPOSITORY" --clobber
 
   # ── Web app ────────────────────────────────────────────────────────────────
   # The Companion's static web build, served by the gateway for `vis-agent web`.
@@ -653,12 +621,11 @@ jobs:
           HOME="$VIS_MACOS_SIGNING_HOME" bin/sign-macos-release \
             --entitlements bin/vis-tui-macos.entitlements \
             --notarize-only apps/vis-tui/target/vis-tui apps/vis-tui/target/libjsound.dylib
-      - name: Stage Babashka for the native session test
-        run: bin/stage-babashka-package macos-arm64 target/vis-runtime-babashka-macos-arm64.tar.gz
       - name: Test the native binaries
         shell: bash
         env:
           VIS_REQUIRE_BABASHKA_E2E: '1'
+          VIS_NATIVE_RELEASE_BUNDLE: target/release-bundle
           VIS_NATIVE_BIN: target/vis
           VIS_TUI_NATIVE_BIN: target/tui-release-bundle/vis-tui
         run: clojure -M:test-native

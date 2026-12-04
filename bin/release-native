@@ -311,7 +311,7 @@ require_usable_platform() {
 # supported in remote mode") after the whole build has already run. Building the
 # stage as an image and copying the bundle out of a created — never started —
 # container works remotely and locally alike, so podman always takes this path.
-# The scratch stage's entire filesystem is exactly the four entries
+# The scratch stage's filesystem contains the entries
 # stage-release-bundle expects.
 podman_export() {
   local platform="$1" graal_arch="$2" out="$3"
@@ -327,7 +327,7 @@ podman_export() {
   ctr="$(eng create --platform "$platform" "$image" /vis-agent)" || \
     die "podman could not create a container from $image"
   for entry in vis-agent vis-agent-native vis-agent-native.build install-vis-agent \
-               vis-agent-python; do
+               vis-agent-python vis-runtime-packages; do
     eng cp "$ctr:/$entry" "$out/$entry" || {
       eng rm -f "$ctr" >/dev/null 2>&1 || true
       die "podman cp failed for /$entry out of $image"

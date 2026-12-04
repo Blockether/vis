@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Stage each bundled runtime with its own build script.
+set -euo pipefail
+[[ $# == 1 ]] || { echo "Usage: stage-runtime-packages OUTPUT-DIR" >&2; exit 2; }
+root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+case "$(uname -s)" in
+  Darwin) os=macos ;;
+  Linux) os=linux ;;
+  *) echo "Unsupported operating system" >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  arm64|aarch64) arch=arm64 ;;
+  x86_64) arch=x64 ;;
+  *) echo "Unsupported processor" >&2; exit 1 ;;
+esac
+mkdir -p "$1"
+for recipe in "$root"/packages/vis-runtime-*/build-package; do
+  [[ -f "$recipe" ]] || continue
+  package="${recipe%/build-package}"
+  output="$1/${package##*/vis-runtime-}"
+  "$recipe" "$os-$arch" "$output"
+  [[ -s "$output/vis-runtime.json" ]] || { echo "$output has no vis-runtime.json" >&2; exit 1; }
+done

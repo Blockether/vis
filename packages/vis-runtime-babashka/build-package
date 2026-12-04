@@ -2,9 +2,12 @@
 # Build one Vis runtime package from the pinned Babashka release.
 set -euo pipefail
 
-platform="${1:?usage: stage-babashka-package PLATFORM OUTPUT}"
-output="${2:?usage: stage-babashka-package PLATFORM OUTPUT}"
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../packages/vis-runtime-babashka" && pwd)"
+archive=0
+if [[ "${1:-}" == --archive ]]; then archive=1; shift; fi
+[[ $# == 2 ]] || { echo "Usage: build-package [--archive] PLATFORM OUTPUT" >&2; exit 2; }
+platform="$1"
+output="$2"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 read -r version license_digest < "$root/release.lock"
 read -r _ suffix digest <<< "$(awk -v platform="$platform" '$1 == platform { print }' "$root/release.lock")"
 [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "No Babashka pin for $platform" >&2; exit 1; }
@@ -32,5 +35,10 @@ chmod 0755 "$scratch/package/$exe"
 cp "$root/worker.clj" "$root/vis.clj" "$root/bb.edn" "$root/package_tool.clj" \
    "$root/vis-runtime.json" "$root/extension_worker.clj" "$root/extension_bindings.clj" \
    "$root/extension_sdk.bb" "$root/extension_ui.bb" "$scratch/package/"
-COPYFILE_DISABLE=1 tar -C "$scratch/package" -czf "$output" "$exe" LICENSE worker.clj vis.clj \
-  bb.edn package_tool.clj vis-runtime.json extension_worker.clj extension_bindings.clj extension_sdk.bb extension_ui.bb
+if (( archive )); then
+  COPYFILE_DISABLE=1 tar -C "$scratch/package" -czf "$output" "$exe" LICENSE worker.clj vis.clj \
+    bb.edn package_tool.clj vis-runtime.json extension_worker.clj extension_bindings.clj extension_sdk.bb extension_ui.bb
+else
+  mkdir "$output"
+  cp -pR "$scratch/package/." "$output/"
+fi

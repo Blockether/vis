@@ -48,7 +48,7 @@ No JDK or Clojure installation is required.
                    The default is tui,web, or the selection of an earlier install.
                    Use none for only the command line. desktop also downloads
                    the desktop app now; else vis-agent desktop gets it on first use.
-  --runtimes LIST    python (default), or babashka to add Babashka to Python.
+  --runtimes LIST    all bundled runtime packages (default), none, or runtime IDs.
 The vis-agent command and every release archive must match the SHA256SUMS
 of their release. A release without SHA256SUMS is installed with a warning.
 Environment overrides:

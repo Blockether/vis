@@ -1226,9 +1226,13 @@
                (expect (str/includes? output "bytecode") output)
                (expect (not (.isFile asset)) "no asset may survive a rejected bundle"))
              (delete-tree! (.getParentFile pyc)))
+           (let [descriptor (io/file from-dir "vis-runtime-packages/example/vis-runtime.json")]
+             (io/make-parents descriptor)
+             (spit descriptor "{\"id\":\"sample\",\"version\":\"1.2.3\"}"))
            (let [{:keys [exit output]} (stage!)]
              (expect (= 0 exit) output)
              (expect (.isFile asset) output)
+             (expect (.isFile (io/file bundle-dir "vis-runtime-packages/example/vis-runtime.json")))
              (expect (= "stdlib\n" (slurp (io/file bundle-dir "vis-agent-python/python/marker"))))
              (expect (= stamp (slurp (io/file bundle-dir "vis-agent-native.build"))))
              (expect (= "# SDK payload\n"
@@ -2534,11 +2538,6 @@
                       :state "uploaded"
                       :digest digest}))
               (conj {:name "vis-web.tar.gz" :size 123 :state "uploaded" :digest digest})
-              (into (for [platform ["linux-x64" "linux-arm64" "macos-arm64" "macos-x64" "windows-x64"]]
-                      {:name (str "vis-runtime-babashka-" platform ".tar.gz")
-                       :size 123
-                       :state "uploaded"
-                       :digest digest}))
               (into installers)
               (into (for [name ["install-vis-agent" "vis-agent"]]
                       {:name name :size 123 :state "uploaded" :digest digest})))
@@ -4792,9 +4791,7 @@
           (str
             "import runpy\n" "m = runpy.run_path('bin/verify-release-assets.py')\n"
             "tag = 'v9.8.7'\n" "names = m['required_assets'](tag)\n"
-            "assert len(names) == 22, names\n" "assert 'vis-web.tar.gz' in names, names\n"
-            "assert {n for n in names if n.startswith('vis-runtime-babashka-')} == "
-            "{f'vis-runtime-babashka-{p}.tar.gz' for p in ['linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64']}\n"
+            "assert len(names) == 17, names\n" "assert 'vis-web.tar.gz' in names, names\n"
             "windows = 'vis-companion-9.8.7-windows-x64.msi'\n" "assert windows in names, names\n"
             "release = {'tag_name': tag, 'draft': True, 'prerelease': False, 'assets': "
             "[{'name': n, 'size': 42, 'state': 'uploaded'} for n in names]}\n"
@@ -5467,18 +5464,49 @@
                                                        "export PATH=\"$HOME/.local/bin:$PATH\"")
                                         (slurp profile))))))
 
+(defdescribe bundled-runtime-store-test
+  (it "installs a bundled runtime by its descriptor, not by its bundle directory name"
+      (let [root (.toFile (Files/createTempDirectory "vis-runtime-copy-" (make-array FileAttribute 0)))
+            bundle (io/file root "bundle")
+            launcher (io/file bundle "vis-agent")
+            home (io/file root "home")
+            package (io/file bundle "vis-runtime-packages/different-name")
+            installed (io/file home "runtimes/sample/1.2.3")
+            env {"HOME" root "VIS_HOME" home}
+            run #(run-bash ["bash" (.getAbsolutePath launcher) "--version"] env)]
+        (try
+          (.mkdirs package)
+          (io/copy (io/file "bin/vis-agent") launcher)
+          (write-executable! (io/file bundle "vis-agent-native") "#!/bin/sh\nprintf 'engine\\n'\n")
+          (spit (io/file package "vis-runtime.json") "{\"id\":\"sample\",\"version\":\"1.2.3\"}")
+          (write-executable! (io/file package "run") "#!/bin/sh\nexit 0\n")
+          (let [{:keys [exit output]} (run)]
+            (expect (= 0 exit) output)
+            (expect (.canExecute (io/file installed "run")))
+            (expect (= (slurp (io/file package "vis-runtime.json"))
+                       (slurp (io/file installed "vis-runtime.json")))))
+          (spit (io/file installed "marker") "keep")
+          (let [{:keys [exit output]} (run)]
+            (expect (= 0 exit) output)
+            (expect (= "keep" (slurp (io/file installed "marker")))))
+          (spit (io/file package "vis-runtime.json") "{\"id\":\"sample\",\"version\":\"../../oops\"}")
+          (let [{:keys [exit output]} (run)]
+            (expect (not= 0 exit) output)
+            (expect (str/includes? output "invalid runtime package identity") output))
+          (finally (delete-tree! root))))))
+
 (defdescribe runtime-selection-option
-  (it "documents the Python default and refuses packages outside the release catalog"
+  (it "documents bundled packages and refuses invalid or unsupported selections"
       (let [dir (.toFile (Files/createTempDirectory "vis-runtime-selection-" (make-array FileAttribute 0)))
             run #(run-bash (into ["bash" "bin/vis-agent" "update"] %)
                            {"HOME" dir "VIS_HOME" (io/file dir ".vis")})]
         (try
           (let [{:keys [exit output]} (run ["--help"])]
             (expect (zero? exit) output)
-            (expect (str/includes? output "python (default), or babashka")))
-          (doseq [[args message] [[["--runtimes=python,javascript"] "unknown runtime list"]
+            (expect (str/includes? output "all bundled runtime packages (default)")))
+          (doseq [[args message] [[["--runtimes=foo,../invalid"] "invalid runtime list"]
                                   [["--runtimes" "babashka" "--track" "dev"]
-                                   "optional runtime packages require a native release"]]]
+                                   "runtime packages require a native release"]]]
             (let [{:keys [exit output]} (run args)]
               (expect (not (zero? exit)) output)
               (expect (str/includes? output message) output)))
