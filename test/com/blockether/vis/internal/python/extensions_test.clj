@@ -3391,7 +3391,7 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                     python-host/*guest-thread?*
                     (boolean guest?)]
 
-            (#'pyx/host-request "watch" nil frame)))
+            (pyx/sdk-request! "watch" nil frame)))
 
         refusal
         (fn [reply]
@@ -3503,11 +3503,11 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                                         {:status 201 :headers {} :content ""}))
           (try (binding [extension/*current-environment*
                          {:session-id own :db-info store :workspace/root root}]
-                 (#'pyx/host-request "watch" nil {"method" "POST" "route" "/v1/sessions"})
+                 (pyx/sdk-request! "watch" nil {"method" "POST" "route" "/v1/sessions"})
                  (expect (= {"root" root} (first @seen)))
                  (expect (= {"kind" "extension" "extension" "watch" "session_id" own}
                             (:vis.host/origin (second @seen))))
-                 (#'pyx/host-request
+                 (pyx/sdk-request!
                   "watch"
                   nil
                   {"method" "POST" "route" "/v1/sessions" "body" {"root" "/elsewhere"}})

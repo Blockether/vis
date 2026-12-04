@@ -41,6 +41,18 @@
       }
     },
     {
+      "definition": "activity-publish_service",
+      "value": {"payload": {"headline": "Working", "summary": "Read files", "content": []}, "result": true}
+    },
+    {
+      "definition": "bus-subscribe_service",
+      "value": {"payload": {"op": "poll", "id": "subscription", "wait_ms": 50}, "result": {"signal": null}}
+    },
+    {
+      "definition": "input-cancel_service",
+      "value": {"payload": {"op": "cancel", "id": "request"}, "result": {"is_cancelled": true}}
+    },
+    {
       "definition": "grant_service",
       "value": {
         "payload": [{"path": "~/.m2", "mode": "read", "reason": "Read installed dependencies."}],
@@ -61,6 +73,14 @@
     {
       "definition": "state-set_service",
       "value": {"payload": {"key": "visits"}, "result": null}
+    },
+    {
+      "definition": "gateway-request_service",
+      "value": {"payload": {"method": "POST", "route": "/v1/sessions", "session_id": "spoof"}, "result": {"status": 200, "headers": {}, "content": ""}}
+    },
+    {
+      "definition": "input-cancel_service",
+      "value": {"payload": {"op": "cancel", "id": "request", "session_id": "spoof"}, "result": {"is_cancelled": true}}
     },
     {
       "definition": "ask-form_service",

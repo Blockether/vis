@@ -122,6 +122,111 @@
   [op payload]
   (speech-value (call! :speech [(name op) payload])))
 
+(defn publish-activity!
+  "Replace the presentation on the current Activity row. Returns false outside an observed call."
+  [presentation]
+  (call! :activity-publish presentation))
+
+(defn calling-provider
+  "Return the provider that made this tool call, or nil if no model called it."
+  []
+  (call! :context-provider nil))
+
+(defn detached?
+  "Return true when the current Task is detached from its caller."
+  []
+  (call! :context-detached nil))
+
+(defn bus-publish!
+  "Publish JSON data on a topic in :session or :global scope. Return the number of subscribers."
+  ([topic data] (bus-publish! topic data :session))
+  ([topic data scope]
+   (get (call! :bus-publish {:topic topic :data data :scope scope}) "delivered")))
+
+(defn bus-subscribe!
+  "Open a pollable stream for a topic pattern. Scope defaults to :session; use :global or nil for both."
+  ([pattern] (bus-subscribe! pattern :session))
+  ([pattern scope]
+   (get (call! :bus-subscribe
+               (cond-> {:op :open :pattern pattern}
+                 scope
+                 (assoc :scope scope)))
+        "id")))
+
+(defn bus-poll!
+  "Read the next signal from a subscription. Wait at most wait-ms, or return nil."
+  ([id] (bus-poll! id 0))
+  ([id wait-ms]
+   (when-let [signal (get (call! :bus-subscribe {:op :poll :id id :wait-ms wait-ms}) "signal")]
+     {:topic (get signal "topic")
+      :scope (keyword (get signal "scope"))
+      :data (get signal "data")
+      :published-at-ms (get signal "published_at_ms")})))
+
+(defn bus-close!
+  "Close a subscription that this worker opened in this session."
+  [id]
+  (get (call! :bus-subscribe {:op :close :id id}) "is_closed"))
+
+(defn gateway-request!
+  "Call an extension SDK route with a method and a literal path. Options are :query
+   (an encoded query string without '?'), :body (JSON data), or :content (bytes).
+   Return :status, :headers, and :content (response bytes), including on HTTP errors."
+  ([method route] (gateway-request! method route {}))
+  ([method route opts]
+   (let [frame
+         (cond-> (assoc opts
+                   :method (name method)
+                   :route route)
+           (:content opts)
+           (update :content #(.encodeToString (Base64/getEncoder) ^bytes %)))
+
+         row
+         (call! :gateway-request frame)]
+
+     {:status (get row "status")
+      :headers (get row "headers")
+      :content (.decode (Base64/getDecoder) ^String (get row "content"))})))
+
+(defn list-models!
+  "Read the gateway model catalog. Filter by :provider or :is-available."
+  ([] (list-models! {}))
+  ([opts] (speech-value (call! :model-list opts))))
+
+(defn- job-events
+  [poll previous]
+  (lazy-seq (let [job (loop []
+
+                        (let [snapshot (speech-value (poll))]
+                          (if (= snapshot previous) (do (Thread/sleep 150) (recur)) snapshot)))]
+              (cons job (when-not (:is-done job) (job-events poll job))))))
+
+(defn speech-events
+  "Return a lazy sequence of changed synthesis job snapshots through completion.
+   Read the sequence on the tool thread; it uses the job's current state, not a replay log."
+  [job-id]
+  (job-events #(call! :speech-events {:job-id job-id}) nil))
+
+(defn transcription-events
+  "Return a lazy sequence of changed transcription job snapshots through completion."
+  [job-id]
+  (job-events #(call! :speech-transcription-events {:job-id job-id}) nil))
+
+(defn speech-model!
+  "Read the state of a speech model. Set :prepare true to start preparing the model."
+  ([] (speech-model! {}))
+  ([opts] (speech-value (call! :speech-model opts))))
+
+(defn voice-sample!
+  "Read the audio sample for a voice. Give an optional engine ID. Returns bytes."
+  ([voice-id] (voice-sample! voice-id nil))
+  ([voice-id engine]
+   (let [row (call! :voice-sample
+                    (cond-> {:voice-id voice-id}
+                      engine
+                      (assoc :engine engine)))]
+     (.decode (Base64/getDecoder) ^String (get row "base64")))))
+
 (defn notify!
   "Send a session notice. Options include :level, :title, and :duration-ms."
   ([text] (notify! text {}))
@@ -187,16 +292,36 @@
                                [(name k) v]))
                         values)}))
 
+(defn- input-answer
+  [row]
+  (when row
+    {:is-submitted (get row "is_submitted")
+     :reason (keyword (get row "reason"))
+     :request-id (get row "request_id")
+     :values (get row "values")}))
+
+(defn start-input!
+  "Open a form without waiting and return its handle. Takes the options of ask-form!."
+  [opts]
+  (get (call! :input-cancel {:op :open :request opts}) "id"))
+
+(defn poll-input!
+  "Take the answer to an open form, or return nil. Use wait-ms to wait for an answer.
+   A finished answer can only be taken once."
+  ([id] (poll-input! id 0))
+  ([id wait-ms] (input-answer (call! :input-cancel {:op :poll :id id :wait-ms wait-ms}))))
+
+(defn cancel-input!
+  "Cancel a dismissable form opened by this worker in the current session."
+  [id]
+  (get (call! :input-cancel {:op :cancel :id id}) "is_cancelled"))
+
 (defn ask-form!
   "Ask the caller to fill a form. Give :title and :nodes, and optional :timeout-ms.
    Returns :is-submitted, :reason, :request-id and :values. Field IDs stay strings.
    Password and one-time code fields return secret handles, not plaintext."
   [opts]
-  (let [row (call! :ask-form opts)]
-    {:is-submitted (get row "is_submitted")
-     :reason (keyword (get row "reason"))
-     :request-id (get row "request_id")
-     :values (get row "values")}))
+  (input-answer (call! :ask-form opts)))
 
 (defn reveal-secret
   "Read the plaintext behind an opaque handle, or nil if it is gone. Do not log it."
@@ -252,7 +377,7 @@
 
 (defn call-tool!
   "Call an active tool in the current session by symbol or name, with args and optional options.
-   Returns its wire value. A tool cannot call back into a worker that is waiting for it."
+   Returns its wire value. Calls can nest, up to the worker call depth limit."
   ([tool args] (call-tool! tool args {}))
   ([tool args opts]
    (call! :tool-call [(if (keyword? tool) (subs (str tool) 1) (str tool)) args opts])))

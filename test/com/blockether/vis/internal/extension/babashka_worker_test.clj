@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.bus :as bus]
             [com.blockether.vis.internal.channel.events :as events]
             [com.blockether.vis.internal.channel.slash :as slash]
             [com.blockether.vis.internal.config.core :as config]
@@ -23,13 +24,14 @@
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around-each defdescribe expect it]])
   (:import [java.io File]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
-           [java.util Arrays]))
+           [java.util Arrays Base64]))
 
 (def ^:private greeter (io/file "test/resources/extensions/babashka-v1"))
 
@@ -1050,10 +1052,12 @@
           (let [entry (register!)]
             (expect (= {"count" 2 "visited" false} (worker/invoke! entry env "greet" ["read"])))
             (expect (= {"count" 2 "keys" []} (worker/invoke! entry env "greet" ["remove"]))))))
-    (it "dispatches active tools and refuses a call back into the same worker"
+    (it "dispatches active tools, including nested calls into the same worker"
         (set-tool! identity
                    (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [name] (vis/call-tool! name [\"Ada\"]))"))
+                        " (defn greet [name] (case name" "   \"Ada\" name"
+                        "   \"recurse\" (vis/call-tool! \"greeter/greet\" [\"recurse\"])"
+                        "   (str \"Nested: \" (vis/call-tool! name [\"Ada\"]))))"))
         (let [entry
               (register!)
 
@@ -1073,9 +1077,251 @@
               invoke
               #(worker/invoke! entry env "greet" [%])]
 
-          (expect (= "Hello, Ada" (invoke "local/greet")))
+          (expect (= "Nested: Hello, Ada" (invoke "local/greet")))
           (expect (str/includes? (ex-message (error-of #(invoke "local/absent"))) "no active tool"))
-          (expect (str/includes? (ex-message (error-of #(invoke "greeter/greet"))) "cannot wait"))))
+          (expect (str/includes? (ex-message (error-of #(invoke "recurse"))) "call depth limit"))
+          (expect (= "Nested: Ada" (invoke "greeter/greet")))))
+    (it
+      "publishes directly into the active Activity and reads provider and detached context"
+      (set-tool!
+        #(assoc-in % ["tools" 0 "result"] {"type" "object"})
+        (str
+          "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (defn greet [name]"
+          "   {:published (vis/publish-activity! {:headline name :summary \"Working\" :content []})"
+          "    :provider (vis/calling-provider) :detached (vis/detached?)})"))
+      (let [entry
+            (register!)
+
+            updates
+            (atom [])
+
+            env
+            {}]
+
+        (expect (= {"published" false "provider" nil "detached" false}
+                   (worker/invoke! entry env "greet" ["Ada"])))
+        (binding [extension/*activity-content-sink*
+                  #(swap! updates conj %)
+
+                  extension/*tool-call-provider*
+                  "fixture-provider"
+
+                  task/*task*
+                  ["session" "task"]]
+
+          (with-redefs [task/state (fn [sid id]
+                                     (expect (= ["session" "task"] [sid id]))
+                                     {:detached true})]
+            (expect (= {"published" true "provider" "fixture-provider" "detached" true}
+                       (worker/invoke! entry env "greet" ["Ada"])))))
+        (expect (= [{"headline" "Ada" "summary" "Working" "content" []}] @updates))))
+    (it "delivers bus signals to a pollable stream and closes streams when the worker stops"
+        (set-tool! #(assoc-in % ["tools" 0 "result"] {})
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (def current (atom nil))"
+                        " (defn greet [op] (case op"
+                        "   \"open\" (reset! current (vis/bus-subscribe! \"greeter.#\"))"
+                        "   \"send\" (vis/bus-publish! \"greeter.message\" {\"key_name\" 42})"
+                        "   \"poll\" (vis/bus-poll! @current 1000)"
+                        "   \"close\" (vis/bus-close! @current)"
+                        "   \"reserved\" (vis/bus-publish! \"vis.blocked\" nil)))"))
+        (let [entry
+              (register!)
+
+              env
+              {:session-id (str (random-uuid))}
+
+              invoke
+              #(worker/invoke! entry env "greet" [%])
+
+              handle
+              (invoke "open")]
+
+          (expect (bus/open? handle))
+          (expect (= 1 (invoke "send")))
+          (expect (= {"topic" "greeter.message" "data" {"key_name" 42} "scope" "session"}
+                     (select-keys (invoke "poll") ["topic" "data" "scope"])))
+          (expect (str/includes?
+                    (ex-message (error-of
+                                  #(worker/invoke! entry {:session-id "other"} "greet" ["poll"])))
+                    "does not own"))
+          (expect (str/includes? (ex-message (error-of #(invoke "reserved"))) "only Vis publishes"))
+          (expect (true? (invoke "close")))
+          (expect (not (bus/open? handle)))
+          (let [next (invoke "open")]
+            (worker/stop-scope! *pool* :test)
+            (expect (not (bus/open? next))))))
+    (it
+      "starts, polls and cancels input handles only in the owning session"
+      (set-tool!
+        #(assoc-in % ["tools" 0 "result"] {})
+        (str
+          "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (def current (atom nil))"
+          " (defn greet [op] (case op" "   (\"open\" \"fixed\")"
+          "   (reset! current (vis/start-input! {:title \"Question\" :nodes [{:id \"name\" :type :plaintext}]"
+          "                                     :is-cancellable (= op \"open\") :timeout-ms 0}))"
+          "   \"poll\" (vis/poll-input! @current)" "   \"cancel\" (vis/cancel-input! @current)))"))
+      (let [entry
+            (register!)
+
+            env
+            {:session-id (str (random-uuid))}
+
+            invoke
+            #(worker/invoke! entry env "greet" [%])
+
+            seen
+            (atom [])]
+
+        (with-redefs [events/publish-channel-event! (fn [_ event]
+                                                      (swap! seen conj (:op event))
+                                                      1)]
+          (let [id (invoke "open")]
+            (expect (some? (view/pending-request id)))
+            (expect (nil? (invoke "poll")))
+            (expect (str/includes?
+                      (ex-message
+                        (error-of #(worker/invoke! entry {:session-id "other"} "greet" ["cancel"])))
+                      "does not own"))
+            (expect (true? (invoke "cancel")))
+            (expect (= {"is_submitted" false "reason" "cancelled" "request_id" id "values" {}}
+                       (invoke "poll")))
+            (expect (nil? (view/pending-request id))))
+          (let [fixed (invoke "fixed")]
+            (expect (false? (invoke "cancel")))
+            (expect (some? (view/pending-request fixed)))
+            (worker/stop-scope! *pool* :test)
+            (expect (nil? (view/pending-request fixed)))
+            (expect (= [:view/open :view/close :view/open :view/close]
+                       (map first (partition-by identity @seen))))))))
+    (it
+      "uses the Python SDK gateway permissions and model catalog route"
+      (set-tool!
+        #(assoc-in % ["tools" 0 "result"] {})
+        (str
+          "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+          " (defn greet [op] (case op"
+          "   \"models\" (mapv :name (vis/list-models! {:provider \"fixture\" :is-available true}))"
+          "   \"models-denied\" (:status (vis/gateway-request! :get \"/v1/providers/fixture/limits\"))"
+          "   \"turn\" (let [{:keys [status content]}"
+          "           (vis/gateway-request! :post \"/v1/sessions/owned/turns\" {:body {:request \"Hello\"}})]"
+          "           [status (String. ^bytes content \"UTF-8\")])"
+          "   \"foreign\" (:status (vis/gateway-request! :post \"/v1/sessions/foreign/turns\"))"
+          "   \"other\" (:status (vis/gateway-request! :get \"/not-an-sdk-route\"))))"))
+      (let [entry
+            (register!)
+
+            calls
+            (atom [])
+
+            model
+            {:provider "fixture"
+             :name "ready"
+             :label "Ready"
+             :pricing nil
+             :billing "local"
+             :is-reasoning false
+             :reasoning-options []
+             :is-tool-call false
+             :is-image-input false
+             :modalities {:input ["text"] :output ["text"]}
+             :is-available true
+             :is-default false
+             :limits {:provider-id "fixture"
+                      :status "unsupported"
+                      :fetched-at-ms 0
+                      :static {}
+                      :dynamic {:limits []}}}
+
+            env
+            {:session-id "owned"
+             :db-info :fixture-db
+             :host-exchange (fn [_ method path frame _]
+                              (swap! calls conj [method path (get frame "body")])
+                              (let [models [(assoc model
+                                              :name "off"
+                                              :is-available false) model
+                                            (assoc model
+                                              :name "other"
+                                              :provider "other")]]
+                                {:status (if (= :post method) 201 200)
+                                 :headers {"content-type" "application/json"}
+                                 :content (.encodeToString (Base64/getEncoder)
+                                                           (.getBytes ^String
+                                                                      (if (= :post method)
+                                                                        "{\"id\":\"turn\"}"
+                                                                        (wire/json-str {:models
+                                                                                        models}))
+                                                                      "UTF-8"))}))}
+
+            invoke
+            #(worker/invoke! entry env "greet" [%])]
+
+        (with-redefs [db/db-agent-info
+                      (constantly nil)
+
+                      db/db-get-session
+                      (constantly nil)]
+
+          (expect (= ["ready"] (invoke "models")))
+          (expect (= [201 "{\"id\":\"turn\"}"] (invoke "turn")))
+          (doseq [op ["models-denied" "foreign" "other"]]
+            (expect (= 403 (invoke op))))
+          (expect (= [[:get "/v1/models" nil] [:post "/v1/sessions/:sid/turns" {"request" "Hello"}]]
+                     @calls)))))
+    (it
+      "polls synthesis and transcription through the SDK gateway path"
+      (set-tool!
+        #(assoc-in % ["tools" 0 "result"] {})
+        (str
+          "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (defn greet [op] (case op"
+          "   \"speech\" (mapv :phase (vis/speech-events \"s\"))"
+          "   \"transcribe\" (mapv :phase (vis/transcription-events \"t\"))"
+          "   \"model\" (vis/speech-model! {:engine \"fixture engine\" :prepare true})"
+          "   \"sample\" (String. ^bytes (vis/voice-sample! \"v/1\" \"fixture engine\") \"UTF-8\")))"))
+      (let [entry
+            (register!)
+
+            counts
+            (atom {})
+
+            env
+            {:session-id "owned"
+             :host-exchange
+             (fn [_ method path frame _]
+               (let [n
+                     (get (swap! counts update path (fnil inc 0)) path)
+
+                     actual
+                     (get frame "route")
+
+                     body
+                     (case path
+                       "/v1/speech/model"
+                       (do (expect (= [:post "engine=fixture+engine"] [method (get frame "query")]))
+                           (wire/json-str {:engine "fixture engine" :status "downloading"}))
+
+                       "/v1/speech/voices/:voice-id/sample"
+                       (do (expect (= "/v1/speech/voices/v%2F1/sample" actual)) "wave")
+
+                       (wire/json-str {:id (last (str/split actual #"/"))
+                                       :phase (if (= n 3) "done" "running")
+                                       :is-done (= n 3)}))]
+
+                 {:status 200
+                  :headers {}
+                  :content (.encodeToString (Base64/getEncoder)
+                                            (.getBytes ^String body "UTF-8"))}))}
+
+            invoke
+            #(worker/invoke! entry env "greet" [%])]
+
+        (expect (= ["running" "done"] (invoke "speech")))
+        (expect (= ["running" "done"] (invoke "transcribe")))
+        (expect (= {"engine" "fixture engine" "status" "downloading"} (invoke "model")))
+        (expect (= "wave" (invoke "sample")))
+        (expect (= 3 (get @counts "/v1/speech/jobs/:job-id")))
+        (expect (= 3 (get @counts "/v1/voice/jobs/:job-id")))))
     (it "publishes a typed attachment then reads and lists it in the same call"
         (set-tool!
           #(assoc-in % ["tools" 0 "result"] {"type" "object"})

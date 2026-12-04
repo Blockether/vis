@@ -9,6 +9,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.extension-declaration :as declaration]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.bus :as bus]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.context.loop :as loop]
@@ -28,6 +29,7 @@
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.internal.workspace.read-gate :as read-gate]
@@ -170,13 +172,15 @@
            (let [process (.start builder)]
              {:process process
               :active (atom nil)
+              :subscriptions (atom {})
+              :inputs (atom {})
               :dir dir
               :in (io/reader (.getInputStream process) :encoding "UTF-8")
               :out (io/writer (.getOutputStream process) :encoding "UTF-8")}))
          (catch Throwable t (remove-assets! dir) (throw t)))))
 
 (defn- stop-process!
-  [{:keys [process active dir in out]}]
+  [{:keys [process active dir in out subscriptions inputs]}]
   (when process
     (locking active
       (when-let [job (first (reset-vals! active ::closed))]
@@ -184,6 +188,12 @@
     (shell/kill-tree! process)
     (doseq [stream [in out]]
       (try (.close ^java.io.Closeable stream) (catch java.io.IOException _ nil)))
+    (locking subscriptions
+      (doseq [[id {:keys [owner]}] (first (reset-vals! subscriptions {}))]
+        (bus/unsubscribe! owner id)))
+    (locking inputs
+      (doseq [receipt (vals (first (reset-vals! inputs {})))]
+        (view/stop-input! receipt)))
     (remove-assets! dir)))
 
 ;; A base64 message can carry the full 32 MiB inline attachment limit.
@@ -233,6 +243,7 @@
            {:value result}))
        (catch InterruptedException t (throw t))
        (catch Exception t
+         (when (#{::worker-exit ::protocol} (:type (ex-data t))) (throw t))
          (cond-> {:error (or (ex-message t) "The Vis extension service failed.")}
            (= :vis/unsupported (:type (ex-data t)))
            (assoc :error-type "unsupported")))))
@@ -264,13 +275,20 @@
                                                            :error-type (get reply "error_type")}
             :else (throw (ex-info "Invalid Babashka extension reply." {:type ::protocol}))))))
 
+(def ^:private ^:dynamic *exchange-thread*
+  "The only host thread that can send a nested request on paused worker connections."
+  nil)
+
 (defn- exchange!
   [{:keys [active] :as process} request service timeout-ms]
   (let [job (locking active
               (when (= ::closed @active)
                 (throw (ex-info "The Babashka extension is closed." {:type ::closed})))
-              (reset! active (future (try (exchange-lines! process request service)
-                                          (catch Exception t t)))))]
+              (reset! active
+                      (future
+                        (binding [*exchange-thread* (Thread/currentThread)]
+                          (try (exchange-lines! process request service)
+                               (catch Exception t t))))))]
     (try (let [reply (if timeout-ms (deref job timeout-ms ::timeout) @job)]
            (cond (= ::timeout reply) (throw (ex-info "The Babashka extension worker timed out."
                                                      {:type ::timeout}))
@@ -699,11 +717,11 @@
     (throw (ex-info "Give a speech or voice ID." {})))
   (str/replace (URLEncoder/encode ^String id StandardCharsets/UTF_8) "+" "%20"))
 
-(defn- speech-body
+(defn- gateway-json-body
   [{:keys [status body]}]
   (let [data (wire/parse-json (if (bytes? body) (String. ^bytes body StandardCharsets/UTF_8) body))]
     (when-not (<= 200 status 299)
-      (throw (ex-info (or (get-in data ["error" "message"]) (str "Speech gateway HTTP " status))
+      (throw (ex-info (or (get-in data ["error" "message"]) (str "Vis gateway HTTP " status))
                       {:http-status status})))
     data))
 
@@ -717,7 +735,7 @@
 
 (defn- speech-audio
   [{:keys [status body] :as response}]
-  (when-not (= 200 status) (speech-body response))
+  (when-not (= 200 status) (gateway-json-body response))
   {:base64 (.encodeToString (Base64/getEncoder) ^bytes body)})
 
 (defn- speech-requester
@@ -736,7 +754,7 @@
 (defn- prepare-speech!
   [request path]
   (loop [method :post]
-    (let [model (speech-body (request method path {}))]
+    (let [model (gateway-json-body (request method path {}))]
       (case (get model "status")
         "ready"
         nil
@@ -750,7 +768,7 @@
   [request path speak?]
   (try (loop []
 
-         (let [{:strs [error is_done text]} (speech-body (request :get path {}))]
+         (let [{:strs [error is_done text]} (gateway-json-body (request :get path {}))]
            (cond error (throw (ex-info error {}))
                  (not is_done) (do (Thread/sleep 250) (recur))
                  speak? (speech-audio (request :get (str path "/audio") {:as :bytes}))
@@ -785,7 +803,7 @@
       (if (and speak? (= 200 (:status response)))
         (speech-audio response)
         (speech-job! request
-                     (str base "/jobs/" (speech-id (get (speech-body response) "id")))
+                     (str base "/jobs/" (speech-id (get (gateway-json-body response) "id")))
                      speak?)))))
 
 (defn- speech-service
@@ -808,10 +826,10 @@
       (speak-or-transcribe! request op payload)
 
       "voices"
-      (get (speech-body (request :get (str base query) {})) "voices")
+      (get (gateway-json-body (request :get (str base query) {})) "voices")
 
       "add-voice"
-      (get (speech-body (request
+      (get (gateway-json-body (request
                           :post
                           (str base
                                (speech-query
@@ -823,11 +841,11 @@
       (let [changes (cond-> (select-keys payload ["name" "language"])
                       (contains? payload "transcript")
                       (assoc "text" transcript))]
-        (get (speech-body (request :patch (voice-path) {:body changes})) "voice"))
+        (get (gateway-json-body (request :patch (voice-path) {:body changes})) "voice"))
 
       "remove-voice"
       (let [response (request :delete (voice-path) {})]
-        (and (not= 404 (:status response)) (true? (get (speech-body response) "is_forgotten"))))
+        (and (not= 404 (:status response)) (true? (get (gateway-json-body response) "is_forgotten"))))
 
       (throw (ex-info "Unknown speech operation." {})))))
 
@@ -841,6 +859,98 @@
     (python-runtime/dependency-sync)
 
     (throw (ex-info "This Vis config key is not available to the extension SDK." {}))))
+
+(defn- bus-stream!
+  [owner session {:keys [subscriptions active]} {:strs [op pattern scope id wait_ms]}]
+  (case op
+    "open"
+    (locking subscriptions
+      (when (= ::closed @active) (throw (InterruptedException.)))
+      (when (>= (count @subscriptions) 64)
+        (throw (ex-info "Close a subscription before opening another." {})))
+      (let [stream (python-extensions/sdk-bus-stream! {:owner owner :session session :scope scope}
+                                                      pattern)]
+        (swap! subscriptions assoc (:id stream) (assoc stream :session session))
+        {:id (:id stream)}))
+
+    ("poll" "close")
+    (let [stream (get @subscriptions id)]
+      (when-not (and stream (= session (:session stream)))
+        (throw (ex-info "This worker does not own that subscription in this session." {})))
+      (if (= "poll" op)
+        {:signal (python-extensions/sdk-bus-poll! stream (or wait_ms 0))}
+        (do (swap! subscriptions dissoc id) {:is-closed (bus/unsubscribe! owner id)})))))
+
+(defn- input-service!
+  [{:keys [inputs active]} sid {:strs [op id request wait_ms]}]
+  (when-not sid (throw (ex-info "Ask for input in a session." {})))
+  (case op
+    "open"
+    (locking inputs
+      (when (= ::closed @active) (throw (InterruptedException.)))
+      (when (>= (count @inputs) 64)
+        (throw (ex-info "Read a finished input request before opening another." {})))
+      (let [receipt (view/start-input! (assoc request "session_id" (str sid)))]
+        (swap! inputs assoc (:id receipt) (assoc receipt :session sid))
+        {:id (:id receipt)}))
+
+    ("poll" "cancel")
+    (let [receipt (get @inputs id)]
+      (when-not (and receipt (= sid (:session receipt)))
+        (throw (ex-info "This worker does not own that input request in this session." {})))
+      (if (= "cancel" op)
+        {:is-cancelled (boolean (view/cancel-input! receipt))}
+        (when-let [answer (deref (:promise receipt) (long (or wait_ms 0)) nil)]
+          (swap! inputs dissoc id)
+          (view/answer->wire answer))))))
+
+(defn- sdk-route!
+  [owner environment method route query]
+  (python-extensions/sdk-request! owner
+                                  environment
+                                  (cond-> {"method" method "route" route}
+                                    query
+                                    (assoc "query" (subs query 1)))))
+
+(defn- sdk-response
+  [{:keys [status headers content]}]
+  {:status status :headers headers :body (.decode (Base64/getDecoder) ^String content)})
+
+(defn- speech-sdk!
+  [owner environment op {:strs [job_id engine prepare voice_id]}]
+  (let [[method path]
+        (case op
+          "speech-events"
+          ["GET" (str "/v1/speech/jobs/" (speech-id job_id))]
+
+          "speech-transcription-events"
+          ["GET" (str "/v1/voice/jobs/" (speech-id job_id))]
+
+          "speech-model"
+          [(if prepare "POST" "GET") "/v1/speech/model"]
+
+          "voice-sample"
+          ["GET" (str "/v1/speech/voices/" (speech-id voice_id) "/sample")])
+
+        response
+        (sdk-response (sdk-route! owner environment method path (speech-query {"engine" engine})))]
+
+    (if (= "voice-sample" op) (speech-audio response) (gateway-json-body response))))
+
+(defn- list-models!
+  [owner environment {:strs [provider is_available]}]
+  (let [response
+        (sdk-response (sdk-route! owner environment "GET" "/v1/models" nil))
+
+        models
+        (get (gateway-json-body response) "models")]
+
+    (when-not (document/valid? "provider" "models" models)
+      (throw (ex-info "The gateway returned an invalid model catalog." {})))
+    (filterv (fn [model]
+               (and (or (nil? provider) (= provider (get model "provider")))
+                    (or (nil? is_available) (= is_available (get model "is_available")))))
+      models)))
 
 (defn- run-service
   [{:keys [contract state-dir] :as entry} environment call dir secrets op payload]
@@ -950,6 +1060,37 @@
       "speech"
       (speech-service payload)
 
+      "activity-publish"
+      (extension/publish-activity! payload)
+
+      "context-provider"
+      extension/*tool-call-provider*
+
+      "context-detached"
+      (task/detached?)
+
+      "bus-publish"
+      {:delivered (bus/publish-json! {:owner (get contract "name")
+                                      :session (:session-id environment)}
+                                     (get payload "topic")
+                                     (wire/json-str (get payload "data"))
+                                     (get payload "scope"))}
+
+      "bus-subscribe"
+      (bus-stream! (get contract "name") (:session-id environment) entry payload)
+
+      "input-cancel"
+      (input-service! entry (:session-id environment) payload)
+
+      "gateway-request"
+      (python-extensions/sdk-request! (get contract "name") environment payload)
+
+      ("speech-events" "speech-transcription-events" "speech-model" "voice-sample")
+      (speech-sdk! (get contract "name") environment op payload)
+
+      "model-list"
+      (list-models! (get contract "name") environment payload)
+
       "notify"
       (python-extensions/sdk-notify! (get contract "name")
                                      (:session-id environment)
@@ -958,8 +1099,10 @@
       (throw (ex-info "Unknown Vis extension service." {})))))
 
 (def ^:private ^:dynamic *active-workers*
-  "Workers that cannot accept a call until the current nested host service returns."
-  #{})
+  "Processes paused in synchronous host services, indexed by worker atom."
+  {})
+
+(def ^:private ^:dynamic *call-depth* 0)
 
 (defn- stop-entry!
   [{:keys [worker closed? hook-worker] :as entry}]
@@ -1001,39 +1144,56 @@
 
 (defn- invoke-worker!
   [{:keys [^ReentrantLock calls timeout-ms worker] :as entry} environment request dir secrets]
-  (when (contains? *active-workers* worker)
-    (throw (ex-info "The Babashka extension is busy; the nested callback cannot wait."
-                    {:type ::callback-cycle})))
-  (cond (or extension/*nested-tool-call?* (seq *active-workers*))
-        (when-not (.tryLock calls)
-          (throw (ex-info "The Babashka extension is busy; the nested tool call cannot wait." {})))
-        (and timeout-ms (= "callback" (:op request)))
-        (when-not (.tryLock calls (long timeout-ms) TimeUnit/MILLISECONDS)
-          (throw (ex-info "The Babashka extension callback timed out waiting for the worker."
-                          {:type ::timeout})))
-        :else (.lockInterruptibly calls))
-  (try (let [token (:cancel-token environment)]
-         (when (cancellation/cancelled? token) (throw (InterruptedException.)))
-         (let [process (ensure-worker! entry)
-               call (atom true)
-               stop! (fn []
-                       (reset! call false)
-                       (try (discard-worker! entry process)
-                            (finally (cancel-shells! entry #(identical? call (:call %))))))
-               dispose! (cancellation/on-cancel! token stop!)]
+  (when (>= (long *call-depth*) 16)
+    (throw (ex-info "The Babashka extension call depth limit was reached." {})))
+  (let [paused (get *active-workers* worker)
+        active (when (identical? *exchange-thread* (Thread/currentThread)) paused)]
+    (when (and paused (not active))
+      (throw (ex-info "A nested worker call must run on its exchange thread." {})))
+    (when-not active
+      (cond (or extension/*nested-tool-call?* (seq *active-workers*))
+            (when-not (.tryLock calls)
+              (throw (ex-info "The Babashka extension is busy; the nested tool call cannot wait."
+                              {})))
+            (and timeout-ms (= "callback" (:op request)))
+            (when-not (.tryLock calls (long timeout-ms) TimeUnit/MILLISECONDS)
+              (throw (ex-info "The Babashka extension callback timed out waiting for the worker."
+                              {:type ::timeout})))
+            :else (.lockInterruptibly calls)))
+    (try (let [token (:cancel-token environment)]
+           (when (cancellation/cancelled? token) (throw (InterruptedException.)))
+           (let [process (or active (ensure-worker! entry))
+                 call (atom true)
+                 stop! (fn []
+                         (reset! call false)
+                         (try (discard-worker! entry process)
+                              (finally (cancel-shells! entry #(identical? call (:call %))))))
+                 dispose! (cancellation/on-cancel! token stop!)
+                 service (partial run-service
+                                  (merge entry
+                                         (select-keys process [:subscriptions :inputs :active]))
+                                  environment
+                                  call
+                                  dir
+                                  secrets)]
 
-           (try (let [reply (binding [*active-workers* (conj *active-workers* worker)]
-                              (exchange! process
-                                         request
-                                         (partial run-service entry environment call dir secrets)
-                                         timeout-ms))]
-                  (when (cancellation/cancelled? token) (throw (InterruptedException.)))
-                  reply)
-                (catch Throwable t
-                  (stop!)
-                  (if (cancellation/cancelled? token) (throw (InterruptedException.)) (throw t)))
-                (finally (reset! call false) (when dispose! (dispose!))))))
-       (finally (.unlock calls))))
+             (try (let [reply (binding [*active-workers* (assoc *active-workers* worker process)
+                                        *call-depth* (inc *call-depth*)]
+
+                                ;; The guest is waiting for this host service. It can dispatch
+                                ;; another call on the same connection before taking its reply.
+                                (if active
+                                  (exchange-lines! process request service)
+                                  (exchange! process request service timeout-ms)))]
+                    (when (cancellation/cancelled? token) (throw (InterruptedException.)))
+                    reply)
+                  (catch Throwable t
+                    (if active
+                      (cancel-shells! entry #(identical? call (:call %)))
+                      (stop!))
+                    (if (cancellation/cancelled? token) (throw (InterruptedException.)) (throw t)))
+                  (finally (reset! call false) (when dispose! (dispose!))))))
+         (finally (when-not active (.unlock calls))))))
 
 (defn invoke!
   "Call a registered tool. A dead worker starts again for the next call. A call

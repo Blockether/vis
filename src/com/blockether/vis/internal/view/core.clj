@@ -5612,6 +5612,11 @@
                  (long timeout-ms) TimeUnit/MILLISECONDS))
     (select-keys entry [:id :promise])))
 
+(defn cancel-input!
+  "Cancel a pending, dismissable form for its owner. An old receipt cannot cancel a new form."
+  [{:keys [id] signal :promise}]
+  (and (identical? signal (:promise (get @pending id))) (cancel! id)))
+
 (defn stop-input!
   "End a gateway-owned form when its caller leaves."
   [{:keys [id] signal :promise}]

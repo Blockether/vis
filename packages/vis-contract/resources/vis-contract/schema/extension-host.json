@@ -291,7 +291,7 @@
       "result": {"$ref": "#/$defs/activity-publish_service/properties/result"},
       "runtime": {
         "python": {"operations": ["activity.publish"], "doors": ["activity"]},
-        "babashka": false
+        "babashka": true
       }
     },
     "context-provider": {
@@ -299,7 +299,7 @@
       "result": {"$ref": "#/$defs/context-provider_service/properties/result"},
       "runtime": {
         "python": {"operations": ["context.provider"], "doors": ["tool_call_provider"]},
-        "babashka": false
+        "babashka": true
       }
     },
     "context-detached": {
@@ -307,7 +307,7 @@
       "result": {"$ref": "#/$defs/context-detached_service/properties/result"},
       "runtime": {
         "python": {"operations": ["context.is_detached"], "doors": ["is_detached"]},
-        "babashka": false
+        "babashka": true
       }
     },
     "live": {
@@ -340,7 +340,7 @@
       "result": {"$ref": "#/$defs/bus-publish_service/properties/result"},
       "runtime": {
         "python": {"operations": ["events.publish"], "doors": ["bus_publish"]},
-        "babashka": false
+        "babashka": true
       }
     },
     "bus-subscribe": {
@@ -348,8 +348,9 @@
       "result": {"$ref": "#/$defs/bus-subscribe_service/properties/result"},
       "runtime": {
         "python": {"operations": ["events.subscribe"], "doors": ["bus_subscribe"]},
-        "babashka": false
-      }
+        "babashka": true
+      },
+      "description": "Babashka opens a pollable stream. The worker that opens it owns the handle and closes the stream when it stops."
     },
     "attachment-upload": {
       "payload": {"$ref": "#/$defs/attachment-upload_service/properties/payload"},
@@ -359,37 +360,42 @@
     "input-cancel": {
       "payload": {"$ref": "#/$defs/input-cancel_service/properties/payload"},
       "result": {"$ref": "#/$defs/input-cancel_service/properties/result"},
-      "runtime": {"python": {"operations": ["InputRequest.cancel"]}, "babashka": false},
-      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+      "runtime": {"python": {"operations": ["InputRequest.cancel"]}, "babashka": true},
+      "description": "Babashka can open, poll, and cancel a form without blocking the tool. A handle belongs to the worker and session that opened it."
     },
     "speech-events": {
       "payload": {"$ref": "#/$defs/speech-events_service/properties/payload"},
       "result": {"$ref": "#/$defs/speech-events_service/properties/result"},
-      "runtime": {"python": {"operations": ["speech.events"]}, "babashka": false},
-      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+      "runtime": {"python": {"operations": ["speech.events"]}, "babashka": true},
+      "description": "Trusted extensions poll the current synthesis job on the shared SDK route. The stream ends at the terminal state."
     },
     "speech-model": {
       "payload": {"$ref": "#/$defs/speech-model_service/properties/payload"},
       "result": {"$ref": "#/$defs/speech-model_service/properties/result"},
-      "runtime": {"python": {"operations": ["speech.model"]}, "babashka": false},
-      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+      "runtime": {"python": {"operations": ["speech.model"]}, "babashka": true},
+      "description": "Use the shared gateway routes to read or prepare a speech model."
     },
     "speech-transcription-events": {
       "payload": {"$ref": "#/$defs/speech-transcription-events_service/properties/payload"},
       "result": {"$ref": "#/$defs/speech-transcription-events_service/properties/result"},
-      "runtime": {"python": {"operations": ["speech.transcription_events"]}, "babashka": false},
-      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+      "runtime": {"python": {"operations": ["speech.transcription_events"]}, "babashka": true},
+      "description": "Trusted extensions poll the current transcription job on the shared SDK route. The stream ends at the terminal state."
     },
     "voice-sample": {
       "payload": {"$ref": "#/$defs/voice-sample_service/properties/payload"},
       "result": {"$ref": "#/$defs/voice-sample_service/properties/result"},
-      "runtime": {"python": {"operations": ["Voice.sample"]}, "babashka": false},
-      "description": "The Python SDK operation and gateway catalog own the request and result for this service."
+      "runtime": {"python": {"operations": ["Voice.sample"]}, "babashka": true},
+      "description": "Read voice sample bytes from the shared gateway route."
+    },
+    "model-list": {
+      "payload": {"$ref": "#/$defs/model-list_service/properties/payload"},
+      "result": {"$ref": "#/$defs/model-list_service/properties/result"},
+      "runtime": {"python": {"operations": ["Model.list"]}, "babashka": true}
     },
     "gateway-request": {
       "payload": {"$ref": "#/$defs/gateway-request_service/properties/payload"},
       "result": {"$ref": "#/$defs/gateway-request_service/properties/result"},
-      "runtime": {"python": {"doors": ["request"]}, "babashka": false},
+      "runtime": {"python": {"doors": ["request"]}, "babashka": true},
       "description": "The shared gateway catalog owns allowed extension routes and their request and response schemas."
     }
   },
@@ -1103,7 +1109,10 @@
     },
     "activity-publish_service": {
       "type": "object",
-      "properties": {"payload": {"$ref": "activity.json#"}, "result": {"type": "null"}},
+      "properties": {
+        "payload": {"$ref": "activity.json#/$defs/presentation"},
+        "result": {"type": "boolean"}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
@@ -1174,13 +1183,83 @@
     },
     "bus-publish_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "properties": {
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "topic": {"$ref": "gateway.json#/$defs/bus_topic"},
+            "data": {},
+            "scope": {"$ref": "gateway.json#/$defs/bus_scope"}
+          },
+          "required": ["topic", "data", "scope"]
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"delivered": {"type": "integer", "minimum": 0}},
+          "required": ["delivered"]
+        }
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
     "bus-subscribe_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "properties": {
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "op": {"const": "open"},
+                "pattern": {"$ref": "gateway.json#/$defs/bus_pattern"},
+                "scope": {"$ref": "gateway.json#/$defs/bus_scope"}
+              },
+              "required": ["op", "pattern"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "op": {"const": "poll"},
+                "id": {"$ref": "common.json#/$defs/non_blank_string"},
+                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 60000}
+              },
+              "required": ["op", "id"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"op": {"const": "close"}, "id": {"$ref": "common.json#/$defs/non_blank_string"}},
+              "required": ["op", "id"]
+            }
+          ]
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"id": {"$ref": "common.json#/$defs/non_blank_string"}},
+              "required": ["id"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"signal": {"anyOf": [{"$ref": "gateway.json#/$defs/bus_signal"}, {"type": "null"}]}},
+              "required": ["signal"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"is_closed": {"type": "boolean"}},
+              "required": ["is_closed"]
+            }
+          ]
+        }
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
@@ -1192,37 +1271,151 @@
     },
     "input-cancel_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {}},
+      "properties": {
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"op": {"const": "open"}, "request": {"$ref": "gateway.json#/$defs/sdk_input_request"}},
+              "required": ["op", "request"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "op": {"const": "poll"},
+                "id": {"$ref": "common.json#/$defs/non_blank_string"},
+                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 60000}
+              },
+              "required": ["op", "id"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"op": {"const": "cancel"}, "id": {"$ref": "common.json#/$defs/non_blank_string"}},
+              "required": ["op", "id"]
+            }
+          ]
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"id": {"$ref": "common.json#/$defs/non_blank_string"}},
+              "required": ["id"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"is_cancelled": {"type": "boolean"}},
+              "required": ["is_cancelled"]
+            },
+            {"$ref": "view.json#/$defs/answer"},
+            {"type": "null"}
+          ]
+        }
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
     "speech-events_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {}},
+      "properties": {
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"job_id": {"type": "string"}},
+          "required": ["job_id"]
+        },
+        "result": {"$ref": "gateway.json#/$defs/voice_job"}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
     "speech-model_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {}},
+      "properties": {
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"engine": {"type": "string"}, "prepare": {"type": "boolean"}}
+        },
+        "result": {"$ref": "gateway.json#/$defs/voice_model"}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
     "speech-transcription-events_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {}},
+      "properties": {
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"job_id": {"type": "string"}},
+          "required": ["job_id"]
+        },
+        "result": {"$ref": "gateway.json#/$defs/voice_job"}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
     "voice-sample_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {}},
+      "properties": {
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"engine": {"type": "string"}, "voice_id": {"type": "string"}},
+          "required": ["voice_id"]
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"base64": {"type": "string"}},
+          "required": ["base64"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["payload", "result"]
+    },
+    "model-list_service": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"provider": {"type": "string"}, "is_available": {"type": "boolean"}}
+        },
+        "result": {"$ref": "provider.json#/$defs/models"}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
     "gateway-request_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "properties": {
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "method": {"type": "string"},
+            "route": {"type": "string"},
+            "query": {"type": "string"},
+            "body": {},
+            "body_json": {"type": "string"},
+            "content": {"type": "string"},
+            "headers": {"type": "object", "additionalProperties": {"type": "string"}}
+          },
+          "required": ["method", "route"]
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"status": {"type": "integer"}, "headers": {"type": "object"}, "content": {"type": "string"}},
+          "required": ["status", "headers", "content"]
+        }
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     }

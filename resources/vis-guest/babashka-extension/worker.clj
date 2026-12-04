@@ -111,57 +111,56 @@
       #(some-> (.readLine in)
                json/parse-string)
 
-      host-call
-      (fn [op payload]
-        (when-not (identical? owner (Thread/currentThread))
-          (throw (ex-info "Call Vis services on the tool thread." {})))
-        (send! {:service (name op) :payload payload})
-        (let [reply (receive!)]
-          (when-not reply (throw (ex-info "Vis closed the extension connection." {})))
-          (if-let [error (get reply "error")]
-            (throw (ex-info
-                     error
-                     (if (= "unsupported" (get reply "error_type")) {:type :vis/unsupported} {})))
-            (get reply "value"))))
+      exports
+      (atom {})]
 
-      reply!
-      (fn [f]
-        (try (send! {:value (f)})
-             (catch Throwable t
-               (send! (cond-> {:error (or (ex-message t) "The Babashka extension failed.")}
-                        (= :vis/unsupported (:type (ex-data t)))
-                        (assoc :error-type "unsupported"))))))]
+  (letfn
+    [(host-call [op payload]
+       (when-not (identical? owner (Thread/currentThread))
+         (throw (ex-info "Call Vis services on the tool thread." {})))
+       (send! {:service (name op) :payload payload})
+       (loop []
 
-  (binding [*out*
-            *err*
+         (let [reply (receive!)]
+           (when-not reply (throw (ex-info "Vis closed the extension connection." {})))
+           (cond (#{"call" "callback"} (get reply "op")) (do (dispatch! reply) (recur))
+                 (get reply "error") (throw (ex-info (get reply "error")
+                                                     (if (= "unsupported" (get reply "error_type"))
+                                                       {:type :vis/unsupported}
+                                                       {})))
+                 :else (get reply "value")))))
+     (dispatch! [{:strs [op namespace ids entry contract id args options version payload]}]
+       (try (binding [extension/*host-call* (when-not (= op "load") host-call)]
+              (send! {:value (case op
+                               "load"
+                               (do (reset! exports (if entry
+                                                     (load-declaration! entry contract)
+                                                     {:tools (load-tools! namespace ids)}))
+                                   true)
 
-            *in*
-            (java.io.StringReader. "")]
+                               "call"
+                               (call-tool! (:tools @exports) host-call id args options)
 
-    (let [exports (atom {})]
+                               "callback"
+                               (let [handler (get-in @exports [:callbacks id])]
+                                 (when-not (and (= 1 version) (map? payload) handler)
+                                   (throw (ex-info "Unknown Babashka callback or payload version."
+                                                   {})))
+                                 (handler payload))
+
+                               (throw (ex-info "Unknown Babashka extension request." {})))}))
+            (catch Throwable t
+              (send! (cond-> {:error (or (ex-message t) "The Babashka extension failed.")}
+                       (= :vis/unsupported (:type (ex-data t)))
+                       (assoc :error-type "unsupported"))))))]
+    (binding [*out*
+              *err*
+
+              *in*
+              (java.io.StringReader. "")]
+
       (loop []
 
-        (when-let [{:strs [op namespace ids entry contract id args options version payload]}
-                   (receive!)]
-          (case op
-            "load"
-            (reply! (fn []
-                      (reset! exports (if entry
-                                        (load-declaration! entry contract)
-                                        {:tools (load-tools! namespace ids)}))
-                      true))
-
-            "call"
-            (reply! (fn []
-                      (call-tool! (:tools @exports) host-call id args options)))
-
-            "callback"
-            (reply! (fn []
-                      (let [handler (get-in @exports [:callbacks id])]
-                        (when-not (and (= 1 version) (map? payload) handler)
-                          (throw (ex-info "Unknown Babashka callback or payload version." {})))
-                        (binding [extension/*host-call* host-call]
-                          (handler payload)))))
-
-            (throw (ex-info "Unknown Babashka extension request." {})))
+        (when-let [request (receive!)]
+          (dispatch! request)
           (recur))))))

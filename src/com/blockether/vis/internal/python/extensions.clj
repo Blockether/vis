@@ -1038,7 +1038,7 @@
   [env]
   (workspace/normalize-root (env-raw-root env)))
 
-(defn- host-request
+(defn ^:no-doc sdk-request!
   "Serve one SDK `frame` for extension `ext-name` through the installed gateway exchange.
    The `:extension` field of the contract operation decides the access:
 
@@ -1273,6 +1273,18 @@
           (:value (first (filter #(= id (:id %)) (rows nil {:scope "project" :root root}))))
           :else (toggles/value-of root id))))
 
+(defn ^:no-doc sdk-bus-stream!
+  "Open a bounded queue on the extension bus. A worker owns the queue and closes it."
+  [subscriber pattern]
+  (let [queue (ArrayBlockingQueue. (int (:backlog gateway-contract/bus-limits)))
+        id (bus/subscribe! subscriber pattern (fn [signal] (.offer queue signal)))]
+    {:id id :owner (:owner subscriber) :queue queue}))
+
+(defn ^:no-doc sdk-bus-poll!
+  "Read the next signal from an extension bus queue, or nil after millis."
+  [{:keys [^ArrayBlockingQueue queue]} millis]
+  (.poll queue (long millis) TimeUnit/MILLISECONDS))
+
 (defn- host-sync-doors
   "The synchronous `__vis_host_*` callables an extension context receives as `{name fn}`.
    The bootstrap and inert checker derive their members from these bindings.
@@ -1429,7 +1441,7 @@
           (fn [frame]
             ;; One SDK exchange as JSON in and JSON out: `{status headers content}`.
             (wire/json-str
-              (host-request (or (extension/current-extension-id) (context-extension-name sess label))
+              (sdk-request! (or (extension/current-extension-id) (context-extension-name sess label))
                              bound-session
                              (json/read-json (str frame) :key-fn identity)))))
     (put! g
@@ -1636,17 +1648,16 @@
             (when-not (= path "/v1/events")
               (throw (ex-info "Unknown extension event stream" {:path path})))
             (let [owner (or (extension/current-extension-id) (context-extension-name sess label))
-                  queue (ArrayBlockingQueue. (int (:backlog gateway-contract/bus-limits)))
-                  id (bus/subscribe! {:owner owner :context sess :session (call-session bound-session)
-                                      :scope (get query "scope")}
-                                     (get query "topic")
-                                     (fn [signal] (.offer queue signal)))]
-              (swap! signal-streams assoc id {:owner owner :queue queue})
+                  {:keys [id] :as stream}
+                  (sdk-bus-stream! {:owner owner :context sess :session (call-session bound-session)
+                                    :scope (get query "scope")}
+                                   (get query "topic"))]
+              (swap! signal-streams assoc id stream)
               id)))
     (put! g "__vis_host_stream_poll__"
           (fn [id millis]
-            (when-let [^ArrayBlockingQueue queue (get-in @signal-streams [id :queue])]
-              (if-let [signal (.poll queue (long millis) TimeUnit/MILLISECONDS)]
+            (when-let [stream (get @signal-streams id)]
+              (if-let [signal (sdk-bus-poll! stream millis)]
                 [(assoc (dissoc signal "data") "data_json" (bus/data-json signal))]
                 []))))
     (put! g "__vis_host_stream_close__"
