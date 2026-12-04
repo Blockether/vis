@@ -91,7 +91,6 @@
   ;; --- Session lifecycle ---
   (db-store-session! [db-info opts])
   (db-get-session [db-info ref])
-  (db-compare-session-runtime-pin! [db-info session-id expected next-pin])
   (db-resolve-session-id [db-info sel])
   (db-list-sessions [db-info channel])
   (db-search-session-ids [db-info channel query])
@@ -356,7 +355,9 @@
   (db-export-session-tree [db-info session-id]
     "Read one session and its managed children as plain rows for a snapshot, or nil.")
   (db-import-session-tree! [db-info tree opts]
-    "Write an exported tree with new ids in one transaction. Answer the new root and id map."))
+    "Write an exported tree with new ids in one transaction. Answer the new root and id map.")
+  (db-compare-session-runtime-pin! [db-info session-id expected next-pin]
+    "Replace a saved package pin if it still matches `expected`."))
 
 (defprotocol AttachmentStore
   "Attachment compaction operations of a persistence backend, with the `Store` dispatch.

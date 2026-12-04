@@ -406,10 +406,41 @@
        (with-open [in (Files/newInputStream review open-no-follow)]
          (= digest (String. (.readNBytes in 65) StandardCharsets/UTF_8)))))
 
+(defn- package-stamp
+  "Check the identity and change time of each entry on a local Unix filesystem.
+   Unsupported filesystems must use the full content check."
+  [^Path root]
+  (try
+    (when (and (= root (directory! root))
+               (contains? #{"apfs" "ext4" "xfs" "btrfs"} (.type (Files/getFileStore root))))
+      (let [stamp (java.util.HashMap.)
+            device (Files/getAttribute root "unix:dev" no-follow)
+            local? (volatile! true)
+            add! (fn [^Path entry ^BasicFileAttributes attrs]
+                   (when (or (not (or (.isDirectory attrs) (.isRegularFile attrs)))
+                             (>= (.size stamp) package-entry-limit))
+                     (refuse! "Use only regular files and directories in a runtime package, without links."))
+                   (let [attrs (Files/readAttributes entry "unix:dev,ino,mode,size,ctime" no-follow)]
+                     (if (= device (get attrs "dev"))
+                       (do (.put stamp entry attrs) FileVisitResult/CONTINUE)
+                       (do (vreset! local? false) FileVisitResult/TERMINATE))))]
+        (Files/walkFileTree root
+          (proxy [SimpleFileVisitor] []
+            (preVisitDirectory [dir attrs] (add! dir attrs))
+            (visitFile [file attrs] (add! file attrs))))
+        (when @local? stamp)))
+    (catch IOException _ nil)
+    (catch UnsupportedOperationException _ nil)))
+
 (defn- verify-descriptor!
   [dir]
-  (let [{:keys [runtime-dir] :as value} (read-descriptor! dir)]
-    (assoc value :digest (digest! runtime-dir))))
+  (let [runtime-dir (directory! dir)
+        before (package-stamp runtime-dir)
+        value (read-descriptor! runtime-dir)
+        digest (digest! runtime-dir)]
+    (with-meta (assoc value :digest digest)
+      (when (and before (= before (package-stamp runtime-dir)))
+        {::verified-stamp (atom before)}))))
 
 (defn- store-descriptor!
   [root ^Path id-dir ^Path version-dir]
@@ -503,9 +534,16 @@
 (defn verify!
   "Verify that a registered package still has the reviewed bytes."
   [{:strs [id] :keys [digest runtime-dir] :as value}]
-  (when-not (and digest
-                 (= digest (try (digest! runtime-dir) (catch clojure.lang.ExceptionInfo _ nil))))
-    (unavailable! id digest))
+  (let [cache (::verified-stamp (meta value))]
+    (try
+      (let [before (when cache (package-stamp runtime-dir))]
+        (when-not (and digest
+                       (or (and before (= before @cache))
+                           (= digest (digest! runtime-dir))))
+          (unavailable! id digest))
+        (when (and before (not= before @cache) (= before (package-stamp runtime-dir)))
+          (reset! cache before)))
+      (catch clojure.lang.ExceptionInfo _ (unavailable! id digest))))
   value)
 
 (defn pin!

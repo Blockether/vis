@@ -15,4 +15,11 @@
                  (requiring-resolve 'com.blockether.vis.internal.runtime.guest/python-page-call))
                 ((requiring-resolve 'com.blockether.vis.compat.compiled-extensions/install-maintenance!))
                 ((requiring-resolve 'com.blockether.vis.internal.extension.manifest/initialize!))
+                (if-let [root (System/getenv "VIS_TEST_SESSION_PACKAGE")]
+                  (let [register-package! (requiring-resolve 'com.blockether.vis.internal.runtime.packages/register!)
+                        make-adapter (requiring-resolve 'com.blockether.vis.internal.runtime.process/make-adapter)]
+                    ((requiring-resolve 'com.blockether.vis.internal.session.runtime/register!)
+                     (make-adapter (register-package! root))))
+                  ((requiring-resolve 'com.blockether.vis.internal.session.runtime/register!)
+                   @(requiring-resolve 'com.blockether.vis.internal.runtime.python/adapter)))
                 m))

@@ -251,6 +251,25 @@ esac
           (fs/set-posix-file-permissions (.resolve a "x") "rwx------")
           (expect (= :runtime-package-unavailable
                      (:type (ex-data (refusal #(packages/verify! before)))))))))
+  (it "reuses a verified digest until an entry changes, even with its old size and modification time"
+      (let [root (fixture! "cached" manifest)
+            file (.resolve root "data")]
+        (write! root "data" "before")
+        (let [descriptor (packages/register! root)
+              digest! @#'packages/digest!
+              seen (atom 0)
+              mtime (Files/getLastModifiedTime file (make-array java.nio.file.LinkOption 0))
+              cache? (contains? #{"apfs" "ext4" "xfs" "btrfs"} (.type (Files/getFileStore root)))]
+          (with-redefs-fn {#'packages/digest! (fn [root] (swap! seen inc) (digest! root))}
+            (fn []
+              (expect (= descriptor (packages/verify! descriptor)))
+              (expect (= (if cache? 0 1) @seen))
+              (reset! seen 0)
+              (write! root "data" "change")
+              (Files/setLastModifiedTime file mtime)
+              (expect (= :runtime-package-unavailable
+                         (:type (ex-data (refusal #(packages/verify! descriptor))))))
+              (expect (= 1 @seen)))))))
   (it "refuses links outside the commands and descriptor"
       {:skip (when (fs/windows?) "Creation of Windows symbolic links requires extra privileges.")}
       (let [dir (fixture! "package" manifest)]

@@ -35,4 +35,4 @@
     (run-direct-block! [_ environment source options]
       (if (seq options)
         (exec/execute-code environment source :tool-event-fn (:tool-event-fn options) :timeout-ms (:timeout-ms options))
-        (exec/execute-code environment source))))
+        (exec/execute-code environment source)))))
