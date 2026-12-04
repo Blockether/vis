@@ -172,7 +172,7 @@
                         (contains? param "default") [name default])))
           parameters)))
 
-(defn- call-request
+(defn- positional-arguments
   [{:keys [required optional]} id args]
   (let [n
         (count required)
@@ -192,13 +192,32 @@
                            (when (seq optional) " and an optional map")
                            ".")
                       {:type ::arguments})))
-    (walk/postwalk (fn [value]
-                     (if (bytes? value)
-                       {"__vis_bytes__" (.encodeToString (Base64/getEncoder) ^bytes value)}
-                       value))
-                   {:op "call" :kind "tool" :target id :call (str (UUID/randomUUID)) :context {}
-                    :arguments (merge (zipmap (map #(get % "name") required) (subvec args 0 n))
-                                      (resolve-options id optional (or options {})))})))
+    (merge (zipmap (map #(get % "name") required) (subvec args 0 n))
+           (resolve-options id optional (or options {})))))
+
+(defn- canonical-arguments
+  [{:keys [required optional]} id arguments]
+  (let [names (into #{} (map #(get % "name")) (concat required optional))]
+    (when-not (and (map? arguments)
+                   (every? names (keys arguments))
+                   (every? #(contains? arguments (get % "name")) required))
+      (throw (ex-info (str "Give an object of declared parameter names for " id ".")
+                      {:type ::arguments})))
+    arguments))
+
+(defn- call-request
+  [id arguments]
+  {:op "call"
+   :kind "tool"
+   :target id
+   :call (str (UUID/randomUUID))
+   :context {}
+   :arguments (walk/postwalk (fn [value]
+                               (if (bytes? value)
+                                 {"__vis_bytes__" (.encodeToString (Base64/getEncoder)
+                                                                   ^bytes value)}
+                                 value))
+                             arguments)})
 
 (defn- state-directory
   [runtime-id scope name]
@@ -342,13 +361,11 @@
                   (finally (reset! call false) (when dispose! (dispose!))))))
          (finally (when-not active (.unlock calls))))))
 
-(defn invoke!
-  "Call a registered tool. A dead worker starts again for the next call. A call
-   that loses its worker is never tried again."
-  [{:keys [tools] :as entry} environment id args]
+(defn- invoke-tool!
+  [{:keys [tools] :as entry} environment id arguments adapt]
   (let [{:keys [validator] :as tool} (get tools id)]
     (when-not tool (throw (ex-info (str "Unknown runtime tool " id ".") {:type ::unknown-tool})))
-    (let [request (call-request tool id args)
+    (let [request (call-request id (adapt tool id arguments))
           dir (atom nil)
           secrets (atom [])]
 
@@ -360,9 +377,23 @@
                                {:type
                                 (if (= "unsupported" error-type) :vis/unsupported ::tool-error)
                                 :tool id})))
-             (result-schema/check! validator (str "runtime tool " id) value
+             (result-schema/check! validator
+                                   (str "runtime tool " id)
+                                   value
                                    {:type ::invalid-result :tool id}))
-           (finally (locking dir (services/delete-temp! (first (reset-vals! dir services/closed)))))))))
+           (finally (locking dir
+                      (services/delete-temp! (first (reset-vals! dir services/closed)))))))))
+
+(defn invoke-object!
+  "Call a registered tool with canonical argument names. Keep omitted options absent."
+  [entry environment id arguments]
+  (invoke-tool! entry environment id arguments canonical-arguments))
+
+(defn invoke!
+  "Call a registered tool with required positions and a final options map.
+   A call that loses its worker is not tried again."
+  [entry environment id args]
+  (invoke-tool! entry environment id args positional-arguments))
 
 (defn setting-spec
   "Build a setting row for the host catalog or session from one declaration."

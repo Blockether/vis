@@ -11,6 +11,7 @@
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process-package-test :as fixture]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
+            [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File IOException]
            [java.net InetAddress ServerSocket]
@@ -139,6 +140,74 @@
                 (expect (not (.isAlive process)))
                 (expect (empty? @pool)))))
           (finally (worker/close! pool) (fs/delete-tree root)))))))
+
+(defdescribe
+  sdk-extension-package
+  (it
+    "installs Greeter and calls an async group method from a staged source directory"
+    (when-not (fs/windows?)
+      (let [root
+            (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-extension-sdk-"})))
+
+            destination
+            (io/file root "extensions")
+
+            pool
+            (worker/pool)
+
+            env
+            {:runtime-id runtime-id}
+
+            install!
+            (fn [source]
+              (install/install! {:source source
+                                 :directory destination
+                                 :scope :project
+                                 :runtime runtime-id
+                                 :trust true}))
+
+            register!
+            (fn [scope row]
+              (worker/register! pool
+                                {:scope scope
+                                 :package-root (get row "path")
+                                 :environment env
+                                 :approved-install? true}))]
+
+        (try (binding [packages/*registry* (atom {})]
+               (with-redefs [paths/extension-approvals-dir (constantly (str (io/file root
+                                                                                     "receipts")))]
+                 (stage-runtime! (io/file root "runtimes"))
+                 (let [greeter (register! :greeter (install! "apps/vis-docs/examples/vis-greeter"))
+                       [tool] (get-in greeter [:spec :ext/engine :ext.engine/symbols])]
+
+                   (expect (= "Hello, Ada!" (:result ((:ext.symbol/fn tool) env "Ada")))))
+                 (let [entry (register! :group
+                                        (install!
+                                           (str (.getParentFile
+                                                  (runtime-fixture/source-file
+                                                    runtime-id
+                                                    "test/fixtures/sdk-greeter/vis-extension.json")))))
+                       [tool] (get-in entry [:spec :ext/engine :ext.engine/symbols])
+                       call! (partial worker/invoke-object! entry env "greetings.greet")]
+
+                   (expect (= ["greetings.greet"] (get @(:binding entry) "bound")))
+                   (expect (= 'greetings/greet (:ext.symbol/symbol tool)))
+                   (expect (= {"text" "Hello, Ada!" "length" 11} (call! {"name" "Ada"})))
+                   (expect (= {"text" "Ada" "length" 3}
+                              (call! {"prefix" nil "name" "Ada" "suffix" []})))
+                   (expect (= {"text" "Hello, Ada." "length" 11}
+                              (:result ((:ext.symbol/fn tool) env "Ada" {"ending" ["."]}))))
+                   (doseq [arguments [{"suffix" []} {"name" "Ada" "ending" []}]]
+                     (expect (= ::worker/arguments
+                                (try (call! arguments)
+                                     (catch clojure.lang.ExceptionInfo error
+                                       (:type (ex-data error)))))))
+                   (expect (= ::worker/invalid-result
+                              (try (call! {"name" "bad-result"})
+                                   (catch clojure.lang.ExceptionInfo error
+                                     (:type (ex-data error)))))))))
+             (finally (worker/close! pool) (fs/delete-tree root)))))))
 
 (defdescribe
   third-runtime-install
