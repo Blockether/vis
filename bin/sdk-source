@@ -16,4 +16,7 @@ if [[ ! -f "$checkout/sdk/pyproject.toml" || ! -d "$checkout/resources/vis-host-
   git -C "$checkout" fetch --quiet --depth=1 "$url" "$pin"
   git -C "$checkout" checkout --quiet --detach "$pin"
 fi
+# Build the SDK with the contracts of this Vis checkout.
+mkdir -p "$checkout/sdk/contracts"
+rsync -a --delete packages/vis-contract/resources/vis-contract/ "$checkout/sdk/contracts/"
 printf '%s\n' "$checkout/sdk"
