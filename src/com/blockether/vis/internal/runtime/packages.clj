@@ -32,7 +32,7 @@
                           Path
                           SimpleFileVisitor
                           StandardCopyOption)
-           (java.nio.file.attribute BasicFileAttributes FileAttribute)
+           (java.nio.file.attribute BasicFileAttributes FileAttribute FileTime)
            (java.security DigestOutputStream MessageDigest)
            (java.util UUID)
            (java.util.concurrent CompletableFuture ExecutionException TimeUnit TimeoutException)))
@@ -415,20 +415,26 @@
                (contains? #{"apfs" "ext4" "xfs" "btrfs"} (.type (Files/getFileStore root))))
       (let [stamp (java.util.HashMap.)
             device (Files/getAttribute root "unix:dev" no-follow)
-            local? (volatile! true)
+            ;; A write in the same filesystem clock tick can leave ctime unchanged.
+            ;; Do not reuse a digest until each entry predates this scan by one second.
+            cutoff (- (System/currentTimeMillis) 1000)
+            reusable? (volatile! true)
             add! (fn [^Path entry ^BasicFileAttributes attrs]
                    (when (or (not (or (.isDirectory attrs) (.isRegularFile attrs)))
-                             (>= (.size stamp) package-entry-limit))
+                             (>= (.size stamp) (long package-entry-limit)))
                      (refuse! "Use only regular files and directories in a runtime package, without links."))
-                   (let [attrs (Files/readAttributes entry "unix:dev,ino,mode,size,ctime" no-follow)]
-                     (if (= device (get attrs "dev"))
+                   (let [attrs (Files/readAttributes entry
+                                                     "unix:dev,ino,mode,size,ctime"
+                                                     ^"[Ljava.nio.file.LinkOption;" no-follow)]
+                     (if (and (= device (get attrs "dev"))
+                              (<= (.toMillis ^FileTime (get attrs "ctime")) cutoff))
                        (do (.put stamp entry attrs) FileVisitResult/CONTINUE)
-                       (do (vreset! local? false) FileVisitResult/TERMINATE))))]
+                       (do (vreset! reusable? false) FileVisitResult/TERMINATE))))]
         (Files/walkFileTree root
-          (proxy [SimpleFileVisitor] []
-            (preVisitDirectory [dir attrs] (add! dir attrs))
-            (visitFile [file attrs] (add! file attrs))))
-        (when @local? stamp)))
+                            (proxy [SimpleFileVisitor] []
+                              (preVisitDirectory [dir attrs] (add! dir attrs))
+                              (visitFile [file attrs] (add! file attrs))))
+        (when @reusable? stamp)))
     (catch IOException _ nil)
     (catch UnsupportedOperationException _ nil)))
 
@@ -439,8 +445,8 @@
         value (read-descriptor! runtime-dir)
         digest (digest! runtime-dir)]
     (with-meta (assoc value :digest digest)
-      (when (and before (= before (package-stamp runtime-dir)))
-        {::verified-stamp (atom before)}))))
+      {::verified-stamp (atom (when (and before (= before (package-stamp runtime-dir)))
+                               before))})))
 
 (defn- store-descriptor!
   [root ^Path id-dir ^Path version-dir]

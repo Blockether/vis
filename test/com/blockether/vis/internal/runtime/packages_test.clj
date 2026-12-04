@@ -255,6 +255,8 @@ esac
       (let [root (fixture! "cached" manifest)
             file (.resolve root "data")]
         (write! root "data" "before")
+        ;; Cache entries must predate the digest by more than one filesystem clock tick.
+        (Thread/sleep 1100)
         (let [descriptor (packages/register! root)
               digest! @#'packages/digest!
               seen (atom 0)
