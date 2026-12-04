@@ -533,38 +533,28 @@
                       (expect (= "17\n" (:stdout (guest/run-block! old-env "(println answer)" nil)))))))))))))))
 
 
-(defn- with-jailed-session
-  [id archive pinned? f]
-  (let [run! (fn [dir open!]
-               (let [policy jail/runtime-worker-policy]
-                 (with-redefs [view-sink/views-dir (constantly (io/file dir "views"))
-                               jail/runtime-worker-policy
-                               (fn [base manifest authority]
-                                 (policy (-> base
-                                             (assoc :disabled? false :net-enabled? false)
-                                             (update :allow-read conj (.getCanonicalPath ^java.io.File dir)))
-                                         manifest authority))]
-                   (binding [mpl-capture/*display-home* (.getPath (io/file dir "display"))
-                             workspace/*workspace-root* (.getCanonicalPath ^java.io.File dir)]
-                     (f dir (open!))))))]
-    (if pinned?
-      (with-runtime-store
-        (fn [dir open! activate!]
-          (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {})]
-            (catalog! dir (Files/readAllBytes (.toPath ^java.io.File archive)))
-            (activate! dir)
-            (run! dir #(open! {:runtime-id id})))))
-      (with-package-store id archive run!))))
+(defn- with-jailed-package-session
+  [id archive f]
+  (with-package-store id archive
+    (fn [dir open!]
+      (let [policy jail/runtime-worker-policy]
+        (with-redefs [view-sink/views-dir (constantly (io/file dir "views"))
+                      jail/runtime-worker-policy
+                      (fn [base manifest authority]
+                        (policy (-> base
+                                    (assoc :disabled? false :net-enabled? false)
+                                    (update :allow-read conj (.getCanonicalPath ^java.io.File dir)))
+                                manifest authority))]
+          (binding [mpl-capture/*display-home* (.getPath (io/file dir "display"))
+                    workspace/*workspace-root* (.getCanonicalPath ^java.io.File dir)]
+            (f dir (open!))))))))
 
 (defdescribe package-session-artifacts
   (around-each [f] (with-worker-deadline f))
-  (let [id compiled-id
-        old (runtime-fixture/pinned-archive id)
-        archive (runtime-fixture/archive id)]
-    (when (and old archive)
+  (let [id compiled-id]
+    (when-let [archive (runtime-fixture/archive id)]
     (it "refuses unknown and mistyped attachment options before opening a file"
-      (with-jailed-session id archive false
+      (with-jailed-package-session id archive
         (fn [dir env]
           (spit (io/file dir "rows.txt") "Rows\n")
           (let [result (guest/run-block! env
@@ -580,7 +570,7 @@
             (expect (str/includes? stdout "attach: audience must be 'both', 'user' or 'model', got 9"))
             (expect (empty? (:attachments result)))))))
     (it "stores, renders, reads and shows an image through the session attachment store"
-      (with-jailed-session id old true
+      (with-jailed-package-session id archive
         (fn [dir env]
           (let [file (io/file dir "tiny.png")
                 requests (atom [])
@@ -617,7 +607,7 @@
             (expect (= (str id "\n") (:stdout read-back)))
             (expect (= [id] (mapv :id (:reinspect-attachments read-back))))))))
     (it "keeps an oversized file on disk and stores its reference without bytes"
-      (with-jailed-session id archive false
+      (with-jailed-package-session id archive
         (fn [dir env]
           (let [file (io/file dir "large.txt")
                 requests (atom [])
@@ -645,7 +635,7 @@
             (expect (= 1600 (:size row)))
             (expect (nil? (:base64 (db/db-read-attachment (:db-info env) (:id row)))))))))
     (it "normalizes table previews, caps rows, and stays silent for model-only attachments"
-      (with-jailed-session id old true
+      (with-jailed-package-session id archive
         (fn [dir env]
           (spit (io/file dir "preview.tsv")
                 (str "Name\tCount\n\"a,b\"\t1\n" (apply str (repeat 500 "x\t2\n")) "last\t3\n"))
@@ -666,7 +656,7 @@
             (expect (not (str/includes? stdout "last,3")))
             (expect (not (str/includes? stdout "hidden.csv")))))))
     (it "opens contract-checked nodes from the named builders"
-      (with-jailed-session id old true
+      (with-jailed-package-session id archive
         (fn [dir env]
           (with-open [out (io/output-stream (io/file dir "sample.png"))]
             (.write out ^bytes fixtures/tiny-png-bytes))
@@ -694,7 +684,7 @@
             (expect (nil? (:error result)) (pr-str result))
             (expect (= ":builders-ok\n" (:stdout result)))))))
     (it "waits for a real app input beyond the evaluation wall and reads it once"
-      (with-jailed-session id archive false
+      (with-jailed-package-session id archive
         (fn [_ env]
           (let [watch! view/app-watch!
                 ready (promise)]
