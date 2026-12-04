@@ -3444,7 +3444,9 @@ therapy line 2"
                  (launch-session-options {:runtime "python"} {"VIS_RUNTIME" "babashka"})))
       (expect (= {:runtime-id "babashka"}
                  (launch-session-options {} {"VIS_RUNTIME" "babashka"})))
-      (expect (user-error? #(launch-session-options {:runtime "ruby"} {})))))
+      (expect (= {:runtime-id "local-runtime"}
+                 (launch-session-options {:runtime "local-runtime"} {})))
+      (expect (user-error? #(launch-session-options {:runtime "Local_runtime"} {})))))
 
 ;; Regression, this Vis session (paraphrased: a new session that the user starts from a
 ;; session in a project must open in that same project): Ctrl+N filed the new session in

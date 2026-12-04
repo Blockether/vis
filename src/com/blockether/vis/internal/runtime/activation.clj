@@ -118,10 +118,12 @@
   (when digest (artifact/pin! (:store @*boot-view*) ref))
   digest)
 
-(def ^:private boot-catalog
-  ;; Optional adapter code is part of the engine, never found in a package.
-  (delay (let [store (io/file (paths/vis-home) "runtimes")]
-           (when (.exists store) (packages/discover! store))
-           (activate! (System/getenv "VIS_RUNTIME_PACKAGE_DIR") {"babashka" babashka/adapter}))))
+(defn- load-boot-catalog!
+  []
+  (let [store (io/file (paths/vis-home) "runtimes")]
+    (when (.exists store) (packages/discover! store))
+    (activate! (System/getenv "VIS_RUNTIME_PACKAGE_DIR") {"babashka" babashka/adapter})))
+
+(def ^:private boot-catalog (delay (load-boot-catalog!)))
 
 (defn activate-boot-catalog! [] @boot-catalog)

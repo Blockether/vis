@@ -23,7 +23,7 @@
   (:gen-class))
 
 (def usage
-  "vis-agent [--runtime python|babashka] tui [--gateway HOST[:PORT]] [--gateway-token TOKEN] [--session-id ID | --resume | --continue | --check-audio] [--no-global] [--no-project] [--vanilla] [--extensions LIST] [--debug]")
+  "vis-agent [--runtime ID] tui [--gateway HOST[:PORT]] [--gateway-token TOKEN] [--session-id ID | --resume | --continue | --check-audio] [--no-global] [--no-project] [--vanilla] [--extensions LIST] [--debug]")
 
 (def ^:private help-text
   [usage "" "The Vis terminal application. It talks to a Vis gateway over HTTP and SSE;"
@@ -31,7 +31,7 @@
    "  --gateway HOST[:PORT]  gateway address (env VIS_GATEWAY_URL)"
    "  --gateway-token TOKEN  gateway token (env VIS_GATEWAY_TOKEN)"
    "                        no gateway/token supplied: use ~/.vis/gateway.token"
-   "  --runtime ID           use python or babashka for new sessions"
+   "  --runtime ID           select the runtime for new sessions"
    "  --session-id ID        open one existing session"
    "  --resume, -r           pick a session to resume"
    "  --continue, -c         reopen the most recent session"

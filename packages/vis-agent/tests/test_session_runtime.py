@@ -20,13 +20,13 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
         catalog["runtimes"].append(
             dict(
                 catalog["runtimes"][0],
-                id="babashka",
-                display_name="Babashka",
-                language="clojure",
-                tool_name="bb",
+                id="local-runtime",
+                display_name="Local runtime",
+                language="example",
+                tool_name="local_block",
             )
         )
-    selected = "babashka" if supports_selection else "python"
+    selected = "local-runtime" if supports_selection else "python"
     block = {"result": "4\n", "is_error": False}
     turn = {"status": "completed", "content": [], "turn_id": "t1"}
     row = {"id": "s1", "runtime_id": selected}
@@ -43,7 +43,7 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
             return 200, row
         if path == "/v1/sessions/s1/run":
             assert method == "POST"
-            assert json.loads(body) == {"code": "(println (+ 2 2))"}
+            assert json.loads(body) == {"code": "emit 2 + 2"}
             return 200, block
         if path == "/v1/sessions/s1/seq":
             return 200, {"seq": 0}
@@ -74,7 +74,7 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
             if supports_selection:
                 assert (
                     await client.routes.post_session_run(
-                        created.id, body={"code": "(println (+ 2 2))"}
+                        created.id, body={"code": "emit 2 + 2"}
                     )
                     == block
                 )
@@ -98,7 +98,7 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
                 if supports_selection:
                     assert (
                         client.routes.post_session_run(
-                            created.id, body={"code": "(println (+ 2 2))"}
+                            created.id, body={"code": "emit 2 + 2"}
                         )
                         == block
                     )
@@ -118,15 +118,15 @@ def test_create_uses_configured_runtime_when_omitted(asynchronous):
             return result
         assert (method, path) == ("POST", "/v1/sessions")
         assert validate("gateway", "session_create_request", json.loads(body)) == {}
-        return 201, {"id": "s1", "runtime_id": "babashka"}
+        return 201, {"id": "s1", "runtime_id": "local-runtime"}
 
     async def check_async(url):
         async with AsyncClient.gateway(url):
-            assert (await aio.Session.create()).runtime_id == "babashka"
+            assert (await aio.Session.create()).runtime_id == "local-runtime"
 
     with endpoint(respond) as (url, _):
         if asynchronous:
             asyncio.run(check_async(url))
         else:
             with Client.gateway(url):
-                assert Session.create().runtime_id == "babashka"
+                assert Session.create().runtime_id == "local-runtime"

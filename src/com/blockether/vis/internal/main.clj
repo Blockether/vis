@@ -1679,7 +1679,7 @@
   (commandline/stdout! "Usage: vis-agent -p [FLAGS] \"prompt\"")
   (commandline/stdout! "")
   (commandline/stdout! "Flags:")
-  (commandline/stdout! "  --runtime ID      Use python or babashka for a new session.")
+  (commandline/stdout! "  --runtime ID      Select an installed runtime for a new session.")
   (commandline/stdout! "  -p, --print       Run one-shot agent work. Required for a prompt.")
   (commandline/stdout! "  --json            Print result as a single JSON envelope.")
   (commandline/stdout! "  --code            Print only [:code] block contents from the")
@@ -2830,8 +2830,8 @@
     {:cmd/name "runtime"
      :cmd/parent ["set"]
      :cmd/doc "Read or change the runtime for new sessions."
-     :cmd/usage "vis-agent set runtime [python|babashka]"
-     :cmd/args [{:name "id" :kind :positional :type :string :doc "python or babashka."}]
+     :cmd/usage "vis-agent set runtime [ID]"
+     :cmd/args [{:name "id" :kind :positional :type :string :doc "An installed runtime ID."}]
      :cmd/run-fn (fn [{:strs [id]} _]
                    (if id
                      (do (contract-config/assert-runtime-id! id)
@@ -3334,7 +3334,7 @@
      (help-row "--debug, --verbose, -v" "Enable verbose debug logging.")
      (help-row "--" "End flags: every later word is prompt text.")
      (help-row "--help, -h" "Show help.") "" "RUNTIME"
-     (help-row "--runtime python|babashka" "Select the runtime for new sessions in this start.")
+     (help-row "--runtime ID" "Select the runtime for new sessions in this start.")
      (help-row "--jvm" "Run on the JVM once, without changing the installed track.") ""
      "GATEWAY (WHICH DAEMON RUNS THE WORK)"
      (help-row "--gateway HOST[:PORT]|URL" "Drive another machine's gateway (VIS_GATEWAY_URL).")

@@ -4,11 +4,14 @@
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defdescribe runtime-config-schema-test
-  (it "accepts the session runtimes and rejects other IDs"
+  (it "accepts open runtime IDs with the same bounds as the package store"
       (expect (= "python" config/default-runtime))
-      (expect (document/valid? "config" {"runtime" "python"}))
-      (expect (document/valid? "config" {"runtime" "babashka"}))
-      (expect (not (document/valid? "config" {"runtime" "ruby"})))))
+      (doseq [id ["a" "local-runtime" (apply str (repeat 40 "a"))]]
+        (expect (document/valid? "config" {"runtime" id}))
+        (expect (= id (config/assert-runtime-id! id))))
+      (doseq [id [nil "" "1-first" "bad_id" "bad\n" (apply str (repeat 41 "a"))]]
+        (expect (not (document/valid? "config" {"runtime" id})))
+        (expect (not (document/valid-json? "gateway" "session_create_request" {"runtime_id" id}))))))
 
 (defdescribe schema-root-validates-configuration
              (it "schema root validates configuration"

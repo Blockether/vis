@@ -97,7 +97,8 @@ public class ToyWorker {
                             case "set": saved = "ChQe"; break;
                             case "get": result = "\"" + saved + "\""; break;
                         }
-                        value = "{\"stdout\":\"hello\",\"value\":" + result + ",\"settled\":true}";
+                        String stdout = source.equals("get") ? "restored:" + saved : "hello";
+                        value = "{\"stdout\":\"" + stdout + "\",\"value\":" + result + ",\"settled\":true}";
                         break;
                     case "check_source":
                         value = field(line, "source").equals("invalid")

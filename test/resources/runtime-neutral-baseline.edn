@@ -1,4 +1,4 @@
-{:total 1607
+{:total 1593
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -37,10 +37,10 @@
   "packages/vis-contract/resources/vis-contract/fixtures/live-view-checks.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/sdk-legacy-v0.7.3.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/shell-handle.json" 2
-  "packages/vis-contract/resources/vis-contract/schema/config.json" 17
+  "packages/vis-contract/resources/vis-contract/schema/config.json" 15
   "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 8
   "packages/vis-contract/resources/vis-contract/schema/extension.json" 35
-  "packages/vis-contract/resources/vis-contract/schema/gateway.json" 5
+  "packages/vis-contract/resources/vis-contract/schema/gateway.json" 2
   "packages/vis-contract/resources/vis-contract/schema/runtime.json" 8
   "packages/vis-contract/resources/vis-contract/schema/sdk.json" 9
   "packages/vis-contract/resources/vis-contract/schema/state.json" 3
@@ -60,7 +60,7 @@
   "src/com/blockether/vis/internal/channel/form.clj" 5
   "src/com/blockether/vis/internal/channel/render.clj" 3
   "src/com/blockether/vis/internal/commandline.clj" 1
-  "src/com/blockether/vis/internal/config/core.clj" 8
+  "src/com/blockether/vis/internal/config/core.clj" 7
   "src/com/blockether/vis/internal/config/runtime_settings.clj" 6
   "src/com/blockether/vis/internal/config/toggles.clj" 1
   "src/com/blockether/vis/internal/config/validation.clj" 1
@@ -137,7 +137,7 @@
   "src/com/blockether/vis/internal/loop/trajectory.clj" 1
   "src/com/blockether/vis/internal/loop/transcript.clj" 23
   "src/com/blockether/vis/internal/loop/turn.clj" 6
-  "src/com/blockether/vis/internal/main.clj" 251
+  "src/com/blockether/vis/internal/main.clj" 243
   "src/com/blockether/vis/internal/paths.clj" 2
   "src/com/blockether/vis/internal/persistance/codec.clj" 1
   "src/com/blockether/vis/internal/persistance/sqlite/aggregate_json.clj" 2

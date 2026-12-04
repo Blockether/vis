@@ -345,36 +345,36 @@
                         config/load-project-config-raw (constantly nil)
                         commandline/stdout! #(swap! output conj %)]
             (run! "set" "runtime")
-            (run! "set" "runtime" "babashka")
-            (expect (= "babashka" (get (config/load-global-config-raw) "runtime")))
-            (expect (= "babashka" (config/effective-runtime)))
+            (run! "set" "runtime" "local-runtime")
+            (expect (= "local-runtime" (get (config/load-global-config-raw) "runtime")))
+            (expect (= "local-runtime" (config/effective-runtime)))
             (run! "set" "runtime")
             (System/setProperty "vis.runtime" "python")
             (expect (= "python" (config/effective-runtime)))
             (run! "set" "runtime")
-            (expect (= ["python (default)" "babashka" "babashka (config)" "python (flag)"] @output))
+            (expect (= ["python (default)" "local-runtime" "local-runtime (config)" "python (flag)"] @output))
             (try
-              (run! "set" "runtime" "ruby")
-              (expect false "set runtime must reject an unknown ID")
+              (run! "set" "runtime" "Local_runtime")
+              (expect false "set runtime must reject an invalid ID")
               (catch clojure.lang.ExceptionInfo e
                 (expect (= :config/invalid-runtime (:type (ex-data e))))
-                (expect (str/includes? (ex-message e) "Use python or babashka"))))
-            (expect (= "babashka" (get (config/load-global-config-raw) "runtime"))))
+                (expect (str/includes? (ex-message e) "Start with a letter."))))
+            (expect (= "local-runtime" (get (config/load-global-config-raw) "runtime"))))
           (finally
             (if previous (System/setProperty "vis.runtime" previous) (System/clearProperty "vis.runtime"))
             (config/invalidate-config-cache!)))))
   (it "uses the selected runtime when a one-shot turn does not persist"
       (let [created (atom nil)]
-        (with-redefs [config/effective-runtime (constantly "babashka")
+        (with-redefs [config/effective-runtime (constantly "local-runtime")
                       loop-router/build-router identity
                       loop-env/create-environment (fn [_ opts] (reset! created opts) {})
                       loop-env/dispose-environment! (constantly nil)
                       turn/turn! (fn [& _] {:answer "done"})]
           (main/run! {} "task" {:config {:providers []}})
-          (expect (= "babashka" (:runtime-id @created))))))
+          (expect (= "local-runtime" (:runtime-id @created))))))
   (it "keeps the root runtime out of one-shot prompt text and honors --"
-      (expect (= {:options {:runtime "babashka"} :args ["-p" "--" "--runtime" "python"]}
-                 (#'main/split-root-value-flags ["--runtime" "babashka" "-p" "--" "--runtime" "python"])))
+      (expect (= {:options {:runtime "local-runtime"} :args ["-p" "--" "--runtime" "python"]}
+                 (#'main/split-root-value-flags ["--runtime" "local-runtime" "-p" "--" "--runtime" "python"])))
       (expect (= {:options {:runtime "python"} :args ["gateway" "start"]}
                  (#'main/split-root-value-flags ["--runtime=python" "gateway" "start"])))))
 

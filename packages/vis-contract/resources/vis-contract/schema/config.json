@@ -1471,8 +1471,7 @@
       "type": "object",
       "properties": {
         "runtime": {
-          "type": "string",
-          "enum": ["python", "babashka"],
+          "$ref": "runtime.json#/$defs/runtime_id",
           "default": "python",
           "description": "Runtime for new sessions. Saved sessions keep their runtime."
         },

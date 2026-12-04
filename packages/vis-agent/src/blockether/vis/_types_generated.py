@@ -1952,7 +1952,10 @@ class Capabilities(TypedDict):
     features: CapabilitiesFeatures
 
 
-RuntimeRuntimeId: TypeAlias = str
+RuntimePackageRuntimeId: TypeAlias = str
+
+
+RuntimeRuntimeId: TypeAlias = RuntimePackageRuntimeId
 
 
 class RuntimeRuntimeDescriptor(TypedDict):

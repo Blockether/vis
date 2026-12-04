@@ -5,8 +5,7 @@
   "description": "The public runtime catalog and the JSON line protocol for an SDK 2 guest. Connect to the local Unix socket that the host gives you. Send one UTF-8 JSON object on each line. Each side gives its requests positive integer IDs and matches replies by ID. The guest can call the host while it runs a block.",
   "$defs": {
     "runtime_id": {
-      "type": "string",
-      "minLength": 1,
+      "$ref": "runtime-package.json#/$defs/runtime_id",
       "description": "The ID of a session runtime. A session keeps its runtime for its lifetime."
     },
     "runtime_descriptor": {

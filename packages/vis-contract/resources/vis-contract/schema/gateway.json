@@ -4242,6 +4242,10 @@
           "statuses": {
             "201": {
               "description": "The session ID and creation metadata."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The request or selected runtime is not valid."
             }
           },
           "tag": "mutation",
@@ -4255,7 +4259,7 @@
               "description": "Set to `resume` to include the workspace and the event cursor. A compatible older gateway can omit `resume`."
             }
           ],
-          "description": "Create a session in the specified workspace and optional group. Supply both `provider` and `model` to pin the model for the session. Reuse an `idempotency_key` of 1 to 200 characters to get the same session on retry. The optional `runtime_id` defaults to `python`. A new session emits `session.created`.",
+          "description": "Create a session in the specified workspace and optional group. Supply both `provider` and `model` to pin the model for the session. Reuse an `idempotency_key` of 1 to 200 characters to get the same session on retry. Omit `runtime_id` to use the workspace default. A new session emits `session.created`.",
           "section": "Sessions"
         }
       },
@@ -15638,8 +15642,7 @@
         },
         "runtime_id": {
           "$ref": "runtime.json#/$defs/runtime_id",
-          "default": "python",
-          "description": "Select the runtime for the lifetime of the session. A retry with the same idempotency key keeps the first selection. Send a non-Python ID only if capabilities report `session_runtime_selection: true`."
+          "description": "Select an installed runtime for the lifetime of the session. Omit this field to use the workspace default. A retry with the same idempotency key keeps the first selection. Send this field when the gateway reports `session_runtime_selection: true`."
         },
         "provider": {"$ref": "#/$defs/session_model_text"},
         "model": {"$ref": "#/$defs/session_model_text"},

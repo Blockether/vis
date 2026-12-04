@@ -53,6 +53,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('passes an installed runtime ID and leaves it out when the gateway should select it', async () => {
+  const runtimeId = 'local-runtime';
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 's1', runtime_id: runtimeId })));
+  vi.stubGlobal('fetch', fetchMock);
+  const { GatewayClient } = await import('./gateway');
+  const client = new GatewayClient(conn);
+
+  expect((await client.createSession({ runtimeId })).runtime_id).toBe(runtimeId);
+  expect((await client.createSession({})).runtime_id).toBe(runtimeId);
+  const requests = fetchMock.mock.calls as unknown as [string, RequestInit][];
+  expect(JSON.parse(String(requests[0][1].body))).toEqual({ channel: 'web', runtime_id: runtimeId });
+  expect(JSON.parse(String(requests[1][1].body))).toEqual({ channel: 'web' });
+});
+
 describe('GatewayClient queue order', () => {
   it('sends the one-based queue position in a PATCH', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ turn_id: 'turn-2' })));

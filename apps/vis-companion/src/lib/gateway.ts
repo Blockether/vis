@@ -5047,6 +5047,7 @@ export class GatewayClient {
     channel?: string;
     root?: string;
     groupId?: string;
+    runtimeId?: string;
     idempotencyKey?: string;
   }): Promise<SessionCreated> {
     return this.request<SessionCreated>('POST', '/v1/sessions', {
@@ -5054,6 +5055,7 @@ export class GatewayClient {
       channel: opts.channel ?? 'web',
       root: opts.root,
       group_id: opts.groupId,
+      runtime_id: opts.runtimeId,
       idempotency_key: opts.idempotencyKey,
     });
   }

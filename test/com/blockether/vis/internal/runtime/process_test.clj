@@ -2,63 +2,25 @@
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
             [com.blockether.svar.core :as svar]
-            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
-            [lazytest.core :refer [around around-each defdescribe expect it set-ns-context!]])
-  (:import (java.util.spi ToolProvider)))
+            [lazytest.core :refer [around around-each defdescribe expect it set-ns-context!]]))
 
 (set! *warn-on-reflection* true)
 
 (def ^:dynamic ^:private *root* nil)
 
-(def ^:private descriptor
-  {"descriptor_version" 1
-   "id" "toy"
-   "version" "1.0.0"
-   "display_name" "Toy"
-   "language" "example"
-   "protocol_version" 1
-   "roles" ["session"]
-   "commands" {"session" ["jre/bin/java" "-cp" "${runtime_dir}" "ToyWorker" "${control_socket}"
-                          "${scratch_dir}" "${runtime_dir}"]}
-   "sandbox" {"boot_read" ["."] "allocations" ["scratch"] "network" {"session" "none"}}
-   "session" {"tool" {"name" "toy_block" "source_parameter" "source" "description" "tool.txt"}
-              "state" {"format_id" "toy/1" "format_version" 1}
-              "prompts" {"core" "core.txt" "capabilities" "capabilities.txt"}}})
-
-(defn- jdk-tool!
-  [name args]
-  (let [^ToolProvider tool
-        (.orElseThrow (ToolProvider/findFirst name))
-
-        exit
-        (.run tool System/out System/err ^"[Ljava.lang.String;" (into-array String args))]
-
-    (when-not (zero? exit) (throw (ex-info (str name " failed") {:exit exit})))))
-
-(defn- fixture!
-  [dir]
-  ;; Use this JVM's JDK. Copy only its base module into the package so no
-  ;; link or boot path outside the package needs a jail grant.
-  (jdk-tool! "jlink" ["--add-modules" "java.base" "--output" (str (io/file dir "jre"))])
-  (jdk-tool! "javac" ["-d" (str dir) "test/resources/fixtures/runtime/ToyWorker.java"])
-  (doseq [[path text] {"vis-runtime.json" (wire/json-str descriptor)
-                       "tool.txt" "Run one Toy block."
-                       "core.txt" "Use the Toy rules."
-                       "capabilities.txt" "Static capabilities"}]
-    (spit (io/file dir path) text :encoding "UTF-8")))
-
 (set-ns-context! [(around [run]
                           (if (fs/windows?)
                             (run)
                             (let [dir (fs/create-temp-dir {:prefix "vis-session-package-"})]
-                              (try (fixture! (fs/file dir))
+                              (try (toy/install! (fs/file dir))
                                    (binding [*root* (fs/file dir)]
                                      (run))
                                    (finally (fs/delete-tree dir))))))

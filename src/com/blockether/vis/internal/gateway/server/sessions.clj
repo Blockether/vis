@@ -308,8 +308,10 @@
                          (cond
                            (not status) (throw e)
                            is-public (http/public-error-response status code (ex-message e) extra)
+                           (= code :config/invalid-runtime)
+                           (http/public-error-response status code (ex-message e))
                            (= code :unknown-runtime)
-                           (http/public-error-response status code "Select a known session runtime." extra)
+                           (http/public-error-response status code "Select an installed runtime from GET /v1/runtimes." extra)
                            (= code :runtime-unavailable)
                            (http/public-error-response status code "Select an available session runtime." extra)
                            (= code :extension/unknown)

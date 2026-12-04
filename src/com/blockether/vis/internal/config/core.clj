@@ -1696,7 +1696,7 @@
         {:id contract-config/default-runtime :source :default}))))
 
 (defn effective-runtime
-  "Return the runtime ID for new work: --runtime, then merged config, then Python."
+  "Return the runtime ID for new work: --runtime, then merged config, then the default."
   []
   (:id (runtime-setting)))
 
