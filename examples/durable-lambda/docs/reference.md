@@ -170,7 +170,9 @@ repository.
 
 ## Temporary work goes to S3
 
-The extension has a hook after each `py3` block, which covers every write of the session.
+The extension has a hook after each `py3` block, so a write of the block reaches S3 before the
+next step. A process that the block starts can still write after the hook runs, and that file
+waits for the next block.
 The hook finds the files that changed in `/tmp` and in the work directory and sends
 them to `tmp/<session>/tmp/` and `tmp/<session>/project/`. The Files tab of a session
 shows them below the attached files. S3 removes them after 7 days. The hook copies only regular files. It does
