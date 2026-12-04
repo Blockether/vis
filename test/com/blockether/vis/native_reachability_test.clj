@@ -155,11 +155,12 @@
 
 (defdescribe
   onnx-runtime-jni-reachability-test
-  ;; ORT constructs tensor values and their shape metadata through JNI callbacks.
+  ;; Live speech calls getOutputInfo; ORT constructs node metadata and tensor values through JNI.
   (it "makes the native constructors reachable from ORT JNI"
       (let [entries (reflection-entries)]
         (doseq [[type parameters]
-                [["ai.onnxruntime.OnnxTensor" ["long" "long" "ai.onnxruntime.TensorInfo"]]
+                [["ai.onnxruntime.NodeInfo" ["java.lang.String" "ai.onnxruntime.ValueInfo"]]
+                 ["ai.onnxruntime.OnnxTensor" ["long" "long" "ai.onnxruntime.TensorInfo"]]
                  ["ai.onnxruntime.TensorInfo" ["long[]" "java.lang.String[]" "int"]]]]
           (expect (some #(and (= type (get % "type")) (true? (get % "jniAccessible"))) entries))
           (expect (registered-constructor? entries type parameters))))))

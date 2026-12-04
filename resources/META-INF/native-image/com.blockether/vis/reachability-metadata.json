@@ -161,6 +161,16 @@
       ]
     },
     {
+      "type": "ai.onnxruntime.NodeInfo",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": ["java.lang.String", "ai.onnxruntime.ValueInfo"]
+        }
+      ]
+    },
+    {
       "type": "ai.onnxruntime.TensorInfo",
       "jniAccessible": true,
       "methods": [
