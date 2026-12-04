@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
@@ -11,8 +12,9 @@
             [com.blockether.vis.internal.runtime.process-package-test :as fixture]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [lazytest.core :refer [defdescribe expect it]])
-  (:import [java.net InetAddress ServerSocket]
-           [java.nio.file Files]))
+  (:import [java.io File IOException]
+           [java.net InetAddress ServerSocket]
+           [java.nio.file Files Path]))
 
 (set! *warn-on-reflection* true)
 
@@ -209,3 +211,153 @@
                 (expect (= "1.0.0" (str (Files/readSymbolicLink pointer))))
                 (expect (not (.exists (io/file scope "1.0.1")))))))
           (finally (catalog/stop! env) (fs/delete-tree root)))))))
+
+(defn- release-fixture!
+  [id ^File source version]
+  (stage-extension! source)
+  (let [manifest
+        (io/file source "vis-extension.json")
+
+        declaration
+        (wire/parse-json (slurp manifest))]
+
+    (spit manifest
+          (wire/json-str (assoc declaration
+                           "version" version
+                           "implementations" {id (if (= id "toy") "greet.txt" "greeter.py")}))))
+  (when (= id "toy") (spit (io/file source "greet.txt") (str "Release " version))))
+
+(defn- check-lifecycle!
+  [id]
+  (let [root
+        (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-extension-lifecycle-"})))
+
+        store
+        (io/file root "runtimes")
+
+        destination
+        (io/file root "extensions")
+
+        container
+        (io/file destination ".runtimes" id "package-greeter")
+
+        snapshot
+        #(.toPath (io/file container %))
+
+        old
+        (snapshot "1.0.0")
+
+        new
+        (snapshot "1.1.0")
+
+        repository
+        "https://github.com/example/package-greeter"
+
+        old-revision
+        (apply str (repeat 40 "a"))
+
+        new-revision
+        (apply str (repeat 40 "b"))
+
+        release
+        (fn [version revision]
+          {"repository_url" repository
+           "subdirectory" ""
+           "revision" revision
+           "version" version
+           "name" "package-greeter"
+           "prerelease" false})
+
+        opts
+        {:scope :global :directory destination :trust true :runtime id}
+
+        installed
+        #(first (install/installed id destination))]
+
+    (try
+      (binding [packages/*registry* (atom {})]
+        (with-redefs-fn
+          {#'paths/extension-approvals-dir (constantly (str (io/file root "receipts")))
+           #'install/catalog-releases! (fn [_ _]
+                                         [(release "1.1.0" new-revision)
+                                          (release "1.0.0" old-revision)])
+           #'install/checkout!
+           (fn [_ revision source]
+             (release-fixture! id source (if (= revision old-revision) "1.0.0" "1.1.0")))}
+          (fn []
+            (if (= id "toy")
+              (do (toy/install-extension! (io/file store "toy/1.0.0")) (packages/discover! store))
+              (stage-runtime! store))
+            (let [descriptor (packages/descriptor id)
+                  receipt #(approval/receipt id descriptor %)
+                  record-exists? #(fs/exists? (approval/receipt-path id descriptor %))
+                  old-row (install/install! (assoc opts
+                                              :source repository
+                                              :revision old-revision))
+                  old-digest (approval/digest! old)
+                  old-approval (receipt old)
+                  update! #(install/change! id :update repository opts)]
+
+              (expect (some? old-approval))
+              (expect (true? (get (install/versions id "package-greeter" opts) "update_available")))
+              (let [point! @#'install/point!]
+                (with-redefs-fn {#'install/point!
+                                 (fn [stage ^Path pointer ^Path version]
+                                   (if (= "1.1.0" (str version))
+                                     (do (expect (record-exists? new))
+                                         (expect (nil? (receipt new)))
+                                         (throw (IOException. "Could not replace the pointer.")))
+                                     (point! stage pointer version)))}
+                  #(expect (= "Could not replace the pointer."
+                              (try (update!) (catch IOException e (ex-message e)))))))
+              (expect (= "1.0.0" (get (installed) "version")))
+              (expect (= old-approval (receipt old)))
+              (expect (= old-digest (approval/digest! old)))
+              (expect (nil? (receipt new)))
+              ;; Stop after the receipt write, before the pointer write or rollback can run.
+              (let [record! approval/record!
+                    delete! @#'install/delete-tree!]
+
+                (with-redefs-fn {#'approval/record! (fn [review digest]
+                                                      (record! review digest)
+                                                      (throw (IOException.
+                                                               "Stopped after approval.")))
+                                 #'install/delete-tree!
+                                 (fn [path]
+                                   (if (= new path)
+                                     (throw (IOException. "Process stopped before cleanup."))
+                                     (delete! path)))}
+                  #(let [error (try (update!) (catch IOException e e))]
+                      (expect (= "Stopped after approval." (ex-message error)))
+                      (expect (= ["Process stopped before cleanup."]
+                                 (mapv ex-message (.getSuppressed ^Throwable error)))))))
+              (expect (record-exists? new))
+              (expect (nil? (install/approved-install id {"path" (str new)})))
+              (expect (= old-approval (install/approved-install id old-row)))
+              (spit (.toFile (.resolve ^Path new "vis-extension.json")) "An incomplete snapshot.")
+              (expect (= "1.1.0" (get (update!) "version")))
+              (expect (not (record-exists? old)))
+              (expect (some? (receipt new)))
+              (expect (= "1.0.0"
+                         (get
+                           (install/change! id :rollback repository (assoc opts :version "1.0.0"))
+                           "version")))
+              (expect (= old-digest (approval/digest! old)))
+              (expect (not (record-exists? new)))
+              (expect (some? (receipt old)))
+              ;; A runtime upgrade must not leave the old receipt on disk.
+              (with-redefs [packages/descriptor (constantly (assoc descriptor "version" "9.0.0"))]
+                (expect (= "1.0.0"
+                           (get (install/remove! id "package-greeter" destination) "version"))))
+              (expect (not (record-exists? old)))
+              (expect (nil? (installed)))
+              (expect (= old-digest (approval/digest! old)))
+              (expect (fs/directory? new))))))
+      (finally (fs/delete-tree root)))))
+
+(defdescribe
+  package-lifecycle
+  (it "updates, rolls back, removes, and recovers a stopped publication with the toy runtime"
+      (when-not (fs/windows?) (check-lifecycle! "toy")))
+  (it "updates, rolls back, removes, and recovers a stopped publication with the real interpreter"
+      (when-not (fs/windows?) (check-lifecycle! runtime-id))))

@@ -3018,11 +3018,12 @@
    :cmd/run-fn (fn [{:strs [name project global]} _]
                  (when (and project global)
                    (throw (ex-info "Choose --project or --global, not both" {:vis/user-error true})))
-                 (case (package-runtime!)
-                   "babashka" (print-package-result "Removed"
-                                (extension-install/remove-babashka! name (package-directory project)))
-                   "python" (print-package-result "Removed"
-                               (python-extensions/remove-package! name {:directory (package-directory project)}))))})
+                 (let [id (package-runtime!)
+                       directory (package-directory project)]
+                   (print-package-result "Removed"
+                                         (if (extension-install/legacy-runtime? id)
+                                           (python-extensions/remove-package! name {:directory directory})
+                                           (extension-install/remove! id name directory)))))})
 
 (registry/register-cmd!
   {:cmd/name "sync"
@@ -3057,11 +3058,11 @@
      (let [started
            (System/nanoTime)
 
-           results
-           ((case (package-runtime!)
-              "python" python-extensions/sync-packages!
-              "babashka" extension-install/sync-babashka!)
-            {:trust trust :project project :global global :refresh refresh :prune prune :dry-run dry-run})
+           id (package-runtime!)
+           opts {:trust trust :project project :global global :refresh refresh :prune prune :dry-run dry-run}
+           results (if (extension-install/legacy-runtime? id)
+                     (python-extensions/sync-packages! opts)
+                     (extension-install/sync! id opts))
 
            failed
            (count (filter #(= "failed" (get % "status")) results))]
@@ -3106,10 +3107,12 @@
               {:name "project" :kind :flag :type :boolean :doc "Check the project installation."}]
    :cmd/run-fn
    (fn [{:strs [source subdirectory project]} _]
-     (let [directory (package-directory project)
-           result (case (package-runtime!)
-                    "python" (python-extensions/package-versions source {:subdirectory subdirectory :directory (str directory)})
-                    "babashka" (extension-install/versions-babashka source {:subdirectory subdirectory :directory directory}))]
+     (let [id (package-runtime!)
+           directory (package-directory project)
+           opts {:subdirectory subdirectory}
+           result (if (extension-install/legacy-runtime? id)
+                    (python-extensions/package-versions source (assoc opts :directory (str directory)))
+                    (extension-install/versions id source (assoc opts :directory directory)))]
        (when-let [installed (get result "installed")]
          (commandline/stdout! (str "Installed: " installed
                                    ". " (if (get result "update_available")
@@ -3131,7 +3134,7 @@
      :cmd/internal? true
      :cmd/doc (if (= command "update")
                 "Explicitly select a newer approved extension release. Never updates automatically."
-                "Select an older approved release. Python can also restore its previous release without --version.")
+                "Select an older approved release. The legacy store can restore its previous release without --version.")
      :cmd/usage (str "vis-agent extension "
                      command
                      " SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]")
@@ -3156,12 +3159,11 @@
                          directory (package-directory project)
                          opts {:trust trust :subdirectory subdirectory :version version}]
                      (print-package-result action
-                                           (case runtime
-                                             "python" (operation source (assoc opts :directory (str directory) :no-pin-write true))
-                                             "babashka" (extension-install/change-babashka!
-                                                          (keyword command) source
-                                                          (assoc opts :directory directory
-                                                                      :scope (if project :project :global)))))))}))
+                                           (if (extension-install/legacy-runtime? runtime)
+                                             (operation source (assoc opts :directory (str directory) :no-pin-write true))
+                                             (extension-install/change! runtime (keyword command) source
+                                                                        (assoc opts :directory directory
+                                                                               :scope (if project :project :global)))))))}))
 
 ;; Dispatcher entry point (-main)
 

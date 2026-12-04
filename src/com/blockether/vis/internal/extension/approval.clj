@@ -126,31 +126,110 @@
                                   StandardCopyOption/REPLACE_EXISTING]))
          (finally (Files/deleteIfExists temporary)))))
 
-(defn receipt
-  "Return approval only for the same runtime and the same prepared bytes at the same path."
-  [id descriptor ^Path snapshot]
+(defn receipt-path
+  "Locate the catalog entry for this exact runtime and snapshot."
+  ^Path [id descriptor snapshot]
+  (file-path (catalog-path) (identity-data id descriptor snapshot)))
+
+(defn- prepared-path
+  ^Path [^Path path]
+  (.resolveSibling path (str (.getFileName path) ".prepared")))
+
+(defn- read-data
+  [^Path path]
+  (try (when (Files/isRegularFile path no-follow)
+         (with-open [^InputStream in (Files/newInputStream path open-no-follow)]
+           (let [bytes (.readNBytes in (inc (* 256 1024)))]
+             (when (<= (alength bytes) (* 256 1024))
+               (json/read-json (String. bytes StandardCharsets/UTF_8))))))
+       (catch java.nio.file.NoSuchFileException _ nil)
+       (catch RuntimeException _ nil)))
+
+(defn- catalog?
+  [^Path directory]
+  (and (Files/isDirectory directory no-follow)
+       (= directory (.toRealPath directory (make-array LinkOption 0)))))
+
+(defn- move-record!
+  [^Path from ^Path to]
+  (Files/move from
+              to
+              (into-array CopyOption
+                          [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING])))
+
+(defn restore!
+  "Restore the approvals removed by an aborted transaction."
+  [receipts]
+  (doseq [path receipts]
+    (move-record! (prepared-path path) path)))
+
+(defn retire!
+  "Remove approval for every runtime release of this snapshot. Keep the frozen hashes."
+  [id snapshot]
+  (let [directory
+        (catalog-path)
+
+        retired
+        (volatile! [])]
+
+    (when (catalog? directory)
+      (try (with-open [entries (Files/newDirectoryStream directory "*.json")]
+             (doseq [^Path path entries
+                     :let [data (read-data path)]
+                     :when (and (= id (get data "runtime_id"))
+                                (= (str snapshot) (get data "path"))
+                                (= path
+                                   (file-path directory
+                                              (select-keys data
+                                                           ["path" "runtime_id" "runtime_version"
+                                                            "runtime_digest"]))))]
+
+               (move-record! path (prepared-path path))
+               (vswap! retired conj path)))
+           (catch Throwable t
+             (try (restore! @retired)
+                  (catch Throwable rollback-error (.addSuppressed t rollback-error)))
+             (throw t))))
+    @retired))
+
+(defn- read-record
+  [id descriptor ^Path snapshot retired?]
   (try (let [directory
              (catalog-path)
 
              identity
              (identity-data id descriptor snapshot)
 
-             path
+             receipt
              (file-path directory identity)]
 
-         (when (and descriptor
-                    (Files/isDirectory directory no-follow)
-                    (= directory (.toRealPath directory (make-array LinkOption 0)))
-                    (Files/isRegularFile path no-follow))
-           (with-open [^InputStream in (Files/newInputStream path open-no-follow)]
-             (let [bytes (.readNBytes in (inc (* 256 1024)))]
-               (when (<= (alength bytes) (* 256 1024))
-                 (let [data (json/read-json (String. bytes StandardCharsets/UTF_8))]
-                   (when (and (true? (get data "trust"))
-                              (= "reviewed_code" (get data "bind_grants"))
-                              (util/non-blank-string? (get data "approved_by"))
-                              (= identity (select-keys data (keys identity)))
-                              (= (get data "snapshot_digest") (digest! snapshot)))
-                     data)))))))
+         (when (and descriptor (catalog? directory))
+           (let [data (read-data (if retired? (prepared-path receipt) receipt))]
+             (when (and (true? (get data "trust"))
+                        (= "reviewed_code" (get data "bind_grants"))
+                        (util/non-blank-string? (get data "approved_by"))
+                        (= identity (select-keys data (keys identity)))
+                        (= (get data "snapshot_digest") (digest! snapshot)))
+               data))))
        (catch IOException _ nil)
        (catch RuntimeException _ nil)))
+
+(defn receipt
+  "Return approval only for the active snapshot and its exact runtime and bytes."
+  [id descriptor ^Path snapshot]
+  (let [current
+        (.resolve (.getParent snapshot) "current")
+
+        active?
+        #(and (Files/isSymbolicLink current)
+              (= (.getFileName snapshot) (Files/readSymbolicLink current)))]
+
+    (try (when (active?)
+           (let [data (read-record id descriptor snapshot false)]
+             (when (active?) data)))
+         (catch IOException _ nil))))
+
+(defn frozen-preparation
+  "Return hashes for an inactive snapshot. This is not an approval to load it."
+  [id descriptor snapshot]
+  (read-record id descriptor snapshot true))

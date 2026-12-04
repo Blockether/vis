@@ -522,7 +522,7 @@
   (it "removes the selected Python pointer without calling Babashka"
       (let [calls (atom [])]
         (with-redefs [config/effective-runtime (constantly "python")
-                      extension-install/remove-babashka! (fn [& _] (throw (AssertionError. "Wrong runtime")))
+                      extension-install/remove! (fn [& _] (throw (AssertionError. "Wrong runtime")))
                       python-extensions/remove-package!
                       (fn [name opts]
                         (swap! calls conj [name (str (:directory opts))])
@@ -531,7 +531,7 @@
                                                ["vis-agent" "extension" "remove" "vis-greeter" "--project"])))
         (expect (= [["vis-greeter" (str (System/getProperty "user.dir") "/.vis/extensions")]] @calls)))))
 
-(defdescribe extension-babashka-commands-test
+(defdescribe extension-package-commands-test
   (it "routes every package command to the selected runtime without invoking Python"
       (let [calls (atom [])
             record! (fn [id result] (fn [& args] (swap! calls conj [id args]) result))
@@ -539,16 +539,16 @@
             unexpected (fn [& _] (throw (AssertionError. "Unexpected Python package operation")))
             run! (fn [& args] (with-out-str (commandline/dispatch! (#'main/root-command)
                                                                    (into ["vis-agent" "extension"] args))))]
-        (with-redefs [config/effective-runtime (constantly "babashka")
+        (with-redefs [config/effective-runtime (constantly "toy-extension")
                       config/extension-package-scopes (constantly [{:scope "global" :directory ".vis/extensions"}])
                       runtime-activation/activate-boot-catalog! (constantly nil)
-                      runtime/descriptors (constantly [{:id "babashka" :available true}])
+                      extension-install/check-runtime! (fn [id] (expect (= "toy-extension" id)))
                       extension-install/install! (record! :install result)
                       extension-install/installed (record! :list [result])
-                      extension-install/change-babashka! (record! :change result)
-                      extension-install/versions-babashka (record! :versions {})
-                      extension-install/remove-babashka! (record! :remove result)
-                      extension-install/sync-babashka! (record! :sync [])
+                      extension-install/change! (record! :change result)
+                      extension-install/versions (record! :versions {})
+                      extension-install/remove! (record! :remove result)
+                      extension-install/sync! (record! :sync [])
                       python-extensions/load-python-extensions! unexpected
                       python-extensions/remove-package! unexpected
                       python-extensions/update-package! unexpected
@@ -563,10 +563,10 @@
           (run! "remove" "vis-greeter" "--project")
           (run! "sync" "--dry-run"))
         (expect (= [:install :list :versions :change :change :remove :sync] (mapv first @calls)))
-        (expect (= {:runtime "babashka" :scope :project :save true}
+        (expect (= {:runtime "toy-extension" :scope :project :save true}
                    (select-keys (first (second (first @calls))) [:runtime :scope :save])))
-        (expect (= "babashka" (first (second (nth @calls 1)))))
-        (expect (= [:update :rollback] (mapv (comp first second) (subvec @calls 3 5))))))
+        (expect (= "toy-extension" (first (second (nth @calls 1)))))
+        (expect (= [:update :rollback] (mapv (comp second second) (subvec @calls 3 5))))))
   (it "rejects an unavailable runtime before any package operation"
       (with-redefs [config/effective-runtime (constantly "babashka")
                     runtime-activation/activate-boot-catalog! (constantly nil)

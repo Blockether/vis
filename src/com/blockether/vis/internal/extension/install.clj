@@ -246,9 +246,14 @@
 
 (defn- point!
   [^Path stage ^Path destination ^Path version]
-  (let [link (.resolve stage (str (.getFileName destination)))]
-    (Files/createSymbolicLink link version attributes)
-    (move! link destination)))
+  (when (and (Files/exists destination no-follow) (nil? (pointer-version destination)))
+    (fail! "An unmanaged package pointer exists. No files replaced."))
+  (if version
+    (let [link (.resolve stage (str (.getFileName destination)))]
+      (Files/deleteIfExists link)
+      (Files/createSymbolicLink link version attributes)
+      (move! link destination))
+    (Files/deleteIfExists destination)))
 
 (def ^:private host-paths #{".git" "receipt.json" "prepared.json"})
 
@@ -345,95 +350,298 @@
     (stage-package-paths! out snapshot artifacts #{} (* 256 1024 1024) [0 0])
     (spit (.toFile (.resolve snapshot "prepared.json")) payload :encoding "UTF-8")))
 
+(defn- recover-transaction!
+  "Finish a stopped publication, or discard the new approval if the pointer did not move.
+   The caller holds the store claim lock."
+  [id ^Path package-path]
+  (let [stage
+        (.resolve package-path ".transaction")
+
+        journal
+        (.resolve stage "journal.json")]
+
+    (when (Files/exists stage no-follow)
+      (when-not (Files/isDirectory stage no-follow)
+        (fail! "The package transaction path is not a directory."))
+      (when (Files/exists journal no-follow)
+        (when-not (and (Files/isRegularFile journal no-follow) (<= (Files/size journal) 4096))
+          (fail! "The package transaction journal is invalid."))
+        (let [{:keys [previous next owner created runtime-version runtime-digest]}
+              (json/read-json (slurp (.toFile journal) :encoding "UTF-8") :key-fn keyword)
+
+              descriptor
+              {"version" runtime-version :digest runtime-digest}
+
+              current-link
+              (.resolve package-path "current")
+
+              current
+              (some-> (pointer-version current-link)
+                      str)
+
+              owner-link
+              (.resolve package-path ".sync-current")]
+
+          (when (and (nil? current) (Files/exists current-link no-follow))
+            (fail! "An unmanaged current path exists. No files replaced."))
+          (when-not (every? #(or (nil? %) (and (string? %) (re-matches release-pattern %)))
+                            [previous next owner])
+            (fail! "The package transaction contains an invalid version."))
+          (cond (= current next)
+                (do (when (not= owner
+                                (some-> (pointer-version owner-link)
+                                        str))
+                      (point! stage
+                              owner-link
+                              (some-> owner
+                                      (io/file)
+                                      .toPath)))
+                    (when (and previous (not= previous next))
+                      (approval/retire! id (.resolve package-path ^String previous))))
+                (= current previous) (when next
+                                       (let [snapshot (.resolve package-path ^String next)]
+                                         (Files/deleteIfExists
+                                           (approval/receipt-path id descriptor snapshot))
+                                         (when created (delete-tree! snapshot))))
+                :else (fail!
+                        "The active package changed during a transaction. No files replaced."))))
+      (delete-tree! stage))))
+
+(defn- package-transaction!
+  [id descriptor ^Path package-path next next-owner created? prepare! save!]
+  (let [current
+        (.resolve package-path "current")
+
+        owner
+        (.resolve package-path ".sync-current")
+
+        previous
+        (pointer-version current)
+
+        previous-owner
+        (pointer-version owner)
+
+        stage
+        (Files/createDirectory (.resolve package-path ".transaction") attributes)
+
+        previous-snapshot
+        (when (and previous (not= previous next)) (.resolve package-path previous))
+
+        journal
+        (.resolve stage "journal.json")
+
+        recorded
+        (volatile! nil)
+
+        retired
+        (volatile! nil)]
+
+    (try (let [draft (.resolve stage "draft.json")]
+           (spit (.toFile draft)
+                 (wire/json-str {"previous" (some-> previous
+                                                    str)
+                                 "next" (some-> next
+                                                str)
+                                 "owner" (some-> next-owner
+                                                 str)
+                                 "created" created?
+                                 "runtime-version" (get descriptor "version")
+                                 "runtime-digest" (:digest descriptor)})
+                 :encoding
+                 "UTF-8")
+           (move! draft journal))
+         (when prepare! (vreset! recorded (prepare! stage)))
+         (when (not= previous next) (point! stage current next))
+         (when (not= previous-owner next-owner) (point! stage owner next-owner))
+         (when previous-snapshot
+           (vreset! retired (approval/retire! id previous-snapshot)))
+         (when save! (save!))
+         (catch Throwable t
+           (try (approval/restore! @retired)
+                (when (not= previous-owner (pointer-version owner))
+                  (point! stage owner previous-owner))
+                (when (not= previous (pointer-version current)) (point! stage current previous))
+                (when-let [^Path path @recorded]
+                  (Files/deleteIfExists path))
+                (when created? (delete-tree! (.resolve package-path ^Path next)))
+                (delete-tree! stage)
+                (catch Throwable rollback-error (.addSuppressed t rollback-error)))
+           (throw t)))
+    (delete-tree! stage)))
+
+(defn- prepare-install!
+  [id descriptor ^Path snapshot ^Path stage existing? project entry receipt source revision
+   trusted?]
+  (let [{:keys [contract implementation]}
+        source
+
+        request
+        {"implementation" implementation}
+
+        inspect
+        (package-tool! id
+                       :inspect
+                       (assoc request
+                         "root" (str project)
+                         "declaration" contract)
+                       {:read [project]})]
+
+    (when-let [problems (seq (get inspect "problems"))]
+      (fail! (str/join "\n" problems)))
+    (let
+      [staged
+       (stage-package! id stage project entry receipt source request)
+
+       review
+       (approval/review! id descriptor snapshot staged contract revision trusted?)
+
+       frozen
+       (when existing? (approval/frozen-preparation id descriptor snapshot))
+
+       digest
+       (if (and frozen (= (get frozen "reviewed_digest") (get review "reviewed_digest")))
+         (get frozen "snapshot_digest")
+         (let [prepared (if existing? staged (move! staged snapshot))]
+           (prepare-package! id descriptor prepared stage request review)
+           (let [digest (approval/digest! prepared)]
+             (when (and existing? (not= digest (approval/digest! snapshot)))
+               (fail!
+                 "The installed snapshot differs from the reviewed package. Install an approved new version."))
+             digest)))]
+
+      (when-not (= descriptor (packages/descriptor id))
+        (fail! "The runtime package changed during install. Install again."))
+      (approval/record! review digest))))
+
 (defn- install-runtime-package!
-  [id ^File destination {:keys [contract entry implementation] :as source} ^File project repository folder revision
+  [id ^File destination {:keys [contract entry] :as source} ^File project repository folder revision
    {:keys [plan managed expected trusted?]}]
-  (let [{:strs [name version]} contract
-        _ (when-not (re-matches release-pattern version)
-            (fail! "Use a package version such as 1.2.0 or 1.2.0rc1."))
-        scope (-> destination (ensure-directory! ".runtimes") (ensure-directory! id))
-        package (ensure-directory! scope name)
-        package-path (.toPath package)
-        current (.resolve package-path "current")
-        owner (.resolve package-path ".sync-current")
-        snapshot (.resolve package-path ^String version)
-        receipt {"name" name "version" version "repository_url" repository
-                 "subdirectory" (if repository folder "") "revision" revision
-                 "source" (when-not repository (.getPath project))}
-        declaration (cond-> {"source" (or repository (.getPath project))}
-                      revision (assoc "revision" revision)
-                      (and repository (seq folder)) (assoc "subdirectory" folder))
-        descriptor (runtime-package! id)
-        saved (paths/with-claim-lock
-                scope
-                (fn []
-                  (let [previous (pointer-version current)
-                        previous-owner (pointer-version owner)
-                        previous-receipt (when previous (snapshot-data (.resolve package-path previous)))
-                        existing? (Files/exists snapshot no-follow)]
-                    (when (and (Files/exists current no-follow) (not previous-receipt))
-                      (fail! "An unmanaged current path exists. No files replaced."))
-                    (when (and previous-receipt
-                               (not= (select-keys receipt ["repository_url" "subdirectory" "source"])
-                                     (select-keys previous-receipt ["repository_url" "subdirectory" "source"])))
-                      (fail! "This name already has a different active source. Remove its link first."))
-                    (when (and previous (or plan managed) (not= previous previous-owner)
-                               (not= receipt previous-receipt))
-                      (fail! "This active package is not owned by sync or does not match the declared source."))
-                    (when (and expected (not= expected (str previous)))
-                      (fail! "The installation changed. Run the command again."))
-                    (when (and existing? (not= receipt (snapshot-data snapshot)))
-                      (fail! "An installed name and version cannot change its source or revision."))
-                    (when (and (or plan managed) (Files/exists owner no-follow) (nil? previous-owner))
-                      (fail! "An unmanaged ownership path exists. No files replaced."))
-                    (let [stage (Files/createTempDirectory package-path ".stage-" attributes)
-                          changed? (volatile! false)
-                          owner-changed? (volatile! false)
-                          created? (volatile! false)
-                          recorded (volatile! nil)]
-                      (try
-                        (when-not (and existing? (approval/receipt id descriptor snapshot))
-                          (let [request {"implementation" implementation}
-                                inspect (package-tool! id :inspect
-                                                       (assoc request "root" (str project) "declaration" contract)
-                                                       {:read [project]})]
-                            (when-let [problems (seq (get inspect "problems"))]
-                              (fail! (str/join "\n" problems)))
-                            (let [staged (stage-package! id stage project entry receipt source request)
-                                  review (approval/review! id descriptor snapshot staged contract revision trusted?)
-                                  prepared (if existing?
-                                             staged
-                                             (do (move! staged snapshot)
-                                                 (vreset! created? true)
-                                                 snapshot))]
-                              (prepare-package! id descriptor prepared stage request review)
-                              (let [digest (approval/digest! prepared)]
-                                (when-not (= descriptor (packages/descriptor id))
-                                  (fail! "The runtime package changed during install. Install again."))
-                                (when (and existing? (not= digest (approval/digest! snapshot)))
-                                  (fail! "The installed snapshot differs from the reviewed package. Install an approved new version."))
-                                (vreset! recorded (approval/record! review digest))))))
-                        (when (not= previous (.getFileName snapshot))
-                          (point! stage current (.getFileName snapshot))
-                          (vreset! changed? true))
-                        (when (and (or plan managed (and previous previous-owner (= previous previous-owner)))
-                                   (not= previous-owner (.getFileName snapshot)))
-                          (point! stage owner (.getFileName snapshot))
-                          (vreset! owner-changed? true))
-                        (when plan (config/save-extension-declaration! plan name declaration))
-                        (catch Throwable t
-                          (when @owner-changed?
-                            (if previous-owner (point! stage owner previous-owner) (Files/deleteIfExists owner)))
-                          (when @changed?
-                            (if previous (point! stage current previous) (Files/deleteIfExists current)))
-                          (when-let [^Path receipt @recorded] (Files/deleteIfExists receipt))
-                          (when @created? (delete-tree! snapshot))
-                          (throw t))
-                        (finally (delete-tree! stage)))))))]
-    (cond-> {"name" name "version" version "repository" (some-> repository (subs (count "https://github.com/")))
-             "subdirectory" folder "revision" revision "path" (str snapshot) "mode" (if repository "github" "source")
+  (let [{:strs [name version]}
+        contract
+
+        _
+        (when-not (re-matches release-pattern version)
+          (fail! "Use a package version such as 1.2.0 or 1.2.0rc1."))
+
+        scope
+        (-> destination
+            (ensure-directory! ".runtimes")
+            (ensure-directory! id))
+
+        package
+        (ensure-directory! scope name)
+
+        package-path
+        (.toPath package)
+
+        current
+        (.resolve package-path "current")
+
+        owner
+        (.resolve package-path ".sync-current")
+
+        snapshot
+        (.resolve package-path ^String version)
+
+        receipt
+        {"name" name
+         "version" version
+         "repository_url" repository
+         "subdirectory" (if repository folder "")
+         "revision" revision
+         "source" (when-not repository (.getPath project))}
+
+        declaration
+        (cond-> {"source" (or repository (.getPath project))}
+          revision
+          (assoc "revision" revision)
+
+          (and repository (seq folder))
+          (assoc "subdirectory" folder))
+
+        descriptor
+        (runtime-package! id)
+
+        saved-config
+        (volatile! nil)
+
+        saved
+        (when plan
+          #(vreset! saved-config (config/save-extension-declaration! plan name declaration)))]
+
+    (paths/with-claim-lock
+      scope
+      (fn []
+        (recover-transaction! id package-path)
+        (let [previous
+              (pointer-version current)
+
+              previous-owner
+              (pointer-version owner)
+
+              previous-receipt
+              (when previous (snapshot-data (.resolve package-path previous)))
+
+              next
+              (.getFileName snapshot)
+
+              existing?
+              (Files/exists snapshot no-follow)
+
+              managed?
+              (or plan managed)
+
+              next-owner
+              (if (or managed? (and previous (= previous previous-owner))) next previous-owner)]
+
+          (when (and (Files/exists current no-follow) (not previous-receipt))
+            (fail! "An unmanaged current path exists. No files replaced."))
+          (when (and previous-receipt
+                     (not= (select-keys receipt ["repository_url" "subdirectory" "source"])
+                           (select-keys previous-receipt
+                                        ["repository_url" "subdirectory" "source"])))
+            (fail! "This name already has a different active source. Remove its link first."))
+          (when
+            (and previous managed? (not= previous previous-owner) (not= receipt previous-receipt))
+            (fail!
+              "This active package is not owned by sync or does not match the declared source."))
+          (when (and expected (not= expected (str previous)))
+            (fail! "The installation changed. Run the command again."))
+          (when (and existing? (not= receipt (snapshot-data snapshot)))
+            (fail! "An installed name and version cannot change its source or revision."))
+          (when (and managed? (Files/exists owner no-follow) (nil? previous-owner))
+            (fail! "An unmanaged ownership path exists. No files replaced."))
+          (package-transaction! id
+                                descriptor
+                                package-path
+                                next
+                                next-owner
+                                (not existing?)
+                                (when-not (and (= previous next)
+                                               (approval/receipt id descriptor snapshot))
+                                  #(prepare-install! id
+                                                     descriptor
+                                                     snapshot
+                                                     %
+                                                     existing?
+                                                     project
+                                                     entry
+                                                     receipt
+                                                     source
+                                                     revision
+                                                     trusted?))
+                                saved))))
+    (cond-> {"name" name
+             "version" version
+             "repository" (some-> repository
+                                  (subs (count "https://github.com/")))
+             "subdirectory" folder
+             "revision" revision
+             "path" (str snapshot)
+             "mode" (if repository "github" "source")
              "next" "Start Vis or reload to load the extension."}
-      saved (assoc "saved_config" saved))))
+      plan
+      (assoc "saved_config" @saved-config))))
 
 (defn- project!
   ^File [^File directory folder]
@@ -443,9 +651,11 @@
       (fail! "The selected project folder must be inside the source."))
     project))
 
-(defn- legacy-runtime?
+(defn legacy-runtime?
+  "True when the selected runtime uses the legacy extension store."
   [id]
-  (and (= id runtime/python-id) (nil? (packages/descriptor id))))
+  (and (= id runtime/python-id)
+       (not-any? #{"extension"} (get (packages/descriptor id) "roles"))))
 
 (defn check-runtime!
   "Refuse a runtime that cannot prepare extension packages."
@@ -540,9 +750,9 @@
   [id {:strs [path]}]
   (approval/receipt id (packages/descriptor id) (.toPath (io/file path))))
 
-(defn- active-babashka
-  [^File destination source subdirectory]
-  (let [rows (installed "babashka" destination)
+(defn- active-package
+  [id ^File destination source subdirectory]
+  (let [rows (installed id destination)
         matches (if (re-matches @name-pattern source)
                   (filter #(= source (get % "name")) rows)
                   (let [[repository folder] (repository-source! source subdirectory)]
@@ -552,7 +762,7 @@
     (case (count matches)
       0 nil
       1 (first matches)
-      (fail! "Several Babashka packages match. Give the installed name or project folder."))))
+      (fail! "Several packages match. Give the installed name or project folder."))))
 
 (defn- release-key
   [version]
@@ -560,26 +770,32 @@
     [(parse-long major) (parse-long minor) (parse-long patch)
      ({"a" 0 "b" 1 "rc" 2 nil 3} stage) (if number (parse-long number) 0)]))
 
-(defn versions-babashka
-  [source {:keys [directory subdirectory]}]
-  (let [[repository folder] (repository-source! source subdirectory)
-        active (active-babashka directory source subdirectory)
-        releases (validated-releases! repository (or (get active "subdirectory") folder))
+(defn versions
+  "List the approved releases for one package runtime and install scope."
+  [id source {:keys [directory subdirectory]}]
+  (implementation/check-runtime! id)
+  (let [active (active-package id directory source subdirectory)
+        [repository folder] (if active
+                              [(get active "repository_url") (get active "subdirectory")]
+                              (repository-source! source subdirectory))
+        _ (when-not repository (fail! "Local sources do not have approved releases."))
+        releases (validated-releases! repository folder)
         latest (some #(when (false? (get % "prerelease")) (get % "version")) releases)
         current (get active "version")]
     {"releases" releases "latest" latest "installed" current
      "update_available" (boolean (and current latest (pos? (compare (release-key latest) (release-key current)))))}))
 
-(defn change-babashka!
-  "Change a Babashka pointer to a reviewed version. Do not write declarations."
-  [action source {:keys [directory scope trust version subdirectory]}]
+(defn change!
+  "Change a package pointer to a reviewed version. Do not write declarations."
+  [id action source {:keys [directory scope trust version subdirectory]}]
   (when-not (= true trust) (fail! "Review the source and pass --trust to change the installation."))
+  (implementation/check-runtime! id)
   (let [{:strs [name repository_url revision] current "version" folder "subdirectory" :as installed}
-        (or (active-babashka directory source subdirectory)
-            (fail! "No active Babashka installation matches this extension."))]
-    (when-not repository_url (fail! "Local Babashka sources do not have approved releases."))
+        (or (active-package id directory source subdirectory)
+            (fail! "No active installation matches this extension."))]
+    (when-not repository_url (fail! "Local sources do not have approved releases."))
     (when (and (= action :rollback) (nil? version))
-      (fail! "Select an older approved Babashka release with --version."))
+      (fail! "Select an older approved release with --version."))
     (let [release (approved-release! repository_url folder version)
           target (get release "version")
           order (compare (release-key target) (release-key current))]
@@ -592,31 +808,33 @@
               (fail! "A published version cannot change its approved commit."))
             (assoc installed "repository" (subs repository_url (count "https://github.com/"))
                    "next" "No newer approved release. No files replaced."))
-        (install! {:source repository_url :scope scope :runtime "babashka" :directory directory
+        (install! {:source repository_url :scope scope :runtime id :directory directory
                    :trust trust :subdirectory folder :revision (get release "revision")
                    :expected current :expected-name name :expected-version target})))))
 
-(defn- unlink-babashka!
-  [^File store name prune?]
+(defn- unlink-package!
+  [id ^File store name prune-version]
   (when store
     (paths/with-claim-lock
       store
       (fn []
         (let [container (io/file store name)
-              current (.toPath (io/file container "current"))
-              owner (.toPath (io/file container ".sync-current"))]
-          (when-let [installed (installed-package "babashka" container)]
-            (when (or (not prune?) (get installed "managed"))
-              (Files/delete current)
-              (when (Files/isSymbolicLink owner) (Files/delete owner))
-              (assoc installed "next" "The active link was removed. Its source is unchanged."))))))))
+              package-path (.toPath container)]
+          (when (Files/isDirectory package-path no-follow)
+            (recover-transaction! id package-path)
+            (when-let [installed (installed-package id container)]
+              (when (or (nil? prune-version)
+                        (and (get installed "managed") (= prune-version (get installed "version"))))
+                (package-transaction! id (packages/descriptor id) package-path nil nil false nil nil)
+                (assoc installed "next" "The active link was removed. Its source is unchanged.")))))))))
 
-(defn remove-babashka!
-  "Unlink an active Babashka package without deleting its snapshots or declaration."
-  [name ^File destination]
+(defn remove!
+  "Unlink an active package without deleting the snapshot or declaration."
+  [id name ^File destination]
+  (implementation/check-runtime! id)
   (when-not (and (string? name) (re-matches @name-pattern name)) (fail! "Use the installed extension name."))
-  (or (unlink-babashka! (runtime-store (.getCanonicalFile destination) "babashka") name false)
-      (fail! "No active Babashka installation matches this extension.")))
+  (or (unlink-package! id (runtime-store (.getCanonicalFile destination) id) name nil)
+      (fail! "No active installation matches this extension.")))
 
 (defn- reusable?
   [{:strs [source subdirectory revision version]} active refresh]
@@ -634,7 +852,7 @@
                         version (= version (get active "version"))
                         :else (not refresh))))))))
 
-(defn- sync-babashka-package!
+(defn- sync-package!
   [id directory scope name {:strs [source subdirectory revision version] :as spec} active
    {:keys [trust refresh dry-run]}]
   (let [row {"scope" scope "name" name}
@@ -654,28 +872,38 @@
                   (merge row {"status" "installed"})))
       (catch Exception e
         (assoc row "status" "failed" "error" (if (:vis/user-error (ex-data e)) (ex-message e)
-                                               "Could not prepare the Babashka package."))))))
+                                               "Could not prepare the package."))))))
 
-(defn sync-babashka!
+(defn- recover-store!
+  [id ^File store]
+  (paths/with-claim-lock
+    store
+    (fn []
+      (doseq [^File container (.listFiles store)
+              :let [path (.toPath container)]
+              :when (and (re-matches @name-pattern (.getName container)) (Files/isDirectory path no-follow))]
+        (recover-transaction! id path)))))
+
+(defn sync!
   "Reconcile one runtime from the shared YAML declarations. Leave other pointers and old snapshots unchanged."
-  [{:keys [trust project global prune dry-run] :as opts}]
-  (check-runtime! "babashka")
+  [id {:keys [trust project global prune dry-run] :as opts}]
+  (implementation/check-runtime! id)
   (when (and project global) (fail! "Choose --project or --global, not both."))
   (when-not (or dry-run (= true trust)) (fail! "Review the declared sources and pass --trust to sync."))
   (into []
         (mapcat
           (fn [{:keys [scope directory packages]}]
-            (let [id "babashka"
-                  destination (.getCanonicalFile (io/file directory))
+            (let [destination (.getCanonicalFile (io/file directory))
                   store (runtime-store destination id)
+                  _ (when (and store (not dry-run)) (recover-store! id store))
                   active (into {} (map (juxt #(get % "name") identity)) (installed id destination))]
               (concat
-                (map (fn [[name spec]] (sync-babashka-package! id destination scope name spec (get active name) opts))
+                (map (fn [[name spec]] (sync-package! id destination scope name spec (get active name) opts))
                      (sort-by key packages))
                 (when prune
                   (for [[name row] (sort-by key active)
                         :when (and (get row "managed") (not (contains? packages name)))
-                        :when (or dry-run (unlink-babashka! store name true))]
+                        :when (or dry-run (unlink-package! id store name (get row "version")))]
                     {"scope" scope "name" name "status" (if dry-run "would-prune" "pruned")}))))))
         (cond->> (config/extension-package-scopes)
           project (filter #(= "project" (:scope %)))
