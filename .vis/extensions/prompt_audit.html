@@ -18,14 +18,21 @@ body { margin:0; font:12px/18px var(--mono); color:var(--fg); background:var(--b
 header { display:flex; align-items:center; gap:10px; height:52px; padding:0 16px; border-bottom:1px solid var(--fg) }
 header img { height:36px; display:block }
 header .word { font-size:17px; font-weight:800; letter-spacing:.14em; text-shadow:2px 2px 0 var(--primary) }
-.controls { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--fg) }
 .seg { display:flex; padding-left:1px }
 .seg button { position:relative; margin-left:-1px; min-width:64px; background:var(--input-field-bg) }
 .seg button.on { z-index:1; border-color:var(--primary); background:var(--primary); color:var(--primary-fg) }
+.select { position:relative }
+.trigger { display:inline-flex; align-items:center; gap:8px; padding:0 10px; background:var(--input-field-bg) }
+.trigger svg:last-child { transition:transform .15s } .select.open .trigger { border-color:var(--primary) } .select.open .trigger svg:last-child { transform:rotate(180deg) }
+.menu { display:none; position:absolute; top:calc(100% + 4px); right:0; z-index:3; min-width:100%; border:1px solid var(--dialog-border); background:var(--surface); box-shadow:4px 4px 0 var(--dialog-shadow) }
+.select.open .menu { display:block }
+.menu button { display:flex; align-items:center; gap:12px; width:100%; padding:0 10px; border:0; border-bottom:1px solid var(--line); text-align:left } .menu button:last-child { border-bottom:0 }
+.menu button span { flex:1 } .menu button[aria-selected=true] { background:var(--hover) }
+.select button:hover:not(:disabled) { color:var(--warning) } .select button:active:not(:disabled) { transform:none }
 .chip { display:inline-flex; align-items:center; min-height:28px; padding:0 10px; border:1px solid var(--fg); background:var(--input-field-bg); font-size:11px; font-weight:700 }
 textarea, button { font:11px/16px var(--mono); min-height:28px; color:var(--fg); border:1px solid var(--field-edge); border-radius:0; -webkit-appearance:none; appearance:none }
 button { padding:0 12px; background:transparent; cursor:pointer; white-space:nowrap }
-button:hover:not(:disabled):not(.on):not(.primary) { background:color-mix(in srgb, var(--fg) 5%, transparent) }
+button:hover:not(:disabled):not(.on):not(.primary):not(.trigger) { background:color-mix(in srgb, var(--fg) 5%, transparent) }
 button:active:not(:disabled) { transform:scale(.98) } .seg button:active { transform:none }
 button:focus-visible { outline:2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset:0 }
 button.primary { border-color:var(--primary); background:var(--primary); color:var(--primary-fg) }
@@ -35,8 +42,8 @@ button.send { color:var(--warning); margin:0 3px 3px 0 } button.remove:hover { c
 textarea { display:block; flex:1; min-width:0; min-height:34px; padding:8px 10px; border:0; font-size:12px; line-height:18px; background:transparent; resize:none; overflow:hidden } textarea::placeholder { color:var(--dialog-hint) }
 textarea:focus { outline:none }
 .summary { padding:16px }
-.total { display:flex; align-items:baseline; gap:8px; margin-bottom:10px }
-.total > b { font-size:24px; line-height:30px; font-weight:700 }
+.total { display:flex; align-items:center; gap:8px; margin-bottom:10px } .count { display:flex; align-items:baseline; gap:8px }
+.total b { font-size:24px; line-height:30px; font-weight:700 }
 .bar { display:flex; height:8px; gap:1px }
 .legend { display:flex; gap:4px 18px; flex-wrap:wrap; margin-top:10px; font-size:11px; line-height:16px }
 .legend span { display:inline-flex; align-items:center; gap:6px } .legend i, .m i { width:8px; height:8px; flex:none } .legend b { font-weight:700 }
@@ -69,7 +76,7 @@ h2.band { display:flex; justify-content:space-between; align-items:center; gap:1
 #err { color:var(--err); font-size:10px } #err:empty { display:none }
 
 @media (pointer: coarse) {
-  button, .chip { min-height:32px } button.icon { width:32px }
+  button, .chip { min-height:32px } button.icon { width:32px } .menu button { min-height:44px }
 }
 @media (max-width: 640px) {
 }
@@ -78,12 +85,12 @@ h2.band { display:flex; justify-content:space-between; align-items:center; gap:1
 <body>
 <div class="top">
   <header><img id="logo" alt=""><span class="word">VIS</span><span class="sp"></span><span id="err"></span>
+    <div class="select" id="runtime"></div>
     <button class="icon" id="refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button></header>
-  <div class="controls"><div class="seg" id="runtime"></div><div class="seg" id="role"></div></div>
 </div>
 <main>
   <section class="summary">
-    <div class="total"><b id="total"></b><span class="dim">tokens</span></div>
+    <div class="total"><span class="count"><b id="total"></b><span class="dim">tokens</span></span><span class="sp"></span><div class="seg" id="role"></div></div>
     <div id="bar" class="bar"></div>
     <div id="legend" class="legend"></div>
     <div class="audit"><span id="sum" class="cap"></span><button class="icon primary" id="accept" title="Accept as audited" aria-label="Accept as audited"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></button></div>
@@ -102,16 +109,21 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const fmt = n => Number(n).toLocaleString('en-US');
 let state = null, current = null, rows = []; const pick = {};
 // The Lucide marks that the Companion app uses for the same actions.
-const mark = paths => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
+const mark = (paths, size = 16) => '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
 const CHEVRON = mark('<path d="m9 18 6-6-6-6"/>');
 const SEND = mark('<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>');
 const TRASH = mark('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>');
+const RUNTIME = mark('<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>');
+const CARET = mark('<path d="m6 9 6 6 6-6"/>', 12);
+const CHOSEN = mark('<path d="M20 6 9 17l-5-5"/>', 12);
+// The runtime list: the trigger and its rows, like the Select of the Companion app.
+const menu = open => { const s = $('runtime'); s.classList.toggle('open', open); s.firstElementChild?.setAttribute('aria-expanded', open); };
 const grow = e => { e.style.height = 'auto'; e.style.height = e.scrollHeight + 'px'; };
-const choose = (id, x) => { pick[id] = x; render(); }; const opened = new Set();
+const choose = (id, x) => { pick[id] = x; menu(false); render(); }; const opened = new Set();
 
 // A part is shared when the other role of this runtime gets the same text.
-function sharing(p) {
-  const [runtime, role] = current.variant.split('/'), otherRole = role === 'leader' ? 'subagent' : 'leader';
+function sharing(p, variant = current) {
+  const [runtime, role] = variant.variant.split('/'), otherRole = role === 'leader' ? 'subagent' : 'leader';
   const other = state.variants.find(v => v.variant.startsWith(`${runtime}/${otherRole}/`));
   const twin = other && other.parts.find(x => x.key === p.key);
   return { role, otherRole, kind: !other ? 'shared' : !twin ? 'only' : twin.digest === p.digest ? 'shared' : 'differs' };
@@ -160,8 +172,12 @@ function render() {
   const fill = (id, values) => { if (!values.includes(pick[id])) pick[id] = values[0];
     $(id).innerHTML = values.length < 2 ? `<span class="chip">${esc(values[0])}</span>`
       : values.map(x => `<button class="${x === pick[id] ? 'on' : ''}" onclick="choose('${id}', '${esc(x)}')">${esc(x)}</button>`).join(''); };
-  fill('runtime', axis(0)); fill('role', axis(1));
-  current = state.variants.find(v => v.variant.startsWith(`${pick.runtime}/${pick.role}/`)) || state.variants[0];
+  const roles = axis(1); fill('role', roles);
+  const runtimes = axis(0); if (!runtimes.includes(pick.runtime)) pick.runtime = runtimes[0];
+  $('runtime').innerHTML = `<button class="trigger" title="Runtime" aria-label="Runtime" aria-haspopup="listbox" aria-expanded="${$('runtime').classList.contains('open')}" onclick="menu(!$('runtime').classList.contains('open'))">${RUNTIME}<span>${esc(pick.runtime)}</span>${CARET}</button>
+    <div class="menu" role="listbox">${runtimes.map(x => `<button role="option" aria-selected="${x === pick.runtime}" onclick="choose('runtime', '${esc(x)}')"><span>${esc(x)}</span>${x === pick.runtime ? CHOSEN : ''}</button>`).join('')}</div>`;
+  const of = role => state.variants.find(v => v.variant.startsWith(`${pick.runtime}/${role}/`)) || state.variants[0];
+  current = of(pick.role);
   const parts = current.parts, audited = !!current.baseline_at, open = state.decisions.filter(d => !d.resolved);
   $('total').textContent = fmt(current.tokens);
   $('sum').textContent = `${parts.length} parts · ${fmt(current.chars)} characters · ` + (audited ? `audited ${new Date(current.baseline_at * 1000).toLocaleDateString('en-GB')}` : 'not audited');
@@ -171,9 +187,9 @@ function render() {
   $('openBox').style.display = open.length ? '' : 'none';
   $('openCount').textContent = open.length;
   $('open').innerHTML = open.map(d => request(d, d.key.split(' | ').pop())).join('');
-  const tagged = parts.map(p => ({ ...p, share: sharing(p) }));
-  const shared = tagged.filter(p => p.share.kind === 'shared'), own = tagged.filter(p => p.share.kind !== 'shared');
-  const { role, otherRole } = sharing(parts[0]);
+  // The list holds both roles at once: what they share, then what only one of them gets.
+  const tag = v => v.parts.map(p => { const share = sharing(p, v); return { ...p, share, variant: v.variant, audited: !!v.baseline_at,
+    id: share.kind === 'shared' ? p.key : `${share.role} ${p.key}` }; });
   // Parts of one owner next to each other in one group are one section of the prompt.
   const join = list => list.reduce((out, p) => {
     const last = out[out.length - 1];
@@ -183,35 +199,38 @@ function render() {
     } else out.push(p);
     return out;
   }, []);
-  shared.splice(0, shared.length, ...join(shared)); own.splice(0, own.length, ...join(own));
-  rows = [...shared, ...own];
+  const groups = [{ title: roles.length > 1 ? `Both: ${roles.join(' and ')}` : roles[0], list: join(tag(current).filter(p => p.share.kind === 'shared')) },
+    ...roles.map(r => ({ title: `Only ${r}`, list: join(tag(of(r)).filter(p => p.share.kind !== 'shared')) }))].filter(g => g.list.length);
+  rows = groups.flatMap(g => g.list);
   const sum = list => fmt(list.reduce((n, p) => n + p.tokens, 0));
   const row = (p, i) => {
-    const decs = state.decisions.filter(d => d.key === p.key && !d.resolved);
-    const status = audited && p.status !== 'same' ? `<span class="s ${p.status}">${p.status}</span>` : '';
-    const differs = p.share.kind === 'differs' ? `<span class="s differs">differs for ${esc(otherRole)}</span>` : '';
+    const decs = state.decisions.filter(d => d.key === p.key && !d.resolved && (p.share.kind === 'shared' || d.variant === p.variant));
+    const status = p.audited && p.status !== 'same' ? `<span class="s ${p.status}">${p.status}</span>` : '';
+    const differs = p.share.kind === 'differs' ? `<span class="s differs">differs for ${esc(p.share.otherRole)}</span>` : '';
     const label = p.label.replace(` (${p.audience})`, '');
-    return `<div class="part ${opened.has(p.key) ? 'open' : ''}" style="--c:${color(p.owner)}">
+    return `<div class="part ${opened.has(p.id) ? 'open' : ''}" style="--c:${color(p.owner)}">
       <div class="row" onclick="toggle(${i})"><span class="t">${esc(label)}</span><span class="m"><i></i>${esc(p.owner)}${differs}${status}</span><span class="num">${fmt(p.tokens)}</span>${CHEVRON}</div>
-      <div class="body"><div class="md">${opened.has(p.key) ? md(p.content) : ''}</div>
+      <div class="body"><div class="md">${opened.has(p.id) ? md(p.content) : ''}</div>
         ${decs.map(d => request(d, 'Requested change')).join('')}
         <div class="decide"><textarea id="n${i}" rows="1" placeholder="What should change?" oninput="grow(this)" onkeydown="if(event.key==='Enter'&&(event.metaKey||event.ctrlKey))save(${i})"></textarea>
           <button class="icon send" title="Request change" aria-label="Request change" onclick="save(${i})">${SEND}</button></div></div></div>`;
   };
-  const group = (title, list, from) => list.length ? `<h2 class="band"><span>${title}</span><span class="cap num">${sum(list)} tokens</span></h2><div>${list.map((p, k) => row(p, from + k)).join('')}</div>` : '';
-  $('parts').innerHTML = group(`Shared with ${otherRole}`, shared, 0) + group(`Only ${role}`, own, shared.length);
+  let at = 0;
+  $('parts').innerHTML = groups.map(g => `<h2 class="band"><span>${esc(g.title)}</span><span class="cap num">${sum(g.list)} tokens</span></h2><div>${g.list.map(p => row(p, at++)).join('')}</div>`).join('');
 }
 const notes = () => Object.fromEntries([...document.querySelectorAll('.decide textarea')].map(e => [e.id, e.value]));
 const rerender = () => { const n = notes(); render(); Object.entries(n).forEach(([id, v]) => { if ($(id)) { $(id).value = v; grow($(id)); } }); };
-function toggle(i) { const k = rows[i].key; opened.has(k) ? opened.delete(k) : opened.add(k); rerender(); }
+function toggle(i) { const k = rows[i].id; opened.has(k) ? opened.delete(k) : opened.add(k); rerender(); }
 async function save(i) {
   const p = rows[i], note = $('n' + i).value.trim(); if (!note) return $('n' + i).focus();
-  try { await api('/api/decision', { variant: current.variant, key: p.key, verdict: 'rewrite', note }); await load(); } catch (e) { $('err').textContent = e.message; }
+  try { await api('/api/decision', { variant: p.variant, key: p.key, verdict: 'rewrite', note }); await load(); } catch (e) { $('err').textContent = e.message; }
 }
 async function resolveD(id) {
   try { await api('/api/resolve', { id, note: 'removed in the page' }); await load(); } catch (e) { $('err').textContent = e.message; }
 }
 $('refresh').onclick = load;
+document.addEventListener('click', e => { if (!e.target.closest('#runtime')) menu(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false); });
 $('accept').onclick = async () => { const why = prompt('Audit note', ''); if (why === null) return;
   try { await api('/api/accept', { note: why }); await load(); } catch (e) { $('err').textContent = e.message; } };
 load();
