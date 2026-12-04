@@ -303,3 +303,18 @@ it('recovers a failed record read on a resume after the delivered close', async 
   expect(filedViewTrace).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
 });
+
+it('does not restart the retries of a close whose reads all failed when the close is replayed', async () => {
+  const subscriptions = subscriptionHub();
+  const filedViewTrace = vi.fn().mockRejectedValue(new Error('offline'));
+  const openingTranscript = vi.fn().mockRejectedValue(new Error('offline'));
+  renderSessionScreen({ client: { cachedTranscript: () => [row], filedViewTrace, openingTranscript }, subscriptions });
+  const close = {type: 'view.close', kind: 'live', session_id: 's1', seq: 10, view_id: 'late-view', record_turn_id: row.turn_id};
+  await act(async () => subscriptions.emit(close));
+  for (let ready = 0; ready < 6; ready++) {
+    await act(async () => subscriptions.emit({type: 'subscription.ready', session_id: 's1', cursor: 10, tasks_seq: 10}));
+  }
+  expect(filedViewTrace).toHaveBeenCalledTimes(5);
+  await act(async () => subscriptions.emit(close));
+  expect(filedViewTrace).toHaveBeenCalledTimes(5);
+});

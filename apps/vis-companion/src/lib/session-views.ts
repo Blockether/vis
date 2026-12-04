@@ -34,13 +34,14 @@ type ReadFiledRecord = (viewId: string, turnId: string | undefined, signal: Abor
 /** A ready frame can spend the next retry before its timer expires. */
 function filedRecordReader(sid: string, readRecord?: ReadFiledRecord) {
   const pending = new Map<string, { retry: () => void; stop: () => void }>();
-  const readKeys = new Set<string>();
+  /** Reads that found the record or used all retries; only a reset reads them again. */
+  const settledKeys = new Set<string>();
   let controller = new AbortController();
   return {
     read(viewId: string, turnId: string, seq?: number) {
       if (!readRecord) return;
       const key = JSON.stringify([sid, viewId, turnId, seq]);
-      if (readKeys.has(key)) return;
+      if (settledKeys.has(key)) return;
       const held = pending.get(key);
       if (held) {
         held.retry();
@@ -61,9 +62,10 @@ function filedRecordReader(sid: string, readRecord?: ReadFiledRecord) {
       const attempt = async () => {
         const found = await readRecord(viewId, turnId, signal, seq).catch(() => false);
         if (signal.aborted) return;
-        if (found) readKeys.add(key);
-        if (found || step === RECORD_REREAD_MS.length) pending.delete(key);
-        else timer = setTimeout(retry, RECORD_REREAD_MS[step++]);
+        if (found || step === RECORD_REREAD_MS.length) {
+          settledKeys.add(key);
+          pending.delete(key);
+        } else timer = setTimeout(retry, RECORD_REREAD_MS[step++]);
       };
       pending.set(key, { retry, stop });
       void attempt();
@@ -75,7 +77,7 @@ function filedRecordReader(sid: string, readRecord?: ReadFiledRecord) {
       controller.abort();
       for (const read of pending.values()) read.stop();
       pending.clear();
-      readKeys.clear();
+      settledKeys.clear();
       controller = new AbortController();
     },
   };
