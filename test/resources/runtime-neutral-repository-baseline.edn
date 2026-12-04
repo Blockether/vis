@@ -1,4 +1,4 @@
-{:total 8079
+{:total 8069
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -809,4 +809,4 @@
   "test/resources/fixtures/runtime/legacy-settings.yml" 5
   "test/resources/mcp/fake_mcp_server.py" 1
   "test/resources/python_reexecution.py" 6
-  "vis.yml" 12}}
+  "vis.yml" 2}}
