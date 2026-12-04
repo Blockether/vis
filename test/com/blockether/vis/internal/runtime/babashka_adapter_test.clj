@@ -2,8 +2,10 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.python.worker :as worker]
             [com.blockether.vis.internal.python.worker-peer :as peer]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [lazytest.core :refer [defdescribe expect it]])
@@ -61,21 +63,126 @@
                         (future-cancel accept)))))
       (finally (checkpoint/delete-tree! (.toFile scratch)) (checkpoint/delete-tree! dir)))))
 
+(defdescribe callback-handshake
+  (it "closes a worker with an unknown protocol before installing the SDK"
+      (let [ops (atom [])
+            closes (atom 0)]
+        (with-redefs [worker/start-runtime-peer! (fn [& _] {:close! #(swap! closes inc)})
+                      peer/request! (fn [_ {:strs [op]} _]
+                                      (swap! ops conj op)
+                                      {"protocol" 4 "version" "1.12.214" "sdk" 2 "capture_codec" "json"})]
+          (let [problem (try (#'babashka/start! (io/file ".") {:environment {:session-id "fixture"}})
+                             (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+            (expect (= "Babashka worker protocol does not match." problem))
+            (expect (= ["install_runtime"] @ops))
+            (expect (= 1 @closes)))))))
+
+(defdescribe legacy-callbacks
+  (it "uses JSON strings after the handshake with an older pinned worker"
+      (let [serve (atom nil)
+            replies (atom [])
+            peer {:serving (atom {1 {}})}]
+        (with-redefs [worker/start-runtime-peer! (fn [_ _ _ _ _ handle!]
+                                                   (reset! serve handle!)
+                                                   {:close! (constantly nil)})
+                      peer/request! (fn [_ {:strs [op]} _]
+                                      (when (= "install_runtime" op)
+                                        {"protocol" 2 "version" "1.12.214" "sdk" 2 "capture_codec" "json"}))
+                      guest/handler (constantly identity)
+                      peer/send-line! (fn [_ frame] (swap! replies conj frame))]
+          (let [context (#'babashka/start! (io/file ".") {:environment {:session-id "fixture"}})]
+            (try
+              (swap! (:active context) assoc "block-1" apply)
+              (@serve peer {"id" 1 "session" "fixture" "call" "block-1" "op" "host_call" "tool" "echo"
+                            "payload" "{\"args\":[\"ok\"],\"kwargs\":null}"})
+              (expect (= [{"id" 1 "value" "{\"value\":\"ok\"}"}] @replies))
+              (finally (runtime/cancel! babashka/adapter context false))))))))
+
+(defdescribe callback-service
+  (it "normalizes each result once and returns normalization errors to the guest"
+      (let [value {:fixture-value {:item-name Double/POSITIVE_INFINITY "literal-key" [nil :fixture/ok]}}
+            calls (atom 0)
+            normalize wire/->wire
+            context {:session "fixture" :active (atom {"block-1" apply})}
+            invoke (fn [] (#'babashka/sdk-service context {"session" "fixture" "call" "block-1"
+                                                            "op" "host_call" "tool" "echo"
+                                                            "payload" {"args" [] "kwargs" nil}}))]
+        (with-redefs [guest/handler (constantly (constantly value))
+                      wire/->wire (fn [x]
+                                    (when (and (map? x) (or (contains? x :fixture-value)
+                                                            (contains? x "fixture_value")))
+                                      (swap! calls inc))
+                                    (normalize x))]
+          (expect (= {"value" {"value" {"fixture_value" {"item_name" nil "literal-key" [nil "fixture/ok"]}}}}
+                     (invoke)))
+          (expect (= 1 @calls)))
+        (with-redefs [guest/handler (constantly (constantly {:some-key 1 "some_key" 2}))]
+          (let [reply (invoke)]
+            (expect (= "Ambiguous wire key some_key" (get-in reply ["value" "error"])))
+            (expect (= "wire/key-collision" (get-in reply ["value" "error_data" "type"])))))))
+  (it "refuses a callback outside the owning call and drops a cancelled reply"
+      (let [calls (atom 0)
+            context {:session "fixture" :active (atom {"block-1" apply})}
+            message {"id" 1 "session" "fixture" "call" "block-1" "op" "host_call"
+                     "tool" "echo" "payload" {"args" [] "kwargs" nil}}
+            peer {:serving (atom {1 {}})}
+            frames (atom [])]
+        (with-redefs [guest/handler (constantly (fn [] (swap! calls inc)))
+                      peer/send-line! (fn [_ frame] (swap! frames conj frame))]
+          (doseq [outside [(assoc message "session" "other") (assoc message "call" "old-block")]]
+            (expect (= {"value" {"error" "The tool is not bound to this block."}}
+                       (#'babashka/sdk-service context outside))))
+          (doseq [payload ["{\"args\":[],\"kwargs\":null}" {"args" [] "kwargs" []}]]
+            (expect (= {"value" {"error" "Invalid guest tool arguments."}}
+                       (#'babashka/sdk-service context (assoc message "payload" payload)))))
+          (expect (zero? @calls))
+          (expect (peer/claim-reply! peer 1))
+          (#'babashka/serve! context peer message)
+          (expect (empty? @frames))))))
+
 (defdescribe
   adapter-wire
   (when-let [archive (package-file)]
+    (it "exchanges structured callbacks and keeps tool errors separate from transport errors"
+        (let [text "a\n\"\\é"
+              requests (atom [])
+              serve! (fn [connection {:strs [tool id] :as frame}]
+                       (swap! requests conj frame)
+                       (when (peer/claim-reply! connection id)
+                         (peer/send-line! connection
+                                          (case tool
+                                            "echo" {"id" id "value" {"value" (get frame "payload")}}
+                                            "empty" {"id" id "value" {"value" nil}}
+                                            "refuse" {"id" id "value" {"error" "Tool refused."
+                                                                       "error_data" {"count" 2}}}
+                                            "disconnect" {"id" id "error" "Transport failed."}))))]
+          (with-worker archive serve!
+            (fn [request!]
+              (expect (= 3 (get (request! {"op" "install_runtime"}) "protocol")))
+              (request! {"op" "install_sdk" "code" {"source" "nil"}})
+              (let [result (request!
+                             {"op" "run_block" "call" "block-1"
+                              "context" {"session" {} "roots" {}}
+                              "code" (str "(println (= [" (wire/json-str text) " nil] "
+                                          "(get (vis/call \"echo\" " (wire/json-str text) " nil) \"args\"))) "
+                                          "(println (nil? (vis/call \"empty\"))) "
+                                          "(doseq [tool [\"refuse\" \"disconnect\"]] "
+                                          "(try (vis/call tool) (catch Exception e "
+                                          "(println (ex-message e) (get (ex-data e) \"count\")))))")})]
+                (expect (= {"stdout" "true\ntrue\nTool refused. 2\nTransport failed. nil\n"} result))
+                (expect (= 4 (count @requests)))
+                (expect (= {"args" [text nil] "kwargs" nil} (get (first @requests) "payload"))))))))
     (it
       "uses one call per tool and captures checkpoint values as JSON"
       (let [calls (atom [])
             serve! (fn [connection {:strs [tool payload id]}]
-                     (swap! calls conj [tool (json/read-json payload)])
+                     (swap! calls conj [tool payload])
                      (when (peer/claim-reply! connection id)
                        (peer/send-line! connection
                                         {"id" id
-                                         "value" (wire/json-str {"value" (if (= tool "start")
-                                                                           {"__vis_host_task__"
-                                                                            {"id" "task-1"}}
-                                                                           "ok")})})))]
+                                         "value" {"value" (if (= tool "start")
+                                                             {"__vis_host_task__" {"id" "task-1"}}
+                                                             "ok")}})))]
 
         (with-worker
           archive

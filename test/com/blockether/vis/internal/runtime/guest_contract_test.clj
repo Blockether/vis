@@ -233,10 +233,10 @@
             (let [tools (frequencies (keep #(get % "tool") @inbound))
                   [next-call all-call pages-call zero-call invalid-call]
                   (for [frame @inbound :when (= "__vis_page_call__" (get frame "tool"))]
-                    (first (get (json/read-json (get frame "payload")) "args")))
+                    (get-in frame ["payload" "args" 0]))
                   page (some (fn [frame]
-                               (when (and (not (contains? frame "op")) (string? (get frame "value")))
-                                 (get-in (json/read-json (get frame "value")) ["value" "__vis_page__"])))
+                               (when-not (contains? frame "op")
+                                 (get-in frame ["value" "value" "__vis_page__"])))
                              @outbound)]
               (expect (= {"show" 1 "edit" 1 "__vis_page_call__" 5 "fixture_error" 1 "wait_first" 1} tools))
               (expect (= (get page "next") next-call))
@@ -248,22 +248,20 @@
               (let [calls (filter #(= "__vis_page_call__" (get % "tool")) @inbound)
                     responses (into {} (map (fn [frame] [(get frame "id") (get frame "value")]))
                                     (remove #(contains? % "op") @outbound))
-                    result (fn [frame] (get (json/read-json (get responses (get frame "id"))) "value"))]
+                    result (fn [frame] (get-in responses [(get frame "id") "value"]))]
                 (matches! "page_pages_result" (result (nth calls 2)))
                 (matches! "page_pages_result" (result (nth calls 3)))))
             (expect (some #(= "block_stdout" (get % "event")) @inbound))
             (doseq [frame @outbound]
               (if (contains? frame "op")
                 (matches! "host_to_guest_request" frame)
-                (do (matches! "host_call" frame)
-                    (matches! "host_call_result" (json/read-json (get frame "value"))))))
+                (matches! "babashka_host_call_reply" frame)))
             (doseq [frame @inbound]
               (cond (contains? frame "op")
-                    (let [{:strs [args] :as payload} (json/read-json (get frame "payload"))
+                    (let [{:strs [args] :as payload} (get frame "payload")
                           tool (get frame "tool")
                           replay (assoc payload "tool" tool)]
-                      (matches! "host_call" frame)
-                      (matches! "host_call_arguments" payload)
+                      (matches! "babashka_host_call_request" frame)
                       (when (#{"show" "edit"} tool)
                         (matches! "file_request" replay))
                       (when (= "__vis_page_call__" tool)

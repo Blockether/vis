@@ -185,9 +185,9 @@
     "guest_features": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Tell the host the protocol version, runtime version, and SDK version.",
+      "description": "Tell the host the Babashka worker protocol version, runtime version, and SDK version. Protocol 2 uses JSON strings in callbacks. Protocol 3 uses objects.",
       "properties": {
-        "protocol": {"const": 2},
+        "protocol": {"enum": [2, 3]},
         "version": {"type": "string", "minLength": 1},
         "tool_metadata": {"const": true},
         "sdk": {"const": 2},
@@ -314,24 +314,35 @@
         {"$ref": "#/$defs/reply_error"}
       ]
     },
-    "host_call_request": {
+    "host_call_frame": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Call the named host tool in the active block. Encode args and kwargs as one JSON string in payload.",
+      "description": "Call the named host tool in the active block.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
         "op": {"$ref": "#/$defs/operation_name", "const": "host_call"},
         "session": {"type": "string", "minLength": 1},
         "call": {"type": "string", "minLength": 1},
         "tool": {"$ref": "#/$defs/tool_id"},
+        "payload": {}
+      },
+      "required": ["id", "op", "session", "call", "tool", "payload"]
+    },
+    "host_call_request": {
+      "$ref": "#/$defs/host_call_frame",
+      "description": "For a Python worker call, encode the arguments as a JSON string.",
+      "properties": {
         "payload": {
           "type": "string",
-          "description": "Parse this JSON string to get the arguments.",
           "contentMediaType": "application/json",
           "contentSchema": {"oneOf": [{"$ref": "#/$defs/host_call_arguments"}, {"$ref": "#/$defs/host_invoke_arguments"}]}
         }
-      },
-      "required": ["id", "op", "session", "call", "tool", "payload"]
+      }
+    },
+    "babashka_host_call_request": {
+      "$ref": "#/$defs/host_call_frame",
+      "description": "For a Babashka worker call, pass the arguments as an object.",
+      "properties": {"payload": {"$ref": "#/$defs/host_call_arguments"}}
     },
     "host_call_arguments": {
       "type": "object",
@@ -373,6 +384,16 @@
           "contentMediaType": "application/json",
           "contentSchema": {"$ref": "#/$defs/host_call_result"}
         }
+      },
+      "required": ["id", "value"]
+    },
+    "babashka_host_call_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answer a Babashka worker call with a tool result or tool error object. Use reply_error to report a transport error.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "value": {"$ref": "#/$defs/host_call_result"}
       },
       "required": ["id", "value"]
     },
@@ -637,7 +658,7 @@
       ]
     },
     "host_call": {
-      "description": "Send a host-call request from the guest. Send its matching reply from the host.",
+      "description": "Send a Python or protocol 2 Babashka host-call request or its matching reply.",
       "oneOf": [{"$ref": "#/$defs/host_call_request"}, {"$ref": "#/$defs/host_call_reply"}]
     },
     "block_stdout_event": {

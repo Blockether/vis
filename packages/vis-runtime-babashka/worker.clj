@@ -285,7 +285,7 @@
   [op code]
   (case op
     "install_runtime"
-    {"protocol" 2 "version" (System/getProperty "babashka.version") "tool_metadata" true "sdk" 2 "capture_codec" "json"}
+    {"protocol" 3 "version" (System/getProperty "babashka.version") "tool_metadata" true "sdk" 2 "capture_codec" "json"}
 
     "install_sdk"
     (install-sdk! code)
@@ -316,10 +316,7 @@
         (swap! seq-id inc)
 
         waiting
-        (promise)
-
-        payload
-        (json/generate-string {"args" (vec args) "kwargs" kwargs})]
+        (promise)]
 
     (swap! pending (fn [calls]
                      (when-not (and calls @active?) (throw (ex-info "No Vis block is active." {})))
@@ -327,12 +324,9 @@
                      (assoc calls rpc waiting)))
     (try (.add
            outbox
-           {"op" "host_call" "id" rpc "session" session "call" call "tool" tool "payload" payload})
-         (let [{failure "error" raw "value"}
-               @waiting
-
-               {:strs [error error_data value]}
-               (when raw (json/parse-string raw))]
+           {"op" "host_call" "id" rpc "session" session "call" call "tool" tool
+            "payload" {"args" (vec args) "kwargs" kwargs}})
+         (let [{failure "error" {:strs [error error_data value]} "value"} @waiting]
 
            (when (or error failure)
              (throw (ex-info (or error failure) (assoc (or error_data {}) :tool tool))))

@@ -11,12 +11,16 @@
     {
       "definition": "guest_features",
       "value": {
-        "protocol": 2,
+        "protocol": 3,
         "version": "1.12.214",
         "tool_metadata": true,
         "sdk": 2,
         "capture_codec": "json"
       }
+    },
+    {
+      "definition": "guest_features",
+      "value": {"protocol": 2, "version": "1.12.214", "tool_metadata": true, "sdk": 2, "capture_codec": "json"}
     },
     {
       "definition": "checkpoint_restore",
@@ -325,7 +329,7 @@
       "value": {
         "id": 1,
         "value": {
-          "protocol": 2,
+          "protocol": 3,
           "version": "1.12.214",
           "tool_metadata": true,
           "sdk": 2,
@@ -611,6 +615,22 @@
       },
       "also": "host_call"
     },
+    {
+      "definition": "babashka_host_call_request",
+      "value": {
+        "id": 1,
+        "op": "host_call",
+        "session": "example",
+        "call": "block-1",
+        "tool": "show",
+        "payload": {"args": ["/work/example.txt"], "kwargs": null}
+      }
+    },
+    {"definition": "babashka_host_call_reply", "value": {"id": 1, "value": {"value": null}}},
+    {
+      "definition": "babashka_host_call_reply",
+      "value": {"id": 2, "value": {"error": "Tool failed.", "error_data": {"retry_count": 2}}}
+    },
     {"definition": "host_call_result", "value": {"error": "No tool with this name."}},
     {
       "definition": "host_call_reply",
@@ -694,6 +714,19 @@
       "definition": "guest_features",
       "value": {"protocol": 1, "version": "1.12.214", "tool-metadata": true, "sdk": 2},
       "reason": "Do not accept version 1 frames."
+    },
+    {
+      "definition": "babashka_host_call_request",
+      "value": {
+        "id": 1, "op": "host_call", "session": "example", "call": "block-1", "tool": "show",
+        "payload": "{\"args\":[],\"kwargs\":null}"
+      },
+      "reason": "A Babashka callback takes an argument object, not a JSON string."
+    },
+    {
+      "definition": "babashka_host_call_reply",
+      "value": {"id": 1, "value": "{\"value\":null}"},
+      "reason": "A Babashka callback returns a result object, not a JSON string."
     },
     {
       "definition": "host_call_result",

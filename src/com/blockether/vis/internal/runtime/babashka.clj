@@ -36,6 +36,8 @@
 
 (def version "1.12.214")
 
+(def ^:private worker-protocol 3)
+
 (def ^:private state-format
   {"runtime_id" "babashka" "format_id" "vis-babashka-json" "format_version" 1})
 
@@ -109,20 +111,23 @@
 (defn- sdk-service
   [{:keys [session active environment] :as context} message]
   (let [{:strs [call op tool payload] caller "session"} message
-        environment (or (some-> environment :extension-sync deref :env) environment)]
-    {"value"
-     (wire/json-str
-       (try (if-let [invoke (and (= "host_call" op) (= session caller) (get @active call))]
-              (if-let [handler (guest/handler
-                                (assoc context :environment environment :call call
-                                               :cancel-token (:cancel-token (meta invoke))) tool)]
-                (let [{:strs [args kwargs]} (json/read-json payload)]
-                  (when-not (and (vector? args) (or (nil? kwargs) (map? kwargs)))
-                    (throw (ex-info "Invalid guest tool arguments." {})))
-                  {"value" (wire/->wire (invoke handler (host/call-args args kwargs)))})
-                {"error" "The tool is not bound to this block."})
+        environment (or (some-> environment :extension-sync deref :env) environment)
+        legacy? (= 2 (some-> (:worker-protocol context) deref))
+        reply
+        (try
+          (if-let [invoke (and (= "host_call" op) (= session caller) (get @active call))]
+            (if-let [handler (guest/handler
+                              (assoc context :environment environment :call call
+                                             :cancel-token (:cancel-token (meta invoke))) tool)]
+              (let [arguments (if legacy? (json/read-json payload) payload)
+                    {:strs [args kwargs]} arguments]
+                (when-not (and (map? arguments) (vector? args) (or (nil? kwargs) (map? kwargs)))
+                  (throw (ex-info "Invalid guest tool arguments." {})))
+                {"value" (wire/->wire (invoke handler (host/call-args args kwargs)))})
               {"error" "The tool is not bound to this block."})
-            (catch Throwable t (host/failure-reply t))))}))
+            {"error" "The tool is not bound to this block."})
+          (catch Throwable t (host/failure-reply t)))]
+    {"value" (if legacy? (wire/canonical-json-str reply) reply)}))
 
 (defn- serve!
   [context connection message]
@@ -181,11 +186,11 @@
         {:session (str (:session-id environment))
          :environment environment
          :closed? (atom false)
+         :worker-protocol (atom nil)
          :active (atom {})
          :output (atom {})
          :tools (atom {})
          :language :clojure
-         :features (atom nil)
          :mcp-bindings (atom {})
          :page-store (pages/new-store)
          :catalog-rows (atom nil)
@@ -221,11 +226,12 @@
                                               {:receive-event! (partial receive-output! context)})))]
 
     (try (let [features (request! context "install_runtime" nil 5000)
+               {:strs [protocol version sdk capture_codec]} features
                bindings (map (fn [[sym val]] {:sym sym :val val}) bindings)]
-           (when-not (and (string? (get features "version"))
-                          (= [2 2 "json"] (mapv features ["protocol" "sdk" "capture_codec"])))
+           (when-not (and (string? version) (#{2 worker-protocol} protocol) (= 2 sdk) (= "json" capture_codec))
              (throw (ex-info "Babashka worker protocol does not match." {})))
-           (reset! (:features context) features)
+           ;; Saved sessions can keep a package that uses protocol 2.
+           (reset! (:worker-protocol context) protocol)
            (request! context "install_sdk" {"source" (guest-ui/clojure-source)} 5000)
            (bind-tools! context bindings [])
            context)
@@ -298,7 +304,7 @@
          :display-name "Babashka"
          :language "clojure"
          :version version
-         :guest-protocol 2
+         :guest-protocol worker-protocol
          :tool-name "bb"
          :persistence "persistent"
          :available (some? @installed)})
