@@ -212,11 +212,11 @@
    progress is the group's average — a two-part install must not jump back to 0%
    when the first part finishes."
   [states]
-  (cond (some #(= :failed (:state %)) states) (first (filter #(= :failed (:state %)) states))
+  (cond (some #(= :failed (:state %)) states) (some #(when (= :failed (:state %)) %) states)
         (every? #(= :ready (:state %)) states) {:state :ready}
         (some #(= :downloading (:state %)) states)
         {:state :downloading
-         :phase (:phase (first (filter #(= :downloading (:state %)) states)))
+         :phase (:phase (some #(when (= :downloading (:state %)) %) states))
          :progress
          (long (/ (long (reduce +
                                 (map #(if (= :ready (:state %)) 100 (long (or (:progress %) 0)))
