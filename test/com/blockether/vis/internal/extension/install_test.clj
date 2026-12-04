@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.worker-protocol-test :as protocol-test]
             [com.blockether.vis.internal.python.extensions :as python]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
@@ -52,6 +53,7 @@
 (defn- fake-package-tool [on-prepare]
   (fn [_ op request _]
     (case op
+      :inspect {"ok" true "problems" []}
       :files {"ok" true "paths" ["babashka"]}
       :prepare (do (on-prepare request) {"ok" true "prepared" {} "artifacts" []}))))
 
@@ -59,26 +61,8 @@
   (it "selects the requested implementation from the contract"
       (with-redefs [runtime/descriptors (runtimes "python" "babashka")]
         (expect (= "extension.py" (get-in (implementation/select! greeter "python") [:implementation "entry"])))
-        (expect (= "babashka/bb.edn" (get-in (implementation/select! greeter "babashka") [:implementation "entry"])))))
-  (it "rejects a package with both a v2 JSON and a terminal declaration before preparing it"
-      (with-test-directory
-        (fn [directory]
-          (let [source
-                (io/file "apps/vis-docs/examples/vis-greeter")
-
-                project
-                (io/file directory "source")
-
-                target
-                (io/file directory "extensions")]
-
-            (#'install/copy-tree! (.toPath source) (.toPath project))
-            (io/copy (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb")
-                     (io/file project "babashka/extension.bb"))
-            (with-redefs [runtime/descriptors (runtimes "babashka")]
-              (expect (str/includes? (message #(install/install! (request project target)))
-                                     "Delete the {:vis/extension ...} map or delete vis-extension.json."))
-              (expect (not (.exists target))))))))
+        (expect (= "babashka/src/vis_greeter/core.clj#vis-greeter.core"
+                   (:implementation (implementation/select! greeter "babashka"))))))
   (it "rejects an unavailable runtime, before touching the source"
       (with-redefs [runtime/descriptors (runtimes "python")]
         (expect (str/includes? (message #(install/install! {:source "absent" :runtime "babashka" :trust true}))
@@ -90,10 +74,11 @@
                 target (io/file directory "extensions")]
             (with-redefs [runtime/descriptors (runtimes "python" "babashka")
                           python/install-package! (fn [& _] (throw (AssertionError. "Unexpected Python call")))]
-              (io/delete-file (io/file source "babashka/bb.edn"))
+              (io/delete-file (io/file source "babashka/src/vis_greeter/core.clj"))
               (expect (str/includes? (message #(install/install! (request source target))) "no babashka entry"))
-              (edit-contract! source #(update % "implementations" dissoc "babashka"))
-              (expect (str/includes? (message #(install/install! (request source target))) "does not match the extension schema"))
+              (edit-contract! source #(-> % (update "implementations" dissoc "babashka")
+                                          (update "prompts" dissoc "babashka")))
+              (expect (str/includes? (message #(install/install! (request source target))) "has no babashka implementation"))
               (expect (not (.exists target))))))))
   (it "delegates a Python project without preparing Babashka"
       (with-test-directory
@@ -116,7 +101,8 @@
                   outside (doto (io/file directory "outside") .mkdir)
                   shared (io/file source "shared")
                   adapter (runtime/new-variant babashka/adapter nil)]
-              (runtime/install! adapter {:archive (package-archive)})
+              (let [installed (runtime/install! adapter {:archive (package-archive)})]
+                (#'protocol-test/stage-runtime! directory (io/file installed "bb")))
               (Files/createSymbolicLink (.toPath shared) (.toPath outside) attributes)
               (binding [runtime/*adapters* (atom {"babashka" adapter})]
                 (doseq [[path reason] [["../../outside" "leaves its root"]
@@ -136,7 +122,8 @@
                   adapter (runtime/new-variant babashka/adapter nil)
                   ignore (io/file target ".gitignore")
                   expected-ignore "/local-data\n# Installed packages and private installer state.\n/*/\n/.*\n"]
-              (runtime/install! adapter {:archive (package-archive)})
+              (let [installed (runtime/install! adapter {:archive (package-archive)})]
+                (#'protocol-test/stage-runtime! directory (io/file installed "bb")))
               (io/make-parents ignore)
               (spit ignore "/local-data")
               (io/make-parents (io/file source "shared/message.txt"))
@@ -178,6 +165,7 @@
                           packages/descriptor (constantly {})
                           packages/tool! (fn [_ op {:strs [out_dir]} _]
                                            (case op
+                                             :inspect {"ok" true "problems" []}
                                              :files {"ok" true "paths" ["babashka"]}
                                              :prepare
                                              (let [artifact (io/file out_dir "artifact")]

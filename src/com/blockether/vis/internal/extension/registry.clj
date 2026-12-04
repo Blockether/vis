@@ -251,12 +251,12 @@
 
 (defonce ^:private project-providers (atom {}))
 
-(defonce ^:private babashka-providers (atom {}))
+(defonce ^:private package-providers (atom {}))
 
-(defn set-babashka-providers!
+(defn set-package-providers!
   "Replace the providers of one installed Babashka package scope."
   [root extensions]
-  (swap! babashka-providers assoc
+  (swap! package-providers assoc
     root
     {:extension-names (into #{} (map :ext/name) extensions)
      :providers (into {}
@@ -276,7 +276,7 @@
 (defn catalog-state
   "The global and project provider maps, for caches that compare them by identity."
   []
-  [@provider-registry @project-providers @babashka-providers])
+  [@provider-registry @project-providers @package-providers])
 
 (defn set-project-providers!
   "Replace one project's providers and extension overrides. Providers from a shadowed
@@ -297,7 +297,7 @@
         (get @project-providers root)
 
         bb-local
-        (when (sources/source-enabled? "project") (get @babashka-providers root))
+        (when (sources/source-enabled? "project") (get @package-providers root))
 
         replaced
         (into (set extension-names) (:extension-names bb-local))
@@ -308,7 +308,7 @@
                           (:com.blockether.vis.internal.extension.core/provider-extension
                             (meta spec)))))]
 
-    (merge (into {} (filter keep-global?) (:providers (get @babashka-providers nil)))
+    (merge (into {} (filter keep-global?) (:providers (get @package-providers nil)))
            (into {} (filter keep-global?) @provider-registry)
            (:providers bb-local)
            providers)))
@@ -324,7 +324,7 @@
         (merge-with (fn [python bb]
                       (update python :providers #(merge (:providers bb) %)))
                     @project-providers
-                    (dissoc @babashka-providers nil))))
+                    (dissoc @package-providers nil))))
 
 (def ^:dynamic *provider-root*
   "The project whose catalog a request without a workspace uses first, or nil. Machine
@@ -338,7 +338,7 @@
    chooses between them."
   [id]
   (let [owners (mapv #(or (get-in @project-providers [% :providers id])
-                          (get-in @babashka-providers [% :providers id]))
+                          (get-in @package-providers [% :providers id]))
                      (provider-project-roots id))]
     (when (= 1 (count owners)) (first owners))))
 
@@ -351,7 +351,7 @@
       (when (nil? workspace/*workspace-root*)
         (or (when-let [root (workspace/normalize-root *provider-root*)]
               (or (get-in @project-providers [root :providers id])
-                  (get-in @babashka-providers [root :providers id])))
+                  (get-in @package-providers [root :providers id])))
             (project-only-provider id)))))
 
 (defonce command-registry

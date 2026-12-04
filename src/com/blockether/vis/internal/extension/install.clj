@@ -347,12 +347,12 @@
     (stage-package-paths! out snapshot artifacts #{} (* 256 1024 1024) [0 0])
     (spit (.toFile (.resolve snapshot "prepared.json")) payload :encoding "UTF-8")))
 
-(defn- install-babashka!
+(defn- install-runtime-package!
   [id ^File destination {:keys [contract entry implementation] :as source} ^File project repository folder revision
    {:keys [plan managed expected trusted?]}]
   (let [{:strs [name version]} contract
         _ (when-not (re-matches release-pattern version)
-            (fail! "Use a Babashka package version such as 1.2.0 or 1.2.0rc1."))
+            (fail! "Use a package version such as 1.2.0 or 1.2.0rc1."))
         scope (-> destination (ensure-directory! ".runtimes") (ensure-directory! id))
         package (ensure-directory! scope name)
         package-path (.toPath package)
@@ -394,9 +394,12 @@
                       (try
                         (when-not existing?
                           (let [descriptor (runtime-package! id)
-                                request {"implementation" (if (map? implementation)
-                                                               (str (get implementation "entry") "#" (get implementation "ns"))
-                                                               implementation)}]
+                                request {"implementation" implementation}
+                                inspect (package-tool! id :inspect
+                                                       (assoc request "root" (str project) "declaration" contract)
+                                                       {:read [project]})]
+                            (when-let [problems (seq (get inspect "problems"))]
+                              (fail! (str/join "\n" problems)))
                             (stage-package! id stage snapshot project entry receipt source request)
                             (vreset! created? true)
                             (prepare-package! id descriptor snapshot stage request trusted?)))
@@ -422,7 +425,7 @@
                         (finally (delete-tree! stage)))))))]
     (cond-> {"name" name "version" version "repository" (some-> repository (subs (count "https://github.com/")))
              "subdirectory" folder "revision" revision "path" (str snapshot) "mode" (if repository "github" "source")
-             "next" "Start Vis or reload to load the Babashka extension."}
+             "next" "Start Vis or reload to load the extension."}
       saved (assoc "saved_config" saved))))
 
 (defn- project!
@@ -459,7 +462,7 @@
         _ (when (and local (or revision version)) (fail! "Select a revision or version only for GitHub sources."))
         release (when (and repository (not revision)) (approved-release! repository folder version))
         commit (or revision (get release "revision"))
-        plan (when (and (= runtime "babashka") save) (config/prepare-extension-save {:project (= scope :project)}))
+        plan (when (and (not= runtime runtime/python-id) save) (config/prepare-extension-save {:project (= scope :project)}))
         temporary (when repository (Files/createTempDirectory "vis-extension-" attributes))]
     (try
       (let [project (if local
@@ -475,20 +478,20 @@
         (when (and release (not= (select-keys release ["name" "version"])
                                  (select-keys (:contract selected) ["name" "version"])))
           (fail! "The package contract does not match the reviewed release."))
-        (case runtime
-          "python" (python/install-package! (or repository (.getPath project))
+        (if (= runtime runtime/python-id)
+          (python/install-package! (or repository (.getPath project))
                                             {:directory (.getPath destination) :trust true :save save
                                              :project (= scope :project) :revision commit
                                              :subdirectory (if repository folder "")})
-          "babashka" (do (package-store/prepare-directory! destination)
-                         (install-babashka! runtime destination selected project repository folder commit
+          (do (package-store/prepare-directory! destination)
+                         (install-runtime-package! runtime destination selected project repository folder commit
                                             {:plan plan :managed managed :expected expected :trusted? trust}))))
       (finally (when temporary (delete-tree! temporary))))))
 
-(defn- babashka-store
-  ^File [^File destination]
+(defn- runtime-store
+  ^File [^File destination id]
   (let [runtimes (io/file destination ".runtimes")
-        store (io/file runtimes "babashka")]
+        store (io/file runtimes id)]
     (when (and (Files/isDirectory (.toPath runtimes) no-follow)
                (Files/isDirectory (.toPath store) no-follow))
       store)))
@@ -502,18 +505,18 @@
       (when-let [version (pointer-version current)]
         (let [^Path snapshot (.resolve folder ^Path version)
               receipt (snapshot-data snapshot)
-              babashka? (= "babashka" runtime)]
-          (when (if babashka? receipt (.isFile (io/file (.toFile snapshot) "extension.py")))
+              package-worker? (not= runtime runtime/python-id)]
+          (when (if package-worker? receipt (.isFile (io/file (.toFile snapshot) "extension.py")))
             (merge {"name" name "version" (str version)} receipt
                    {"path" (str snapshot) "mode" (if (get receipt "repository_url") "github" "source")}
-                   (when babashka?
+                   (when package-worker?
                      {"managed" (= version (pointer-version (.resolve folder ".sync-current")))}))))))))
 
 (defn installed
   "List active package pointers in the selected store. Do not load either implementation."
   [runtime ^File destination]
   (let [destination (.getCanonicalFile destination)
-        store (if (= "babashka" runtime) (babashka-store destination) destination)]
+        store (if (= runtime runtime/python-id) destination (runtime-store destination runtime))]
     (->> (some-> store .listFiles)
          (keep #(installed-package runtime %))
          (sort-by #(get % "name"))
@@ -594,7 +597,7 @@
   "Unlink an active Babashka package without deleting its snapshots or declaration."
   [name ^File destination]
   (when-not (and (string? name) (re-matches @name-pattern name)) (fail! "Use the installed extension name."))
-  (or (unlink-babashka! (babashka-store (.getCanonicalFile destination)) name false)
+  (or (unlink-babashka! (runtime-store (.getCanonicalFile destination) "babashka") name false)
       (fail! "No active Babashka installation matches this extension.")))
 
 (defn- reusable?
@@ -644,7 +647,7 @@
         (mapcat
           (fn [{:keys [scope directory packages]}]
             (let [destination (.getCanonicalFile (io/file directory))
-                  store (babashka-store destination)
+                  store (runtime-store destination "babashka")
                   active (into {} (map (juxt #(get % "name") identity)) (installed "babashka" destination))]
               (concat
                 (map (fn [[name spec]] (sync-babashka-package! destination scope name spec (get active name) opts))

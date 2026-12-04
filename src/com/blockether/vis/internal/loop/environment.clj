@@ -15,7 +15,7 @@
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.foundation.workspace-ctx :as workspace-ctx]
-            [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
+            [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.client :as client-extensions]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.manifest :as manifest]
@@ -349,16 +349,20 @@
   [ext]
   (contains? ext :ext/source-scope))
 
-(defn- refresh-babashka-extensions!
+(defonce ^:private _package-reload-listener
+  (python-extensions/add-reload-listener! ::package-reload
+                                          (fn [_] (swap! package-catalog/reload-epoch inc))))
+
+(defn- refresh-package-extensions!
   [environment]
-  (when-let [stamp (:babashka/package-epoch environment)]
-    (let [epoch @babashka-packages/reload-epoch]
+  (when-let [stamp (:extension/package-epoch environment)]
+    (let [epoch @package-catalog/reload-epoch]
       (when (not= epoch @stamp)
         (extension/with-context {:env environment}
-          (let [packages (babashka-packages/session-extensions environment)
+          (let [packages (package-catalog/session-extensions environment)
                 clients (client-extensions/extensions-for (:session-id environment))]
             (swap! (:extensions environment)
-                   #(reduce with-extension (filterv (complement ::babashka-packages/package) %)
+                   #(reduce with-extension (filterv (complement ::package-catalog/package) %)
                             (concat packages clients)))
             (sync-active-extension-symbols! environment)))
         (reset! stamp epoch))))
@@ -424,7 +428,7 @@
               [:file-grant
                #(process-jail/release-grants! (:session-id environment)
                                               (:grant-owner environment))]
-              [:babashka-extensions #(babashka-packages/stop! environment)]]]
+              [:extension-packages #(package-catalog/stop! environment)]]]
        (try (run!)
             (catch Throwable t
               (tel/log! :warn
@@ -937,12 +941,12 @@
                          :session/scratch scratch
                          :session/scratch-release! (:release! @scratch-lease)
                          :grant-owner grant-owner
-                         ;; Owner of the Babashka package workers of this environment. A
+                         ;; Owner of the package workers of this environment. A
                          ;; rebuild of the same session gets a new owner, so disposing the old
                          ;; environment never stops the workers of the new one.
-                         :babashka/scope (when-not (= runtime-id runtime/python-id)
+                         :extension/package-scope (when (package-catalog/extension-runtime? runtime-id)
                                            [session-id environment-id])
-                         :babashka/package-epoch (when-not (= runtime-id runtime/python-id) (atom nil))
+                         :extension/package-epoch (when (package-catalog/extension-runtime? runtime-id) (atom nil))
                          :session/state-id session-state-id
                          :channel resolved-channel
                          ;; Immutable canonical security policy plus its live workspace overlay.
@@ -1104,7 +1108,7 @@
                                   (do (doseq [ext (or catalog (extension/registered-extensions))
                                               :when (not (python-extension-row? ext))]
                                         (install-extension! env ext))
-                                      (refresh-babashka-extensions! env))
+                                      (refresh-package-extensions! env))
                                   catalog
                                   (doseq [ext catalog] (install-extension! env ext))
                                   :else
@@ -2142,7 +2146,7 @@
   (if (nil? session-id)
     ;; A global app runs in its extension outside each session.
     (if (str/starts-with? (:hook app) "apps/")
-      (babashka-packages/run-global-app! app)
+      (package-catalog/run-global-app! app)
       (extension/run-app-hook nil extension app))
     (when-let [environment (:environment (get @cache (cache-key session-id)))]
       (if (runtime/babashka-session? environment)
@@ -2715,7 +2719,7 @@
          ;; Re-read :environment UNDER the lock: a `/reload` recycle by an earlier
          ;; queued turn or a router/extension reseat may have swapped it since we
          ;; captured `entry`, so the queued turn runs against the CURRENT context.
-         (f (refresh-babashka-extensions! (:environment (or (get @cache k) entry))))
+         (f (refresh-package-extensions! (:environment (or (get @cache k) entry))))
          (finally
            ;; Housekeeping must NEVER strand the lock. A throw here used to skip
            ;; the `.unlock` below, pinning this session's entry as permanently
@@ -2763,7 +2767,7 @@
   (cond
     (nil? session-id)
     (do (python-extensions/ensure-python-extensions-loaded! {:global-only? true})
-        (into (extension/global-apps) (babashka-packages/app-catalog true)))
+        (into (extension/global-apps) (package-catalog/app-catalog true)))
     :else
     (if-let [environment (some-> (get @cache (cache-key session-id))
                                  :environment
@@ -2774,7 +2778,7 @@
         (when-let [workspace (saved-workspace db-info sid)]
           (extension/with-context {:env {:session-id session-id :workspace/root (:root workspace)}}
             (if (= "babashka" (:runtime-id (persistance/db-get-session db-info sid)))
-              (for-agent db-info sid (babashka-packages/app-catalog false))
+              (for-agent db-info sid (package-catalog/app-catalog false))
               (do (python-extensions/ensure-python-extensions-loaded!)
                   (for-agent db-info sid (extension/session-apps))))))))))
 

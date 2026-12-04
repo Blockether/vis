@@ -1,6 +1,6 @@
-(ns com.blockether.vis.internal.extension.babashka-callbacks
-  "Build host contributions for the callbacks exported by a Babashka package."
-  (:require [com.blockether.vis.contract.extension-declaration :as declaration]
+(ns com.blockether.vis.internal.extension.contributions
+  "Build host contributions for the callbacks exported by a runtime package."
+  (:require [com.blockether.vis.contract.extension-ids :as declaration]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.provider-callbacks :as provider-callbacks]
@@ -121,7 +121,7 @@
                       :else
                       {:phase :around
                        :fn
-                       (callbacks/guard-adapter ext-name "Babashka" invoke on-error)}))))
+                       (callbacks/guard-adapter ext-name "runtime" invoke on-error)}))))
           ops)))
 
 (def ^:dynamic *provider-printer*
@@ -184,7 +184,7 @@
               (invoke extension/*current-environment*
                       (declaration/callback-id (declaration/callback-id "providers" id) slot)
                       {"args" (if auth? [] args)}))))))
-    {:runtime "Babashka"}))
+    {:runtime "runtime"}))
 
 (defn provider-contributions
   "Build descriptors with the common provider coercions, without starting a worker."
@@ -212,7 +212,7 @@
            (let [ids (into #{} (map #(declaration/callback-id "apps" (get % "key"))) apps)]
              {:ext/app-hook-fn (fn [env {:keys [hook key view-id]}]
                                  (when-not (contains? ids hook)
-                                   (throw (ex-info "Unknown Babashka app hook." {})))
+                                   (throw (ex-info "Unknown extension app hook." {})))
                                  (invoke env
                                          hook
                                          (assoc (public-environment env)
@@ -222,7 +222,7 @@
 
 (defn contributions
   "Build the engine descriptor from validated data and a worker invocation function."
-  [{:strs [name hooks slash_commands keybindings activation context prompt prompts] :as contract}
+  [{:strs [name hooks slash_commands keybindings activation context prompt] :as contract}
    invoke enqueue!]
   (cond-> (merge
             (declared-contributions contract invoke)
@@ -262,9 +262,6 @@
     context
     (assoc :ext/ctx-fn (environment-adapter name "context" invoke #(if (map? %) % {}) {}))
 
-    (get prompts "babashka")
-    (assoc :ext/prompt-fn (get prompts "babashka"))
-
     prompt
-    (assoc (extension/prompt-key (get prompt "audience"))
+    (assoc (extension/prompt-key (when (map? prompt) (get prompt "audience")))
       (environment-adapter name "prompt" invoke #(when (string? %) %) nil))))

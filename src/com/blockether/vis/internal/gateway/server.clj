@@ -26,7 +26,7 @@
     [com.blockether.vis.internal.bus :as bus]
     [com.blockether.vis.internal.gateway.wiring :as wiring]
     [com.blockether.vis.internal.docs.core :as docs]
-    [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
+    [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
     [com.blockether.vis.internal.extension.core :as extension]
     [com.blockether.vis.internal.extension.client :as client-extensions]
     [com.blockether.vis.internal.gateway.discovery :as discovery]
@@ -384,7 +384,7 @@
                                           (fn [{:keys [project-root]}]
                                             (when-not project-root
                                               (reset! extension-startup {:stage "ready"}))))
-  (python-extensions/add-reload-listener! ::babashka-host-catalog
+  (python-extensions/add-reload-listener! ::package-host-catalog
                                           (fn [_]
                                             (wiring/sync-host-extensions! nil)
                                             (prepare-known-projects!)))
@@ -2857,7 +2857,7 @@
      (try (binding [resources/*stop-reason* :session-close] (resources/shutdown!))
           (catch Throwable _ nil))
      ;; Babashka package workers live only in this process, like the resources above.
-     (try (babashka-packages/close!)
+     (try (package-catalog/close!)
           (catch Throwable t
             (tel/log! :warn ["gateway: Babashka extension shutdown failed" (ex-message t)])))
      (try (discovery/deregister-self! db) (catch Throwable _ nil))

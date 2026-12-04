@@ -1,10 +1,6 @@
-{:total 1686
+{:total 1607
  :runtime-files
- ["src/com/blockether/vis/internal/extension/babashka_callbacks.clj"
-  "src/com/blockether/vis/internal/extension/babashka_declaration.clj"
-  "src/com/blockether/vis/internal/extension/babashka_packages.clj"
-  "src/com/blockether/vis/internal/extension/babashka_worker.clj"
-  "src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
+ ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
   "src/com/blockether/vis/internal/python/declaration.clj"
   "src/com/blockether/vis/internal/python/env.clj"
@@ -53,7 +49,6 @@
   "packages/vis-contract/resources/vis-contract/schema/toggle.json" 1
   "packages/vis-contract/resources/vis-contract/schema/view.json" 79
   "packages/vis-contract/src/com/blockether/vis/contract/document.clj" 1
-  "packages/vis-contract/src/com/blockether/vis/contract/extension_declaration.clj" 9
   "packages/vis-contract/src/com/blockether/vis/contract/openapi.clj" 1
   "packages/vis-contract/src/com/blockether/vis/contract/view.clj" 2
   "packages/vis-contract/src/com/blockether/vis/contract/wire.clj" 1
@@ -67,7 +62,7 @@
   "src/com/blockether/vis/internal/commandline.clj" 1
   "src/com/blockether/vis/internal/config/core.clj" 8
   "src/com/blockether/vis/internal/config/runtime_settings.clj" 6
-  "src/com/blockether/vis/internal/config/toggles.clj" 10
+  "src/com/blockether/vis/internal/config/toggles.clj" 1
   "src/com/blockether/vis/internal/config/validation.clj" 1
   "src/com/blockether/vis/internal/context/engine.clj" 12
   "src/com/blockether/vis/internal/context/env_digest.clj" 3
@@ -86,11 +81,10 @@
   "src/com/blockether/vis/internal/extension/callbacks.clj" 6
   "src/com/blockether/vis/internal/extension/client.clj" 2
   "src/com/blockether/vis/internal/extension/core.clj" 96
-  "src/com/blockether/vis/internal/extension/implementation.clj" 8
-  "src/com/blockether/vis/internal/extension/install.clj" 53
+  "src/com/blockether/vis/internal/extension/install.clj" 42
   "src/com/blockether/vis/internal/extension/manifest.clj" 2
   "src/com/blockether/vis/internal/extension/provider_callbacks.clj" 15
-  "src/com/blockether/vis/internal/extension/registry.clj" 12
+  "src/com/blockether/vis/internal/extension/registry.clj" 3
   "src/com/blockether/vis/internal/extension/result.clj" 1
   "src/com/blockether/vis/internal/external_opener.clj" 1
   "src/com/blockether/vis/internal/foundation/core.clj" 2
@@ -124,22 +118,22 @@
   "src/com/blockether/vis/internal/gateway/relay.clj" 1
   "src/com/blockether/vis/internal/gateway/resources.clj" 1
   "src/com/blockether/vis/internal/gateway/runtime.clj" 1
-  "src/com/blockether/vis/internal/gateway/server.clj" 28
+  "src/com/blockether/vis/internal/gateway/server.clj" 24
   "src/com/blockether/vis/internal/gateway/server/evals.clj" 2
   "src/com/blockether/vis/internal/gateway/server/sdk.clj" 1
-  "src/com/blockether/vis/internal/gateway/server/sessions.clj" 19
+  "src/com/blockether/vis/internal/gateway/server/sessions.clj" 16
   "src/com/blockether/vis/internal/gateway/server/settings.clj" 9
   "src/com/blockether/vis/internal/gateway/state.clj" 35
   "src/com/blockether/vis/internal/gateway/stdio.clj" 1
   "src/com/blockether/vis/internal/gateway/transcript_export.clj" 2
   "src/com/blockether/vis/internal/gateway/web_push.clj" 1
-  "src/com/blockether/vis/internal/gateway/wiring.clj" 34
+  "src/com/blockether/vis/internal/gateway/wiring.clj" 30
   "src/com/blockether/vis/internal/loop.clj" 8
   "src/com/blockether/vis/internal/loop/compaction.clj" 5
-  "src/com/blockether/vis/internal/loop/environment.clj" 175
+  "src/com/blockether/vis/internal/loop/environment.clj" 157
   "src/com/blockether/vis/internal/loop/errors.clj" 12
   "src/com/blockether/vis/internal/loop/iteration.clj" 30
-  "src/com/blockether/vis/internal/loop/router.clj" 10
+  "src/com/blockether/vis/internal/loop/router.clj" 6
   "src/com/blockether/vis/internal/loop/trajectory.clj" 1
   "src/com/blockether/vis/internal/loop/transcript.clj" 23
   "src/com/blockether/vis/internal/loop/turn.clj" 6

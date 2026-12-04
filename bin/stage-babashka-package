@@ -29,6 +29,8 @@ else
   tar -xOzf "$scratch/release" "$exe" > "$scratch/package/$exe"
 fi
 chmod 0755 "$scratch/package/$exe"
-cp "$root/worker.clj" "$root/vis.clj" "$root/bb.edn" "$scratch/package/"
-cp "$root/vis-runtime.json" "$root/package_tool.clj" "$scratch/package/"
-COPYFILE_DISABLE=1 tar -C "$scratch/package" -czf "$output" "$exe" LICENSE worker.clj vis.clj bb.edn vis-runtime.json package_tool.clj
+cp "$root/worker.clj" "$root/vis.clj" "$root/bb.edn" "$root/package_tool.clj" \
+   "$root/vis-runtime.json" "$root/extension_worker.clj" "$root/extension_bindings.clj" \
+   "$root/extension_sdk.bb" "$root/extension_ui.bb" "$scratch/package/"
+COPYFILE_DISABLE=1 tar -C "$scratch/package" -czf "$output" "$exe" LICENSE worker.clj vis.clj \
+  bb.edn package_tool.clj vis-runtime.json extension_worker.clj extension_bindings.clj extension_sdk.bb extension_ui.bb

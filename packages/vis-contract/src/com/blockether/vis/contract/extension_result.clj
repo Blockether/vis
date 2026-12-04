@@ -1,7 +1,7 @@
 (ns com.blockether.vis.contract.extension-result
   "Check references from tool results to the package's named schemas."
   (:require [clojure.string :as str]
-            [com.blockether.vis.contract.extension-declaration :as declaration]
+            [com.blockether.vis.contract.extension-ids :as declaration]
             [com.blockether.vis.contract.wire :as wire]))
 
 (def ^:private prefix "#/$defs/")

@@ -2,7 +2,6 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
-            [com.blockether.vis.internal.extension.babashka-declaration :as babashka]
             [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.python.declaration :as python]
@@ -31,15 +30,18 @@
         (expect (document/valid? "extension" python-only))
         (expect (not (document/valid? "extension"
                                       (assoc-in fixture ["tools" 0 "parameters" 0 "keyword_only"] "yes"))))
-        (expect (= fixture
-                   (babashka/read-file!
-                     (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb"))))))
+        (expect (document/valid? "extension"
+                                 (json/read-json (slurp "test/resources/extensions/babashka-v2/vis-extension.json"))))))
   (it "validates the same callback rows for both version 2 implementations"
       (let [fixture
-            (babashka/read-file! (io/file "test/resources/extensions/babashka-callbacks.bb"))
+            (json/read-json (slurp "test/resources/extensions/babashka-callbacks/vis-extension.json"))
 
             v1
-            (json/read-json (slurp "test/resources/extensions/babashka-v1/vis-extension.json"))
+            (-> @greeter
+                (assoc "contract_version" 1)
+                (assoc-in ["implementations" "babashka"]
+                          {"entry" "babashka/bb.edn" "ns" "vis-greeter.core"})
+                (update "tools" #(mapv (fn [tool] (dissoc tool "handler")) %)))
 
             python-only
             (-> fixture
@@ -122,15 +124,6 @@
                 text (document/explain-text (document/explain "extension" invalid) invalid)]
             (expect (re-find (re-pattern owner) text))
             (expect (.contains ^String text ref))))))
-  (it "projects package definitions from a Babashka terminal form"
-      (let [source (str "(ns fixture.core) (defn- lookup [] {}) "
-                        "{:vis/extension {:name \"vis-definitions\" :description \"Return a name.\" "
-                        "\"$defs\" {\"UserName\" {\"type\" \"object\" \"properties\" {\"user-name\" true}}} "
-                        ":tools [{:id :lookup :doc \"Return a name.\" :fn #'lookup :parameters [] "
-                        ":result {\"$ref\" \"#/$defs/UserName\"}}]}}")
-            descriptor (babashka/read-source! "extension.bb" source)]
-        (expect (= {"UserName" {"type" "object" "properties" {"user-name" true}}}
-                   (get descriptor "$defs")))))
   (it "refuses package reference cycles that do not descend into the result"
       (let [fixture (json/read-json (slurp (io/resource "vis-contract/fixtures/extension-definitions.json")))
             cycle (assoc fixture "$defs" {"LookupResult" {"allOf" [{"$ref" "#/$defs/UserName"}]}

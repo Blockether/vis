@@ -4,7 +4,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
-            [com.blockether.vis.contract.extension-declaration :as declaration]
+            [com.blockether.vis.contract.extension-ids :as declaration]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.bus :as bus]
@@ -1325,7 +1325,10 @@
               (project-root-in (:ext/project-path (:spec entry))))
 
       "temp-dir"
-      (str (temp-dir! environment dir))
+      (str (temp-dir! (cond-> environment
+                        (:worker-scratch entry) (assoc :session/scratch (:worker-scratch entry))
+                        (nil? (:session/scratch environment)) (dissoc :session/scratch))
+                      dir))
 
       "ask"
       (ask! (:session-id environment) payload secrets)

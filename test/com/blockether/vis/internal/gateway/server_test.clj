@@ -16,7 +16,7 @@
     [com.blockether.vis.internal.decisions.core :as decision-core]
     [com.blockether.vis.internal.decisions.registry :as decision-registry]
     [com.blockether.vis.internal.decisions.jobs :as decision-jobs]
-    [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
+    [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
     [com.blockether.vis.internal.extension.core :as extension]
     [com.blockether.vis.internal.extension.registry :as registry]
     [com.blockether.vis.internal.external-opener :as external-opener]
@@ -2449,7 +2449,7 @@
                     (fn []
                       (throw (AssertionError. "Loaded Python.")))
 
-                    babashka-packages/command-catalog
+                    package-catalog/command-catalog
                     (constantly [{:ext/name "bbsdk"
                                   :ext/slash-commands
                                   [{:slash/name "greet" :slash/doc "Greet." :slash/saveable? true}]

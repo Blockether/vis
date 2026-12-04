@@ -1,18 +1,20 @@
 ;; End to end: an installed Babashka package in a Babashka session.
-(ns com.blockether.vis.internal.extension.babashka-packages-test
+(ns com.blockether.vis.internal.extension.package-catalog-test
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.channel.slash :as slash]
-            [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
+            [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.execution :as guest]
+            [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.extension.worker-protocol-test :as protocol-test]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.workspace.core :as workspace]
@@ -56,7 +58,7 @@
   [scope]
   (filter (fn [[[owner _] _]]
             (= owner scope))
-          @@@#'babashka-packages/workers))
+          @@@#'package-catalog/workers))
 
 (defn- install-package!
   [dir package]
@@ -74,29 +76,28 @@
         (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-catalog-"
                                                            (make-array FileAttribute 0)))
               package (io/file dir "source")
-              entry (io/file package "babashka/extension.bb")
               root (.getCanonicalPath dir)]
           (binding [workspace/*workspace-root* root
-                    runtime/*adapters* (atom {"babashka" babashka/adapter})]
+                    runtime/*adapters* (atom {"babashka" babashka/adapter})
+                    packages/*registry* (atom {})]
             (try
-              (io/make-parents entry)
-              (io/copy (io/file "test/resources/extensions/babashka-contributions.bb") entry)
-              (spit (io/file package "babashka/bb.edn") "{}")
-              (runtime/install! babashka/adapter {:archive archive})
+              (copy-tree! (io/file "test/resources/extensions/babashka-contributions") package)
+              (let [installed (runtime/install! babashka/adapter {:archive archive})]
+                (#'protocol-test/stage-runtime! dir (io/file installed "bb")))
               (install-package! dir package)
-              (let [rows (babashka-packages/sync-host-catalog! root)
+              (let [rows (package-catalog/sync-host-catalog! root)
                     provider (registry/provider-by-id :bb_test)
                     setting (toggles/target-toggle-spec root "current")]
                 (expect (= ["bb-contributions"] (mapv :ext/name rows)))
-                (expect (= "review" (:key (first (babashka-packages/app-catalog false)))))
-                (expect (= "babashka" (babashka-packages/automation-runtime root "bb-contributions" "manual")))
-                (expect (empty? (owned-workers [::babashka-packages/host root])))
+                (expect (= "review" (:key (first (package-catalog/app-catalog false)))))
+                (expect (= "babashka" (package-catalog/automation-runtime root "bb-contributions" "manual")))
+                (expect (empty? (owned-workers [::package-catalog/host root])))
                 (expect (= "test-token" (:token ((:provider/get-token-fn provider)))))
                 (expect (some #{"project"} (:scopes setting)))
-                (expect (seq (owned-workers [::babashka-packages/host root]))))
-              (finally (babashka-packages/close!)
-                       (registry/set-babashka-providers! root [])
-                       (toggles/set-babashka-toggles! root [])
+                (expect (seq (owned-workers [::package-catalog/host root]))))
+              (finally (package-catalog/close!)
+                       (registry/set-package-providers! root [])
+                       (toggles/set-package-toggles! root [])
                        (checkpoint/delete-tree! dir))))))
     (it
       "calls installed Babashka tools with shared resources, reloads them, and stops their workers"
@@ -123,43 +124,36 @@
           (spit entry (str/replace (slurp entry)
                                    "(str (public-helper name) punctuation)"
                                    "(str (slurp (clojure.java.io/resource \"salutation.txt\")) name punctuation)")))
-        (let [entry (io/file callbacks "babashka/extension.bb")]
-          (io/make-parents entry)
-          (spit entry
-                (str/replace (slurp "test/resources/extensions/babashka-callbacks.bb")
-                             ":name \"vis-greeter\""
-                             ":name \"vis-callbacks\""))
-          (spit (io/file callbacks "babashka/bb.edn") "{}"))
+        (copy-tree! (io/file "test/resources/extensions/babashka-callbacks") callbacks)
+        (let [manifest (io/file callbacks "vis-extension.json")]
+          (spit manifest (str/replace (slurp manifest) "\"vis-greeter\"" "\"vis-callbacks\"")))
         (try
           (binding [workspace/*workspace-root* (str dir)
-                    runtime/*adapters* (atom {"babashka" babashka/adapter})]
+                    runtime/*adapters* (atom {"babashka" babashka/adapter})
+                    packages/*registry* (atom {})]
 
-            (runtime/install! babashka/adapter {:archive archive})
-            (let [entry (io/file package "babashka/extension.bb")
-                  marker (io/file dir "entry-loaded")]
-              (spit entry (str "\n(spit " (pr-str (str marker)) " \"loaded\")\n") :append true))
+            (let [installed (runtime/install! babashka/adapter {:archive archive})]
+                (#'protocol-test/stage-runtime! dir (io/file installed "bb")))
             (with-redefs [python-extensions/ensure-python-extensions-loaded! python!
                           python-extensions/install-package! python!]
 
               (install-package! dir package)
-              (expect (not (.exists (io/file dir "entry-loaded"))))
               (install-package! dir bb-only)
               (install-package! dir callbacks)
               (let [env (environment/create-environment router
                                                         {:runtime-id "babashka"
                                                          :db (str (io/file dir "session.db"))})
-                    scope (:babashka/scope env)]
+                    scope (:extension/package-scope env)]
 
                 (try
                   (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
                   (expect (= "Hello, Ada!\n" (block! env "(println (greeter/greet \"Ada\"))")))
-                  (expect (= "loaded" (slurp (io/file dir "entry-loaded"))))
                   (expect (= "Greetings, Ada?\n"
                              (block! env "(println (hello/greet \"Ada\" {:mark \"?\"}))")))
                   (expect (= 3 (count (owned-workers scope))))
                   (let [binding (first (:ext/keybindings
                                          (first (filter #(= "vis-callbacks" (:ext/name %))
-                                                        (babashka-packages/command-catalog)))))
+                                                        (package-catalog/command-catalog)))))
                         live-env (assoc env :channel "tui")
                         result (slash/dispatch live-env
                                                {:channel/id :tui :session/id (:session-id live-env)}

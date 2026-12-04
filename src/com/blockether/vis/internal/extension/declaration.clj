@@ -2,7 +2,7 @@
   "Adapt a validated extension declaration to the engine registry."
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
-            [com.blockether.vis.contract.extension-declaration :as contract]
+            [com.blockether.vis.contract.extension-ids :as contract]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]))

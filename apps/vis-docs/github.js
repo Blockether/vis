@@ -384,7 +384,8 @@ export async function inspectRepository(source, env, guard) {
     const files = entries.some((entry) => entry.name === 'babashka' && entry.type === 'dir')
       ? await contents(prefix + 'babashka')
       : [];
-    for (const path of new Set(['babashka/bb.edn', babashka.entry]))
+    const entry = typeof babashka === 'string' ? babashka.split('#', 1)[0] : babashka.entry;
+    for (const path of new Set(['babashka/bb.edn', entry]))
       assert(regular(files, path.split('/')[1]), `Babashka needs a regular file at ${path}.`);
   }
   const skills = (contract.skills ?? []).map(skillPath);

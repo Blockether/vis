@@ -30,9 +30,6 @@
     "python": {
       "entry": "extension.py"
     },
-    "babashka": {
-      "entry": "babashka/extension.bb",
-      "ns": "vis-greeter.core"
-    }
+    "babashka": "babashka/extension.bb#vis-greeter.core"
   }
 }

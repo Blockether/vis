@@ -1,0 +1,90 @@
+{
+  "tools": [
+    {
+      "id": "last_run",
+      "doc": "Read the last operation.",
+      "parameters": [],
+      "result": {}
+    }
+  ],
+  "activation": {
+    "handler": "active"
+  },
+  "slash_commands": [
+    {
+      "name": "bbsdk-greet",
+      "saveable": true,
+      "usage": "NAME",
+      "handler": "greet-command"
+    }
+  ],
+  "keybindings": [
+    {
+      "key": "g",
+      "label": "Say hello",
+      "command": "/bbsdk-greet Ada"
+    }
+  ],
+  "name": "vis-greeter",
+  "context": {
+    "handler": "context-data"
+  },
+  "prompt": {
+    "audience": "leader",
+    "handler": "prompt-text"
+  },
+  "version": "2.0.0",
+  "contract_version": 2,
+  "category": "tools",
+  "implementations": {
+    "babashka": "babashka/extension.bb#vis-greeter.callbacks"
+  },
+  "hooks": [
+    {
+      "id": "syntax",
+      "phase": "before",
+      "ops": [
+        "py3"
+      ],
+      "handler": "syntax-guard"
+    },
+    {
+      "id": "bb_syntax",
+      "phase": "before",
+      "ops": [
+        "bb"
+      ],
+      "handler": "bb-guard"
+    },
+    {
+      "id": "fs",
+      "phase": "before",
+      "ops": [
+        "fs/access"
+      ],
+      "handler": "fs-gate"
+    },
+    {
+      "id": "remember",
+      "phase": "after",
+      "ops": [
+        "py3"
+      ],
+      "is_async": true,
+      "handler": "after-block"
+    },
+    {
+      "id": "answer",
+      "phase": "turn.answer/validate",
+      "handler": "check-answer",
+      "doc": "Check the final answer."
+    },
+    {
+      "id": "kickoff",
+      "phase": "session_provider_kickoff",
+      "doc": "Add a header.",
+      "handler": "kickoff"
+    }
+  ],
+  "description": "Test extension callbacks."
+}

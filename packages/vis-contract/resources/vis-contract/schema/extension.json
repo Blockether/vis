@@ -72,11 +72,13 @@
     },
     "implementations": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": {"$ref": "runtime-protocol.json#/$defs/implementation"},
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]*$"},
       "properties": {
         "python": {"$ref": "#/$defs/python_implementation"},
         "babashka": {
           "oneOf": [
+            {"$ref": "runtime-protocol.json#/$defs/implementation"},
             {"$ref": "#/$defs/babashka_implementation_v1"},
             {"$ref": "#/$defs/babashka_implementation_v2"}
           ]
@@ -580,7 +582,7 @@
             "then": {
               "properties": {
                 "implementations": {
-                  "properties": {"babashka": {"$ref": "#/$defs/babashka_implementation_v2"}}
+                  "properties": {"babashka": {"anyOf": [{"$ref": "runtime-protocol.json#/$defs/implementation"}, {"$ref": "#/$defs/babashka_implementation_v2"}]}}
                 }
               }
             },

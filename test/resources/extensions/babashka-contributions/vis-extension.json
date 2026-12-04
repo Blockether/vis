@@ -1,0 +1,93 @@
+{
+  "tools": [
+    {
+      "id": "setting_state",
+      "doc": "Read the test setting.",
+      "parameters": [],
+      "result": {
+        "type": "array"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "id": "current",
+      "label": "Current",
+      "type": "string",
+      "default": "Default",
+      "scopes": [
+        "project"
+      ],
+      "read": "read-setting",
+      "write": "write-setting"
+    },
+    {
+      "id": "preference",
+      "label": "Preference",
+      "type": "string",
+      "default": "Default",
+      "on_change": "change-setting"
+    }
+  ],
+  "name": "bb-contributions",
+  "app_actions": [
+    {
+      "id": "press_button",
+      "handler": "press"
+    }
+  ],
+  "automations": [
+    {
+      "key": "manual",
+      "name": "Manual",
+      "doc": "Run the test automation.",
+      "triggers": [
+        {
+          "kind": "every",
+          "seconds": 600
+        }
+      ],
+      "handler": "automate"
+    }
+  ],
+  "apps": [
+    {
+      "placement": "session",
+      "key": "review",
+      "title": "Review",
+      "handler": "open-app"
+    },
+    {
+      "placement": "global",
+      "key": "global-review",
+      "title": "Review",
+      "handler": "open-app"
+    }
+  ],
+  "providers": [
+    {
+      "id": "bb_test",
+      "label": "Test",
+      "callbacks": {
+        "get_token_fn": "credential",
+        "auth_fn": "auth"
+      },
+      "preset": {
+        "base_url": "https://example.com",
+        "api_style": "openai_responses"
+      }
+    }
+  ],
+  "version": "1.0.0",
+  "network_filters": [
+    {
+      "handler": "network"
+    }
+  ],
+  "contract_version": 2,
+  "category": "tools",
+  "implementations": {
+    "babashka": "babashka/extension.bb#vis-bb-contributions"
+  },
+  "description": "Test extension contributions."
+}

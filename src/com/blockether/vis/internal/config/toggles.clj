@@ -298,7 +298,7 @@
     (swap! project-registry assoc root {:owners (set owners) :specs specs})
     specs))
 
-(defonce ^:private babashka-toggles (atom {}))
+(defonce ^:private package-toggles (atom {}))
 
 (defn project-scopes
   "A project extension cannot declare settings wider than its project."
@@ -306,7 +306,7 @@
   (vec (distinct (map #(if (= "global" %) "project" %)
                       (or (seq scopes) toggle-contract/default-scopes)))))
 
-(defn set-babashka-toggles!
+(defn set-package-toggles!
   "Replace the settings of one installed Babashka package scope."
   [root extensions]
   (let [specs (into {}
@@ -315,17 +315,17 @@
                           (map #(validated-spec (cond-> % root (update :scopes project-scopes))))
                           (map (juxt :id identity)))
                     extensions)]
-    (swap! babashka-toggles assoc root {:owners (into #{} (map :ext/name) extensions)
+    (swap! package-toggles assoc root {:owners (into #{} (map :ext/name) extensions)
                                        :specs specs})))
 
 (defn- machine-specs
   []
-  (merge (get-in @babashka-toggles [nil :specs]) @registry))
+  (merge (get-in @package-toggles [nil :specs]) @registry))
 
 (defn toggle-spec
   "Lookup the registered machine spec for `id`, or nil."
   [id]
-  (or (get @registry id) (get-in @babashka-toggles [nil :specs id])))
+  (or (get @registry id) (get-in @package-toggles [nil :specs id])))
 
 (defn- replaced?
   "True when a project extension in `owners` replaces the declaration `spec`. The
@@ -342,7 +342,7 @@
         (get @project-registry root)
 
         local
-        (when (and root (sources/source-enabled? "project")) (get @babashka-toggles root))
+        (when (and root (sources/source-enabled? "project")) (get @package-toggles root))
 
         owners
         (into (set owners) (:owners local))
@@ -354,7 +354,7 @@
         (into #{} (map :id) registered)
 
         global
-        (when (sources/source-enabled? "global") (get-in @babashka-toggles [nil :specs]))]
+        (when (sources/source-enabled? "global") (get-in @package-toggles [nil :specs]))]
 
     (into registered
           (remove #(claimed (:id %)))
@@ -368,7 +368,7 @@
         (get @project-registry root)
 
         local
-        (when (and root (sources/source-enabled? "project")) (get @babashka-toggles root))
+        (when (and root (sources/source-enabled? "project")) (get @package-toggles root))
 
         owners
         (into (set owners) (:owners local))
@@ -380,7 +380,7 @@
         (visible (get @registry id))
         (get-in local [:specs id])
         (when (sources/source-enabled? "global")
-          (visible (get-in @babashka-toggles [nil :specs id]))))))
+          (visible (get-in @package-toggles [nil :specs id]))))))
 
 ;; State ops
 

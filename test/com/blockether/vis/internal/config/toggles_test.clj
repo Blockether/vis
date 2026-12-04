@@ -28,16 +28,16 @@
                       [{:ext/name "bb-source-test"
                         :ext/toggles [{:id id :label label :default true
                                        :owner "bb-source-test"}]}])]
-        (try (t/set-babashka-toggles! nil (catalog "Global"))
-             (t/set-babashka-toggles! root (catalog "Project"))
+        (try (t/set-package-toggles! nil (catalog "Global"))
+             (t/set-package-toggles! root (catalog "Project"))
              (doseq [[tiers label] [[nil "Project"] [#{"project"} "Project"]
                                     [#{"global"} "Global"] [#{} nil]]]
                (binding [sources/*config-sources* tiers]
                  (expect (= label (:label (t/target-toggle-spec root id))))
                  (expect (= label (:label (some #(when (= id (:id %)) %)
                                                 (t/target-toggles root)))))))
-             (finally (t/set-babashka-toggles! root [])
-                      (t/set-babashka-toggles! nil []))))))
+             (finally (t/set-package-toggles! root [])
+                      (t/set-package-toggles! nil []))))))
 
 (defdescribe registry-contract-test
              (it "register-toggle! normalizes the spec and exposes it via registered-toggles"

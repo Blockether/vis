@@ -11,7 +11,7 @@
    wiring live."
   (:require [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.council.core :as council]
-            [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
+            [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
             [com.blockether.vis.internal.foundation.introspection :as introspection]
@@ -45,7 +45,7 @@
    extensions."
   [{:keys [project-root extensions removed complete?]}]
   (try (let [babashka
-             (babashka-packages/sync-host-catalog! project-root)
+             (package-catalog/sync-host-catalog! project-root)
 
              python-names
              (into #{} (map :ext/name) extensions)
@@ -108,7 +108,7 @@
        :find-session (fn [external-id]
                        (persistance/db-find-session-by-external (lp/db-info) :api external-id))
        :run-extension! #'state/submit-turn-sync!
-       :extension-runtime #'babashka-packages/automation-runtime
+       :extension-runtime #'package-catalog/automation-runtime
        :notify! #'push/notify-automation-run!})
     ;; A successful extension load stores the automations that the extension declares.
     (python-extensions/add-change-listener! ::extension-automations #'sync-extension-automations!)

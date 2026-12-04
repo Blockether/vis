@@ -9,11 +9,12 @@
             [com.blockether.vis.internal.channel.slash :as slash]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.toggles :as toggles]
-            [com.blockether.vis.internal.extension.babashka-declaration :as babashka-declaration]
-            [com.blockether.vis.internal.extension.babashka-worker :as worker]
+            [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.services :as services]
+            [com.blockether.vis.internal.extension.worker-protocol-test :as protocol-test]
             [com.blockether.vis.internal.loop.iteration :as iteration]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
@@ -30,7 +31,7 @@
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around-each defdescribe expect it]])
   (:import [java.io File]
-           [java.nio.file Files]
+           [java.nio.file Files Path]
            [java.nio.file.attribute FileAttribute]
            [java.util Arrays Base64]))
 
@@ -52,8 +53,7 @@
 
     (if (.isFile archive)
       (let [adapter (runtime/new-variant babashka/adapter nil)]
-        (runtime/install! adapter {:archive archive})
-        (worker/installed-executable {:runtime-id "babashka" :runtime/adapter adapter}))
+        (io/file (runtime/install! adapter {:archive archive}) name))
       (some (fn [dir]
               (let [file (io/file dir name)]
                 (when (and (.isAbsolute file) (.canExecute file)) file)))
@@ -64,11 +64,9 @@
 
 (defn- install-fixture!
   [source store]
-  (binding [packages/*registry* (atom {})]
-    (packages/register! (.getParentFile ^File @binary))
-    (with-redefs [runtime/descriptors (constantly [{:id "babashka" :available true}])]
-      (install/install! {:source (str source) :directory store :scope :project
-                         :runtime "babashka" :trust true}))))
+  (with-redefs [runtime/descriptors (constantly [{:id "babashka" :available true}])]
+    (install/install! {:source (str source) :directory store :scope :project
+                       :runtime "babashka" :trust true})))
 
 (def ^:dynamic *pool* nil)
 
@@ -77,10 +75,9 @@
 (defn- register!
   [& [opts]]
   (worker/register! *pool*
-                    (merge {:executable @binary
+                    (merge {:runtime-id "babashka"
                             :scope :test
                             :package-root *package*
-                            :path-env ""
                             :state-dir (io/file *package* "state")}
                            opts)))
 
@@ -96,19 +93,14 @@
     (spit (io/file *package* "babashka/src/vis_greeter/core.clj") source)))
 
 (defn- register-fixture!
-  [fixture {:keys [json-source?] :as opts}]
-  (let [entry (io/file *package* "babashka/extension.bb")
-        manifest (io/file *package* "vis-extension.json")
-        source (io/file "test/resources/extensions" fixture)]
-    (if json-source?
-      (do (spit entry (first (str/split (slurp source) #"\n\{:vis/extension" 2)))
-          (spit manifest
-                (wire/json-str (cond-> (babashka-declaration/read-file! source)
-                                 (= fixture "babashka-contributions.bb")
-                                 (update-in ["tools" 0] dissoc "handler")))))
-      (do (io/delete-file manifest)
-          (io/copy source entry)))
-    (register! (dissoc opts :json-source?))))
+  [fixture opts]
+  (let [source (io/file "test/resources/extensions" (str/replace fixture #"\.bb$" ""))
+        entry "babashka/extension.bb"]
+    (doseq [path [entry "vis-extension.json"]]
+      (let [target (io/file *package* path)]
+        (io/make-parents target)
+        (io/copy (io/file source path) target))))
+  (register! (dissoc opts :json-source?)))
 
 (defn- error-of [f] (try (f) nil (catch clojure.lang.ExceptionInfo e e)))
 
@@ -143,14 +135,14 @@
           (json/read-json (slurp "packages/vis-runtime-babashka/extension-services.json"))
 
           sdk
-          (slurp (io/resource "vis-guest/babashka-extension/sdk.bb"))
+          (slurp "packages/vis-runtime-babashka/extension_sdk.bb")
 
           actual
           (into #{} (map second) (re-seq #"\(call! :([a-z-]+)\b" sdk))
 
           implemented
           (fn [id]
-            (try (#'worker/run-service {} {} nil nil (atom []) id nil)
+            (try (services/dispatch! id nil {})
                  true
                  (catch Exception e (not= "Unknown Vis extension service." (ex-message e)))))]
 
@@ -173,9 +165,11 @@
                  (let [tmp (.toFile (Files/createTempDirectory "vis-test-bb-ext-"
                                                                (make-array FileAttribute 0)))]
                    (binding [*pool* (worker/pool)
-                             *package* tmp]
+                             *package* tmp
+                             packages/*registry* (atom {})]
 
-                     (try (doseq [path ["vis-extension.json" "babashka/bb.edn"
+                     (try (#'protocol-test/stage-runtime! tmp @binary)
+                          (doseq [path ["vis-extension.json" "babashka/bb.edn"
                                         "babashka/src/vis_greeter/core.clj"]]
                             (let [file (io/file tmp path)]
                               (io/make-parents file)
@@ -244,13 +238,13 @@
               id "preference"]
           (binding [toggles/*persist-writes* false]
             (try
-              (toggles/set-babashka-toggles! nil [spec])
+              (toggles/set-package-toggles! nil [spec])
               (toggles/hydrate-from-config! {"toggles" {id "Restored"}})
               (expect (= "Restored" (toggles/value-of id)))
               (expect (= "Changed" (toggles/set-value! id "Changed")))
               (expect (= "Changed" (get (toggles/snapshot) id)))
               (finally (toggles/reset-to-default! id)
-                       (toggles/set-babashka-toggles! nil []))))))
+                       (toggles/set-package-toggles! nil []))))))
     (it "drives real live app actions and releases both session and global views"
         (let [{:keys [spec]}
               (register-fixture! "babashka-contributions.bb" nil)
@@ -373,8 +367,7 @@
           (expect (= "Hello, Ada!"
                      (get-in (slash/dispatch env ctx "/bbsdk-greet Ada") [:result :slash/title])))
           (expect (not (identical? old @worker)))))
-    (when (.isFile (io/file (.getParentFile ^File @binary) "vis-runtime.json"))
-      (it "loads a prepared package through the installer current link"
+    (it "loads a prepared package through the installer current link"
           (let [store
                 (io/file *package* "extensions")
 
@@ -387,10 +380,8 @@
                           (fn [& _] (throw (AssertionError. "Unexpected Python call")))]
               (install-fixture! *package* store))
             (expect (Files/isSymbolicLink (.toPath current)))
-            (expect (= [(.getCanonicalPath (io/file current "babashka/src"))]
-                       (json/read-json (slurp (io/file current "classpath.json")))))
+            (expect (.isFile (io/file current "prepared.json")))
             (let [entry (register! {:package-root current})]
-              (expect (str/includes? (:classpath entry) "babashka/src"))
               (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"]))))))
       (it
         "installs a Babashka-only declaration and binds a private grouped method"
@@ -404,7 +395,7 @@
               (io/file store ".runtimes/babashka/vis-fixture/current")]
 
           (install-fixture! (.getCanonicalFile source) store)
-          (expect (not (.exists (io/file current "vis-extension.json"))))
+          (expect (.exists (io/file current "vis-extension.json")))
           (let [{:keys [spec] :as entry}
                 (register! {:package-root current})
 
@@ -420,31 +411,7 @@
             (expect (= "Hello, Ada?" (worker/invoke! entry {} "hello.greet" ["Ada" {:mark "?"}])))
             (expect (= "Ada" (worker/invoke! entry {} "echo" ["Ada"])))
             (expect (= ::worker/unknown-tool
-                       (:type (ex-data (error-of #(worker/invoke! entry {} "public-helper" []))))))))))
-    (it "refuses a loaded terminal declaration that changed its metadata or holds a macro"
-        (let [source
-              (slurp "test/resources/extensions/babashka-v2/babashka/extension.bb")
-
-              entry
-              (io/file *package* "babashka/extension.bb")
-
-              changed-doc
-              (str/replace source "{:vis/extension"
-                           "(alter-meta! #'greeting assoc :doc \"Changed at load.\")\n{:vis/extension")
-
-              macro-source
-              (-> source
-                  (str/replace "(defn- greeting" "(defmacro greeting")
-                  (str/replace ":fn #'greeting" ":fn #'greeting :doc \"Return a greeting.\""))]
-
-          (io/delete-file (io/file *package* "vis-extension.json"))
-          (doseq [[script message] [[changed-doc "does not match"]
-                                    [macro-source "non-macro function"]]]
-            (spit entry script)
-            (let [e (error-of register!)]
-              (expect (= ::worker/registration (:type (ex-data e))))
-              (expect (str/includes? (ex-message e) message) (ex-message e))
-              (expect (empty? @*pool*))))))
+                       (:type (ex-data (error-of #(worker/invoke! entry {} "public-helper" [])))))))))
     (it "reports an invalid handler by name before it registers a JSON declaration"
         (let [manifest (io/file *package* "vis-extension.json")
               entry (io/file *package* "babashka/extension.bb")
@@ -453,20 +420,20 @@
                                   ["greet" "(defmacro greet [_] nil)"]
                                   ["greet" "(def greet 1)"]
                                   ["identity" ""]
-                                  ["greet" "(require '[vis-greeter.core])"]]]
-            (spit manifest (wire/json-str (assoc-in contract ["tools" 0 "handler"] handler)))
+                                  ["greet" "(ns foreign.core) (defn greet [_] nil)"]]]
+            (spit manifest (wire/json-str (assoc-in contract ["tools" 0 "id"] handler)))
             (spit entry (str (when-not (str/starts-with? code "(require") "(ns vis-greeter.core) ")
                              code))
             (let [e (error-of register!)]
-              (expect (= ::worker/registration (:type (ex-data e))))
-              (expect (str/includes? (ex-message e) (str "Cannot bind handler vis-greeter.core/" handler)))
+              (expect (= ::worker/protocol (:type (ex-data e))))
+              (expect (str/includes? (ex-message e) (str "Cannot bind local function " handler)))
               (expect (empty? @*pool*))))))
     (it "reports a missing var before registration"
-        (set-tool! identity "(ns vis-greeter.core) (defn- greet [name] name)")
+        (set-tool! identity "(ns vis-greeter.core) (defn- other [name] name)")
         (let [e (error-of register!)]
-          (expect (= ::worker/registration (:type (ex-data e))))
+          (expect (= ::worker/protocol (:type (ex-data e))))
           (expect (str/includes? (ex-message e)
-                                 "Missing public tool function vis-greeter.core/greet"))
+                                 "Cannot bind local function greet"))
           (expect (empty? @*pool*))))
     (it "reports the exception message as a tool error without replacing the worker"
         (set-tool! identity
@@ -792,18 +759,12 @@
             seen
             (atom nil)]
 
-        (let [source (io/file *package* "babashka/extension.bb")]
-          (spit source
-                (str "(ns fixture.core (:require [vis.extension :as vis]))\n"
-                     "(defn- greet [command] (vis/shell! command))\n"
-                     "{:vis/extension {:name \"vis-fixture\" :version \"1\" :category :tools"
-                     " :description \"Test declared grants.\" :grants "
-                     (pr-str [{:path read-path :mode :read :reason "Read the toolchain."}
-                              {:path write-path :mode :read-write :reason "Write the cache."}])
-                     " :tools [{:id :greet :fn #'greet :doc \"Start the shell.\""
-                     " :parameters [{:name :command :type :string :required true}]"
-                     " :result {:type :object}}]}}"))
-          (io/delete-file (io/file *package* "vis-extension.json")))
+        (set-tool! #(-> %
+                        (assoc "grants" [{"path" read-path "mode" "read" "reason" "Read the toolchain."}
+                                          {"path" write-path "mode" "read_write" "reason" "Write the cache."}])
+                        (assoc-in ["tools" 0 "result"] {"type" "object"}))
+                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                        " (defn- greet [command] (vis/shell! command))"))
         (with-redefs [shell/latest-jail-policy
                       (constantly {})
 
@@ -844,52 +805,18 @@
             (let [result (worker/invoke! (register!) env "greet" [(str file)])]
               (expect (= ["report.txt" "bytes.txt"] (mapv #(get % "filename") result)))
               (expect (= ["RmlsZQ==" "Qnl0ZXM="] (mapv :base64 @attachments)))))))
-    (it "loads custom source paths without running the package startup config"
-        (let [source
-              (io/file *package* "babashka/src/vis_greeter/core.clj")
-
-              target
-              (io/file *package* "babashka/custom/nested/vis_greeter/core.clj")]
-
-          (io/make-parents target)
-          (io/copy source target)
-          (io/delete-file source)
-          (spit (io/file *package* "bb.edn") "This is not valid Babashka config")
-          (spit (io/file *package* "babashka/bb.edn")
-                "{:paths [\"custom/nested\"] :init (throw (ex-info \"Do not run init\" {}))}")
-          (expect (= "Hello, Ada!" (worker/invoke! (register!) {} "greet" ["Ada"])))
-          (spit (io/file *package* "babashka/bb.edn") "{:paths [\"../..\"]}")
-          (expect (str/includes? (ex-message (error-of register!)) "leaves its package"))))
-    (it "refuses a package with unprepared dependencies"
-        (spit (io/file *package* "babashka/bb.edn")
-              "{:paths [\"src\"] :deps {example/libs {:local/root \"missing\"}}}")
-        (let [e (error-of register!)]
-          (expect (= ::worker/registration (:type (ex-data e))))
-          (expect (str/includes? (ex-message e) "Prepare the Babashka extension dependencies"))))
-    (it "loads a prepared dependency from the JSON marker and rejects an external path"
-        (let [dep-root
-              (io/file *package* "prepared")
-
-              lib
-              (io/file dep-root "extdep.clj")
-
-              marker
-              (io/file *package* "classpath.json")]
-
+    (it "loads prepared dependencies and refuses paths outside the snapshot"
+        (let [lib (io/file *package* "prepared/extdep.clj")
+              marker (io/file *package* "prepared.json")]
           (io/make-parents lib)
           (spit lib "(ns extdep) (defn prefix [] \"Greetings\")")
-          (spit (io/file *package* "babashka/bb.edn")
-                "{:paths [\"src\"] :deps {example/libs {:local/root \"unused\"}}}")
           (set-tool! identity
                      (str "(ns vis-greeter.core (:require [extdep :as dep]))"
                           " (defn greet [name] (str (dep/prefix) \", \" name \"!\"))"))
-          (spit marker
-                (wire/json-str [(.getCanonicalPath dep-root)
-                                (.getCanonicalPath (io/file *package* "babashka/src"))]))
-          (io/delete-file (io/file *package* "babashka/bb.edn"))
+          (spit marker (wire/json-str {"classpath" [{"path" "prepared"}]}))
           (expect (= "Greetings, Ada!" (worker/invoke! (register!) {} "greet" ["Ada"])))
-          (spit marker (json/write-json-str [(.getCanonicalPath (io/file *package* ".."))]))
-          (expect (str/includes? (ex-message (error-of register!)) "leaves its package"))))
+          (spit marker (wire/json-str {"classpath" [{"path" ".."}]}))
+          (expect (str/includes? (ex-message (error-of register!)) "leaves its snapshot"))))
     (it
       "uses live caller identity and the session workspace"
       (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
@@ -913,7 +840,7 @@
           (expect
             (= {"session_id" id "turn" 4 "is_child" true "root" (.getCanonicalPath ^File *package*)}
                (worker/invoke! entry env "greet" ["Ada"]))))))
-    (it "uses a different writable directory in the session scratch for each call"
+    (it "uses a different confined writable directory for each call"
         (set-tool! identity
                    (str
                      "(ns vis-greeter.core (:require [vis.extension :as vis]))"
@@ -938,7 +865,7 @@
                     (range 2))]
 
           (expect (apply not= paths))
-          (expect (every? #(= (.getCanonicalFile scratch) (.getParentFile ^File %)) paths))
+          (expect (every? #(= (:dir @(:worker entry)) (.toPath (.getParentFile ^File %))) paths))
           (expect (not-any? #(.exists ^File %) paths))
           (expect (= :vis/unsupported
                      (:type (ex-data (error-of #(worker/invoke! entry {} "greet" ["Ada"]))))))))
@@ -1081,10 +1008,10 @@
                      (expect (= "cancelled" (get (sdk-op cap "await" {"timeout_ms" 250}) "state")))
                      (expect (= "next" (worker/invoke! entry {} "greet" ["next"]))))
                    (finally (future-cancel call)))))))
-    (it "sends byte arguments as the guest protocol marker"
+    (it "decodes byte arguments at the runtime boundary"
         (set-tool! identity
-                   "(ns vis-greeter.core) (defn greet [audio] (get audio \"__vis_bytes__\"))")
-        (expect (= "VkVX" (worker/invoke! (register!) {} "greet" [(.getBytes "VEW" "UTF-8")]))))
+                   "(ns vis-greeter.core) (defn greet [audio] (String. audio \"UTF-8\"))")
+        (expect (= "VEW" (worker/invoke! (register!) {} "greet" [(.getBytes "VEW" "UTF-8")]))))
     (it
       "uses the canonical gateway client for all six speech operations"
       (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" ["object" "array" "boolean"]})
@@ -1552,7 +1479,7 @@
             (promise)
 
             target
-            (io/file *package* "private" "answer.txt")]
+            (io/file (.toFile ^Path (:dir @(:worker entry))) "private" "answer.txt")]
 
         (with-redefs [events/publish-channel-event! (fn [_ event]
                                                       (when (= :view/open (:op event))

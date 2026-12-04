@@ -155,8 +155,8 @@
       runtime.guest-pages runtime.guest-wait runtime.execution runtime.packages runtime.process]]
     ;; Built-in extensions and the dispatcher that exposes their handlers.
     [extensions
-     [foundation python.extensions python.test-runner extension.babashka-worker
-      extension.babashka-packages extension.install extension.services
+     [foundation python.extensions python.test-runner extension.worker extension.worker-transport
+      extension.package-catalog extension.install extension.services
       runtime.babashka runtime.guest runtime.activation]]
     ;; The agent loop.
     [loop [loop runtime.python]]

@@ -7,7 +7,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.channel.file-picker :as file-picker]
             [com.blockether.vis.internal.channel.slash :as slash]
-            [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
+            [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.client :as client-extensions]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.push :as push]
@@ -30,7 +30,7 @@
 (defn- babashka-command-catalog
   "List the installed command metadata in a Babashka session's workspace."
   []
-  (let [packages (babashka-packages/command-catalog)
+  (let [packages (package-catalog/command-catalog)
         names (into #{} (map :ext/name) packages)]
     (into (filterv #(not (or (contains? % :ext/source-scope) (names (:ext/name %))))
                    (extension/registered-extensions))

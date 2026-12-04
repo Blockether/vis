@@ -168,6 +168,8 @@ test('the Center accepts the shared v2 fixture and rejects its invalid variants'
   const valid = readFileSync(fixtures + 'extension-v2.json', 'utf8');
   const descriptor = extensionContract(valid);
   expect(descriptor.implementations.babashka.entry).toBe('babashka/extension.bb');
+  const greeter = readFileSync(new URL('./examples/vis-greeter/vis-extension.json', import.meta.url), 'utf8');
+  expect(extensionContract(greeter).implementations.babashka).toBe('babashka/extension.bb#vis-greeter.core');
   expect(descriptor.tools[0].parameters[0]).toMatchObject({ required: true, keyword_only: true });
   expect(descriptor.groups[0].methods[0].parameters[1]).toMatchObject({ required: false, keyword_only: true });
   const wrongKind = JSON.parse(valid);

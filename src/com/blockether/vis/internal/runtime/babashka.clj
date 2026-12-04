@@ -58,8 +58,12 @@
         tool-files
         {"vis-runtime.json" 65536 "package_tool.clj" 65536}
 
+        extension-files
+        {"extension_worker.clj" 65536 "extension_bindings.clj" 65536 "extension_sdk.bb" 65536
+         "extension_ui.bb" 131072}
+
         wanted
-        (merge required tool-files)
+        (merge required tool-files extension-files)
 
         dir
         (.toFile (Files/createTempDirectory "vis-babashka-" (make-array FileAttribute 0)))]
@@ -79,7 +83,7 @@
                  (with-open [out (io/output-stream (io/file dir name))]
                    (.transferTo in out))
                  (recur (conj seen name)))
-               (when-not (or (= seen (set (keys required))) (= seen (set (keys wanted))))
+               (when-not (some #(= seen (set (keys %))) [required (merge required tool-files) wanted])
                  (throw (ex-info "The Babashka package is incomplete." {}))))))
          (when-not (.setExecutable (io/file dir exe) true true)
            (throw (ex-info "Cannot make Babashka executable." {})))
