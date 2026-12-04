@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.9.2] - 2026-12-04
+
+### Fixed
+
+- Doctor: `vis doctor` reads the speech status only from a gateway that already runs. Before, it started a gateway in the background, which could load extensions and write files after `doctor` stopped.
+
 ## [v0.9.1] - 2026-12-04
 
 ### Fixed
