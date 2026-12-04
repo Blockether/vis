@@ -267,7 +267,7 @@
                        (#'media/media-error-details error [ticket])]
 
                    (expect (str/includes? details "Missing method"))
-                   (expect (str/includes? details ":trace"))
+                   (expect (str/includes? details "\"trace\""))
                    (expect (str/includes? details "[REDACTED]"))
                    (expect (not (str/includes? details ticket)))
                    (expect (not (str/includes? details "private-audio-marker")))
