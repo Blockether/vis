@@ -66,6 +66,30 @@
         (expect (some #(= "fixture/echo" (get % "name")) rows))
         (doseq [row rows]
           (matches! "binding_row" (wire/->wire row)))))
+  (it "publishes a reserved wire id for each built-in UI door"
+      (let [app-op (fn [_ op app & _] {"operation" op "app" app})
+            bound {"ui_state" {:sym 'ui_state :val (constantly "extension")}}
+            ctx {:tools (atom bound) :language :clojure}
+            catalog (into {} (map (juxt #(get % "name") identity)) (guest/catalog ctx :clojure bound))]
+        (with-redefs-fn {#'guest/app-op app-op}
+          (fn []
+            (doseq [[member operation args]
+                    [["state" "state" ["a"]] ["events" "events" ["a"]] ["changed" "watch" ["a"]]
+                     ["patch" "patch" ["a" []]] ["close" "close" ["a"]]]
+                    :let [binding (get catalog (str "vis.ui/" member))
+                          legacy (str "ui." member)
+                          tool (str "__vis_ui_" member "__")
+                          request {"tool" tool "args" args "kwargs" nil}]]
+              (matches! "binding_row" binding)
+              (matches! "tool_request" request)
+              (matches! "operation_name" tool)
+              (expect (= tool (get binding "id")))
+              (expect (= {"operation" operation "app" "a"}
+                         (apply (guest/handler ctx tool) args)
+                         (apply (guest/handler ctx legacy) args))))
+            (expect (= "extension" ((guest/handler ctx "ui_state"))))
+            (expect (= (get-in catalog ["vis.ui/state" "contract"])
+                       ((guest/handler ctx "contract") "ui.state")))))))
   (it "accepts MCP bindings with and without a tool input schema"
       (let [schema {"type" "object"}]
         (with-redefs [guest/bound-row (constantly {})

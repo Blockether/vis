@@ -38,7 +38,7 @@
                        (let [other (rows :test-language)]
                          (expect (= (set (keys original)) (set (keys other))))
                          (expect (= "agent.show" (get-in other ["show" "name"])))
-                         (expect (= "view.state" (get-in other ["ui.state" "name"])))
+                         (expect (= "view.state" (get-in other ["__vis_ui_state__" "name"])))
                          (expect (= "fixture.echo" (get-in other ["fixture.echo" "name"])))
                          (expect (str/includes? (get-in other ["show" "doc"]) "agent.show(path)"))
                          (expect (str/includes? (get-in other ["fixture.echo" "doc"]) "fixture.echo(value)"))

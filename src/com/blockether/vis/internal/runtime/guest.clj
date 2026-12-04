@@ -460,8 +460,9 @@
 (def ^:private grep-window-default 10)
 
 (defn- verb
-  [id tag call description & {:keys [handler internal local params result options]}]
+  [id tag call description & {:keys [dispatch-id handler internal local params result options]}]
   (merge {:guest/id id
+          :guest/dispatch-id (or dispatch-id id)
           :guest/internal? (boolean internal)
           :guest/local? (boolean local)
           :guest/handler handler
@@ -603,24 +604,36 @@
    (verb "ui.state"
          :observation {:pos ["app"]}
          "Read the current state of an app."
+         :dispatch-id "__vis_ui_state__"
          :handler #(app-op %1 "state" %2))
    (verb "ui.events"
          :observation {:pos ["app"] :opt-pos ["options"]}
          "Read app events. Pass :after to read new events only."
+         :dispatch-id "__vis_ui_events__"
          :handler #(apply app-op %1 "events" %&))
    (verb "ui.changed"
          (artifact-tag "__vis_live_app_changed__") {:pos ["app"] :opt-pos ["options"]}
          "Return a Task that is ready when the app changes or closes."
+         :dispatch-id "__vis_ui_changed__"
          :handler #(apply app-op %1 "watch" %&))
    (verb "ui.patch"
          (artifact-tag "__vis_live_app__") {:pos ["app" "patch"]}
          "Apply operations from the live view contract."
+         :dispatch-id "__vis_ui_patch__"
          :handler #(app-op %1 "patch" %2 {"patch" %3}))
    (verb "ui.close"
          (artifact-tag "__vis_live_app__") {:pos ["app"] :opt-pos ["ending"]}
          "Close an app and return its final result."
+         :dispatch-id "__vis_ui_close__"
          :handler (fn [ctx app & [ending]]
                     (app-op ctx "close" app {"ending" (or ending {})})))])
+
+(def ^:private dispatch-aliases
+  ;; Older Babashka bindings can still send the dotted ID.
+  (into {}
+        (keep (fn [{:guest/keys [id dispatch-id]}]
+                (when (and dispatch-id (not= id dispatch-id)) [id dispatch-id])))
+        verbs))
 
 (defn- builder-entry
   [{:strs [name doc fields options primary primary_arg]}]
@@ -718,10 +731,10 @@
         (registry ctx)
 
         rows
-        (keep (fn [{:guest/keys [id internal? local?] :as entry}]
+        (keep (fn [{:guest/keys [id dispatch-id internal? local?] :as entry}]
                 (when-not internal?
                   (let [name (guest-docs/builtin-name naming id)]
-                    (guest-docs/binding-row id
+                    (guest-docs/binding-row (or dispatch-id id)
                                  name
                                  local?
                                  (extension/symbol-contract entry name)
@@ -736,7 +749,7 @@
           (keep
             (fn [[id {:keys [sym] :as row}]]
               (let [{:keys [entry] :as owner} (get registered id)]
-                (when-not (or (ids id) (str/starts-with? id "_") (:ext.symbol/hidden? entry))
+                (when-not (or (ids id) (contains? dispatch-aliases id) (str/starts-with? id "_") (:ext.symbol/hidden? entry))
                   (let [name (extension-name naming sym id owner)
                         page (merge (guest-docs/tool-page descriptor id entry name)
                                     (into {}
@@ -770,7 +783,8 @@
 
 (defn- catalog-target
   [ctx target]
-  (some #(when (or (= target (get % "name")) (= target (get % "id"))) %) (current-catalog ctx)))
+  (let [id (get dispatch-aliases target target)]
+    (some #(when (or (= target (get % "name")) (= id (get % "id"))) %) (current-catalog ctx))))
 
 (defn- list-tools [ctx] (mapv #(get % "name") (current-catalog ctx)))
 
@@ -827,8 +841,8 @@
 
 (def ^:private doors
   (into {}
-        (keep (fn [{:guest/keys [id handler]}]
-                (when handler [id handler])))
+        (keep (fn [{:guest/keys [id dispatch-id handler]}]
+                (when handler [(or dispatch-id id) handler])))
         verbs))
 
 (defn- replay-page
@@ -853,7 +867,7 @@
 (defn handler
   "Return an admitted RPC handler. Read and write byte envelopes at this boundary."
   [ctx id]
-  (when-let [invoke (or (get doors id)
+  (when-let [invoke (or (get doors (get dispatch-aliases id id))
                         (when (and (bound-row ctx id) (not (str/starts-with? id "__")))
                           (fn [ctx & args]
                             (bound-call ctx id args))))]
