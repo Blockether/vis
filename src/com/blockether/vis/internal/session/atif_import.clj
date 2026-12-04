@@ -230,6 +230,9 @@
         iterations
         (mapv #(iteration-row (inc (long %1)) created %2) (range) groups)
 
+        finished
+        (reduce (fn [latest row] (max (long latest) (long (:finished_at row)))) created iterations)
+
         answer
         (get (or (last (filter #(true? (get-in % ["extra" "is_final"])) steps))
                  (last (keep :step groups)))
@@ -244,6 +247,7 @@
      :state {:status "done"
              :prior_outcome "complete"
              :iteration_count (count iterations)
+             :duration_ms (- (long finished) (long created))
              :input_tokens (tokens :input_tokens)
              :input_regular_tokens (tokens :input_regular_tokens)
              :input_cache_read_tokens (tokens :input_cache_read_tokens)

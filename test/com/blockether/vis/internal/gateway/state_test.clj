@@ -803,7 +803,18 @@
               (into {} (map (juxt #(get % "turn_id") identity)) (state/transcript :session-1))]
           (expect (= 90000 (get-in by-id ["ended" "duration_ms"])))
           (expect (= 7 (get-in by-id ["timed" "duration_ms"])))
-          (expect (= 0 (get-in by-id ["live" "duration_ms"])))))))
+          (expect (= 0 (get-in by-id ["live" "duration_ms"]))))))
+  (it "does not visit steps when a turn has a duration or has not ended"
+      (let [visits (atom 0)
+            turn {:created-at (java.util.Date. 1000)}
+            steps #(map (fn [ms]
+                          (swap! visits inc)
+                          {:finished-at (java.util.Date. (long ms))})
+                        [61000 91000])]
+        (doseq [row [(assoc turn :status :done :duration-ms 7)
+                     (assoc turn :status :running :duration-ms 0)]]
+          (expect (identical? row (#'state/repair-missing-duration row (steps)))))
+        (expect (zero? @visits)))))
 
 (defdescribe form-result-error-wire-test
              (it "a form error always surfaces on the wire"

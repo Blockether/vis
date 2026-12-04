@@ -4032,30 +4032,18 @@
 
             (hydrate turn)))))))
 
-(defn- with-legacy-duration
-  "Give an ended `turn` that stored `duration_ms` 0 the time from its start to the end of its
-   newest step. Before 2026-11-10 the engine stored no turn time, so these old rows have 0."
+(defn- repair-missing-duration
+  "For an ended turn without a stored duration, use the span to its latest step end."
   [turn iterations]
-  (let [start
-        (some-> (:created-at turn)
-                inst-ms)
-
-        end
-        (some->> iterations
-                 (keep :finished-at)
-                 seq
-                 (map inst-ms)
-                 (reduce max))]
-
-    (if (and start
-             end
-             (< (long start) (long end))
-             (zero? (long (or (:duration-ms turn) 0)))
-             (not (contains? in-flight-turn-statuses
-                             (some-> (:status turn)
-                                     name))))
-      (assoc turn :duration-ms (- (long end) (long start)))
-      turn)))
+  (if (and (zero? (long (or (:duration-ms turn) 0)))
+           (not (contains? in-flight-turn-statuses (some-> (:status turn) name)))
+           (:created-at turn))
+    (let [start (inst-ms (:created-at turn))
+          end (transduce (keep #(some-> (:finished-at %) inst-ms)) max start iterations)]
+      (if (< (long start) (long end))
+        (assoc turn :duration-ms (- (long end) (long start)))
+        turn))
+    turn))
 
 (defn- append-json-member
   "Add a fixed field and an already encoded value to a canonical JSON object."
@@ -4080,7 +4068,7 @@
                []))
 
         turn
-        (with-legacy-duration turn all-iterations)
+        (repair-missing-duration turn all-iterations)
 
         window-start
         (if iteration-limit (max 0 (- (count all-iterations) (max 1 (long iteration-limit)))) 0)

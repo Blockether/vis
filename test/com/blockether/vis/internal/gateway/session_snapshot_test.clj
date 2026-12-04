@@ -997,23 +997,37 @@
                   imported
                   (import! (wire/json-str {:schema-version "ATIF-v1.8"
                                            :agent {:name "harbor"}
-                                           :steps [{:step-id 1 :source "user" :message "Check it"}
+                                           :steps [{:step-id 1 :source "user" :message "Check it"
+                                                    :timestamp "2026-01-01T00:00:00Z"}
                                                    {:step-id 2
                                                     :source "agent"
                                                     :message "Done"
+                                                    :extra {:finished-at-ms 1767225609000}
                                                     :tool-calls [{:tool-call-id "call-1"
                                                                   :function-name "read_file"
                                                                   :arguments {"name" "seed.txt"}}]
                                                     :observation {:results [{:source-call-id
                                                                              "call-1"
-                                                                             :content "Seed"}]}}]}))
+                                                                             :content "Seed"}]}}
+                                                   {:step-id 3
+                                                    :source "agent"
+                                                    :message "Checked."
+                                                    :extra {:finished-at-ms 1767225603000}}]}))
 
                   sid
                   (get (wire/parse-json (:body imported)) "id")
 
                   agent
-                  (get-in (wire/parse-json (state/export-atif sid)) ["steps" 1])]
+                  (get-in (wire/parse-json (state/export-atif sid)) ["steps" 1])
 
+                  listed
+                  (first (state/list-turns sid))
+
+                  transcript
+                  (first (state/transcript sid))]
+
+              (expect (= 9000 (get listed "duration_ms") (get transcript "duration_ms")))
+              (expect (= 1767225609000 (get listed "completed_at")))
               (expect (= 400 (:status bad) (:status invalid)))
               (expect (str/includes? (:body bad) "not valid JSON"))
               (expect (= 404 (:status (gateway-client/export-atif! (str (random-uuid))))))
