@@ -158,7 +158,8 @@ def _attachment_audience(audience: str | None) -> str:
     text = str(audience if audience is not None else "both").strip().lower()
     if text not in _ATTACH_AUDIENCES:
         raise ValueError(
-            f"attach: audience must be 'both', 'user' or 'model', got {audience!r}"
+            "attach: audience must be 'both', 'user' or 'model', got "
+            + json.dumps(audience, ensure_ascii=False)
         )
     return text
 
@@ -213,10 +214,7 @@ def _attachment_value(
         data = _image_bytes(cast("AttachmentImage", source), name)
         return data, name, None
     if not isinstance(source, (str, PathLike)):
-        raise TypeError(
-            "attach: source must be a path, bytes, an image or a figure object, got "
-            + type(source).__name__
-        )
+        raise TypeError("attach: give a file path or bytes.")
     return None, filename, os.fsdecode(os.fspath(source))
 
 
@@ -414,6 +412,10 @@ def _attachment_verbs(
             kind = cast("str | None", given["kind"])
             media_type = cast("str | None", given["media_type"])
             label = cast("str | None", given["label"])
+        # The gateway door refuses the same values.
+        for option, value in (("kind", kind), ("media_type", media_type)):
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"attach: {option} must be a string.")
         # `source` has a default only so that `path=` and `file=` can name it.
         if source is None:
             raise TypeError(

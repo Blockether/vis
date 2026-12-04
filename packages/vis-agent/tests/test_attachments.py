@@ -160,7 +160,7 @@ def test_attach_sends_the_explicit_media_type_and_bytes(attachment_gateway):
 
 def test_attach_refuses_wrong_sources_and_options(tmp_path, attachment_gateway):
     def publish():
-        with pytest.raises(TypeError, match="source must be a path"):
+        with pytest.raises(TypeError, match="give a file path or bytes"):
             Attachment.publish(object())
         with pytest.raises(IsADirectoryError):
             Attachment.publish(tmp_path)

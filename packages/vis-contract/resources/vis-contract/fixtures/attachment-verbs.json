@@ -87,17 +87,8 @@
         "out = attach(b'x\\n', 'n.bin', media_type=5)"
       ],
       "expect": {
-        "value": {
-          "audience": "both",
-          "filename": "n.bin",
-          "id": "<id>",
-          "is_pending": true,
-          "kind": "file",
-          "media_type": "5",
-          "size": 2,
-          "source": "tool",
-          "version": 1
-        }
+        "error": "TypeError",
+        "message": "attach: media_type must be a string."
       }
     },
     {
@@ -163,7 +154,7 @@
       ],
       "expect": {
         "error": "ValueError",
-        "message": "attach: audience must be 'both', 'user' or 'model', got 'everyone'"
+        "message": "attach: audience must be 'both', 'user' or 'model', got \"everyone\""
       }
     },
     {
@@ -773,7 +764,7 @@
       ],
       "expect": {
         "error": "TypeError",
-        "message": "attach: source must be a path, bytes, an image or a figure object, got int"
+        "message": "attach: give a file path or bytes."
       }
     },
     {
@@ -783,7 +774,7 @@
       ],
       "expect": {
         "error": "TypeError",
-        "message": "attach: source must be a path, bytes, an image or a figure object, got list"
+        "message": "attach: give a file path or bytes."
       }
     },
     {
@@ -846,17 +837,8 @@
         "out = attach(b'x\\n', 'n.txt', kind=5)"
       ],
       "expect": {
-        "value": {
-          "audience": "both",
-          "filename": "n.txt",
-          "id": "<id>",
-          "is_pending": true,
-          "kind": "5",
-          "media_type": "text/plain",
-          "size": 2,
-          "source": "tool",
-          "version": 1
-        }
+        "error": "TypeError",
+        "message": "attach: kind must be a string."
       }
     },
     {
@@ -865,17 +847,8 @@
         "out = attach(b'x\\n', 'n.bin', media_type=0)"
       ],
       "expect": {
-        "value": {
-          "audience": "both",
-          "filename": "n.bin",
-          "id": "<id>",
-          "is_pending": true,
-          "kind": "file",
-          "media_type": "0",
-          "size": 2,
-          "source": "tool",
-          "version": 1
-        }
+        "error": "TypeError",
+        "message": "attach: media_type must be a string."
       }
     },
     {
@@ -1059,13 +1032,13 @@
       ],
       "expect": {
         "error": "VisToolError",
-        "message": "get_attachment: unknown id or filename \"a\\\"b\u0001.txt\"; use list_attachments()."
+        "message": "get_attachment: unknown id or filename \"a\\\"b\\u0001.txt\"; use list_attachments()."
       },
       "outside": {
         "reason": "error-class",
         "expect": {
           "error": "RuntimeError",
-          "message": "get_attachment: unknown id or filename \"a\\\"b\u0001.txt\"; use list_attachments()."
+          "message": "get_attachment: unknown id or filename \"a\\\"b\\u0001.txt\"; use list_attachments()."
         }
       }
     },
@@ -1363,17 +1336,8 @@
         "out = attach(b'x\\n', 'n.csv', media_type=True)"
       ],
       "expect": {
-        "value": {
-          "audience": "both",
-          "filename": "n.csv",
-          "id": "<id>",
-          "is_pending": true,
-          "kind": "file",
-          "media_type": "true",
-          "size": 2,
-          "source": "tool",
-          "version": 1
-        }
+        "error": "TypeError",
+        "message": "attach: media_type must be a string."
       }
     },
     {
@@ -1382,33 +1346,8 @@
         "out = attach(b'x\\n', 'n.csv', media_type=False)"
       ],
       "expect": {
-        "value": {
-          "audience": "user",
-          "filename": "n.csv",
-          "id": "<id>",
-          "is_pending": true,
-          "kind": "file",
-          "media_type": "text/csv",
-          "size": 2,
-          "source": "tool",
-          "version": 1
-        }
-      },
-      "outside": {
-        "reason": "audience",
-        "expect": {
-          "value": {
-            "audience": "both",
-            "filename": "n.csv",
-            "id": "<id>",
-            "is_pending": true,
-            "kind": "file",
-            "media_type": "text/csv",
-            "size": 2,
-            "source": "tool",
-            "version": 1
-          }
-        }
+        "error": "TypeError",
+        "message": "attach: media_type must be a string."
       }
     },
     {
@@ -1461,7 +1400,7 @@
           "id": "<id>",
           "is_pending": true,
           "kind": "file",
-          "media_type": "\u00a0",
+          "media_type": " ",
           "size": 2,
           "source": "tool",
           "version": 1
@@ -1493,17 +1432,8 @@
         "out = attach(b'x\\n', 'n.txt', kind=True)"
       ],
       "expect": {
-        "value": {
-          "audience": "both",
-          "filename": "n.txt",
-          "id": "<id>",
-          "is_pending": true,
-          "kind": "true",
-          "media_type": "text/plain",
-          "size": 2,
-          "source": "tool",
-          "version": 1
-        }
+        "error": "TypeError",
+        "message": "attach: kind must be a string."
       }
     },
     {
@@ -1512,17 +1442,8 @@
         "out = attach(b'x\\n', 'n.txt', kind=False)"
       ],
       "expect": {
-        "value": {
-          "audience": "both",
-          "filename": "n.txt",
-          "id": "<id>",
-          "is_pending": true,
-          "kind": "file",
-          "media_type": "text/plain",
-          "size": 2,
-          "source": "tool",
-          "version": 1
-        }
+        "error": "TypeError",
+        "message": "attach: kind must be a string."
       }
     },
     {
