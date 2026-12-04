@@ -13,10 +13,12 @@
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.context.prompt]
+            [com.blockether.vis.internal.runtime.guest-display :as display]
             [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.gateway.resources :as resources]
             [com.blockether.vis.test-python-context :as tpc]
+            [com.blockether.vis.test-session :as session]
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.diagnostics :as gateway-diagnostics]
             [com.blockether.vis.internal.paths :as paths]
@@ -34,6 +36,9 @@
                                       (finally (when-not registered?
                                                  (extension/deregister-extension!
                                                    "foundation-core"))))))])
+
+(defn- printed-session [data]
+  (get (display/reply (assoc data "op" "read_session")) "__vis_display__" ""))
 
 (defdescribe
   patch-diagnosis-contract-test
@@ -167,8 +172,7 @@
                 read #(:result (introspection/read-session {:db-info db} sid %))
                 found (read {"search" "Transfer value APPROVED"})
                 expected (get session-read-fixture "search")
-                offset (get-in found ["matches" 0 "offset"])
-                bindings (extension/builtin-sandbox-bindings (constantly {:session-id sid :db-info db}))]
+                offset (get-in found ["matches" 0 "offset"])]
             (expect (= expected (select-keys found (keys expected))))
             ;; The offset of a match reads the answer from that line.
             (expect (str/starts-with? (get-in (read {"turn" 1 "offset" offset}) ["turn" "answer"]) fact))
@@ -180,12 +184,8 @@
                          "text" "value of freight: 12 crates"}]
                        (get (read {"view" "blocks" "search" "freight crates"}) "matches")))
             (expect (= "search must have at least one word." (get (read {"search" " "}) "error")))
-            (tpc/with-own [ctx bindings nil {:session-id sid}]
-              (let [result (env-python/run-python-block
-                             ctx "print(await read_session(search='transfer value approved'))")]
-                (expect (nil? (:error result)))
-                (expect (str/includes? (:stdout result)
-                                       (str "t1 answer @" offset ": \"" fact "\""))))))
+            (expect (str/includes? (printed-session found)
+                                   (str "t1 answer @" offset ": \"" fact "\""))))
           (finally (persistance/db-dispose-connection! db)))))
   (it "reads a large block in one call and reports that no slice remains"
       (let [db (persistance/db-create-connection! :memory)]
@@ -248,14 +248,11 @@
                                                           :result "The checks failed."})
                 env {:db-info db :session-id sid}
                 expected (assoc (get session-read-fixture "child") "session_id" child)
-                bindings (extension/builtin-sandbox-bindings (constantly env))]
+                read #(:result (introspection/read-session env {"view" %}))]
             (doseq [view ["index" "council"]]
-              (expect (= [expected] (get (:result (introspection/read-session env {"view" view}))
-                                         "children"))))
-            (tpc/with-own [ctx bindings nil {:session-id sid}]
-              (let [printed (env-python/run-python-block ctx "print(await read_session(view='council'))")]
-                (expect (nil? (:error printed)))
-                (expect (str/includes? (:stdout printed) "a1 verify: completed (failed)")))))
+              (expect (= [expected] (get (read view) "children"))))
+            (expect (str/includes? (printed-session (read "council"))
+                                   "a1 verify: completed (failed)")))
           (finally (persistance/db-dispose-connection! db)))))
   (it "does not return other turns or silently ignore a selector"
       (let [db (persistance/db-create-connection! :memory)]
@@ -366,7 +363,7 @@
                                     {:session-turn-id turn
                                      :code "(py3 \"fixture\")"
                                      :forms [{:vis/tool-name "cat" :success? true}
-                                             {:vis/tool-name "py3" :timeout? true}]
+                                             {:vis/tool-name "fixture_block" :timeout? true}]
                                      :tokens {"input" 80 "output" 10 "reasoning" 2 "cached" 20}
                                      :cache-created-tokens 10
                                      :cost-usd 0.0021
@@ -392,7 +389,7 @@
               turn-row (first (get ledger "turns"))
               iteration-row (first (get turn-row "iterations"))
               cat-row (first (filter #(= "cat" (get % "tool")) (get ledger "tools")))
-              python-row (first (filter #(= "py3" (get % "tool"))
+              block-row (first (filter #(= "fixture_block" (get % "tool"))
                                         (get ledger "tools")))
               errors (get ledger "tool_errors")
               routing (get ledger "routing")
@@ -441,18 +438,18 @@
           (expect (= 1 (get iteration-row "tool_error_count")))
           (expect (= {"done" 0 "error" 1 "timeout" 0} (get iteration-row "tool_outcomes")))
           (expect (not (contains? iteration-row "tool_call_statuses")))
-          ;; Tool rows overlap by iteration: cat receives both costs, python only its own.
+          ;; Tool rows overlap by iteration: cat receives both costs, the block only its own.
           (expect (= 2 (get cat-row "calls")))
           (expect (= 1 (get cat-row "errors")))
           (expect (= {"done" 1 "error" 1 "timeout" 0} (get cat-row "outcomes")))
           (expect (= 2 (get cat-row "iterations")))
           (expect (< (Math/abs (- 0.0063 (double (get cat-row "cost_usd")))) 1.0E-9))
-          (expect (= 1 (get python-row "calls")))
-          (expect (= 1 (get python-row "errors")))
-          (expect (= {"done" 0 "error" 0 "timeout" 1} (get python-row "outcomes")))
-          (expect (= 1 (get python-row "iterations")))
-          (expect (= 80 (get-in python-row ["tokens" "input"])))
-          (expect (= 0.0021 (get python-row "cost_usd")))
+          (expect (= 1 (get block-row "calls")))
+          (expect (= 1 (get block-row "errors")))
+          (expect (= {"done" 0 "error" 0 "timeout" 1} (get block-row "outcomes")))
+          (expect (= 1 (get block-row "iterations")))
+          (expect (= 80 (get-in block-row ["tokens" "input"])))
+          (expect (= 0.0021 (get block-row "cost_usd")))
           ;; Errors are bounded, positioned, and message-only: no call code or result leaks.
           (expect (= 2 (count errors)))
           (expect (= {"tool" "cat"
@@ -522,9 +519,7 @@
                    (expect (map? (get data "usage"))))))
 
 (defdescribe
-  read-session-python-boundary-test
-  ;; Regression, td-ba1627: awaiting `read_session()` inside `py3`
-  ;; never resolved, so the following shell call was never reached.
+  read-session-display-test
   (it "prints the final answer of turn 2 without the history"
       (let [db (persistance/db-create-connection! :memory)]
         (try
@@ -535,13 +530,10 @@
                        db {:parent-session-id sid :user-request "Check the release." :status :running})
                 _ (persistance/db-update-session-turn! db turn
                     {:status :done :content [{"type" "text" "text" "approved-after-recheck"}]})
-                env {:db-info db :session-id sid}
-                bindings (extension/builtin-sandbox-bindings (constantly env))]
-            (tpc/with-own [ctx bindings nil {:session-id sid}]
-              (let [data (env-python/run-python-block ctx (str "print(await read_session('" sid "', turn=2))"))]
-                (expect (nil? (:error data)))
-                (expect (str/includes? (:stdout data) "Answer: approved-after-recheck"))
-                (expect (< (count (:stdout data)) 1000)))))
+                stdout (printed-session (:result (introspection/read-session
+                                                    {:db-info db :session-id sid} sid {"turn" 2})))]
+            (expect (str/includes? stdout "Answer: approved-after-recheck"))
+            (expect (< (count stdout) 1000)))
           (finally (persistance/db-dispose-connection! db)))))
   (it "prints 20 answer previews without printing their full text"
       (let [db (persistance/db-create-connection! :memory)]
@@ -554,14 +546,15 @@
                                      :status :running})]
                       (persistance/db-update-session-turn! db turn
                         {:status :done :content [{"type" "prose" "markdown" (str "Answer " n " " text)}]})))
-                bindings (extension/builtin-sandbox-bindings (constantly {:db-info db :session-id sid}))]
-            (tpc/with-own [ctx bindings nil {:session-id sid}]
-              (let [data (env-python/run-python-block ctx "print(await read_session(limit=20))")
-                    stdout (:stdout data)]
-                (expect (nil? (:error data)))
-                (expect (= 20 (count (re-seq #"(?m)^t[0-9]+ .*Request .*Answer " stdout))))
-                (expect (< (alength (.getBytes ^String stdout "UTF-8")) 2500)))))
-          (finally (persistance/db-dispose-connection! db)))))
+                stdout (printed-session (:result (introspection/read-session
+                                                    {:db-info db :session-id sid} {"limit" 20})))]
+            (expect (= 20 (count (re-seq #"(?m)^t[0-9]+ .*Request .*Answer " stdout))))
+            (expect (< (alength (.getBytes ^String stdout "UTF-8")) 2500)))
+          (finally (persistance/db-dispose-connection! db))))))
+
+(defdescribe
+  read-session-python-boundary-test
+  ;; Regression, td-ba1627: awaiting a session read must let the next call run.
   (it "settles read_session before running the next host call"
       (let [s (persistance/db-create-connection! :memory)]
         (try (let [sid (h/store-session! s {:channel :tui :title "Await fixture"})
@@ -589,20 +582,22 @@
 
 (defdescribe
   read-session-activity-boundary-test
-  ;; Regression #230: the Python read must preserve numeric usage and
-  ;; complete evidence without expanding or duplicating it in the overview.
+  {:context session/contexts}
+  ;; Regression #230: a block can read numeric usage and complete evidence
+  ;; without recording that evidence again as Activity.
   (it
     "reads saved evidence without recording Activity"
-    (let [s (persistance/db-create-connection! :memory)]
+    (let [env (session/create-environment ::router {:db :memory})
+          s (:db-info env)
+          sid (:session-id env)]
       (try
-        (let [sid (h/store-session! s {:channel :tui :title "Read session integration"})
-              request (str "Review requirements.\n"
+        (let [request (str "Review requirements.\n"
                            (apply str (repeat 30 "Retain this requirement.\n"))
                            "Complete request marker.")
               message (str "Fixture exception\n"
                            (apply str (repeat 20 "Traceback evidence\n"))
                            "Complete failure marker.")
-              code "raise ValueError('fixture')"
+              code "fixture failure"
               turns (mapv (fn [prompt]
                             (persistance/db-store-session-turn!
                               s
@@ -612,9 +607,9 @@
                   (h/store-iteration!
                     s
                     {:session-turn-id turn
-                     :code (if (= n 1) code "print('raw transcript marker')")
-                     :forms [(cond-> {:src (if (= n 1) code "print('raw transcript marker')")
-                                      :vis/tool-name "py3"}
+                     :code (if (= n 1) code "show fixture output")
+                     :forms [(cond-> {:src (if (= n 1) code "show fixture output")
+                                      :vis/tool-name "fixture_block"}
                                (= n 1)
                                (assoc :error {:message message})
 
@@ -630,37 +625,29 @@
                      :tokens
                      {"input" 1200 "cached" 700 "cache_created" 100 "output" 90 "reasoning" 12}
                      :cost {"total_cost" 0.025}}))
-              env {:session-id sid :db-info s}
-              bindings (extension/builtin-sandbox-bindings (constantly env))
-              {:keys [python-context]} (tpc/new-context bindings)
-              events (atom [])]
-
-          (try
-            (let [result (binding [extension/*tool-event-sink* #(swap! events conj %)]
-                           (env-python/run-python-block
-                             python-context
-                             (str
-                               "s = await read_session(view=\"full\")\n"
-                               "assert s['current_turn']['cost'] == {'input_tokens': 1200, "
-                               "'input_cache_read_tokens': 700, 'input_cache_write_tokens': 100, "
-                               "'input_regular_tokens': 400, 'output_tokens': 90, "
-                               "'output_reasoning_tokens': 12, 'total_cost': 0.025}\n"
-                               "assert s['usage']['totals']['tokens'] == {'input': 3600, "
-                               "'cached': 2100, 'uncached': 1500, 'cache_created': 300, "
-                               "'output': 270, 'reasoning': 36}\n"
-                               "assert len(s['transcript']['turns']) == 3\n"
-                               "assert 'raw transcript marker' in str(s['transcript'])\n"
-                               "assert 'Complete request marker.' in str(s['transcript'])\n"
-                               "assert 'Complete failure marker.' in str(s['transcript'])\n"
-                               "assert await get_session()\n"
-                               "assert await list_sessions()\n"
-                               "print('complete raw read verified')")))]
-              (expect (nil? (:error result)))
-              (expect (= "complete raw read verified\n" (:stdout result)))
-              (expect (empty? @events)))
-            (finally (resources/stop-all! (str sid))
-                     (env-python/dispose-python-context! python-context))))
-        (finally (persistance/db-dispose-connection! s))))))
+              events (atom [])
+              call (fn [service payload]
+                     (let [reply (session/call-service! env service payload
+                                                          {:tool-event-fn #(swap! events conj %)})]
+                       (expect (contains? reply "value") (pr-str reply))
+                       (get reply "value")))
+              data (let [data (call "read-session" {"view" "full"})]
+                     (expect (seq (call "get-session" {})))
+                     (expect (seq (call "list-sessions" {})))
+                     data)
+              saved (get data "transcript")]
+          (expect (= {"input_tokens" 1200 "input_cache_read_tokens" 700
+                      "input_cache_write_tokens" 100 "input_regular_tokens" 400
+                      "output_tokens" 90 "output_reasoning_tokens" 12 "total_cost" 0.025M}
+                     (get-in data ["current_turn" "cost"])))
+          (expect (= {"input" 3600 "cached" 2100 "uncached" 1500 "cache_created" 300
+                      "output" 270 "reasoning" 36}
+                     (get-in data ["usage" "totals" "tokens"])))
+          (expect (= 3 (count (get saved "turns"))))
+          (doseq [marker ["raw transcript marker" "Complete request marker." "Complete failure marker."]]
+            (expect (str/includes? (pr-str saved) marker)))
+          (expect (empty? @events)))
+        (finally (loop-env/dispose-environment! env))))))
 
 (defdescribe
   read-session-strings-only-test
@@ -881,7 +868,7 @@
   ;; Regression (session 227812d4): `:failures`, `:diagnosis` and every
   ;; attempt's `:error` were read off the ITERATION row (`(:error iteration)`),
   ;; a key the projection never produces — errors and results live on the
-  ;; iteration's `:forms`. So a session full of blown-up python blocks still
+  ;; iteration's `:forms`. So a session full of failed blocks still
   ;; reported `failure_count 0` and `"error": null` on every attempt.
   (it "surfaces an error carried on an iteration form"
       (let [s (persistance/db-create-connection! :memory)]
@@ -1025,7 +1012,7 @@
         (expect (= :code-execution-error (classify "NameError: name 'x'")))
         (expect (= [] (next-actions [{:classification :code-execution-error :message "x"}] []))))
     ;; Project Clojure tooling reports its reader and compiler errors through a
-    ;; Python block. They describe the project's code, not a quoting slip in the
+    ;; block. They describe the project's code, not a quoting slip in the
     ;; block, so they earn the plain code-error advice.
     (it
       "treats Clojure reader and compiler messages as plain code errors"
@@ -1294,7 +1281,7 @@
                                               :tag :observation
                                               :src "await grep(...)"
                                               :op "grep"
-                                              :stdout "python-only\n"}]
+                                              :stdout "block-only\n"}]
                                      ;; Protocol 7 files no Activity attachment: the
                                      ;; receipt is a value on the form, so the only
                                      ;; live record here is a semantic one.
@@ -1314,13 +1301,13 @@
 
           ;; The model reads facts, never card metadata.
           (expect (= 1 (count blocks)))
-          (expect (= "python-only\n" (get (first blocks) "stdout")))
+          (expect (= "block-only\n" (get (first blocks) "stdout")))
           (expect (empty? (filter #(contains? % "op") blocks)))
           ;; A semantic live record is still model context.
           (expect (= ["ci-run.live.ndjson"] (mapv #(get % "filename") attachments)))
           ;; Human exports retain the operation label and the same canonical stdout.
           (expect (= "grep" (:op (first (:blocks human-iteration)))))
-          (expect (= "python-only\n" (:stdout (first (:blocks human-iteration)))))
+          (expect (= "block-only\n" (:stdout (first (:blocks human-iteration)))))
           (expect (= #{"ci-run.live.ndjson"} (set (map :filename (:attachments human-iteration))))))
         (finally (persistance/db-dispose-connection! s))))))
 
@@ -1519,7 +1506,7 @@
   shell-wait-is-not-a-hang-test
   ;; User report: a block that waited 30 minutes on a shell was diagnosed as a hung turn.
   (it
-    "skips a turn whose Python block still runs and reports one whose block ended"
+    "skips a turn whose block still runs and reports one whose block ended"
     (let [s
           (persistance/db-create-connection! :memory)
 
