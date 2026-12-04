@@ -398,7 +398,22 @@
            (expect (Files/isSymbolicLink current))
            (expect (= (get result "version") (get (pyx/remove-package! "vis-greeter" options) "version")))
            (expect (not (Files/isSymbolicLink current)))
-           (expect (.isFile (io/file (get result "path") "extension.py"))))))))
+           (expect (.isFile (io/file (get result "path") "extension.py")))))))
+  (it "refuses an invalid descriptor through the real SDK bridge"
+      (#'fixtures/with-shared-packages
+       (fn [_]
+         (let [directory (.toFile (Files/createTempDirectory "vis-python-invalid" (make-array FileAttribute 0)))
+               source (.toFile (Files/createTempDirectory "vis-python-source" (make-array FileAttribute 0)))
+               greeter (io/file "apps/vis-docs/examples/vis-greeter")]
+           (doseq [file ["pyproject.toml" "extension.py"]]
+             (io/copy (io/file greeter file) (io/file source file)))
+           (spit (io/file source "vis-extension.json")
+                 (str/replace-first (slurp (io/file greeter "vis-extension.json"))
+                                    "\"category\"" "\"kind\""))
+           (expect (str/includes?
+                     (try (pyx/install-package! (.getCanonicalPath source) {:directory (str directory) :trust true})
+                          (catch Exception error (.getMessage error)))
+                     "Invalid vis-extension.json: / - missing required property \"category\" (required)")))))))
 
 (defdescribe
   install-save-project-and-sync-roundtrip

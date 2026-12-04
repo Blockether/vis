@@ -397,6 +397,20 @@ def manifest_metadata(
         raise ValueError(f"Declare project {fields}") from exc
 
 
+def _descriptor_problems(data: dict[str, Any]) -> list[str]:
+    # The embedded installer has no validator package. The gateway checks the descriptor.
+    check = globals().get("_vis_contract_problems")
+    if check is None:
+        from blockether.vis._contracts import problems
+
+        return problems("extension", None, data)
+    try:
+        payload = json.dumps(data, allow_nan=False)
+    except ValueError:
+        return ["the value is not JSON data."]
+    return list(check("extension", None, payload))
+
+
 def _python_descriptor(directory: Path) -> dict[str, Any] | None:
     """Read package metadata without importing the project or choosing a runtime."""
     path = directory / "vis-extension.json"
@@ -419,11 +433,9 @@ def _python_descriptor(directory: Path) -> dict[str, Any] | None:
     if data.get("contract_version") != 2:
         return None
 
-    from ._contracts import problems
-
     if "runtime" in data:
         raise ValueError("vis-extension.json cannot select its active runtime")
-    if faults := problems("extension", None, data):
+    if faults := _descriptor_problems(data):
         raise ValueError(f"Invalid vis-extension.json: {' '.join(faults)}")
     if "python" not in data["implementations"]:
         raise ValueError("vis-extension.json does not declare a Python entry")

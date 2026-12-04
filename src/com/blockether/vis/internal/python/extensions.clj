@@ -1282,6 +1282,15 @@
   [{:keys [^ArrayBlockingQueue queue]} millis]
   (.poll queue (long millis) TimeUnit/MILLISECONDS))
 
+(defn- contract-problems
+  "The readable rule failures of the JSON text `payload` for one contract schema."
+  [document definition payload]
+  (when-not (re-matches #"[a-z][a-z0-9_-]*" document)
+    (throw (ex-info "Unknown contract schema" {})))
+  (let [value (json/read-json payload :key-fn identity)
+        errors (contract-document/explain-json document definition value)]
+    (if errors (contract-document/explain-lines errors value) [])))
+
 (defn- host-sync-doors
   "The synchronous `__vis_host_*` callables an extension context receives as `{name fn}`.
    The bootstrap and inert checker derive their members from these bindings.
@@ -1365,14 +1374,7 @@
         setting-root
         #(extension-setting-root home-root)]
 
-    (put! g
-          "__vis_host_contract_problems__"
-          (fn [document definition payload]
-            (when-not (re-matches #"[a-z][a-z0-9_-]*" document)
-              (throw (ex-info "Unknown contract schema" {})))
-            (let [value (json/read-json payload :key-fn identity)
-                  errors (contract-document/explain-json document definition value)]
-              (if errors (contract-document/explain-lines errors value) []))))
+    (put! g "__vis_host_contract_problems__" contract-problems)
     (put! g "__vis_host_setting_declarations__"
           (fn [specs]
             (mapv (fn [spec]
@@ -3342,7 +3344,8 @@
               (build-context "extension-package"))]
     (try (exec-in! ctx @package-python)
          (python-host/install-sync-tools! ctx
-                                         {"_vis_prepare_package_directory" package-store/prepare-directory!}
+                                         {"_vis_prepare_package_directory" package-store/prepare-directory!
+                                          "_vis_contract_problems" contract-problems}
                                          install-sync-tool-in!)
          ctx
          (catch Throwable t (discard-context! ctx) (throw t)))))
