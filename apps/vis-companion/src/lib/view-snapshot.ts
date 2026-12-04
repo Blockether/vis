@@ -58,6 +58,7 @@ export function watchViewSnapshot<Row>({ hub, sid, read, apply, observe, receive
     if (event.type === 'subscription.ready') {
       const cursor = event.tasks_seq ?? event.cursor;
       if (typeof cursor === 'number') readyCursor = Math.max(readyCursor, cursor);
+      observe?.(event);
       reload();
     } else {
       if (event.type === 'event.elided' && event.event_type === 'replay'

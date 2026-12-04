@@ -29,6 +29,59 @@ import { watchViewSnapshot } from './view-snapshot';
 /** Waits between rereads of a closed view's record: reads at 0, 0.25, 1, 3 and 8 s. */
 const RECORD_REREAD_MS = [250, 750, 2_000, 5_000];
 
+type ReadFiledRecord = (viewId: string, turnId: string | undefined, signal: AbortSignal, seq?: number) => Promise<boolean>;
+
+/** A ready frame can spend the next retry before its timer expires. */
+function filedRecordReader(sid: string, readRecord?: ReadFiledRecord) {
+  const pending = new Map<string, { retry: () => void; stop: () => void }>();
+  const readKeys = new Set<string>();
+  let controller = new AbortController();
+  return {
+    read(viewId: string, turnId: string, seq?: number) {
+      if (!readRecord) return;
+      const key = JSON.stringify([sid, viewId, turnId, seq]);
+      if (readKeys.has(key)) return;
+      const held = pending.get(key);
+      if (held) {
+        held.retry();
+        return;
+      }
+      const { signal } = controller;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let step = 0;
+      const stop = () => {
+        clearTimeout(timer);
+        timer = undefined;
+      };
+      const retry = () => {
+        if (timer === undefined) return;
+        stop();
+        void attempt();
+      };
+      const attempt = async () => {
+        const found = await readRecord(viewId, turnId, signal, seq).catch(() => false);
+        if (signal.aborted) return;
+        if (found) readKeys.add(key);
+        if (found || step === RECORD_REREAD_MS.length) pending.delete(key);
+        else timer = setTimeout(retry, RECORD_REREAD_MS[step++]);
+      };
+      pending.set(key, { retry, stop });
+      void attempt();
+    },
+    retryFailed() {
+      for (const read of pending.values()) read.retry();
+    },
+    reset() {
+      controller.abort();
+      for (const read of pending.values()) read.stop();
+      pending.clear();
+      readKeys.clear();
+      controller = new AbortController();
+    },
+  };
+}
+
+
 /** An app stays in the menu after it closes; an Activity does not. */
 function applySessionViewEvent(views: LiveViewModel[], event: SseEvent): LiveViewModel[] {
   if (event.type === VIEW_CLOSE_EVENT && views.some((view) => view.id === event.view_id && view.placement === 'attachment')) {
@@ -54,7 +107,7 @@ export function useLiveViews(
   subscriptions: SessionSubscriptionHub,
   sid: string,
   /** Read the record of a closed view; answer true once the transcript shows it. */
-  onRecordFiled?: (viewId: string, turnId: string | undefined, signal: AbortSignal, seq?: number) => Promise<boolean>,
+  onRecordFiled?: ReadFiledRecord,
   onRead?: () => void,
 ): LiveViewModel[] {
   const [picture, setPicture] = useState<{ client: GatewayClient; sid: string; views: LiveViewModel[] }>();
@@ -70,8 +123,7 @@ export function useLiveViews(
     const controller = new AbortController();
     const mounted = new Map<string, LiveViewModel['placement']>();
     const recordRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
-    const filedRecordReads = new Map<string, Promise<boolean>>();
-    let filedRecordController = new AbortController();
+    const filedRecords = filedRecordReader(sid, onRecordFiled);
     let patchTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingPatches: SseEvent[] = [];
     const flushPatches = () => {
@@ -89,13 +141,7 @@ export function useLiveViews(
     const revealRecord = (viewId: string, turnId?: string | null, seq?: number) => {
       if (!onRecordFiled || !viewId || turnId === null) return;
       if (turnId !== undefined) {
-        const key = JSON.stringify([sid, viewId, turnId, seq]);
-        if (filedRecordReads.has(key)) return;
-        const read = onRecordFiled(viewId, turnId, filedRecordController.signal, seq).catch(() => false);
-        filedRecordReads.set(key, read);
-        void read.then((found) => {
-          if (!found && filedRecordReads.get(key) === read) filedRecordReads.delete(key);
-        });
+        filedRecords.read(viewId, turnId, seq);
         return;
       }
       // A close on the gateway thread files into the running block's collector
@@ -157,13 +203,11 @@ export function useLiveViews(
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
       keepFirstRead: true,
-      onRewind: () => {
-        filedRecordController.abort();
-        filedRecordReads.clear();
-        filedRecordController = new AbortController();
-      },
+      onRewind: filedRecords.reset,
       observe: (event) => {
-        if (event.type === VIEW_CLOSE_EVENT && isLiveViewEvent(event)
+        if (event.type === 'subscription.ready') {
+          filedRecords.retryFailed();
+        } else if (event.type === VIEW_CLOSE_EVENT && isLiveViewEvent(event)
           && typeof event.view_id === 'string' && typeof event.record_turn_id === 'string') {
           revealRecord(event.view_id, event.record_turn_id, event.seq);
         }
@@ -182,8 +226,7 @@ export function useLiveViews(
     });
     return () => {
       controller.abort();
-      filedRecordController.abort();
-      filedRecordReads.clear();
+      filedRecords.reset();
       reloadRef.current = null;
       snapshot.stop();
       stopSettings();

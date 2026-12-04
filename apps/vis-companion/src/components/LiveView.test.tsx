@@ -718,7 +718,7 @@ describe('what a run says about its own layout', () => {
         return () => undefined;
       },
     } as unknown as SessionSubscriptionHub;
-    const onRecordFiled = vi.fn(async () => false);
+    const onRecordFiled = vi.fn(async () => true);
     function Probe() {
       const views = useLiveViews(client, subscriptions, 'session-1', onRecordFiled);
       return <span>{views.length}</span>;
@@ -733,6 +733,41 @@ describe('what a run says about its own layout', () => {
       act(() => receive?.({ ...close, record_turn_id: 'turn-with-record', seq: 11 }));
       await act(() => vi.advanceTimersByTimeAsync(8_000));
       expect(onRecordFiled).toHaveBeenCalledExactlyOnceWith(opened().id, 'turn-with-record', expect.any(AbortSignal), 11);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds filed-record retries and spends a scheduled retry on ready', async () => {
+    let receive: (event: SseEvent) => void = () => {};
+    const client = { liveViews: async () => [opened()] } as unknown as GatewayClient;
+    const subscriptions = {
+      subscribeSession: (_sid: string, listener: typeof receive) => { receive = listener; return () => {}; },
+    } as unknown as SessionSubscriptionHub;
+    const onRecordFiled = vi.fn(async () => false);
+    function Probe() {
+      const views = useLiveViews(client, subscriptions, 'session-1', onRecordFiled);
+      return <span>{views.length}</span>;
+    }
+    render(<Probe />);
+    await screen.findByText('1');
+    vi.useFakeTimers();
+    try {
+      const close = { type: VIEW_CLOSE_EVENT, kind: 'live', view_id: opened().id, record_turn_id: 'turn-with-record', seq: 11 };
+      await act(async () => receive(close));
+      expect(onRecordFiled).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      await act(async () => receive({ type: 'subscription.ready', cursor: 11 }));
+      expect(onRecordFiled).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(150));
+      expect(onRecordFiled).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      expect(onRecordFiled).toHaveBeenCalledTimes(3);
+      await act(() => vi.advanceTimersByTimeAsync(7_000));
+      expect(onRecordFiled).toHaveBeenCalledTimes(5);
+      await act(async () => receive({ type: 'subscription.ready', cursor: 11 }));
+      await act(() => vi.advanceTimersByTimeAsync(8_000));
+      expect(onRecordFiled).toHaveBeenCalledTimes(5);
     } finally {
       vi.useRealTimers();
     }

@@ -284,3 +284,22 @@ it('starts a new read for the same close key after a cursor rewind', async () =>
   await act(async () => subscriptions.emit(close));
   expect(filedViewTrace).toHaveBeenCalledTimes(2);
 });
+
+it('recovers a failed record read on a resume after the delivered close', async () => {
+  const subscriptions = subscriptionHub();
+  const before = { ...row, iterations: [{ ...row.iterations[0], position: 0, attachments: [] }] };
+  const recorded = [{ ...row.iterations[0], position: 0,
+    attachments: [{ ...row.iterations[0].attachments[0], view_id: 'late-view',
+      media_type: 'application/vnd.vis.live+ndjson', filename: 'Late Scan.live.ndjson' }] }];
+  const filedViewTrace = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(recorded);
+  const openingTranscript = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([before]);
+  renderSessionScreen({ client: { cachedTranscript: () => [before], filedViewTrace, openingTranscript }, subscriptions });
+  await act(async () => subscriptions.emit({type: 'view.close', kind: 'live', session_id: 's1', seq: 10,
+    view_id: 'late-view', record_turn_id: row.turn_id}));
+  expect(openingTranscript).toHaveBeenCalledOnce();
+  expect(filedViewTrace).toHaveBeenCalledOnce();
+  // The SSE transport has acknowledged frame 10. Normal resume is exclusive, so it will not send frame 10 again.
+  await act(async () => subscriptions.emit({type: 'subscription.ready', session_id: 's1', cursor: 10, tasks_seq: 10}));
+  expect(filedViewTrace).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
+});
