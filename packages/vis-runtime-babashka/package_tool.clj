@@ -12,7 +12,7 @@
 
 (def ^:private no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 (def ^:private attributes (make-array FileAttribute 0))
-(def ^:private reserved #{".git" "deps" "receipt.json" "classpath.json"})
+(def ^:private reserved #{".git" "deps" "receipt.json" "classpath.json" "prepared.json"})
 (def ^:private max-paths 256)
 (def ^:private max-files 4096)
 (def ^:private mib (* 1024 1024))
@@ -226,8 +226,13 @@
           prepared {:classpath (vec (distinct classpath))}]
       (when (> (alength (.getBytes (json/generate-string prepared) "UTF-8")) (* 64 1024))
         (fail! "package-limit" "The prepared classpath exceeds 64 KiB."))
+      ;; The legacy worker still needs absolute paths. The installer promotes each
+      ;; artifact to the same relative path in the final snapshot.
+      (spit (.toFile (confined! out out (.toPath (io/file "classpath.json"))))
+            (json/generate-string (mapv #(str (.resolve snapshot (:path %))) (:classpath prepared)))
+            :encoding "UTF-8")
       {:prepared prepared
-       :artifacts (mapv :path (filter #(= "out_dir" (:root %)) classpath))})))
+       :artifacts (into ["classpath.json"] (map :path) (filter #(= "out_dir" (:root %)) classpath))})))
 
 (defn- reply
   [operation]

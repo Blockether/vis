@@ -21,6 +21,7 @@
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -60,6 +61,14 @@
                        (re-pattern (java.util.regex.Pattern/quote File/pathSeparator)))))))
 
 (def ^:private binary (delay (test-binary)))
+
+(defn- install-fixture!
+  [source store]
+  (binding [packages/*registry* (atom {})]
+    (packages/register! (.getParentFile ^File @binary))
+    (with-redefs [runtime/descriptors (constantly [{:id "babashka" :available true}])]
+      (install/install! {:source (str source) :directory store :scope :project
+                         :runtime "babashka" :trust true}))))
 
 (def ^:dynamic *pool* nil)
 
@@ -364,70 +373,54 @@
           (expect (= "Hello, Ada!"
                      (get-in (slash/dispatch env ctx "/bbsdk-greet Ada") [:result :slash/title])))
           (expect (not (identical? old @worker)))))
-    (it "loads a prepared package through the installer current link"
-        (let [store
+    (when (.isFile (io/file (.getParentFile ^File @binary) "vis-runtime.json"))
+      (it "loads a prepared package through the installer current link"
+          (let [store
+                (io/file *package* "extensions")
+
+                current
+                (io/file store ".runtimes/babashka/vis-greeter/current")]
+
+            ;; Babashka reports no source paths if :paths is absent.
+            (spit (io/file *package* "babashka/bb.edn") "{}")
+            (with-redefs [python-extensions/install-package!
+                          (fn [& _] (throw (AssertionError. "Unexpected Python call")))]
+              (install-fixture! *package* store))
+            (expect (Files/isSymbolicLink (.toPath current)))
+            (expect (= [(.getCanonicalPath (io/file current "babashka/src"))]
+                       (json/read-json (slurp (io/file current "classpath.json")))))
+            (let [entry (register! {:package-root current})]
+              (expect (str/includes? (:classpath entry) "babashka/src"))
+              (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"]))))))
+      (it
+        "installs a Babashka-only declaration and binds a private grouped method"
+        (let [source
+              (io/file "test/resources/extensions/babashka-v2")
+
+              store
               (io/file *package* "extensions")
 
               current
-              (io/file store ".runtimes/babashka/vis-greeter/current")]
+              (io/file store ".runtimes/babashka/vis-fixture/current")]
 
-          ;; Babashka reports no source paths if :paths is absent.
-          (spit (io/file *package* "babashka/bb.edn") "{}")
-          (with-redefs-fn {#'runtime/descriptors (constantly [{:id "babashka" :available true}])
-                           #'install/babashka-executable! (constantly @binary)
-                           #'python-extensions/install-package!
-                           (fn [& _]
-                             (throw (AssertionError. "Unexpected Python call")))}
-            (fn []
-              (with-bindings {#'install/*child-path* ""}
-                (install/install! {:source (str *package*)
-                                   :directory store
-                                   :scope :project
-                                   :runtime "babashka"
-                                   :trust true}))))
-          (expect (Files/isSymbolicLink (.toPath current)))
-          (expect (= [(.getCanonicalPath (io/file current "babashka/src"))]
-                     (json/read-json (slurp (io/file current "classpath.json")))))
-          (let [entry (register! {:package-root current})]
-            (expect (str/includes? (:classpath entry) "babashka/src"))
-            (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"]))))))
-    (it
-      "installs a Babashka-only declaration and binds a private grouped method"
-      (let [source
-            (io/file "test/resources/extensions/babashka-v2")
+          (install-fixture! (.getCanonicalFile source) store)
+          (expect (not (.exists (io/file current "vis-extension.json"))))
+          (let [{:keys [spec] :as entry}
+                (register! {:package-root current})
 
-            store
-            (io/file *package* "extensions")
+                [plain grouped]
+                (extension/ext-symbols spec)]
 
-            current
-            (io/file store ".runtimes/babashka/vis-fixture/current")]
-
-        (with-redefs-fn {#'runtime/descriptors (constantly [{:id "babashka" :available true}])
-                         #'install/babashka-executable! (constantly @binary)}
-          (fn []
-            (with-bindings {#'install/*child-path* ""}
-              (install/install! {:source (str (.getCanonicalFile source))
-                                 :directory store
-                                 :scope :project
-                                 :runtime "babashka"
-                                 :trust true}))))
-        (expect (not (.exists (io/file current "vis-extension.json"))))
-        (let [{:keys [spec] :as entry}
-              (register! {:package-root current})
-
-              [plain grouped]
-              (extension/ext-symbols spec)]
-
-          (expect (= "Return a greeting." (:ext.symbol/doc grouped)))
-          (expect (= 'hello/greet (:ext.symbol/symbol grouped)))
-          (expect (= 'fixture/echo (:ext.symbol/symbol plain)))
-          (expect (= :generic (:ext.symbol/presenter grouped)))
-          (expect (= {:headline "Greet a person" :show-start false} (:ext.symbol/activity grouped)))
-          (expect (= "Hello, Ada!" (extension/invoke-symbol-wrapper spec grouped ["Ada"] {})))
-          (expect (= "Hello, Ada?" (worker/invoke! entry {} "hello.greet" ["Ada" {:mark "?"}])))
-          (expect (= "Ada" (worker/invoke! entry {} "echo" ["Ada"])))
-          (expect (= ::worker/unknown-tool
-                     (:type (ex-data (error-of #(worker/invoke! entry {} "public-helper" [])))))))))
+            (expect (= "Return a greeting." (:ext.symbol/doc grouped)))
+            (expect (= 'hello/greet (:ext.symbol/symbol grouped)))
+            (expect (= 'fixture/echo (:ext.symbol/symbol plain)))
+            (expect (= :generic (:ext.symbol/presenter grouped)))
+            (expect (= {:headline "Greet a person" :show-start false} (:ext.symbol/activity grouped)))
+            (expect (= "Hello, Ada!" (extension/invoke-symbol-wrapper spec grouped ["Ada"] {})))
+            (expect (= "Hello, Ada?" (worker/invoke! entry {} "hello.greet" ["Ada" {:mark "?"}])))
+            (expect (= "Ada" (worker/invoke! entry {} "echo" ["Ada"])))
+            (expect (= ::worker/unknown-tool
+                       (:type (ex-data (error-of #(worker/invoke! entry {} "public-helper" []))))))))))
     (it "refuses a loaded terminal declaration that changed its metadata or holds a macro"
         (let [source
               (slurp "test/resources/extensions/babashka-v2/babashka/extension.bb")

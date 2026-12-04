@@ -2,7 +2,6 @@
   "Prepare one package implementation for the gateway's selected runtime."
   (:require [babashka.http-client :as http]
             [charred.api :as json]
-            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
@@ -12,6 +11,8 @@
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.extensions :as python]
+            [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.sandbox.policy :as sandbox-policy]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
@@ -21,7 +22,6 @@
            [java.nio.file CopyOption Files LinkOption Path StandardCopyOption]
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent TimeUnit]
-           [java.util.regex Pattern]
            [java.lang ProcessBuilder$Redirect]))
 
 (set! *warn-on-reflection* true)
@@ -177,15 +177,16 @@
 
 (defn- copy-tree!
   ([source target] (copy-tree! source target [0 0]))
-  ([^Path source ^Path target size]
+  ([source target size] (copy-tree! source target size (* 64 1024 1024)))
+  ([^Path source ^Path target size max-bytes]
     (with-open [entries (Files/walk source (make-array java.nio.file.FileVisitOption 0))]
       (reduce (fn [[n bytes] ^Path path]
                 (let [directory? (Files/isDirectory path no-follow)
                       _ (when-not (or directory? (Files/isRegularFile path no-follow))
-                          (fail! "Babashka package files must not be links or special files."))
+                          (fail! "Package files must not be links or special files."))
                       next-bytes (+ (long bytes) (if directory? 0 (Files/size path)))]
-                  (when (or (>= (long n) 4096) (> next-bytes (* 64 1024 1024)))
-                    (fail! "The Babashka implementation exceeds 4096 entries or 64 MiB."))
+                  (when (or (>= (long n) 4096) (> next-bytes max-bytes))
+                    (fail! "The package files exceed the entry or size limit."))
                   (let [out (.resolve target (.relativize source path))]
                     (if directory?
                       (Files/createDirectory out attributes)
@@ -198,89 +199,12 @@
   [^Path from ^Path to]
   (Files/move from to (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING])))
 
-(defn- babashka-executable!
-  ^File []
-  (let [adapter (runtime/adapter {:runtime-id "babashka"})
-        ;; Admission already checked availability. The installed adapter returns its verified directory.
-        directory (runtime/install! adapter nil)
-        file (io/file directory (if (= File/separator "\\") "bb.exe" "bb"))]
-    (when-not (.canExecute file) (fail! "The installed Babashka executable is not available."))
-    file))
-
-(defn- cache-roots
-  []
-  (mapv #(.toPath (.getCanonicalFile (io/file (System/getProperty "user.home") %)))
-        [".m2/repository" ".gitlibs/libs"]))
-
-(defn- vendor-classpath!
-  [^Path snapshot classpath]
-  (let [entries (if (str/blank? classpath) [] (distinct (str/split classpath (re-pattern (Pattern/quote File/pathSeparator)))))
-        total (volatile! 0)
-        roots (cache-roots)
-        dependencies (.resolve snapshot "deps")]
-    (when (> (count entries) 256) (fail! "The package has more than 256 classpath entries."))
-    (into []
-          (keep-indexed
-            (fn [index entry]
-              (let [source (.toPath (.getCanonicalFile (io/file entry)))]
-                (cond
-                  (.startsWith source snapshot)
-                  (when (Files/exists source no-follow) (str source))
-
-                  (not-any? #(.startsWith source ^Path %) roots)
-                  (fail! "A Babashka dependency is outside the package or the Maven and Git caches.")
-
-                  :else
-                  (let [directory? (Files/isDirectory source no-follow)
-                        target (.resolve dependencies (str index (when-not directory? ".jar")))]
-                    (when-not (or directory? (and (str/ends-with? (str source) ".jar")
-                                                  (Files/isRegularFile source no-follow)))
-                      (fail! "A Babashka dependency is not a classpath directory or a JAR."))
-                    (Files/createDirectories dependencies attributes)
-                    (let [size (if directory?
-                                 (second (copy-tree! source target))
-                                 (let [size (Files/size source)]
-                                   (when (> size (* 256 1024 1024)) (fail! "A Babashka dependency exceeds 256 MiB."))
-                                   (copy-file! source target)
-                                   size))]
-                      (when (> (vswap! total + size) (* 256 1024 1024))
-                        (fail! "The Babashka package dependencies exceed 256 MiB.")))
-                    (str target))))))
-          entries)))
-
-(defn- bb-settings
-  [^Path config]
-  (edn/read-string (slurp (.toFile config) :encoding "UTF-8")))
-
-(defn- prepare-babashka!
-  [^Path snapshot ^Path stage]
-  (let [config (.resolve snapshot "babashka/bb.edn")
-        settings (bb-settings config)
-        exe (babashka-executable!)
-        command [(.getAbsolutePath exe) "--config" (str config)]
-        cwd (.toFile (.getParent config))
-        exported (.resolve stage "classpath.json")]
-    (run-command! (conj command "prepare") cwd {}
-                  "Babashka could not prepare the package dependencies." false)
-    (run-command! (into command ["-e" (str "(do (require 'babashka.classpath 'cheshire.core)"
-                                           " (spit (System/getenv \"VIS_PACKAGE_CLASSPATH_JSON\")"
-                                           " (cheshire.core/generate-string (babashka.classpath/get-classpath))))")])
-                  cwd {"VIS_PACKAGE_CLASSPATH_JSON" (str exported)}
-                  "Babashka could not report the prepared classpath." false)
-    (let [classpath (try
-                      (when (and (Files/isRegularFile exported no-follow) (<= (Files/size exported) (* 256 1024)))
-                        {:value (json/read-json (slurp (.toFile exported) :encoding "UTF-8"))})
-                      (catch Exception _ nil))]
-      (when-not (and classpath (or (nil? (:value classpath)) (string? (:value classpath))))
-        (fail! "Babashka returned invalid classpath data."))
-      (let [paths (vendor-classpath! snapshot (:value classpath))
-            default-src (.resolve snapshot "babashka/src")
-            paths (cond-> paths
-                    (and (nil? (:paths settings)) (Files/isDirectory default-src no-follow)
-                         (not (some #{(str default-src)} paths)))
-                    (conj (str default-src)))]
-        (spit (.toFile (.resolve snapshot "classpath.json"))
-              (wire/json-str paths) :encoding "UTF-8")))))
+(defn- runtime-package!
+  [id]
+  (or (packages/descriptor id)
+      (when-let [adapter (runtime/adapter {:runtime-id id})]
+        (packages/register! (runtime/install! adapter nil)))
+      (fail! "Install the runtime package first.")))
 
 (defn- ensure-directory!
   ^File [^File parent name]
@@ -326,98 +250,113 @@
     (Files/createSymbolicLink link version attributes)
     (move! link destination)))
 
+(def ^:private host-paths #{".git" "receipt.json" "prepared.json"})
+
 (defn- snapshot-private-path?
   [name]
-  (contains? #{".git" "deps" "receipt.json" "classpath.json"} (str/lower-case name)))
+  (contains? (into host-paths ["deps" "classpath.json"]) (str/lower-case name)))
 
-(defn- classpath-source!
-  ^Path [^Path root ^Path base ^String entry]
-  (let [path (.toPath (io/file entry))
-        error (str "Babashka classpath path " (wire/json-str entry))]
-    (when (or (.getRoot path) (str/includes? entry File/pathSeparator))
-      (fail! (str error " must be relative to babashka/ and inside the package root.")))
-    (let [source (reduce (fn [^Path parent ^Path part]
-                           (let [path (.normalize (.resolve parent part))]
-                             (when-not (.startsWith path root)
-                               (fail! (str error " leaves the package root.")))
-                             (when (Files/isSymbolicLink path)
-                               (fail! (str error " uses a symbolic link. Use a package file or directory.")))
-                             path))
-                         base path)
-          relative (.relativize root source)]
-      (when (snapshot-private-path? (str (.getName relative 0)))
-        (fail! (str error " uses a reserved package path.")))
-      (when-not (or (Files/isDirectory source no-follow) (Files/isRegularFile source no-follow))
-        (fail! (str error " does not name a package file or directory.")))
+(defn- confined-source!
+  ^Path [^Path root ^String entry reserved?]
+  (when-not (and (document/valid? "runtime-package" "relative_path" entry) (not= "." entry))
+    (fail! "Use a relative path inside the package."))
+  (let [path (.normalize (.toPath (io/file entry)))]
+    (when (or (str/blank? (str path)) (reserved? (str (.getName path 0))))
+      (fail! "The package tool selected a reserved path."))
+    (let [^Path source (reduce (fn [^Path parent ^Path part]
+                           (let [child (.resolve parent part)]
+                             (when (Files/isSymbolicLink child)
+                               (fail! "The package path uses a symbolic link."))
+                             child))
+                         root path)]
+      (when-not (and (.startsWith source root)
+                     (or (Files/isDirectory source no-follow) (Files/isRegularFile source no-follow)))
+        (fail! "The package path must name a file or directory inside the package."))
       source)))
 
 (defn- stage-package-paths!
-  [^Path root ^Path prepared paths size]
-  (let [copy-paths!
-        (fn [paths]
-          (reduce (fn [size ^Path path]
-                    (when (.startsWith prepared path)
-                      (fail! "A Babashka classpath directory contains the install directory."))
-                    (let [target (.resolve prepared (.relativize root path))]
-                      (Files/createDirectories (.getParent target) attributes)
-                      (copy-tree! path target size)))
-                  size paths))
-        copied #{(.resolve root "babashka") (.resolve root "vis-extension.json")}]
-    ;; Overlapping classpath and skill directories need only one copy.
-    (if (some #{root} paths)
-      (with-open [children (Files/list root)]
-        (copy-paths! (remove #(or (copied %) (snapshot-private-path? (str (.getFileName ^Path %))))
-                             (iterator-seq (.iterator children)))))
-      (copy-paths! (reduce (fn [parents ^Path path]
-                             (cond-> parents
-                               (not-any? #(.startsWith path ^Path %) (concat copied parents)) (conj path)))
-                           [] (sort-by #(.getNameCount ^Path %) paths))))))
+  [^Path root ^Path destination paths copied max-bytes initial-size]
+  (let [selected (reduce (fn [parents ^Path path]
+                           (cond-> parents
+                             (not-any? #(.startsWith path ^Path %) (concat copied parents)) (conj path)))
+                         [] (sort-by #(.getNameCount ^Path %) paths))]
+    (reduce (fn [size ^Path path]
+              (when (.startsWith destination path)
+                (fail! "A package path contains the install directory."))
+              (let [target (.resolve destination (.relativize root path))]
+                (Files/createDirectories (.getParent target) attributes)
+                (copy-tree! path target size max-bytes)))
+            initial-size selected)))
 
 (defn- skill-source!
-  ^Path [^File project skill]
+  ^Path [^File project ^Path runtime-root skill]
   (let [path (if (string? skill) skill (get skill "path"))
-        top (first (str/split path #"/"))]
-    (when (or (snapshot-private-path? top) (#{"babashka" "vis-extension.json"} (str/lower-case top)))
+        top (str/lower-case (first (str/split path #"/")))]
+    (when (or (snapshot-private-path? top)
+              (= "vis-extension.json" top)
+              (= (str/lower-case (str (.getFileName runtime-root))) top))
       (fail! "Put shared skills in a separate directory, such as skills/."))
     (.toPath (.getParentFile (implementation/regular-file! project (str path "/SKILL.md")
                                                            "A skill needs a regular SKILL.md file.")))))
 
-(defn- stage-babashka!
-  [^Path stage ^Path snapshot ^File project ^File entry receipt source]
+(defn- package-tool!
+  [id operation request options]
+  (let [reply (packages/tool! id operation request options)]
+    (when-not (document/valid? "runtime-protocol" (str (name operation) "_reply") reply)
+      (fail! "The package tool returned an invalid reply."))
+    reply))
+
+(defn- stage-package!
+  [id ^Path stage ^Path snapshot ^File project ^File entry receipt source request]
   (let [{:keys [contract json?]} source
         prepared (.resolve stage "snapshot")
         base (.toPath (.getParentFile entry))
-        root (.toPath project)]
+        root (.toPath project)
+        manifest (.resolve root "vis-extension.json")
+        reply (package-tool! id :files (assoc request "root" (str root)) {:read [root]})
+        files (mapv #(confined-source! root % snapshot-private-path?) (get reply "paths"))]
     (Files/createDirectory prepared attributes)
     (when json?
-      (io/copy (implementation/regular-file! project "vis-extension.json"
-                                             "Add a regular vis-extension.json file to the project.")
-               (.toFile (.resolve prepared "vis-extension.json"))))
-    (let [size (copy-tree! base (.resolve prepared "babashka"))
-          settings (bb-settings (.resolve prepared "babashka/bb.edn"))
-          paths (:paths settings)]
-      (when-not (and (map? settings)
-                     (or (nil? paths) (and (sequential? paths) (every? string? paths))))
-        (fail! "Use a list of path strings in Babashka bb.edn :paths."))
-      (when (> (count paths) 256)
-        (fail! "The package has more than 256 classpath entries."))
-      (when-not (= (select-keys source [:contract :json?]) (implementation/source! (.toFile prepared)))
-        (fail! "The declaration changed during install. Install the package again."))
-      (stage-package-paths!
-        root prepared
-        (into (mapv #(classpath-source! root base %) paths)
-              (map #(skill-source! project %) (get contract "skills")))
-        size))
+      (copy-file! (.toPath (implementation/regular-file! project "vis-extension.json"
+                                                         "Add a regular vis-extension.json file to the project."))
+                  (.resolve prepared "vis-extension.json")))
+    (stage-package-paths! root prepared
+                          (into files (map #(skill-source! project base %) (get contract "skills")))
+                          #{manifest} (* 64 1024 1024) [0 0])
+    (when-not (= (select-keys source [:contract :json?]) (implementation/source! (.toFile prepared)))
+      (fail! "The declaration changed during install. Install the package again."))
     (spit (.toFile (.resolve prepared "receipt.json")) (wire/json-str receipt) :encoding "UTF-8")
     (move! prepared snapshot)))
 
+(defn- prepare-package!
+  [id descriptor ^Path snapshot ^Path stage request trusted?]
+  (let [out (Files/createDirectory (.resolve stage "out") attributes)
+        cache (Files/createDirectory (.resolve stage "cache") attributes)
+        jdk (first (sandbox-policy/java-read-roots))
+        reply (package-tool! id :prepare
+                             (assoc request "snapshot" (str snapshot) "out_dir" (str out) "cache_dir" (str cache))
+                             (cond-> {:read [snapshot] :write [out cache]
+                                      ;; Keep the existing, explicitly trusted install policy until
+                                      ;; the package tool can use a policy proxy.
+                                      :network? (and (true? trusted?)
+                                                     (contains? #{"proxy" "policy"}
+                                                                (get-in descriptor ["sandbox" "network" "prepare"])))}
+                               jdk (assoc :read [snapshot jdk] :extra-environment {"JAVA_HOME" jdk})))
+        payload (wire/json-str (get reply "prepared"))
+        reserve? #(contains? host-paths (str/lower-case %))
+        artifacts (mapv #(confined-source! out % reserve?) (get reply "artifacts"))]
+    (when (> (alength (.getBytes payload StandardCharsets/UTF_8)) (* 64 1024))
+      (fail! "The prepared package data exceeds 64 KiB."))
+    (stage-package-paths! out snapshot artifacts #{} (* 256 1024 1024) [0 0])
+    (spit (.toFile (.resolve snapshot "prepared.json")) payload :encoding "UTF-8")))
+
 (defn- install-babashka!
-  [^File destination {:keys [contract entry] :as source} ^File project repository folder revision
-   {:keys [plan managed expected]}]
+  [id ^File destination {:keys [contract entry implementation] :as source} ^File project repository folder revision
+   {:keys [plan managed expected trusted?]}]
   (let [{:strs [name version]} contract
         _ (when-not (re-matches release-pattern version)
             (fail! "Use a Babashka package version such as 1.2.0 or 1.2.0rc1."))
-        scope (-> destination (ensure-directory! ".runtimes") (ensure-directory! "babashka"))
+        scope (-> destination (ensure-directory! ".runtimes") (ensure-directory! id))
         package (ensure-directory! scope name)
         package-path (.toPath package)
         current (.resolve package-path "current")
@@ -457,12 +396,17 @@
                           created? (volatile! false)]
                       (try
                         (when-not existing?
-                          (stage-babashka! stage snapshot project entry receipt source)
-                          (vreset! created? true)
-                          ;; Prepare at the final path. Babashka can cache absolute dependency paths.
-                          (prepare-babashka! snapshot stage))
-                        (when (and existing? (not (Files/isRegularFile (.resolve snapshot "classpath.json") no-follow)))
-                          (fail! "The installed snapshot has no prepared classpath."))
+                          (let [descriptor (runtime-package! id)
+                                request {"implementation" (if (map? implementation)
+                                                               (str (get implementation "entry") "#" (get implementation "ns"))
+                                                               implementation)}]
+                            (stage-package! id stage snapshot project entry receipt source request)
+                            (vreset! created? true)
+                            (prepare-package! id descriptor snapshot stage request trusted?)))
+                        (when (and existing?
+                                   (not-any? #(Files/isRegularFile (.resolve snapshot ^String %) no-follow)
+                                             ["prepared.json" "classpath.json"]))
+                          (fail! "The installed snapshot has no prepared data."))
                         (when (not= previous (.getFileName snapshot))
                           (point! stage current (.getFileName snapshot))
                           (vreset! changed? true))
@@ -540,8 +484,8 @@
                                              :project (= scope :project) :revision commit
                                              :subdirectory (if repository folder "")})
           "babashka" (do (package-store/prepare-directory! destination)
-                         (install-babashka! destination selected project repository folder commit
-                                            {:plan plan :managed managed :expected expected}))))
+                         (install-babashka! runtime destination selected project repository folder commit
+                                            {:plan plan :managed managed :expected expected :trusted? trust}))))
       (finally (when temporary (delete-tree! temporary))))))
 
 (defn- babashka-store

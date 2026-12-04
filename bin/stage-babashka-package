@@ -30,4 +30,5 @@ else
 fi
 chmod 0755 "$scratch/package/$exe"
 cp "$root/worker.clj" "$root/vis.clj" "$root/bb.edn" "$scratch/package/"
-COPYFILE_DISABLE=1 tar -C "$scratch/package" -czf "$output" "$exe" LICENSE worker.clj vis.clj bb.edn
+cp "$root/vis-runtime.json" "$root/package_tool.clj" "$scratch/package/"
+COPYFILE_DISABLE=1 tar -C "$scratch/package" -czf "$output" "$exe" LICENSE worker.clj vis.clj bb.edn vis-runtime.json package_tool.clj

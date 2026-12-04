@@ -302,12 +302,12 @@
 (defn- close-pipe! [^Closeable stream] (try (.close stream) (catch IOException _ nil)))
 
 (defn- run-tool!
-  [argv dir policy ^bytes request timeout limit id operation]
+  [argv dir policy environment ^bytes request timeout limit id operation]
   (let [started
         (System/nanoTime)
 
         ^Process process
-        (try (jail/spawn! argv dir policy)
+        (try (jail/spawn! argv dir policy {:extra-environment environment})
              (catch Exception e
                (throw
                  (ex-info
@@ -369,8 +369,9 @@
 
 (defn tool!
   "Run `operation` with a JSON request map. Options: :read, :write, :network?, :placeholders,
+    :extra-environment adds trusted host-owned variables to the scrubbed environment.
    :timeout-ms (120000), and :max-output-bytes (1048576). Return the reply with string keys."
-  [id operation request {:keys [read write network? placeholders timeout-ms max-output-bytes]}]
+  [id operation request {:keys [read write network? placeholders extra-environment timeout-ms max-output-bytes]}]
   (let [{:keys [runtime-dir] :as verified}
         (or (descriptor id) (refuse! (str "Register runtime " id " first.")))
 
@@ -404,7 +405,7 @@
           (.getBytes (str (wire/json-str request) "\n") StandardCharsets/UTF_8)
 
           {:keys [stdout exit]}
-          (run-tool! argv runtime-dir policy bytes timeout limit id operation)
+          (run-tool! argv runtime-dir policy extra-environment bytes timeout limit id operation)
 
           reply
           (read-object! stdout

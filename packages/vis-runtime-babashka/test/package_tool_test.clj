@@ -94,7 +94,7 @@
             snapshot (:snapshot request)]
         (fs/create-dir (fs/path snapshot "shared"))
         (let [before (set (fs/glob snapshot "**"))]
-          (expect (= {:ok true :artifacts []
+          (expect (= {:ok true :artifacts ["classpath.json"]
                       :prepared {:classpath [{:root "snapshot" :path "shared"}
                                              {:root "snapshot" :path "babashka/src"}]}}
                      (tool! "prepare" request)))
@@ -111,10 +111,12 @@
             (prepare-request! *root* "{:paths [\"src\"] :deps {fixture/fixture {:mvn/version \"1.0\"}}}")
             jar (cache-jar! cache_dir)
             reply (tool! "prepare" request)]
-        (expect (= {:ok true :artifacts ["deps/1.jar"]
+        (expect (= {:ok true :artifacts ["classpath.json" "deps/1.jar"]
                     :prepared {:classpath [{:root "snapshot" :path "babashka/src"}
                                            {:root "out_dir" :path "deps/1.jar"}]}}
                    reply))
+        (expect (= (mapv #(str (fs/canonicalize (fs/path (:snapshot request) %))) ["babashka/src" "deps/1.jar"])
+                   (json/parse-string (slurp (fs/file out_dir "classpath.json")))))
         (expect (= (seq (fs/read-all-bytes jar))
                    (seq (fs/read-all-bytes (fs/path out_dir "deps/1.jar")))))))
 

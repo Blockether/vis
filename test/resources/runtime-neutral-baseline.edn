@@ -1,4 +1,4 @@
-{:total 1722
+{:total 1688
  :runtime-files
  ["src/com/blockether/vis/internal/extension/babashka_callbacks.clj"
   "src/com/blockether/vis/internal/extension/babashka_declaration.clj"
@@ -87,7 +87,7 @@
   "src/com/blockether/vis/internal/extension/client.clj" 2
   "src/com/blockether/vis/internal/extension/core.clj" 96
   "src/com/blockether/vis/internal/extension/implementation.clj" 8
-  "src/com/blockether/vis/internal/extension/install.clj" 87
+  "src/com/blockether/vis/internal/extension/install.clj" 53
   "src/com/blockether/vis/internal/extension/manifest.clj" 2
   "src/com/blockether/vis/internal/extension/provider_callbacks.clj" 15
   "src/com/blockether/vis/internal/extension/registry.clj" 12

@@ -52,8 +52,14 @@
   (let [exe
         (executable-name)
 
-        wanted
+        required
         {exe (* 128 1024 1024) "worker.clj" 65536 "vis.clj" 65536 "bb.edn" 4096 "LICENSE" 65536}
+
+        tool-files
+        {"vis-runtime.json" 65536 "package_tool.clj" 65536}
+
+        wanted
+        (merge required tool-files)
 
         dir
         (.toFile (Files/createTempDirectory "vis-babashka-" (make-array FileAttribute 0)))]
@@ -73,7 +79,7 @@
                  (with-open [out (io/output-stream (io/file dir name))]
                    (.transferTo in out))
                  (recur (conj seen name)))
-               (when-not (= seen (set (keys wanted)))
+               (when-not (or (= seen (set (keys required))) (= seen (set (keys wanted))))
                  (throw (ex-info "The Babashka package is incomplete." {}))))))
          (when-not (.setExecutable (io/file dir exe) true true)
            (throw (ex-info "Cannot make Babashka executable." {})))

@@ -7,8 +7,10 @@
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.python.extensions :as python]
+            [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.runtime :as runtime]
-            [lazytest.core :refer [defdescribe expect it]])
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import [java.io File]
            [java.nio.file Files Path]
            [java.nio.file.attribute FileAttribute]))
@@ -39,6 +41,19 @@
 
 (defn- request [source directory]
   {:source (.getPath ^File source) :directory directory :scope :project :runtime "babashka" :trust true})
+
+(defn- package-archive ^File []
+  (let [os ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
+        arch ({"aarch64" "arm64" "amd64" "x64"} (System/getProperty "os.arch"))]
+    (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))))
+
+(set-ns-context! [(around-each [run] (binding [packages/*registry* (atom {})] (run)))])
+
+(defn- fake-package-tool [on-prepare]
+  (fn [_ op request _]
+    (case op
+      :files {"ok" true "paths" ["babashka"]}
+      :prepare (do (on-prepare request) {"ok" true "prepared" {} "artifacts" []}))))
 
 (defdescribe extension-install
   (it "selects the requested implementation from the contract"
@@ -92,106 +107,90 @@
                 (expect (= (.getCanonicalPath source) path))
                 (expect (= (.getCanonicalPath target) (:directory opts)))
                 (expect (not (contains? opts :runtime)))))))))
-  (it "refuses classpath paths that leave the package before it runs Babashka"
+  (when (.isFile (package-archive))
+    (it "refuses paths that leave the package during the confined files operation"
+        (with-test-directory
+          (fn [directory]
+            (let [source (copy-greeter! (io/file directory "source"))
+                  target (io/file directory "extensions")
+                  outside (doto (io/file directory "outside") .mkdir)
+                  shared (io/file source "shared")
+                  adapter (runtime/new-variant babashka/adapter nil)]
+              (runtime/install! adapter {:archive (package-archive)})
+              (Files/createSymbolicLink (.toPath shared) (.toPath outside) attributes)
+              (binding [runtime/*adapters* (atom {"babashka" adapter})]
+                (doseq [[path reason] [["../../outside" "leaves its root"]
+                                       ["../shared/nested" "uses a symbolic link"]
+                                       [(.getAbsolutePath outside) "relative to babashka/"]]]
+                  (spit (io/file source "babashka/bb.edn") (pr-str {:paths ["src" path]}))
+                  (expect (str/includes? (message #(install/install! (request source target))) reason)))
+                (expect (empty? (install/installed "babashka" target))))))))
+    (it "installs Greeter with shared paths and keeps the old pointer if preparation fails"
+        (with-test-directory
+          (fn [directory]
+            (let [root (.getCanonicalFile ^File directory)
+                  source (copy-greeter! (io/file root "source"))
+                  target (io/file root "extensions")
+                  scope (io/file target ".runtimes/babashka/vis-greeter")
+                  pointer (.toPath (io/file scope "current"))
+                  adapter (runtime/new-variant babashka/adapter nil)
+                  ignore (io/file target ".gitignore")
+                  expected-ignore "/local-data\n# Installed packages and private installer state.\n/*/\n/.*\n"]
+              (runtime/install! adapter {:archive (package-archive)})
+              (io/make-parents ignore)
+              (spit ignore "/local-data")
+              (io/make-parents (io/file source "shared/message.txt"))
+              (spit (io/file source "shared/message.txt") "Shared message.")
+              (spit (io/file source "babashka/bb.edn") "{:paths [\"src\" \"../shared\"]}")
+              (binding [runtime/*adapters* (atom {"babashka" adapter})]
+                (with-redefs [python/install-package! (fn [& _] (throw (AssertionError. "Unexpected Python call")))]
+                  (expect (= "1.0.0" (get (install/install! (request source target)) "version")))
+                  (expect (= expected-ignore (slurp ignore)))
+                  (expect (Files/isSymbolicLink pointer))
+                  (expect (not (.exists (io/file scope "current/extension.py"))))
+                  (expect (= "Shared message." (slurp (io/file scope "current/shared/message.txt"))))
+                  (expect (= {"classpath" [{"root" "snapshot" "path" "babashka/src"}
+                                           {"root" "snapshot" "path" "shared"}]}
+                             (json/read-json (slurp (io/file scope "current/prepared.json")))))
+                  (expect (= (mapv #(.getCanonicalPath (io/file scope "current" %)) ["babashka/src" "shared"])
+                             (json/read-json (slurp (io/file scope "current/classpath.json"))))))
+                (edit-contract! source #(assoc % "version" "1.1.0"))
+                (let [tool! packages/tool!]
+                  (with-redefs [packages/tool! (fn [id op request options]
+                                                (if (= :prepare op)
+                                                  (implementation/refuse! "Could not prepare." {})
+                                                  (tool! id op request options)))]
+                    (expect (= "Could not prepare." (message #(install/install! (request source target)))))))
+                (expect (= "1.0.0" (str (Files/readSymbolicLink pointer))))
+                (expect (not (.exists (io/file scope "1.1.0"))))
+                (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
+                (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))
+  (it "stores opaque prepared data and refuses a linked artifact"
       (with-test-directory
         (fn [directory]
           (let [source (copy-greeter! (io/file directory "source"))
                 target (io/file directory "extensions")
-                outside (doto (io/file directory "outside") .mkdir)
-                shared (io/file source "shared")]
-            (Files/createSymbolicLink (.toPath shared) (.toPath outside) attributes)
-            (with-redefs-fn {#'runtime/descriptors (runtimes "babashka")
-                             #'install/babashka-executable! (fn [] (throw (AssertionError. "Unexpected Babashka call")))}
-              (fn []
-                (doseq [[path reason] [["../../outside" "leaves the package root"]
-                                       ["../shared/nested" "uses a symbolic link"]
-                                       [(.getAbsolutePath outside) "must be relative"]]]
-                  (spit (io/file source "babashka/bb.edn") (pr-str {:paths ["src" path]}))
-                  (expect (str/includes? (message #(install/install! (request source target)))
-                                         (str "Babashka classpath path " (wire/json-str path) " " reason))))
-                (expect (empty? (install/installed "babashka" target)))))))))
-  (it "installs Greeter without Python and keeps the old pointer until preparation succeeds"
-      (with-test-directory
-        (fn [directory]
-          (let [root (.getCanonicalFile ^File directory)
-                source (copy-greeter! (io/file root "source"))
-                target (io/file root "extensions")
-                no-path (doto (io/file root "empty-path") .mkdir)
-                scope (io/file target ".runtimes/babashka/vis-greeter")
-                pointer (.toPath (io/file scope "current"))
-                executable (io/file root "bb")
-                prepare (atom [])
-                real-run @#'install/run-command!
-                ignore (io/file target ".gitignore")
-                expected-ignore "/local-data\n# Installed packages and private installer state.\n/*/\n/.*\n"]
-            (io/make-parents ignore)
-            (spit ignore "/local-data")
-            ;; The fixture child checks its own PATH, the config argument, and the command.
-            (let [script (str "#!/bin/sh\n"
-                              "if command -v python >/dev/null || command -v python3 >/dev/null; then exit 90; fi\n"
-                              "[ \"$1\" = --config ] && [ -f \"$2\" ] || exit 91\n"
-                              "case \"$3\" in\n"
-                              "  prepare) exit 0;;\n"
-                              "  -e) printf '\"%s/src\"' \"$PWD\" > \"$VIS_PACKAGE_CLASSPATH_JSON\";;\n"
-                              "  *) exit 92;;\n"
-                              "esac\n")]
-              (spit executable script))
-            (.setExecutable executable true)
-            (with-redefs-fn {#'runtime/descriptors (runtimes "babashka")
-                             #'python/install-package! (fn [& _] (throw (AssertionError. "Python is not available")))
-                             #'install/babashka-executable! (constantly executable)
-                             #'install/run-command!
-                             (fn [args & more]
-                               (when (= "prepare" (last args))
-                                 (swap! prepare conj (when (Files/isSymbolicLink pointer)
-                                                       (str (Files/readSymbolicLink pointer)))))
-                               (apply real-run args more))}
-              (fn []
-                (with-bindings {#'install/*child-path* (.getPath no-path)}
-                  (let [script (slurp executable)
-                        first-install (install/install! (request source target))]
-                    (expect (= "1.0.0" (get first-install "version")))
-                    (expect (= expected-ignore (slurp ignore)))
-                    (expect (Files/isSymbolicLink pointer))
-                    (expect (.isFile (io/file scope "current/babashka/src/vis_greeter/core.clj")))
-                    (expect (not (.exists (io/file scope "current/extension.py"))))
-                    (expect (= [(.getCanonicalPath (io/file scope "current/babashka/src"))]
-                               (json/read-json (slurp (io/file scope "current/classpath.json")))))
-                  (edit-contract! source #(assoc % "version" "1.1.0"))
-                  (spit executable "#!/bin/sh\nexit 1\n")
-                  (expect (str/includes? (message #(install/install! (request source target))) "could not prepare"))
-                  (expect (= "1.0.0" (str (Files/readSymbolicLink pointer))))
-                  (expect (not (.exists (io/file scope "1.1.0"))))
-                  (spit executable script)
-                  (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
-                  (expect (= [nil "1.0.0" "1.0.0"] @prepare))
-                  (expect (= expected-ignore (slurp ignore)))
-                  (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))))
-  (it "copies cache dependencies and keeps only absolute package paths in the classpath"
-      (with-test-directory
-        (fn [directory]
-          (let [root (.getCanonicalFile ^File directory)
-                snapshot (doto (io/file root "snapshot") .mkdir)
-                sources (doto (io/file snapshot "src") .mkdir)
-                cache (doto (io/file root "cache") .mkdir)
-                git-src (doto (io/file cache "git-src") .mkdir)
-                jar (io/file cache "test.jar")
-                outside (io/file root "outside.jar")]
-            (spit jar "jar bytes")
-            (spit outside "not a dependency")
-            (spit (io/file git-src "source.clj") "(ns source)")
-            (with-redefs-fn {#'install/cache-roots (constantly [(.toPath cache)])}
-              (fn []
-                (let [[src copied-jar copied-git]
-                      (#'install/vendor-classpath! (.toPath snapshot)
-                        (str/join File/pathSeparator (map str [sources jar git-src jar])))]
-                  (expect (= (str sources) src))
-                  (expect (= "jar bytes" (slurp copied-jar)))
-                  (expect (= "(ns source)" (slurp (io/file copied-git "source.clj"))))
-                  (expect (every? #(.startsWith (.toPath (io/file %)) (.toPath snapshot))
-                                  [src copied-jar copied-git]))
-                  (expect (str/includes? (message #(#'install/vendor-classpath! (.toPath snapshot) (str outside)))
-                                         "outside the package")))))))))
+                outside (io/file directory "outside")
+                link? (atom true)
+                data {"other" [true nil 3]}]
+            (spit outside "Do not copy this.")
+            (with-redefs [runtime/descriptors (runtimes "babashka")
+                          packages/descriptor (constantly {})
+                          packages/tool! (fn [_ op {:strs [out_dir]} _]
+                                           (case op
+                                             :files {"ok" true "paths" ["babashka"]}
+                                             :prepare
+                                             (let [artifact (io/file out_dir "artifact")]
+                                               (if @link?
+                                                 (Files/createSymbolicLink (.toPath artifact) (.toPath outside) attributes)
+                                                 (spit artifact "Artifact."))
+                                               {"ok" true "prepared" data "artifacts" ["artifact"]})))]
+              (expect (str/includes? (message #(install/install! (request source target))) "symbolic link"))
+              (expect (empty? (install/installed "babashka" target)))
+              (reset! link? false)
+              (let [snapshot (get (install/install! (request source target)) "path")]
+                (expect (= data (json/read-json (slurp (io/file snapshot "prepared.json")))))
+                (expect (= "Artifact." (slurp (io/file snapshot "artifact"))))))))))
   (it "saves one runtime-independent declaration and changes only the Babashka link on sync or removal"
       (with-test-directory
         (fn [directory]
@@ -216,9 +215,9 @@
                              #'config/prepare-extension-save identity
                              #'config/save-extension-declaration! (fn [& args] (apply @save! args))
                              #'config/extension-package-scopes (fn [] [{:scope "project" :directory target :packages @specs}])
-                             #'install/prepare-babashka! (fn [^Path snapshot _]
-                                                          (swap! prepare conj (str (.getFileName snapshot)))
-                                                          (spit (.toFile (.resolve snapshot "classpath.json")) "[]"))}
+                             #'packages/descriptor (constantly {})
+                             #'packages/tool! (fake-package-tool (fn [{:strs [snapshot]}]
+                                                                   (swap! prepare conj (.getName (io/file snapshot)))))}
               (fn []
                 (let [result (install/install! (assoc opts :save true))]
                   (expect (= "vis.yml" (get result "saved_config")))
@@ -266,8 +265,8 @@
                                                    (swap! requests conj revision)
                                                    (when (= revision next-sha)
                                                      (edit-contract! path #(assoc % "version" "1.1.0"))))
-                             #'install/prepare-babashka! (fn [^Path snapshot _]
-                                                          (spit (.toFile (.resolve snapshot "classpath.json")) "[]"))}
+                             #'packages/descriptor (constantly {})
+                             #'packages/tool! (fake-package-tool (constantly nil))}
               (fn []
                 (install/install! (assoc options :source repository :runtime "babashka" :revision sha))
                 (expect (true? (get (install/versions-babashka repository options) "update_available")))
