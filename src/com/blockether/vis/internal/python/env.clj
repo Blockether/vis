@@ -477,12 +477,16 @@
                 "', {}).setdefault(__vis_k__, __vis_v__)\n" "del __vis_k__, __vis_v__"))))
 
 (defn- update-json!
-  "Overwrite `m`'s keys in the guest dict `dict-name` — the seeding twin for
-   metadata that ARRIVES LATE and must win, like a tool's doc after its binding."
-  [session ^String dict-name m]
-  (when (seq m)
-    (exec! session
-           (str "globals().setdefault('" dict-name "', {}).update(" (py-json-literal m) ")"))))
+  "Overwrite keys in the guest metadata tables. Send one command for all nonempty tables."
+  ([session dict-name m]
+   (update-json! session [[dict-name m]]))
+  ([session tables]
+   (let [updates (keep (fn [[dict-name m]]
+                         (when (seq m)
+                           (str "globals().setdefault('" dict-name "', {}).update(" (py-json-literal m) ")")))
+                       tables)]
+     (when (seq updates)
+       (exec! session (str/join "\n" updates))))))
 
 (defn- keywordize-facts
   "The guest's JSON-keyed facts map with keyword keys, and its `:names` as strings."
@@ -944,6 +948,14 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
         hook(g, {**data, 'mcp_catalogs': catalogs} if catalogs is not None else data)
 ")
 
+(defn- bind-ctx-python
+  [data home catalogs]
+  (str "__vis_bind_ctx__(globals(), "
+       (py-json-literal data) ", "
+       (py-json-literal (str (workspace/cwd))) ", "
+       (py-json-literal (str home)) ", "
+       (py-json-literal catalogs) ")"))
+
 (defn bind-ctx!
   "Refresh `session` and prebound Paths from workspace.root and filesystem_roots.
 
@@ -959,15 +971,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   ([session data] (bind-ctx! session data (System/getProperty "user.home")))
   ([session data home] (bind-ctx! session data home nil))
   ([session data home catalogs]
-   (py-exec! session
-             (str "__vis_bind_ctx__(globals(), "
-                  (py-json-literal data)
-                  ", "
-                  (py-json-literal (str (workspace/cwd)))
-                  ", "
-                  (py-json-literal (str home))
-                  ", " (py-json-literal catalogs)
-                  ")"))
+   (py-exec! session (bind-ctx-python data home catalogs))
    nil))
 
 (defn seed-cli-runtime!
@@ -1554,8 +1558,8 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
     ;; SDK declarations are shared source; no extension host callbacks enter the sandbox.
     (perf/timed :sandbox/sdk (py-exec! session sandbox-sdk-python))
     (install-protected-names! session custom-bindings)
-    (py-exec! session context-bindings-python)
-    (bind-ctx! session {})
+    (py-exec! session (str context-bindings-python
+                           (bind-ctx-python {} (System/getProperty "user.home") nil)))
     ;; Tools first as ONE registration — the guest gets every name in one pass,
     ;; and the contracts below stamp the wrappers that pass leaves behind.
     (let [tools (into {}
@@ -1580,10 +1584,11 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                                           (when-let [d (get sym->text sym)]
                                             [(sym->py-name sym) d])))
                                   (or custom-bindings {})))]
-           (update-json! session "__vis_docs__" (by-py-name (extension/sandbox-symbol-docs)))
-           (update-json! session "__vis_sigs__" (by-py-name (extension/sandbox-symbol-signatures)))
-           (update-json! session "__vis_keys__" (by-py-name (extension/sandbox-symbol-keys)))
-           (update-json! session "__vis_results__" (by-py-name (extension/sandbox-symbol-results))))
+           (update-json! session
+                         [["__vis_docs__" (by-py-name (extension/sandbox-symbol-docs))]
+                          ["__vis_sigs__" (by-py-name (extension/sandbox-symbol-signatures))]
+                          ["__vis_keys__" (by-py-name (extension/sandbox-symbol-keys))]
+                          ["__vis_results__" (by-py-name (extension/sandbox-symbol-results))]]))
          (catch Throwable _ nil))
     ;; With the bash tools off the `bash` verb is simply not bound, and a
     ;; shell-shaped question would answer with silence — which reads as "no

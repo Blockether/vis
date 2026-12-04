@@ -2,7 +2,11 @@
   "Issue #253: the host loader uses the real pinned runtime, not the SDK wheel."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
+            [clojure.string :as str]
+            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.worker :as worker]
+            [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defn- check-bootstrap!
@@ -37,6 +41,31 @@ bootstrap_checked = True
 "))
          (expect (= "True" (worker/eval-str key session "bootstrap_checked")))
          (finally (worker/stop-worker! key)))))
+
+(defdescribe sandbox-discovery-bootstrap-test
+             (it "batches tool metadata and standing context setup before the first block"
+                 (let [tables ["__vis_docs__" "__vis_sigs__" "__vis_keys__" "__vis_results__"]
+                       values ["Show \"café\".\nNext line." "probe()" "No keys." "A result."]
+                       updates (atom 0)
+                       context-commands (atom 0)
+                       exec! worker/exec!]
+                   (with-redefs [extension/sandbox-symbol-docs (constantly {'probe (nth values 0)})
+                                 extension/sandbox-symbol-signatures (constantly {'probe (nth values 1)})
+                                 extension/sandbox-symbol-keys (constantly {'probe (nth values 2)})
+                                 extension/sandbox-symbol-results (constantly {'probe (nth values 3)})
+                                 worker/exec! (fn [key session code]
+                                                (when (re-find #"\.update\(.*\bprobe\b" code)
+                                                  (swap! updates inc))
+                                                (when (str/includes? code "__vis_bind_ctx__(")
+                                                  (swap! context-commands inc))
+                                                (exec! key session code))]
+                     (tpc/with-own [ctx {'probe (constantly nil)} nil {:worker? true}]
+                       (let [code (str "[t['probe'] for t in (" (str/join ", " tables) ")]")]
+                         (expect (= values (json/read-json (worker/run ctx ctx code))))
+                         (let [block (env/run-python-block ctx "print(not session and project_root_path.is_absolute())")]
+                           (expect (= "True\n" (:stdout block))))
+                         (expect (= 1 @updates))
+                         (expect (= 1 @context-commands))))))))
 
 (defdescribe sdk-bootstrap-test
              (it "loads the staged SDK ahead of an installed copy and preserves sibling packages"
