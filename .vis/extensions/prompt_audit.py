@@ -5,9 +5,10 @@ of a session, part by part, and with the owner of each part: the runtime
 (`runtime:python`, `runtime:babashka`), an extension, the project guidance, the
 session block or the turn rules. This extension reads that answer for each
 runtime and role, keeps an audited baseline, and opens a local HTML page. The
-page and this extension share one loopback server, so a decision that a person
-makes in the page is in the ledger at once, and the model reads it with
-`prompt_audit.decisions()`.
+page and this extension share one loopback server, so a change that a person
+asks for in the page is in the ledger at once. The model reads the open changes
+with `prompt_audit.requests()`, applies each one in the source of its part, and
+closes it with `prompt_audit.resolve()`.
 
 Files, in the workspace, tracked with the code:
 
@@ -33,7 +34,7 @@ from urllib.parse import parse_qs, urlparse
 
 from blockether import vis
 
-VERDICTS = ("keep", "cut", "rewrite", "move", "question")
+VERDICTS = ("keep", "rewrite", "move", "question")
 AUDIENCES = ("leader", "subagent")
 _PAGE = Path(__file__).with_name("prompt_audit.html")
 # The page wears the Blockether Light theme and the font of the Companion app.
@@ -99,6 +100,25 @@ class Decision:
     note: str
     resolved: str | None = None
     stale: bool = False
+
+
+@dataclass(frozen=True)
+class ChangeRequest:
+    """One open decision with the part that it is about, ready to apply. `path` is the
+    source file when the gateway knows it; if it is absent, find the text of `owner`
+    in the code. `content` is the text of the part now. `stale` tells that the text
+    changed after the request, or that the part is gone."""
+
+    id: str
+    key: str
+    owner: str
+    label: str
+    path: str | None
+    variant: str
+    verdict: str
+    note: str
+    stale: bool
+    content: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -300,6 +320,33 @@ class PromptAudit:
         rows = _decisions(current)
         return tuple(d for d in rows if not (open_only and d.resolved))
 
+    def requests(self) -> tuple[ChangeRequest, ...]:
+        """The open changes that a person or the model asked for, oldest first, each
+        with its part. Apply each one in the source of the part, then close it with
+        `resolve(id, "done in <sha>")`."""
+        parts = {(s.variant, p.key): p for s in self.snapshots() for p in s.parts}
+        out = []
+        for d in _decisions():
+            if d.resolved:
+                continue
+            part = parts.get((d.variant, d.key))
+            owner, _, label = d.key.partition(" | ")
+            out.append(
+                ChangeRequest(
+                    id=d.id,
+                    key=d.key,
+                    owner=owner,
+                    label=label,
+                    path=part.path if part else None,
+                    variant=d.variant,
+                    verdict=d.verdict,
+                    note=d.note,
+                    stale=part is None or part.digest != d.digest,
+                    content=part.content if part else "",
+                )
+            )
+        return tuple(out)
+
     def resolve(self, decision_id: str, note: str) -> Decision:
         """Close a decision, for example with `done in abc1234` or `rejected: why`."""
         known = {d.id: d for d in _decisions()}
@@ -473,7 +520,7 @@ def _ctx(_env=None) -> dict:
         return {}
     if not rows:
         return {}
-    return {"prompt_audit": {"open_decisions": len(rows), "read": "prompt_audit.decisions()"}}
+    return {"prompt_audit": {"open_decisions": len(rows), "read": "prompt_audit.requests()"}}
 
 
 ext = vis.Extension(
@@ -482,8 +529,9 @@ ext = vis.Extension(
     alias="prompt_audit",
     prompt=(
         "System prompt question or audit -> `prompt_audit.snapshot()` (parts, owners, tokens) or "
-        "`prompt_audit.open()` (page for the person). Decisions of the person -> "
-        "`prompt_audit.decisions()`; close each with `prompt_audit.resolve(id, note)`."
+        "`prompt_audit.open()` (page for the person). Changes that the person asks for in the page -> "
+        "`prompt_audit.requests()`; apply each in the source of its part, then "
+        "`prompt_audit.resolve(id, 'done in <sha>')`."
     ),
     ctx=_ctx,
 )

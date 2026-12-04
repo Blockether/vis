@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Prompt audit</title>
 <style>
 /*VIS-THEME*/
@@ -23,7 +23,7 @@ header .word { font-size:17px; font-weight:800; letter-spacing:.14em; text-shado
 .seg button { position:relative; margin-left:-1px; min-width:64px; background:var(--input-field-bg) }
 .seg button.on { z-index:1; border-color:var(--primary); background:var(--primary); color:var(--primary-fg) }
 .chip { display:inline-flex; align-items:center; min-height:28px; padding:0 10px; border:1px solid var(--fg); background:var(--input-field-bg); font-size:11px; font-weight:700 }
-input, button { font:11px/16px var(--mono); min-height:28px; color:var(--fg); border:1px solid var(--field-edge); border-radius:0; -webkit-appearance:none; appearance:none }
+textarea, button { font:11px/16px var(--mono); min-height:28px; color:var(--fg); border:1px solid var(--field-edge); border-radius:0; -webkit-appearance:none; appearance:none }
 button { padding:0 12px; background:transparent; cursor:pointer; white-space:nowrap }
 button:hover:not(:disabled):not(.on):not(.primary) { background:color-mix(in srgb, var(--fg) 5%, transparent) }
 button:active:not(:disabled) { transform:scale(.98) } .seg button:active { transform:none }
@@ -31,8 +31,8 @@ button:focus-visible { outline:2px solid color-mix(in srgb, var(--primary) 60%, 
 button.primary { border-color:var(--primary); background:var(--primary); color:var(--primary-fg) }
 button:disabled { border-color:var(--line); background:var(--panel2); color:var(--dim); cursor:default }
 button.icon { display:inline-flex; align-items:center; justify-content:center; width:28px; padding:0; border-color:transparent }
-input { flex:1; min-width:0; padding:0 10px; background:var(--input-field-bg) } input::placeholder { color:var(--dialog-hint) }
-input:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent) }
+textarea { display:block; flex:1; min-width:0; min-height:54px; padding:8px 10px; font-size:12px; line-height:18px; background:var(--input-field-bg); resize:vertical } textarea::placeholder { color:var(--dialog-hint) }
+textarea:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent) }
 .summary { padding:16px }
 .total { display:flex; align-items:baseline; gap:8px; margin-bottom:10px }
 .total > b { font-size:24px; line-height:30px; font-weight:700 }
@@ -55,23 +55,23 @@ h2.band { display:flex; justify-content:space-between; align-items:center; gap:1
 .md { max-width:88ch } .md > :first-child { margin-top:0 }
 .md h1, .md h2, .md h3, .md h4 { font-size:13px; line-height:20px; font-weight:700; margin:18px 0 6px }
 .md p { margin:8px 0 } .md ul, .md ol { margin:8px 0; padding-left:20px } .md li { margin:3px 0 }
-.md code { background:var(--code-bg); padding:0 3px } .md a { color:var(--link-fg) }
+.md code { font-family:var(--mono); background:var(--code-bg); padding:0 3px } .md a { color:var(--link-fg) }
 .md pre { background:var(--code-bg); border:1px solid var(--line2); padding:8px 10px; margin:10px 0; white-space:pre-wrap; word-break:break-word; font:11px/16px var(--mono) }
 .md pre code { padding:0; background:none }
 .md .sec, .only { margin:18px 0 6px; font-size:10px; line-height:16px; text-transform:uppercase; letter-spacing:.06em; color:var(--dialog-hint) }
 .only { padding-top:10px; border-top:1px dashed var(--line2) }
-.decide { display:flex; gap:8px; margin-top:16px; max-width:88ch }
-.dec { font-size:11px; line-height:16px; color:var(--dialog-hint); margin-top:10px } .dec b { color:var(--fg) }
-table { width:100%; border-collapse:collapse; font-size:11px; line-height:16px } td { padding:8px 0 8px 16px; border-bottom:1px solid var(--line); vertical-align:top } td:last-child { padding-right:16px }
+.decide { display:flex; align-items:flex-end; gap:8px; margin-top:16px; max-width:88ch }
+.req { display:flex; align-items:flex-start; gap:12px; max-width:88ch; padding:10px 0; border-top:1px solid var(--line) } .req > div { flex:1; min-width:0 }
+.req .note { white-space:pre-wrap; overflow-wrap:anywhere } .md + .req { margin-top:14px }
+#open .req { max-width:none; padding:10px 16px; border-top:0; border-bottom:1px solid var(--line) }
 #err { color:var(--err); font-size:10px } #err:empty { display:none }
 
 @media (pointer: coarse) {
   button, .chip { min-height:32px } button.icon { width:32px }
-  input { min-height:44px; font-size:16px; line-height:20px }
 }
 @media (max-width: 640px) {
   .audit { flex-wrap:wrap } .audit .cap { flex-basis:100% } .audit button { flex:1 }
-  .decide { flex-wrap:wrap } .decide input { flex-basis:100% } .decide button { flex:1 }
+  .decide { flex-wrap:wrap } .decide textarea { flex-basis:100% } .decide button { flex:1 }
 }
 </style>
 </head>
@@ -88,7 +88,7 @@ table { width:100%; border-collapse:collapse; font-size:11px; line-height:16px }
     <div id="legend" class="legend"></div>
     <div class="audit"><span id="sum" class="cap"></span><button class="primary" id="accept">Accept as audited</button></div>
   </section>
-  <div id="openBox"><h2 class="band"><span>Open decisions</span></h2><table id="open"></table></div>
+  <div id="openBox"><h2 class="band"><span>Requested changes</span><span class="cap num" id="openCount"></span></h2><div id="open"></div></div>
   <div id="parts"></div>
 </main>
 <script>
@@ -147,6 +147,9 @@ async function load() {
   $('err').textContent = 'loading…';
   try { state = await api('/api/state'); $('err').textContent = ''; render(); } catch (e) { $('err').textContent = e.message; }
 }
+// One change that a person asked for, with the control that withdraws it.
+const request = (d, title) => `<div class="req"><div><div class="cap">${esc(title)}${d.stale ? ' · <span class="changed">text changed since</span>' : ''}</div>
+  <div class="note">${esc(d.note)}</div></div><button onclick="resolveD('${d.id}')">Remove</button></div>`;
 function render() {
   const axis = n => [...new Set(state.variants.map(v => v.variant.split('/')[n]))];
   const fill = (id, values) => { if (!values.includes(pick[id])) pick[id] = values[0];
@@ -161,7 +164,8 @@ function render() {
   $('bar').innerHTML = parts.map((p, i) => `<div title="${esc(p.label)} · ${p.tokens}" style="flex:${Math.max(p.tokens, 1)};background:${color(p.owner)}"></div>`).join('');
   $('legend').innerHTML = Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, t]) => `<span><i style="background:var(--o-${k})"></i>${k} <b>${fmt(t)}</b></span>`).join('');
   $('openBox').style.display = open.length ? '' : 'none';
-  $('open').innerHTML = open.map(d => `<tr><td><b>${esc(d.verdict)}</b></td><td>${esc(d.key)}${d.stale ? ' <span class="changed">changed since</span>' : ''}<div class="dim">${esc(d.note)}</div></td><td class="num"><button onclick="resolveD('${d.id}')">Close</button></td></tr>`).join('');
+  $('openCount').textContent = open.length;
+  $('open').innerHTML = open.map(d => request(d, d.key.split(' | ').pop())).join('');
   const tagged = parts.map(p => ({ ...p, share: sharing(p) }));
   const shared = tagged.filter(p => p.share.kind === 'shared'), own = tagged.filter(p => p.share.kind !== 'shared');
   const { role, otherRole } = sharing(parts[0]);
@@ -185,23 +189,22 @@ function render() {
     return `<div class="part ${opened.has(p.key) ? 'open' : ''}" style="--c:${color(p.owner)}">
       <div class="row" onclick="toggle(${i})"><span class="t">${esc(label)}</span><span class="m"><i></i>${esc(p.owner)}${differs}${status}</span><span class="num">${fmt(p.tokens)}</span>${CHEVRON}</div>
       <div class="body"><div class="md">${opened.has(p.key) ? md(p.content) : ''}</div>
-        ${decs.map(d => `<div class="dec"><b>${esc(d.verdict)}</b> ${esc(d.note)}</div>`).join('')}
-        <div class="decide"><input id="n${i}" placeholder="What should change?" onkeydown="if(event.key==='Enter')save(${i}, 'rewrite')">
-          <button onclick="save(${i}, 'cut')">Cut</button><button class="primary" onclick="save(${i}, 'rewrite')">Save</button></div></div></div>`;
+        ${decs.map(d => request(d, 'Requested change')).join('')}
+        <div class="decide"><textarea id="n${i}" rows="2" placeholder="What should change?" onkeydown="if(event.key==='Enter'&&(event.metaKey||event.ctrlKey))save(${i})"></textarea>
+          <button class="primary" onclick="save(${i})">Request change</button></div></div></div>`;
   };
   const group = (title, list, from) => list.length ? `<h2 class="band"><span>${title}</span><span class="cap num">${sum(list)} tokens</span></h2><div>${list.map((p, k) => row(p, from + k)).join('')}</div>` : '';
   $('parts').innerHTML = group(`Shared with ${otherRole}`, shared, 0) + group(`Only ${role}`, own, shared.length);
 }
-const notes = () => Object.fromEntries([...document.querySelectorAll('.decide input')].map(e => [e.id, e.value]));
+const notes = () => Object.fromEntries([...document.querySelectorAll('.decide textarea')].map(e => [e.id, e.value]));
 const rerender = () => { const n = notes(); render(); Object.entries(n).forEach(([id, v]) => { if ($(id)) $(id).value = v; }); };
 function toggle(i) { const k = rows[i].key; opened.has(k) ? opened.delete(k) : opened.add(k); rerender(); }
-async function save(i, verdict) {
-  const p = rows[i], note = $('n' + i).value.trim(); if (verdict === 'rewrite' && !note) return $('n' + i).focus();
-  try { await api('/api/decision', { variant: current.variant, key: p.key, verdict, note }); await load(); } catch (e) { $('err').textContent = e.message; }
+async function save(i) {
+  const p = rows[i], note = $('n' + i).value.trim(); if (!note) return $('n' + i).focus();
+  try { await api('/api/decision', { variant: current.variant, key: p.key, verdict: 'rewrite', note }); await load(); } catch (e) { $('err').textContent = e.message; }
 }
 async function resolveD(id) {
-  const why = prompt('Close note', 'done'); if (why === null) return;
-  try { await api('/api/resolve', { id, note: why }); await load(); } catch (e) { $('err').textContent = e.message; }
+  try { await api('/api/resolve', { id, note: 'removed in the page' }); await load(); } catch (e) { $('err').textContent = e.message; }
 }
 $('refresh').onclick = load;
 $('accept').onclick = async () => { const why = prompt('Audit note', ''); if (why === null) return;

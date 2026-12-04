@@ -70,8 +70,9 @@ def test_decision_goes_stale_when_its_text_changes_and_resolve_closes_it(home):
     pa.resolve(d.id, "done in abc1234")
     assert pa.decisions() == ()
     assert pa.decisions(open_only=False)[0].resolved == "done in abc1234"
-    with pytest.raises(ValueError):
-        pa.decide("runtime:python | Vis core system prompt", "maybe")
+    for unknown in ("maybe", "cut"):
+        with pytest.raises(ValueError):
+            pa.decide("runtime:python | Vis core system prompt", unknown)
 
 
 def test_page_reads_state_and_writes_a_human_decision(home):
@@ -89,11 +90,25 @@ def test_page_reads_state_and_writes_a_human_decision(home):
     state = json.loads(call("/api/state")[1])
     assert len(state["variants"]) == 4 and state["decisions"] == []
     call("/api/decision", {"variant": "babashka/leader/interactive", "key": "extension:demo | Extension: demo (leader)",
-                           "verdict": "cut", "note": "not for bb"})
+                           "verdict": "rewrite", "note": "not for bb"})
     (row,) = audit.PromptAudit().decisions()
-    assert (row.by, row.verdict, row.variant) == ("human", "cut", "babashka/leader/interactive")
+    assert (row.by, row.verdict, row.variant) == ("human", "rewrite", "babashka/leader/interactive")
     with pytest.raises(urllib.error.HTTPError) as refused:
         call("/api/state", tok="wrong")
     assert refused.value.code == 403
-    assert audit._ctx() == {"prompt_audit": {"open_decisions": 1, "read": "prompt_audit.decisions()"}}
+    assert audit._ctx() == {"prompt_audit": {"open_decisions": 1, "read": "prompt_audit.requests()"}}
     audit._SERVER.httpd.shutdown()
+
+
+def test_request_carries_its_part_until_the_change_is_applied(home):
+    pa = audit.PromptAudit()
+    asked = pa.decide("extension:demo | Extension: demo (leader)", "rewrite", "say it in one word", "babashka/leader/interactive")
+    (request,) = pa.requests()
+    assert (request.id, request.owner, request.label) == (asked.id, "extension:demo", "Extension: demo (leader)")
+    assert (request.variant, request.note, request.content, request.stale) == (
+        "babashka/leader/interactive", "say it in one word", "Lead.", False)
+    core = pa.decide("runtime:python | Vis core system prompt", "rewrite", "shorter")
+    home["text"] = "Core."
+    assert [r.stale for r in pa.requests()] == [False, True]
+    pa.resolve(asked.id, "done in abc1234")
+    assert [r.id for r in pa.requests()] == [core.id]
