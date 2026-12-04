@@ -32,9 +32,11 @@ OS user. A [source-only project](#project-and-shared-environments) can use share
 
 ## Declare the editable project
 
-Keep the implementation and the packaging metadata in the existing package. Add a small entry file
-under `.vis/extensions/` of the workspace to register the package with Vis. This example uses
-setuptools with an editable `src/` layout:
+Keep the implementation and the packaging metadata in the existing package. Add an entry file under
+`.vis/extensions/` of the workspace. This workflow does not use `vis-agent extension install`. For
+that command, use the [package layout](extension-packages.md#package-manifest).
+
+This example uses setuptools with an editable `src/` layout:
 
 ```text
 project/

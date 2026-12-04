@@ -124,7 +124,8 @@ Keep reusable business logic in an importable package and the registration in `e
 not import the entrypoint from domain code or change `sys.path`. Do not start a login, a network
 request, or background work during registration.
 
-This entrypoint is all that connects the packaged example to Vis:
+For a package you install, add the [package manifest](extension-packages.md#package-manifest).
+The Python entry file for the greeter contains:
 
 ```python
 """Vis entrypoint. The business logic lives in vis_greeter, not in this file."""
@@ -161,8 +162,8 @@ ext.expose(Greeter(), name="greet")
 ```
 
 `ext.expose(Greeter(), name="greet")` exports `greet.hello(...)`. The public namespace comes from
-`name`, not from `Extension.alias`. Declare import roots in the [package
-manifest](extension-packages.md#package-manifest), or use an [editable
+`name`, not from `Extension.alias`. Declare import roots in
+[`pyproject.toml`](extension-packages.md#package-manifest), or use an [editable
 project](extension-development.md). Do not use both for the same source.
 
 ## Design the Activity with the tool

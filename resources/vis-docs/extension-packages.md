@@ -36,7 +36,7 @@ follow [Using an existing Python project](extension-development.md).
 | --- | --- | --- |
 | Small local tool that uses the standard library | `.vis/extensions/greeting_tools.py` | None. Vis supplies the SDK |
 | Local script with third-party wheels or source roots | [PEP 723 entry file](#standalone-scripts) | Automatic wheel installation at load and reload |
-| Package to install or share, with or without skills | [`pyproject.toml` and `extension.py`](#package-manifest) | Automatic uv preparation at load and reload |
+| Package to install or share, with or without skills | [`vis-extension.json` with the runtime entry files](#package-manifest) | Python at load and reload. Babashka at install |
 | Existing uv project with an editable implementation | Entry file that declares `tool.vis.project` | Automatic preparation on project admission or reload. Read [Using an existing Python project](extension-development.md) |
 
 Choose one dependency mode for each entrypoint.
@@ -50,11 +50,11 @@ Choose one dependency mode for each entrypoint.
 
 A project extension overrides the global extension with the same registered name, only in that
 project. Each top-level `.py` file is an entry. An installed package is at
-`.vis/extensions/<name>/<version>/`. A `current` link in `<name>/` selects the active version, and
-Vis loads only the `extension.py` of that version. Test files (`test_*.py` and `*_test.py`) are not
+`.vis/extensions/<name>/<version>/` for Python. A `current` link in `<name>/` selects the active
+version. Vis loads `extension.py` from that version. Test files (`test_*.py` and `*_test.py`) are not
 entries.
 
-For example, an installation of `vis-greeter` version `1.0.0` creates:
+For example, a Python installation of `vis-greeter` version `1.0.0` creates:
 
 ```text
 .vis/extensions/
@@ -62,6 +62,7 @@ For example, an installation of `vis-greeter` version `1.0.0` creates:
     1.0.0/
       extension.py
       pyproject.toml
+      vis-extension.json
       src/
     current -> 1.0.0
 ```
@@ -80,7 +81,7 @@ overrides before you open an unfamiliar checkout. The CLI installation and sync 
 ## Declare packages in configuration
 
 Use the same `extensions` map in the project `vis.yml` and in the global `~/.vis/config.yml` or
-`~/.vis/vis.yml`. Each key is a normalized package name from `pyproject.toml`:
+`~/.vis/vis.yml`. Use the package name in `vis-extension.json` as the key:
 
 ```yaml
 extensions:
@@ -253,16 +254,19 @@ or works in the project. Vis does not copy the file into each request.
 
 ## Install a package
 
-**Prerequisites.** You need Vis, and source and dependencies that you reviewed. Vis supplies `uv`.
-A GitHub install also needs Git on `PATH`.
+Review the source and dependencies before you install. The package must contain a
+[`vis-extension.json` manifest](#package-manifest). Vis supplies `uv`. A GitHub install also needs
+Git on `PATH`.
 
 `install` does not change configuration unless you add `--save`, which records the package under
 `extensions:`. `--project` installs for this project, and `--global` for every project. Without
 either flag, the installation is global, even when the current directory contains `vis.yml`.
 
-1. Copy the complete directory of the [greeter
-   example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter) to
-   `greeter/` in the target project, then link it:
+The steps below use the default Python runtime.
+
+1. Copy the complete [greeter
+   directory](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter) to
+   `greeter/` in your project. Run this command from your project directory:
 
    ```bash
    vis-agent extension install ./greeter \
@@ -270,14 +274,15 @@ either flag, the installation is global, even when the current directory contain
      --trust
    ```
 
-   You can also pass its `pyproject.toml`.
-   Prefix a relative checkout path with `./` when it can look like `owner/repository`. A bare
-   repository slug always selects GitHub, even if a local directory has the same name.
+   You can also pass `./greeter/vis-extension.json` or `./greeter/pyproject.toml`. Use `./` before a
+   relative path that can look like `owner/repository`. Vis treats a bare repository slug as a
+   GitHub source.
 
-2. Start Vis there, or run `/reload`.
-3. On the next turn, ask Vis to inspect `doc("greet.hello")` and call `await greet.hello("Ada")`.
-   The `.text` of the result is `Hello, Ada!`. Use `vis-agent extension list` to check installed
-   packages or `vis-agent doctor` to check which extensions loaded.
+2. Run `vis-agent extension list` from your project directory. The list shows `vis-greeter` at
+   version `1.0.0`.
+3. Start Vis in your project or run `/reload` in an open session.
+4. On the next turn, ask Vis to inspect `doc("greet.hello")` and call `await greet.hello("Ada")`.
+   The `text` field is `Hello, Ada!`. To check which extensions loaded, run `vis-agent doctor`.
 
 ### Save an installation in configuration
 
@@ -393,8 +398,8 @@ pass `--trust`.
 
 `versions`, `update`, and `rollback` work on approved releases and report none for a pinned commit.
 To move to newer code, install its SHA, or edit `revision:` in your declaration and run
-`vis-agent extension sync --trust`. The source must carry a new `project.version`, because an
-installed name and version cannot bind to another commit.
+`vis-agent extension sync --trust`. Set a new version in `vis-extension.json` and `pyproject.toml`.
+Vis does not install a different commit for the same package name and version.
 
 For your own code, link a local checkout with
 `vis-agent extension install ./greeting --project --trust`. After `/reload`, your edits are live.
@@ -474,12 +479,12 @@ folder distinguishes the packages of a monorepo. Use this repository identity fo
 `versions`, `update`, and `rollback`. Keep `project.name` as the Python distribution name for
 dependency metadata, internal storage, and release tags with a package prefix.
 
-1. Commit `pyproject.toml`, `extension.py`, the required source, and optional skills together in a
-   public GitHub repository. Use a static `project.version`, and commit `uv.lock` for reproducible
-   dependencies. Keep credentials and private deployment details out of the repository.
-2. Test the package with the supported Vis and Python versions, with a [registered tool
-   call](extension-design.md#test-both-boundaries) included. Raise the manifest version for each
-   new release. Update the lockfile when needed.
+1. Commit the files in the [package layout](#package-manifest) to a public GitHub repository.
+   Use a fixed version in `vis-extension.json` and `pyproject.toml`. Commit `uv.lock` to keep
+   dependency versions fixed. Keep credentials and private deployment details out of the repository.
+2. Test the package on each supported runtime. Include a [registered tool
+   call](extension-design.md#test-both-boundaries). Increase the version in both files for each
+   release. Update the lockfile when needed.
 3. Tag that commit and publish a GitHub Release. A Git tag alone or a draft is not enough. Use
    `v1.2.0`, or `PACKAGE-NAME/v1.2.0` for a monorepo package with its own versions. For example, an
    `extensions/vis-greeting` package can use `vis-greeting/v1.2.0`. The version suffix must match
@@ -557,22 +562,33 @@ environment, and it does not reload native libraries.
 
 ## Package manifest
 
-A package that you distribute keeps `pyproject.toml` and `extension.py` together, at the repository
-root or in a selected subdirectory:
+Put `vis-extension.json` at the package root. The package root can be the repository root or a
+subdirectory. Keep `pyproject.toml` and `extension.py` beside the manifest for Python. Put the
+Babashka entry file at `babashka/bb.edn`.
+
+The [greeter example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter)
+uses this layout:
 
 ```text
 greeter/
+  vis-extension.json
   pyproject.toml
-  uv.lock
   extension.py
+  babashka/bb.edn
+  babashka/src/vis_greeter/core.clj
   src/vis_greeter/__init__.py
   tests/test_greeter.py
   skills/greeting/SKILL.md
   skills/greeting/references/style.md
 ```
 
-The [tested example](https://github.com/Blockether/vis/tree/main/packages/vis-agent/examples/greeter)
-uses this manifest. Generate and commit `uv.lock` before you publish:
+`vis-extension.json` declares the package name, version, category, prompts, tools, and runtime entry
+files. Follow the [extension schema](https://vis.blockether.com/schema/extension.json). The schema
+requires an entry declaration for Python and Babashka. Vis checks the entry file for the selected
+runtime when you install.
+
+In `pyproject.toml`, use the same name and version as in `vis-extension.json`. Generate and commit
+`uv.lock` before you publish. This is the Python metadata for the greeter:
 
 ```toml
 [project]
@@ -594,7 +610,7 @@ pythonpath = ["src"]
 
 | Field | Requirement or behavior |
 | --- | --- |
-| `project.name` | The normalized package name must equal the registered extension name |
+| `project.name` | The normalized package name must match the name in `vis-extension.json` and the registered extension name |
 | `project.description`, `project.version` | The displayed package metadata |
 | `project.keywords` | Optional catalog tags. At most two unique tags, each of 1 to 24 lowercase letters or digits, with single hyphens between words |
 | `project.requires-python` | Must allow the embedded interpreter of Vis. Vis does not download another Python |
@@ -639,9 +655,10 @@ trusted worker, sandbox imports, and trusted build code.
 
 ## Bundled skills
 
-Declare up to 64 relative directories that contain `SKILL.md` in `tool.vis.skills`. Paths and
-resource symlinks must stay inside the package. A duplicate path, a duplicate skill name, or a
-resource that leaves the package fails the load. A PEP 723 script cannot declare skills.
+Declare up to 64 relative directories that contain `SKILL.md`. For Python, declare them in
+`tool.vis.skills` in `pyproject.toml`. For Babashka, declare them in `skills` in `vis-extension.json`.
+Paths and resource symlinks must stay inside the package. A duplicate path, a duplicate skill name,
+or a resource that leaves the package fails the load. A PEP 723 script cannot declare skills.
 
 Vis discovers a skill as `<normalized-project-name>/<skill-name>`, for example
 `vis-greeter/greeting`. The skill name is the frontmatter name, or the directory name when the

@@ -1,0 +1,50 @@
+{
+  "contract_version": 1,
+  "name": "vis-greeter",
+  "version": "1.0.0",
+  "description": "Greeting tools and an optional greeting procedure.",
+  "category": "tools",
+  "alias": "greet",
+  "prompts": {
+    "python": "Use await greet.hello(\"Ada\") to return a greeting.",
+    "babashka": "Use (greet/hello \"Ada\") to return a greeting."
+  },
+  "skills": ["skills/greeting"],
+  "tools": [
+    {
+      "id": "hello",
+      "doc": "Return a greeting for a nonblank name.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "uppercase",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        }
+      ],
+      "result": {
+        "type": "object",
+        "properties": {
+          "text": {"type": "string"},
+          "characters": {"type": "integer"}
+        },
+        "required": ["text", "characters"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "implementations": {
+    "python": {
+      "entry": "extension.py"
+    },
+    "babashka": {
+      "entry": "babashka/bb.edn",
+      "ns": "vis-greeter.core"
+    }
+  }
+}
