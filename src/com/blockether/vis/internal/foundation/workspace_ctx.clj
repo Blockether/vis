@@ -20,10 +20,9 @@
 
 (defn- project-filesystem-roots
   "Merge registrations and access facts into ONE list of filesystem roots. A process
-   read-only grant of `policy` is in the list with `\"mode\" \"read\"`, so is a root that a
+   read-only grant of `policy` is in the list marked `(read)`, so is a root that a
    subagent write grant left readable only. A file that a subagent write grant names is
-   not a root: `session[\"access\"]` gives it as a write rule. Only facts that differ from
-   the default (read/write, searched) are written."
+   not a root: `session[\"access\"]` gives it as a write rule."
   [root filesystem-roots project-paths policy]
   (let [mappings
         (sort-by (comp count :root) > filesystem-roots)
@@ -84,20 +83,15 @@
         descriptions
         (:path-descriptions jail)]
 
-    (mapv (fn [{:keys [root no-search? python-name]}]
-            (let [description (get descriptions root)]
-              (cond-> {"cwd" (paths/abbreviate-home root)}
-                python-name
-                (assoc "python_name" python-name)
-
-                (read? root)
-                (assoc "mode" "read")
-
-                description
-                (assoc "description" description)
-
-                no-search?
-                (assoc "no_search" true))))
+    ;; A root that default searches skip and that binds no name is a cache, a scratch
+    ;; or a log folder: the prompt does not list it, and the jail still grants it.
+    (into []
+          (comp (remove #(and (:no-search? %) (not (:python-name %))))
+                (map (fn [{:keys [root python-name]}]
+                       (workspace/root-line {:cwd (paths/abbreviate-home root)
+                                             :python-name python-name
+                                             :read? (read? root)
+                                             :description (get descriptions root)}))))
           (concat projects catalog read-only))))
 
 (defn render-block
@@ -112,10 +106,10 @@
    [[com.blockether.vis.internal.workspace.core/path-bindings]].
 
    workspace identity — `\"root\"` `\"id\"` `\"label\"`
-     `\"filesystem_roots\"` — the ONE list of other paths: each working `\"cwd\"` with
-       its `\"description\"`, `\"mode\" \"read\"` for a process read-only grant and
-       `\"no_search\"`. A registered project's `\"python_name\"` binds a prebound Python
-       Path to that same cwd; caches have no automatic name. The session's OWN
+     `\"filesystem_roots\"` — the ONE list of other paths, one
+       [[com.blockether.vis.internal.workspace.core/root-line]] each: `name = path (read) —
+       description`. A registered project's name binds a prebound Python Path to that path.
+       A root that searches skip and that binds no name is not listed. The session's OWN
        root stays in `\"root\"` and binds `project_root_path`, never a
        duplicate filesystem-roots row. `session[\"access\"]` keeps only the rules.
    session linkage — `\"session_state_id\"` `\"session_id\"` (the title is for people only)

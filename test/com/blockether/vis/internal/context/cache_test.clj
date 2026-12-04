@@ -154,7 +154,7 @@
       ;; about 15% more input tokens for the same session.
       (let [roots
             (vec (for [n (range 12)]
-                   (array-map "cwd" (str "/Users/example/repository-" n) "mode" "read")))
+                   (str "/Users/example/repository-" n " (read)")))
 
             block
             (cr/render-ctx-map (array-map "workspace" (array-map "root" "/Users/example"
@@ -170,8 +170,8 @@
         (expect
           (str/starts-with?
             (second lines)
-            " \"workspace\": {\"root\": \"/Users/example\", \"filesystem_roots\": [{\"cwd\": "))
-        (expect (str/ends-with? (second lines) "\"mode\": \"read\"}]},"))
+            " \"workspace\": {\"root\": \"/Users/example\", \"filesystem_roots\": [\"/Users/example/repository-0 (read)\", "))
+        (expect (str/ends-with? (second lines) "repository-11 (read)\"]},"))
         (expect (= " \"routing\": {\"model\": \"example-model\"}" (nth lines 2)))
         (expect (= "}" (last lines)))))
   (it "shows the Babashka session snapshot as JSON and recognizes restored snapshots"
@@ -199,8 +199,7 @@
                                             "routing" (array-map "model" "m"))))))
   (it "projects the immutable security snapshot as standing session access"
       (let [access
-            {"generation" "sha256:abc"
-             "is_jailed" true
+            {"is_jailed" true
              "filesystem" {"deny_read" ["~/vis/.env"] "deny_write" []}
              "changes_require" "reload"}
 

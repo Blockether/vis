@@ -523,13 +523,30 @@
       (refile-session-project! db-info session-id ws))
     ws))
 
+(defn root-line
+  "One `session[\"workspace\"][\"filesystem_roots\"]` row: `name = path (read) — description`.
+   The prompt and the guest bindings read the same row, so it is the one format; a root
+   without a Python name starts with its path."
+  [{:keys [cwd python-name read? description]}]
+  (str (when python-name (str python-name " = "))
+       cwd
+       (when read? " (read)")
+       (when description (str " — " description))))
+
+(defn root-binding
+  "`[python-name cwd]` of a [[root-line]] row, or nil when the row binds no name."
+  [line]
+  (when-let [[_ python-name cwd] (and (string? line)
+                                      (re-matches #"([A-Za-z_][A-Za-z0-9_]*) = (.+?)(?: \(read\))?(?: — .*)?" line))]
+    [python-name cwd]))
+
 (defn path-bindings
   "Resolve the display workspace to absolute host paths before sending bindings to a guest."
   [workspace fallback home]
   (let [root (.getAbsoluteFile (io/file (paths/expand-home (or (clojure.core/get workspace "root") fallback) home)))]
     (into {"project_root_path" (.getPath root)}
-          (keep (fn [{:strs [python_name cwd]}]
-                  (when (and python_name cwd)
+          (keep (fn [line]
+                  (when-let [[python-name cwd] (root-binding line)]
                     (let [path (io/file (paths/expand-home cwd home))]
-                      [python_name (.getPath (if (.isAbsolute path) path (io/file root cwd)))]))))
+                      [python-name (.getPath (if (.isAbsolute path) path (io/file root cwd)))]))))
           (clojure.core/get workspace "filesystem_roots"))))

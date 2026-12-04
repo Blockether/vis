@@ -116,8 +116,7 @@
                                              (assoc "test_value" (str @counter))
                                              (update-in ["workspace" "filesystem_roots"]
                                                         (fnil conj [])
-                                                        {"python_name" "fixture_path"
-                                                         "cwd" "~/fixture"})))]
+                                                        "fixture_path = ~/fixture")))]
       (doseq [n [1 2]]
         (reset! counter n)
         (expect (= (str n " true\n")

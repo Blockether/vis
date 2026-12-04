@@ -805,8 +805,7 @@
         [ctx {}]
         (ep/bind-ctx! ctx
                       {"workspace" {"root" "~/projects/main"
-                                    "filesystem_roots" [{"cwd" "~/projects/library"
-                                                         "python_name" "library_path"}]}})
+                                    "filesystem_roots" ["library_path = ~/projects/library"]}})
         (let [result
               (ep/run-python-block
                 ctx
@@ -822,9 +821,7 @@
         [ctx {}]
         (ep/bind-ctx! ctx
                       {"workspace" {"root" "~/workspace"
-                                    "filesystem_roots" [{"cwd" "~" "python_name" "home_path"}
-                                                        {"cwd" "~other/x"
-                                                         "python_name" "other_path"}]}}
+                                    "filesystem_roots" ["home_path = ~" "other_path = ~other/x"]}}
                       "/elsewhere/home")
         (let [result (ep/run-python-block ctx "print(project_root_path, home_path, other_path)")]
           (expect (nil? (:error result)))
@@ -930,16 +927,14 @@
       (ep/bind-ctx! ctx
                     {"workspace" {"root" "/workspace/main"
                                   "filesystem_roots"
-                                  [{"cwd" "/workspace/fff" "python_name" "fff_path"}
-                                   {"cwd" "/workspace/library" "python_name" "library_path"}
-                                   {"cwd" "/cache"}]}})
+                                  ["fff_path = /workspace/fff" "library_path = /workspace/library" "/cache"]}})
       (expect
         (=
           "True\n"
           (:stdout
             (ep/run-python-block
               ctx
-              "print(all(isinstance(globals()[e['python_name']], pathlib.Path) and str(globals()[e['python_name']]) == e['cwd'] for e in session['workspace']['filesystem_roots'] if 'python_name' in e))"))))
+              "print(all(isinstance(globals()[n], pathlib.Path) and str(globals()[n]) == p for n, _, p in (e.partition(' = ') for e in session['workspace']['filesystem_roots']) if p))"))))
       (expect (nil? (:error (ep/run-python-block ctx
                                                  "fff_path = None\ndel library_path\nsaved = 42"))))
       (expect (= "/workspace/fff /workspace/library 42\n"
@@ -951,9 +946,7 @@
                               "def fff_src():\n    return str(fff_path / 'src')"))))
       (ep/bind-ctx! ctx
                     {"workspace" {"root" "/workspace/main"
-                                  "filesystem_roots" [{"cwd" "/moved/fff" "python_name" "fff_path"}
-                                                      {"cwd" "/workspace/svar"
-                                                       "python_name" "svar_path"}]}})
+                                  "filesystem_roots" ["fff_path = /moved/fff" "svar_path = /workspace/svar"]}})
       (expect
         (=
           "/moved/fff/src /workspace/svar False False\n"
@@ -977,8 +970,7 @@
           (expect (str/includes? (try (ep/bind-ctx! ctx
                                                     {"workspace" {"root" "/workspace/rejected"
                                                                   "filesystem_roots"
-                                                                  [{"python_name" "taken_path"
-                                                                    "cwd" "/workspace/other"}]}})
+                                                                  ["taken_path = /workspace/other"]}})
                                       "no error"
                                       (catch Exception e (ex-message e)))
                                  "Python name collision: taken_path"))
@@ -1005,8 +997,7 @@
         [ctx {}]
         (ep/bind-ctx! ctx
                       {"workspace" {"root" "/workspace/main"
-                                    "filesystem_roots" [{"cwd" "/workspace/fff"
-                                                         "python_name" "fff_path"}]}})
+                                    "filesystem_roots" ["fff_path = /workspace/fff"]}})
         (doseq [sym
                 '[session project_root_path fff_path fff_path.method]
 
@@ -1028,8 +1019,7 @@
       (tpc/with-own [ctx {}]
                     (ep/bind-ctx! ctx
                                   {"workspace" {"root" "/workspace/main"
-                                                "filesystem_roots" [{"cwd" "/workspace/fff"
-                                                                     "python_name" "fff_path"}]}})
+                                                "filesystem_roots" ["fff_path = /workspace/fff"]}})
                     (expect (= '[gh.runs retired_tool]
                                (vec (ep/unowned-bindings ctx
                                                          '[session fff_path fff_path.method gh.runs
@@ -1056,8 +1046,7 @@
         [ctx {} (constantly [(System/getProperty "user.dir")]) {:worker? true :jail-enabled? true}]
         (ep/bind-ctx! ctx
                       {"workspace" {"root" (System/getProperty "user.dir")
-                                    "filesystem_roots" [{"python_name" "fixture_path"
-                                                         "cwd" (System/getProperty "user.dir")}]}})
+                                    "filesystem_roots" [(str "fixture_path = " (System/getProperty "user.dir"))]}})
         (expect (nil? (:error (ep/run-python-block
                                 ctx
                                 "project_root_path = None\nfixture_path = None\nsession = None"))))
@@ -1073,7 +1062,7 @@
           [ctx {} (constantly [(System/getProperty "user.dir")])
            {:worker? true :jail-enabled? true :worker-policy-fn (constantly {:env-values {"HOME" ""}})}]
           (ep/bind-ctx! ctx {"workspace" {"root" "~/workspace"
-                                         "filesystem_roots" [{"python_name" "fixture_path" "cwd" "nested"}]}})
+                                         "filesystem_roots" ["fixture_path = nested"]}})
           (expect (= (str home " " (System/getProperty "user.home") "/workspace/nested\n")
                      (:stdout (ep/run-python-block ctx
                                "print(os.path.expanduser('~'), fixture_path)")))))))

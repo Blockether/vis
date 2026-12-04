@@ -3,6 +3,7 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
+            [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.sandbox.policy :as policy]
@@ -64,12 +65,12 @@
             (renderer/render-ctx-delta standing removed)]
 
         (expect (= "/projects/main" (get-in standing ["workspace" "root"])))
-        (expect (= [{"cwd" "/projects/library" "python_name" "library_path"}]
-                   (filter #(get % "python_name")
+        (expect (= ["library_path = /projects/library"]
+                   (filter #(str/starts-with? % "library_path = ")
                            (get-in standing ["workspace" "filesystem_roots"]))))
         (expect (not (contains? (get standing "workspace") "path_globals")))
-        (expect (str/includes? rendered "\"python_name\": \"library_path\""))
-        (expect (= 1 (count (re-seq #"\"/projects/library\"" rendered))))
+        (expect (str/includes? rendered "\"library_path = /projects/library\""))
+        (expect (= 1 (count (re-seq #"/projects/library\"" rendered))))
         ;; The jail's automatic read-only grants stay in the one path list; the project leaves it.
         (expect (str/includes? delta "session[\"workspace\"][\"filesystem_roots\"]"))
         (expect (not (str/includes? delta "/projects/library")))
@@ -94,3 +95,32 @@
           (expect (not (contains? initialization removed)))))
       (foundation/register!)
       (expect (some #(= "foundation-core" (:ext/name %)) (extension/registered-extensions)))))
+
+;; The standing session block is in every request. A producer that adds a key makes every
+;; request of every session larger, so the block has a budget, in the tokens that the
+;; `GET /v1/sessions/:sid/prompt` route reports.
+(def ^:private session-block-budget 520)
+
+(defdescribe
+  session-block-budget-test
+  (it "keeps the standing session block of a workspace with many roots within its budget"
+      (let [roots (vec (for [n (range 16)]
+                    {"id" (str "repository-" n)
+                     "path" (str "/projects/repository-" n)
+                     "description" "A sibling repository with its own release and pin."}))
+            caches (vec (for [n (range 4)]
+                     {"id" (str "cache-" n) "path" (str "/caches/cache-" n) "search" false
+                      "description" "A cache that default searches skip."}))
+            snapshot (policy/snapshot {"workspace" {"filesystem" (into roots caches)}
+                                       "jail" {"enabled" false}})
+            ctx (assoc ((:ext/ctx-fn foundation/vis-extension)
+                        {:workspace/root "/projects/main"
+                         :security-policy snapshot
+                         :security/filesystem-roots (policy/read-write-roots snapshot)
+                         :security/no-search-roots (policy/no-search-roots snapshot)})
+                       "session_access" (policy/access-view snapshot))
+            block (renderer/render-ctx-static {:ctx ctx})
+            tokens (get (prompt/prompt-text-stats block) "tokens")]
+        (expect (<= tokens session-block-budget) (str tokens " tokens:\n" block))
+        ;; Caches, scratch and log folders stay out; the jail still grants them.
+        (expect (not (str/includes? block "/caches/"))))))

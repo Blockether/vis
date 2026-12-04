@@ -398,15 +398,23 @@
   (let [{:keys [base extras]} (system-prompt-blocks opts)]
     (str/join "\n\n" (into [base] extras))))
 
-(defn- guidance-row
-  "A list row for a guidance file that is not loaded. The path alone names the root when the
-   file is directly in it."
-  [{:keys [root path]}]
-  (let [root (paths/abbreviate-home root)
-        path (paths/abbreviate-home path)]
-    (if (= (str root "/" (last (str/split path #"/"))) path)
-      (str "- " path)
-      (str "- " root " — guidance: " path))))
+(defn- guidance-rows
+  "List rows for guidance files that are not loaded. Files directly in their roots share one
+   row for each file name, `- AGENTS.md in ~/a, ~/b`, so a root path is written once. A file
+   below its root keeps its own row."
+  [index]
+  (let [rows (map (fn [{:keys [root path]}]
+                    (let [root (paths/abbreviate-home root)
+                          path (paths/abbreviate-home path)
+                          file (last (str/split path #"/"))]
+                      {:root root :path path :file (when (= (str root "/" file) path) file)}))
+                  index)
+        direct (filter :file rows)]
+    (str/join "\n"
+              (concat (for [file (distinct (map :file direct))]
+                        (str "- " file " in " (str/join ", " (keep #(when (= file (:file %)) (:root %)) direct))))
+                      (for [{:keys [root path]} (remove :file rows)]
+                        (str "- " root " — guidance: " path))))))
 
 (defn- project-instructions-block
   "Inline primary-workspace guidance and a metadata-only index of added-root
@@ -478,14 +486,14 @@
                (str "Added roots. Before any action in one (a file change, a command, browser "
                     "automation), read its guidance file in `" (:tool-name (runtime/session-descriptor environment))
                     "`; the read activates its rules:\n"
-                    (str/join "\n" (map guidance-row added))))
+                    (guidance-rows added)))
 
              nested-body
              (when (seq nested)
                (str "Extension projects of this session. Before you use their tools or act in one, "
                     "read its guidance file in `" (:tool-name (runtime/session-descriptor environment))
                     "`; the read activates its rules:\n"
-                    (str/join "\n" (map guidance-row nested))))]
+                    (guidance-rows nested)))]
 
             {:content (prompt-block "project-instructions"
                                     (str/join "\n\n"
@@ -820,7 +828,8 @@
               str/lower-case)
       "session-context"))
 
-(defn- prompt-text-stats
+(defn prompt-text-stats
+  "Size of prompt text `s` as the prompt route reports it: chars, lines, o200k tokens, digest."
   [s]
   {"chars" (count s)
    "lines" (count (str/split-lines s))

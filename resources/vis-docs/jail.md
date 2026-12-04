@@ -35,8 +35,9 @@ jail:
 
 After a security edit, run `/reload`. Each active session uses the policy on its next message.
 In `session["access"]`, the agent sees `is_jailed`, the deny rules, the network rules, and
-`changes_require`. In `session["workspace"]["filesystem_roots"]`, it sees each root's path, mode,
-description, and search setting.
+`changes_require`. In `session["workspace"]["filesystem_roots"]`, it sees one row for each root,
+such as `library_path = ~/library (read) — Shared code.`: the Python name, the path, `(read)` for a
+read-only root, and the description.
 
 To remove `bash(...)`, set `toggles.bash: false`. Other managed processes keep the same policy.
 
@@ -102,9 +103,8 @@ Vis gives jailed processes read-only access to these host files:
   `~/.config/git/config`, `~/.config/git/ignore`, `~/.config/git/attributes`, and their `include`
   files. Vis respects `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL`. This grant does not give access to Git credential files.
 
-In `session["workspace"]["filesystem_roots"]`, these entries have a description, `"mode": "read"`,
-and `"no_search": true`. Default searches skip them. They do not widen access for Python filesystem
-tools. Explicit roots keep their access and search settings, and deny rules take precedence. After
+These entries are not in `session["workspace"]["filesystem_roots"]`, because default searches
+skip them and they have no Python name. They do not widen access for Python filesystem tools. Explicit roots keep their access and search settings, and deny rules take precedence. After
 a host toolchain change, run `/reload` to update an existing session.
 
 If a language call or `environment:` sets `JAVA_HOME`, Vis puts that JDK's `bin` first on the

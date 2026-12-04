@@ -774,7 +774,7 @@
           (seq (:inbound-ports jail))
           (assoc "inbound_ports" (vec (:inbound-ports jail))))]
 
-    (cond-> {"generation" (:generation policy) "is_jailed" (boolean (:jail-enabled policy))}
+    (cond-> {"is_jailed" (boolean (:jail-enabled policy))}
       (seq filesystem)
       (assoc "filesystem" filesystem)
 

@@ -35,12 +35,23 @@
 
         (expect (= "/projects/main" (get block "root")))
         (expect (not (contains? block "path_globals")))
-        (expect (= [{"cwd" "/projects/library" "python_name" "library_path"}
-                    {"cwd" "/projects/library/nested" "python_name" "nested_path"}
-                    {"cwd" "/reference/readonly" "python_name" "readonly_path"}
-                    ;; Defaults (read/write, searched) are not written on each root.
-                    {"cwd" "/cache" "no_search" true}]
+        ;; A cache that searches skip and that binds no name is not in the prompt.
+        (expect (= ["library_path = /projects/library"
+                    "nested_path = /projects/library/nested"
+                    "readonly_path = /reference/readonly"]
                    roots))))
+  (it "writes each root as one row that the guest bindings read back"
+      (let [roots (get (wctx/render-block {:workspace {:root "/projects/main"}
+                                           :filesystem-roots [{:root "/projects/main"}
+                                                              {:root "/opt/tools old"}]
+                                           :project-paths {"tools_path" "/opt/tools old"}
+                                           :policy {:process-jail {:allow-read ["/opt/tools old"]
+                                                                   :path-descriptions
+                                                                   {"/opt/tools old" "Tools — pinned."}}}})
+                       "filesystem_roots")]
+        (expect (= ["tools_path = /opt/tools old (read) — Tools — pinned."] roots))
+        (expect (= {"project_root_path" "/projects/main" "tools_path" "/opt/tools old"}
+                   (workspace/path-bindings {"root" "/projects/main" "filesystem_roots" roots} nil "/home")))))
   (it "keeps the main root in workspace.root without an extra catalog or duplicate root row"
       (let [block (wctx/render-block {:workspace {:root "/projects/main"}
                                       :filesystem-roots [{:root "/projects/main"}]
@@ -59,16 +70,14 @@
                                                    {:root "/opt/cache"}]})]
 
         (expect (= "~/vis-wctx-absent/main" (get block "root")))
-        (expect (= ["~/vis-wctx-absent/library" "/opt/cache"]
-                   (mapv #(get % "cwd") (get block "filesystem_roots"))))))
+        (expect (= ["~/vis-wctx-absent/library" "/opt/cache"] (get block "filesystem_roots")))))
   (it "preserves explicitly registered distinct names for the same directory"
       (let [roots (get (wctx/render-block {:workspace {:root "/projects/main"}
                                            :filesystem-roots [{:root "/projects/library"}]
                                            :project-paths {"library_path" "/projects/library"
                                                            "reference_path" "/projects/library"}})
                        "filesystem_roots")]
-        (expect (= ["library_path" "reference_path"] (mapv #(get % "python_name") roots)))
-        (expect (= ["/projects/library" "/projects/library"] (mapv #(get % "cwd") roots))))))
+        (expect (= ["library_path = /projects/library" "reference_path = /projects/library"] roots)))))
 
 (defdescribe render-block-test
              (it "reports the root, its VCS and the workspace id"

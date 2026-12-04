@@ -1,6 +1,5 @@
 (ns com.blockether.vis.internal.sandbox.policy-test
-  (:require [com.blockether.vis.internal.config.validation :as config-validation]
-            [com.blockether.vis.internal.foundation.workspace-ctx :as wctx]
+  (:require [com.blockether.vis.internal.foundation.workspace-ctx :as wctx]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.sandbox.policy :as policy]
@@ -9,9 +8,20 @@
   (:import [java.io File]
            [java.nio.file FileVisitOption Files Path]))
 
+(defn- row-map
+  "A `name = path (read) — description` row of the path list as a map of its facts."
+  [row]
+  (let [[_ python-name cwd read description] (re-matches #"(?:([A-Za-z_][A-Za-z0-9_]*) = )?(.+?)( \(read\))?(?: — (.*))?" row)]
+    (cond-> {"cwd" cwd}
+      python-name (assoc "python_name" python-name)
+      read (assoc "mode" "read")
+      description (assoc "description" description))))
+
 (defn- one-list
-  "The session's one path list, `session[\"workspace\"][\"filesystem_roots\"]`, for `root`."
+  "The session's one path list, `session[\"workspace\"][\"filesystem_roots\"]`, for `root`,
+   each row as a map of its facts."
   [snapshot root]
+  (mapv row-map
   (get (wctx/render-block {:workspace {:root root}
                            :filesystem-roots
                            (workspace/env-filesystem-roots
@@ -19,7 +29,7 @@
                               :security/filesystem-roots (policy/read-write-roots snapshot)
                               :security/no-search-roots (policy/no-search-roots snapshot)})
                            :policy snapshot})
-       "filesystem_roots"))
+       "filesystem_roots")))
 
 (defn- with-java-installations
   [f]
@@ -162,10 +172,9 @@
                              (one-list snapshot (System/getProperty "user.dir")))]
 
                    (expect (some #{java-home} (get-in snapshot [:process-jail :allow-read])))
-                   (expect (= "read" (get entry "mode")))
-                   (expect (true? (get entry "no_search")))
+                   ;; Searches skip it and it binds no name, so the prompt does not list it.
+                   (expect (nil? entry))
                    (expect (some #{java-home} (policy/no-search-roots snapshot)))
-                   (expect (string? (get entry "description")))
                    (expect (not (some #{java-home} (policy/read-write-roots snapshot))))
                    (expect (not (some #{java-home} (vals (:project-paths snapshot))))))))
 
@@ -281,11 +290,9 @@
                  (paths/abbreviate-home (str (.getPath home) "-other/AGENTS.md") (.getPath home))))
       ;; User review: the session object listed each path up to three times. Now each path
       ;; is in one list once, with only the facts that differ from the default.
+      ;; Roots that searches skip and that bind no name (`~/.m2`, `~/.vis`) are not listed.
       (expect (= [{"cwd" (in-home "demo") "description" "Sibling repo"}
-                  {"cwd" (in-home ".m2") "description" "Maven cache" "no_search" true}
-                  {"cwd" (in-home ".vis")
-                   "description" (get (config-validation/vis-home-entry) "description")
-                   "no_search" true} {"cwd" (in-home "read-only") "mode" "read"}]
+                  {"cwd" (in-home "read-only") "mode" "read"}]
                  (one-list snapshot (.getPath project))))
       ;; The access block keeps only the rules.
       ;; Empty rule lists and default network settings are left out.
@@ -297,7 +304,8 @@
       ;; never `sandboxed` (which read like the Python sandbox).
       (expect (true? (get view "is_jailed")))
       (expect (not (contains? view "sandboxed")))
-      (expect (re-matches #"sha256:[0-9a-f]{64}" (get view "generation")))))
+      ;; The digest of the policy says nothing that the rules do not say.
+      (expect (not (contains? view "generation")))))
   (it "leaves the jail disabled when configuration omits `jail.enabled`"
       ;; Regression: the shipped default omits the key, so the access view must not
       ;; report confinement that configuration never asked the process jail to install.
@@ -361,9 +369,8 @@
         (expect (= (vec (distinct (concat [vis-home] host-roots)))
                    (policy/no-search-roots snapshot)))
         ;; `"is_jailed": false` already grants the host roots, so the list does not repeat them.
-        (expect (= catalog (mapv #(get % "cwd") (one-list snapshot base))))
-        (expect (= [vis-home]
-                   (keep #(when (get % "no_search") (get % "cwd")) (one-list snapshot base))))
+        ;; The Vis home is skipped by searches and binds no name, so it is not listed.
+        (expect (= (vec (remove #{vis-home} catalog)) (mapv #(get % "cwd") (one-list snapshot base))))
         (expect (= (into (mapv (fn [root]
                                  (cond-> {:root root}
                                    (= vis-home root)
@@ -411,8 +418,7 @@
 
         (expect (= (vec (distinct (concat [cache vis-home] host-roots)))
                    (policy/no-search-roots snapshot)))
-        (expect (= [cache vis-home]
-                   (keep #(when (get % "no_search") (get % "cwd")) (one-list snapshot base))))
+        (expect (not-any? #{cache vis-home} (map #(get % "cwd") (one-list snapshot base))))
         (expect (true? (:no-search? (first (filter #(= cache (:root %)) entries)))))))
   (it
     "keeps a stable generation for equivalent snapshots and changes it with policy"
@@ -685,15 +691,10 @@
       (let [none (:process-jail (policy/restrict base {:write ["/elsewhere/**"]}))]
         (expect (true? (:write-limited? none)))
         (expect (= [] (:write-rules none) (:allow-read-write none))))
-      ;; The one path list marks each root that the grant left readable only.
-      (let [modes
-            (into {} (map (juxt #(get % "cwd") #(get % "mode"))) (one-list narrowed "/elsewhere"))
-
-            former
-            (get-in base [:process-jail :allow-read-write])]
-
-        (expect (seq former))
-        (expect (every? #(= "read" (get modes (paths/abbreviate-home %))) former)))
+      ;; The one path list shows the granted root. The Vis home, which the grant left readable
+      ;; only, is not listed: searches skip it and it binds no name.
+      (expect (some #{(paths/vis-home)} (get-in base [:process-jail :allow-read-write])))
+      (expect (= [{"cwd" (paths/abbreviate-home (str root "/src"))}] (one-list narrowed "/elsewhere")))
       ;; Paid bench for #520: a grant of one file listed that file as a working directory,
       ;; and each child then used one step on a path that does not exist.
       (let [file (policy/restrict base {:write ["src/**" "answer.txt"]})
