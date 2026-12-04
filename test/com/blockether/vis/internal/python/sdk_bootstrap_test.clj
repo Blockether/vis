@@ -7,7 +7,8 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.worker :as worker]
             [com.blockether.vis.test-python-context :as tpc]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [lazytest.core :refer [defdescribe expect it]]
+            [taoensso.telemere :as tel]))
 
 (defn- check-bootstrap!
   [call]
@@ -48,14 +49,17 @@ bootstrap_checked = True
                        values ["Show \"café\".\nNext line." "probe()" "No keys." "A result."]
                        updates (atom 0)
                        context-commands (atom 0)
-                       exec! worker/exec!]
+                       exec! worker/exec!
+                       run worker/run]
                    (with-redefs [extension/sandbox-symbol-docs (constantly {'probe (nth values 0)})
                                  extension/sandbox-symbol-signatures (constantly {'probe (nth values 1)})
                                  extension/sandbox-symbol-keys (constantly {'probe (nth values 2)})
                                  extension/sandbox-symbol-results (constantly {'probe (nth values 3)})
+                                 worker/run (fn [key session code]
+                                              (when (re-find #"\.update\(.*\bprobe\b" code)
+                                                (swap! updates inc))
+                                              (run key session code))
                                  worker/exec! (fn [key session code]
-                                                (when (re-find #"\.update\(.*\bprobe\b" code)
-                                                  (swap! updates inc))
                                                 (when (str/includes? code "__vis_bind_ctx__(")
                                                   (swap! context-commands inc))
                                                 (exec! key session code))]
@@ -69,26 +73,33 @@ bootstrap_checked = True
 
 (defdescribe sandbox-discovery-bootstrap-failure-test
              (it "installs later metadata when a guest table rejects its update"
-                 (let [exec! worker/exec!]
+                 (let [run worker/run]
                    (with-redefs [extension/sandbox-symbol-docs (constantly {'probe "A doc."})
                                  extension/sandbox-symbol-signatures (constantly {'probe "probe()"})
                                  extension/sandbox-symbol-keys (constantly {'probe "No keys."})
                                  extension/sandbox-symbol-results (constantly {'probe "A result."})
-                                 worker/exec! (fn [key session code]
-                                                (if (re-find #"setdefault\('__vis_sigs__'.*\bprobe\b" code)
-                                                  (do (exec! key session (str "__vis_test_sigs__ = globals().get('__vis_sigs__', {})\n"
-                                                                              "__vis_sigs__ = 7"))
-                                                      (try (exec! key session code)
-                                                           (finally
-                                                             (exec! key session (str "__vis_sigs__ = __vis_test_sigs__\n"
-                                                                                     "del __vis_test_sigs__")))))
-                                                  (exec! key session code)))]
-                     (tpc/with-own [ctx {'probe (constantly nil)} nil {:worker? true}]
-                       (expect (= ["A doc." nil "No keys." "A result."]
-                                  (json/read-json
-                                    (worker/run ctx ctx
-                                                (str "[__vis_docs__.get('probe'), __vis_sigs__.get('probe'), "
-                                                     "__vis_keys__.get('probe'), __vis_results__.get('probe')]")))))))))
+                                 worker/run (fn [key session code]
+                                              (if (re-find #"setdefault\('__vis_sigs__'.*\bprobe\b" code)
+                                                (let [source (str "__vis_test_sigs__ = globals().get('__vis_sigs__', {})\n"
+                                                                  "__vis_sigs__ = 7\n" code)]
+                                                  (try (run key session source)
+                                                       (finally
+                                                         (worker/exec! key session (str "__vis_sigs__ = __vis_test_sigs__\n"
+                                                                                        "del __vis_test_sigs__")))))
+                                                (run key session code)))]
+                     (let [{:keys [signals]}
+                           (tel/with-signals
+                             (tpc/with-own [ctx {'probe (constantly nil)} nil {:worker? true}]
+                               (expect (= ["A doc." nil "No keys." "A result."]
+                                          (json/read-json
+                                            (worker/run ctx ctx
+                                                        (str "[__vis_docs__.get('probe'), __vis_sigs__.get('probe'), "
+                                                             "__vis_keys__.get('probe'), __vis_results__.get('probe')]")))))))
+                           warnings (filter #(= ::env/binding-metadata-update-failed (:id %)) signals)]
+                       (expect (= [{:level :warn
+                                    :data {:table "__vis_sigs__" :class "AttributeError"
+                                           :message "'int' object has no attribute 'update'"}}]
+                                  (mapv #(select-keys % [:level :data]) warnings)))))))
              (it "keeps metadata collected before a host lookup fails"
                  (let [later-lookups (atom 0)]
                    (with-redefs [extension/sandbox-symbol-docs (constantly {'probe "A doc."})

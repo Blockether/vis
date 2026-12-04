@@ -1472,8 +1472,8 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
         :else (slurp stdin)))
 
 (defn- install-binding-metadata!
-  "Send metadata in one command. A host error stops collection. A guest error in one
-   table does not stop updates to other tables."
+  "Send metadata in one request. A host error stops collection. A guest error in one
+   table is reported without stopping updates to the other tables."
   [session custom-bindings]
   (let [tables [["__vis_docs__" extension/sandbox-symbol-docs]
                 ["__vis_sigs__" extension/sandbox-symbol-signatures]
@@ -1487,13 +1487,28 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                                                             [(sym->py-name sym) text])))
                                                   custom-bindings)]
                                  (if-let [code (update-json-python table values)]
-                                   (conj updates (str "try:\n    " code
-                                                      "\nexcept __import__('builtins').Exception:\n    pass"))
+                                   (conj updates (str "    try:\n        " code
+                                                      "\n    except Exception as error:\n"
+                                                      "        failures.append((" (python-runtime/source-string table)
+                                                      ", type(error).__name__, str(error)))\n"))
                                    updates))
                                (catch Throwable _ (reduced updates))))
                         [] tables)]
     (when (seq updates)
-      (exec! session (str/join "\n" updates)))))
+      (let [source (str "def install():\n"
+                        "    from builtins import Exception, str, type\n"
+                        "    failures = []\n"
+                        (apply str updates)
+                        "    return failures\n")
+            ;; Keep the temporary function out of the session globals.
+            code (str "(lambda scope: (__import__('builtins').exec("
+                      (python-runtime/source-string source)
+                      ", globals(), scope), scope['install']())[1])({})")]
+        (try (doseq [[table class message] (json/read-json (py-run session code))]
+               (tel/log! {:level :warn :id ::binding-metadata-update-failed
+                          :data {:table table :class class :message message}}))
+             (catch Throwable t
+               (tel/log! {:level :warn :id ::binding-metadata-batch-failed :error t})))))))
 
 (defn create-python-context
   "Equip ONE session with the sandbox and answer
