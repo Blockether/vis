@@ -457,9 +457,6 @@ export function ProjectFolderSheet({
           <Chip isOn={isEmptyHidden} onClick={() => setEmptyHidden(!isEmptyHidden)}>
             Hide empty
           </Chip>
-          <Text variant="meta" className="ml-auto hidden text-right mouse:inline">
-            Enter opens · ⌫ goes up
-          </Text>
         </div>
       </div>
 

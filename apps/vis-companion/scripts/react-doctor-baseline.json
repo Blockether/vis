@@ -115,7 +115,7 @@
   "src/components/PdfArtifact.tsx react-hooks-js/set-state-in-effect d4b1f336fd475ef5e2dc3c2f2bc0524450eb168ecfcb72c56f3903d1fae0e1a8": 1,
   "src/components/PerfOverlay.tsx react-doctor/no-high-complexity-react-function e5138003f892df18b1eea8df426512874d9354726b885dae7e364ce6a856eae2": 1,
   "src/components/ProjectFolderSheet.tsx react-doctor/no-giant-component 85a9d2fdf3b212529d077def64cc0f9a77b48b84e73c55af47c95ecaf9373f90": 1,
-  "src/components/ProjectFolderSheet.tsx react-doctor/no-high-complexity-react-function 2de984a3ca53fae5b9c58027afdb99ef8f58f946e29b71a0cacf4af8dd0b3320": 1,
+  "src/components/ProjectFolderSheet.tsx react-doctor/no-high-complexity-react-function 2d9191cfbff0f68c67abfbf1b0b275d1602b378a4d2a54afc0cbe628917ac50f": 1,
   "src/components/ProviderAuth.tsx react-doctor/no-array-index-as-key 37f19ceb81814957deffa681ce8da9133949046816c54892d5915ed04df87a8b": 1,
   "src/components/ProviderAuth.tsx react-doctor/no-array-index-as-key c133a624f62c2a9e28e7325187662f09ee3b356db0d31f42aae80a1d237390a7": 1,
   "src/components/ProviderAuth.tsx react-doctor/no-high-complexity-react-function ad6d9877018182621827709a5d8bb3d4fe54d2d26493b5863e66cca603a477b5": 1,
