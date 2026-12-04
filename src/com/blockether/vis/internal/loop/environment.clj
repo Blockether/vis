@@ -426,11 +426,6 @@
               [:llm-session
                #(when-let [a (:llm-session-atom environment)] (locking a
                                                                 (transcript/close-llm-session! a)))]
-              ;; BEFORE the context goes: the session's helper-source memo outlives
-              ;; both the context and the engine, and nothing else ever drops it
-              ;; (see `env-python/forget-session-defs!`).
-              [:session-defs
-               #(when-let [sid (:session-id environment)] (env/forget-session-defs! sid))]
               [:file-grant
                #(process-jail/release-grants! (:session-id environment)
                                               (:grant-owner environment))]

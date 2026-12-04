@@ -303,7 +303,7 @@
                    (expect (= "def helper():\n    return 1\n"
                               (defs whole ["turns" first-copy])))
                    (doseq [id [sid at-first whole]]
-                     (python-env/delete-session-defs! id)))))
+                     (checkpoint/delete-session-state! id)))))
              (finally (ps/db-close! store)))))
   (it "gives each fork point the wire status of its turn"
       (let [store (ps/db-open! :memory)]
@@ -456,7 +456,7 @@
                (doseq [id [sid grouped]]
                  (expect (not (.exists (io/file (paths/sandbox-turns-dir id)))))
                  (expect (.isFile (io/file (paths/sandbox-defs-file id))))
-                 (python-env/delete-session-defs! id)))
+                 (checkpoint/delete-session-state! id)))
              (finally (ps/db-close! store)))))
   (it "prunes old turn states and those of archived sessions at gateway start"
       (let [store (ps/db-open! :memory)]
@@ -480,7 +480,7 @@
                ;; A session with no row can belong to another database: doctor reports it.
                (expect (= #{"t1.py"} (turn-state-names unknown)))
                (doseq [id [long-sid archived unknown]]
-                 (python-env/delete-session-defs! id)))
+                 (checkpoint/delete-session-state! id)))
              (finally (ps/db-close! store)))))
   (it "deletes the whole sandbox state of a session that `vis session delete` deletes"
       (let [store (ps/db-open! :memory)]

@@ -3,7 +3,9 @@
             [charred.api :as json]
             [clojure.string :as str]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.test-direct-checkpoint :as direct-checkpoint]
             [com.blockether.vis.internal.python.env :as ep]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
@@ -2290,7 +2292,7 @@
                          :python-context-retired-atom (atom false)
                          :python-sandbox-factory
                          #(delay (let [ctx (py-ctx {:session-id sid} {:worker? true})]
-                                    (ep/restore-session-defs! ctx sid)
+                                    (direct-checkpoint/restore-session-defs! ctx sid)
                                     {:python-context ctx}))}
             run! #(direct-exec/execute-code environment %1 :timeout-ms %2)
             pid (fn [id] (get-in (#'shell/bg-entry sid id) [:proc :pid]))]
@@ -2320,7 +2322,7 @@
               (expect (shell-pid-gone? prior-pid))))
           (finally (ep/dispose-sandbox! environment)
                    (resources/stop-all! sid)
-                   (ep/delete-session-defs! sid))))))
+                   (checkpoint/delete-session-state! sid))))))
 
 (defdescribe shell-send-recovery-test
   (it "offers a runnable command when there is no shell to receive input"

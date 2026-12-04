@@ -5,7 +5,9 @@
             [clojure.string :as str]
             [charred.api :as json]
             [com.blockether.vis.internal.docs.corpus :as doc-corpus]
+            [com.blockether.vis.test-direct-checkpoint :as direct-checkpoint]
             [com.blockether.vis.internal.python.env :as ep]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.extension.core :as ext]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
@@ -316,16 +318,16 @@
                   (ep/run-python-block
                     ctx
                     "def saved_helper(value=41):\n    \"Return the next value.\"\n    return value + 1\n"))))
-            (expect (some? (ep/persist-session-defs! ctx sid)))
+            (expect (some? (direct-checkpoint/persist-session-defs! ctx sid)))
             (expect (.isFile ^java.io.File (selected-source sid))))
-          (ep/forget-session-defs! sid)
+          (direct-checkpoint/forget-session-defs! sid)
           (tpc/with-own [ctx {} nil {:worker? worker?}]
-                        (expect (= 1 (ep/restore-session-defs! ctx sid)))
+                        (expect (= 1 (direct-checkpoint/restore-session-defs! ctx sid)))
                         (expect (= "42\n"
                                    (:stdout (ep/run-python-block ctx "print(saved_helper())"))))
                         (expect (str/includes? (:stdout (ep/run-python-block ctx "print(defs())"))
                                                "(restored)")))
-          (finally (ep/forget-session-defs! sid) (io/delete-file file true)))))))
+          (finally (direct-checkpoint/forget-session-defs! sid) (io/delete-file file true)))))))
 
 ;; #305: variables come back after a restart, and a NameError names what did not.
 (defdescribe
@@ -345,11 +347,11 @@
                                                   "pending = (n for n in range(3))\n"
                                                   "import xml.dom.minidom\n"
                                                   "def next_total():\n    return TOTAL + 1\n")))))
-                           (expect (some? (ep/persist-session-defs! ctx sid))))
-             (ep/forget-session-defs! sid)
+                           (expect (some? (direct-checkpoint/persist-session-defs! ctx sid))))
+             (direct-checkpoint/forget-session-defs! sid)
              (tpc/with-own
                [ctx {} nil {:worker? worker?}]
-               (expect (= 1 (ep/restore-session-defs! ctx sid)))
+               (expect (= 1 (direct-checkpoint/restore-session-defs! ctx sid)))
                (expect (= "42 2\n"
                           (:stdout (ep/run-python-block ctx "print(next_total(), len(rows))"))))
                ;; `import xml.dom.minidom` binds only `xml`. The snapshot must load the
@@ -371,7 +373,7 @@
                  (expect (not (str/includes? unknown "If an earlier block created")) unknown))
                (let [deleted (str (:error (ep/run-python-block ctx "del TOTAL\nprint(TOTAL)")))]
                  (expect (str/includes? deleted "If an earlier block created `TOTAL`") deleted)))
-             (finally (ep/forget-session-defs! sid) (io/delete-file file true)))))))
+             (finally (direct-checkpoint/forget-session-defs! sid) (io/delete-file file true)))))))
 
 ;; #347: a restart keeps large text and bytes values in spill files.
 (defdescribe
@@ -400,13 +402,13 @@
                               "def plain():\n    return len(blob)\n"
                               "def with_default(x=blob):\n    return len(x)\n"))]
               (expect (nil? (:error made)) (str (:error made))))
-            (expect (some? (ep/persist-session-defs! ctx sid)))
+            (expect (some? (direct-checkpoint/persist-session-defs! ctx sid)))
             ;; `blob` and `text` pass the 1 MiB limit, `a5` the 4 MiB budget.
             (expect (= 3 (spilled))))
-          (ep/forget-session-defs! sid)
+          (direct-checkpoint/forget-session-defs! sid)
           (tpc/with-own
             [ctx {} nil {:worker? worker?}]
-            (ep/restore-session-defs! ctx sid)
+            (direct-checkpoint/restore-session-defs! ctx sid)
             (let [answer
                   (ep/run-python-block
                     ctx
@@ -417,13 +419,13 @@
                       (str (:error answer))))
             ;; A deleted value drops its spill file at the next snapshot.
             (expect (nil? (:error (ep/run-python-block ctx "del blob"))))
-            (ep/persist-session-defs! ctx sid)
+            (direct-checkpoint/persist-session-defs! ctx sid)
             (expect (= 2 (spilled))))
           ;; A deleted session leaves no snapshot or spill file behind.
-          (ep/delete-session-defs! sid)
+          (checkpoint/delete-session-state! sid)
           (expect (not (.exists file)))
           (expect (not (.exists spill)))
-          (finally (ep/delete-session-defs! sid)))))))
+          (finally (checkpoint/delete-session-state! sid)))))))
 
 ;; Regression, user report: a fork of the session or at a turn started with an empty
 ;; sandbox. A fork at turn 1 must not see the state of turn 2.
@@ -458,7 +460,7 @@
           answer
           (fn [id]
             (tpc/with-own [ctx {} nil {:worker? false}]
-                          (ep/restore-session-defs! ctx id)
+                          (direct-checkpoint/restore-session-defs! ctx id)
                           (let [r (ep/run-python-block ctx "print(TOTAL, helper(), len(text))")]
                             (or (:stdout r) (str (:error r))))))]
 
@@ -470,7 +472,7 @@
                       ["t2" "TOTAL = 2\ntext = 'b' * 3000000\ndef helper():\n    return 'two'\n"]
                       ["t4" "TOTAL = 4\n"]]]
                (expect (nil? (:error (ep/run-python-block ctx code))))
-               (ep/checkpoint-session-turn! ctx sid turn-id)))
+               (direct-checkpoint/checkpoint-session-turn! ctx sid turn-id)))
            (ep/fork-session-defs! sid at-1 [["t1" "a1"]] false)
            (ep/fork-session-defs! sid whole [["t1" "w1"] ["t2" "w2"] ["t3" "w3"]] true)
            (ep/fork-session-defs! whole again [["w1" "g1"] ["w2" "g2"] ["w3" "g3"]] false)
@@ -493,7 +495,7 @@
              (expect (nil? (:error (ep/run-python-block
                                      ctx
                                      "TOTAL = 7\ntext = 'c'\ndef helper():\n    return 'old'\n"))))
-             (ep/persist-session-defs! ctx legacy))
+             (direct-checkpoint/persist-session-defs! ctx legacy))
            ;; Commit 58311e8a8 named turn states by position, not by turn id.
            (paths/spit-private! (io/file (paths/sandbox-turns-dir legacy) "1.py") "TOTAL = 1\n")
            (ep/fork-session-defs! legacy legacy-whole [["o1" "n1"] ["o2" "n2"]] true)
@@ -501,10 +503,10 @@
            (expect (= "7 old 1\n" (answer legacy-whole)))
            (expect (not (.exists (io/file (paths/sandbox-defs-file legacy-at)))))
            ;; A deleted session leaves no turn state behind.
-           (ep/delete-session-defs! sid)
+           (checkpoint/delete-session-state! sid)
            (expect (not (.exists (io/file (paths/sandbox-turns-dir sid)))))
            (finally (doseq [id [sid at-1 whole again none legacy legacy-whole legacy-at]]
-                      (ep/delete-session-defs! id)))))))
+                      (checkpoint/delete-session-state! id)))))))
 
 ;; Regression, user report in this Vis session: the turn states of a long session grew
 ;; with each turn, and an archived session kept all of them.
@@ -527,7 +529,7 @@
       (try (tpc/with-own [ctx {} nil {:worker? false}]
                          (doseq [id ["t1" "t2" "t4" "t6"]]
                            (expect (nil? (:error (ep/run-python-block ctx (str "TOTAL = '" id "'\n")))))
-                           (ep/checkpoint-session-turn! ctx sid id)))
+                           (direct-checkpoint/checkpoint-session-turn! ctx sid id)))
            ;; Turns t5 and t6 are the window. Turn t4 holds the state at turn t5.
            (ep/prune-turn-states! sid (constantly turn-ids) 2)
            (expect (= #{"t4" "t6"} (retained)))
@@ -535,14 +537,14 @@
            (expect (= #{"t4" "t6"} (retained)))
            (ep/fork-session-defs! sid fork (mapv #(vector % (str "f-" %)) (take 5 turn-ids)) false)
            (tpc/with-own [ctx {} nil {:worker? false}]
-                         (ep/restore-session-defs! ctx fork)
+                         (direct-checkpoint/restore-session-defs! ctx fork)
                          (expect (= "t4\n" (:stdout (ep/run-python-block ctx "print(TOTAL)")))))
            ;; With no turn kept, the turn states go and the live state stays.
            (ep/prune-turn-states! sid (constantly []) 0)
            (expect (empty? (retained)))
            (expect (.isFile (selected-source sid)))
            (finally (doseq [id [sid fork]]
-                      (ep/delete-session-defs! id)))))))
+                      (checkpoint/delete-session-state! id)))))))
 
 ;; Snapshot and spill files hold session values, for example a token in a variable.
 ;; A plain `spit` wrote them readable by every local user (mode 644).
@@ -564,7 +566,7 @@
                                               ctx
                                               "token = 'secret'\nblob = bytes(range(256)) * 8192")]
                                         (expect (nil? (:error made)) (str (:error made))))
-                                      (expect (some? (ep/persist-session-defs! ctx sid))))
+                                      (expect (some? (direct-checkpoint/persist-session-defs! ctx sid))))
                         (let [dir (selected-dir sid)
                               files (cons (io/file (checkpoint-dir sid) "catalog.json")
                                           (filter #(.isFile ^java.io.File %) (file-seq dir)))]
@@ -572,7 +574,7 @@
                           (doseq [f files]
                             (expect (= "rw-------" (mode f)) (str f)))
                           (expect (= "rwx------" (mode dir))))
-                        (finally (ep/delete-session-defs! sid))))))
+                        (finally (checkpoint/delete-session-state! sid))))))
 
 ;; Session 19081dce lost its newest results to older values whose names sort first.
 ;; The spill files share one cap, so they keep the newest large values first too.
@@ -617,11 +619,11 @@
                                      "'__vis_sequence_field__': 'results', "
                                      "'__vis_attrs__': {'results': [issue], 'total': 1}})\n"
                                      "kept = {'all': [res]}\n")))))
-                 (expect (some? (ep/persist-session-defs! ctx sid))))
-               (ep/forget-session-defs! sid)
+                 (expect (some? (direct-checkpoint/persist-session-defs! ctx sid))))
+               (direct-checkpoint/forget-session-defs! sid)
                (tpc/with-own
                  [ctx {} nil {:worker? worker?}]
-                 (expect (= 0 (ep/restore-session-defs! ctx sid)))
+                 (expect (= 0 (direct-checkpoint/restore-session-defs! ctx sid)))
                  (expect (= "IssueSearch [317] open True IssueSearch\n"
                             (:stdout (ep/run-python-block
                                        ctx
@@ -629,7 +631,7 @@
                                             "print(type(res).__name__, [i.number for i in res], "
                                             "meta['state'], type(meta) is __VisDict__, "
                                             "type(kept['all'][0]).__name__)"))))))
-               (finally (ep/forget-session-defs! sid) (io/delete-file file true))))))
+               (finally (direct-checkpoint/forget-session-defs! sid) (io/delete-file file true))))))
   (it "keeps the type of small results after a restart"
       (doseq [worker? [false true]]
         (let [sid (str "vis-test-defs-small-" (random-uuid))
@@ -642,17 +644,17 @@
                                          (str "small = __vis_typed_result__({'state': 'open'})\n"
                                               "rows = __VisResultList__([small])\n"
                                               "title = __VisResultStr__('Snapshot types')\n")))))
-                 (expect (some? (ep/persist-session-defs! ctx sid))))
-               (ep/forget-session-defs! sid)
+                 (expect (some? (direct-checkpoint/persist-session-defs! ctx sid))))
+               (direct-checkpoint/forget-session-defs! sid)
                (tpc/with-own [ctx {} nil {:worker? worker?}]
-                             (expect (= 0 (ep/restore-session-defs! ctx sid)))
+                             (expect (= 0 (direct-checkpoint/restore-session-defs! ctx sid)))
                              (expect (= "__VisDict__ open __VisResultList__ open __VisResultStr__\n"
                                         (:stdout (ep/run-python-block
                                                    ctx
                                                    (str "print(type(small).__name__, small.state, "
                                                         "type(rows).__name__, rows[0].state, "
                                                         "type(title).__name__)"))))))
-               (finally (ep/forget-session-defs! sid) (io/delete-file file true)))))))
+               (finally (direct-checkpoint/forget-session-defs! sid) (io/delete-file file true)))))))
 
 (defdescribe
   session-defs-lifecycle-test
@@ -697,11 +699,11 @@
                    (expect (str/includes? after "liveness unknown"))
                    (expect (not (str/includes? after "return value")))
                    (reset! fingerprint after-hash)))
-               (expect (some? (ep/persist-session-defs! ctx sid))))
-             (ep/forget-session-defs! sid)
+               (expect (some? (direct-checkpoint/persist-session-defs! ctx sid))))
+             (direct-checkpoint/forget-session-defs! sid)
              (tpc/with-own
                [ctx {} nil {:worker? worker?}]
-               (expect (= 1 (ep/restore-session-defs! ctx sid)))
+               (expect (= 1 (direct-checkpoint/restore-session-defs! ctx sid)))
                (expect (= @fingerprint (re-find #"[0-9a-f]{64}" (details-of ctx))))
                (expect (= (str refined "\n")
                           (:stdout (ep/run-python-block ctx "print(defs('saved_helper'))"))))
@@ -714,16 +716,16 @@
                  (expect (nil? (:error answer)) (pr-str answer))
                  (expect (= "refined and deleted\n" (:stdout answer))))
                ;; #305: a variable is session state too, so it alone keeps the snapshot.
-               (expect (some? (ep/persist-session-defs! ctx sid)))
+               (expect (some? (direct-checkpoint/persist-session-defs! ctx sid)))
                (expect (.isFile ^java.io.File (selected-source sid))))
-             (ep/forget-session-defs! sid)
+             (direct-checkpoint/forget-session-defs! sid)
              (tpc/with-own [ctx {} nil {:worker? worker?}]
-                           (expect (= 0 (ep/restore-session-defs! ctx sid)))
+                           (expect (= 0 (direct-checkpoint/restore-session-defs! ctx sid)))
                            (expect (= "False 40\n"
                                       (:stdout (ep/run-python-block
                                                  ctx
                                                  "print('saved_helper' in globals(), OFFSET)")))))
-             (finally (ep/forget-session-defs! sid) (io/delete-file file true)))))))
+             (finally (direct-checkpoint/forget-session-defs! sid) (io/delete-file file true)))))))
 
 (defdescribe
   canonical-python-literal-test
@@ -772,17 +774,17 @@
                                                           "    return str(inspect.signature(fn))\n"
                                                           "def as_dict(r):\n"
                                                           "    return dataclasses.asdict(r)\n")))))
-                             (expect (some? (ep/persist-session-defs! ctx sid))))
-               (ep/forget-session-defs! sid)
+                             (expect (some? (direct-checkpoint/persist-session-defs! ctx sid))))
+               (direct-checkpoint/forget-session-defs! sid)
                (tpc/with-own
                  [ctx {} nil {:worker? worker?}]
-                 (expect (= 2 (ep/restore-session-defs! ctx sid)))
+                 (expect (= 2 (direct-checkpoint/restore-session-defs! ctx sid)))
                  (let [result (ep/run-python-block
                                 ctx
                                 (str "R = dataclasses.make_dataclass('R', ['a'], frozen=True)\n"
                                      "print(shape(lambda a, b=2: a), as_dict(R(1)))"))]
                    (expect (= "(a, b=2) {'a': 1}\n" (:stdout result)) (str (:error result)))))
-               (finally (ep/forget-session-defs! sid) (io/delete-file file true)))))))
+               (finally (direct-checkpoint/forget-session-defs! sid) (io/delete-file file true)))))))
 
 (defdescribe
   host-owned-python-globals-test
@@ -1436,19 +1438,19 @@
                 (expect (string? (:text-zlib packet)))
                 (expect (pos? (count (:text-zlib packet))))
                 (expect (< (count (:text-zlib packet)) (/ (count source) 2))))
-              (expect (some? (ep/persist-session-defs! ctx sid)))
+              (expect (some? (direct-checkpoint/persist-session-defs! ctx sid)))
               (expect (nil? (:error (ep/run-python-block
                                       ctx
                                       "payload[-1]['index'] = 1800
 zz_note = 'n' * 3000
 "))))
-              (expect (some? (ep/persist-session-defs! ctx sid)))
-              (expect (nil? (ep/persist-session-defs! ctx sid)))
+              (expect (some? (direct-checkpoint/persist-session-defs! ctx sid)))
+              (expect (nil? (direct-checkpoint/persist-session-defs! ctx sid)))
               ;; User report, session 7d217191: each block sent and inflated the whole
               ;; multi-megabyte snapshot. A small change must send a small delta.
               (expect (nil? (:error (ep/run-python-block ctx "zz_note = 'm' * 3000
 "))))
-              (let [held (:id (get @@#'ep/last-session-defs sid))
+              (let [held (:id (get @@#'direct-checkpoint/last-session-defs sid))
                     packet
                     (#'ep/guest-value
                      ctx
@@ -1463,11 +1465,11 @@ zz_note = 'n' * 3000
               ;; A delta against the held text would bring back the old `zz_note`.
               (expect (nil? (:error (ep/run-python-block ctx "payload[0]['index'] = -1
 "))))
-              (expect (some? (ep/persist-session-defs! ctx sid))))
-            (ep/forget-session-defs! sid)
+              (expect (some? (direct-checkpoint/persist-session-defs! ctx sid))))
+            (direct-checkpoint/forget-session-defs! sid)
             (tpc/with-own
               [ctx {} nil {:worker? worker?}]
-              (ep/restore-session-defs! ctx sid)
+              (direct-checkpoint/restore-session-defs! ctx sid)
               (let
                 [result
                  (ep/run-python-block
@@ -1476,7 +1478,7 @@ zz_note = 'n' * 3000
                 (expect (nil? (:error result)))
                 (expect (= "1800 -1 1800 m
 " (:stdout result))))))
-          (finally (ep/forget-session-defs! sid)
+          (finally (direct-checkpoint/forget-session-defs! sid)
                    (io/delete-file file true)
                    (io/delete-file dir true)))))))
 
@@ -1509,22 +1511,22 @@ zz_note = 'n' * 3000
                (expect (nil? (:error (ep/run-python-block ctx "def kept():
     return 42
 "))))
-               (expect (some? (ep/persist-session-defs! ctx sid)))
+               (expect (some? (direct-checkpoint/persist-session-defs! ctx sid)))
                (let [saved (selected-dir sid)]
                  (expect (nil? (:error (ep/run-python-block
                                          ctx
                                          "def __vis_defs_snapshot__():
     return 'x' * 131072
 "))))
-                 (with-redefs-fn {#'ep/session-defs-max-bytes 1024}
-                   #(expect (nil? (ep/persist-session-defs! ctx sid))))
+                 (with-redefs-fn {#'direct-checkpoint/session-defs-max-bytes 1024}
+                   #(expect (nil? (direct-checkpoint/persist-session-defs! ctx sid))))
                  (expect (= saved (selected-dir sid)))))
-             (ep/forget-session-defs! sid)
+             (direct-checkpoint/forget-session-defs! sid)
              (tpc/with-own [ctx {}]
-                           (expect (= 1 (ep/restore-session-defs! ctx sid)))
+                           (expect (= 1 (direct-checkpoint/restore-session-defs! ctx sid)))
                            (expect (= "42
 " (:stdout (ep/run-python-block ctx "print(kept())"))))))
-           (finally (ep/forget-session-defs! sid)
+           (finally (direct-checkpoint/forget-session-defs! sid)
                     (io/delete-file file true)
                     (io/delete-file dir true))))))
 
@@ -1551,12 +1553,12 @@ zz_note = 'n' * 3000
                                        (deref released 30000 nil))}]
           (let [sid (str "vis-test-defs-budget-" (System/nanoTime))]
             ;; A short budget keeps the test fast; the snapshot still never returns.
-            (with-redefs [ep/guest-budget-ms 300]
+            (with-redefs [direct-checkpoint/guest-budget-ms 300]
               (try (ep/run-python-block
                      ctx
                      "def __vis_defs_snapshot__():\n    snapshot_wait()\n    return ''\n")
                    (let [started (System/nanoTime)
-                         out (ep/persist-session-defs! ctx sid)
+                         out (direct-checkpoint/persist-session-defs! ctx sid)
                          elapsed (/ (- (System/nanoTime) started) 1000000.0)]
 
                      (expect (realized? entered))

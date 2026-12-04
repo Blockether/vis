@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.loop.sandbox-grant-epoch-test
   (:require [com.blockether.vis.test-direct-execution :as direct-exec]
+            [com.blockether.vis.test-direct-checkpoint :as direct-checkpoint]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
@@ -7,7 +8,7 @@
 (set-ns-context! [(around-each [f]
                                (with-redefs-fn {#'process-jail/grants (atom {})
                                                 #'env/dispose-python-context! (constantly nil)
-                                                #'env/checkpoint-session-turn! (constantly nil)}
+                                                #'direct-checkpoint/checkpoint-session-turn! (constantly nil)}
                                  f))])
 
 (defn- check-dispatch
@@ -47,7 +48,7 @@
                      (fn [context roots opts _]
                        (let [sync (swap! syncs conj [context (roots) (:write-rules opts)])]
                          (when (= 1 (count sync)) (after-audit! sid publish!))))
-                     #'env/begin-snapshot! (fn [& _]
+                     #'direct-checkpoint/begin-snapshot! (fn [& _]
                                              (when after-admission! (after-admission! publish!)))
                      #'direct-exec/run-python-code (fn [context & _]
                                                      (swap! dispatches conj

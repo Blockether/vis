@@ -3,6 +3,7 @@
   (:require [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.foundation.workspace-ctx :as workspace-ctx]
             [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.test-direct-checkpoint :as checkpoint]
             [com.blockether.vis.test-direct-execution :as exec]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as extensions]
@@ -77,7 +78,9 @@
       (start! [_ {:keys [bindings roots options]}]
         (env/create-python-context bindings roots options nil))
       (probe [_ environment] (env/context-enterable? environment))
-      (close! [_ environment] (env/dispose-sandbox! environment))
+      (close! [_ environment]
+         (checkpoint/forget-session-defs! (:session-id environment))
+         (env/dispose-sandbox! environment))
       (bind-tools! [_ context bindings removals]
         (env/set-python-bindings! context bindings)
         (env/remove-python-bindings! context removals))
@@ -89,8 +92,8 @@
         (exec/literal-code-block-error (env/python-context environment) source))
       (format-source [_ source] (fmt/beautify-python source))
       (snapshot [_] env/snapshot-format)
-      (capture [_ context] (env/capture-snapshot context nil))
-      (restore! [_ context sid] (env/restore-session-defs! context sid))
+      (capture [_ context] (checkpoint/capture-snapshot context nil))
+      (restore! [_ context sid] (checkpoint/restore-session-defs! context sid))
       (core-section [_ interactive?] (surface/core-section interactive?))
       (prompt-section [_ _ extensions] (surface/sandbox-section extensions))
       (provider-tool [_] (surface/provider-tool))

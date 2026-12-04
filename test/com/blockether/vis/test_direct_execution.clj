@@ -10,6 +10,7 @@
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.persistance.core :as persistance]
+            [com.blockether.vis.test-direct-checkpoint :as direct-checkpoint]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.runtime.block-execution :as block-execution]
@@ -432,7 +433,7 @@
           token (:cancel-token environment)
           turn-id (:session-turn-id (ctx-loop/read-turn-state environment))
           owner (when-not (cancellation/cancelled? token)
-                  (env/begin-snapshot! guest-context sid (snapshot-turn-run token)))
+                  (direct-checkpoint/begin-snapshot! guest-context sid (snapshot-turn-run token)))
           start-time (util/now-ms)
           folds-before (long (or (get (some-> (:ctx-atom environment)
                                               deref)
@@ -464,7 +465,7 @@
                        (env/retired-context-error environment)
                        (and (:error exec) (not settled-guest-error?)))
           save (perf/timed :exec/persist-defs
-                           (env/checkpoint-session-turn! guest-context
+                           (direct-checkpoint/checkpoint-session-turn! guest-context
                                                          sid
                                                          turn-id
                                                          owner

@@ -58,6 +58,7 @@
     [com.blockether.vis.internal.config.core :as config]
     [com.blockether.vis.internal.extension.provider-callbacks :as provider-callbacks]
     [com.blockether.vis.internal.extension.registry :as registry]
+    [com.blockether.vis.test-direct-checkpoint :as direct-checkpoint]
     [com.blockether.vis.internal.python.env :as env]
     [com.blockether.vis.internal.persistance.core :as persistance]
     [com.blockether.vis.internal.persistance.sqlite.test-helpers :as sqlite-test]
@@ -14139,7 +14140,7 @@
                                                                     (swap! disposed conj session)
                                                                     nil)
                                     ;; A step that runs AFTER the sandbox exists, and fails.
-                                    #'env/restore-session-defs! (fn [& _]
+                                    #'direct-checkpoint/restore-session-defs! (fn [& _]
                                                                   (throw boom))}
                      (fn []
                        (let [environment

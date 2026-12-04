@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
             [com.blockether.vis.test-direct-execution :as direct-exec]
+            [com.blockether.vis.test-direct-checkpoint :as direct-checkpoint]
             [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.python.worker :as worker]
@@ -71,8 +72,8 @@
                                             "{\"stdout\": \"\", \"error\": \"ValueError\"}")
                                         (str "{\"stdout\": \"" @value "\", \"error\": null}")))
            #'python-env/map-python-error (fn [_ error _] {:message error})
-           #'python-env/begin-snapshot! (constantly nil)
-           #'python-env/checkpoint-session-turn! (fn [_ _ _ _ _ mode] (swap! saved conj mode) nil)
+           #'direct-checkpoint/begin-snapshot! (constantly nil)
+           #'direct-checkpoint/checkpoint-session-turn! (fn [_ _ _ _ _ mode] (swap! saved conj mode) nil)
            #'python-env/retire-python-context! (fn [& _] (reset! value nil) (reset! stopped true))}
           (fn []
             (expect (= "ValueError" (get-in (direct-exec/execute-code environment "x = 42\nraise ValueError()")
@@ -174,8 +175,8 @@
                             (cancellation/cancel! token)
                             (throw (InterruptedException.)))
            #'python-env/run-python-block (fn [& _] (deliver sent true) @reply)
-           #'python-env/begin-snapshot! (constantly nil)
-           #'python-env/checkpoint-session-turn! (constantly nil)
+           #'direct-checkpoint/begin-snapshot! (constantly nil)
+           #'direct-checkpoint/checkpoint-session-turn! (constantly nil)
            #'python-env/pending-guest-replies (fn [& _] [reply])
            #'python-env/interrupt-guest! (constantly true)
            #'direct-exec/watch-python-unwind!
@@ -203,8 +204,8 @@
           {#'python-env/run-python-block (fn [& _]
                                            (cancellation/cancel! token)
                                            {:stdout "" :error {:message "KeyboardInterrupt"}})
-           #'python-env/begin-snapshot! (constantly nil)
-           #'python-env/checkpoint-session-turn! (constantly nil)
+           #'direct-checkpoint/begin-snapshot! (constantly nil)
+           #'direct-checkpoint/checkpoint-session-turn! (constantly nil)
            #'python-env/pending-guest-replies (constantly [])
            #'python-env/interrupt-guest! (constantly true)
            #'python-env/retire-python-context!

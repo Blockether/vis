@@ -9848,7 +9848,7 @@
                 (throw (ex-info "Could not fork this session" {:type :session/fork-failed} e))))
             (finally
               (doseq [id @staged]
-                (try (when-not (persistance/db-get-session db id) (python-env/delete-session-defs! id))
+                (try (when-not (persistance/db-get-session db id) (checkpoint/delete-session-state! id))
                      (catch Exception _ nil)))))]
       (when-let [fork-soul (soul forked)]
         (put-session! forked {:next-seq 0 :last-active (util/now-ms)})
@@ -11351,7 +11351,7 @@
                ;; A context can close on renewal. Only session deletion drops Task receipts and IDs.
                (task/sweep! sid :session-close)
                ;; After `lp/close!`: no block can write a new snapshot of a deleted session.
-               (try (python-env/delete-session-defs! sid) (catch Throwable _ nil))
+               (try (checkpoint/delete-session-state! sid) (catch Throwable _ nil))
                (when (and resources-stopped? sandbox-closed?)
                  (try (housekeeping/delete-session-scratch! sid) (catch Throwable _ nil))))
              nil)))
@@ -11386,7 +11386,7 @@
         (persistance/db-delete-session-tree! (lp/db-info) sid)]
     ;; Fence publication before scheduling slow runtime teardown.
     (doseq [id deleted-session-ids]
-      (try (python-env/fence-session-defs! id)
+      (try (checkpoint/fence-session-defs! id)
            (catch Exception _
              (tel/log! {:level :warn :id ::snapshot-delete-fence-failed :data {:session-id (str id)}}))))
     ;; The rows are gone, so a failed signal must not stop the teardown below.

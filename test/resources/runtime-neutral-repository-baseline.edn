@@ -1,4 +1,4 @@
-{:total 7895
+{:total 7891
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -701,12 +701,12 @@
   "test/com/blockether/vis/internal/gateway/server/evals_test.clj" 1
   "test/com/blockether/vis/internal/gateway/server/settings_edit_test.clj" 6
   "test/com/blockether/vis/internal/gateway/server_test.clj" 36
-  "test/com/blockether/vis/internal/gateway/session_fork_test.clj" 11
+  "test/com/blockether/vis/internal/gateway/session_fork_test.clj" 8
   "test/com/blockether/vis/internal/gateway/session_snapshot_test.clj" 1
-  "test/com/blockether/vis/internal/gateway/state_test.clj" 11
+  "test/com/blockether/vis/internal/gateway/state_test.clj" 8
   "test/com/blockether/vis/internal/gateway/transcript_export_test.clj" 5
   "test/com/blockether/vis/internal/loop/environment_test.clj" 24
-  "test/com/blockether/vis/internal/loop/python_exec_test.clj" 90
+  "test/com/blockether/vis/internal/loop/python_exec_test.clj" 84
   "test/com/blockether/vis/internal/loop/sandbox_grant_epoch_test.clj" 6
   "test/com/blockether/vis/internal/loop/trajectory_test.clj" 1
   "test/com/blockether/vis/internal/loop_initialization_test.clj" 19
@@ -790,6 +790,7 @@
   "test/com/blockether/vis/release_bundle_test.clj" 145
   "test/com/blockether/vis/runtime_neutral_test.clj" 14
   "test/com/blockether/vis/test_builtins.clj" 3
+  "test/com/blockether/vis/test_direct_checkpoint.clj" 8
   "test/com/blockether/vis/test_direct_execution.clj" 73
   "test/com/blockether/vis/test_direct_runtime.clj" 18
   "test/com/blockether/vis/test_python_context.clj" 27

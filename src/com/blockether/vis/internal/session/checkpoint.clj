@@ -193,6 +193,17 @@
       (when-not (get catalog "deleted")
         (write-catalog! sid {"schema" 1 "epoch" (inc (get catalog "epoch")) "deleted" true})))))
 
+(defn delete-session-state!
+  "Fence new publications and remove the saved bytes for a deleted session."
+  [sid]
+  (when sid
+    (fence-session-defs! sid)
+    (with-snapshot-lock sid
+      (io/delete-file (io/file (paths/sandbox-defs-file (str sid))) true)
+      (run! delete-tree! [(io/file (paths/sandbox-spill-dir (str sid)))
+                           (io/file (paths/sandbox-turns-dir (str sid)))
+                           (io/file (snapshot-dir sid) "revisions")]))))
+
 (defn checkpoint-receipt [status revision turn-id first-turn? omitted owner]
   {:status status :revision revision :first-turn? first-turn?
    :omissions omitted :turn-id turn-id :invocation-id (get owner "invocation_id")})

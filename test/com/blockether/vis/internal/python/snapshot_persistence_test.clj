@@ -5,6 +5,7 @@
             [com.blockether.vis.test-direct-execution :as direct-exec]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.sandbox.jail :as jail]
+            [com.blockether.vis.test-direct-checkpoint :as direct-checkpoint]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -38,8 +39,8 @@
                                              (util/utf8 revision)))))
 
 (defn- save! [sid revision]
-  (with-redefs-fn {#'env/snapshot-guest-value (capture revision) #'env/guest-value (capture revision)}
-    #(env/checkpoint-session-turn! (str sid "-worker") sid "turn")))
+  (with-redefs-fn {#'direct-checkpoint/snapshot-guest-value (capture revision) #'env/guest-value (capture revision)}
+    #(direct-checkpoint/checkpoint-session-turn! (str sid "-worker") sid "turn")))
 
 (defn- read-back! [sid worker on-source]
   (let [seen (atom {})]
@@ -50,7 +51,7 @@
                (do (swap! seen assoc :source expr) (on-source) 1)
                (= expr "__vis_restore_report__") {:functions ["helper"] :lost {:blob "not saved"}}
                (str/includes? expr ".unspill(") (do (swap! seen assoc :value expr) true)))}
-      #(env/restore-session-defs! worker sid))
+      #(direct-checkpoint/restore-session-defs! worker sid))
     @seen))
 
 (defn- old-revision? [{:keys [source value]}]
@@ -69,13 +70,13 @@
   (it "does not mark a context disposed while its catalog commit is in progress"
       (let [sid "dispose-during-commit"
             worker (str (random-uuid))
-            owner (env/begin-snapshot! worker sid "run")
+            owner (direct-checkpoint/begin-snapshot! worker sid "run")
             entered (promise)
             release (promise)
             disposer (promise)
             disposed-at-publish (atom nil)
             publish! checkpoint/publish-receipt!]
-        (with-redefs-fn {#'env/snapshot-guest-value (capture "new")
+        (with-redefs-fn {#'direct-checkpoint/snapshot-guest-value (capture "new")
                          #'env/guest-value (capture "new")
                          #'env/py-close-session! (constantly nil)
                          #'checkpoint/publish-receipt!
@@ -85,7 +86,7 @@
                            (reset! disposed-at-publish (env/python-context-disposed? worker))
                            (publish! sid catalog receipt))}
           (fn []
-            (let [save (future (env/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) true))]
+            (let [save (future (direct-checkpoint/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) true))]
               (try
                 (expect (true? (deref entered 5000 false)))
                 (let [dispose (future (deliver disposer (Thread/currentThread))
@@ -110,11 +111,11 @@
       (let [sid "dispose-before-commit"
             worker (str (random-uuid))
             _ (save! sid "old")
-            owner (env/begin-snapshot! worker sid "run")
+            owner (direct-checkpoint/begin-snapshot! worker sid "run")
             capture! (capture "new")
             entered (promise)
             release (promise)]
-        (with-redefs-fn {#'env/snapshot-guest-value (fn [session expr]
+        (with-redefs-fn {#'direct-checkpoint/snapshot-guest-value (fn [session expr]
                                             (when (str/includes? expr ".snapshot(")
                                               (deliver entered true)
                                               @release)
@@ -122,7 +123,7 @@
                          #'env/guest-value capture!
                          #'env/py-close-session! (constantly nil)}
           (fn []
-            (let [save (future (env/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) true))]
+            (let [save (future (direct-checkpoint/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) true))]
               (try
                 (expect (true? (deref entered 5000 false)))
                 (expect (nil? (deref (future (env/dispose-python-context! worker)) 5000 ::timeout)))
@@ -134,18 +135,18 @@
   (it "reports a settled error save as partial and refuses it if cancellation wins"
       (let [sid "settled-error"
             worker "settled-error-worker"
-            owner (env/begin-snapshot! worker sid "run")
+            owner (direct-checkpoint/begin-snapshot! worker sid "run")
             capture! (capture "kept")
-            receipt (with-redefs-fn {#'env/snapshot-guest-value capture! #'env/guest-value capture!}
-                      #(env/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) :partial))
+            receipt (with-redefs-fn {#'direct-checkpoint/snapshot-guest-value capture! #'env/guest-value capture!}
+                      #(direct-checkpoint/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) :partial))
             token (cancellation/cancellation-token)
-            next-owner (env/begin-snapshot! worker sid "run")]
+            next-owner (direct-checkpoint/begin-snapshot! worker sid "run")]
         (expect (= :partial (:status receipt)))
         (expect (empty? (:omissions receipt)))
-        (expect (= "partial" (get (env/snapshot-receipt sid owner) "status")))
+        (expect (= "partial" (get (direct-checkpoint/snapshot-receipt sid owner) "status")))
         (let [capture-next! (capture "discarded")
-              refused (with-redefs-fn {#'env/snapshot-guest-value capture-next!}
-                        #(env/checkpoint-session-turn! worker sid "turn" next-owner
+              refused (with-redefs-fn {#'direct-checkpoint/snapshot-guest-value capture-next!}
+                        #(direct-checkpoint/checkpoint-session-turn! worker sid "turn" next-owner
                                                        (fn [commit!]
                                                          (cancellation/cancel! token)
                                                          (cancellation/when-live! token commit!))
@@ -181,7 +182,7 @@
       (save! "budget" "old")
       (let [signals (atom [])
             receipt (tel/with-handler ::budget-test (fn [signal] (swap! signals conj signal)) {:async? false}
-                      (with-redefs-fn {#'env/session-defs-max-bytes 128}
+                      (with-redefs-fn {#'direct-checkpoint/session-defs-max-bytes 128}
                         #(save! "budget" (apply str (repeat 50 "界")))))]
         (expect (= :failed (:status receipt)))
         (expect (= [{:session-id "budget" :status :failed :cause :snapshot-size-limit}]
@@ -197,11 +198,11 @@
                                        #'env/py-run (fn [_ _]
                                                       (throw (ex-info "vis-python: RecursionError: secret 42"
                                                                       {:type :vis/python-worker})))}
-                        #(env/checkpoint-session-turn! "guest-error-worker" "guest-error" "turn")))]
+                        #(direct-checkpoint/checkpoint-session-turn! "guest-error-worker" "guest-error" "turn")))]
         (expect (= :failed (:status receipt)))
         (expect (= [{:error-class "clojure.lang.ExceptionInfo" :error-type :vis/python-worker
                      :guest-type "RecursionError"}]
-                   (mapv :data (filter #(= ::env/snapshot-guest-failed (:id %)) @signals))))
+                   (mapv :data (filter #(= ::direct-checkpoint/snapshot-guest-failed (:id %)) @signals))))
         (expect (not-any? #(str/includes? (pr-str (:data %)) "secret") @signals))
         (expect (old-revision? (read-back! "guest-error" "restore-guest-error" (constantly nil))))))
 
@@ -212,11 +213,11 @@
                                     (str "from types import ModuleType\n"
                                          "bad_module = ModuleType('not a module')\n"
                                          "def kept(): return 42\nprint('ready')")))))
-          (let [receipt (env/checkpoint-session-turn! ctx sid "turn")]
+          (let [receipt (direct-checkpoint/checkpoint-session-turn! ctx sid "turn")]
             (expect (= :partial (:status receipt)))
             (expect (str/includes? (get-in receipt [:omissions "bad_module"]) "cannot be imported"))))
         (tpc/with-own [fresh {} nil {:worker? false}]
-          (env/restore-session-defs! fresh sid)
+          (direct-checkpoint/restore-session-defs! fresh sid)
           (expect (= "42\n" (:stdout (env/run-python-block fresh "print(kept())"))))
           (expect (str/includes? (get-in (env/run-python-block fresh "print(bad_module)") [:error :message])
                                  "did not come back")))))
@@ -228,8 +229,8 @@
                        (if (str/includes? expr "__vis_split_snapshot__(")
                          (assoc (guest ctx expr) 0 {:bad "?" :good "AAAA"})
                          (guest ctx expr)))
-            receipt (with-redefs-fn {#'env/snapshot-guest-value capture! #'env/guest-value guest}
-                      #(env/checkpoint-session-turn! "pickle-worker" sid "turn"))
+            receipt (with-redefs-fn {#'direct-checkpoint/snapshot-guest-value capture! #'env/guest-value guest}
+                      #(direct-checkpoint/checkpoint-session-turn! "pickle-worker" sid "turn"))
             manifest (checkpoint/read-manifest sid (:revision receipt) env/snapshot-format)]
         (expect (= :partial (:status receipt)))
         (expect (= {"bad" "pickle transport was not valid base64"} (:omissions receipt)))
@@ -254,7 +255,7 @@
 
   (it "does not recreate a destination after its delete fence"
       (save! "origin" "old")
-      (env/delete-session-defs! "dead")
+      (checkpoint/delete-session-state! "dead")
       (try (env/fork-session-defs! "origin" "dead" [["turn" "copy"]] false)
            (catch clojure.lang.ExceptionInfo _ nil))
       (expect (empty? (read-back! "dead" "restore-dead" (constantly nil)))))
@@ -271,13 +272,13 @@
                     #'direct-exec/retire-python-context-once! (constantly nil)
                     #'env/renew-python-sandbox! (constantly nil)
                     #'direct-exec/run-python-code (constantly {:timeout? true :error {:type :timeout}})
-                    #'env/snapshot-guest-value (fn [sid expr] (swap! captures inc) ((capture "tainted") sid expr))}]
+                    #'direct-checkpoint/snapshot-guest-value (fn [sid expr] (swap! captures inc) ((capture "tainted") sid expr))}]
         (with-redefs-fn redefs #(expect (:timeout? (direct-exec/execute-code environment "pass"))))
         (expect (zero? @captures))))
 
   (it "reports a restore deleted while replay was in flight"
       (save! "delete-read" "old")
-      (read-back! "delete-read" "restore-deleted" #(env/delete-session-defs! "delete-read"))
+      (read-back! "delete-read" "restore-deleted" #(checkpoint/delete-session-state! "delete-read"))
       (expect (= :deleted (get-in @(var-get #'env/restore-reports) ["restore-deleted" :error]))))
 
   (it "reports failed snapshot copy instead of treating the fork as ready"
@@ -290,15 +291,15 @@
   (it "refuses a stale invocation in the same worker and retains the successor receipt"
       (let [sid "owner"
             worker "owner-worker"
-            old (env/begin-snapshot! worker sid "run-1")
-            current (env/begin-snapshot! worker sid "run-2")
+            old (direct-checkpoint/begin-snapshot! worker sid "run-1")
+            current (direct-checkpoint/begin-snapshot! worker sid "run-2")
             publish! (fn [f] (f))]
-        (with-redefs-fn {#'env/snapshot-guest-value (capture "old") #'env/guest-value (capture "old")}
-          #(do (expect (= :unavailable (:status (env/checkpoint-session-turn!
+        (with-redefs-fn {#'direct-checkpoint/snapshot-guest-value (capture "old") #'env/guest-value (capture "old")}
+          #(do (expect (= :unavailable (:status (direct-checkpoint/checkpoint-session-turn!
                                                   worker sid "turn" old publish! true))))
-               (let [receipt (env/checkpoint-session-turn! worker sid "turn" current publish! true)]
+               (let [receipt (direct-checkpoint/checkpoint-session-turn! worker sid "turn" current publish! true)]
                  (expect (= :committed (:status receipt)))
-                 (expect (= (:revision receipt) (get (env/snapshot-receipt sid current) "revision"))))))))
+                 (expect (= (:revision receipt) (get (direct-checkpoint/snapshot-receipt sid current) "revision"))))))))
 
   (it "keeps both references when the catalog publish fails"
       (save! "cut" "old")
@@ -310,10 +311,10 @@
                           (throw (java.io.IOException. "Injected commit failure")))
                         (apply write! file text opts))]
           (let [guest (capture "new")]
-            (with-redefs-fn {#'env/snapshot-guest-value (fn [sid expr]
+            (with-redefs-fn {#'direct-checkpoint/snapshot-guest-value (fn [sid expr]
                                               (reset! publish true)
                                               (guest sid expr))}
-              #(expect (= :failed (:status (env/checkpoint-session-turn!
+              #(expect (= :failed (:status (direct-checkpoint/checkpoint-session-turn!
                                              "cut-worker" "cut" "turn"))))))))
       (env/fork-session-defs! "cut" "cut-fork" [["turn" "copy"]] false)
       (expect (old-revision? (read-back! "cut" "cut-reader" (constantly nil))))
@@ -321,5 +322,5 @@
 
   (it "does not restore or convert old source files"
       (paths/spit-private! (paths/sandbox-defs-file "legacy") (:text (snapshot "old")))
-      (expect (nil? (env/restore-session-defs! "restore-legacy" "legacy")))
+      (expect (nil? (direct-checkpoint/restore-session-defs! "restore-legacy" "legacy")))
       (expect (nil? (get (checkpoint/read-catalog "legacy") "live")))))

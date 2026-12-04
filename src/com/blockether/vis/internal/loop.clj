@@ -18,9 +18,9 @@
             [com.blockether.vis.internal.loop.transcript :as transcript]
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.persistance.core :as persistance]
-            [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.python.readiness :as readiness]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.titling :as titling]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.workspace.core :as workspace]))
@@ -485,9 +485,9 @@
   [id]
   (let [stopped? (resources/stop-session-resources! id)]
     (close! id)
-    ;; Shell logs and the Python snapshot outlive the processes that made them.
+    ;; Shell logs and saved state outlive the processes that made them.
     (shell-log/delete-session-logs! id)
-    (python-env/delete-session-defs! id)
+    (checkpoint/delete-session-state! id)
     (let [d (db-info)]
       (try (let [result (persistance/db-delete-session-tree! d id)]
              (when stopped? (housekeeping/delete-session-scratch! id))

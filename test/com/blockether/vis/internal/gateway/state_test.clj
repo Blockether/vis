@@ -26,7 +26,7 @@
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.test-temp :as test-temp]
-            [com.blockether.vis.internal.python.env :as python-env]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.iteration :as iteration]
             [com.blockether.vis.internal.loop.transcript :as transcript]
@@ -7805,7 +7805,7 @@
                                                                                           nil)
            #'lp/close! (fn [_sid]
                          (deliver closed true))
-           #'python-env/delete-session-defs! (fn [id]
+           #'checkpoint/delete-session-state! (fn [id]
                                                (deliver deleted [id (realized? closed)]))}
           #(.get ^java.util.concurrent.Future (#'state/teardown-session-async! sid)))
         ;; After `lp/close!`, no block can write a new snapshot of the deleted session.

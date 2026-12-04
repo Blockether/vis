@@ -6,7 +6,9 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.contract.document :as contract]
+            [com.blockether.vis.test-direct-checkpoint :as direct-checkpoint]
             [com.blockether.vis.internal.python.env :as env]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.test-direct-execution :as direct-exec]
@@ -2294,7 +2296,7 @@ print(worker_value)"))))
                                                        (when (= id "cancel")
                                                          (deliver (get gates "kept") "ready"))))
                                                    (deref gate 30000 ::timeout)))}])
-                              (env/restore-session-defs! context sid)
+                              (direct-checkpoint/restore-session-defs! context sid)
                               sandbox
                               (catch Throwable t
                                 (env/dispose-python-context! context)
@@ -2331,7 +2333,7 @@ print(await keep)")]
             (run! #(deliver % "ready") (vals gates))
             (env/dispose-sandbox! environment)
             (task/sweep! sid :session-close)
-            (env/delete-session-defs! sid)))))
+            (checkpoint/delete-session-state! sid)))))
   (it "does not restore a saved Task reference to a fork's Task with the same ID"
       (let [source (str (random-uuid))
             fork (str (random-uuid))
@@ -2347,9 +2349,9 @@ print(await keep)")]
                                         "original = task_watch()\nprint(original.get_name().startswith('t1 ') * 1)"))))
           (expect (= "1\n" (:stdout (env/run-python-block fork-context
                                         "unrelated = task_watch()\nprint(unrelated.get_name().startswith('t1 ') * 1)"))))
-          (expect (= :committed (:status (env/checkpoint-session-turn! source-context source nil))))
+          (expect (= :committed (:status (direct-checkpoint/checkpoint-session-turn! source-context source nil))))
           (expect (env/fork-session-defs! source fork [] true))
-          (env/restore-session-defs! fork-context fork)
+          (direct-checkpoint/restore-session-defs! fork-context fork)
           (let [result (env/run-python-block fork-context
                          "assert original.done() and not unrelated.done()
 assert not original.cancel()
@@ -2365,7 +2367,7 @@ except LookupError as error:
             (env/dispose-python-context! fork-context)
             (doseq [sid [source fork]]
               (task/sweep! sid :session-close)
-              (env/delete-session-defs! sid))))))
+              (checkpoint/delete-session-state! sid))))))
   (it "keeps the worker, globals, and Tasks after a Python exception"
       (with-worker-context
         (fn [session]
