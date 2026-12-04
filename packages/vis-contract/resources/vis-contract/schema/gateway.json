@@ -12319,8 +12319,7 @@
                     "doc",
                     "contract",
                     "params",
-                    "varargs",
-                    "activity"
+                    "varargs"
                   ]
                 },
                 "maxItems": 128

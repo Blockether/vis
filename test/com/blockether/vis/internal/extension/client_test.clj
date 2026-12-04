@@ -201,13 +201,11 @@
 
 (defdescribe
   invalid-manifest-names-the-schema-fault
-  (it "names unsupported fields and missing Activity without changing the registration"
+  (it "names an unsupported field without changing the registration"
       (with-registration
         (fn [sid env original]
-          (doseq [[body field]
-                  [[(assoc-in (payload "lookup") ["extensions" 0 "env"] true) "env"]
-                   [(update-in (payload "lookup") ["extensions" 0 "symbols" 0] dissoc "activity")
-                    "activity"]]]
+          (let [field "env"
+                body (assoc-in (payload "lookup") ["extensions" 0 field] true)]
             (expect (not (contract/valid-json? "gateway" "client_extensions" body)))
             (let [error (try (client/register! sid "owner" body (constantly true) env)
                              (catch clojure.lang.ExceptionInfo e e))]
@@ -215,6 +213,17 @@
               (expect (= field (:manifest-field (ex-data error))))
               (expect (re-find (re-pattern field) (ex-message error)))
               (expect (= original (client/extensions-for sid)))))))))
+
+(defdescribe tools-with-no-activity
+  (it "registers and calls a tool with no Activity"
+      (let [sid (str (UUID/randomUUID))
+            body (update-in (payload "lookup") ["extensions" 0 "symbols" 0] dissoc "activity")]
+        (try (let [entries (client/register! sid "owner" body (constantly true) {:extensions (atom [])})
+                   f (future ((invoke-fn entries)))
+                   id (:id (await-call sid))]
+               (client/complete! sid "owner" id {"status" "success" "result" 7})
+               (expect (= 7 (:result (deref f 2000 ::timeout)))))
+             (finally (client/detach! sid))))))
 
 (defdescribe
   disconnect-lease-loss-and-deadline-unblock-callers
