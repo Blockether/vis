@@ -41,6 +41,22 @@ h2 { display:flex; justify-content:space-between; font-size:11px; font-weight:70
 .dec { font-size:11px; line-height:16px; color:var(--dim); margin-top:10px } .dec b { color:var(--fg) }
 table { width:100%; border-collapse:collapse; font-size:11px } td { padding:4px 0; border-bottom:1px solid var(--code-border); vertical-align:top } td + td { padding-left:12px }
 #err { color:var(--err); font-size:11px }
+
+@media (max-width: 640px) {
+  header { flex-wrap:wrap; gap:8px; padding:8px 14px }
+  header h1 { display:none } header img { height:28px }
+  header select { flex:1 1 35%; min-width:0 } header .sp { display:none }
+  header button { flex:0 0 auto; white-space:nowrap } header button.primary { flex:1 1 auto } #err:empty { display:none } #err { order:9; flex-basis:100% }
+  select, input, button { font-size:16px; line-height:20px; height:36px }
+  main { padding:14px 14px 60px }
+  .total { flex-wrap:wrap; row-gap:8px } .total .sp { display:none }
+  .legend { flex-basis:100%; display:grid; grid-template-columns:1fr 1fr; gap:4px 12px }
+  h2 { margin:24px 0 6px }
+  .row { display:grid; grid-template-columns:1fr auto; gap:2px 12px; padding:10px 0 10px 10px; min-height:40px }
+  .row .t { font-weight:600 } .row .o { display:none } .row .num { grid-column:2; grid-row:1; width:auto !important }
+  .body { padding:4px 0 16px 13px } .md { padding:2px 0 4px }
+  .decide { flex-wrap:wrap } .decide input { flex-basis:100% } .decide button { flex:1 }
+}
 </style>
 </head>
 <body>
