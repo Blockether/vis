@@ -3,7 +3,9 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.activity.block :as activity-block]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.runtime.activation :as activation]
@@ -17,6 +19,7 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around defdescribe expect it set-ns-context!]])
   (:import (com.blockether.vispython Native Worker)
@@ -100,11 +103,17 @@
       (io/make-parents target)
       (with-open [in (io/input-stream (io/resource path))]
         (io/copy in target))))
-  (doseq [name ["vis-runtime.json" "tool.txt" "core.txt" "capabilities.txt" "vis_extension_peer.py"]]
+  (doseq [name ["vis-runtime.json" "tool.txt" "core.txt" "capabilities.txt"
+                "vis_extension_peer.py"]]
     (spit (io/file root name)
           (slurp (io/resource (str "vis-session-package/" name)) :encoding "UTF-8")
           :encoding
-          "UTF-8")))
+          "UTF-8"))
+  (doseq [path (str/split-lines (slurp (io/resource "vis-session-package/sdk-files.txt")))]
+    (let [target (io/file root path)]
+      (io/make-parents target)
+      (with-open [in (io/input-stream (io/resource (str "vis-session-package/" path)))]
+        (io/copy in target)))))
 
 (def ^:dynamic ^:private *adapter* nil)
 
@@ -560,3 +569,103 @@
               (expect (= (images (:reinspect-attachments compiled))
                          (images (:reinspect-attachments packaged))))))
           (finally (fs/delete-tree work) (fs/delete outside)))))))
+
+(defdescribe
+  sdk-view-parity
+  (it
+    "returns a table as data and stores the same app as the compiled session"
+    (when-not (fs/windows?)
+      (let [work
+            (fs/file (fs/create-temp-dir {:prefix "vis-sdk-view-"}))
+
+            router
+            (svar/make-router [{:id :lmstudio
+                                :api-key "test"
+                                :base-url "http://127.0.0.1:1234/v1"
+                                :models [{:name "fixture"}]}])
+
+            table-code
+            (str/join "\n"
+                      ["from blockether import vis as sdk"
+                       "node = sdk.ui.table('rates', [sdk.ui.table.column('item', 'Item')],"
+                       "                    rows=[sdk.ui.table.row('r1', ['Sample'])], order='insertion', max_rows=10)"
+                       "print(json.dumps(node, sort_keys=True))" "node"])
+
+            app-code
+            "print(attach(sdk.ui.app('Package table', node)).title)"
+
+            run!
+            (fn [id]
+              (let [env
+                    (loop-env/create-environment router {:db :memory :runtime-id id})
+
+                    sid
+                    (:session-id env)
+
+                    block
+                    (activity-block/start! {})]
+
+                (try
+                  (let [table
+                        (run-block! env
+                                    table-code
+                                    {:tool-event-fn #(activity-block/record! block %)})
+
+                        app
+                        (run-block! env app-code {:tool-event-fn #(activity-block/record! block %)})
+
+                        attachment
+                        (first (:attachments app))
+
+                        stored
+                        (some->> (:view-id attachment)
+                                 (view/app-view sid))]
+
+                    {:table table
+                     :app app
+                     :stored stored
+                     :activity (:activity (activity-block/settle! block app))})
+                  (finally (loop-env/dispose-environment! env)
+                           (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))]
+
+        (try
+          (binding [activation/*boot-view*
+                    (atom nil)
+
+                    runtime/*adapters*
+                    (atom {})
+
+                    workspace/*workspace-root*
+                    (str work)]
+
+            (let [compiled
+                  (run! "python")
+
+                  package
+                  (run! "n5-package")
+
+                  table
+                  (get-in package [:table :value])
+
+                  data
+                  #(select-keys % [:title :placement :nodes])
+
+                  attachments
+                  #(mapv (fn [a]
+                           (select-keys a [:filename :media-type :kind :audience]))
+                         (get-in % [:app :attachments]))]
+
+              (doseq [outcome [(:table compiled) (:table package) (:app compiled) (:app package)]]
+                (expect (nil? (:error outcome)) (pr-str (select-keys outcome [:stdout :error]))))
+              (expect (= "table" (get table "type")))
+              (expect (nil? (document/explain "view" "component" table)))
+              (expect (= table (wire/parse-json (get-in compiled [:table :stdout]))))
+              (expect (= table (wire/parse-json (get-in package [:table :stdout]))))
+              (expect (= "Package table\n" (get-in compiled [:app :stdout]) (get-in package [:app :stdout])))
+              (expect (= "Package table" (get-in package [:stored :title])))
+              (expect (= (data (:stored compiled)) (data (:stored package))))
+              (expect (= ["package-table.app.json"] (mapv :filename (attachments package))))
+              (expect (= (attachments compiled) (attachments package)))
+              (expect (nil? (:activity compiled)))
+               (expect (= (:activity compiled) (:activity package)))))
+          (finally (fs/delete-tree work)))))))

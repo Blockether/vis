@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.runtime.session-services
   "Explicit JSON bindings for the built-in session services."
   (:require [charred.api :as json]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.runtime.guest :as guest]
@@ -40,14 +41,30 @@
                                   decode? (json/read-json reply)
                                   :else reply))))
 
-(defn- attach-file
+(defn- attach-source
   [env! {:strs [source options]}]
-  (extension/with-context {:env (env!)}
-    (let [source (if (string? source) {"path" source} (select-keys source ["base64" "filename"]))
-          reply (json/read-json ((attachment-doors "__vis_attach_page__") (assoc source "options" options)))]
+  (extension/with-context
+    {:env (env!)}
+    (let [source
+          (if (string? source) {"path" source} (select-keys source ["base64" "filename" "app"]))
+
+          reply
+          (json/read-json ((attachment-doors "__vis_attach_page__")
+                            (assoc source "options" options)))]
+
       (if-let [error (get reply "error")]
         {"__vis_file_error__" error}
         reply))))
+
+(defn- view-problems
+  [{schema "document" :strs [definition value]}]
+  (when-not (and (= "view" schema)
+                 (or (nil? definition)
+                     (contains? (get (document/schema-document "view") "$defs") definition)))
+    (throw (ex-info "The service checks only known view rules." {})))
+  (let [fault
+        (if definition (document/explain schema definition value) (document/explain schema value))]
+    (if fault (vec (take 32 (document/explain-lines fault value))) [])))
 
 (defn- discovery-facts
   [language facts]
@@ -131,7 +148,7 @@
                         (docs/shim-summary "attach")
                         ["source"]
                         ["options"]
-                        (partial attach-file env!))
+                        (partial attach-source env!))
                (service "list_attachments"
                         (docs/shim-summary "attachments")
                         []
@@ -161,6 +178,11 @@
                           (extension/with-context
                             {:env (env!)}
                             (discovery/doc (discovery-facts language facts) target live false))))
+               (service "view_problems"
+                        "Check data against a view contract rule."
+                        ["document" "definition" "value"]
+                        []
+                        view-problems)
                (service "apropos"
                         "Find tools and documents by regex."
                         ["facts" "pattern"]
