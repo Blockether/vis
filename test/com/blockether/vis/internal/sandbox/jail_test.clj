@@ -396,7 +396,7 @@
             (expect (every? ends? (rest @pids)) "a stop ends each detached process of its own run")
             (expect (= 0 (pj/end-owner-run!)) "a second stop finds nothing"))
           (finally
-            (reset! run-owner nil)
+            (reset! run-owner previous-owner)
             (if previous (System/setProperty "vis.home" previous) (System/clearProperty "vis.home"))
             (doseq [pid @pids]
               (some-> (.orElse (ProcessHandle/of (long pid)) nil)
