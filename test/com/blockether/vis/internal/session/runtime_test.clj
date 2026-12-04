@@ -306,7 +306,7 @@
                     (artifact/release! store fresh)))))
             (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
               (activation/activate! nil {"babashka" second-adapter} store)
-              (expect (= ["python"] (mapv :id (runtime/descriptors))))
+              (expect (empty? (runtime/descriptors)))
               (let [pinned (activation/session-binding! "babashka" (:digest binding-one))]
                 (try (expect (= (:digest first-package) (:digest pinned)))
                      (finally (artifact/release! store pinned))))))
