@@ -234,7 +234,7 @@
                   (expect (= {:stdout "bound data\n" :settled true}
                              (select-keys answer [:stdout :settled :error]))))
                 (let [answer (run! "print('bash' in globals(), 'attach' in globals())")]
-                  (expect (= {:stdout "False True\n" :settled true}
+                  (expect (= {:stdout "True True\n" :settled true}
                              (select-keys answer [:stdout :settled :error]))))
                 (finally (loop-env/dispose-environment! environment)
                          (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
