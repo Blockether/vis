@@ -46,12 +46,6 @@ schema-therapy.pageindex/
 *.mov
 siema.mp4
 
-# Bench trajectories / results / harness output (large, generated).
-# Datasets under packages/vis-benchmark/data/ ARE tracked.
-packages/vis-benchmark/results/
-packages/vis-benchmark/trajectories/
-packages/vis-benchmark/swebench-harness/
-
 # Temporary agent UI previews and screenshots.
 /.vis/artifacts/
 # Local design-lab workspace (installed upstream skill + generated HTML explorations).
