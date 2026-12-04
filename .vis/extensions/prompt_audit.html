@@ -12,7 +12,7 @@
 body { margin:0; font:13px/20px var(--mono); color:var(--fg); background:var(--bg); font-variant-ligatures:none }
 .num { font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap } .dim { color:var(--dim) }
 header { position:sticky; top:0; z-index:2; display:flex; gap:10px; align-items:center; padding:8px 20px; background:var(--bg); border-bottom:1px solid var(--code-border) }
-header h1 { font-size:13px; margin:0 } header .sp { flex:1 }
+header h1 { font-size:13px; margin:0 } header img { height:20px; display:block } header .sp { flex:1 }
 select, input, button { font:11px/16px var(--mono); height:28px; color:var(--fg); border:1px solid var(--code-border); background:var(--input-field-bg); border-radius:0 }
 select { padding:0 6px } input { padding:0 8px; flex:1; min-width:0 } input:focus, select:focus { outline:none; border-color:var(--fg) }
 button { padding:0 10px; font-weight:700; background:transparent; cursor:pointer } button:hover:not(:disabled) { background:var(--hover) }
@@ -33,14 +33,14 @@ h2 { font-size:11px; font-weight:700; color:var(--dim); text-transform:uppercase
 .md code { background:var(--code-bg); padding:0 3px } .md a { color:var(--link-fg) }
 .md pre { background:var(--code-bg); border:1px solid var(--code-border); padding:8px 10px; margin:8px 0; white-space:pre-wrap; word-break:break-word; font:12px/18px var(--mono) }
 .md pre code { padding:0; background:none } .md .sec { margin:14px 0 4px; font-size:11px; color:var(--dim) }
-.decide { display:flex; gap:6px; margin-top:10px } .seg button + button { margin-left:-1px }
+.decide { display:flex; gap:6px; margin-top:10px }
 .dec { font-size:11px; color:var(--dim); margin-top:6px } .dec b { color:var(--fg) }
 table { width:100%; border-collapse:collapse; font-size:11px } td { padding:4px 0; border-bottom:1px solid var(--code-border); vertical-align:top } td + td { padding-left:12px }
 #err { color:var(--err); font-size:11px }
 </style>
 </head>
 <body>
-<header><h1>Prompt audit</h1><select id="variant"></select><span id="sum" class="dim"></span><span class="sp"></span><span id="err"></span>
+<header><img id="logo" alt="Vis"><h1>Prompt audit</h1><select id="runtime" title="Runtime"></select><select id="role" title="Role"></select><span id="sum" class="dim"></span><span class="sp"></span><span id="err"></span>
   <button id="refresh">Refresh</button><button class="primary" id="accept">Accept as audited</button></header>
 <main>
   <div id="bar" class="bar"></div><div id="legend" class="legend"></div>
@@ -53,9 +53,10 @@ const KINDS = ['runtime','extension','project','session'];
 const kind = owner => { const k = owner.split(':')[0]; return KINDS.includes(k) ? k : 'other'; };
 const color = owner => `var(--o-${kind(owner)})`;
 const $ = id => document.getElementById(id);
+$('logo').src = '/logo.png?t=' + encodeURIComponent(TOKEN);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => Number(n).toLocaleString('en-US');
-let state = null, current = null; const opened = new Set(), picked = {};
+let state = null, current = null; const opened = new Set();
 
 // Markdown: fences, headings, lists, paragraphs, inline code, bold, http links.
 function inline(s) {
@@ -93,10 +94,11 @@ async function load() {
   try { state = await api('/api/state'); $('err').textContent = ''; render(); } catch (e) { $('err').textContent = e.message; }
 }
 function render() {
-  const sel = $('variant'), keep = sel.value;
-  sel.innerHTML = state.variants.map(v => `<option>${esc(v.variant)}</option>`).join('');
-  sel.value = state.variants.some(v => v.variant === keep) ? keep : state.variants[0].variant;
-  current = state.variants.find(v => v.variant === sel.value);
+  const axis = n => [...new Set(state.variants.map(v => v.variant.split('/')[n]))];
+  const fill = (id, values) => { const s = $(id), keep = s.value; s.innerHTML = values.map(x => `<option>${esc(x)}</option>`).join('');
+    s.value = values.includes(keep) ? keep : values[0]; s.disabled = values.length < 2; };
+  fill('runtime', axis(0)); fill('role', axis(1));
+  current = state.variants.find(v => v.variant.startsWith(`${$('runtime').value}/${$('role').value}/`)) || state.variants[0];
   const parts = current.parts, audited = !!current.baseline_at, open = state.decisions.filter(d => !d.resolved);
   $('sum').textContent = `${fmt(current.tokens)} tokens · ${parts.length} parts` + (audited ? '' : ' · not audited');
   const kinds = {}; parts.forEach(p => kinds[kind(p.owner)] = (kinds[kind(p.owner)] || 0) + p.tokens);
@@ -105,30 +107,28 @@ function render() {
   $('openBox').style.display = open.length ? '' : 'none';
   $('open').innerHTML = open.map(d => `<tr><td><b>${esc(d.verdict)}</b></td><td>${esc(d.key)}${d.stale ? ' <span class="changed">changed since</span>' : ''}<div class="dim">${esc(d.note)}</div></td><td class="num"><button onclick="resolveD('${d.id}')">Close</button></td></tr>`).join('');
   $('parts').innerHTML = parts.map((p, i) => {
-    const decs = state.decisions.filter(d => d.key === p.key && !d.resolved), v = picked[p.key];
+    const decs = state.decisions.filter(d => d.key === p.key && !d.resolved);
     const status = audited && p.status !== 'same' ? `<span class="s ${p.status}">${p.status}</span>` : '';
     return `<div class="part ${opened.has(p.key) ? 'open' : ''}" style="--c:${color(p.owner)}">
       <div class="row" onclick="toggle(${i})"><span class="t">${esc(p.label)}</span>${status}<span class="s dim">${esc(p.owner)}</span><span class="num" style="width:60px">${fmt(p.tokens)}</span></div>
       <div class="body"><div class="md">${opened.has(p.key) ? md(p.content) : ''}</div>
         ${decs.map(d => `<div class="dec"><b>${esc(d.verdict)}</b> ${esc(d.note)}</div>`).join('')}
-        <div class="decide"><span class="seg">${state.verdicts.map(x => `<button class="${v === x ? 'on' : ''}" onclick="pick(${i}, '${x}')">${x}</button>`).join('')}</span>
-          <input id="n${i}" placeholder="Why" onkeydown="if(event.key==='Enter')save(${i})"><button class="primary" id="s${i}" ${v ? '' : 'disabled'} onclick="save(${i})">Save</button></div></div></div>`;
+        <div class="decide"><input id="n${i}" placeholder="What should change?" onkeydown="if(event.key==='Enter')save(${i}, 'rewrite')">
+          <button onclick="save(${i}, 'cut')">Cut</button><button class="primary" onclick="save(${i}, 'rewrite')">Save</button></div></div></div>`;
   }).join('');
 }
 const notes = () => Object.fromEntries([...document.querySelectorAll('.decide input')].map(e => [e.id, e.value]));
 const rerender = () => { const n = notes(); render(); Object.entries(n).forEach(([id, v]) => { if ($(id)) $(id).value = v; }); };
 function toggle(i) { const k = current.parts[i].key; opened.has(k) ? opened.delete(k) : opened.add(k); rerender(); }
-function pick(i, v) { const k = current.parts[i].key; picked[k] = picked[k] === v ? undefined : v; rerender(); }
-async function save(i) {
-  const p = current.parts[i], verdict = picked[p.key]; if (!verdict) return; $('s' + i).disabled = true;
-  try { await api('/api/decision', { variant: current.variant, key: p.key, verdict, note: $('n' + i).value }); delete picked[p.key]; await load(); }
-  catch (e) { $('err').textContent = e.message; $('s' + i).disabled = false; }
+async function save(i, verdict) {
+  const p = current.parts[i], note = $('n' + i).value.trim(); if (verdict === 'rewrite' && !note) return $('n' + i).focus();
+  try { await api('/api/decision', { variant: current.variant, key: p.key, verdict, note }); await load(); } catch (e) { $('err').textContent = e.message; }
 }
 async function resolveD(id) {
   const why = prompt('Close note', 'done'); if (why === null) return;
   try { await api('/api/resolve', { id, note: why }); await load(); } catch (e) { $('err').textContent = e.message; }
 }
-$('variant').onchange = render; $('refresh').onclick = load;
+$('runtime').onchange = render; $('role').onchange = render; $('refresh').onclick = load;
 $('accept').onclick = async () => { const why = prompt('Audit note', ''); if (why === null) return;
   try { await api('/api/accept', { note: why }); await load(); } catch (e) { $('err').textContent = e.message; } };
 load();

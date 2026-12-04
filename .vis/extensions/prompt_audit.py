@@ -39,6 +39,7 @@ _PAGE = Path(__file__).with_name("prompt_audit.html")
 # The page wears the Blockether Light theme and the font of the Companion app.
 _COMPANION = Path(__file__).resolve().parents[2] / "apps" / "vis-companion"
 _THEMES = _COMPANION / "src" / "lib" / "themes.generated.css"
+_LOGO = _COMPANION / "public" / "vis-logo.png"
 _FONT = _COMPANION / "node_modules" / "@fontsource-variable" / "jetbrains-mono" / "files" / "jetbrains-mono-latin-wght-normal.woff2"
 
 
@@ -427,6 +428,8 @@ def _handler(server: _Server):
             route = urlparse(self.path).path
             if route == "/":
                 self._ok(_page().encode(), "text/html; charset=utf-8")
+            elif route == "/logo.png" and _LOGO.is_file():
+                self._ok(_LOGO.read_bytes(), "image/png")
             elif route == "/api/state":
                 try:
                     self._ok(json.dumps(server.call(_state_payload)).encode())
