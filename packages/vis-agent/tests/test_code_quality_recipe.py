@@ -26,7 +26,7 @@ def recipe(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source, str(entry), "exec"), module.__dict__)
     with testing.LocalBackend() as backend, backend.bind():
-        yield module, module.ext.to_declaration()
+        yield module, module.ext._compile()._spec()
 
 
 def test_recipe_runs_after_py3_and_supplies_context(recipe):

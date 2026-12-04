@@ -205,6 +205,9 @@ export function extensionContract(text) {
   } catch {
     throw new RequestError('vis-extension.json is not valid JSON.');
   }
+  if (contract && Object.hasOwn(contract, 'runtime')) {
+    throw new RequestError('Invalid vis-extension.json: a package cannot select its active runtime.');
+  }
   let valid;
   try {
     valid = validateExtension(contract);

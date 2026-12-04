@@ -35,7 +35,7 @@ def test_example_manifest_registration_and_domain_behavior(monkeypatch):
     assert metadata["name"] == "vis-greeter"
     assert metadata["skills"] == [{"path": "skills/greeting", "settings": True}]
     entry = runpy.run_path(str(EXAMPLE / "extension.py"))
-    declaration = entry["ext"].to_declaration()
+    declaration = entry["ext"]._compile()._spec()
     tool = declaration["symbols"][0]["methods"][0]
     assert tool["contract"]["name"] == "greet.hello"
     assert _contracts.validate("symbol", "callable", tool["contract"])
@@ -92,7 +92,7 @@ class Tools:
     tools = modules["tools"].Tools()
     ext = Extension("tools", description="Read test data.")
     ext.expose(tools, name="tools")
-    contract = ext.to_declaration()["symbols"][0]["methods"][0]["contract"]
+    contract = ext._compile()._spec()["symbols"][0]["methods"][0]["contract"]
     assert _contracts.validate("symbol", "callable", contract) == contract
     assert contract["signature"] == "(text: str = 'ready') -> tuple['Result', ...]"
     result_type = contract["returns"]
@@ -127,7 +127,7 @@ def test_documented_package_entry_owns_its_end_only_activity(monkeypatch, page):
     )[1]
     namespace = {}
     exec(compile(entry_source, page, "exec"), namespace)
-    (tool,) = namespace["ext"].to_declaration()["symbols"]
+    (tool,) = namespace["ext"]._compile()._spec()["symbols"]
     assert tool["activity"]["show_start"] is False
     assert tool["activity"]["label"] == "Check integration status"
     result = tool["fn"]()
@@ -153,7 +153,7 @@ def test_quickstart_runs_as_one_project_extension(monkeypatch):
         compile(match[1], "greeting_tools.py", "exec", dont_inherit=True),
         module.__dict__,
     )
-    declaration = module.ext.to_declaration()
+    declaration = module.ext._compile()._spec()
     assert declaration["name"] == "greeting"
     (tool,) = declaration["symbols"]
     assert tool["contract"]["name"] == "hello"
@@ -176,7 +176,7 @@ def test_greeter_derives_call_shape_with_a_semantic_only_docstring(monkeypatch):
     ext = Extension("vis-greeter", description="Greet a person.")
     ext.expose(greeter, name="greet")
     catalog = Catalog(ext)
-    contract = ext.to_declaration()["symbols"][0]["methods"][0]["contract"]
+    contract = ext._compile()._spec()["symbols"][0]["methods"][0]["contract"]
     spec = catalog.spec("greet.hello")
     document = catalog.help("greet.hello").text
     assert "Preserves capitalization unless uppercase is requested." in spec.description
@@ -213,7 +213,7 @@ def test_documented_provider_loads_without_network_or_login(monkeypatch):
     monkeypatch.delenv("EXAMPLE_API_KEY", raising=False)
     namespace = {}
     exec(compile(source, "example_provider.py", "exec"), namespace)
-    assert namespace["ext"].to_declaration()["name"] == "provider-example"
+    assert namespace["ext"]._compile()._spec()["name"] == "provider-example"
     assert namespace["credential"]() is None
     assert not namespace["status"]().is_authenticated
     monkeypatch.setenv("EXAMPLE_API_KEY", "public-test-fixture")

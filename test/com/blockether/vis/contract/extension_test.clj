@@ -3,7 +3,9 @@
             [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.extension.babashka-declaration :as babashka]
+            [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.implementation :as implementation]
+            [com.blockether.vis.internal.python.declaration :as python]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (def ^:private greeter
@@ -30,7 +32,7 @@
         (expect (= fixture
                    (babashka/read-file!
                      (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb"))))))
-  (it "validates the callback rows only for a version 2 Babashka implementation"
+  (it "validates the same callback rows for both version 2 implementations"
       (let [fixture
             (babashka/read-file! (io/file "test/resources/extensions/babashka-callbacks.bb"))
 
@@ -44,7 +46,7 @@
 
         (expect (document/valid? "extension" fixture))
         (expect (not (document/valid? "extension" (assoc v1 "context" (get fixture "context")))))
-        (expect (not (document/valid? "extension" python-only)))
+        (expect (document/valid? "extension" python-only))
         (expect (not (document/valid? "extension" (assoc-in fixture ["keybindings" 0 "run"] true))))
         (expect (not (document/valid? "extension" (assoc-in fixture ["hooks" 0 "ops"] []))))
         (expect (= fixture (implementation/validate! fixture)))
@@ -53,6 +55,22 @@
           (expect (try (implementation/validate! invalid)
                        false
                        (catch clojure.lang.ExceptionInfo e (:vis/user-error (ex-data e))))))))
+  (it "validates a Python declaration before binding its callbacks"
+      (let [fixture
+            (json/read-json (slurp (io/resource
+                                     "vis-contract/fixtures/extension-declaration.json")))
+
+            reg
+            (python/registration fixture)]
+
+        (expect (= fixture (declaration/validate! fixture)))
+        (expect (= {"__vis_callable__" "guard"} (get-in reg ["op_hooks" 0 "fn"])))
+        (expect (= {"__vis_callable__" "read"} (get-in reg ["settings" 0 "read"])))
+        (expect (= {"__vis_callable__" "token"} (get-in reg ["providers" 0 "get_token_fn"])))
+        (expect (= ":home" (get-in reg ["session_app" "open"])))
+        (expect (try (python/registration (assoc-in fixture ["hooks" 0 "handler"] {"invalid" true}))
+                     false
+                     (catch clojure.lang.ExceptionInfo e (:vis/user-error (ex-data e)))))))
   (it "matches the Greeter publication copy to the Babashka declaration"
       (expect (= @greeter
                  (json/read-json (with-out-str (implementation/print-manifest!

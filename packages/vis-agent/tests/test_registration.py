@@ -9,7 +9,7 @@ from blockether.vis import Extension
 
 def test_declaration_has_no_register_step():
     ext = Extension("greeter", description="Greeting tools.")
-    assert ext.to_declaration()["name"] == "greeter"
+    assert ext._compile()._spec()["name"] == "greeter"
     assert not hasattr(ext, "register")
 
 
@@ -36,7 +36,7 @@ def test_importable_extension_exposes_typed_tools(tmp_path):
         encoding="utf-8",
     )
     module = runpy.run_path(str(source))
-    declaration = module["ext"].to_declaration()
+    declaration = module["ext"]._compile()._spec()
     tool = declaration["symbols"][0]
     assert declaration["name"] == "greeter"
     assert tool["name"] == "greet"
@@ -52,8 +52,8 @@ def test_importable_extension_exposes_typed_tools(tmp_path):
     with pytest.raises(FrozenInstanceError):
         result.text = "changed"
     other = Extension("second", description="A second declaration.")
-    assert other.to_declaration()["name"] == "second"
-    assert module["ext"].to_declaration()["name"] == "greeter"
+    assert other._compile()._spec()["name"] == "second"
+    assert module["ext"]._compile()._spec()["name"] == "greeter"
 
 
 def test_thin_entry_registers_tool_from_separate_package(tmp_path, monkeypatch):
@@ -77,7 +77,7 @@ def test_thin_entry_registers_tool_from_separate_package(tmp_path, monkeypatch):
     try:
         module = runpy.run_path(str(entry))
         assert module["status"]() == "ready"
-        declaration = module["ext"].to_declaration()
+        declaration = module["ext"]._compile()._spec()
         assert declaration["name"] == "einmal"
         tool = declaration["symbols"][0]
         assert tool["name"] == "status"
@@ -119,7 +119,7 @@ def test_entrypoint_import_collision_has_actionable_error(
         monkeypatch.delitem(sys.modules, name, raising=False)
     try:
         module = runpy.run_path(str(entry))
-        declaration = module["ext"].to_declaration()
+        declaration = module["ext"]._compile()._spec()
         ping = declaration["symbols"][0]["fn"]
         import_path = list(sys.path)
         for _ in range(2):
@@ -128,7 +128,7 @@ def test_entrypoint_import_collision_has_actionable_error(
                     ping()
             else:
                 assert ping() == "OK"
-            assert module["ext"].to_declaration()["name"] == declaration["name"]
+            assert module["ext"]._compile()._spec()["name"] == declaration["name"]
             assert declaration["alias"] == "issue176_demo"
             assert sys.path == import_path
     finally:
@@ -151,7 +151,7 @@ def test_object_tools_keep_method_metadata_and_raise_normally():
             raise AssertionError("private method must not be exposed")
 
     ext.expose(Tools(), name="tools")
-    namespace = ext.to_declaration()["symbols"][0]
+    namespace = ext._compile()._spec()["symbols"][0]
     assert namespace["marker"] == "namespace"
     assert len(namespace["methods"]) == 1
     method = namespace["methods"][0]
@@ -178,7 +178,7 @@ def test_object_tools_keep_method_metadata_and_raise_normally():
 )
 def test_invalid_declarations_fail_before_registration(kwargs, message):
     with pytest.raises((TypeError, ValueError), match=message):
-        Extension(**kwargs).to_declaration()
+        Extension(**kwargs)._compile()._spec()
 
 
 @pytest.mark.parametrize("kwargs", [{"name": "tools"}, {"description": "Tools"}])
@@ -227,7 +227,7 @@ def greet(name: str) -> Greeting:
     backend = testing.LocalBackend()
     assert backend.activities == []
     with backend.bind(call=object()):
-        tool = module.ext.to_declaration()["symbols"][0]
+        tool = module.ext._compile()._spec()["symbols"][0]
         result = tool["fn"]("Ada")
     assert isinstance(result, module.Greeting)
     assert result.text == "Hello, Ada!"

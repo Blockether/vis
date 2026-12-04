@@ -20,7 +20,7 @@ def recipe(monkeypatch):
     module = ModuleType("ci_report_recipe")
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source, str(document), "exec"), module.__dict__)
-    return module, module.ext.to_declaration()
+    return module, module.ext._compile()._spec()
 
 
 def test_recipe_registers_a_typed_read_without_changing_the_report(recipe, tmp_path):

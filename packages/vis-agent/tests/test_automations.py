@@ -14,7 +14,7 @@ def sync(ctx):
 
 def declare(ext, key, *, run=sync, triggers=(EVERY_HOUR,), **options):
     ext.automation(key, triggers=triggers, **options)(run)
-    return ext.to_declaration()["automations"][-1]
+    return ext._compile()._spec()["automations"][-1]
 
 
 def test_spec_fills_name_and_doc_and_keeps_the_callback():
@@ -59,7 +59,7 @@ def test_extension_lists_automations_in_its_spec():
     extension = Extension("iceberg", description="Archive.")
     declare(extension, "a")
     declare(extension, "b")
-    spec = extension.to_declaration()["automations"]
+    spec = extension._compile()._spec()["automations"]
     assert [one["key"] for one in spec] == ["a", "b"]
     assert spec[0]["run"] is sync
 
@@ -114,7 +114,7 @@ def test_extension_refuses_a_value_that_is_no_automation():
     with pytest.raises(TypeError, match="Automation declarations"):
         Extension(
             name="iceberg", description="Archive.", automations=[{"key": "sync"}]
-        ).to_declaration()
+        )._compile()._spec()
 
 
 def test_client_extensions_refuse_automations(gateway):

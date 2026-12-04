@@ -70,9 +70,9 @@ _activation: contextvars.ContextVar[dict[str, str | None] | None] = (
 
 @cache
 def _name_pattern() -> re.Pattern[str]:
-    from blockether.vis._contracts import schema
+    from blockether.vis._contracts import definition
 
-    return re.compile(schema("extension")["properties"]["name"]["pattern"])
+    return re.compile(definition("extension", "package_name")["pattern"])
 
 
 @cache

@@ -38,7 +38,7 @@ def test_decorators_declare_tools_commands_and_app_callbacks():
     assert (
         ext.app(placement="session", key="greet", title="Greeter")(open_app) is open_app
     )
-    declaration = ext.to_declaration()
+    declaration = ext._compile()._spec()
     (tool,) = declaration["symbols"]
     assert tool["name"] == "greet" and tool["fn"]("Ada") == "Hello, Ada!"
     (command,) = declaration["slash_commands"]
@@ -56,7 +56,7 @@ def test_alias_defaults_to_the_normalized_name_when_tools_are_declared():
     module.ext = Extension("vis-team-greeter", description="Greet a team.")
     module.ext.tool(greet)
 
-    assert discover(module).to_declaration()["alias"] == "team_greeter"
+    assert discover(module)._compile()._spec()["alias"] == "team_greeter"
 
 
 def test_discover_validates_and_resolves_environment_once(monkeypatch):
@@ -127,7 +127,7 @@ def test_items_preserves_graphify_sequence_contract():
     new = Extension("vis-graphify", description="Search the graph.", alias="graphify")
     new.method(tag="verification")(Search.search)
     new.expose(Search(), name="graph")
-    method = new.to_declaration()["symbols"][0]["methods"][0]
+    method = new._compile()._spec()["symbols"][0]["methods"][0]
     assert method["tag"] == "verification"
     contract = method["contract"]
     assert _contracts.validate("symbol", "declaration", contract) == contract
@@ -162,7 +162,7 @@ def test_items_rejects_invalid_backing_fields(annotations, message):
     ext = Extension("search", description="Search the graph.", alias="graphify")
     ext.tool(search)
     with pytest.raises(TypeError, match=message):
-        ext.to_declaration()
+        ext._compile()._spec()
 
 
 def test_setting_uses_the_same_contract_and_reads_from_the_bound_backend():
@@ -179,7 +179,7 @@ def test_setting_uses_the_same_contract_and_reads_from_the_bound_backend():
     values = {("greeter", "enabled"): False}
     ext = Extension("greeter", description="Greet a person.")
     enabled = ext.setting("enabled", label="Enable greetings", default=True)
-    assert ext.to_declaration()["settings"] == [
+    assert ext._compile()._spec()["settings"] == [
         {
             "id": "enabled",
             "label": "Enable greetings",
@@ -222,7 +222,7 @@ def test_env_names_must_match_the_extension_contract():
         for item in _contracts.problems("extension", None, {"env": ["ÇA"]})
     )
     with pytest.raises(ValueError, match="environment variable names"):
-        ext.to_declaration()
+        ext._compile()._spec()
 
 
 def test_failed_validation_does_not_load_or_resolve_environment():
@@ -270,7 +270,7 @@ def test_items_in_a_non_stringized_dataclass_annotation():
     search.__annotations__ = {"return": namespace["Page"]}
     ext = Extension("search", description="Find rows.", alias="find")
     ext.tool(search)
-    contract = ext.to_declaration()["symbols"][0]["contract"]
+    contract = ext._compile()._spec()["symbols"][0]["contract"]
     assert contract["returns"]["sequence_field"] == "rows"
     assert _contracts.validate("symbol", "declaration", contract) == contract
 
@@ -293,7 +293,7 @@ def test_host_callback_decorators_keep_their_wire_declarations():
     ext.network_filter(handle)
     ext.provider("host", "Host")(token)
     ext.grant("~/tool", reason="Run the host tool.")
-    spec = ext.to_declaration()
+    spec = ext._compile()._spec()
     event = {"kind": "sample"}
     callback, builtin = spec["keybindings"]
     assert callback["key"] == "h" and callback["run"](event) == event
@@ -326,7 +326,7 @@ def test_tool_activity_accepts_the_public_presentation():
     ext.tool(
         activity=Activity(label="Greet a person", render=render, show_start=False)
     )(greet)
-    tool = ext.to_declaration()["symbols"][0]
+    tool = ext._compile()._spec()["symbols"][0]
     assert (
         _contracts.validate("activity", "declaration", tool["activity"])
         == tool["activity"]

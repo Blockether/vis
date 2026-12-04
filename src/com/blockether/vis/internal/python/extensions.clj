@@ -47,6 +47,7 @@
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
@@ -63,6 +64,7 @@
             [com.blockether.vis.internal.channel.notifications :as notifications]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.context.prompt-templates :as prompt-templates]
+            [com.blockether.vis.internal.python.declaration :as python-declaration]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
@@ -2112,7 +2114,9 @@
                                bound-env
                                sealed
                                (fn []))))
-           {:context ctx :sealed sealed :registration (unseal ctx registration-site sealed)})
+           {:context ctx
+            :sealed sealed
+            :registration (unseal ctx registration-site (python-declaration/registration sealed))})
          (catch Throwable t (discard-context! ctx) (throw t)))))
 
 (defn- deferred-extension-context!
@@ -2136,7 +2140,8 @@
        :reopen open})
     (swap! pending-contexts assoc ctx open)
     (swap! live-contexts conj ctx)
-    {:context ctx :registration (unseal ctx registration-site sealed)}))
+    {:context ctx
+     :registration (unseal ctx registration-site (python-declaration/registration sealed))}))
 
 (defn- source-entry
   [ext-name source-ctx]
@@ -3318,21 +3323,14 @@
         network-filters
         (mapv (fn [rf]
                 (network-filter-adapter ext-name ctx (get rf "fn")))
-              (get reg "network_filters"))
+              (get reg "network_filters"))]
 
-        declared-env
-        (mapv (fn [n]
-                {:name n :required? true})
-              (checked-env-names (get reg "env")))
-
-        grants
-        (let [protected {:home (System/getProperty "user.home") :vis-home (config/config-dir)}]
-          (mapv #(security-policy/extension-grant ext-name % protected) (get reg "grants")))]
-
-    (cond-> {:ext/name ext-name
-             :ext/description (str (get reg "description"))
-             :ext/kind (str (or (get reg "kind") "python"))
-             :ext/toggles (mapv (fn [setting]
+    (declaration/registry-spec
+      (update reg "env" checked-env-names)
+      {:source-ns 'com.blockether.vis.internal.python.extensions
+       :alias alias-sym
+       :kind (or (get reg "kind") "python")}
+      (cond-> {:ext/toggles (mapv (fn [setting]
                                   (cond-> {:id (get setting "id")
                                            :label (get setting "label")
                                            :default (get setting "default")
@@ -3358,12 +3356,7 @@
                                     (assoc :on-change-fn
                                       (on-change-adapter ext-name ctx (get setting "on_change")))))
                                 (get reg "settings"))
-             :ext/source-nses ['com.blockether.vis.internal.python.extensions]
-             :ext/engine (cond-> {:ext.engine/symbols symbols :ext.engine/exact-symbol-names? true}
-                           alias-sym
-                           (assoc :ext.engine/alias alias-sym))}
-      (get reg "version")
-      (assoc :ext/version (str (get reg "version")))
+               :ext/engine {:ext.engine/symbols symbols :ext.engine/exact-symbol-names? true}}
 
       (seq slashes)
       (assoc :ext/slash-commands slashes)
@@ -3405,13 +3398,7 @@
       (assoc :ext/providers providers)
 
       (seq network-filters)
-      (assoc :ext/network-filters network-filters)
-
-      (seq declared-env)
-      (assoc :ext/env declared-env)
-
-      (seq grants)
-      (assoc :ext/grants grants))))
+      (assoc :ext/network-filters network-filters)))))
 
 ;; Loader
 
@@ -4763,7 +4750,7 @@ __import__('vis_sdk').load()
                                   {:name n})
                                 (checked-env-names (get sealed "env")))]
 
-             (when (and (map? sealed)
+             (when (and (= "python" (get sealed "runtime"))
                         (= (get saved "inputs") (manifest-digest (inputs-for declared))))
                {:file f :registration sealed}))
            (catch Throwable _ nil)))))

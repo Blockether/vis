@@ -12,7 +12,7 @@ from blockether.vis.types import Event
 def tool_spec(fn, *, activity):
     extension = Extension("checks", description="Check one component.")
     extension.tool(fn, activity=activity)
-    return extension.to_declaration()["symbols"][0]
+    return extension._compile()._spec()["symbols"][0]
 
 
 @pytest.fixture
@@ -76,7 +76,7 @@ def test_method_activity_is_explicit_and_does_not_inherit_a_fake_state():
             return True
 
     extension.expose(Checks(), name="checks")
-    spec = extension.to_declaration()["symbols"][0]
+    spec = extension._compile()._spec()["symbols"][0]
     assert spec["methods"][0]["activity"] == {
         "presenter": "tests",
         "show_start": True,

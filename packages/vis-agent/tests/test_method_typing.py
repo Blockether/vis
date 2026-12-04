@@ -23,7 +23,7 @@ def test_method_preserves_identity_and_metadata(descriptor, configured):
     )
     assert decorated is original
     ext.expose(type("Reader", (), {"read": decorated})(), name="reader")
-    method = ext.to_declaration()["symbols"][0]["methods"][0]
+    method = ext._compile()._spec()["symbols"][0]["methods"][0]
     assert method["tag"] == ("mutation" if configured else "observation")
     assert method["hidden"] is False
     assert "activity" not in method

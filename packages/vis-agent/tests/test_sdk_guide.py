@@ -369,7 +369,7 @@ def test_recipes_complete_against_real_engine(
 def test_capability_recipe_declares_local_function_and_activity(recipe):
     module = recipe("delivery_task")
     weights = []
-    declaration = module.make_delivery_extension(weights).to_declaration()
+    declaration = module.make_delivery_extension(weights)._compile()._spec()
     assert declaration["name"] == "delivery"
     (tool,) = declaration["symbols"]
     assert tool["contract"]["name"] == "delivery_quote"

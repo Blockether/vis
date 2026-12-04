@@ -72,16 +72,15 @@ def __vis_load_extension__(source, filename, attributes):
                 _vis_base, owner=declaration.name, extension=declaration
             )
             with _vis_binding.bind(_vis_base):
-                _vis_backend.registration["spec"] = declaration.to_declaration()
+                spec, callbacks = declaration._declaration()
+                _vis_callables.update(callbacks)
+                _vis_callables["app_hook"] = __vis_app_hook__
+                _vis_backend.registration["spec"] = spec
 
 
 def __vis_registration__():
-    """Return the sealed declaration, or None when the file has none."""
-    spec = _vis_backend.registration["spec"]
-    if spec is None:
-        return None
-    # Each registration carries the door that runs an app hook by its name.
-    return __vis_seal__({**spec, "app_hook": __vis_app_hook__})
+    """Return the JSON declaration, or None when the file has none."""
+    return _vis_backend.registration["spec"]
 
 
 def __vis_app_hook__(app):

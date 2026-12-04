@@ -15,7 +15,7 @@ def test_extension_carries_the_function_of_a_session_app_by_name():
         icon="review",
         surfaces={"session": "sidebar"},
     )(open_board)
-    spec = ext.to_declaration()
+    spec = ext._compile()._spec()
     # The host finds the function by this name in the code of a new process.
     assert spec["session_app"] == {
         "marker": "session_app",
@@ -32,14 +32,14 @@ def test_session_app_names_the_agent_roles_of_its_sessions():
     ext.app(
         placement="session", key="board", title="Board", roles=["leader", "leader"]
     )(open_board)
-    assert ext.to_declaration()["session_app"]["roles"] == ["leader"]
+    assert ext._compile()._spec()["session_app"]["roles"] == ["leader"]
 
 
 def test_session_app_refuses_a_function_that_a_new_process_cannot_find():
     with pytest.raises(TypeError, match="module level"):
         ext = Extension("board", description="Board fixture.")
         ext.app(placement="session", key="board", title="Board")(lambda app: None)
-        ext.to_declaration()
+        ext._compile()._spec()
 
 
 @pytest.mark.parametrize(
@@ -58,4 +58,4 @@ def test_session_app_refuses_a_wrong_field(kwargs, error):
     fields = {"key": "board", "title": "Board", **kwargs}
     with pytest.raises(error):
         ext.app(placement="session", **fields)(open_board)
-        ext.to_declaration()
+        ext._compile()._spec()

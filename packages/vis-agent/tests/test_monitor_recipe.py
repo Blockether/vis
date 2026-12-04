@@ -158,7 +158,7 @@ def test_stop_during_host_wait_joins_readers_and_preserves_note(
         assert "watch_builds" in catalog.help("watch_builds").text
         assert not recipe.counts
         monkeypatch.setattr(
-            recipe.module, "watch_builds", ext.to_declaration()["symbols"][0]["fn"]
+            recipe.module, "watch_builds", ext._compile()._spec()["symbols"][0]["fn"]
         )
     started = Event()
 
@@ -285,7 +285,7 @@ def test_registration_exposes_only_typed_wrapper_with_activity_states(
         r"```python\n# \.vis/extensions/ci_monitor.py\n(.*?)\n```", recipe.source, re.S
     )[1]
     exec(compile(source, "ci_monitor.py", "exec"), entry.__dict__)
-    tool = entry.ext.to_declaration()["symbols"][0]
+    tool = entry.ext._compile()._spec()["symbols"][0]
     assert tool["contract"]["name"] == "watch_builds"
     assert _contracts.validate("symbol", "callable", tool["contract"])
     assert tool["activity"]["show_start"] is True

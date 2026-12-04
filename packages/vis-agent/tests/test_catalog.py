@@ -63,7 +63,7 @@ def test_catalog_preserves_contract_shape_and_nested_public_names(extension):
     assert isinstance(write, ToolSpec)
     raw = next(
         item["contract"]
-        for item in extension.to_declaration()["symbols"][0]["methods"]
+        for item in extension._compile()._spec()["symbols"][0]["methods"]
         if item["contract"]["name"] == write.name
     )
     assert (write.version, write.signature, write.tag) == (
@@ -129,7 +129,7 @@ def test_generated_help_shares_registered_doc_and_omission_semantics(extension):
     assert help_doc.tool == "store.items.write"
     registered = next(
         item
-        for item in extension.to_declaration()["symbols"][0]["methods"]
+        for item in extension._compile()._spec()["symbols"][0]["methods"]
         if item["name"] == "items.write"
     )
     assert registered["doc"] in help_doc.text
@@ -220,7 +220,7 @@ def test_wrapped_methods_keep_annotations_and_actual_registered_invocation():
     ext.expose(Wrapped(), name="wrapped")
     catalog = Catalog(ext)
     assert catalog.spec("wrapped.write").returns.fields[0].name == "value"
-    registered = ext.to_declaration()["symbols"][0]["methods"][0]
+    registered = ext._compile()._spec()["symbols"][0]["methods"][0]
     assert registered["fn"](4, note=None) == Reading(4, ())
     with pytest.raises(TypeError):
         registered["fn"](4, "not keyword-only")

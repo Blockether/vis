@@ -7,7 +7,7 @@ from blockether.vis import Extension
 def test_command_binding_spec_keeps_only_given_fields():
     ext = Extension("keys", description="Key bindings.")
     ext.keybinding("t", command="/test --fast", label="Run tests")
-    assert ext.to_declaration()["keybindings"][0] == {
+    assert ext._compile()._spec()["keybindings"][0] == {
         "marker": "keybinding",
         "key": "t",
         "command": "/test --fast",
@@ -18,7 +18,7 @@ def test_command_binding_spec_keeps_only_given_fields():
 def test_action_binding_moves_a_tui_verb():
     ext = Extension("keys", description="Key bindings.")
     ext.keybinding("N", action="new-session", group="Session")
-    spec = ext.to_declaration()["keybindings"][0]
+    spec = ext._compile()._spec()["keybindings"][0]
     assert spec == {
         "marker": "keybinding",
         "key": "N",
@@ -33,7 +33,7 @@ def test_run_binding_hands_its_function_to_the_host():
 
     ext = Extension("keys", description="Key bindings.")
     ext.keybinding("d", label="Deploy", group="Release")(deploy)
-    spec = ext.to_declaration()["keybindings"][0]
+    spec = ext._compile()._spec()["keybindings"][0]
     assert spec == {
         "marker": "keybinding",
         "key": "d",
@@ -75,18 +75,18 @@ def test_binding_refuses_a_broken_field(args, kwargs, message):
             decorator(run)
         elif run is not None:
             ext.keybinding(*args, **fields, run=run)
-        ext.to_declaration()
+        ext._compile()._spec()
 
 
 def test_extension_carries_its_bindings_in_order():
     ext = Extension("keys", description="Key bindings.")
     ext.keybinding("t", command="/test", label="Test")
     ext.keybinding("n", action="new-session")
-    assert [b["key"] for b in ext.to_declaration()["keybindings"]] == ["t", "n"]
+    assert [b["key"] for b in ext._compile()._spec()["keybindings"]] == ["t", "n"]
 
 
 def test_extension_refuses_a_value_that_is_no_binding():
     with pytest.raises(TypeError, match="Keybinding declarations"):
         Extension(
             name="keys", description="Key bindings.", keybindings=["t"]
-        ).to_declaration()
+        )._compile()._spec()

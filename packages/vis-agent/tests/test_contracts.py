@@ -63,9 +63,80 @@ def test_extension_package_v2_uses_the_shared_schema():
     invalid = json.loads(
         (fixtures / "extension-v2-invalid.json").read_text(encoding="utf-8")
     )
+    runtime = json.loads(
+        (fixtures / "extension-declaration.json").read_text(encoding="utf-8")
+    )
     assert _contracts.problems("extension", None, valid) == []
+    assert _contracts.problems("extension", None, runtime) == []
     for label, descriptor in invalid.items():
         assert _contracts.problems("extension", None, descriptor), label
+
+
+def test_python_extension_emits_a_json_declaration():
+    from blockether import vis
+
+    ext = vis.Extension("greeter", description="Say hello.", prompt="Use greet.")
+
+    @ext.tool
+    def greet(name: str) -> str:
+        """Greet a person."""
+        return f"Hello, {name}!"
+
+    @ext.slash("hello")
+    def slash(args):
+        return args
+
+    value = ext.to_declaration()
+    assert _contracts.problems("extension", None, value) == []
+    assert json.loads(json.dumps(value)) == value
+    assert ext.to_declaration() == value
+    assert value["prompts"] == {"python": "Use greet."}
+    assert value["tools"][0]["id"] == "greet"
+    assert value["tools"][0]["parameters"] == [
+        {"name": "name", "type": "string", "required": True}
+    ]
+    assert isinstance(value["tools"][0]["handler"], str)
+    assert isinstance(value["slash_commands"][0]["handler"], str)
+
+
+def _open_fixture_app(payload):
+    return payload
+
+
+def test_python_contributions_use_the_shared_callback_rows():
+    from blockether import vis
+
+    ext = vis.Extension("fixture", description="Describe the extension.")
+
+    def callback(*args):
+        """Run the fixture callback."""
+
+    ext.hook(when="before", op="eval")(callback)
+    ext.app(placement="session", key="home", title="Home", roles=["leader"])(
+        _open_fixture_app
+    )
+    ext.keybinding("h", label="Hello")(callback)
+    ext.keybinding("n", action="new-session")
+    ext.automation("daily", triggers=[{"kind": "every", "seconds": 86400}])(callback)
+    ext.provider("demo", "Demo")(callback)
+    ext.network_filter(callback)
+    ext.setting(
+        "theme", label="Theme", type="string", default="dark", on_change=callback
+    )
+
+    value, callbacks = ext._declaration()
+    assert _contracts.problems("extension", None, value) == []
+    assert json.loads(json.dumps(value)) == value
+    assert value["apps"][0]["handler"].endswith(":_open_fixture_app")
+    ids = [
+        value[field][0]["handler"]
+        for field in ("hooks", "keybindings", "automations", "network_filters")
+    ] + [
+        value["providers"][0]["callbacks"]["get_token_fn"],
+        value["settings"][0]["on_change"],
+    ]
+    assert len(set(ids)) == len(ids)
+    assert all(callable(callbacks[handler]) for handler in ids)
 
 
 def test_native_preload_accepts_names_but_not_qualified_vars():

@@ -2,12 +2,10 @@
   "Read package contracts and select an implementation without loading it."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
-            [clojure.string :as str]
-            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.extension-declaration :as declaration]
             [com.blockether.vis.internal.extension.babashka-declaration :as babashka]
-            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.declaration :as registration]
             [com.blockether.vis.internal.session.runtime :as runtime])
   (:import [java.io File InputStream]
            [java.nio ByteBuffer]
@@ -55,53 +53,12 @@
                (json/read-json (str (.decode decoder (ByteBuffer/wrap bytes)))))
              (catch Exception _ (refuse! "vis-extension.json is not valid UTF-8 JSON." {})))))))
 
-(defn- check-unique!
-  [label ids]
-  (when-not (= (count ids) (count (distinct ids)))
-    (refuse! (str "Duplicate " label " in the extension contract.") {})))
-
 (defn validate!
-  "Check the shared schema and semantic constraints for a canonical package descriptor."
+  "Validate an extension package descriptor."
   [contract]
-  (when-let [explanation (try (document/explain "extension" contract)
-                              (catch StackOverflowError _ ::too-deep))]
-    (refuse! (if (= ::too-deep explanation)
-               "The extension contract has too many nested values."
-               (str "The package descriptor does not match the extension schema: "
-                    (document/explain-text explanation contract)))
-             {}))
-  (check-unique! "hook ID" (map #(get % "id") (get contract "hooks")))
-  (check-unique! "slash command name" (map #(get % "name") (get contract "slash_commands")))
-  (doseq [{:strs [ops phase is_async]}
-          (get contract "hooks")
-
-          :let [gates
-                (keep extension/gate-op ops)]
-          :when (seq gates)]
-
-    (when-not (and (= "before" phase) (not is_async) (= (count gates) (count ops)))
-      (refuse!
-        "Gates must use synchronous before hooks and cannot share hooks with other operations."
-        {})))
-  (let [tools (declaration/tools contract)]
-    (when (> (count tools) 256)
-      (refuse! "An extension can declare at most 256 tools and methods." {}))
-    (check-unique! "tool ID"
-                   (map (fn [[group tool]]
-                          (declaration/tool-id group (get tool "id")))
-                        tools))
-    (when-let [alias (or (get contract "alias") (get contract "name"))]
-      (check-unique! "published tool name"
-                     (map (fn [[group tool]]
-                            (str (str/replace (or group alias) "_" "-") "/" (get tool "id")))
-                          tools)))
-    (check-unique! "tool group namespace" (map #(get % "namespace") (get contract "groups")))
-    (check-unique! "setting ID" (map #(get % "id") (get contract "settings")))
-    (check-unique! "skill path" (map #(if (string? %) % (get % "path")) (get contract "skills")))
-    (doseq [[_ {:strs [id parameters]}] tools]
-      (check-unique! (str "parameter or alias for " id)
-                     (mapcat #(cons (get % "name") (get % "aliases")) parameters))))
-  contract)
+  (when (contains? contract "runtime")
+    (refuse! "A publication descriptor cannot select its active runtime." {}))
+  (registration/validate! contract))
 
 (defn- compile-declaration!
   [project]

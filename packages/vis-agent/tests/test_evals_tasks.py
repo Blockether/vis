@@ -480,7 +480,7 @@ def test_the_mock_extension_of_the_guide_records_each_call(tmp_path):
     exec(code, namespace)
     extension = namespace["ext"]
     assert (extension.name, extension.alias) == ("mylib", "mylib")
-    (payloads,) = extension.to_declaration()["symbols"]
+    (payloads,) = extension._compile()._spec()["symbols"]
     (send,) = payloads["methods"]
     answers = [
         send["fn"](target, "region,sales\n" * 100) for target in ("north", "south")

@@ -1,0 +1,61 @@
+{
+  "contract_version": 2,
+  "runtime": "python",
+  "name": "vis-fixture",
+  "description": "Declare an extension.",
+  "tools": [
+    {
+      "id": "echo",
+      "handler": "echo",
+      "doc": "Return the value.",
+      "parameters": [{"name": "value", "type": "string", "required": true}],
+      "result": {"type": "string"}
+    }
+  ],
+  "activation": {"handler": "enabled"},
+  "context": {"handler": "context"},
+  "prompt": {"handler": "prompt", "audience": "leader"},
+  "hooks": [{"id": "guard", "phase": "before", "handler": "guard", "ops": ["eval"]}],
+  "slash_commands": [{"name": "hello", "handler": "hello"}],
+  "keybindings": [{"key": "h", "label": "Hello", "handler": "key_hello"}],
+  "settings": [
+    {
+      "id": "greeting",
+      "label": "Greeting",
+      "type": "string",
+      "default": "hello",
+      "read": "read",
+      "write": "write"
+    },
+    {
+      "id": "theme",
+      "label": "Theme",
+      "type": "string",
+      "default": "dark",
+      "on_change": "change"
+    }
+  ],
+  "apps": [
+    {
+      "placement": "session",
+      "key": "home",
+      "title": "Home",
+      "handler": ":home",
+      "roles": ["leader"]
+    }
+  ],
+  "app_actions": [{"id": "close", "handler": "close"}],
+  "automations": [
+    {
+      "key": "daily",
+      "name": "Daily task",
+      "doc": "Run the daily task.",
+      "triggers": [{"kind": "every", "seconds": 86400}],
+      "handler": "daily",
+      "session": "temporary"
+    }
+  ],
+  "providers": [{"id": "demo", "label": "Demo", "callbacks": {"get_token_fn": "token"}}],
+  "network_filters": [{"id": "network", "handler": "filter"}],
+  "implementations": {"python": {"entry": "extension.py"}}
+}

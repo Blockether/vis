@@ -37,7 +37,7 @@ def test_sequence_declaration_is_inert_and_describes_the_backing_field():
 
     search.__annotations__ = {"return": PageList}
     ext = declare(search)
-    symbol = ext.to_declaration()["symbols"][0]
+    symbol = ext._compile()._spec()["symbols"][0]
     contract = symbol["contract"]
     assert contract["returns"]["sequence_field"] == "results"
     assert _contracts.validate("symbol", "declaration", contract) == contract
@@ -61,7 +61,7 @@ def test_plain_records_and_subclasses_do_not_opt_in_implicitly():
     plain.__annotations__ = {"return": Plain}
     assert (
         "sequence_field"
-        not in declare(plain).to_declaration()["symbols"][0]["contract"]["returns"]
+        not in declare(plain)._compile()._spec()["symbols"][0]["contract"]["returns"]
     )
     assert Catalog(declare(plain)).spec("plain").returns.sequence_field is None
 
@@ -75,7 +75,7 @@ def test_plain_records_and_subclasses_do_not_opt_in_implicitly():
     child.__annotations__ = {"return": Child}
     assert (
         "sequence_field"
-        not in declare(child).to_declaration()["symbols"][0]["contract"]["returns"]
+        not in declare(child)._compile()._spec()["symbols"][0]["contract"]["returns"]
     )
 
 
@@ -96,7 +96,7 @@ def test_sequence_requires_one_public_list_or_tuple_field(invalid):
 
     search.__annotations__ = {"return": result}
     with pytest.raises((TypeError, ValueError), match="field|list or tuple"):
-        declare(search).to_declaration()
+        declare(search)._compile()._spec()
 
 
 def test_canonical_schema_refuses_sequence_metadata_on_non_records():
@@ -117,7 +117,7 @@ def test_generated_docs_distinguish_same_named_records_with_different_behavior()
         """Return two different models with the same fields."""
 
     search.__annotations__ = {"return": tuple[plain, marked]}
-    document = declare(search).to_declaration()["symbols"][0]["doc"]
+    document = declare(search)._compile()._spec()["symbols"][0]["doc"]
     assert "Pages:" in document and "Pages [2]:" in document
     assert document.count("Sequence over results") == 1
 

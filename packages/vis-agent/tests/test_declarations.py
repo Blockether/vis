@@ -20,7 +20,7 @@ def test_extension_declaration_keeps_callback_arguments_and_wire_records():
     extension.slash("greet")(greet)
     extension.hook(op="bash", when="before")(lambda event: None)
     extension.network_filter(lambda request: request)
-    wire = extension.to_declaration()
+    wire = extension._compile()._spec()
     assert wire["symbols"][0]["marker"] == "symbol"
     # #197: the bridge preserves real keywords, not a trailing positional map.
     assert wire["symbols"][0]["fn"]("Ada", loud=True) == "ADA"
@@ -39,12 +39,12 @@ def test_slash_command_saveable_flag():
     extension = Extension("greeter", description="Greeting tools")
     extension.slash("greet")(greet)
     extension.slash("goal", saveable=True)(greet)
-    default, saved = extension.to_declaration()["slash_commands"]
+    default, saved = extension._compile()._spec()["slash_commands"]
     assert default["saveable"] is False
     assert saved["saveable"] is True
     extension.slash("invalid", saveable="yes")(greet)
     with pytest.raises(TypeError, match="saveable must be a bool"):
-        extension.to_declaration()
+        extension._compile()._spec()
 
 
 @pytest.mark.parametrize(
@@ -53,7 +53,7 @@ def test_slash_command_saveable_flag():
 )
 def test_declarations_refuse_untyped_children(field):
     with pytest.raises(TypeError):
-        Extension("typed", description="Typed", **{field: [{}]}).to_declaration()
+        Extension("typed", description="Typed", **{field: [{}]})._compile()._spec()
 
 
 @pytest.mark.parametrize(
@@ -254,14 +254,14 @@ def test_gate_declarations_reject_invalid_execution_semantics(ops, phase):
     extension = Extension("gate", description="Check host operations.")
     extension.hook(op=ops, when=phase)(lambda event: None)
     with pytest.raises(ValueError):
-        extension.to_declaration()
+        extension._compile()._spec()
 
 
 def test_async_hook_cannot_gate_file_access():
     extension = Extension("gate", description="Check host operations.")
     extension.hook(op="fs_access", when="before", is_async=True)(lambda event: None)
     with pytest.raises(ValueError, match="gate.*asynchronous"):
-        extension.to_declaration()
+        extension._compile()._spec()
 
 
 @pytest.mark.parametrize("variables", [{}, ["A"], {"": "x"}, {"A=B": "x"}, {"A": 1}])
@@ -282,7 +282,7 @@ def test_declaration_snapshots_collections_and_provider_config():
     body["models"][0]["flags"].append("changed")
     with pytest.raises(TypeError):
         preset.extra_body["models"][0]["name"] = "changed"
-    wire = extension.to_declaration()
+    wire = extension._compile()._spec()
     assert len(wire["symbols"]) == 1
     assert wire["providers"][0]["is_managed"] is True
     assert wire["providers"][0]["preset"]["extra_body"] == {
@@ -297,7 +297,7 @@ def test_grant_declarations_reach_the_wire(tmp_path):
     extension = Extension("tools", description="Tools")
     extension.grant(tmp_path, "read_write", reason="Cache")
     extension.grant("/opt/jdk", reason="JDK")
-    assert extension.to_declaration()["grants"] == [
+    assert extension._compile()._spec()["grants"] == [
         {
             "marker": "grant",
             "path": str(tmp_path),
@@ -310,6 +310,6 @@ def test_grant_declarations_reach_the_wire(tmp_path):
         invalid = Extension("tools", description="Tools")
         invalid.grant("/opt/jdk", mode, reason=reason)
         with pytest.raises(ValueError, match=message):
-            invalid.to_declaration()
+            invalid._compile()._spec()
     with pytest.raises(TypeError):
         extension.grant("/opt/jdk")

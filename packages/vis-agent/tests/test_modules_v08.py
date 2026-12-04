@@ -193,7 +193,7 @@ def test_activity_declaration_accepts_the_shared_authoring_type() -> None:
             return "checked"
 
     ext.expose(Reader(), name="reader")
-    declaration = ext.to_declaration()
+    declaration = ext._compile()._spec()
     symbols = {symbol["name"]: symbol for symbol in declaration["symbols"]}
     assert symbols["check"]["activity"]["label"] == "Check project files"
     assert symbols["reader"]["methods"][0]["activity"]["label"] == "Check project files"

@@ -55,7 +55,7 @@ def test_deferred_annotations_do_not_run_when_compiling_tools():
     work = namespace["work"]
     assert work.__annotate__ is not None
     ext.tool(work)
-    symbol = ext.to_declaration()["symbols"][0]
+    symbol = ext._compile()._spec()["symbols"][0]
     assert symbol["fn"]("done") == "done"
     assert evaluated == []
 
@@ -245,7 +245,7 @@ def test_tool_activity_uses_the_bound_backend():
         assert activity.publish(render("working"))
         return "done"
 
-    callback = ext.to_declaration()["symbols"][0]["fn"]
+    callback = ext._compile()._spec()["symbols"][0]["fn"]
     with testing.LocalBackend() as backend, backend.bind(call={"id": "call"}):
         assert callback() == "done"
         assert [row["headline"] for row in backend.activities] == [
@@ -265,7 +265,7 @@ def test_end_only_method_activity_keeps_the_tool_error():
             raise ValueError("task failed")
 
     ext.expose(Worker())
-    callback = ext.to_declaration()["symbols"][0]["methods"][0]["fn"]
+    callback = ext._compile()._spec()["symbols"][0]["methods"][0]["fn"]
     with testing.LocalBackend() as backend, backend.bind(call={"id": "call"}):
         with pytest.raises(ValueError, match="task failed"):
             callback()

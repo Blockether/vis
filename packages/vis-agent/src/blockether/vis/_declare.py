@@ -902,9 +902,14 @@ class Extension:
         self._compiled = (context, header, compiled)
         return compiled
 
+    def _declaration(self) -> tuple[dict[str, object], dict[str, Any]]:
+        from ._extension_contract import project
+
+        return project(self._compile()._spec())
+
     def to_declaration(self) -> dict[str, object]:
-        """Build and validate the declaration that the engine reads."""
-        return self._compile()._spec()
+        """Return the JSON declaration. Callback IDs refer to local implementations."""
+        return self._declaration()[0]
 
 
 def _copy_declarations(values: Any) -> Any:

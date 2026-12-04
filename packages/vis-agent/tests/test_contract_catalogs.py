@@ -89,7 +89,7 @@ def test_each_activity_that_the_sdk_declares_passes_the_schema_checks():
     def check():
         """Check one component."""
 
-    declared = ext.to_declaration()["symbols"][0]["activity"]
+    declared = ext._compile()._spec()["symbols"][0]["activity"]
     assert _contracts.validate("activity", "declaration", declared) == declared
 
 
@@ -250,11 +250,11 @@ def test_a_tool_takes_each_tag_of_the_schema(monkeypatch):
     )
     ext = Extension("checks", description="Check one component.")
     ext.tool(check, tag="audit")
-    assert ext.to_declaration()["symbols"][0]["tag"] == "audit"
+    assert ext._compile()._spec()["symbols"][0]["tag"] == "audit"
     invalid = Extension("invalid", description="Check one component.")
     invalid.tool(check, tag="nope")
     with pytest.raises((TypeError, ValueError), match="audit"):
-        invalid.to_declaration()
+        invalid._compile()._spec()
 
 
 def test_a_log_takes_each_tone_of_the_schema(monkeypatch):
@@ -552,4 +552,4 @@ def test_an_extension_takes_the_prompt_audiences_of_the_schema(monkeypatch, gate
                 assert manifest["prompt_audience"] == audience
     monkeypatch.setitem(audiences, "enum", ["all"])
     with pytest.raises(ValueError, match="prompt_audience must be one of: all$"):
-        declaration("leader").to_declaration()
+        declaration("leader")._compile()._spec()

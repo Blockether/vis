@@ -192,7 +192,7 @@ def test_typed_callback_results_cross_only_at_registration_boundary():
             vis.ProviderModel("example", context=200000, is_tool_calls_supported=True)
         ],
     )(token)
-    spec = ext.to_declaration()["providers"][0]
+    spec = ext._compile()._spec()["providers"][0]
     assert invoked == []
     assert spec["get_token_fn"]() == {
         "token": "fixture",
@@ -366,7 +366,7 @@ def credential() -> providers.ProviderCredential | None:
     monkeypatch.setenv("EXAMPLE_API_KEY", "fixture-doc-credential")
     namespace = {}
     exec(compile(example, "provider_example", "exec"), namespace)
-    provider = namespace["ext"].to_declaration()["providers"][0]
+    provider = namespace["ext"]._compile()._spec()["providers"][0]
     assert provider["preset"]["default_models"] == ["example-model"]
     assert provider["get_token_fn"]()["token"] == "fixture-doc-credential"
     assert provider["status_fn"]()["is_authenticated"] is True

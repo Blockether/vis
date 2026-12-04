@@ -1,54 +1,23 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/extension.json",
-  "title": "Extension package contract",
-  "description": "The shared package descriptor for Python and Babashka extensions.",
+  "title": "Extension declaration contract",
+  "description": "The shared extension declaration for Python and Babashka, with package metadata for publication.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "contract_version": {
-      "enum": [
-        1,
-        2
-      ]
-    },
-    "name": {
-      "type": "string",
-      "maxLength": 100,
-      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-    },
-    "version": {
-      "type": "string",
-      "maxLength": 80,
-      "minLength": 1
-    },
-    "description": {
-      "type": "string",
-      "maxLength": 240,
-      "minLength": 1
-    },
-    "category": {
-      "enum": [
-        "tools",
-        "providers",
-        "workflows"
-      ]
-    },
-    "alias": {
-      "$ref": "#/$defs/identifier"
-    },
+    "contract_version": {"enum": [1, 2]},
+    "name": {"$ref": "common.json#/$defs/non_blank_string"},
+    "version": {"type": "string", "maxLength": 80, "minLength": 1},
+    "description": {"$ref": "common.json#/$defs/non_blank_string"},
+    "category": {"$ref": "common.json#/$defs/non_blank_string"},
+    "alias": {"$ref": "common.json#/$defs/non_blank_string"},
     "prompts": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "python": {
-          "type": "string",
-          "maxLength": 32768
-        },
-        "babashka": {
-          "type": "string",
-          "maxLength": 32768
-        }
+        "python": {"type": "string", "maxLength": 32768},
+        "babashka": {"type": "string", "maxLength": 32768}
       }
     },
     "activation": {"$ref": "#/$defs/callback"},
@@ -56,22 +25,12 @@
     "prompt": {"$ref": "#/$defs/prompt_callback"},
     "hooks": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/hook"}},
     "slash_commands": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/slash_command"}},
-    "keybindings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/command_keybinding"}},
-    "settings": {
-      "type": "array",
-      "maxItems": 128,
-      "items": {
-        "$ref": "#/$defs/setting"
-      }
-    },
+    "keybindings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/keybinding"}},
+    "settings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/setting"}},
     "env": {
       "type": "array",
       "maxItems": 128,
-      "items": {
-        "type": "string",
-        "maxLength": 128,
-        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-      },
+      "items": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
       "uniqueItems": true
     },
     "grants": {
@@ -83,34 +42,24 @@
     "skills": {
       "type": "array",
       "maxItems": 64,
-      "items": {
-        "$ref": "#/$defs/skill"
-      },
+      "items": {"$ref": "#/$defs/skill"},
       "uniqueItems": true
     },
     "tools": {
       "type": "array",
       "maxItems": 256,
-      "items": {
-        "$ref": "#/$defs/tool"
-      },
+      "items": {"$ref": "#/$defs/tool"},
       "uniqueItems": true
     },
     "implementations": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "python": {
-          "$ref": "#/$defs/python_implementation"
-        },
+        "python": {"$ref": "#/$defs/python_implementation"},
         "babashka": {
           "oneOf": [
-            {
-              "$ref": "#/$defs/babashka_implementation_v1"
-            },
-            {
-              "$ref": "#/$defs/babashka_implementation_v2"
-            }
+            {"$ref": "#/$defs/babashka_implementation_v1"},
+            {"$ref": "#/$defs/babashka_implementation_v2"}
           ]
         }
       },
@@ -119,55 +68,83 @@
     "groups": {
       "type": "array",
       "maxItems": 64,
-      "items": {
-        "$ref": "#/$defs/tool_group"
-      },
+      "items": {"$ref": "#/$defs/tool_group"},
       "uniqueItems": true
-    }
+    },
+    "runtime": {
+      "enum": ["python", "babashka"],
+      "description": "The active runtime. Publication descriptors omit this field."
+    },
+    "prompt_audience": {
+      "$ref": "gateway.json#/$defs/client_extensions/properties/extensions/items/properties/prompt_audience"
+    },
+    "apps": {"type": "array", "maxItems": 2, "items": {"$ref": "#/$defs/app"}},
+    "app_actions": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/app_action"}},
+    "automations": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/automation"}},
+    "providers": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/provider"}},
+    "network_filters": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/network_filter"}}
   },
-  "required": [
-    "contract_version",
-    "name",
-    "version",
-    "description",
-    "category",
-    "tools",
-    "implementations"
-  ],
+  "required": ["contract_version", "name", "description", "tools", "implementations"],
   "$defs": {
     "callback": {
-      "type": "object", "additionalProperties": false, "required": ["handler"],
-      "properties": {"handler": {"$ref": "#/$defs/tool/properties/handler"}}
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handler"],
+      "properties": {"handler": {"$ref": "#/$defs/handler"}}
     },
     "prompt_callback": {
-      "type": "object", "additionalProperties": false, "required": ["handler"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handler"],
       "properties": {
-        "handler": {"$ref": "#/$defs/tool/properties/handler"},
-        "audience": {"$ref": "gateway.json#/$defs/client_extensions/properties/extensions/items/properties/prompt_audience"}
+        "handler": {"$ref": "#/$defs/handler"},
+        "audience": {
+          "$ref": "gateway.json#/$defs/client_extensions/properties/extensions/items/properties/prompt_audience"
+        }
       }
     },
     "hook": {
-      "type": "object", "additionalProperties": false, "required": ["id", "phase", "handler"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "phase", "handler"],
       "properties": {
         "id": {"$ref": "#/$defs/identifier"},
-        "handler": {"$ref": "#/$defs/tool/properties/handler"},
+        "handler": {"$ref": "#/$defs/handler"},
         "doc": {"$ref": "#/$defs/tool/properties/doc"},
         "phase": {"enum": ["before", "after", "turn.answer/validate", "session_provider_kickoff"]},
         "ops": {
-          "type": "array", "minItems": 1, "maxItems": 128, "uniqueItems": true,
-          "items": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^\\S+$"}
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^\\S+$"
+          }
         },
         "is_async": {"type": "boolean"}
       },
       "if": {"properties": {"phase": {"enum": ["before", "after"]}}},
       "then": {"required": ["ops"]},
-      "else": {"required": ["doc"], "not": {"anyOf": [{"required": ["ops"]}, {"required": ["is_async"]}]}}
+      "else": {
+        "required": ["doc"],
+        "not": {"anyOf": [{"required": ["ops"]}, {"required": ["is_async"]}]}
+      }
     },
     "slash_command": {
-      "type": "object", "additionalProperties": false, "required": ["name", "handler"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "handler"],
       "properties": {
-        "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^/\\s]+$"},
-        "handler": {"$ref": "#/$defs/tool/properties/handler"},
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^/\\s]+$"
+        },
+        "handler": {"$ref": "#/$defs/handler"},
         "doc": {"$ref": "#/$defs/tool/properties/doc"},
         "usage": {"type": "string", "minLength": 1, "maxLength": 1024},
         "saveable": {"type": "boolean"}
@@ -176,7 +153,9 @@
     "command_keybinding": {
       "$ref": "gateway.json#/$defs/keybinding",
       "required": ["key", "command", "label"],
-      "not": {"anyOf": [{"required": ["extension"]}, {"required": ["action"]}, {"required": ["run"]}]}
+      "not": {
+        "anyOf": [{"required": ["extension"]}, {"required": ["action"]}, {"required": ["run"]}]
+      }
     },
     "grant": {
       "type": "object",
@@ -188,11 +167,7 @@
         "reason": {"$ref": "common.json#/$defs/non_blank_string"}
       }
     },
-    "identifier": {
-      "type": "string",
-      "maxLength": 128,
-      "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
-    },
+    "identifier": {"type": "string", "maxLength": 128, "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"},
     "relative_path": {
       "type": "string",
       "maxLength": 512,
@@ -200,24 +175,15 @@
     },
     "skill": {
       "oneOf": [
-        {
-          "$ref": "#/$defs/relative_path"
-        },
+        {"$ref": "#/$defs/relative_path"},
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "path": {
-              "$ref": "#/$defs/relative_path"
-            },
-            "settings": {
-              "type": "boolean",
-              "default": true
-            }
+            "path": {"$ref": "#/$defs/relative_path"},
+            "settings": {"type": "boolean", "default": true}
           },
-          "required": [
-            "path"
-          ]
+          "required": ["path"]
         }
       ]
     },
@@ -225,122 +191,71 @@
       "$ref": "toggle.json#/$defs/contribution",
       "not": {
         "anyOf": [
-          {
-            "required": [
-              "visible_fn"
-            ]
-          },
-          {
-            "required": [
-              "on_change_fn"
-            ]
-          },
-          {
-            "required": [
-              "validate_fn"
-            ]
-          },
-          {
-            "required": [
-              "preview_fn"
-            ]
-          },
-          {
-            "required": [
-              "check_fn"
-            ]
-          },
-          {
-            "required": [
-              "on_change"
-            ]
-          },
-          {
-            "required": [
-              "read"
-            ]
-          },
-          {
-            "required": [
-              "write"
-            ]
-          }
+          {"required": ["visible_fn"]},
+          {"required": ["on_change_fn"]},
+          {"required": ["preview_fn"]},
+          {"required": ["check_fn"]}
         ]
+      },
+      "properties": {
+        "on_change": {"$ref": "#/$defs/handler"},
+        "read": {"$ref": "#/$defs/handler"},
+        "write": {"$ref": "#/$defs/handler"},
+        "validate_fn": {"$ref": "#/$defs/handler"}
+      },
+      "dependentRequired": {"read": ["write"], "write": ["read"]},
+      "allOf": [
+        {
+          "if": {"required": ["read"]},
+          "then": {
+            "not": {"anyOf": [{"required": ["on_change"]}]},
+            "properties": {"is_secret": {"const": false}}
+          }
+        }
+      ],
+      "if": {"required": ["read"]},
+      "then": {
+        "not": {
+          "anyOf": [
+            {"required": ["on_change"]},
+            {"required": ["is_secret"], "properties": {"is_secret": {"const": true}}}
+          ]
+        }
       }
     },
-    "json_type": {
-      "enum": [
-        "null",
-        "boolean",
-        "integer",
-        "number",
-        "string",
-        "array",
-        "object"
-      ]
-    },
+    "json_type": {"enum": ["null", "boolean", "integer", "number", "string", "array", "object"]},
     "parameter": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "name": {
-          "$ref": "#/$defs/identifier"
-        },
+        "name": {"$ref": "common.json#/$defs/non_blank_string"},
         "type": {
           "oneOf": [
-            {
-              "$ref": "#/$defs/json_type"
-            },
+            {"$ref": "#/$defs/json_type"},
             {
               "type": "array",
               "maxItems": 7,
-              "items": {
-                "$ref": "#/$defs/json_type"
-              },
+              "items": {"$ref": "#/$defs/json_type"},
               "minItems": 2,
               "uniqueItems": true
             }
           ]
         },
-        "required": {
-          "type": "boolean"
-        },
+        "required": {"type": "boolean"},
         "default": {},
         "aliases": {
           "type": "array",
           "maxItems": 16,
-          "items": {
-            "$ref": "#/$defs/identifier"
-          },
+          "items": {"$ref": "#/$defs/identifier"},
           "uniqueItems": true
         },
-        "doc": {
-          "type": "string",
-          "maxLength": 2048,
-          "minLength": 1
-        }
+        "doc": {"type": "string", "maxLength": 2048, "minLength": 1}
       },
-      "required": [
-        "name",
-        "type",
-        "required"
-      ],
+      "required": ["name", "type", "required"],
       "allOf": [
         {
-          "if": {
-            "properties": {
-              "required": {
-                "const": true
-              }
-            }
-          },
-          "then": {
-            "not": {
-              "required": [
-                "default"
-              ]
-            }
-          }
+          "if": {"properties": {"required": {"const": true}}},
+          "then": {"not": {"required": ["default"]}}
         }
       ]
     },
@@ -348,185 +263,288 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "id": {
-          "$ref": "#/$defs/identifier",
-          "description": "The stable tool ID within its namespace."
-        },
-        "doc": {
-          "type": "string",
-          "maxLength": 8192,
-          "minLength": 1
-        },
+        "id": {"$ref": "common.json#/$defs/non_blank_string"},
+        "doc": {"type": "string", "maxLength": 8192, "minLength": 1},
         "parameters": {
           "type": "array",
           "maxItems": 128,
-          "items": {
-            "$ref": "#/$defs/parameter"
-          },
+          "items": {"$ref": "#/$defs/parameter"},
           "uniqueItems": true
         },
         "result": {
           "$ref": "https://json-schema.org/draft/2020-12/schema",
           "description": "A JSON Schema for the result data. Use the full schema ID and definition pointer for a shared language result."
         },
-        "tag": {
-          "$ref": "symbol.json#/$defs/callable/properties/tag"
-        },
-        "handler": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[A-Za-z_][A-Za-z0-9_!?*+<>=.-]*$",
-          "description": "The local Babashka Var name in extension.bb."
-        },
-        "activity": {
-          "$ref": "activity.json#/$defs/declaration"
-        }
+        "tag": {"$ref": "symbol.json#/$defs/callable/properties/tag"},
+        "handler": {"$ref": "#/$defs/handler"},
+        "activity": {"$ref": "activity.json#/$defs/declaration"},
+        "contract": {"$ref": "symbol.json#/$defs/callable"},
+        "hidden": {"type": "boolean"},
+        "detachable": {"type": "boolean"}
       },
-      "required": [
-        "id",
-        "doc",
-        "parameters",
-        "result"
-      ]
+      "required": ["id", "doc", "parameters", "result"]
     },
     "python_implementation": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {
-        "entry": {
-          "const": "extension.py"
-        }
-      },
-      "required": [
-        "entry"
-      ]
+      "properties": {"entry": {"const": "extension.py"}},
+      "required": ["entry"]
     },
     "tool_group": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "$ref": "#/$defs/identifier"
-        },
+        "namespace": {"$ref": "common.json#/$defs/non_blank_string"},
         "methods": {
           "type": "array",
           "minItems": 1,
           "maxItems": 256,
-          "items": {
-            "$ref": "#/$defs/tool"
-          },
+          "items": {"$ref": "#/$defs/tool"},
           "uniqueItems": true
         }
       },
-      "required": [
-        "namespace",
-        "methods"
-      ]
+      "required": ["namespace", "methods"]
     },
     "babashka_implementation_v1": {
       "description": "Pass required parameters by position, in contract order. If the tool declares optional parameters, pass one final map with hyphenated keyword keys. Vis converts returned EDN data to JSON and checks the result schema. An ex-info exception becomes a tool error with its message.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "entry": {
-          "const": "babashka/bb.edn"
-        },
+        "entry": {"const": "babashka/bb.edn"},
         "ns": {
           "type": "string",
           "maxLength": 240,
           "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$"
         }
       },
-      "required": [
-        "entry",
-        "ns"
-      ]
+      "required": ["entry", "ns"]
     },
     "babashka_implementation_v2": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "entry": {
-          "const": "babashka/extension.bb"
-        },
+        "entry": {"const": "babashka/extension.bb"},
         "ns": {
           "type": "string",
           "maxLength": 240,
           "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$"
         }
       },
-      "required": [
-        "entry",
-        "ns"
+      "required": ["entry", "ns"]
+    },
+    "handler": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^[^\\s]+$",
+      "description": "Opaque callback ID local to the extension implementation."
+    },
+    "keybinding": {
+      "oneOf": [
+        {"$ref": "#/$defs/command_keybinding"},
+        {
+          "allOf": [
+            {"$ref": "gateway.json#/$defs/keybinding"},
+            {"required": ["action"], "not": {"required": ["extension"]}}
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "label", "handler"],
+              "properties": {
+                "key": {"$ref": "gateway.json#/$defs/keybinding/properties/key"},
+                "label": {"$ref": "gateway.json#/$defs/keybinding/properties/label"},
+                "group": {"$ref": "gateway.json#/$defs/keybinding/properties/group"},
+                "handler": {"$ref": "#/$defs/handler"}
+              }
+            }
+          ]
+        }
       ]
-    }
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["placement", "key", "title", "handler"],
+      "properties": {
+        "placement": {"enum": ["session", "global"]},
+        "key": {"$ref": "common.json#/$defs/non_blank_string"},
+        "title": {"$ref": "common.json#/$defs/non_blank_string"},
+        "handler": {"$ref": "#/$defs/handler"},
+        "icon": {"$ref": "view.json#/$defs/app_icon"},
+        "surfaces": {"$ref": "view.json#/$defs/app_surfaces"},
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "gateway.json#/$defs/session_agent/properties/role"}
+        }
+      },
+      "if": {"properties": {"placement": {"const": "global"}}},
+      "then": {"not": {"anyOf": [{"required": ["surfaces"]}, {"required": ["roles"]}]}}
+    },
+    "app_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "handler"],
+      "properties": {"id": {"$ref": "#/$defs/identifier"}, "handler": {"$ref": "#/$defs/handler"}}
+    },
+    "network_filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handler"],
+      "properties": {"id": {"$ref": "#/$defs/identifier"}, "handler": {"$ref": "#/$defs/handler"}}
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/non_blank_string"},
+        "label": {"$ref": "common.json#/$defs/non_blank_string"},
+        "preset": {"type": "object"},
+        "is_managed": {"type": "boolean"},
+        "callbacks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "get_token_fn": {"$ref": "#/$defs/handler"},
+            "detect_fn": {"$ref": "#/$defs/handler"},
+            "status_fn": {"$ref": "#/$defs/handler"},
+            "logout_fn": {"$ref": "#/$defs/handler"},
+            "limits_fn": {"$ref": "#/$defs/handler"},
+            "refresh_token_fn": {"$ref": "#/$defs/handler"},
+            "auth_fn": {"$ref": "#/$defs/handler"},
+            "auth_prompt_fn": {"$ref": "#/$defs/handler"},
+            "enrich_models_fn": {"$ref": "#/$defs/handler"},
+            "on_selected_fn": {"$ref": "#/$defs/handler"}
+          }
+        }
+      }
+    },
+    "automation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "name", "handler", "triggers"],
+      "properties": {
+        "key": {"$ref": "automations.json#/$defs/extension_automation_key"},
+        "name": {"$ref": "automations.json#/$defs/name"},
+        "doc": {"$ref": "automations.json#/$defs/prompt"},
+        "handler": {"$ref": "#/$defs/handler"},
+        "triggers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "oneOf": [
+              {"$ref": "automations.json#/$defs/cron_trigger"},
+              {"$ref": "automations.json#/$defs/every_trigger"},
+              {"$ref": "automations.json#/$defs/once_trigger"}
+            ]
+          }
+        },
+        "session": {"enum": ["temporary", "persistent"]},
+        "push": {"type": "boolean"},
+        "enabled": {"type": "boolean"}
+      }
+    },
+    "package_name": {"type": "string", "maxLength": 100, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "publication": {"$ref": "#", "not": {"required": ["runtime"]}}
   },
   "allOf": [
     {
-      "if": {
-        "anyOf": [
-          {"required": ["activation"]}, {"required": ["context"]}, {"required": ["prompt"]},
-          {"required": ["hooks"]}, {"required": ["slash_commands"]}, {"required": ["keybindings"]}
+      "if": {"required": ["runtime"]},
+      "then": {
+        "properties": {"contract_version": {"const": 2}},
+        "allOf": [
+          {
+            "if": {"properties": {"runtime": {"const": "python"}}},
+            "then": {"properties": {"implementations": {"required": ["python"]}}}
+          },
+          {
+            "if": {"properties": {"runtime": {"const": "babashka"}}},
+            "then": {"properties": {"implementations": {"required": ["babashka"]}}}
+          }
         ]
       },
-      "then": {
-        "properties": {"contract_version": {"const": 2}, "implementations": {"required": ["babashka"]}}
+      "else": {
+        "required": ["version", "category"],
+        "properties": {
+          "name": {"$ref": "#/$defs/package_name"},
+          "description": {"type": "string", "minLength": 1, "maxLength": 240},
+          "alias": {"$ref": "#/$defs/identifier"},
+          "tools": {
+            "items": {
+              "properties": {
+                "id": {"$ref": "#/$defs/identifier"},
+                "parameters": {"items": {"properties": {"name": {"$ref": "#/$defs/identifier"}}}}
+              }
+            }
+          },
+          "groups": {
+            "items": {
+              "properties": {
+                "namespace": {"$ref": "#/$defs/identifier"},
+                "methods": {
+                  "items": {
+                    "properties": {
+                      "id": {"$ref": "#/$defs/identifier"},
+                      "parameters": {"items": {"properties": {"name": {"$ref": "#/$defs/identifier"}}}}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "category": {"enum": ["tools", "providers", "workflows"]}
+        }
       }
     },
     {
       "if": {
-        "properties": {
-          "contract_version": {
-            "const": 1
-          }
-        }
+        "anyOf": [
+          {"required": ["activation"]},
+          {"required": ["context"]},
+          {"required": ["prompt"]},
+          {"required": ["prompt_audience"]},
+          {"required": ["hooks"]},
+          {"required": ["slash_commands"]},
+          {"required": ["keybindings"]},
+          {"required": ["apps"]},
+          {"required": ["app_actions"]},
+          {"required": ["automations"]},
+          {"required": ["providers"]},
+          {"required": ["network_filters"]}
+        ]
       },
+      "then": {"properties": {"contract_version": {"const": 2}}}
+    },
+    {
+      "if": {"properties": {"contract_version": {"const": 1}}},
       "then": {
-        "required": [
-          "prompts"
-        ],
-        "not": {
-          "anyOf": [
-            {
-              "required": [
-                "groups"
-              ]
-            }
-          ]
-        },
+        "required": ["prompts"],
+        "not": {"anyOf": [{"required": ["groups"]}]},
         "properties": {
-          "prompts": {
-            "required": [
-              "python",
-              "babashka"
-            ]
-          },
+          "prompts": {"required": ["python", "babashka"]},
           "tools": {
+            "items": {"not": {"anyOf": [{"required": ["handler"]}, {"required": ["activity"]}]}}
+          },
+          "implementations": {
+            "required": ["python", "babashka"],
+            "properties": {"babashka": {"$ref": "#/$defs/babashka_implementation_v1"}}
+          },
+          "settings": {
             "items": {
               "not": {
                 "anyOf": [
-                  {
-                    "required": [
-                      "handler"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "activity"
-                    ]
-                  }
+                  {"required": ["on_change"]},
+                  {"required": ["read"]},
+                  {"required": ["write"]},
+                  {"required": ["validate_fn"]}
                 ]
-              }
-            }
-          },
-          "implementations": {
-            "required": [
-              "python",
-              "babashka"
-            ],
-            "properties": {
-              "babashka": {
-                "$ref": "#/$defs/babashka_implementation_v1"
               }
             }
           }
@@ -535,110 +553,31 @@
       "else": {
         "allOf": [
           {
-            "if": {
-              "properties": {
-                "implementations": {
-                  "required": [
-                    "babashka"
-                  ]
-                }
-              }
-            },
+            "if": {"properties": {"implementations": {"required": ["babashka"]}}},
             "then": {
               "properties": {
                 "implementations": {
-                  "properties": {
-                    "babashka": {
-                      "$ref": "#/$defs/babashka_implementation_v2"
-                    }
-                  }
+                  "properties": {"babashka": {"$ref": "#/$defs/babashka_implementation_v2"}}
                 },
-                "tools": {
-                  "items": {
-                    "required": [
-                      "handler"
-                    ]
-                  }
-                },
+                "tools": {"items": {"required": ["handler"]}},
                 "groups": {
-                  "items": {
-                    "properties": {
-                      "methods": {
-                        "items": {
-                          "required": [
-                            "handler"
-                          ]
-                        }
-                      }
-                    }
-                  }
+                  "items": {"properties": {"methods": {"items": {"required": ["handler"]}}}}
                 }
               }
             },
-            "else": {
-              "properties": {
-                "prompts": {
-                  "not": {
-                    "anyOf": [
-                      {
-                        "required": [
-                          "babashka"
-                        ]
-                      }
-                    ]
-                  }
-                },
-                "tools": {
-                  "items": {
-                    "not": {
-                      "required": [
-                        "handler"
-                      ]
-                    }
-                  }
-                },
-                "groups": {
-                  "items": {
-                    "properties": {
-                      "methods": {
-                        "items": {
-                          "not": {
-                            "required": [
-                              "handler"
-                            ]
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            "else": {"properties": {"prompts": {"not": {"anyOf": [{"required": ["babashka"]}]}}}}
           },
           {
-            "if": {
-              "properties": {
-                "implementations": {
-                  "not": {
-                    "required": [
-                      "python"
-                    ]
-                  }
-                }
-              }
-            },
+            "if": {"properties": {"implementations": {"not": {"required": ["python"]}}}},
+            "then": {"properties": {"prompts": {"not": {"anyOf": [{"required": ["python"]}]}}}}
+          },
+          {
+            "if": {"required": ["runtime"]},
             "then": {
               "properties": {
-                "prompts": {
-                  "not": {
-                    "anyOf": [
-                      {
-                        "required": [
-                          "python"
-                        ]
-                      }
-                    ]
-                  }
+                "tools": {"items": {"required": ["handler"]}},
+                "groups": {
+                  "items": {"properties": {"methods": {"items": {"required": ["handler"]}}}}
                 }
               }
             }

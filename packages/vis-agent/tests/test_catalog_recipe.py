@@ -19,7 +19,7 @@ def recipe(monkeypatch):
     module = ModuleType("counter_recipe")
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source, str(document), "exec"), module.__dict__)
-    return module, module.ext.to_declaration()
+    return module, module.ext._compile()._spec()
 
 
 def test_registered_recipe_uses_one_catalog_and_typed_methods(recipe, tmp_path):

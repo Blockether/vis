@@ -30,7 +30,7 @@
 (def ^:private attributes (make-array FileAttribute 0))
 (def ^:private name-pattern
   (delay (re-pattern (get-in (document/schema-document "extension")
-                             ["properties" "name" "pattern"]))))
+                             ["$defs" "package_name" "pattern"]))))
 (def ^:private sha-pattern #"[0-9a-f]{40}")
 (def ^:private release-pattern #"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:(a|b|rc)(0|[1-9][0-9]{0,8}))?")
 (def ^:dynamic ^:private *child-path* nil)

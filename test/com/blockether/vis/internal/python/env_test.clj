@@ -66,7 +66,7 @@
                "    'Greet one person.'\n" "    return 'Hello, ' + name\n"
                "prototype = sdk.Extension(name='sdk-prototype', alias='prototype', description='Local declaration')\n"
                "prototype.tool(greet)\n"
-               "contract = prototype.to_declaration()['symbols'][0]['contract']\n"
+               "contract = prototype.to_declaration()['tools'][0]['contract']\n"
                "assert contract['name'] == 'greet'\n"
                "assert contract['parameters'][0]['type'] == {'kind': 'scalar', 'name': 'str'}\n"
                "assert contract['returns'] == {'kind': 'scalar', 'name': 'str'}\n"
