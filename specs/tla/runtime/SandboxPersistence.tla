@@ -196,7 +196,8 @@ RefusalNamesRetainedRevision == staged = -1 =>
 \* Here an interleaved reader and GC represent other clients of the host store.
 VARIABLE p
 ProposalCases == {"commit", "partial", "empty", "unchanged", "budget", "io",
-                  "timedOut", "cancelled", "error", "incompatible", "badSource",
+                  "timedOut", "cancelled", "error", "settledError", "unsettledError",
+                  "cancelledError", "staleError", "incompatible", "badSource",
                   "badDigest", "noManifest", "dependency", "oldWorker", "oldRun",
                   "oldInvocation", "oldRef", "oldTurnRef", "deleted", "pin", "missingNative", "oversizeArtifact",
                   "wrongRuntime", "wrongFormat", "wrongVersion", "wrongArtifact"}
@@ -237,8 +238,15 @@ InitProposal == /\ scenario \in Cases
                         store |-> {1}, pin |-> 0, deleted |-> FALSE,
                         inventory |-> Names, reason |-> "none", restored |-> {}, readRevision |-> 0,
                         losses |-> [n \in Names |-> "none"],
-                        tainted |-> FALSE, badCommit |-> FALSE,
+                        cancelled |-> FALSE, tainted |-> FALSE, badCommit |-> FALSE,
                         receipt |-> Receipt("none", 1), delivery |-> Receipt("none", 1)]
+
+GuestError == scenario \in {"settledError", "unsettledError", "cancelledError", "staleError"}
+GuestReturned == scenario \in {"settledError", "cancelledError", "staleError"}
+GuestErrorCapture == GuestReturned /\ RuntimeId = "python"
+DiscardOutcome == scenario \in {"timedOut", "cancelled", "error"}
+                  \/ (GuestError /\ ~GuestErrorCapture)
+CanReuseAfterRecovery == DiscardOutcome \/ scenario = "cancelledError"
 
 \* Capture an authority tuple and expected SnapshotRef. Another host client
 \* can change any one authority field, change the ref, or delete the session.
@@ -246,16 +254,18 @@ StageProposal == /\ p.phase = "prepare"
                  /\ p' = [p EXCEPT !.phase = "staged", !.candidate = p.owner,
                             !.expectedEpoch = SessionEpoch,
                             !.expectedRef = SnapshotRef(Live), !.expectedTurnRef = SnapshotRef(TurnSlot),
-                            !.tainted = scenario \in {"timedOut", "cancelled", "error"},
+                            !.tainted = DiscardOutcome,
                             !.store = IF CandidatePresent THEN @ \cup {2} ELSE @]
 
 EnterPublish == /\ p.phase = "staged"
-                /\ scenario \notin {"oldWorker", "oldRun", "oldInvocation", "oldRef", "oldTurnRef", "deleted"}
+                /\ scenario \notin {"oldWorker", "oldRun", "oldInvocation", "oldRef", "oldTurnRef", "deleted", "cancelledError", "staleError"}
                 /\ p' = [p EXCEPT !.phase = "publish"]
+CancelAfterStage == /\ p.phase = "staged" /\ scenario = "cancelledError"
+                    /\ p' = [p EXCEPT !.phase = "publish", !.cancelled = TRUE, !.tainted = TRUE]
 RaceOwner == /\ p.phase = "staged"
-             /\ scenario \in {"oldWorker", "oldRun", "oldInvocation", "oldRef", "oldTurnRef", "deleted"}
+             /\ scenario \in {"oldWorker", "oldRun", "oldInvocation", "oldRef", "oldTurnRef", "deleted", "staleError"}
              /\ p' = [p EXCEPT !.phase = "publish",
-                        !.owner = CASE scenario = "oldWorker" -> EffectOwner(2, 1, 1)
+                        !.owner = CASE scenario \in {"oldWorker", "staleError"} -> EffectOwner(2, 1, 1)
                                      [] scenario = "oldRun" -> EffectOwner(1, 2, 1)
                                      [] scenario = "oldInvocation" -> EffectOwner(1, 1, 2)
                                      [] OTHER -> @,
@@ -277,7 +287,7 @@ AuthorityExceptWorker == /\ p.candidate.SessionId = p.owner.SessionId
              /\ p.expectedTurnRef = SnapshotRef(TurnSlot)
              /\ ~p.deleted
 Authority == AuthorityExceptWorker /\ p.candidate.WorkerGeneration = p.owner.WorkerGeneration
-CandidatePresent == scenario \in {"commit", "empty", "partial", "pin", "timedOut", "cancelled", "error",
+CandidatePresent == GuestError \/ scenario \in {"commit", "empty", "partial", "pin", "timedOut", "cancelled", "error",
                                   "oldWorker", "oldRun", "oldInvocation", "oldRef", "oldTurnRef", "deleted",
                                   "missingNative", "oversizeArtifact"}
 NativeSourcePresent == "helper" \notin NewManifest(scenario).inventory \/
@@ -286,20 +296,20 @@ VerifiedCandidate == /\ CandidatePresent /\ NativeSourcePresent /\ scenario # "o
 Outcome == CASE ~Authority -> "refused"
              [] scenario \in {"budget", "oversizeArtifact"} -> "refused"
              [] scenario = "missingNative" -> "failed"
-             [] scenario \in {"timedOut", "cancelled", "error"} -> "refused"
+             [] DiscardOutcome \/ p.cancelled -> "refused"
              [] scenario = "io" -> "failed"
              [] scenario \in {"incompatible", "badSource", "badDigest", "noManifest", "dependency",
                              "wrongRuntime", "wrongFormat", "wrongVersion", "wrongArtifact"} -> "unavailable"
              [] scenario = "unchanged" -> "unchanged"
-             [] scenario = "partial" -> "partial"
+             [] scenario = "partial" \/ GuestErrorCapture -> "partial"
              [] OTHER -> "committed"
-CanPublish(authority) == /\ authority /\ VerifiedCandidate
-                         /\ scenario \notin {"timedOut", "cancelled", "error"}
+CanPublish(authority, eligible) == authority /\ VerifiedCandidate /\ eligible
+EligibleOutcome == ~DiscardOutcome /\ ~p.cancelled
 
 \* The store transaction selects each SnapshotRef and records the save receipt.
 \* Keep both refs unchanged on a refusal. A clear commits a new empty manifest.
-PublishIf(authority) == /\ p.phase = "publish"
-                   /\ LET commit == CanPublish(authority)
+PublishWith(authority, eligible) == /\ p.phase = "publish"
+                   /\ LET commit == CanPublish(authority, eligible)
                           r == IF commit THEN 2 ELSE p.liveRef
                       IN /\ p' = [p EXCEPT !.phase = "receipt",
                                !.liveRef = r,
@@ -307,6 +317,7 @@ PublishIf(authority) == /\ p.phase = "publish"
                                !.store = @,
                                !.receipt = Receipt(Outcome, r),
                                !.badCommit = commit /\ (~Authority \/ p.tainted)]
+PublishIf(authority) == PublishWith(authority, EligibleOutcome)
 PublishProposal == PublishIf(Authority)
 
 \* A gateway can stop before it sends the result. Result lookup after a stop
@@ -316,13 +327,13 @@ Deliver == /\ p.phase \in {"receipt", "coldReceipt"}
 StopBeforeDelivery == /\ p.phase = "receipt"
                       /\ p' = [p EXCEPT !.phase = "coldReceipt"]
 
-\* A refused timeout is not rolled back by just skipping its checkpoint:
+\* A discarded invocation is not rolled back by just skipping its checkpoint:
 \* discard the live worker state before a later admitted invocation can save.
 RecoverWorker == /\ p.phase = "delivered" /\ p.tainted
                  /\ p' = [p EXCEPT !.phase = "readyNext", !.tainted = FALSE,
                             !.owner = EffectOwner(2, 1, 2)]
 NextInvocation == /\ p.phase \in {"delivered", "readyNext"}
-                  /\ scenario \in {"timedOut", "cancelled", "error"}
+                  /\ CanReuseAfterRecovery
                   /\ ~p.tainted
                   /\ p' = [p EXCEPT !.phase = "nextSaved", !.liveRef = 3,
                              !.turnRef = 3, !.store = @ \cup {3},
@@ -332,7 +343,7 @@ NextInvocation == /\ p.phase \in {"delivered", "readyNext"}
 \* advance both refs after that step but cannot remove the selected revision.
 PinProposal == /\ p.phase \in {"delivered", "nextSaved"}
                /\ ~p.tainted
-               /\ (scenario \notin {"timedOut", "cancelled", "error"} \/ p.phase = "nextSaved")
+               /\ (~CanReuseAfterRecovery \/ p.phase = "nextSaved")
                /\ p' = [p EXCEPT !.phase = "picked", !.pin = SnapshotRef(Live)]
 ReplacePinned == /\ p.phase = "picked" /\ scenario = "pin"
                  /\ p' = [p EXCEPT !.phase = "collect", !.liveRef = 3,
@@ -367,7 +378,7 @@ ReadFailure(checkRuntime) == CASE p.pin = 0 -> "unavailable"
                  [] scenario = "dependency" -> "dependency"
                  [] scenario = "partial" -> "omitted"
                  [] OTHER -> "none"
-StopBeforePublish == /\ p.phase = "staged" /\ scenario \in {"commit", "empty"}
+StopBeforePublish == /\ p.phase = "staged" /\ scenario \in {"commit", "empty", "settledError"}
                      /\ p' = [p EXCEPT !.phase = "coldReceipt",
                                 !.store = @ \cap {p.liveRef, p.turnRef},
                                 !.receipt = Receipt("unavailable", p.liveRef)]
@@ -390,7 +401,7 @@ ReadProposal == ReadIf(TRUE)
 ReleaseProposal == /\ p.phase = "restored"
                    /\ p' = [p EXCEPT !.phase = "done", !.pin = 0]
 DoneProposal == /\ p.phase = "done" /\ UNCHANGED p
-CommonProposalNext == StageProposal \/ EnterPublish \/ RaceOwner \/ Deliver \/ StopBeforeDelivery \/
+CommonProposalNext == StageProposal \/ EnterPublish \/ CancelAfterStage \/ RaceOwner \/ Deliver \/ StopBeforeDelivery \/
                       RecoverWorker \/ NextInvocation \/ PinProposal \/ ReplacePinned \/
                       CollectProposal \/ BeginRead \/ StopBeforePublish \/ ReleaseProposal \/ DoneProposal
 NextProposal == /\ UNCHANGED <<scenario, LegacyVars>>
@@ -399,7 +410,7 @@ NextProposal == /\ UNCHANGED <<scenario, LegacyVars>>
 ProposalType == /\ scenario \in ProposalCases /\ p.liveRef \in 0..3 /\ p.turnRef \in 0..3
                 /\ p.pin \in 0..3 /\ p.store \subseteq SnapshotRevision
                 /\ p.inventory \subseteq Names /\ p.restored \subseteq Names
-                /\ p.tainted \in BOOLEAN /\ p.badCommit \in BOOLEAN
+                /\ p.tainted \in BOOLEAN /\ p.badCommit \in BOOLEAN /\ p.cancelled \in BOOLEAN
                 /\ p.sessionPin \in {GuestPin(r, 1) : r \in GuestIds}
                 /\ p.reopenPin \in {GuestPin(RuntimeId, v) : v \in 1..2}
 RestoreMatchesRuntime == p.phase \in {"restored", "done"} =>
@@ -410,6 +421,8 @@ RestoreMatchesRuntime == p.phase \in {"restored", "done"} =>
                /\ m.RuntimeId = RuntimeId /\ m.FormatId = FormatId /\ m.FormatVersion = FormatVersion)
     /\ (p.reopenPin # p.sessionPin => p.restored = {} /\ p.reason = "artifact")
 OwnerAndTimeoutFence == ~p.badCommit
+SettledErrorIsPartial == (scenario = "settledError" /\ p.phase = "receipt" /\ RuntimeId = "python") =>
+                         p.liveRef = 2 /\ p.turnRef = 2 /\ p.receipt = Receipt("partial", 2)
 DeleteFence == p.deleted => p.liveRef = 0 /\ p.turnRef = 0
 RefsAreWhole == \A r \in {p.liveRef, p.turnRef} \ {0} :
                 /\ r \in p.store

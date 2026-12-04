@@ -81,6 +81,8 @@ UntagCall == /\ s.callOpen
              /\ s' = [s EXCEPT !.callOpen = FALSE,
                                 !.activeTag = IF CanClearTag THEN 0 ELSE @,
                                 !.oldClearedNext = CanClearTag /\ s.activeTag = 2]
+\* A reply that contains a guest error can still return normally to the host
+\* waiter. SandboxPersistence checks which returned outcomes can be saved.
 ReturnWaiter(ok) == /\ s.waiter = "running" /\ s.guest = "replied" /\ ~s.callOpen
                     /\ s' = [s EXCEPT !.waiter = IF ok THEN "ok" ELSE "error"]
 
@@ -343,8 +345,8 @@ TimeoutReplacesContext == s.step = "entered" => s.generation = 2
 
 \* Hang evidence, the same rule for both guests. Python: python_exec.clj
 \* retire-python-context-once! and worker.clj retire-worker!. Babashka:
-\* babashka.clj eval-block! catch. A guest error and a Stop with a confirmed
-\* unwind are planned stops. A timeout, failed control and an unconfirmed
+\* babashka.clj eval-block! catch. An error that requires retirement and a Stop
+\* with a confirmed unwind are planned stops. A timeout, failed control and an unconfirmed
 \* unwind are "unanswered". Capture is bounded and can fail, but the host
 \* tries it before the stop. The report is JSON, as the gateway report.
 StopReasons == {"error", "cancel", "unanswered"}

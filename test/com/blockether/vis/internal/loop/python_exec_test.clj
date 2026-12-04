@@ -32,6 +32,34 @@
       #(let [result (#'python-exec/run-python-code (Object.) "pass" :env env)]
          {:result (select-keys result [:stdout :error]) :observed @observed}))))
 
+(defdescribe settled-block-state-test
+  (it "uses the same context and saves partial state after receiving a guest error"
+      (let [session "settled-guest-error"
+            stopped (atom false)
+            saved (atom [])
+            value (atom nil)
+            environment {:python-context session
+                         :sandbox-ns ::sandbox
+                         :python-context-retired-atom (atom false)
+                         :python-sandbox-factory (constantly (delay :replacement))}]
+        (with-redefs-fn
+          {#'python-env/count-top-level-forms (constantly 1)
+           #'python-env/py-run-block (fn [_ code]
+                                      (if (= code "x = 42\nraise ValueError()")
+                                        (do (reset! value 42)
+                                            "{\"stdout\": \"\", \"error\": \"ValueError\"}")
+                                        (str "{\"stdout\": \"" @value "\", \"error\": null}")))
+           #'python-env/map-python-error (fn [_ error _] {:message error})
+           #'python-env/begin-snapshot! (constantly nil)
+           #'python-env/checkpoint-session-turn! (fn [_ _ _ _ _ mode] (swap! saved conj mode) nil)
+           #'python-env/retire-python-context! (fn [& _] (reset! value nil) (reset! stopped true))}
+          (fn []
+            (expect (= "ValueError" (get-in (python-exec/execute-code environment "x = 42\nraise ValueError()")
+                                          [:error :message])))
+            (expect (not @stopped))
+            (expect (= [:partial] @saved))
+            (expect (= "42" (:stdout (python-exec/execute-code environment "print(x)")))))))))
+
 (defdescribe after-hook-lifecycle-test
   (it "does not run an after hook when the turn is cancelled or the context is retired"
       (doseq [[end! error] [[(fn [token _] (cancellation/cancel! token :gateway-drain))

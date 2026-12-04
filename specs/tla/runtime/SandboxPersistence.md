@@ -16,7 +16,8 @@ Paths below are relative to `src/com/blockether/vis/internal/`.
 | Budget refusal | `session/checkpoint.clj:222-233` records a refusal with the prior revision. `loop/python_exec.clj:1008-1017` returns the receipt and a notice. |
 | `ReadSource`, `RestoreAndReport` | `session/checkpoint.clj:287-293`; `python/env.clj:2802-2823,2885-2918` materializes one revision under the snapshot lock and records restore failures. If the catalog selects no revision, it can read the legacy format instead. |
 | `StartIndependentRead`, `CommitRefs` | Materialize the old revision before the writer starts. The writer holds the same lock from capture through commit (`session/checkpoint.clj:213-249,287-293`). Guest replay can overlap that writer after the reader releases the lock (`python/env.clj:2891-2898`). An old pinned read is not a stale save. `NoOldName` checks the commit lineage for an ordinary restore; `NoMixedRestore` checks the pinned read. |
-| Timeout, replacement | `loop/python_exec.clj:992-997` retires a context after a discarded invocation. `python/env.clj:2626-2635`; `session/checkpoint.clj:222-249` check the writer before publication. |
+| Discard and replacement | `loop/python_exec.clj` `execute-code` retires the context after a timeout, cancellation, or error without a completed guest reply. |
+| `GuestErrorCapture`, `PublishProposal` | `python/env.clj` `run-python-block` marks a completed guest error. `loop/python_exec.clj` `execute-code` requests a `partial` save. `session/checkpoint.clj` `publish!` checks the owner and selects verified state only while cancellation and disposal permit it. |
 
 The legacy read uses the guest report's `:lost` entries to choose spill
 files. The current read restores spill files from the manifest before it
@@ -37,11 +38,13 @@ assume filesystem durability after power loss.
 |---|---|---:|
 | `SandboxPersistence.cfg` | PASS, exhaustive | 68 |
 | `SandboxPersistence.adversarial.cfg` | PASS, exhaustive | 173 |
-| `SandboxPersistence.manifest.cfg` | PASS, exhaustive | 578 |
+| `SandboxPersistence.manifest.cfg` | PASS, exhaustive | 684 |
 
 | Mutant | Expected invariant failure |
 |---|---|
 | `LateWorkerCheckpoint` | `OwnerAndTimeoutFence` |
+| `PublishCancelledError` | `OwnerAndTimeoutFence` |
+| `PublishUnsettledError` | `OwnerAndTimeoutFence` |
 | `NoCatalogOwnerCheck` | `NoOldOverwrite` |
 | `NoSpillEligibility` | `NoOldName` |
 | `NoTimeoutFence` | `NoTimedOutSave` |
@@ -126,19 +129,23 @@ source text and secrets. Decode opaque data only in the selected runtime sandbox
    turn ID, not an authority token. `RuntimeId` remains immutable per session.
 2. A host transaction selects the new live and affected `TurnSlot` refs and
    records the receipt under the invocation identity. An `unchanged` save keeps
-   the selected revision. A `partial` save commits a complete inventory with
-   omissions and reasons; it does not fetch omissions from an older revision.
+   the selected revision. A `partial` save commits a complete inventory after
+   a settled guest error or when it omits bindings. List each omitted binding
+   and its reason. Do not fetch omissions from an older revision.
    `refused` includes policy and budget; `failed` covers staging or storage errors;
    both retain the last usable published revision. `unavailable` is explicit
    when a result cannot be recovered. Every result names the selected revision
    or explicitly says none. Distinguish save status from block status.
-3. Cancellation and timeout cannot publish. Ordinary error cannot publish in
-   the checked strict profile; an adapter that explicitly supports settled
-   partial state may publish a verified candidate and must report `partial`.
-   If a non-publishing block can leave modified globals, discard those changes
-   before the next permitted
-   save: isolate the invocation or replace its worker and restore the last
-   selected revision. Keep a separately keyed durable receipt until its defined
+3. Timeout, host failure, and unconfirmed unwind cannot publish. Cancellation
+   that wins the publication lock prevents publication.
+   The Python adapter can keep state from a guest error after it receives the
+   completed guest reply. The worker stays live, and a verified save reports
+   `partial` without changing the block error. Failure to save a settled block
+   leaves its live state in the worker, not in the published revision. The strict
+   profile does not save guest errors. Before the next permitted save, remove
+   changes from discarded invocations: isolate the invocation or replace its
+   worker and restore the last selected revision. Keep a separately keyed
+   durable receipt until its defined
    query window expires. After a stop before selection, recover the last ref and
    report an interrupted or unavailable attempt, not a successful retry. After
    selection but before reply, return the recorded result for that invocation.
@@ -185,7 +192,14 @@ stopping point per run. Cases vary owner fields independently, including resumed
 runs and new invocations in the same worker. They also vary expected ref,
 deletion, candidate validation, outcome, and restore fault. `StopBeforePublish`
 and `StopBeforeDelivery` cover the two sides of the host transaction.
-`RecoverWorker` and `NextInvocation` cover the next save after timeout/cancel.
+`RecoverWorker` and `NextInvocation` cover the next save after a discarded
+invocation. `GuestErrorCapture` accepts a completed Python guest reply only.
+`RaceOwner` can replace the worker generation after capture. `CancelAfterStage`
+checks cancellation between capture and the catalog write, as does
+`when-live!` in `loop/python_exec.clj`. `SettledErrorIsPartial` checks that the
+receipt names the new revision and reports `partial`. `PublishCancelledError`
+removes only the final cancellation check. `PublishUnsettledError` accepts a
+Python error without a completed guest reply. Both fail `OwnerAndTimeoutFence`.
 `ReplacePinned` and `CollectProposal` advance refs and collect while a reader is
 pinned. The model records known-name reasons separately from the whole-checkpoint
 error. A missing native source file cannot commit. Format and artifact faults

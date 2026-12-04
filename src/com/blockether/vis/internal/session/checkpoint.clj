@@ -205,8 +205,10 @@
 (defn publish!
   "Stage `capture!` under the session pin. Publish only for this invocation and
    while the host's terminal-state gate permits it. The adapter returns a staged
-   manifest or nil; `committed!` may update its capture cache after publication."
-  [sid turn-id generation owner while-current! publish? live? capture! committed!]
+   manifest or nil; `committed!` may update its capture cache after publication.
+   Use `:partial` for a settled block error, `true` for normal publication, or
+   `false` to refuse publication."
+  [sid turn-id generation owner while-current! publish-mode live? capture! committed!]
   (if-not owner
     {:status :unavailable :revision nil}
     (try
@@ -222,7 +224,7 @@
               receipt #(checkpoint-receipt % previous turn-id false {} owner)]
           (cond
             stale? (receipt :unavailable)
-            (not publish?) (publish-receipt! sid catalog (receipt :refused))
+            (not publish-mode) (publish-receipt! sid catalog (receipt :refused))
             (not (live?)) (receipt :unavailable)
             :else
             (let [[status candidate] (try (if-let [manifest (capture! previous)]
@@ -237,7 +239,10 @@
                       first-turn? (and turn (not (contains? (get catalog "turns") turn)))
                       selected (cond-> (assoc catalog "live" rev)
                                  turn (assoc-in ["turns" turn] rev))
-                      status (cond (seq omissions) :partial (= rev previous) :unchanged :else :committed)
+                      status (cond
+                               (or (= :partial publish-mode) (seq omissions)) :partial
+                               (= rev previous) :unchanged
+                               :else :committed)
                       result (checkpoint-receipt status rev turn-id (boolean first-turn?) omissions owner)]
                   (if (while-current!
                         (fn []

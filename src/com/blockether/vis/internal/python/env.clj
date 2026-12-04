@@ -2383,7 +2383,8 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
 
    A block that printed nothing carries NEITHER key: its own value is discarded,
    so `print()` is the only way anything comes back. Either outcome may carry
-   `:attachments`, the artifacts the block produced.
+   `:attachments`, the artifacts the block produced. Error metadata marks a
+   completed reply from the guest. Host exceptions do not set that mark.
 
    A block Python refuses for unbalanced quotes or brackets runs repaired when
    the repair parses. That outcome also carries `:auto-repaired true` and the
@@ -2415,7 +2416,11 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
           (with-block-call
             session (:origin opts)
             (fn []
-             (let [outcome (or (read-json (py-run-block session source)) {})
+             (let [outcome (read-json (py-run-block session source))
+                  _ (when-not (and (string? (:stdout outcome))
+                                   (contains? outcome :error)
+                                   (or (nil? (:error outcome)) (string? (:error outcome))))
+                      (throw (ex-info "The Python worker did not return a block result" {})))
                   _ (discard-block-stdout! session)
                   out (not-empty (str/trim-newline (str (:stdout outcome))))
                   printed? (and out (not (str/blank? out)))
@@ -2431,6 +2436,9 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
 
                 repair
                 (merge {:auto-repaired true :repaired-source source})
+
+                raised
+                (vary-meta assoc ::guest-error? true)
 
                 raised
                 (assoc :error (map-python-error session raised source))
@@ -2695,12 +2703,12 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   ([session sid turn-id]
    (checkpoint-session-turn! session sid turn-id (begin-snapshot! session sid turn-id)
                              (fn [f] (f)) true))
-  ([session sid turn-id owner while-current! publish?]
+  ([session sid turn-id owner while-current! publish-mode]
    (let [captured (volatile! nil)]
      (checkpoint/publish! sid turn-id (snapshot-worker-generation session) owner
                           ;; Only the final check and catalog write share the disposal lock.
                           (fn [commit!] (while-current! #(locking disposed-sessions (commit!))))
-                          publish? #(not (python-context-disposed? session))
+                          publish-mode #(not (python-context-disposed? session))
                           (fn [previous]
                             (let [[snap src] (capture-snapshot session sid)]
                               (when (and (string? src)

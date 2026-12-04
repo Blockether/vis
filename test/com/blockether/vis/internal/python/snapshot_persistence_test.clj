@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.python.env :as env]
+            [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.test-temp :as temp]
@@ -126,6 +127,28 @@
         (expect (old-revision? (read-back! sid "resume-after-dispose" (constantly nil)))))))
 
 (defdescribe snapshot-persistence-test
+  (it "reports a settled error save as partial and refuses it if cancellation wins"
+      (let [sid "settled-error"
+            worker "settled-error-worker"
+            owner (env/begin-snapshot! worker sid "run")
+            capture! (capture "kept")
+            receipt (with-redefs-fn {#'env/guest-value capture!}
+                      #(env/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) :partial))
+            token (cancellation/cancellation-token)
+            next-owner (env/begin-snapshot! worker sid "run")]
+        (expect (= :partial (:status receipt)))
+        (expect (empty? (:omissions receipt)))
+        (expect (= "partial" (get (env/snapshot-receipt sid owner) "status")))
+        (let [capture-next! (capture "discarded")
+              refused (with-redefs-fn {#'env/guest-value capture-next!}
+                        #(env/checkpoint-session-turn! worker sid "turn" next-owner
+                                                       (fn [commit!]
+                                                         (cancellation/cancel! token)
+                                                         (cancellation/when-live! token commit!))
+                                                       :partial))]
+          (expect (= :refused (:status refused)))
+          (expect (= (:revision receipt) (:revision refused))))))
+
   (it "keeps one live revision when the source write fails after spill capture"
       (save! "live" "old")
       (let [receipt (fail-source-write! #(save! "live" "new"))]

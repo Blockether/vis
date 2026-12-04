@@ -611,16 +611,20 @@
 
                   ;; One persistent interpreter per session: globals (defs,
                   ;; imports, vars) carry across calls/turns NATURALLY.
-                  (let [result
+                  (let [guest-error? (volatile! false)
+                        result
                         (extension/invoke-operation
                           :py3
                           (dissoc env :tool-call/provider)
                           (fn [{:keys [code]}]
+                            (vreset! guest-error? false)
                             (let [out (env/run-python-block python-context
                                                             code
                                                             {:form-cap (:form-cap env)
                                                               :origin (select-keys extension/*op-hook-context*
                                                                                    [:turn :iteration])})]
+                              ;; Only the guest operation can confirm a completed reply.
+                              (vreset! guest-error? (::env/guest-error? (meta out)))
                               (if (:error out)
                                 (extension/failure {:result out :error (:error out)})
                                 (extension/success {:result out}))))
@@ -631,9 +635,10 @@
                         out
                         (or (:result result) {:forms [] :error (:error result)})]
 
-                    (assoc (envelope-with-task-notices out)
-                      :lru {}
-                      :reinspect-attachments (mpl-capture/drain-reinspections reinspection-sink)))))
+                    (cond-> (assoc (envelope-with-task-notices out)
+                              :lru {}
+                              :reinspect-attachments (mpl-capture/drain-reinspections reinspection-sink))
+                      @guest-error? (assoc ::settled-guest-error? true)))))
               (catch Throwable e
                 (reset! thrown e)
                 {:lru {} :forms [] :error (python-op-error python-context e code cancel-token)}))))
@@ -896,15 +901,19 @@
                     :timeout? false}))
           timed-out? (:timeout? exec)
           cancelled? (cancellation/cancelled? token)
-          failed? (some? (:error exec))
-          discard? (or timed-out? cancelled? failed?)
+          settled-guest-error? (::settled-guest-error? exec)
+          discard? (or timed-out? cancelled? (::unconfirmed-unwind? exec)
+                       (env/retired-context-error environment)
+                       (and (:error exec) (not settled-guest-error?)))
           save (perf/timed :exec/persist-defs
                            (env/checkpoint-session-turn! python-context
                                                          sid
                                                          turn-id
                                                          owner
                                                          (partial cancellation/when-live! token)
-                                                         (not discard?)))
+                                                         (cond discard? false
+                                                               settled-guest-error? :partial
+                                                               :else true)))
           folds (- (long (or (get (some-> (:ctx-atom environment)
                                           deref)
                                   "engine_fold_count")
@@ -933,7 +942,7 @@
                 (not (some #{(str turn-id)} ids))
                 (conj (str turn-id)))))
           env/turn-states-kept))
-      (cond-> (assoc (dissoc exec ::unconfirmed-unwind?) :snapshot save)
+      (cond-> (assoc (dissoc exec ::unconfirmed-unwind? ::settled-guest-error?) :snapshot save)
         (and sid (contains? #{:refused :failed :unavailable} (:status save)))
         (update :stdout
                 #(str %

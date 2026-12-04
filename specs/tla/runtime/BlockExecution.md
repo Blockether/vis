@@ -13,6 +13,7 @@ Paths are relative to `src/com/blockether/vis/internal/`.
 | Tag, reply registration, send and clear | `python/env.clj:1781–1797`; `python/worker_peer.clj:139–159`. Clearing the old tag checks the call ID. The guest reply and host future are different completions. |
 | Snapshot and target selection | `python/env.clj:1771–1779,1808–1819`. The wall does not stop or wait on awaited Tasks. |
 | Interrupt, watch and retire | `loop/python_exec.clj:99–191,739–746`. The wall waits before it cancels the future on a false answer. A future that throws does not count as complete in that wait. Retirement claims the worker once. |
+| Completed guest error | `python/env.clj` `run-python-block` marks an error from a guest reply. `loop/python_exec.clj` `execute-code` can keep the worker and request a partial save. `SandboxPersistence` checks the final cancellation and owner gates. |
 | Recover stdout and renew | `loop/python_exec.clj:762–774`; `python/env.clj:1634–1663`; `session/cancellation.clj:141–148`. The slot lock guards disposal and the cancel lock guards the final update. |
 
 ## Scope and bounds
@@ -40,8 +41,9 @@ publication rule separately.
 
 `BlockExecution.evidence.cfg` checks one rule for both runtimes. The host saves
 `hang.json` only for a worker that did not answer: a timeout, a failed control
-request, or a cancel without a confirmed unwind. A guest error and a Stop with a
-confirmed unwind are planned stops, and the host saves nothing for them. The
+request, or a cancel without a confirmed unwind. The host can keep the worker
+when a Python guest error returns its reply. If there is a planned stop, such as
+cancellation with a confirmed unwind, the host saves no hang report. The
 host tries the capture before it stops the worker. The capture can fail, but it
 does not prevent the stop. The report is JSON, the same format as the gateway
 `report.json`.
