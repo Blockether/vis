@@ -153,10 +153,10 @@
       foundation.housekeeping foundation.mpl-capture runtime.python-surface runtime.guest-docs
       runtime.guest-access runtime.guest-file runtime.guest-discovery runtime.guest-display
       runtime.guest-pages runtime.guest-wait runtime.execution runtime.packages]]
-    ;; Built-in extensions over the services.
+    ;; Built-in extensions and the dispatcher that exposes their handlers.
     [extensions
      [foundation python.extensions python.test-runner extension.babashka-worker
-      extension.babashka-packages extension.install
+      extension.babashka-packages extension.install extension.services
       runtime.babashka runtime.guest runtime.activation]]
     ;; The agent loop.
     [loop [loop runtime.python]]
