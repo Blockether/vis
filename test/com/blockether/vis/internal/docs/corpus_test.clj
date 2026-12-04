@@ -192,6 +192,15 @@ Whole skill body."}
                    (expect (str/includes? out "grep — Search file content."))
                    (expect (not (str/includes? out "zzz")))
                    (expect (str/includes? out "`apropos(pattern)`"))))
+             (it "curates the file verbs that the sandbox binds"
+                 ;; Regression: the index named `cat` and `patch` after the `file`
+                 ;; shim replaced them. `index-text` keeps only the names that
+                 ;; exist, so the whole file surface left `doc()`, and a reader of
+                 ;; this list could not tell which rows were live.
+                 (expect (contains? (set dc/curated) "show"))
+                 (expect (contains? (set dc/curated) "edit"))
+                 (doseq [retired ["cat" "patch"]]
+                   (expect (not (contains? (set dc/curated) retired)) retired)))
              (it "names verbs the way the sandbox binds them"
                  ;; Regression: the index listed the MCP verb by its WIRE name,
                  ;; `mcp__call`. `index-text` keeps only curated names that exist

@@ -454,7 +454,7 @@
   "What `doc()` prints: a hand-ordered short list of the verbs a session starts
    from, not a corpus dump. Everything else remains addressable through
    `apropos(pattern)` and `doc(name)`."
-  ["apropos" "doc" "read_session" "fold_session" "ls" "grep" "cat" "patch" "bash" "attach" "mcp"])
+  ["apropos" "doc" "read_session" "fold_session" "ls" "grep" "show" "edit" "bash" "attach" "mcp"])
 
 ;; The three things the two verbs PRINT
 
