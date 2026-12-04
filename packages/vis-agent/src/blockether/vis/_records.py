@@ -12,24 +12,33 @@ from typing import Any
 from ._vis_records import check_sequence, materialize
 
 
+# Declarations carry complete type schemas. Each record adds several JSON levels.
+_HOST_DEPTH = 256
+_RESULT_DEPTH = 64
+
+
 def encode(value: Any, *, seal: Any = None) -> Any:
     """Encode callback data and records. The host can also seal callable references."""
-    return _encode(value, seal, ())
+    return _encode(
+        value, seal, (), limit=_HOST_DEPTH if seal is not None else _RESULT_DEPTH
+    )
+
+
+def encode_declaration(value: Any) -> Any:
+    """Encode a host declaration with callback IDs and complete type schemas."""
+    return _encode(value, None, (), limit=_HOST_DEPTH)
 
 
 def encode_plain(value: Any) -> Any:
     """Encode a callback result for a gateway peer, with records as JSON objects."""
-    return _encode(value, None, (), plain=True)
+    return _encode(value, None, (), limit=_RESULT_DEPTH, plain=True)
 
 
 def _encode(
-    value: Any, seal: Any, path: tuple[int, ...], *, plain: bool = False
+    value: Any, seal: Any, path: tuple[int, ...], *, limit: int, plain: bool = False
 ) -> Any:
     if id(value) in path:
         raise ValueError("Circular reference detected")
-    # Host registration includes full result schemas. Each nested record adds
-    # multiple containers to its schema, so it needs more room than plain JSON.
-    limit = 256 if seal is not None else 64
     if len(path) > limit:
         raise ValueError(f"callback result nesting exceeds {limit} levels")
     path = (*path, id(value))
@@ -44,7 +53,7 @@ def _encode(
             raise ValueError("callback results require finite numbers")
         return value
     if isinstance(value, (list, tuple)):
-        return [_encode(item, seal, path, plain=plain) for item in value]
+        return [_encode(item, seal, path, limit=limit, plain=plain) for item in value]
     cls = type(value)
     name = getattr(cls, "__vis_object__", None)
     if isinstance(value, Mapping):
@@ -53,18 +62,24 @@ def _encode(
         attrs = dict(value.items())
         if plain or not isinstance(name, str):
             return {
-                str(key): _encode(item, seal, path, plain=plain)
+                str(key): _encode(item, seal, path, limit=limit, plain=plain)
                 for key, item in attrs.items()
             }
         sequence = getattr(cls, "__vis_sequence_field__", None)
         return _encoded_record(
-            name, attrs, sequence, getattr(value, "__vis_text__", None), seal, path
+            name,
+            attrs,
+            sequence,
+            getattr(value, "__vis_text__", None),
+            seal,
+            path,
+            limit,
         )
     if is_dataclass(value) and not isinstance(value, type):
         attrs = {field.name: getattr(value, field.name) for field in fields(value)}
         if plain:
             return {
-                key: _encode(item, seal, path, plain=True)
+                key: _encode(item, seal, path, limit=limit, plain=True)
                 for key, item in attrs.items()
             }
 
@@ -86,7 +101,7 @@ def _encode(
             except Exception:
                 pass
         return _encoded_record(
-            cls.__name__, attrs, sequence, _derived_text(value), seal, path
+            cls.__name__, attrs, sequence, _derived_text(value), seal, path, limit
         )
     if seal is not None:
         if isinstance(attrs := getattr(value, "__dict__", None), dict):
@@ -96,7 +111,9 @@ def _encode(
             attrs = {
                 key: item for key, item in attrs.items() if not str(key).startswith("_")
             }
-            return _encoded_record(cls.__name__, attrs, sequence, None, seal, path)
+            return _encoded_record(
+                cls.__name__, attrs, sequence, None, seal, path, limit
+            )
         return value
     raise TypeError(f"unsupported callback result type: {cls.__name__}")
 
@@ -108,11 +125,13 @@ def _encoded_record(
     text: str | None,
     seal: Any,
     path: tuple[int, ...],
+    limit: int,
 ) -> dict[str, Any]:
     return {
         "__vis_object__": name,
         "__vis_attrs__": {
-            str(key): _encode(item, seal, path) for key, item in attrs.items()
+            str(key): _encode(item, seal, path, limit=limit)
+            for key, item in attrs.items()
         },
         **({"__vis_sequence_field__": sequence} if sequence is not None else {}),
         **({"__vis_text__": text} if text is not None else {}),

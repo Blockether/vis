@@ -7,7 +7,7 @@ import json
 from os import fspath
 from typing import Any
 
-from ._records import encode
+from ._records import encode_declaration
 
 
 _PROVIDER_FIELDS = ("id", "label", "preset", "is_managed")
@@ -174,4 +174,4 @@ def project(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         result["grants"] = [
             dict(value, path=fspath(value["path"])) for value in rows("grants")
         ]
-    return encode(result), callbacks
+    return encode_declaration(result), callbacks

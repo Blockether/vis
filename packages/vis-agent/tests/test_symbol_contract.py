@@ -693,6 +693,7 @@ def test_doc_bounds_deep_schema_but_retains_full_nested_contract():
     for _ in range(40):
         deepest = deepest["fields"][0]["type"]
     assert deepest["fields"][0]["type"]["description"] == "Microseconds at source."
+    assert ext.to_declaration()["tools"][0]["contract"] == contract
     catalog = Catalog(ext)
     assert document in catalog.help("values").text
     deepest_spec = catalog.spec("values").returns
