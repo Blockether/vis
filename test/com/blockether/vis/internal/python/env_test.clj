@@ -518,31 +518,29 @@
           fork
           (str "vis-test-turn-prune-fork-" (random-uuid))
 
-          dir
-          (io/file (paths/sandbox-turns-dir sid))
-
           turn-ids
           ["t1" "t2" "t3" "t4" "t5" "t6"]
 
-          names
-          #(set (.list dir))]
+          retained
+          #(set (keys (get (com.blockether.vis.contract.wire/parse-json (slurp (io/file (checkpoint-dir sid) "catalog.json"))) "turns")))]
 
-      (try (doseq [id ["t1" "t2" "t4" "t6" "gone"]]
-             (paths/spit-private! (io/file dir (str id ".py")) (str "TOTAL = '" id "'\n")))
-           (paths/spit-private! (io/file dir "t1.spill" "index.json") "{}")
-           (paths/spit-private! (io/file dir (str ".t1.py.tmp-" (random-uuid))) "partial")
-           (paths/spit-private! (io/file (paths/sandbox-defs-file sid)) "TOTAL = 't6'\n")
+      (try (tpc/with-own [ctx {} nil {:worker? false}]
+                         (doseq [id ["t1" "t2" "t4" "t6"]]
+                           (expect (nil? (:error (ep/run-python-block ctx (str "TOTAL = '" id "'\n")))))
+                           (ep/checkpoint-session-turn! ctx sid id)))
            ;; Turns t5 and t6 are the window. Turn t4 holds the state at turn t5.
            (ep/prune-turn-states! sid (constantly turn-ids) 2)
-           (expect (= #{"t4.py" "t6.py"} (names)))
+           (expect (= #{"t4" "t6"} (retained)))
            (ep/prune-turn-states! sid (constantly turn-ids) 2)
-           (expect (= #{"t4.py" "t6.py"} (names)))
+           (expect (= #{"t4" "t6"} (retained)))
            (ep/fork-session-defs! sid fork (mapv #(vector % (str "f-" %)) (take 5 turn-ids)) false)
-           (expect (= "TOTAL = 't4'\n" (slurp (selected-source fork))))
+           (tpc/with-own [ctx {} nil {:worker? false}]
+                         (ep/restore-session-defs! ctx fork)
+                         (expect (= "t4\n" (:stdout (ep/run-python-block ctx "print(TOTAL)")))))
            ;; With no turn kept, the turn states go and the live state stays.
            (ep/prune-turn-states! sid (constantly []) 0)
-           (expect (not (.exists dir)))
-           (expect (.isFile (io/file (paths/sandbox-defs-file sid))))
+           (expect (empty? (retained)))
+           (expect (.isFile (selected-source sid)))
            (finally (doseq [id [sid fork]]
                       (ep/delete-session-defs! id)))))))
 
