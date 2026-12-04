@@ -2039,54 +2039,75 @@
                        (with-context {:ext ext :env environment} (f request)))
             {:owner (ext-op-hook-owner ext)}))))
 
-(def ^:private op-pattern
-  "The regex of hook operation `op` when it is a pattern, else nil. A pattern has
-   `*`, which matches any characters, as in a tool list: `linear.*`."
-  (memoize (fn [op]
-             (let [text (op-text op)]
-               (when (str/includes? text "*") (util/glob-pattern text))))))
+(defn- op-pattern
+  "The regex of hook operation `op` when it is a pattern, else nil."
+  [op]
+  (let [text (op-text op)]
+    (when (str/includes? text "*") (util/glob-pattern text))))
 
-(defn- descriptor-op-hooks
-  "The declared hooks of `extensions` whose operation satisfies `match?`, without
-   the extensions that the settings of `env` turn off."
-  [match? env extensions]
-  (let [live (delay (scoped/live-values env))]
-    (for [ext @extensions
-          hook (:ext/op-hooks ext)
-          :let [gate-kw (gate-op (:op hook))]
-          :when (and (match? (hook-op (:op hook)))
-                     (not= "off" (scoped/engine-mode env ext live)))]
+(defn- index-descriptor-op-hooks
+  "Index declarations in catalog order. Do not cache settings or registered hooks."
+  [extensions]
+  (reduce (fn [index [ext hook]]
+            (let [op (hook-op (:op hook))
+                  pattern (op-pattern op)
+                  row [ext (assoc hook
+                             :owner (ext-op-hook-owner ext)
+                             :phase (if (gate-op (:op hook)) :gate (or (:phase hook) :after)))]]
+              (cond-> (update-in index [:exact op] (fnil conj []) row)
+                pattern (update :patterns conj [pattern row]))))
+          {:exact {} :patterns []}
+          (for [ext extensions, hook (:ext/op-hooks ext)] [ext hook])))
 
-      (assoc hook
-        :owner (ext-op-hook-owner ext)
-        :phase (if gate-kw :gate (or (:phase hook) :after))))))
+;; The catalog atom keeps its identity on reload. Its immutable value is the
+;; revision; settings still apply when a call reads the index.
+(def ^:private descriptor-hook-cache (atom {}))
+
+(defn- descriptor-hook-index
+  [extensions]
+  (when extensions
+    (let [revision @extensions]
+      (util/cached descriptor-hook-cache 32 extensions [revision] #(index-descriptor-op-hooks revision)))))
+
+(defn- enabled-descriptor-hooks
+  [env live rows]
+  (keep (fn [[ext hook]] (when (not= "off" (scoped/engine-mode env ext live)) hook)) rows))
+
+(defn- exact-op-hooks
+  [op registered index env live]
+  (if index
+    (concat (remove ::descriptor? (get registered op))
+            (enabled-descriptor-hooks env live (get (:exact index) op)))
+    (get registered op)))
 
 (defn- environment-op-hooks
   [op-kw env]
-  (if-let [extensions (:extensions env)]
-    (concat (remove ::descriptor? (get @op-hooks op-kw))
-            (descriptor-op-hooks #(= op-kw %) env extensions))
-    (get @op-hooks op-kw)))
+  (exact-op-hooks op-kw @op-hooks (descriptor-hook-index (:extensions env)) env
+                  (delay (scoped/live-values env))))
+
+;; Register and unregister replace the immutable map. Keep only the last revision.
+(def ^:private registered-pattern-cache (atom {}))
+
+(defn- registered-patterns
+  [registered]
+  (util/cached registered-pattern-cache 1 ::registered [registered]
+               #(into []
+                      (keep (fn [[op hooks]]
+                              (when-let [pattern (op-pattern op)] [pattern hooks])))
+                      (sort-by (comp str key) registered))))
 
 (defn- pattern-op-hooks
   "The hooks whose operation is a pattern that matches `call-kw`, the name that
    `py3` calls. Each carries that name as `::matched`, so its function
    gets the name of the call and not the pattern."
-  [call-kw env]
-  (let [call-name
-        (op-text call-kw)
-
-        match?
-        (fn [op]
-          (some-> (op-pattern op)
-                  (re-matches call-name)))
-
-        registered
-        (mapcat val (sort-by (comp str key) (filter (comp match? key) @op-hooks)))]
-
+  [call-kw registered index env live]
+  (let [call-name (op-text call-kw)
+        matching (fn [rows] (keep (fn [[pattern row]] (when (re-matches pattern call-name) row)) rows))
+        registered (mapcat identity (matching (registered-patterns registered)))]
     (map #(assoc % ::matched call-kw)
-         (if-let [extensions (:extensions env)]
-           (concat (remove ::descriptor? registered) (descriptor-op-hooks match? env extensions))
+         (if index
+           (concat (remove ::descriptor? registered)
+                   (enabled-descriptor-hooks env live (matching (:patterns index))))
            registered))))
 
 (defn- call-op-hooks
@@ -2094,9 +2115,13 @@
    last is the name that `py3` calls. A hook on one of the names runs,
    then a hook whose operation is a pattern that matches the last name."
   [names env]
-  (vec (concat (mapcat #(environment-op-hooks % env) names)
-               (some-> (last names)
-                       (pattern-op-hooks env)))))
+  (if-let [names (seq names)]
+    (let [index (descriptor-hook-index (:extensions env))
+          registered @op-hooks
+          live (delay (scoped/live-values env))]
+      (vec (concat (mapcat #(exact-op-hooks % registered index env live) names)
+                   (pattern-op-hooks (last names) registered index env live))))
+    []))
 
 (defn- run-op-before-hooks
   "Thread `args` through every :before hook registered for `op-kw`, or through

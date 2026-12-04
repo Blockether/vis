@@ -599,6 +599,36 @@
                                                                [])
                                    [:result :after]))))
           (expect (= 1 @reads))))
+    (it "routes declared hooks once and reads the current settings for each tool call"
+        (let [seen (atom [])
+              visits (atom [])
+              enabled? (atom true)
+              ext {:ext/name "test.hook-routing" :ext/engine {:ext.engine/alias 'routing}}
+              entry {:ext.symbol/symbol 'probe
+                     :ext.symbol/tag :observation
+                     :ext.symbol/fn #(extension/success {:result :done})}
+              names (#'extension/tool-op-keywords ext entry)
+              hook (fn [op]
+                     {:op op :phase :before
+                      :fn (fn [_ _ args] (swap! seen conj op) args)})
+              hooks (assoc ext :ext/op-hooks (mapv hook (concat [:other.* :*] (reverse names))))
+              extensions (atom [hooks])
+              env {:extensions extensions}
+              hook-op @#'extension/hook-op]
+          (with-redefs [scoped/engine-mode (fn ([_ _] "on") ([_ _ _] (if @enabled? "on" "off")))]
+            (with-redefs-fn {#'extension/hook-op (fn [op] (when op (swap! visits conj op)) (hook-op op))}
+              #(dotimes [_ 2]
+                  (expect (= :done (extension/invoke-symbol-wrapper ext entry [] env)))))
+            (expect (= (mapv :op (:ext/op-hooks hooks)) @visits))
+            (expect (= (into [] cat (repeat 2 (conj (vec names) :*))) @seen))
+            (reset! seen [])
+            (reset! enabled? false)
+            (extension/invoke-symbol-wrapper ext entry [] env)
+            (expect (empty? @seen))
+            (reset! enabled? true)
+            (reset! extensions [(assoc ext :ext/op-hooks [(hook :*)])])
+            (extension/invoke-symbol-wrapper ext entry [] env)
+            (expect (= [:*] @seen)))))
     ;; Regression: `invoke-operation` and the tool wrapper both ran the :after
     ;; hooks, so a guard re-parsed every patched file twice.
     (it "runs each after hook once for a tool call"
@@ -698,6 +728,23 @@
         (expect (= [[:registered :*.watch :ptn.watch] [:registered :ptn.* :ptn.watch]
                     [:declared :ptn.* :ptn.watch]]
                    @seen))))
+    (it "sees registered pattern changes on the next call"
+        (let [ext {:ext/name "test.pattern-changes" :ext/engine {:ext.engine/alias 'changes}}
+              entry {:ext.symbol/symbol 'probe
+                     :ext.symbol/tag :observation
+                     :ext.symbol/fn #(extension/success {:result :initial})}
+              call #(extension/invoke-symbol-wrapper ext entry [] {})
+              add! (fn [value]
+                     (extension/register-op-hook! {:op :changes_* :owner ::pattern-changes
+                                                   :fn (fn [_ _ _ result] (assoc result :result value))}))]
+          (try
+            (expect (= :initial (call)))
+            (add! :first)
+            (expect (= :first (call)))
+            (add! :second)
+            (expect (= :second (call)))
+            (finally (extension/unregister-op-hooks-for-owner! ::pattern-changes)))
+          (expect (= :initial (call)))))
     (it
       "gives the hooks of a door the call of its handle, and never the door"
       (let [seen
