@@ -47,44 +47,53 @@ runtime_id() {
   fi
 }
 
-while read -r url pin extra || [[ -n "$url" ]]; do
-  [[ -n "$url" && "$url" != \#* ]] || continue
-  [[ "$pin" =~ ^[0-9a-f]{40}$ && ( -z "$extra" || "$extra" == \#* ) ]] ||
-    die "Expected a Git URL and a 40-digit commit in runtimes.lock"
-  if [[ "$pin" == "$local_pin" ]]; then
-    local_used=1
-    source="$(cd -P -- "${local_checkout#*=}" && pwd)"
-    package="$scratch/local-$pin"
-    (cd "$source" && ./build-package "$platform" "$package")
-  else
-    source="$cache/sources/$pin"
-    if [[ ! -d "$source" ]]; then
-      mkdir -p "$cache/sources"
-      git init -q "$scratch/$pin"
-      git -C "$scratch/$pin" fetch -q --depth=1 -- "$url" "$pin"
-      git -C "$scratch/$pin" checkout -q --detach FETCH_HEAD
-      [[ "$(git -C "$scratch/$pin" rev-parse HEAD)" == "$pin" ]] || die "Fetched commit does not match $pin"
-      mv -n -- "$scratch/$pin" "$cache/sources/"
+stage_pins() {
+  local url pin extra source package id destination
+  while read -r url pin extra || [[ -n "$url" ]]; do
+    [[ -n "$url" && "$url" != \#* ]] || continue
+    [[ "$pin" =~ ^[0-9a-f]{40}$ && ( -z "$extra" || "$extra" == \#* ) ]] ||
+      die "Expected a Git URL and a 40-digit commit in runtimes.lock"
+    if [[ "$pin" == "$local_pin" ]]; then
+      local_used=1
+      source="$(cd -P -- "${local_checkout#*=}" && pwd)"
+      package="$scratch/local-$pin"
+      (cd "$source" && ./build-package "$platform" "$package")
+    else
+      source="$cache/sources/$pin"
+      if [[ ! -d "$source" ]]; then
+        mkdir -p "$cache/sources"
+        git init -q "$scratch/$pin"
+        git -C "$scratch/$pin" fetch -q --depth=1 -- "$url" "$pin"
+        git -C "$scratch/$pin" checkout -q --detach FETCH_HEAD
+        [[ "$(git -C "$scratch/$pin" rev-parse HEAD)" == "$pin" ]] || die "Fetched commit does not match $pin"
+        mv -n -- "$scratch/$pin" "$cache/sources/"
+      fi
+      [[ "$(git -C "$source" rev-parse HEAD)" == "$pin" ]] || die "Cached commit does not match $pin"
+      package="$cache/packages/$pin/$platform"
+      if [[ ! -d "$package" ]]; then
+        mkdir -p "$cache/packages/$pin" "$scratch/$pin-build"
+        (cd "$source" && ./build-package "$platform" "$scratch/$pin-build/$platform")
+        [[ -s "$scratch/$pin-build/$platform/vis-runtime.json" ]] || die "Build at $pin has no vis-runtime.json"
+        mv -n -- "$scratch/$pin-build/$platform" "$cache/packages/$pin/"
+      fi
     fi
-    [[ "$(git -C "$source" rev-parse HEAD)" == "$pin" ]] || die "Cached commit does not match $pin"
-    package="$cache/packages/$pin/$platform"
-    if [[ ! -d "$package" ]]; then
-      mkdir -p "$cache/packages/$pin" "$scratch/$pin-build"
-      (cd "$source" && ./build-package "$platform" "$scratch/$pin-build/$platform")
-      [[ -s "$scratch/$pin-build/$platform/vis-runtime.json" ]] || die "Build at $pin has no vis-runtime.json"
-      mv -n -- "$scratch/$pin-build/$platform" "$cache/packages/$pin/"
+    id="$(runtime_id "$package/vis-runtime.json")" || die "Cannot read runtime id from the package at $pin"
+    [[ "$id" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || die "Invalid runtime id in the package at $pin"
+    destination="$2/$id"
+    [[ ! -e "$destination" && ! -L "$destination" ]] || die "Output already exists: $destination"
+    if (( fixtures )); then
+      mkdir "$destination"
+      ln -s -- "$source" "$destination/source"
+      (cd "$package" && shopt -s dotglob && COPYFILE_DISABLE=1 tar -czf "$destination/package.tar.gz" -- *)
+    else
+      cp -pR -- "$package" "$destination"
     fi
-  fi
-  id="$(runtime_id "$package/vis-runtime.json")" || die "Cannot read runtime id from the package at $pin"
-  [[ "$id" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || die "Invalid runtime id in the package at $pin"
-  destination="$output/$id"
-  [[ ! -e "$destination" && ! -L "$destination" ]] || die "Output already exists: $destination"
-  if (( fixtures )); then
-    mkdir "$destination"
-    ln -s -- "$source" "$destination/source"
-    (cd "$package" && shopt -s dotglob && COPYFILE_DISABLE=1 tar -czf "$destination/package.tar.gz" -- *)
-  else
-    cp -pR -- "$package" "$destination"
-  fi
-done < "$root/runtimes.lock"
+  done < "$1"
+}
+
+stage_pins "$root/runtimes.lock" "$output"
+if (( fixtures )) && [[ -f "$root/test/resources/runtime-fixtures.lock" ]]; then
+  mkdir -p -- "$output/pinned"
+  stage_pins "$root/test/resources/runtime-fixtures.lock" "$output/pinned"
+fi
 [[ -z "$local_pin" || "$local_used" == 1 ]] || die "Local checkout commit is not in runtimes.lock: $local_pin"

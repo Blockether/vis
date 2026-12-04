@@ -1,0 +1,2 @@
+# Old packages for tests that open saved sessions. Remove with the compiled adapter.
+https://github.com/Blockether/vis-runtime-babashka 2ac3c3813c742ccd1e252c12210fe97c72df1f01
