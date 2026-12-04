@@ -27,7 +27,7 @@
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.materializer :as materializer]
             [taoensso.telemere :as tel])
-  (:import (java.io File RandomAccessFile)
+  (:import (java.io BufferedReader File RandomAccessFile StringReader)
            (java.nio.charset StandardCharsets)
            (java.nio.file Files LinkOption NoSuchFileException OpenOption StandardOpenOption)
            (java.nio.file.attribute BasicFileAttributes)
@@ -532,25 +532,28 @@
                          (wire/->engine (json/read-json line)))))
             (line-seq reader)))))
 
-(defn verdict
-  "The verdict the record in `file` ENDS with, or nil while the view is still
-   open.
+(defn- read-tail
+  "Read up to `size` bytes from the end of the record, ignoring a partial first line."
+  [^RandomAccessFile file length size]
+  (let [offset (max 0 (- (long length) (long size)))
+        bytes (byte-array (- (long length) offset))]
+    (.seek file offset)
+    (.readFully file bytes)
+    (with-open [reader (BufferedReader. (StringReader. (String. bytes StandardCharsets/UTF_8)))]
+      (when (pos? offset) (.readLine reader))
+      (reduce (fn [kept line] (if (= archive-line line) kept line)) nil (line-seq reader)))))
 
-   The registry drops a view the moment it closes, so this file is the only place
-   left that knows HOW it ended. An extension that pushes into a view the human
-   interrupted reads its reason here rather than being told merely that the view
-   is gone — and it costs one streamed pass, never the whole log in memory."
+(defn verdict
+  "The verdict the record ends with, or nil while the view is open. Read only
+   the end of the record. Ignore archive markers after the verdict."
   [^File file]
   (when (and file (.isFile file))
-    (with-open [reader (io/reader file)]
-      (let [last-line (reduce (fn [kept line]
-                                (if (= archive-line line) kept line))
-                              nil
-                              (line-seq reader))
-            record (some-> last-line
-                           json/read-json
-                           wire/->engine)]
-
+    (with-open [reader (RandomAccessFile. file "r")]
+      (let [length (.length reader)
+            line (loop [size 8192]
+                   (or (read-tail reader length size)
+                       (when (< size length) (recur (* 2 size)))))
+            record (some-> line json/read-json wire/->engine)]
         (when (= "close" (:kind record)) (:result record))))))
 
 (defn- find-log-node

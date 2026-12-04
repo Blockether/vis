@@ -92,3 +92,33 @@
               (expect (= (mapv str (range 4 10)) (subvec notes 0 6)))
               (expect (= #{"a" "b"} (set (subvec notes 6)))))
             (expect (= ["c"] (mapv :id (sink/page-notes "other")))))))))
+
+(defdescribe
+  verdict-test
+  (it "reads an archived UTF-8 verdict without opening a forward reader"
+      (with-records
+        (fn []
+          (let [file (sink/view-file "session" "view")
+                result {:reason "interrupted" :summary (str "Łódź: " (apply str (repeat 12000 "x")))}
+                reader io/reader
+                opens (atom 0)]
+            (io/make-parents file)
+            (spit file (str (apply str (repeat 100000 "x")) "\r\n"))
+            (sink/close! file result)
+            (sink/archive! file)
+            (spit file "{\"kind\":\"archive\"}" :append true)
+            (with-redefs [io/reader (fn [& args]
+                                      (swap! opens inc)
+                                      (apply reader args))]
+              (expect (= result (sink/verdict file)))
+              (expect (zero? @opens)))))))
+  (it "returns no verdict for empty, absent or open records"
+      (with-records
+        (fn []
+          (let [file (sink/view-file "session" "view")]
+            (expect (nil? (sink/verdict file)))
+            (io/make-parents file)
+            (spit file "")
+            (expect (nil? (sink/verdict file)))
+            (spit file "{\"kind\":\"open\"}\r")
+            (expect (nil? (sink/verdict file))))))))
