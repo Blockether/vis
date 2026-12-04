@@ -684,6 +684,30 @@
             (expect (= 42 (:value answer)))
             (expect (nil? (:error answer))))))))
 
+(defdescribe state-request-deadline
+             (it "gives sealed state more time by size without extending the transfer deadline"
+                 (let [clock
+                       (atom 0)
+
+                       seal
+                       {"seal" {"size" (* 16 1024 1024)}}]
+
+                   (with-redefs-fn {#'util/now-ms (fn ^long []
+                                                    @clock)
+                                    #'process/request! (fn [_ _ _ _ timeout-ms _]
+                                                         timeout-ms)}
+                     (fn []
+                       (let [request! (#'process/transfer-requests {} 120000)]
+                         (expect (= 15000 (request! "state_chunk" {} nil)))
+                         (expect (= 15000 (request! "migrate_state" {} nil)))
+                         (expect (= 111000 (request! "migrate_state" seal nil)))
+                         (expect (= 120000
+                                    (request! "migrate_state"
+                                              {"seal" {"size" checkpoint/migration-limit}}
+                                              nil)))
+                         (reset! clock 110000)
+                         (expect (= 10000 (request! "restore_state" seal nil)))))))))
+
 (def ^:private old-format {"runtime_id" "toy" "format_id" "old-toy" "format_version" 1})
 
 (defn- old-revision!
@@ -851,7 +875,9 @@
                 (expect (= "unknown_state_artifact"
                            (try (runtime/restore! adapter context sid)
                                 nil
-                                (catch clojure.lang.ExceptionInfo e (:worker-code (ex-data e))))))
+                                (catch clojure.lang.ExceptionInfo e
+                                  (expect (= :runtime-state-migration (:type (ex-data e))))
+                                  (:worker-code (ex-data (ex-cause e)))))))
                 (expect (= catalog (checkpoint/read-catalog sid)))
                 (expect (= #{first last}
                            (set (.list (io/file (checkpoint/snapshot-dir sid) "revisions")))))

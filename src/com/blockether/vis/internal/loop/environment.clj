@@ -598,7 +598,7 @@
                                 (persistance/db-get-session db-info resolved-session-id))
             runtime-id (or (if persisted-session (:runtime-id persisted-session) runtime-id)
                             (config/effective-runtime))
-            runtime-binding (runtime-activation/session-binding! runtime-id (:runtime-artifact-digest persisted-session))
+            runtime-binding (runtime-activation/open-session-binding! runtime-id (:runtime-artifact-digest persisted-session))
             guest-adapter (:adapter runtime-binding)
             direct? (satisfies? runtime/DirectBlockExecution guest-adapter)
             _ (when-not guest-adapter

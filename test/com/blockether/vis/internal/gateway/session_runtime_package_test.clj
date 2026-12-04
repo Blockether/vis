@@ -18,9 +18,11 @@
             [com.blockether.vis.internal.persistance.core :as persistence]
             [com.blockether.vis.internal.persistance.sqlite.core :as sqlite]
             [com.blockether.vis.internal.runtime.activation :as activation]
+            [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
             [com.blockether.vis.internal.runtime.process-package-test :as real]
+            [com.blockether.vis.internal.runtime.state-transfer :as state-transfer]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -344,6 +346,120 @@
     (expect (= "runtime-package-unavailable" (get error "type")))
     (expect (= "toy" (get error "runtime_id")))
     (expect (str/includes? (get error "message") digest))))
+
+(defn- stage-old-checkpoint!
+  [sid]
+  (let [format
+        {"runtime_id" "toy" "format_id" "old-toy" "format_version" 1}
+
+        rev
+        (get (checkpoint/stage! sid
+                                nil
+                                format
+                                "helpers.old"
+                                100
+                                (util/utf8 "bWlncmF0ZWQ=")
+                                (fn [_ _ _]
+                                  {"inventory" {} "omissions" {}}))
+             "revision")]
+
+    (checkpoint/write-catalog! sid {"schema" 1 "epoch" 0 "live" rev})
+    rev))
+
+(defdescribe
+  session-pin-migration
+  (it
+    "migrates a reviewed exact pin on open and retains an old pin on refusal"
+    (with-runtime-package!
+      toy/descriptor
+      toy/install!
+      (fn [handler _ create!]
+        (let [{:keys [runtime-dir digest]}
+              (packages/descriptor "toy")
+
+              old-dir
+              (fs/path (fs/parent runtime-dir) "0.9.0")
+
+              _
+              (fs/copy-tree runtime-dir old-dir {:copy-attributes true})
+
+              _
+              (package-release! old-dir "0.9.0")
+
+              old-package
+              (packages/register! old-dir)
+
+              old-pin
+              (str "0.9.0/" (:digest old-package))
+
+              target-pin
+              (str "1.0.0/" digest)
+
+              archive
+              (io/file (paths/vis-home) "legacy.tar.gz")
+
+              raw-pin
+              (util/sha256-hex (util/utf8 "old executable bytes"))
+
+              calls
+              (atom [])
+
+              migrate!
+              state-transfer/migrate!
+
+              db
+              (loop/db-info)]
+
+          (spit archive "old executable bytes")
+          (let [store
+                (artifact/root)
+
+                ref
+                (artifact/claim! store "toy" raw-pin archive)]
+
+            (try (artifact/pin! store ref) (finally (artifact/release! store ref))))
+          (with-redefs [config/distribution-config
+                        (constantly {"runtime_migrations" {"toy" {old-pin target-pin
+                                                                  raw-pin target-pin}}})
+
+                        state-transfer/migrate!
+                        (fn [context request from raw]
+                          (swap! calls conj from)
+                          (migrate! context request from raw))]
+
+            (doseq [[pin refuse?] [[old-pin false] [raw-pin true]]]
+              (let [sid (get (create! {:runtime_id "toy"}) "id")
+                    uri (str "/v1/sessions/" sid)
+                    pin! #(-> (persistence/db-get-session db sid)
+                              :runtime-artifact-digest)
+                    run! #(call handler :post (str uri "/run") {:code "get"})
+                    rev (stage-old-checkpoint! sid)
+                    dir (checkpoint/revision-dir sid rev)
+                    before (checkpoint/read-catalog sid)
+                    original (slurp (io/file dir "manifest.json"))
+                    extra (io/file dir "extra.txt")]
+
+                (expect (= 204 (:status (call handler :post (str uri "/release")))))
+                (expect (persistence/db-compare-session-runtime-pin! db sid target-pin pin))
+                (if refuse?
+                  (do (spit extra "Old artifact")
+                      (expect (= ["runtime-state-migration" "toy" true]
+                                 (mapv (get (response! 409 "error_response" (run!)) "error")
+                                       ["type" "runtime_id" "is_public"])))
+                      (expect (= pin (pin!)))
+                      (expect (= before (checkpoint/read-catalog sid)))
+                      (expect (= "Old artifact" (slurp extra))))
+                  (do (expect (= "restored:bWlncmF0ZWQ="
+                                 (get (response! 200 "session_block" (run!)) "result")))
+                      (expect (= target-pin (pin!)))
+                      (expect (= [rev] (get (checkpoint/read-catalog sid) "migration_backups")))
+                      (expect (= 204 (:status (call handler :post (str uri "/release")))))
+                      (expect (str/ends-with? (get (response! 200 "session_block" (run!)) "result")
+                                              "bWlncmF0ZWQ="))
+                      (expect (= 1 (count @calls)))))
+                (expect (= original (slurp (io/file dir "manifest.json"))))
+                (expect (= "bWlncmF0ZWQ=" (slurp (io/file dir "helpers.old"))))))
+            (expect (= 2 (count @calls)))))))))
 
 (defdescribe
   session-release-pins

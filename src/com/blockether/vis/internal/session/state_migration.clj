@@ -132,5 +132,8 @@
                     (catch Exception e
                       (doseq [rev (vals @staged)]
                         (checkpoint/delete-tree! (checkpoint/revision-dir sid rev)))
-                      (throw e))))))))]
+                      (throw (ex-info "Vis could not migrate the saved session state. The saved data was retained."
+                                       {:type :runtime-state-migration :status 409
+                                        :runtime-id (get format "runtime_id")}
+                                       e)))))))))]
     (when state (replay! state))))

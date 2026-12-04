@@ -581,13 +581,24 @@
     {:message (str/join "\n" (map #(if (string? %) % (get % "message")) problems))
      :data {:problems problems}}))
 
+(defn- state-request-ms
+  [op fields]
+  (let [size (get-in fields ["seal" "size"])]
+    (if (and (contains? #{"migrate_state" "restore_state"} op)
+             (integer? size)
+             (<= 1 size checkpoint/migration-limit))
+      ;; A sealed request reads and checks the full input, not one chunk.
+      ;; Allow 6 seconds per MiB, without changing the transfer deadline.
+      (+ state-ms (quot (* size 6000) (* 1024 1024)))
+      state-ms)))
+
 (defn- transfer-requests
   [context timeout-ms]
   (let [deadline (+ (util/now-ms) timeout-ms)]
     (fn [op fields definition]
       (let [left (- deadline (util/now-ms))]
         (when (<= left 0) (fail! :runtime/timeout "The runtime transfer exceeded its deadline."))
-        (request! context op fields definition (min left state-ms) nil)))))
+        (request! context op fields definition (min left (state-request-ms op fields)) nil)))))
 
 (defn- chunked? [context] (contains? (:capabilities context) "chunked_session"))
 

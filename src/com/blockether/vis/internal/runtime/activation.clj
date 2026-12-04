@@ -36,14 +36,9 @@
       (throw (ex-info "Invalid runtime variant" {:runtime-id runtime-id})))
     variant))
 
-(defn- make-package-adapter
-  [descriptor]
-  ;; Remove this bridge when the session worker uses the common protocol.
-  (or (legacy/package-adapter descriptor) (process/make-adapter descriptor)))
-
 (defn- package-binding
   [{:keys [digest] :as descriptor} adapter]
-  {:package descriptor :adapter (or adapter (make-package-adapter descriptor)) :digest digest})
+  {:package descriptor :adapter (or adapter (process/make-adapter descriptor)) :digest digest})
 
 (defn- register-package-adapter!
   [compiled id]
@@ -57,7 +52,7 @@
 
           (cond (= previous descriptor) (package-binding descriptor current)
                 (or previous (nil? current))
-                (let [fresh (with-meta (make-package-adapter (packages/verify! descriptor))
+                (let [fresh (with-meta (process/make-adapter (packages/verify! descriptor))
                               {::package descriptor})]
                   (if previous (swap! runtime/*adapters* assoc id fresh) (runtime/register! fresh))
                   (package-binding descriptor fresh))))))))
@@ -107,7 +102,8 @@
       (or (when (= digest (get-in active [id :digest])) (get active id))
           (get variants [id digest])
           (when (satisfies? runtime/ArtifactVariants adapter)
-            (let [ref (artifact/claim! store id digest nil)]
+            (let [ref (try (artifact/claim! store id digest nil)
+                            (catch Exception _ (packages/unavailable! id digest)))]
               (try
                 (let [variant (artifact-adapter adapter ref)]
                   (runtime/install! variant ref)
@@ -133,23 +129,37 @@
         (packages/verify! descriptor))
     (packages/unavailable! id digest)))
 
-(declare reviewed-migration-binding!)
+(defn reviewed-migration-binding!
+  "Verify the saved pin and resolve the exact reviewed target. Do not change the saved pin."
+  [id old-pin target-pin]
+  (let [[version digest] (package-pin target-pin)]
+    (when-not version (packages/unavailable! id target-pin))
+    (if-let [[old-version old-digest] (package-pin old-pin)]
+      (pinned-package! id old-version old-digest)
+      (do (when-not (and (string? old-pin) (re-matches #"[0-9a-f]{64}" old-pin))
+            (packages/unavailable! id old-pin))
+          (let [store (or (:store @*boot-view*) (artifact/root))
+                ref (try (artifact/claim! store id old-pin nil)
+                         (catch Exception _ (packages/unavailable! id old-pin)))]
 
-(defn- distribution-runtime? [id]
-  (= id (get (config/distribution-config) "runtime")))
+            (artifact/release! store ref))))
+    (let [target (pinned-package! id version digest)]
+      (when-not (get-in target ["session" "state" "format_id"])
+        (throw (ex-info "The approved runtime cannot save migrated session state."
+                        {:type :runtime-state-migration :status 409 :runtime-id id})))
+      (package-binding target nil))))
 
-(defn- distribution-migration!
+(defn- migration-target
   [id pin]
-  (let [target (get-in (config/distribution-config) ["runtime_migrations" id pin])]
-    (reviewed-migration-binding! id pin target)))
+  (when pin (get-in (config/distribution-config) ["runtime_migrations" id pin])))
 
 (defn check-session-pin!
-  "Check that a stored package pin still resolves before accepting new work."
+  "Check that a stored pin or its reviewed migration target resolves before accepting new work."
   [id pin]
-  (if-let [[version digest] (package-pin pin)]
-    (pinned-package! id version digest)
-    (when (and pin (distribution-runtime? id))
-      (distribution-migration! id pin))))
+  (if-let [target (migration-target id pin)]
+    (reviewed-migration-binding! id pin target)
+    (when-let [[version digest] (package-pin pin)]
+      (pinned-package! id version digest))))
 
 (defn session-binding!
   "Resolve the exact saved runtime pin, or select a binding for a new session.
@@ -158,11 +168,8 @@
   (if-let [[version digest] (package-pin pin)]
     (package-binding (pinned-package! id version digest) nil)
     (if pin
-      (if (distribution-runtime? id)
-        (distribution-migration! id pin)
-        (or (when (and (string? pin) (re-matches #"[0-9a-f]{64}" pin)) (restore-variant! id pin))
-            (throw (ex-info "The pinned session runtime is not available in this build"
-                            {:status 409 :type :runtime-unavailable :runtime-id id}))))
+      (or (when (and (string? pin) (re-matches #"[0-9a-f]{64}" pin)) (restore-variant! id pin))
+          (packages/unavailable! id pin))
       (or (register-package-adapter! (:compiled @*boot-view*) id)
           (do (runtime/require-available! id)
               (or (get-in @*boot-view* [:active id])
@@ -171,20 +178,12 @@
                       (packages/unavailable! id (:digest previous)))
                     {:adapter adapter})))))))
 
-(defn reviewed-migration-binding!
-  "Resolve an exact approved target without changing the saved pin. The caller
-   supplies the reviewed mapping, and only publishes it after state migration."
-  [id old-digest target-pin]
-  (let [[version digest] (package-pin target-pin)]
-    (when-not version (packages/unavailable! id old-digest))
-    (when-not (and (string? old-digest) (re-matches #"[0-9a-f]{64}" old-digest))
-      (packages/unavailable! id old-digest))
-    (let [store (or (:store @*boot-view*) (artifact/root))
-          ref (try (artifact/claim! store id old-digest nil)
-                   (catch Exception _ (packages/unavailable! id old-digest)))]
-
-      (try (package-binding (pinned-package! id version digest) nil)
-           (finally (artifact/release! store ref))))))
+(defn open-session-binding!
+  "Select the reviewed target only when Vis can restore state before it saves the new pin."
+  [id pin]
+  (if-let [target (migration-target id pin)]
+    (reviewed-migration-binding! id pin target)
+    (session-binding! id pin)))
 
 (defn stored-package-pin
   "Return the form of a package binding that the session store records."
