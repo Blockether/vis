@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.sandbox.scoped-policy :as scoped-policy]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.prompt :as prompt]
+            [com.blockether.vis.internal.foundation.workspace-ctx :as workspace-ctx]
             [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
             [com.blockether.vis.internal.extension.client :as client-extensions]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -899,6 +900,12 @@
                       ;; while the transcript still shows the helpers this session refined, so the
                       ;; next call would be a NameError against code the model can read. Re-create
                       ;; them from the snapshot `execute-code` wrote after every block.
+                      ;; Defaults and decorators can read the path bindings during replay.
+                      (env/bind-ctx! python-context
+                        {"workspace" (workspace-ctx/render-block
+                                         {:workspace {:root (workspace/cwd)}
+                                          :project-paths (:project-paths security-config)
+                                          :policy security-config})})
                       (perf/timed :sandbox/restore-defs
                                   (runtime/restore! guest-adapter python-context session-id))
                       ;; Extensions installed while this sandbox was still cold skipped their

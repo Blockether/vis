@@ -107,7 +107,9 @@
    carries no keyword keys/values at any depth (`\"vcs_kind\"` is the
    stringified `git/vcs-kind`).
 
-   Paths under home read as `~/…`, like the access block; Python expands them.
+   Paths under home read as `~/…`, like the access block. Guest bindings
+   use the absolute paths from
+   [[com.blockether.vis.internal.workspace.core/path-bindings]].
 
    workspace identity — `\"root\"` `\"id\"` `\"label\"`
      `\"filesystem_roots\"` — the ONE list of other paths: each working `\"cwd\"` with

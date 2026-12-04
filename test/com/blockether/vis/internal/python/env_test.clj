@@ -828,7 +828,7 @@
                       "/elsewhere/home")
         (let [result (ep/run-python-block ctx "print(project_root_path, home_path, other_path)")]
           (expect (nil? (:error result)))
-          (expect (= "/elsewhere/home/workspace /elsewhere/home ~other/x\n" (:stdout result))))))
+          (expect (= "/elsewhere/home/workspace /elsewhere/home /elsewhere/home/workspace/~other/x\n" (:stdout result))))))
   (it "answers a ctx field by attribute as well as by key"
       ;; `session` is read the way a tool result is, so the dot must not be the one
       ;; spelling that fails; a miss shows the shape of this map.
@@ -1067,6 +1067,16 @@
                               (str "print(isinstance(project_root_path, pathlib.Path), "
                                    "str(project_root_path) == session['workspace']['root'], "
                                    "fixture_path == project_root_path)")))))))
+  (it "gives a fresh worker HOME and absolute paths even when its launch HOME is empty"
+      (let [home (or (not-empty (System/getenv "HOME")) (System/getProperty "user.home"))]
+        (tpc/with-own
+          [ctx {} (constantly [(System/getProperty "user.dir")])
+           {:worker? true :jail-enabled? true :worker-policy-fn (constantly {:env-values {"HOME" ""}})}]
+          (ep/bind-ctx! ctx {"workspace" {"root" "~/workspace"
+                                         "filesystem_roots" [{"python_name" "fixture_path" "cwd" "nested"}]}})
+          (expect (= (str home " " (System/getProperty "user.home") "/workspace/nested\n")
+                     (:stdout (ep/run-python-block ctx
+                               "print(os.path.expanduser('~'), fixture_path)")))))))
   (it "refreshes the worker context after a block shadows a builtin"
       ;; A block global `set` failed every later turn of session 63196a38.
       (tpc/with-own

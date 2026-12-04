@@ -5,7 +5,8 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.util :as util]))
+            [com.blockether.vis.internal.util :as util]
+            [taoensso.telemere :as tel]))
 
 (defonce ^:private ^java.util.concurrent.ConcurrentHashMap defs-locks
   (java.util.concurrent.ConcurrentHashMap.))
@@ -170,7 +171,11 @@
           (when-not (get catalog "deleted")
             (write-catalog! sid (assoc catalog "owner" owner))
             owner)))
-      (catch Exception _ nil))))
+      (catch Exception e
+        (tel/log! {:level :warn :id ::snapshot-admission-failed
+                   :data {:session-id (str sid)
+                          :cause (or (:snapshot-error (ex-data e)) (.getSimpleName (class e)))}})
+        nil))))
 
 (defn snapshot-receipt
   "Return a retained receipt, or `:unavailable` once its query window ends."
@@ -202,6 +207,15 @@
     (write-catalog! sid (dissoc catalog "owner"))
     receipt))
 
+(defn- log-publication-failure! [sid receipt reason]
+  (tel/log! {:level :warn :id ::snapshot-publication-failed
+             :data {:session-id (str sid) :status (:status receipt) :cause reason}})
+  receipt)
+
+(defn- snapshot-cause [e phase]
+  ;; Guest exception text can include session data. Log only the reason code or class.
+  (or (:snapshot-error (ex-data e)) (str phase ": " (.getSimpleName (class e)))))
+
 (defn publish!
   "Stage `capture!` under the session pin. Publish only for this invocation and
    while the host's terminal-state gate permits it. The adapter returns a staged
@@ -223,16 +237,18 @@
                          (get catalog "deleted"))
               receipt #(checkpoint-receipt % previous turn-id false {} owner)]
           (cond
-            stale? (receipt :unavailable)
+            stale? (if publish-mode
+                     (log-publication-failure! sid (receipt :unavailable) :stale-invocation)
+                     (receipt :unavailable))
             (not publish-mode) (publish-receipt! sid catalog (receipt :refused))
-            (not (live?)) (receipt :unavailable)
+            (not (live?)) (log-publication-failure! sid (receipt :unavailable) :worker-retired)
             :else
             (let [[status candidate] (try (if-let [manifest (capture! previous)]
                                             [:staged manifest]
-                                            [:refused])
-                                          (catch Exception _ [:failed]))]
+                                            [:refused :capture-unavailable])
+                                          (catch Exception e [:failed (snapshot-cause e "Capture")]))]
               (if-not (= status :staged)
-                (publish-receipt! sid catalog (receipt status))
+                (log-publication-failure! sid (publish-receipt! sid catalog (receipt status)) candidate)
                 (let [rev (get candidate "revision")
                       omissions (get candidate "omissions")
                       turn (some-> turn-id str not-empty)
@@ -251,8 +267,11 @@
                         (try (collect-revisions! sid (read-catalog sid)) (catch Exception _ nil))
                         result)
                     (do (when (not= previous rev) (delete-tree! (revision-dir sid rev)))
-                        (publish-receipt! sid catalog (receipt :refused))))))))))
-      (catch Exception _ {:status :failed :revision (get owner "expected_revision")}))))
+                        (log-publication-failure! sid (publish-receipt! sid catalog (receipt :refused))
+                                                  :publication-gate-closed)))))))))
+      (catch Exception e
+        (log-publication-failure! sid {:status :failed :revision (get owner "expected_revision")}
+                                  (snapshot-cause e "Publication"))))))
 
 (defn- load-manifest [sid rev]
   (json/read-json (slurp (io/file (revision-dir sid rev) "manifest.json") :encoding "UTF-8")))

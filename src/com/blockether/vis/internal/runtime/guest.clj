@@ -56,12 +56,6 @@
 
 (defn- options [opts] (update-keys (or opts {}) option-key))
 
-(defn- expand
-  [path]
-  (if (and (string? path) (or (= path "~") (str/starts-with? path "~/")))
-    (str (System/getProperty "user.home") (subs path 1))
-    path))
-
 (defn- bound-row [{:keys [tools]} id] (when tools (get @tools id)))
 
 (defn- bound-call
@@ -263,11 +257,6 @@
     (when-not (and (string? id) (seq id)) (fail! "Give an app handle or view id."))
     (app-request ctx op (assoc (merge defaults (options opts)) "view_id" id))))
 
-(defn- project-root [{:keys [environment]} session]
-  (expand (or (get-in session ["workspace" "root"])
-              (workspace/workspace-root environment)
-              (System/getProperty "user.dir"))))
-
 (defn- show-file
   [{:keys [environment]} source & [start end opts :as args]]
   (let [range-map? (and (= 1 (count args)) (map? start))
@@ -422,10 +411,10 @@
         (get session "workspace")
 
         roots
-        (into {"project_root_path" (project-root ctx session)}
-              (keep (fn [{:strs [python_name cwd]}]
-                      (when (and python_name cwd) [python_name (expand cwd)])))
-              (get workspace "filesystem_roots"))
+        (workspace/path-bindings workspace
+                                 (or (workspace/workspace-root (:environment ctx))
+                                     (System/getProperty "user.dir"))
+                                 (System/getProperty "user.home"))
 
         value
         {"session" session "roots" roots "typed_handles" true}]

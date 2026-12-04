@@ -554,3 +554,14 @@
     (when (and session-id (not= (:id before) (:id ws)))
       (refile-session-project! db-info session-id ws))
     ws))
+
+(defn path-bindings
+  "Resolve the display workspace to absolute host paths before sending bindings to a guest."
+  [workspace fallback home]
+  (let [root (.getAbsoluteFile (io/file (paths/expand-home (or (clojure.core/get workspace "root") fallback) home)))]
+    (into {"project_root_path" (.getPath root)}
+          (keep (fn [{:strs [python_name cwd]}]
+                  (when (and python_name cwd)
+                    (let [path (io/file (paths/expand-home cwd home))]
+                      [python_name (.getPath (if (.isAbsolute path) path (io/file root cwd)))]))))
+          (clojure.core/get workspace "filesystem_roots"))))

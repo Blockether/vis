@@ -3854,7 +3854,10 @@
             (:error
               (python-exec/execute-code
                 environment
-                "def saved_helper():\n    return 'restored'\nscratch = 1\nhandle = (n for n in range(3))"))))
+                (str "assert project_root_path.is_absolute()\n"
+                      "def saved_helper(root=project_root_path, path=session['workspace']['root']):\n"
+                      "    assert path and root == project_root_path\n"
+                      "    return 'restored'\nscratch = 1\nhandle = (n for n in range(3))")))))
         (let [timeout
               (binding [rt/*eval-timeout-ms* 1000]
                 (python-exec/execute-code

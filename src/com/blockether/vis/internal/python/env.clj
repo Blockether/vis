@@ -27,6 +27,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [com.blockether.parinferish.python :as python-repair]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.contract.wire :as wire]
@@ -916,17 +917,12 @@
 
 (def ^:private context-bindings-python
   "# The defaults keep the builtins of the definition time, so a block global `set` cannot break a refresh.
-def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib').Path, set=set,
-                     sorted=sorted, tuple=tuple,
+def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').Path, set=set,
+                     sorted=sorted, tuple=tuple, environ=__import__('os').environ,
                      builtin_names=frozenset(dir(__import__('builtins')))):
-    # The host shortened these paths with its own home, which can differ from the worker HOME.
-    def expand(text):
-        return Path(home + text[1:]) if text == '~' or text.startswith('~/') else Path(text)
-    workspace = data.get('workspace') or {}
-    paths = {entry['python_name']: expand(entry['cwd'])
-             for entry in (workspace.get('filesystem_roots') or [])
-             if entry.get('python_name')}
-    paths['project_root_path'] = expand(workspace.get('root') or fallback)
+    if home and not environ.get('HOME'):
+        environ['HOME'] = home
+    paths = {name: Path(root) for name, root in roots.items()}
     old = set(g.get('__vis_path_names__', ['project_root_path']))
     names = set(paths)
     protected = set(g.get('__vis_protected_names__') or [])
@@ -951,8 +947,11 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   [data home catalogs]
   (str "__vis_bind_ctx__(globals(), "
        (py-json-literal data) ", "
-       (py-json-literal (str (workspace/cwd))) ", "
-       (py-json-literal (str home)) ", "
+       (py-json-literal (workspace/path-bindings (get (walk/stringify-keys data) "workspace")
+                                                (workspace/cwd)
+                                                home))
+       ", "
+       (py-json-literal (or (not-empty (System/getenv "HOME")) (System/getProperty "user.home"))) ", "
        (py-json-literal catalogs) ")"))
 
 (defn bind-ctx!
@@ -2524,9 +2523,8 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
 
 (def ^:private session-defs-max-bytes
   "Cap on ONE session's persisted snapshot: helper source plus saved variables.
-   The runtime keeps saved values to 4 MiB of pickles (about 5.4 MiB as base64)
-   and names what does not fit; anything past this cap is a runaway generator,
-   not session state, and is neither written nor read."
+   The guest budgets its UTF-8 snapshot and names what does not fit. Keep this
+   check for old workers and invalid replies."
   8388608)
 
 (def ^:private last-session-defs
@@ -2579,8 +2577,9 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                                                        (.decode (java.util.Base64/getDecoder)
                                                                 ^String (:text-zlib snapshot))))]
                                   (let [raw (.readNBytes stream (int (inc limit)))]
-                                    (when (<= (alength raw) limit)
-                                      (String. raw java.nio.charset.StandardCharsets/UTF_8)))))
+                                    (when (> (alength raw) limit)
+                                      (throw (checkpoint/snapshot-fault :snapshot-size-limit)))
+                                    (String. raw java.nio.charset.StandardCharsets/UTF_8))))
         (contains? snapshot :text-delta)
         (apply-snapshot-delta base (:text-delta snapshot) (:length snapshot))
         :else (:text snapshot)))
@@ -2594,13 +2593,23 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
       (throw (checkpoint/snapshot-fault :incompatible-source)))
     manifest))
 
+(defn- snapshot-guest-value [session expr]
+  (let [pending (future
+                  (try
+                    (or (read-json (py-run session expr)) :invalid-snapshot-reply)
+                    (catch Throwable _ :snapshot-guest-error)))
+        value (deref pending (long guest-budget-ms) :snapshot-guest-timeout)]
+    (if (keyword? value)
+      (throw (checkpoint/snapshot-fault value))
+      value)))
+
 (defn capture-snapshot [session sid]
   (let [held (get @last-session-defs sid)
         fetch (fn [base]
-                (within-budget #(guest-value session
-                                   (str "__import__('vis_snapshot').snapshot(globals(), "
-                                        spill-value-max-bytes ", " spill-max-bytes ", "
-                                        (if (string? base) (py-json-literal base) "None") ")"))))
+                (snapshot-guest-value session
+                   (str "__import__('vis_snapshot').snapshot(globals(), "
+                        spill-value-max-bytes ", " spill-max-bytes ", "
+                        (if (string? base) (py-json-literal base) "None") ")")))
         snap (fetch (:id held))
         src (snapshot-text snap (:text held))]
     (if (and (nil? src) (contains? snap :text-delta))
@@ -2611,14 +2620,13 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   (if (str/blank? src)
     [src {} {} {} {}]
     (let [[values lost source bindings :as result]
-          (within-budget
-            #(guest-value session
-               (str "(lambda parts: [*parts, "
+          (snapshot-guest-value session
+            (str "(lambda parts: [*parts, "
                     "[(s.lineno, s.end_lineno, type(s).__name__, "
                     "__vis_assigned_names__([s]), "
                     "isinstance(s, __vis_ast__.Assign) and not isinstance(s.value, __vis_ast__.Name)) "
                     "for s in __vis_ast__.parse(parts[2]).body]])"
-                    "(__vis_split_snapshot__(" (python-runtime/source-string src) "))")))]
+                    "(__vis_split_snapshot__(" (python-runtime/source-string src) "))"))]
       (when-not (and (= 4 (count result)) (map? values) (map? lost) (string? source)
                      (vector? bindings) (<= (count bindings) 10000))
         (throw (checkpoint/snapshot-fault :invalid-capture)))
@@ -2658,7 +2666,19 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   (when-let [data (within-budget #(guest-value session
                                     (str "__import__('vis_snapshot').spill_data(globals(), "
                                          (py-json-literal value-name) ")")))]
-    (.decode (java.util.Base64/getDecoder) ^String data)))
+    (try (.decode (java.util.Base64/getDecoder) ^String data)
+         (catch IllegalArgumentException _ nil))))
+
+(defn- stage-pickles! [dir prior pickles omissions]
+  (reduce-kv (fn [[saved lost] nm b64]
+               (try
+                 (let [raw (.decode (java.util.Base64/getDecoder) ^String b64)]
+                   (if (> (alength raw) (* 1024 1024))
+                     [saved (assoc lost nm "pickle is over the 1 MiB limit")]
+                     [(assoc saved nm (checkpoint/stage-blob! dir prior (* 1024 1024) raw)) lost]))
+                 (catch IllegalArgumentException _
+                   [saved (assoc lost nm "pickle transport was not valid base64")])))
+             [{} omissions] pickles))
 
 (declare checkpoint-session-turn!)
 
@@ -2666,10 +2686,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   (let [[^String source pickles omissions literals inventory] (split-native-source session src)]
     (checkpoint/stage! sid old-rev snapshot-format "helpers.py" session-defs-max-bytes (util/utf8 source)
       (fn [dir old-dir old]
-      (let [pickles (into {} (map (fn [[nm b64]]
-                                  [nm (checkpoint/stage-blob! dir old-dir (* 1024 1024)
-                                                  (.decode (java.util.Base64/getDecoder) ^String b64))]))
-                          pickles)
+      (let [[pickles omissions] (stage-pickles! dir old-dir pickles omissions)
             literals (into {} (map (fn [[nm {:keys [form line end]}]]
                                       [nm (assoc (checkpoint/stage-blob! dir old-dir session-defs-max-bytes (util/utf8 form))
                                                  "line" line "end_line" end)])) literals)
@@ -2758,11 +2775,13 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                           publish-mode #(not (python-context-disposed? session))
                           (fn [previous]
                             (let [[snap src] (capture-snapshot session sid)]
-                              (when (and (string? src)
-                                         (<= (alength (util/utf8 src)) (long session-defs-max-bytes)))
-                                (let [manifest (stage-checkpoint! session sid previous snap src)]
-                                  (vreset! captured {:text src :id (:id snap)})
-                                  manifest))))
+                              (when-not (string? src)
+                                (throw (checkpoint/snapshot-fault :missing-snapshot-text)))
+                              (when (> (alength (util/utf8 src)) (long session-defs-max-bytes))
+                                (throw (checkpoint/snapshot-fault :snapshot-size-limit)))
+                              (let [manifest (stage-checkpoint! session sid previous snap src)]
+                                (vreset! captured {:text src :id (:id snap)})
+                                manifest)))
                           #(swap! last-session-defs assoc sid @captured)))))
 
 (def turn-states-kept
@@ -2990,5 +3009,6 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
       (catch Exception e
         (let [reason (or (:snapshot-error (ex-data e)) :read-failed)]
           (swap! restore-reports assoc session {:error reason :lost (or (:lost (ex-data e)) {}) :held #{}})
-          (tel/log! {:level :warn :id ::restore-session-defs-failed :data {:reason reason}})
+          (tel/log! {:level :warn :id ::restore-session-defs-failed
+                     :data {:session-id (str sid) :reason reason}})
           nil)))))
