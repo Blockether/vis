@@ -21,7 +21,10 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 - The gateway (`src/com/blockether/vis/internal/`) and `packages/vis-contract/` are runtime-neutral. Knowledge of
   one runtime (Python, Babashka, a later one) lives in that runtime: dependency and classpath rules, entry files,
   handler binding, language rules, prompt text. A runtime id is an open string. The gateway does not interpret
-  data under it. No runtime depends on another. The present debt only goes down (`runtime_neutral_test.clj`).
+  data under it. No runtime depends on another.
+- Runtime debt can only go down across repository paths and text, except in `runtimes.lock`,
+  the default runtime ID in `resources/META-INF/vis/distribution.json`, `audit/README.md`,
+  `CHANGELOG.md` and the two guard baselines (`runtime_neutral_test.clj`).
 
 ## Decide
 - Request changes files -> verify, commit only its changes, push to `main`. Analysis-only, preview or
