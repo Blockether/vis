@@ -46,6 +46,7 @@
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.services :as services]
             [com.blockether.vis.internal.extension.result :as result-schema]
             [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.implementation :as implementation]
@@ -56,21 +57,18 @@
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.foundation.introspection :as introspection]
             [com.blockether.vis.internal.foundation.shell :as shell]
-            [com.blockether.vis.internal.extension.aggregate :as aggregate]
             [com.blockether.vis.internal.bus :as bus]
             [com.blockether.vis.contract.document :as contract-document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.internal.gateway.runtime :as gateway-runtime]
             [com.blockether.vis.contract.toggle :as toggle-contract]
-            [com.blockether.vis.internal.channel.notifications :as notifications]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.context.prompt-templates :as prompt-templates]
             [com.blockether.vis.internal.python.declaration :as python-declaration]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
-            [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.paths :as paths]
@@ -86,7 +84,7 @@
   (:import [java.io File]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
-           [java.util.concurrent ArrayBlockingQueue ThreadPoolExecutor TimeUnit]
+           [java.util.concurrent ThreadPoolExecutor TimeUnit]
            [java.util.concurrent.atomic AtomicLong]
            [java.util.concurrent.locks Condition Lock ReentrantLock ReentrantReadWriteLock]))
 
@@ -363,7 +361,7 @@
      (sealed-callable? x)
      (let [cid (str (get x callable-key))]
        (cond-> (fn [args]
-                 (let [keyword-arguments? (::python-host/keyword-arguments (meta (peek args)))
+                 (let [keyword-arguments? (callbacks/keyword-arguments? (peek args))
                        ;; Only the host wire can mark kwargs; positional maps stay data.
                        [sealed callbacks]
                        (sealed-args (if keyword-arguments? [(pop args) (peek args)] [args {}]))]
@@ -437,76 +435,11 @@
                       {:type ::host-tool-failed :error (callbacks/stringify-deep (:error envelope))})))
     (callbacks/stringify-deep envelope)))
 
-;; Durable state (`vis.state`) — backed by the `extension_aggregate` table
-;; (one row per key, kind "py-state", :global scope), NOT the filesystem.
-;; State is owned by the extension NAME and survives `/reload` and restarts.
-;; The live session env reaches this code as THE ONE context
-;; (`extension/*current-environment*`, installed by `extension/with-context`);
-;; a context without :db-info (outside a session, or a session whose env
-;; carries none) falls back to the process-wide shared DB connection (the same
-;; the session store uses) — all :global scope needs. The store writes values as JSON.
-
-(def ^:private state-kind "py-state")
-
 (defn- as-own-extension
   "Call `f` as extension `label` when no callback bound an extension. A thread that
    the extension created has no callback, and its state is still its own."
   [label f]
   (if (extension/current-extension-id) (f) (extension/with-context {:ext {:ext/name label}} (f))))
-
-(defn- state-env
-  "State handle for `vis.state`: the session's OWN env when the current context
-   carries a DB, else the process-wide shared connection. Tests confine
-   `vis.state` to an in-memory DB by binding `extension/*current-environment*`."
-  []
-  (if (:db-info extension/*current-environment*)
-    extension/*current-environment*
-    {:db-info (persistance/db-shared-connection! (config/resolve-db-spec))}))
-
-(defn- state-get*
-  [k]
-  (some-> (aggregate/extension-aggregate-get (state-env)
-                                             {:key (str k) :kind state-kind :scope :global})
-          :content))
-
-(defn- state-put!*
-  [k v]
-  (aggregate/extension-aggregate-put!
-    (state-env)
-    {:key (str k) :kind state-kind :scope :global :content (plainify v)})
-  nil)
-
-(defn- state-del!*
-  [k]
-  (aggregate/extension-delete-aggregate! (state-env) {:key (str k) :kind state-kind :scope :global})
-  nil)
-
-(defn- state-keys*
-  "Every key `vis.state` can hand back, sorted. A row whose content is nil reads
-   as ABSENT through `state-get*` — JSON null and \"never written\" are one value at
-   this boundary — so it is not a key the mapping has."
-  []
-  (->> (aggregate/extension-list-aggregates (state-env) {:kind state-kind :scope :global})
-       (filter #(some? (:content %)))
-       (keep :aggregate-key)
-       (distinct)
-       (sort)
-       (vec)))
-
-(defn ^:no-doc sdk-state!
-  "Run a JSON KV operation for the current trusted extension."
-  [op {:strs [key value values]}]
-  (case op
-    "state-get" (state-get* key)
-    "state-set" (state-put!* key value)
-    "state-delete" (state-del!* key)
-    "state-keys" (state-keys*)
-    "state-items" (mapv (fn [k] [k (state-get* k)]) (state-keys*))
-    "state-update" (doseq [[k v] values] (state-put!* k v))
-    "state-clear" (do (aggregate/extension-delete-aggregate! (state-env) {:kind state-kind :scope :global}) nil)
-    "state-pop" (let [previous (state-get* key)]
-                    (state-del!* key)
-                    previous)))
 
 ;; Trusted extension context
 
@@ -674,184 +607,16 @@
 
 (def ^:private log-levels {"trace" :trace "debug" :debug "info" :info "warn" :warn "error" :error})
 
-(def ^:private notify-levels {"info" :info "success" :success "warn" :warn "error" :error})
-
-(defn- char-count ^long [^String s] (.codePointCount s 0 (.length s)))
-
-(defn- sdk-notice
-  "The notice of one `vis.notify` call. An unknown level shows as info. A title, id
-   or duration outside the `notification_payload` bounds throws, so the caller sees it."
-  [text level title duration-ms notice-id]
-  (let [{:keys [title-max-chars notice-id-max-chars] [low high] :duration-ms}
-        gateway-contract/notification-limits
-
-        title
-        (some-> title
-                str
-                str/trim
-                not-empty)
-
-        notice-id
-        (some-> notice-id
-                str
-                not-empty)]
-
-    (when (and title (> (char-count title) (long title-max-chars)))
-      (throw (ex-info (str "vis.notify: title is longer than " title-max-chars " characters")
-                      {:error :notify-title :max title-max-chars})))
-    (when (and notice-id (> (char-count notice-id) (long notice-id-max-chars)))
-      (throw (ex-info
-               (str "vis.notify: notice_id is longer than " notice-id-max-chars " characters")
-               {:error :notify-notice-id :max notice-id-max-chars})))
-    (when (and (some? duration-ms)
-               (not (and (integer? duration-ms) (<= (long low) (long duration-ms) (long high)))))
-      (throw (ex-info (str "vis.notify: duration_ms must be an integer from " low " to " high)
-                      {:error :notify-duration :duration-ms duration-ms})))
-    (cond-> {:text (str text) :level (get notify-levels (str level) :info)}
-      title
-      (assoc :title title)
-
-      duration-ms
-      (assoc :duration-ms (long duration-ms))
-
-      notice-id
-      (assoc :notice-id notice-id))))
-
-(defn- notice-scope
-  "The scope of one `vis.notify` call. Without a scope, a call with a session is a session
-   notice and a call without one is global. A session scope without a session throws."
-  [scope session-id]
-  (let [scope (some-> scope
-                      str
-                      not-empty)]
-    (cond
-      (nil? scope) (if session-id "session" "global")
-      (not (contains? gateway-contract/notification-scopes scope))
-      (throw (ex-info (str "vis.notify: scope must be one of "
-                           (str/join ", " (sort gateway-contract/notification-scopes)))
-                      {:error :notify-scope :scope scope}))
-      (and (= "session" scope) (nil? session-id))
-      (throw
-        (ex-info
-          "vis.notify: scope=\"session\" needs a session; use scope=\"global\" outside a session"
-          {:error :notify-scope :scope scope}))
-      :else scope)))
-
-;; Notification listeners — fired for each `vis.notify`. The gateway sends the notice to every
-;; client of its session, or of every open session when no session is bound.
-(defonce ^:private notification-listeners (atom {}))
-
-(defn add-notification-listener!
-  "Subscribe `f` to notifications. `f` receives `{:session-id :scope :text :level :extension}`
-   and the optional `:title :duration-ms :notice-id`. `:scope` is \"session\" or \"global\";
-   `:session-id` is nil for a global notice. Re-registering the same `listener-id` replaces
-   the old listener."
-  [listener-id f]
-  (swap! notification-listeners assoc listener-id f)
-  listener-id)
-
-(defn- announce-notification!
-  "Give one session notification to every listener. A failing listener is logged."
-  [notice]
-  (doseq [[id f] @notification-listeners]
-    (try (f notice)
-         (catch Throwable t
-           (tel/log! {:level :warn
-                      :id ::notification-listener-failed
-                      :data {:listener id :error (ex-message t)}})))))
-
-(defn sdk-notify!
-  "Publish the notification of an SDK caller."
-  [owner session-id {:strs [text level title duration_ms notice_id scope]}]
-  (let [notice (sdk-notice text level title duration_ms notice_id)
-        scope (notice-scope scope session-id)]
-    (notifications/notify! (:text notice) :level (:level notice))
-    (announce-notification! (assoc notice :scope scope :extension owner
-                                  :session-id (when (= "session" scope) session-id))))
-  nil)
-
-(def ^:private ^:dynamic *suspended-contexts*
-  "Contexts whose Python waits in a `vis.tools` call further up this call chain.
-
-   A context serves one driver call at a time, and a suspended caller keeps its
-   turn until the tool returns, so a call back into one of them would never start."
-  #{})
-
-(defn- tool-candidates
-  "`[python-name ext entry]` for each callable symbol of `session-env`'s active
-   extensions, named as `py3` binds it."
-  [session-env]
-  (let [active (set (map :ext/name
-                         (some-> (:active-extensions session-env)
-                                 deref)))]
-    (for [ext (some-> (:extensions session-env)
-                      deref)
-          :when (contains? active (:ext/name ext))
-          entry (extension/ext-symbols ext)
-          :when (and (contains? entry :ext.symbol/fn)
-                     (if-let [on? (:config/tool-on? session-env)]
-                       (on? session-env ext (:ext.symbol/symbol entry))
-                       true))]
-
-      [(env/sym->py-name (extension/symbol-binding ext (:ext.symbol/symbol entry))) ext entry])))
-
-(defn- unknown-tool
-  "The refusal for `tool`, naming active tools that share its first name segment."
-  [tool names]
-  (let [head
-        (first (str/split tool #"[._]"))
-
-        similar
-        (->> names
-             (filter #(str/starts-with? % head))
-             sort
-             (take 12))]
-
-    (ex-info (str
-               "vis.tools: no active tool is named `" tool
-               "` in this session"
-               (if (seq similar)
-                 (str "; similar: " (str/join ", " similar))
-                 "; pass the name py3 calls, such as `alias_name` or `alias.method`"))
-             {:error :unknown-tool :tool tool})))
+(defn ^:no-doc sdk-request!
+  "Run a gateway service with the access mode of the calling thread."
+  [owner environment payload]
+  (services/dispatch! "gateway-request" payload
+                      {:owner owner :environment environment :background? python-host/*guest-thread?*}))
 
 (defn ^:no-doc sdk-call-tool!
-  "Run the tool `py3` binds as `tool` for a calling extension: a
-   symbol by its name, or a handle of a sandbox shim through the
-   `:ext.symbol/handles` of its door.
-
-   The call runs in the bound session as the model's call would, with its own
-   Activity, and answers deep-stringified data. `sess`, the calling context, is
-   marked suspended until the tool returns, so a call back into it is refused."
+  "Run a tool with arguments converted to host data."
   [sess tool args kwargs]
-  (let [session-env extension/*current-environment*]
-    (when-not (some-> (:extensions session-env)
-                      deref)
-      (throw (ex-info "vis.tools needs a bound Vis session" {:error :session-not-bound})))
-    (let [usable (filter (fn [[_ _ entry]]
-                           (extension/symbol-active? entry session-env))
-                         (tool-candidates session-env))
-          ;; A door of a sandbox shim has no name of its own: a block types its handles.
-          named (remove (fn [[_ _ entry]]
-                          (:ext.symbol/binding entry))
-                        usable)
-          [ext entry arguments] (or (some (fn [[nm ext entry]]
-                                            (when (or (= tool nm)
-                                                       (= tool (str (extension/symbol-binding
-                                                                      ext (:ext.symbol/symbol entry)))))
-                                               [ext entry python-host/call-args]))
-                                          named)
-                                    (some (fn [[_ ext entry]]
-                                            (when-let [handles (:ext.symbol/handles entry)]
-                                              (when-let [arguments ((:argv handles) tool)]
-                                                [ext entry arguments])))
-                                          usable)
-                                    (throw (unknown-tool tool (map first named))))
-          f (get (extension/wrap-extension ext session-env) (:ext.symbol/symbol entry))]
-
-      (binding [*suspended-contexts* (conj *suspended-contexts* sess)
-                 extension/*nested-tool-call?* true]
-        (callbacks/stringify-deep (apply f (arguments (plainify args) (plainify kwargs))))))))
+  (services/dispatch! "tool-call" [tool (plainify args) (plainify kwargs)] {:context sess}))
 
 (defn- put!
   "Record host callable `f` under the guest name `n`.
@@ -896,267 +661,6 @@
             ""
             (str (.relativize root ^java.nio.file.Path project))))))))
 
-(defn ^:no-doc project-root-in
-  "Map an extension's project path onto a session root (#399)."
-  [root project-path]
-  (if (str/blank? project-path) root (str (io/file root project-path))))
-
-(defn- host-refusal
-  "A gateway error envelope that the SDK raises as `GatewayError`."
-  [status type message]
-  {:status status
-   :headers {"content-type" "application/json"}
-   :content (.encodeToString (java.util.Base64/getEncoder)
-                             (.getBytes ^String
-                                        (wire/json-str {:error {:type type :message message}})
-                                        java.nio.charset.StandardCharsets/UTF_8))})
-
-(defn- created-by?
-  "True when extension `ext-name` created session `sid`, as its origin records."
-  [db ext-name sid]
-  (let [origin (:origin (persistance/db-get-session db sid))]
-    (and (= "extension" (get origin "kind")) (= ext-name (get origin "extension")))))
-
-(defn- host-may-change?
-  "True when extension `ext-name`, bound to session `bound`, may change session `sid`:
-   the bound session itself, a managed child of it, or a session that this extension created."
-  [db ext-name bound sid]
-  (or (= (str bound) sid)
-      (= (str bound)
-         (some-> (persistance/db-agent-info db sid)
-                 :parent_id
-                 str))
-      (created-by? db ext-name sid)))
-
-(defonce ^:private host-exchange (atom nil))
-
-(defn install-host-exchange!
-  "Install the gateway exchange `(f frame extra)` that serves `__vis_host_request__`.
-   The gateway server installs it, because this namespace cannot require the server."
-  [f]
-  (reset! host-exchange f)
-  nil)
-
-(def ^:private host-activities
-  "The Activity `[operation label show-start?]` of each change through the host door.
-   A read has no Activity of its own: a turn wait polls reads, and the calling tool
-   already shows its Activity. A team call reaches progress only: the agent table shows
-   the team."
-  {[:post "/v1/sessions"] [:vis.sessions.create "Create session" false]
-   [:post "/v1/sessions/actions/import"] [:vis.sessions.restore "Restore session" true]
-   [:patch "/v1/sessions/:sid"] [:vis.session.update "Update session" false]
-   [:delete "/v1/sessions/:sid"] [:vis.session.delete "Delete session" false]
-   [:post "/v1/sessions/:sid/attachments"] [:vis.session.attach "Attach file" false]
-   [:post "/v1/sessions/:sid/agents"] [:vis.council.spawn "Run subagents" false]
-   [:post "/v1/sessions/:sid/agents/run"] [:vis.council.run "Run subagents" false]
-   [:post "/v1/sessions/:sid/tasks/:task-id/cancel"] [:vis.task.cancel "Cancel Task" false]
-   [:post "/v1/sessions/:sid/tasks/:task-id/acknowledge"] [:vis.task.acknowledge "Acknowledge Task" false]
-   [:post "/v1/sessions/:sid/agents/answer"] [:vis.council.answer "Answer subagent" false]
-   [:post "/v1/sessions/:sid/agents/deny"] [:vis.council.deny "Deny subagent request" false]
-   [:post "/v1/sessions/:sid/agents/extend"] [:vis.council.extend "Extend subagent budget" false]
-   [:post "/v1/sessions/:sid/agents/grant"] [:vis.council.grant "Grant files to subagent" false]
-   [:post "/v1/sessions/:sid/agents/route"] [:vis.council.route "Route subagent message" false]
-   [:post "/v1/sessions/:sid/council/entries"] [:vis.council.publish "Publish to Council" false]
-   [:post "/v1/sessions/:sid/council/wake"] [:vis.council.wake "Wake session" false]
-   [:post "/v1/sessions/:sid/forks"] [:vis.session.fork "Fork session" false]
-   [:patch "/v1/sessions/:sid/model"] [:vis.session.set-model "Set session model" false]
-   [:post "/v1/sessions/:sid/turns"] [:vis.session.run "Run session" false]
-   [:patch "/v1/sessions/:sid/turns/:tid"] [:vis.turn.update "Update turn" false]
-   [:post "/v1/speech"] [:vis.speech.speak "Speak text" true]
-   [:delete "/v1/speech/jobs/:job-id"] [:vis.speech.cancel "Cancel speech" false]
-   [:post "/v1/speech/model"] [:vis.speech.prepare "Prepare speech model" true]
-   [:post "/v1/speech/voices"] [:vis.speech.add-voice "Add voice" false]
-   [:patch "/v1/speech/voices/:voice-id"] [:vis.speech.update-voice "Update voice" false]
-   [:delete "/v1/speech/voices/:voice-id"] [:vis.speech.remove-voice "Remove voice" false]
-   [:post "/v1/voice"] [:vis.voice.transcribe "Transcribe audio" true]
-   [:delete "/v1/voice/jobs/:job-id"] [:vis.voice.cancel "Cancel transcription" false]
-   [:post "/v1/voice/model"] [:vis.voice.prepare "Prepare transcription model" true]
-   [:delete "/v1/sessions/:sid/turns/:tid"] [:vis.turn.delete "Delete turn" false]
-   [:post "/v1/sessions/:sid/turns/:tid/cancel"] [:vis.turn.cancel "Cancel turn" false]
-   [:delete "/v1/sessions/:sid/views/input/:view-id"] [:vis.hitl.cancel "Cancel hitl" false]
-   [:post "/v1/sessions/:sid/bash"] [:vis.bash.start "Start bash" false]
-   [:post "/v1/sessions/:sid/bash/:bash-id/input"] [:vis.bash.type "Type bash" false]
-   [:post "/v1/sessions/:sid/bash/:bash-id/stop"] [:vis.bash.stop "Stop bash" false]
-   [:post "/v1/sessions/:sid/fs/actions/read"] [:vis.fs.read "Read fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/read_text"] [:vis.fs.read_text "Read text fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/write"] [:vis.fs.write "Write fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/list"] [:vis.fs.list "List fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/copy"] [:vis.fs.copy "Copy fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/move"] [:vis.fs.move "Move fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/remove"] [:vis.fs.remove "Remove fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/mkdir"] [:vis.fs.mkdir "Mkdir fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/stat"] [:vis.fs.stat "Stat fs" false]
-   [:post "/v1/sessions/:sid/fs/actions/exists"] [:vis.fs.exists "Exists fs" false]
-   [:put "/v1/state/:owner/:key"] [:vis.state.set "Set state" false]
-   [:delete "/v1/state/:owner/:key"] [:vis.state.delete "Delete state" false]
-   [:post "/v1/state/:owner/actions/clear"] [:vis.state.clear "Clear state" false]
-   [:post "/v1/state/:owner/actions/update"] [:vis.state.update "Update state" false]
-   [:post "/v1/state/:owner/actions/pop"] [:vis.state.pop "Pop state" false]
-   [:post "/v1/secrets/:name/reveal"] [:vis.secrets.reveal "Reveal secrets" false]
-   [:delete "/v1/secrets/:name/cache"] [:vis.secrets.forget "Forget secrets" false]
-   [:post "/v1/notifications"] [:vis.notify.show "Show notify" false]
-   [:post "/v1/apps"] [:vis.view.app-open "App open view" false]
-   [:patch "/v1/apps/:view-id"] [:vis.view.app-update "App update view" false]
-   [:delete "/v1/apps/:view-id"] [:vis.view.app-close "App close view" false]
-   [:post "/v1/apps/:view-id/actions"] [:vis.view.app-action "App action view" false]
-   [:post "/v1/apps/:view-id/close"] [:vis.view.app-close "Close app" false]
-   [:post "/v1/apps/:view-id/reply"] [:vis.view.app-reply "Reply in app" false]
-   [:post "/v1/apps/:view-id/submission"] [:vis.view.app-submission "Read app submission" false]
-   [:post "/v1/apps/:view-id/archive"] [:vis.view.app-archive "Archive app" false]
-   [:post "/v1/apps/:view-id/validated"] [:vis.view.app-validated "Validate app input" false]
-   [:post "/v1/events"] [:vis.events.publish "Publish events" false]
-   [:post "/v1/events/subscriptions"] [:vis.events.subscribe "Subscribe events" false]
-   [:delete "/v1/events/subscriptions/:subscription-id"] [:vis.events.unsubscribe "Unsubscribe events" false]
-   [:post "/v1/sessions/:sid/views/:view-id/actions"] [:vis.view.action "Action view" false]
-   [:post "/v1/sessions/:sid/views/input"] [:vis.hitl.ask "Ask hitl" false]
-   [:post "/v1/sessions/:sid/views/live"] [:vis.view.open "Open view" false]
-   [:patch "/v1/sessions/:sid/views/live/:view-id"] [:vis.view.update "Update view" false]
-   [:delete "/v1/sessions/:sid/views/live/:view-id"] [:vis.view.close "Close view" false]
-   [:post "/v1/sessions/:sid/views/live/:view-id/close"] [:vis.view.close "Close view" false]
-   [:post "/v1/sessions/:sid/views/live/:view-id/reply"] [:vis.view.reply "Reply in view" false]
-   [:post "/v1/sessions/:sid/views/live/:view-id/submission"] [:vis.view.submission "Read view submission" false]
-   [:post "/v1/sessions/:sid/views/live/:view-id/archive"] [:vis.view.archive "Archive view" false]
-   [:post "/v1/sessions/:sid/views/live/:view-id/validated"] [:vis.view.validated "Validate view input" false]})
-
-(defn- host-failure
-  "The error message of a refused host `reply`, or nil for a success."
-  [{:keys [status content]}]
-  (when (>= (long status) 400)
-    (or (try (-> (.decode (java.util.Base64/getDecoder) (str content))
-                 (String. java.nio.charset.StandardCharsets/UTF_8)
-                 (json/read-json :key-fn identity)
-                 (get-in ["error" "message"]))
-             (catch Exception _ nil))
-        (str "The host answered status " status))))
-
-(defn- env-raw-root
-  "The workspace root of extension context `env` as the env holds it, or nil."
-  [env]
-  (if-let [live (:workspace-atom env)]
-    (:root @live)
-    (or (get-in env [:workspace :root]) (:workspace/root env))))
-
-(defn- env-root
-  "The normalized workspace root of extension context `env`, or nil."
-  [env]
-  (workspace/normalize-root (env-raw-root env)))
-
-(defn ^:no-doc sdk-request!
-  "Serve one SDK `frame` for extension `ext-name` through the installed gateway exchange.
-   The `:extension` field of the contract operation decides the access:
-
-   - No field: the route is refused.
-   - `:background`: any thread may call it.
-   - `:created`: a thread that the guest created may call it only in a session that this
-     extension created.
-   - `:callback`: only an active callback may call it.
-
-   A change also needs [[host-may-change?]]. A new session records this extension as
-   origin, and it starts in the bound session's root when the frame gives no root.
-   A callback of a global extension has no bound session: it can create a session
-   with a `root` and change only the sessions that it created.
-   Each change has the Activity of [[host-activities]]."
-  [ext-name bound-session frame]
-  (let
-    [env
-     extension/*current-environment*
-
-     bound
-     (or (:session-id env) (:session-id bound-session))
-
-     method
-     (some-> (get frame "method")
-             str/lower-case
-             keyword)
-
-     db
-     (or (:db-info env)
-         (:db-info bound-session)
-         ;; Without a bound session, a change checks the origin in the shared store.
-         (when (and (nil? bound) (not= :get method))
-           (persistance/db-shared-connection! (config/resolve-db-spec))))
-
-     [route {:keys [sid]}]
-     (gateway-contract/match-route (get frame "route"))
-
-     access
-     (get-in route [:operations method :extension])
-
-     read?
-     (= :get method)
-
-     owner-route?
-     (true? (get-in route [:operations method "sdk_owner"]))
-
-     create?
-     (and (= :post method) (= "/v1/sessions" (:path route)))
-
-     frame
-     (let [root (when create? (env-root env))]
-       (cond-> frame
-         (and root (map? (get frame "body")) (nil? (get-in frame ["body" "root"])))
-         (assoc-in ["body" "root"] root)
-
-         (and root (not (contains? frame "body")))
-         (assoc "body" {"root" root})))
-
-     local-exchange
-     (:host-exchange env)
-
-     exchange
-     (if local-exchange (partial local-exchange env method (:path route)) @host-exchange)
-
-     answer
-     #(cond
-        (nil? exchange) (throw (ex-info "Vis host requests need a running Vis gateway"
-                                        {:error :host-exchange-unavailable}))
-        (nil? access)
-        (host-refusal 403 "forbidden-route" "An extension cannot call this gateway route")
-        (and python-host/*guest-thread?* (= :callback access))
-        (host-refusal
-          403
-          "forbidden-route"
-          "A thread that the extension created cannot call this route; use an extension callback")
-        (and python-host/*guest-thread?*
-             (= :created access)
-             (not (and sid db (created-by? db ext-name sid))))
-        (host-refusal
-          403
-          "forbidden-session"
-          "A thread that the extension created can send turns only in sessions that the extension created")
-        (and (not read?)
-             (not owner-route?)
-             (nil? bound)
-             (not sid)
-             (not (and create? (not (str/blank? (str (get-in frame ["body" "root"])))))))
-        (host-refusal
-          403
-          "session-not-bound"
-          "A change through the host needs a bound Vis session, or a new session with a root")
-        (and (or (not read?) owner-route?) sid
-              (not (and db (host-may-change? db ext-name bound sid))))
-        (host-refusal
-          403
-          "forbidden-session"
-          "An extension can change only its session, its subagents and its own sessions")
-        :else (exchange frame
-                        (cond-> {}
-                           owner-route? (assoc :vis.host/owner ext-name :vis.host/session (some-> bound str))
-                           create?
-                          (assoc :vis.host/origin
-                            (cond-> {"kind" "extension" "extension" ext-name}
-                              bound
-                              (assoc "session_id" (str bound)))))))]
-
-    (if-let [[operation label show-start?] (get host-activities [method (:path route)])]
-      (extension/observe-host-call ext-name operation label show-start? host-failure answer)
-      (answer))))
-
-(defn sdk-call-env
-  "Return the hook environment and session scratch variables for a tool call."
-  [environment]
-  (callbacks/call-env environment))
-
 (declare loaded)
 
 (defn- context-extension-name
@@ -1187,100 +691,13 @@
   (some-> (or (:session-id extension/*current-environment*) (:session-id bound-session))
           str))
 
-(defn ^:no-doc extension-setting-home-root
-  "Capture the root of the registration for calls without a workspace."
-  [environment]
-  (or (workspace/normalize-root (:workspace/root environment)) (workspace/cwd-root)))
-
-(defn ^:no-doc extension-setting-root
-  "Use the live workspace when present, else the root of the registration."
-  [home-root]
-  (if workspace/*workspace-root* (workspace/cwd-root) home-root))
-
-(defn ^:no-doc resolve-extension-setting
-  "Read a setting for the current extension and session. The fallback can be an
-   external value that a Python storage callback read in the guest."
-  [root project-path label bound-session id default]
-  (let [spec
-        (toggles/target-toggle-spec root id)
-
-        ;; The door needs no value from external storage, so it calls no `read`.
-        rows
-        (fn [db target]
-          (binding [scoped/*read-external?* false]
-            (scoped/settings db target)))
-
-        ;; Only the extension that declares a secret setting reads its value.
-        hidden?
-        (and (:secret? spec)
-             (not= (str (:owner spec)) (str (or (extension/current-extension-id) label))))
-
-        ;; #399: a session or group value that the user set for this session.
-        user-choice?
-        (fn []
-          (let [env
-                extension/*current-environment*
-
-                db
-                (or (:db-info env) (:db-info bound-session))
-
-                session-id
-                (or (:session-id env) (:session-id bound-session))
-
-                target
-                (when (and db session-id)
-                  (try (scoped/target db "session" (str session-id))
-                       (catch clojure.lang.ExceptionInfo _ nil)))]
-
-            (when target
-              (some #(and (= id (:id %)) (contains? #{"group" "session"} (:source %)))
-                    (rows db target)))))
-
-        ;; #399: an extension of a nested project reads that project's own
-        ;; configuration, as a session at that project does. An invocation
-        ;; override or a value that the user set for the session still wins.
-        nested
-        (when (and spec
-                   (not (:read-fn spec))
-                   ;; A project file sets only the keys that allow the project scope.
-                   (contains? (set (:scopes spec)) "project")
-                   (not (str/blank? project-path))
-                   (not (contains? toggles/*invocation-overrides* id))
-                   (not (user-choice?)))
-          (let [raw
-                (binding [workspace/*workspace-root* (project-root-in root project-path)]
-                  (config/load-project-tiers-raw))
-
-                values
-                (toggles/with-current-ids (get raw "toggles"))]
-
-            (when (contains? values id) (toggles/wire-value root id (get values id)))))]
-
-    (cond (or (nil? spec) hidden?) default
-          ;; #477: `default` is the value that the extension read in its own storage.
-          ;; It gets the type of the setting, as in Settings. Else the default applies.
-          (:read-fn spec) (get toggles/*invocation-overrides*
-                               id
-                               (:value (toggles/spec-value spec default) (:default spec)))
-          nested (:value nested)
-          ;; #380: without a session snapshot, a project extension's setting
-          ;; resolves at project scope, as Settings shows it there, vis.yml included.
-          (and (not (contains? toggles/*overrides* id))
-               (not (identical? spec (toggles/toggle-spec id))))
-          (:value (first (filter #(= id (:id %)) (rows nil {:scope "project" :root root}))))
-          :else (toggles/value-of root id))))
-
-(defn ^:no-doc sdk-bus-stream!
-  "Open a bounded queue on the extension bus. A worker owns the queue and closes it."
-  [subscriber pattern]
-  (let [queue (ArrayBlockingQueue. (int (:backlog gateway-contract/bus-limits)))
-        id (bus/subscribe! subscriber pattern (fn [signal] (.offer queue signal)))]
-    {:id id :owner (:owner subscriber) :queue queue}))
-
-(defn ^:no-doc sdk-bus-poll!
-  "Read the next signal from an extension bus queue, or nil after millis."
-  [{:keys [^ArrayBlockingQueue queue]} millis]
-  (.poll queue (long millis) TimeUnit/MILLISECONDS))
+(services/install-compatibility-services!
+  {"config" (fn [key]
+              (case key
+                "python.environment" (if (python-runtime/shared-environment?) "shared" "project")
+                "python.dependency_sync" (python-runtime/dependency-sync)
+                (throw (ex-info "This Vis config key is not available to the extension SDK." {}))))
+   "python-runtime" (fn [_] (python-runtime/locations))})
 
 (defn- contract-problems
   "The readable rule failures of the JSON text `payload` for one contract schema."
@@ -1313,7 +730,7 @@
 
         ;; #380: the project that loaded this extension, for host calls without a binding.
         home-root
-        (extension-setting-home-root bound-env)
+        (services/extension-setting-home-root bound-env)
 
         ;; #399: this extension's project inside the session root, "" for the root.
         project-path
@@ -1324,7 +741,7 @@
           (let [env extension/*current-environment*]
             (when-not (:session-id env)
               (throw (ex-info (str api " needs a bound Vis session") {:error :session-not-bound})))
-            (or (env-root env)
+            (or (services/env-root env)
                 (throw (ex-info (str api " needs a session workspace")
                                 {:error :workspace-root-unavailable})))))
 
@@ -1337,7 +754,7 @@
                      (not (str/starts-with? cwd "~"))
                      (not (.isAbsolute (io/file cwd))))
               (assoc opts
-                "cwd" (str (io/file (project-root-in (session-root "vis.shells.start") project-path) cwd)))
+                "cwd" (str (io/file (services/project-root-in (session-root "vis.shells.start") project-path) cwd)))
               opts)))
 
         shell-capabilities
@@ -1365,14 +782,14 @@
                      {:session (or sid sess) :task-id (get row "id") :token token
                       :origin origin :id (get-in row ["snapshot" "id"])})
               (cond-> value
-                (and sid @host-exchange) (assoc-in ["__vis_shell_task__" "session_id"] sid)))
+                (and sid (services/host-exchange-installed?)) (assoc-in ["__vis_shell_task__" "session_id"] sid)))
             value))
 
         signal-streams (atom {})
 
         ;; #326: a project extension's setting is known only where its project runs.
         setting-root
-        #(extension-setting-root home-root)]
+        #(services/extension-setting-root home-root)]
 
     (put! g "__vis_host_contract_problems__" contract-problems)
     (put! g "__vis_host_setting_declarations__"
@@ -1397,12 +814,15 @@
                   specs)))
     (put! g "__vis_host_setting__"
           (fn [id default]
-            (resolve-extension-setting (setting-root) project-path label bound-session id default)))
+            (services/dispatch! "setting" {"id" id "default" default}
+                                 {:environment bound-session
+                                  :setting {:root (setting-root) :project-path project-path :label label}})))
     (put! g
           "__vis_host_setting_root__"
           (fn []
             ;; #477: the directory that the host gives to `read` and `write` of a setting.
-            (project-root-in (setting-root) project-path)))
+            (services/dispatch! "setting-root" nil
+                                 {:setting {:root (setting-root) :project-path project-path}})))
     (put! g
           "__vis_host_workspace_root__"
           (fn []
@@ -1415,22 +835,22 @@
     (put! g
           "__vis_host_project_root__"
           (fn []
-            (project-root-in (session-root "vis.ctx.project.root") project-path)))
+            (services/project-root-in (session-root "vis.ctx.project.root") project-path)))
     (put! g
           "__vis_host_python_environment__"
           (fn []
             ;; #379: tools that start project Python follow the project's `python.environment`.
-            (if (python-runtime/shared-environment?) "shared" "project")))
+            (services/dispatch! "config" "python.environment" {})))
     (put! g
           "__vis_host_python_dependency_sync__"
           (fn []
             ;; A prepared environment must not change: py tools then install nothing.
-            (python-runtime/dependency-sync)))
+            (services/dispatch! "config" "python.dependency_sync" {})))
     (put! g
           "__vis_host_python_runtime__"
           (fn []
             ;; #479: an extension reaches this Vis's Python without a `PATH` search.
-            (python-runtime/locations)))
+            (services/dispatch! "python-runtime" nil {})))
     (put! g
           "__vis_host_read_session__"
           (fn [target]
@@ -1445,36 +865,35 @@
                              (json/read-json (str frame) :key-fn identity)))))
     (put! g
           "__vis_host_call_env__"
-          (fn [] (sdk-call-env extension/*current-environment*)))
+          (fn [] (services/dispatch! "hook-env" nil {:environment extension/*current-environment*})))
     (put! g "__vis_host_is_detached__"
-          (fn [] (and (not python-host/*guest-thread?*) (task/detached?))))
+          (fn [] (services/dispatch! "context-detached" nil {:background? python-host/*guest-thread?*})))
     (put! g
           "__vis_host_tool_call_provider__"
           (fn []
             ;; #507: the served provider of the model tool call that runs now, else nil.
             ;; The bound session is no source: it knows only the selected model. A thread
             ;; that the extension started is no part of the call, so it gets nil.
-            (when-not python-host/*guest-thread?*
-              extension/*tool-call-provider*)))
+            (services/dispatch! "context-provider" nil {:background? python-host/*guest-thread?*})))
     (put! g
           "__vis_host_bound_session__"
           (fn [] (call-session bound-session)))
     (put! g
           "__vis_host_state_get__"
           (fn [k]
-            (as-own-extension label #(sdk-state! "state-get" {"key" k}))))
+            (as-own-extension label #(services/dispatch! "state-get" {"key" k} {}))))
     (put! g
           "__vis_host_state_put__"
           (fn [k v]
-            (as-own-extension label #(sdk-state! "state-set" {"key" k "value" v}))))
+            (as-own-extension label #(services/dispatch! "state-set" {"key" k "value" (plainify v)} {}))))
     (put! g
           "__vis_host_state_del__"
           (fn [k]
-            (as-own-extension label #(sdk-state! "state-delete" {"key" k}))))
+            (as-own-extension label #(services/dispatch! "state-delete" {"key" k} {}))))
     (put! g
           "__vis_host_state_keys__"
           (fn []
-            (as-own-extension label #(sdk-state! "state-keys" nil))))
+            (as-own-extension label #(services/dispatch! "state-keys" nil {}))))
     (put! g
           "__vis_host_log__"
           (fn [level msg & _]
@@ -1485,10 +904,10 @@
     (put! g
           "__vis_host_notify__"
           (fn [text level title duration-ms notice-id scope]
-            (sdk-notify! (or (:ext/name extension/*current-extension*) label)
-                         (call-session bound-session)
-                         {"text" text "level" level "title" title "duration_ms" duration-ms
-                          "notice_id" notice-id "scope" scope})))
+            (services/dispatch! "notify" {"text" text "level" level "title" title "duration_ms" duration-ms
+                          "notice_id" notice-id "scope" scope}
+                                {:owner (or (:ext/name extension/*current-extension*) label)
+                                 :session-id (call-session bound-session)})))
     (put! g
           "__vis_host_call_tool__"
           (fn [tool args kwargs]
@@ -1561,11 +980,12 @@
                                                 (json/write-json-str values)])]
                         (when (some? verdict) (json/read-json (str verdict) :key-fn identity)))))]
 
-              (view/request-json! request-json validators-json run))))
+              (services/dispatch! "ask-form" request-json
+                                  {:input-validation {:validators-json validators-json :run run}}))))
     (put! g
           "__vis_host_activity__"
           (fn [blocks]
-            (extension/publish-activity! blocks)))
+            (services/dispatch! "activity-publish" blocks {})))
     (put! g
           "__vis_host_live__"
           ;; Pushes return immediately; a timed state read waits for change or close.
@@ -1573,12 +993,6 @@
           ;; `listener` is the optional sealed `on_event` callable: each
           ;; human event runs it as an extension callback with the view session bound.
           (fn [envelope & [listener]]
-            (when (and python-host/*guest-thread?*
-                       (= "open"
-                          (get (try (json/read-json (str envelope)) (catch Throwable _ nil)) "op")))
-              (throw (ex-info (str "A thread that the extension created cannot open a live view;"
-                                   " use an extension callback")
-                              {:type :vis/forbidden-route})))
             (let [env
                   extension/*current-environment*
 
@@ -1597,17 +1011,18 @@
                         {:ext {:ext/name owner} :env (callback-env bound-session env sid)}
                         (python-host/conveying sess (f [(wire/->wire event)])))))]
 
-              (view/live-json! envelope {:extension owner :context sess :listener callback}))))
+              (services/dispatch! "live" envelope
+                                  {:background? python-host/*guest-thread?*
+                                   :live-options {:extension owner :context sess :listener callback}}))))
     (put! g
           "__vis_host_bus_publish__"
           ;; `vis.bus`: the topics belong to the extension of this namespace, and a
           ;; session signal to the session of the call.
           (fn [topic data-json scope]
-            (bus/publish-json! {:owner (context-extension-name sess label)
-                                :session (call-session bound-session)}
-                               topic
-                               (str data-json)
-                               (str scope))))
+            (:delivered (services/dispatch! "bus-publish"
+                                          {"topic" topic "data_json" (str data-json) "scope" (str scope)}
+                                          {:owner (context-extension-name sess label)
+                                           :session-id (call-session bound-session)}))))
     (put! g
           "__vis_host_bus_subscribe__"
           ;; `listener` is the sealed callable of the subscriber. Each signal runs it as
@@ -1648,7 +1063,7 @@
               (throw (ex-info "Unknown extension event stream" {:path path})))
             (let [owner (or (extension/current-extension-id) (context-extension-name sess label))
                   {:keys [id] :as stream}
-                  (sdk-bus-stream! {:owner owner :context sess :session (call-session bound-session)
+                  (services/open-bus-stream! {:owner owner :context sess :session (call-session bound-session)
                                     :scope (get query "scope")}
                                    (get query "topic"))]
               (swap! signal-streams assoc id stream)
@@ -1656,7 +1071,7 @@
     (put! g "__vis_host_stream_poll__"
           (fn [id millis]
             (when-let [stream (get @signal-streams id)]
-              (if-let [signal (sdk-bus-poll! stream millis)]
+              (if-let [signal (services/poll-bus-stream! stream millis)]
                 [(assoc (dissoc signal "data") "data_json" (bus/data-json signal))]
                 []))))
     (put! g "__vis_host_stream_close__"
@@ -1672,11 +1087,11 @@
     (put! g
           "__vis_host_reveal_secret__"
           (fn [handle]
-            (view/reveal-secret (str handle))))
+            (services/dispatch! "secret-reveal" (str handle) {})))
     (put! g
           "__vis_host_forget_secret__"
           (fn [handle]
-            (boolean (view/forget-secret! (str handle)))))
+            (boolean (services/dispatch! "secret-forget" (str handle) {}))))
     ;; DECLARED ENV: one JSON list of names in, one JSON object of the values
     ;; the host could resolve out. Backed by `resolve-declared-env`, so an
     ;; undeclared name is unreachable no matter what the extension asks for.
@@ -1862,7 +1277,7 @@
 (defn- context-project-root
   "The project directory of the extension of `ctx` inside the session root `root` (#399)."
   [ctx root]
-  (project-root-in root (:project-path (get @context-lifecycle ctx))))
+  (services/project-root-in root (:project-path (get @context-lifecycle ctx))))
 
 (defonce ^:private stale-workers
   ;; Trusted workers whose process still runs code that a reload replaced (#475).
@@ -2434,7 +1849,7 @@
 
         session-root
         (when (:session-id env)
-          (some-> (env-raw-root env)
+          (some-> (services/env-raw-root env)
                   workspace/workspace-root))]
 
     (callbacks/slim-environment env root (context-project-root ctx root) session-root)))
@@ -2450,7 +1865,7 @@
           (let [[target target-f] (session-call-target ext-name effective-env ctx f)
                 leased
                 (with-session-contexts
-                  (when-let [waits-on (cond (contains? *suspended-contexts* target) "vis.tools"
+                  (when-let [waits-on (cond (contains? services/*suspended-contexts* target) "vis.tools"
                                             (python-host/serving? target) "host")]
                     (throw (ex-info (str "Extension `" ext-name
                                          "` is waiting on this " waits-on

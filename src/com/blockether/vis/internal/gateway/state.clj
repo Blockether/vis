@@ -55,6 +55,7 @@
     [com.blockether.vis.internal.provider.service :as providers]
     [com.blockether.vis.internal.python.env :as python-env]
     [com.blockether.vis.internal.task :as task]
+    [com.blockether.vis.internal.extension.services :as services]
     [com.blockether.vis.internal.python.extensions :as python-extensions]
    [com.blockether.vis.internal.python.readiness :as readiness]
     [com.blockether.vis.internal.sandbox.jail :as process-jail]
@@ -11579,7 +11580,7 @@
           (append-event! sid "notification" event {:store? false}))))))
 
 (defonce notification-listener
-  (python-extensions/add-notification-listener! ::notification #'broadcast-notification!))
+  (services/add-notification-listener! ::notification #'broadcast-notification!))
 
 (defonce title-listener
   ;; Registered ONCE at namespace load: loop.clj's single title mutation

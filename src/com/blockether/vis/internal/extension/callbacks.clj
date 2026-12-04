@@ -8,6 +8,19 @@
   (:import [java.util.concurrent ArrayBlockingQueue ThreadFactory ThreadPoolExecutor
             ThreadPoolExecutor$AbortPolicy TimeUnit]))
 
+(defn keyword-arguments?
+  "True for the options map that an SDK call sends as named arguments."
+  [value]
+  (::keyword-arguments (meta value)))
+
+(defn call-args
+  "Build the tool argument vector. Mark named arguments so a worker can recover
+   them without mistaking a positional map for named arguments."
+  [args kwargs]
+  (cond-> (vec args)
+    (seq kwargs)
+    (conj (with-meta kwargs {::keyword-arguments true}))))
+
 (defn stringify-deep
   "Deep-convert host data to the strings-only shape the `->py` boundary
    accepts, so a map carrying keyword keys AND keyword values (a svar

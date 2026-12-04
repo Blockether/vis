@@ -21,6 +21,7 @@
   (:require [charred.api :as json]
             [clojure.string :as str]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
+            [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.runtime.guest-display :as display]
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis-python-runtime :as runtime]
@@ -235,15 +236,7 @@
         (sequential? x) (mapv guest-records x)
         :else x))
 
-(defn call-args
-  "The argument vector a tool fn takes for Python `args` and `kwargs`.
-
-   Clojure tools consume options maps; Python callables recover the marked
-   kwargs before invocation. User positional maps never carry this metadata."
-  [args kwargs]
-  (cond-> (vec args)
-    (seq kwargs)
-    (conj (with-meta kwargs {::keyword-arguments true}))))
+(def ^:no-doc call-args callbacks/call-args)
 
 (defonce ^:private task-owners (atom {}))
 

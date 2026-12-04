@@ -10,6 +10,7 @@
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.core :as ps]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
+            [com.blockether.vis.internal.extension.services :as services]
             [com.blockether.vis.internal.python.extensions :as pyx]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.nio.file Files]
@@ -302,24 +303,24 @@
       (fn [exts]
         (let [env extension/*current-environment*
               store (:db-info env)
-              previous @@#'pyx/host-exchange]
+              previous @@#'services/host-exchange]
           (wiring/install!)
-          (pyx/install-host-exchange! (#'gateway/host-exchange (#'gateway/app nil [])))
+          (services/install-host-exchange! (#'gateway/host-exchange (#'gateway/app nil [])))
           (try
             (with-redefs [loop/db-info (constantly store)
                           loop/env-for (constantly env)]
               (expect (= {"status" "exited" "out" "handle\n" "logs" "handle\n" "stopped" true}
                          (dissoc (call (exts "client") 'client.shell_handle) "op"))))
-            (finally (pyx/install-host-exchange! previous)))))))
+            (finally (services/install-host-exchange! previous)))))))
   (it "runs extension SDK calls in the one-shot session without a gateway"
     (with-tools
       (fn [exts]
         (let [client (exts "client")
-              previous @@#'pyx/host-exchange
+              previous @@#'services/host-exchange
               dir (.toFile (Files/createTempDirectory "vis-one-shot" (make-array FileAttribute 0)))
               state! #(dissoc (call client 'client.one_shot_state) "op")]
           (wiring/install!)
-          (pyx/install-host-exchange! nil)
+          (services/install-host-exchange! nil)
           (try (binding [extension/*current-environment*
                          (assoc extension/*current-environment*
                            :workspace/root (.getCanonicalPath dir)
@@ -335,7 +336,7 @@
                                             store {:extension-id "client"
                                                    :kind "py-state"
                                                    :aggregate-key "calls"}))))))
-               (finally (pyx/install-host-exchange! previous)
+               (finally (services/install-host-exchange! previous)
                         (doseq [file (reverse (file-seq dir))]
                           (io/delete-file file true))))))))
   (it "settles both shell handles via the embedded session Task replay"
@@ -343,11 +344,11 @@
       (fn [exts]
         (let [env extension/*current-environment*
               store (:db-info env)
-              previous @@#'pyx/host-exchange
+              previous @@#'services/host-exchange
               exchange (#'gateway/host-exchange (#'gateway/app nil []))
               queries (atom [])]
           (wiring/install!)
-          (pyx/install-host-exchange!
+          (services/install-host-exchange!
             (fn [frame extra]
               (when (re-find #"/bash/[^/]+$" (get frame "route"))
                 (swap! queries conj (get frame "query")))
@@ -359,16 +360,16 @@
                          (dissoc (call (exts "client") 'client.shell_replay) "op")))
               (expect (seq @queries))
               (expect (<= 2 (count (filter #(re-find #"(?:^|&)wait_ms=[1-9]" (or % "")) @queries)))))
-            (finally (pyx/install-host-exchange! previous)))))))
+            (finally (services/install-host-exchange! previous)))))))
   (it "names invalid Bash arguments and does not dispatch invalid stdin"
     (with-tools
       (fn [exts]
         (let [env extension/*current-environment*
-              previous @@#'pyx/host-exchange
+              previous @@#'services/host-exchange
               exchange (#'gateway/host-exchange (#'gateway/app nil []))
               bodies (atom [])]
           (wiring/install!)
-          (pyx/install-host-exchange!
+          (services/install-host-exchange!
             (fn [frame extra]
               (when (and (= "POST" (get frame "method")) (re-find #"/bash$" (get frame "route")))
                 (swap! bodies conj (get frame "body")))
@@ -382,19 +383,19 @@
                                      "Bash env cannot set a variable that runs code before the process jail.")}
                          (dissoc (call (exts "client") 'client.shell_refusals) "op")))
               (expect (= ["vis-sdk-missing-cwd-ff9a" nil] (mapv #(get % "cwd") @bodies))))
-            (finally (pyx/install-host-exchange! previous)))))))
+            (finally (services/install-host-exchange! previous)))))))
   (it "lists and searches sessions for an extension as the gateway pages them"
     (with-tools
       (fn [exts]
         (let [store (:db-info extension/*current-environment*)
-              previous @@#'pyx/host-exchange]
+              previous @@#'services/host-exchange]
           (wiring/install!)
-          (pyx/install-host-exchange! (#'gateway/host-exchange (#'gateway/app nil [])))
+          (services/install-host-exchange! (#'gateway/host-exchange (#'gateway/app nil [])))
           (try
             (with-redefs [loop/db-info (constantly store)]
               (expect (= {"titles" ["Tools"] "has_more" false "found" ["Tools"] "missed" []}
                          (dissoc (call (exts "client") 'client.sessions_page) "op"))))
-            (finally (pyx/install-host-exchange! previous)))))))
+            (finally (services/install-host-exchange! previous)))))))
   (it "shows each nested call as its own Activity under the calling tool"
       (with-tools (fn [exts]
                     (let [events (atom [])]

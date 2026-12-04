@@ -70,6 +70,7 @@
     [com.blockether.vis.internal.sandbox.jail :as process-jail]
     [com.blockether.vis.internal.python.worker :as python-worker]
     [com.blockether.vis.internal.gateway.resources :as resources]
+    [com.blockether.vis.internal.extension.services :as services]
     [com.blockether.vis.internal.python.extensions :as python-extensions]
     [com.blockether.vis.internal.gateway.stdio :as stdio]
     [com.blockether.vis.internal.python.runtime :as python-runtime]
@@ -2280,7 +2281,7 @@
   []
   (install-toggle-persistence!)
   (let [handler (app nil [])]
-    (python-extensions/install-host-exchange! (host-exchange handler))
+    (services/install-host-exchange! (host-exchange handler))
     #(handler (assoc % :vis.stdio/owned true))))
 
 (defn- bind-failure?
@@ -2598,7 +2599,7 @@
    (runtime-activation/activate-boot-catalog!)
    (state/end-drain!)
    (wiring/install!)
-   (python-extensions/install-host-exchange! (host-exchange serving-handler))
+   (services/install-host-exchange! (host-exchange serving-handler))
    (let [port
          (int (or port DEFAULT_PORT))
 

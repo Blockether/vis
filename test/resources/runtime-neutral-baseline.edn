@@ -1,4 +1,4 @@
-{:total 1731
+{:total 1722
  :runtime-files
  ["src/com/blockether/vis/internal/extension/babashka_callbacks.clj"
   "src/com/blockether/vis/internal/extension/babashka_declaration.clj"
@@ -84,8 +84,8 @@
   "src/com/blockether/vis/internal/docs/corpus.clj" 2
   "src/com/blockether/vis/internal/doctor.clj" 11
   "src/com/blockether/vis/internal/extension/callbacks.clj" 6
-  "src/com/blockether/vis/internal/extension/client.clj" 5
-  "src/com/blockether/vis/internal/extension/core.clj" 97
+  "src/com/blockether/vis/internal/extension/client.clj" 2
+  "src/com/blockether/vis/internal/extension/core.clj" 96
   "src/com/blockether/vis/internal/extension/implementation.clj" 8
   "src/com/blockether/vis/internal/extension/install.clj" 87
   "src/com/blockether/vis/internal/extension/manifest.clj" 2
@@ -110,7 +110,7 @@
   "src/com/blockether/vis/internal/foundation/mcp/serve.clj" 2
   "src/com/blockether/vis/internal/foundation/mpl_capture.clj" 5
   "src/com/blockether/vis/internal/foundation/pty.clj" 1
-  "src/com/blockether/vis/internal/foundation/shell.clj" 26
+  "src/com/blockether/vis/internal/foundation/shell.clj" 25
   "src/com/blockether/vis/internal/foundation/shim_attach.clj" 10
   "src/com/blockether/vis/internal/foundation/shim_file.clj" 1
   "src/com/blockether/vis/internal/foundation/shim_ls.clj" 3
@@ -124,12 +124,12 @@
   "src/com/blockether/vis/internal/gateway/relay.clj" 1
   "src/com/blockether/vis/internal/gateway/resources.clj" 1
   "src/com/blockether/vis/internal/gateway/runtime.clj" 1
-  "src/com/blockether/vis/internal/gateway/server.clj" 30
+  "src/com/blockether/vis/internal/gateway/server.clj" 28
   "src/com/blockether/vis/internal/gateway/server/evals.clj" 2
-  "src/com/blockether/vis/internal/gateway/server/sdk.clj" 2
+  "src/com/blockether/vis/internal/gateway/server/sdk.clj" 1
   "src/com/blockether/vis/internal/gateway/server/sessions.clj" 19
   "src/com/blockether/vis/internal/gateway/server/settings.clj" 9
-  "src/com/blockether/vis/internal/gateway/state.clj" 36
+  "src/com/blockether/vis/internal/gateway/state.clj" 35
   "src/com/blockether/vis/internal/gateway/stdio.clj" 1
   "src/com/blockether/vis/internal/gateway/transcript_export.clj" 2
   "src/com/blockether/vis/internal/gateway/web_push.clj" 1

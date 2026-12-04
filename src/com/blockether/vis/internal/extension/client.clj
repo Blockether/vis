@@ -6,7 +6,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
-            [com.blockether.vis.internal.python.host :as python-host]
+            [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.util :as util])
   (:import [java.io InputStream]
            [java.nio.charset StandardCharsets]
@@ -80,7 +80,7 @@
         (str (UUID/randomUUID))
 
         kwargs?
-        (::python-host/keyword-arguments (meta (peek args)))
+        (callbacks/keyword-arguments? (peek args))
 
         call
         {:wire

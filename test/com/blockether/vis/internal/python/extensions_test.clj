@@ -43,6 +43,7 @@
     [com.blockether.vis.internal.config.toggles :as toggles]
     [com.blockether.vis.internal.foundation.core :as foundation]
     [com.blockether.vis.internal.foundation.shell :as shell]
+    [com.blockether.vis.internal.extension.services :as services]
     [com.blockether.vis.internal.python.extensions :as pyx]
     [com.blockether.vis.internal.python.readiness :as readiness]
     [com.blockether.vis.internal.python.host :as python-host]
@@ -174,12 +175,12 @@
 (defn- with-sdk-gateway
   "Serve SDK requests with the test store."
   [store f]
-  (let [previous @@#'pyx/host-exchange]
+  (let [previous @@#'services/host-exchange]
     (wiring/install!)
-    (pyx/install-host-exchange! (#'gateway-server/host-exchange (#'gateway-server/app nil [])))
+    (services/install-host-exchange! (#'gateway-server/host-exchange (#'gateway-server/app nil [])))
     (try (with-redefs [lp/db-info (constantly store)]
            (f))
-         (finally (pyx/install-host-exchange! previous)))))
+         (finally (services/install-host-exchange! previous)))))
 
 (defn- with-loaded
   "Load `.py` sources (map of filename -> source) from a temp dir with
@@ -512,11 +513,11 @@
                      :session-id (db-test/store-session! store {:channel :api})
                      :db-info store}
                 door (atom nil)
-                previous @@#'pyx/host-exchange
+                previous @@#'services/host-exchange
                 wake (symbol-fn (registered "external-preference") 'wake)
                 worker (:python-context (ep/create-python-context {} nil {:worker? true} nil))]
 
-            (pyx/install-host-exchange! (fn [_ _]
+            (services/install-host-exchange! (fn [_ _]
                                           (reset! door (Thread/currentThread))
                                           (value-at target)
                                           {:status 200
@@ -535,7 +536,7 @@
                              .interrupt)
                      (expect (some? @door))
                      (expect (= "returned" answer))))
-                 (finally (pyx/install-host-exchange! previous)
+                 (finally (services/install-host-exchange! previous)
                           (ep/dispose-python-context! worker))))
           (scoped/set-setting! nil target "external_preference" "value" false)
           (expect (= "false" (slurp (io/file root "preference.txt"))))
@@ -2152,7 +2153,7 @@
                         "second.py" (source "sdk-second" "sdk_second")}
                        (fn [result {:keys [store]}]
                          (expect (= 2 (:loaded result)) (pr-str (pyx/load-failures)))
-                         (let [previous @@#'pyx/host-exchange
+                         (let [previous @@#'services/host-exchange
                                first-probe (symbol-fn (registered "sdk-first") 'sdk_first)
                                second-probe (symbol-fn (registered "sdk-second") 'sdk_second)
                                denied (symbol-fn (registered "sdk-first") 'sdk_first_denied)
@@ -2186,7 +2187,7 @@
                                       result (:result (rows))]
                                   (expect (= "rows" (get result "__vis_sequence_field__")) (pr-str result))
                                   (expect (= ["a" "b"] (get-in result ["__vis_attrs__" "rows"])))))
-                             (finally (pyx/install-host-exchange! previous)))))))))))
+                             (finally (services/install-host-exchange! previous)))))))))))
 
 (defdescribe
   python-sdk-speech-test
@@ -2229,8 +2230,8 @@ async def speech_probe():
       (with-loaded {"speech_probe.py" source}
                    (fn [loaded {:keys [store]}]
                      (expect (= 1 (:loaded loaded)))
-                     (let [previous @@#'pyx/host-exchange]
-                       (pyx/install-host-exchange! exchange)
+                     (let [previous @@#'services/host-exchange]
+                       (services/install-host-exchange! exchange)
                        (try
                          (binding [extension/*current-environment*
                                    {:session-id "speech-session" :db-info store}]
@@ -2239,7 +2240,7 @@ async def speech_probe():
                              (expect (= ["immediate" "audio/mpeg" "queued" "audio/ogg" "hello" "hello"]
                                         (:result answer))
                                      (pr-str answer))))
-                         (finally (pyx/install-host-exchange! previous)))))))))
+                         (finally (services/install-host-exchange! previous)))))))))
 
 (def ^:private counter-py
   "\"\"\"Counter fixture: tools + state + slash + prompt.\"\"\"
@@ -2833,7 +2834,7 @@ def respond(value: str) -> Reply:
           (expect (= 0 (:failed loaded)) (pr-str (pyx/load-failures)))
           (let [echo (symbol-fn (registered "vis-bind-fixture") 'echo)
                 kwargs (with-meta {"value" "Ada"}
-                         {:com.blockether.vis.internal.python.host/keyword-arguments true})]
+                         {:com.blockether.vis.internal.extension.callbacks/keyword-arguments true})]
             (expect (= "Ada"
                        (get-in (:result (echo kwargs))
                                ["__vis_attrs__" "items" 0 "__vis_attrs__" "value"]))))))))
@@ -2855,7 +2856,7 @@ def respond(value: str) -> Reply:
           (expect (= 0 (:failed loaded)) (pr-str (pyx/load-failures)))
           (let [echo (symbol-fn (registered "vis-bind-fixture") 'echo)
                 kwargs (with-meta {"item" {"value" "Ada"}}
-                         {:com.blockether.vis.internal.python.host/keyword-arguments true})]
+                         {:com.blockether.vis.internal.extension.callbacks/keyword-arguments true})]
             (expect (= "Ada"
                        (get-in (:result (echo kwargs))
                                ["__vis_attrs__" "items" 0 "__vis_attrs__" "value"]))))))))
@@ -3541,9 +3542,9 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                 (envelope 200 {"content" (get-in frame ["body" "content"])}))
 
               previous
-              @@#'pyx/host-exchange]
+              @@#'services/host-exchange]
 
-          (pyx/install-host-exchange! exchange)
+          (services/install-host-exchange! exchange)
           (try (let [unbound ((symbol-fn ext 'wake_now))]
                  (expect (false? (:success? unbound)))
                  (expect (str/includes? (pr-str unbound) "NoSession")))
@@ -3576,7 +3577,7 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                           (expect (contains? #{nil sid} (:session-id (:env wake))))
                           (expect (= {} (:extra wake))))
                         (finally (ep/dispose-python-context! ctx)))))
-               (finally (pyx/install-host-exchange! previous))))))))
+               (finally (services/install-host-exchange! previous))))))))
 
 (defdescribe
   host-request-door-test
@@ -3649,16 +3650,16 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                     ["error" "type"])))]
 
     (it "needs an installed gateway exchange"
-        (let [previous @@#'pyx/host-exchange]
-          (pyx/install-host-exchange! nil)
+        (let [previous @@#'services/host-exchange]
+          (services/install-host-exchange! nil)
           (try (expect (str/includes? (try (request {"method" "GET" "route" "/v1/models"})
                                            ""
                                            (catch Exception e (ex-message e)))
                                       "need a running Vis gateway"))
-               (finally (pyx/install-host-exchange! previous)))))
+               (finally (services/install-host-exchange! previous)))))
     (it "serves only allowlisted routes"
-        (let [previous @@#'pyx/host-exchange]
-          (pyx/install-host-exchange! exchange)
+        (let [previous @@#'services/host-exchange]
+          (services/install-host-exchange! exchange)
           (try (doseq [route ["/v1/settings" "/v1/providers/openai/limits" "/v1/projects"
                               "/v1/sessions/x/unknown"]]
                  (expect (= "forbidden-route" (refusal (request {"method" "GET" "route" route})))
@@ -3668,10 +3669,10 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                               (str "/v1/sessions/" stranger "/transcript")]]
                  (request {"method" "GET" "route" route})
                  (expect (= [["GET" route {}]] @served) route))
-               (finally (pyx/install-host-exchange! previous)))))
+               (finally (services/install-host-exchange! previous)))))
     (it "allows a change only to the bound session, its subagents and its own sessions"
-        (let [previous @@#'pyx/host-exchange]
-          (pyx/install-host-exchange! exchange)
+        (let [previous @@#'services/host-exchange]
+          (services/install-host-exchange! exchange)
           (try (doseq [[sid allowed?] [[own true] [child true] [created true]
                                        [foreign-created false] [stranger false]]]
                  (let [reply (request {"method" "POST" "route" (str "/v1/sessions/" sid "/turns")}
@@ -3679,19 +3680,19 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                                       own)]
                    (expect (= (if allowed? 200 403) (:status reply)) sid)
                    (expect (= (when-not allowed? "forbidden-session") (refusal reply)) sid)))
-               (finally (pyx/install-host-exchange! previous)))))
+               (finally (services/install-host-exchange! previous)))))
     ;; User request 2026-11-24: the global Board starts an agent session for an issue.
     ;; A global extension has no bound session.
     (it "lets a global extension create a session with a root and change only its own sessions"
         (let [previous
-              @@#'pyx/host-exchange
+              @@#'services/host-exchange
 
               global-created
               (str (db-test/store-session! store
                                            {:channel :api
                                             :origin {"kind" "extension" "extension" "watch"}}))]
 
-          (pyx/install-host-exchange! exchange)
+          (services/install-host-exchange! exchange)
           (try (expect (= "session-not-bound"
                           (refusal (request {"method" "POST" "route" "/v1/sessions"}))))
                (request {"method" "POST" "route" "/v1/sessions" "body" {"root" "/work"}})
@@ -3704,10 +3705,10 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                             (:status (request {"method" "POST"
                                                "route" (str "/v1/sessions/" sid "/turns")})))
                          sid))
-               (finally (pyx/install-host-exchange! previous)))))
+               (finally (services/install-host-exchange! previous)))))
     (it "limits a thread that the guest created to the contract's background access"
         (let [previous
-              @@#'pyx/host-exchange
+              @@#'services/host-exchange
 
               guest
               (fn [method sid path]
@@ -3715,7 +3716,7 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                          :bound own
                          :guest? true))]
 
-          (pyx/install-host-exchange! exchange)
+          (services/install-host-exchange! exchange)
           (try (doseq [[method sid path] [["GET" own "/turns"] ["POST" own "/council/wake"]
                                           ["GET" own "/tasks/t1"] ["POST" created "/turns"]]]
                  (expect (= 200 (:status (guest method sid path))) path))
@@ -3724,20 +3725,20 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                  (expect (= "forbidden-route" (refusal (guest "POST" own path))) path))
                ;; A turn goes only to a session that this extension created.
                (expect (= "forbidden-session" (refusal (guest "POST" own "/turns"))))
-               (finally (pyx/install-host-exchange! previous)))))
+               (finally (services/install-host-exchange! previous)))))
     (it "gives each mutation route an Activity and no observation route one"
         (let [changes (set (for [{:keys [path operations]} gateway-contract/route-table
                                  [method {:keys [extension] :as operation}] operations
                                  :when (and extension (not (gateway-contract/observation? method operation)))]
 
                              [method path]))]
-          (expect (= changes (set (keys @#'pyx/host-activities))))
-          (doseq [[operation _label show-start?] (vals @#'pyx/host-activities)]
+          (expect (= changes (set (keys @#'services/host-activities))))
+          (doseq [[operation _label show-start?] (vals @#'services/host-activities)]
             (expect (keyword? operation))
             (expect (boolean? show-start?)))))
     (it "starts a new session in the bound session root and records the origin"
         (let [previous
-              @@#'pyx/host-exchange
+              @@#'services/host-exchange
 
               seen
               (atom nil)
@@ -3745,7 +3746,7 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
               root
               (workspace/normalize-root (System/getProperty "user.dir"))]
 
-          (pyx/install-host-exchange! (fn [frame extra]
+          (services/install-host-exchange! (fn [frame extra]
                                         (reset! seen [(get frame "body") extra])
                                         {:status 201 :headers {} :content ""}))
           (try (binding [extension/*current-environment*
@@ -3759,7 +3760,7 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                   nil
                   {"method" "POST" "route" "/v1/sessions" "body" {"root" "/elsewhere"}})
                  (expect (= {"root" "/elsewhere"} (first @seen))))
-               (finally (pyx/install-host-exchange! previous)))))))
+               (finally (services/install-host-exchange! previous)))))))
 
 (defdescribe
   extension-session-api-boundary-test
@@ -3891,9 +3892,9 @@ ext.tool(wait_large, activity=vis.activity.Activity(label='Wait large', show_sta
                      "council.route" ["POST" "/agents/route"]})
 
               previous
-              @@#'pyx/host-exchange]
+              @@#'services/host-exchange]
 
-          (pyx/install-host-exchange! exchange)
+          (services/install-host-exchange! exchange)
           (try (doseq [callback ['call_sync 'call_async]]
                  (reset! frames [])
                  (let [outcome (binding [extension/*current-environment* {:session-id sid
@@ -3905,7 +3906,7 @@ ext.tool(wait_large, activity=vis.activity.Activity(label='Wait large', show_sta
                            (pr-str callback outcome))
                    (expect (every? (set @frames) (vals expected)) (pr-str callback @frames))))
                ;; #405: a large terminal record crosses the door whole.
-                (pyx/install-host-exchange!
+                (services/install-host-exchange!
                   (fn [frame extra]
                     (if (= (str "/v1/sessions/" sid "/tasks/t1") (get frame "route"))
                       (envelope 200 {"task" {"id" "t1" "session_id" sid "state" "done"
@@ -3918,7 +3919,7 @@ ext.tool(wait_large, activity=vis.activity.Activity(label='Wait large', show_sta
                            (:result (binding [extension/*current-environment* {:session-id sid
                                                                               :db-info store}]
                                      ((symbol-fn ext 'wait_large))))))
-               (finally (pyx/install-host-exchange! previous))))))))
+               (finally (services/install-host-exchange! previous))))))))
 
 (defdescribe
   extension-host-inventory-test
@@ -4022,7 +4023,7 @@ ext.tool(kw_mapping, tag='observation')
                            ;; The wire marks kwargs; a plain positional dict is never guessed.
                            (probe "g"
                                   (with-meta {"mode" "deep" "is_deep" true}
-                                    {:com.blockether.vis.internal.python.host/keyword-arguments
+                                    {:com.blockether.vis.internal.extension.callbacks/keyword-arguments
                                      true}))]
 
                        (expect (extension/envelope-success? result))
@@ -4201,7 +4202,7 @@ ext.keybinding('d', label='Deploy', group='Release')(_deploy)
                            run!
                            (:run-fn (first (:ext/keybindings (registered "deploy"))))]
 
-                       (pyx/add-notification-listener! ::notices #(swap! notices conj %))
+                       (services/add-notification-listener! ::notices #(swap! notices conj %))
                        (try (binding [extension/*current-environment*
                                       (assoc extension/*current-environment*
                                         :session-id sid)]
@@ -4213,7 +4214,7 @@ ext.keybinding('d', label='Deploy', group='Release')(_deploy)
                                          :level :success
                                          :extension "deploy"}]
                                        @notices))
-                            (finally (pyx/add-notification-listener! ::notices
+                            (finally (services/add-notification-listener! ::notices
                                                                      (fn [_]
                                                                        nil))))))))
   (it "lists the run binding without its function"
@@ -4258,7 +4259,7 @@ ext.keybinding('t', label='Toast', group='Release')(_toast)
               run!
               (:run-fn (first (:ext/keybindings (registered "toast"))))]
 
-          (pyx/add-notification-listener! ::toasts #(swap! notices conj %))
+          (services/add-notification-listener! ::toasts #(swap! notices conj %))
           (try (let [title (get (run! {:key "t" :group "Release" :channel :tui}) "title")]
                  (expect (str/includes? title "duration_ms must be an integer from 1000 to 60000"))
                  (expect (str/includes? title "scope=\"session\" needs a session")))
@@ -4271,7 +4272,7 @@ ext.keybinding('t', label='Toast', group='Release')(_toast)
                             :duration-ms 5000
                             :notice-id "deploy"}]
                           @notices))
-               (finally (pyx/add-notification-listener! ::toasts
+               (finally (services/add-notification-listener! ::toasts
                                                         (fn [_]
                                                           nil)))))))))
 
@@ -5260,7 +5261,7 @@ ext.hook(when='before', op=['nst.repl_start', 'nst/repl_start', 'nst.repl_strat'
           (:python-context (ep/create-python-context {} nil {:worker? true} nil))
 
           previous
-          @@#'pyx/host-exchange]
+          @@#'services/host-exchange]
 
       (expect (string? source))
       (write-ext! ext-dir "code_quality.py" source)
@@ -5336,7 +5337,7 @@ ext.hook(when='before', op=['nst.repl_start', 'nst/repl_start', 'nst.repl_strat'
               (check-activity "0 files checked · 1 finding" "could not check"))
             (finally (ep/dispose-python-context! ctx)
                      (pyx/reload-python-extensions! {:dirs []})
-                     (pyx/install-host-exchange! previous)
+                     (services/install-host-exchange! previous)
                      (ps/db-dispose-connection! store))))))))
 
 (defdescribe
@@ -12815,7 +12816,7 @@ def catalog_probe(names: list[str], signature: str):
                    #'pyx/slim-env
 
                    env-root
-                   #'pyx/env-root
+                   #'services/env-root
 
                    root
                    (workspace/normalize-root (System/getProperty "user.dir"))]

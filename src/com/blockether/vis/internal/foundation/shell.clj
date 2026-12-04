@@ -65,6 +65,7 @@
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.gateway.resources :as resources]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
@@ -2824,7 +2825,7 @@
   {:arglists '([] [command] [command opts])}
   [env & args]
   (let [[command opts] (if (and (= 1 (count args)) (opts-arg? (first args)))
-                         (if (::python-host/keyword-arguments (meta (first args)))
+                         (if (callbacks/keyword-arguments? (first args))
                            [nil (first args)]
                            [(first args) nil])
                          args)

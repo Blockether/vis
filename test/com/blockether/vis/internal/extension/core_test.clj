@@ -1068,7 +1068,7 @@
       ;; `cat(path, start=…, end=…)`: the door appends the MARKED kwargs dict, and
       ;; the parameters the leading args did not fill take it — the same slots an
       ;; all-keyword or all-positional call reaches.
-      (let [kw #(with-meta % {:com.blockether.vis.internal.python.host/keyword-arguments true})]
+      (let [kw #(with-meta % {:com.blockether.vis.internal.extension.callbacks/keyword-arguments true})]
         (expect (= ["data.yml" 1 35]
                    (folded->pos {:pos ["path"] :opt-pos ["start" "end"]}
                                 ["data.yml" (kw {"start" 1 "end" 35})])))

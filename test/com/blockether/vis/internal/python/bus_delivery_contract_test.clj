@@ -12,6 +12,7 @@
             [com.blockether.vis.internal.persistance.core :as ps]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.python.env :as ep]
+            [com.blockether.vis.internal.extension.services :as services]
             [com.blockether.vis.internal.python.extensions :as pyx]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.nio.file Files]
@@ -47,10 +48,10 @@
         (ps/db-create-connection! :memory)
 
         previous
-        @@#'pyx/host-exchange]
+        @@#'services/host-exchange]
 
     (wiring/install!)
-    (pyx/install-host-exchange! (#'gateway/host-exchange (#'gateway/app nil [])))
+    (services/install-host-exchange! (#'gateway/host-exchange (#'gateway/app nil [])))
     (try (spit (io/file dir "buscontract.py") (extension-source text))
          (pyx/reload-python-extensions! {:dirs [(str dir)]})
          (let [ext
@@ -87,7 +88,7 @@
                   (binding [extension/*current-environment* env]
                     (json/read-str (extension/invoke-symbol-wrapper ext symbol [] env))))
                 (finally (ep/dispose-python-context! ctx))))
-         (finally (pyx/install-host-exchange! previous)
+         (finally (services/install-host-exchange! previous)
                   (pyx/reload-python-extensions! {:dirs []})
                   (ps/db-dispose-connection! store)
                   (doseq [f (reverse (file-seq dir))]

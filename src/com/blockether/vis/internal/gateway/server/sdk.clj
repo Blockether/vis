@@ -15,7 +15,7 @@
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.persistance.core :as db]
-            [com.blockether.vis.internal.python.extensions :as py]
+            [com.blockether.vis.internal.extension.services :as services]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace])
@@ -147,7 +147,7 @@
   (with-caller "sdk_notification_request"
     (fn [_ {:keys [owner] :as caller} body]
       (let [sid (caller-session caller (get body "session"))]
-        (py/sdk-notify! owner (some-> sid str) body)
+        (services/dispatch! "notify" body {:owner owner :session-id (some-> sid str)})
         (http/json-response {})))))
 
 (defn bus-caller

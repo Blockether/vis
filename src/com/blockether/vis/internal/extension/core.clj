@@ -1462,7 +1462,7 @@
       (str alias "/" sym)
       (str sym))))
 
-(defn sym->py-name
+(defn sdk-tool-name
   "Clojure tool/binding symbol -> a Python-LEGAL global name. Purely mechanical:
    `/` and `-` fold to `_` (alias fold + kebab->snake); a trailing `!` (mutation
    marker) is dropped; a trailing `?` (predicate) becomes an `is_` prefix. So
@@ -1484,6 +1484,9 @@
             (str/replace "-" "_"))]
 
     (if pred? (str "is_" base) base)))
+
+(def ^{:arglists '([sym]) :doc (:doc (meta #'sdk-tool-name))}
+  sym->py-name sdk-tool-name)
 
 (defn- tool-op-keywords
   "Each operation name that an op hook can give for the tool `sym-entry` of `ext`:
@@ -2311,7 +2314,7 @@
         keywords?
         ;; Only the host door marks kwargs; a positional map stays data.
         (or (= 1 (count argv))
-            (:com.blockether.vis.internal.python.host/keyword-arguments (meta m)))]
+            (:com.blockether.vis.internal.extension.callbacks/keyword-arguments (meta m)))]
 
     (if (and (map? shape) keywords? (map? m) (seq m) (every? string? (keys m)))
       (let [leading

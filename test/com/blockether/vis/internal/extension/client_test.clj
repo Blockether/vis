@@ -9,8 +9,7 @@
             [com.blockether.vis.internal.gateway.server.instance :as instance]
             [com.blockether.vis.internal.gateway.server.views :as views]
             [com.blockether.vis.internal.gateway.state :as state]
-            [com.blockether.vis.internal.gateway.stdio :as stdio]
-            [com.blockether.vis.internal.python.host :as python-host])
+            [com.blockether.vis.internal.gateway.stdio :as stdio])
   (:import [java.io ByteArrayInputStream]
            [java.nio.charset StandardCharsets]
            [java.util UUID]))
@@ -92,7 +91,7 @@
                            (future ((invoke-fn entries)
                                      {"positional" 7}
                                      (with-meta {"flag" true}
-                                       {::python-host/keyword-arguments true})))
+                                       {:com.blockether.vis.internal.extension.callbacks/keyword-arguments true})))
 
                            call
                            (await-call sid)]
