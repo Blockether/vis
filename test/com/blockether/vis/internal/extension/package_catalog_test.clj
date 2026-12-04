@@ -121,8 +121,7 @@
 
             (let [installed (runtime/install! babashka/adapter {:archive archive})]
                 (#'protocol-test/stage-runtime! dir (io/file installed "bb")))
-            (with-redefs [python-extensions/ensure-python-extensions-loaded! python!
-                          python-extensions/install-package! python!]
+            (with-redefs [python-extensions/ensure-python-extensions-loaded! python!]
 
               (install-package! dir package)
               (install-package! dir bb-only)

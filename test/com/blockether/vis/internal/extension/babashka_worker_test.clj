@@ -352,9 +352,7 @@
 
             ;; Babashka reports no source paths if :paths is absent.
             (spit (io/file *package* "babashka/bb.edn") "{}")
-            (with-redefs [python-extensions/install-package!
-                          (fn [& _] (throw (AssertionError. "Unexpected Python call")))]
-              (install-fixture! *package* store))
+            (install-fixture! *package* store)
             (expect (Files/isSymbolicLink (.toPath current)))
             (expect (.isFile (io/file current "prepared.json")))
             (let [entry (register! {:package-root current})]

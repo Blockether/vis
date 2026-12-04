@@ -8,7 +8,6 @@
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.worker-protocol-test :as protocol-test]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.python.extensions :as python]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -92,8 +91,7 @@
         (fn [directory]
           (let [source (copy-greeter! (io/file directory "source"))
                 target (io/file directory "extensions")]
-            (with-redefs [packages/descriptor (constantly {"roles" ["extension"]})
-                          python/install-package! (fn [& _] (throw (AssertionError. "Unexpected Python call")))]
+            (with-redefs [packages/descriptor (constantly {"roles" ["extension"]})]
               (io/delete-file (io/file source "babashka/src/vis_greeter/core.clj"))
               (expect (str/includes? (message #(install/install! (request source target))) "no babashka entry"))
               (edit-contract! source #(update % "implementations" dissoc "babashka"))
@@ -101,8 +99,7 @@
               (expect (not (.exists target))))))))
   (it "requires the extension role even for the default session runtime"
       (with-redefs [runtime/descriptors (runtimes "python")
-                    packages/descriptor (constantly {"roles" ["session"]})
-                    python/install-package! (fn [& _] (throw (AssertionError. "Unexpected legacy call")))]
+                    packages/descriptor (constantly {"roles" ["session"]})]
         (expect (str/includes? (message #(install/install! {:source "absent" :runtime "python" :trust true}))
                                "not available for extensions"))))
   (when-let [archive (runtime-fixture/pinned-archive "babashka")]
@@ -143,17 +140,16 @@
               (spit (io/file source "shared/message.txt") "Shared message.")
               (spit (io/file source "babashka/bb.edn") "{:paths [\"src\" \"../shared\"]}")
               (binding [runtime/*adapters* (atom {"babashka" adapter})]
-                (with-redefs [python/install-package! (fn [& _] (throw (AssertionError. "Unexpected Python call")))]
-                  (expect (= "1.0.0" (get (install/install! (request source target)) "version")))
-                  (expect (= expected-ignore (slurp ignore)))
-                  (expect (Files/isSymbolicLink pointer))
-                  (expect (not (.exists (io/file scope "current/extension.py"))))
-                  (expect (= "Shared message." (slurp (io/file scope "current/shared/message.txt"))))
-                  (expect (= {"classpath" [{"root" "snapshot" "path" "babashka/src"}
-                                           {"root" "snapshot" "path" "shared"}]}
-                             (json/read-json (slurp (io/file scope "current/prepared.json")))))
-                  (expect (= (mapv #(.getCanonicalPath (io/file scope "current" %)) ["babashka/src" "shared"])
-                             (json/read-json (slurp (io/file scope "current/classpath.json"))))))
+                (expect (= "1.0.0" (get (install/install! (request source target)) "version")))
+                (expect (= expected-ignore (slurp ignore)))
+                (expect (Files/isSymbolicLink pointer))
+                (expect (not (.exists (io/file scope "current/extension.py"))))
+                (expect (= "Shared message." (slurp (io/file scope "current/shared/message.txt"))))
+                (expect (= {"classpath" [{"root" "snapshot" "path" "babashka/src"}
+                                         {"root" "snapshot" "path" "shared"}]}
+                           (json/read-json (slurp (io/file scope "current/prepared.json")))))
+                (expect (= (mapv #(.getCanonicalPath (io/file scope "current" %)) ["babashka/src" "shared"])
+                           (json/read-json (slurp (io/file scope "current/classpath.json")))))
                 (edit-contract! source #(assoc % "version" "1.1.0"))
                 (let [tool! packages/tool!]
                   (with-redefs [packages/tool! (fn [id op request options]

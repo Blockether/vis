@@ -1,4 +1,4 @@
-{:total 7879
+{:total 7829
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -671,12 +671,12 @@
   "test/com/blockether/vis/internal/docs/core_test.clj" 5
   "test/com/blockether/vis/internal/docs/corpus_test.clj" 2
   "test/com/blockether/vis/internal/doctor_test.clj" 6
-  "test/com/blockether/vis/internal/extension/babashka_worker_test.clj" 58
+  "test/com/blockether/vis/internal/extension/babashka_worker_test.clj" 56
   "test/com/blockether/vis/internal/extension/client_test.clj" 3
   "test/com/blockether/vis/internal/extension/core_test.clj" 18
   "test/com/blockether/vis/internal/extension/implementation_test.clj" 2
-  "test/com/blockether/vis/internal/extension/install_test.clj" 92
-  "test/com/blockether/vis/internal/extension/package_catalog_test.clj" 38
+  "test/com/blockether/vis/internal/extension/install_test.clj" 85
+  "test/com/blockether/vis/internal/extension/package_catalog_test.clj" 36
   "test/com/blockether/vis/internal/extension/services_test.clj" 2
   "test/com/blockether/vis/internal/extension/worker_package_test.clj" 1
   "test/com/blockether/vis/internal/extension/worker_protocol_test.clj" 16
@@ -711,7 +711,7 @@
   "test/com/blockether/vis/internal/loop/trajectory_test.clj" 1
   "test/com/blockether/vis/internal/loop_initialization_test.clj" 19
   "test/com/blockether/vis/internal/loop_test.clj" 214
-  "test/com/blockether/vis/internal/main_test.clj" 79
+  "test/com/blockether/vis/internal/main_test.clj" 56
   "test/com/blockether/vis/internal/paths_test.clj" 7
   "test/com/blockether/vis/internal/persistance/codec_test.clj" 1
   "test/com/blockether/vis/internal/persistance/core_test.clj" 2
@@ -730,7 +730,7 @@
   "test/com/blockether/vis/internal/python/editable_test.clj" 39
   "test/com/blockether/vis/internal/python/env_form_eval_test.clj" 64
   "test/com/blockether/vis/internal/python/env_test.clj" 235
-  "test/com/blockether/vis/internal/python/extension_center_test.clj" 39
+  "test/com/blockether/vis/internal/python/extension_center_test.clj" 23
   "test/com/blockether/vis/internal/python/extension_reload_test.clj" 15
   "test/com/blockether/vis/internal/python/extension_tools_test.clj" 5
   "test/com/blockether/vis/internal/python/extensions_invariant_test.clj" 6

@@ -1,5 +1,5 @@
 (ns com.blockether.vis.internal.python.extension-center-test
-  "SDK source installer -> uv -> trusted worker -> source reload.
+  "Legacy package sync, dependency preparation, and source reload.
    All storage and dependency indexes are test-owned. No live gateway or PyPI."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
@@ -9,7 +9,7 @@
             [com.blockether.vis.internal.python.extensions-test :as fixtures]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [lazytest.core :refer [defdescribe expect it throws?]])
+            [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io ByteArrayOutputStream]
            [java.net InetSocketAddress]
            [java.nio.charset StandardCharsets]
@@ -137,8 +137,6 @@
                         (.close exchange)))))
               (.start index)
               (try
-                ;; The installer executes Git in its trusted interpreter, not the model sandbox.
-                (expect (str/starts-with? (#'pyx/package-call "_git('version')") "git version"))
                 (spit (io/file source "pyproject.toml")
                       (str "[project]\nname='vis-center-greeter'\nversion='1.0.0'\n"
                            "description='End-to-end greeting tools'\nrequires-python='>=3.11'\n"
@@ -152,12 +150,10 @@
                 (.mkdirs (io/file source "src"))
                 (spit (io/file source "src/center_logic.py") code)
                 (when-not declarative?
-                  (expect (= "source"
-                             (get (pyx/install-package! (str repository)
-                                                        {:trust true
-                                                         :subdirectory "plugins/greeting"
-                                                         :directory (first (:dirs opts))})
-                                  "mode"))))
+                  (let [current (io/file (first (:dirs opts)) "vis-center-greeter/current")]
+                    (io/make-parents current)
+                    (Files/createSymbolicLink (.toPath current) (.toPath source)
+                                              (make-array FileAttribute 0))))
                 (spit
                   (io/file ext-dir "vis.yml")
                   "extensions:
@@ -243,251 +239,16 @@
                     (expect (= 43 (invoke)))))
                 (finally (config/invalidate-config-cache!) (.stop index 0)))))))))))
 
-(defdescribe
-  approved-release-lifecycle-crosses-the-embedded-host
-  (it
-    "approved release lifecycle crosses the embedded host"
-    (#'fixtures/with-shared-packages
-     (fn [packages]
-       (#'fixtures/with-fresh-loaded
-        {}
-        (fn [_ {:keys [ext-dir]}]
-          (let
-            [directory
-             (str (io/file ext-dir "extensions"))
-
-             invoke
-             #'pyx/package-call
-
-             setup
-             (str
-               "def _catalog(repository, folder):\n"
-               "    return {'releases': [{'repository_url': repository, 'subdirectory': folder,"
-               " 'name': 'vis-release-fixture', 'version': version, 'revision': digit * 40,"
-               " 'release_tag': 'v' + version} for version, digit in [('1.0.0', 'a'), ('1.1.0', 'b')]]}\n"
-               "def _checkout(repository, directory, revision):\n"
-               "    selected = directory / 'plugins' / 'greeting'\n"
-               "    selected.mkdir(parents=True)\n"
-               "    version = '1.0.0' if revision == 'a' * 40 else '1.1.0'\n"
-               "    (selected / 'extension.py').write_text("
-               (#'pyx/python-string-literal
-                "from blockether import vis\nVERSION = SELECTED_VERSION\ndef current_version():\n    \"Return the active release.\"\n    return VERSION\next = vis.Extension(name='vis-release-fixture', description='Release fixture', alias='release')\next.tool(current_version, activity=vis.activity.Activity(label='Read active release', show_start=False))\n")
-               ".replace('SELECTED_VERSION', repr(version)))\n"
-               "    (selected / 'pyproject.toml').write_text("
-               "'[project]\\nname=\"vis-release-fixture\"\\nversion=\"' + version + '\"\\n'"
-               " + 'description=\"Release fixture\"\\nrequires-python=\">=3.11\"\\n'"
-               " + 'dependencies=[\"vis-agent>=0.1.0\"]\\n[tool.vis]\\ncategory=\"tools\"\\n')\n"
-               "    return revision\n"
-               "def _count_download(repository, folder):\n" "    return None\n")
-
-             package-call
-             @invoke
-
-             options
-             {:directory directory :trust true :version "1.0.0" :subdirectory "plugins/greeting"}
-
-             active-version
-             #(:result ((#'fixtures/symbol-fn
-                         (#'fixtures/registered "vis-release-fixture")
-                         'current_version)))
-
-             reload-release
-             (fn []
-               (let [result (pyx/reload-python-extensions! {:dirs [directory]})]
-                 (expect (= 0 (:failed result))
-                         (pr-str {:result result :failures (pyx/load-failures)}))))]
-
-            (with-redefs-fn {invoke (fn [expression]
-                                      (package-call (str "exec(" (#'pyx/python-string-literal setup)
-                                                         ", install.__globals__) or " expression)))
-                             ;; The preceding test covers real uv. Here only dependency preparation
-                             ;; and remote transport are replaced; discovery and trusted workers are real.
-                             #'python-runtime/ensure-project! (constantly packages)}
-              (fn []
-                (expect (= "1.0.0"
-                           (get (pyx/install-package! "example/extensions" options) "version")))
-                (reload-release)
-                (expect (= "1.0.0" (active-version)))
-                ;; Issue #444: sync --prune in another process keeps a snapshot that this one loaded.
-                (expect (= :held
-                           (paths/claim-state (io/file directory "vis-release-fixture" "1.0.0"))))
-                (let [status (pyx/package-versions "Example/Extensions" {:directory directory})]
-                  (expect (= "1.0.0" (get status "installed")))
-                  (expect (= "1.1.0" (get status "latest")))
-                  (expect (true? (get status "update_available"))))
-                (expect (= "1.1.0"
-                           (get (pyx/update-package! "example/extensions" (dissoc options :version))
-                                "version")))
-                (expect (= "1.0.0" (active-version)) "Installed code changes only after reload")
-                (reload-release)
-                (expect (= "1.1.0" (active-version)))
-                (expect (= "1.0.0"
-                           (get (pyx/rollback-package! "example/extensions"
-                                                       (dissoc options :version))
-                                "version")))
-                (expect (= "1.1.0" (active-version)))
-                (reload-release)
-                (expect (= "1.0.0" (active-version)))
-                (expect (= #{"1.0.0" "1.1.0" "current"}
-                           (set (.list (io/file directory "vis-release-fixture")))))
-                (expect (.isFile (io/file directory "vis-release-fixture" "1.0.0" "receipt.json")))
-                (expect
-                  (.isFile
-                    (io/file directory "vis-release-fixture" "current" "extension.py"))))))))))))
-
-(defdescribe
-  explicit-update-keeps-a-machine-pin
-  (it
-    "moves a state.yml pin and names a hand-written pin that sync restores (#526)"
-    (let [home
-          (.toFile (Files/createTempDirectory "vis-pin" (make-array FileAttribute 0)))
-
-          global
-          (doto (io/file home "global") .mkdirs)
-
-          extensions
-          (io/file global "extensions")
-
-          state
-          (io/file global "state.yml")
-
-          selected
-          (fn [name]
-            {"name" name "version" "0.2.0" "revision" (apply str (repeat 40 "b")) "next" "Done."})]
-
-      (spit state
-            "extensions:\n  vis-saved:\n    source: https://github.com/example/saved\n    version: 0.1.40\n")
-      (spit (io/file global "config.yml")
-            "extensions:\n  vis-written:\n    source: https://github.com/example/written\n    version: 0.1.0\n")
-      (with-redefs [workspace/cwd (constantly (str home))
-                    config/config-dir (constantly (str global))
-                    config/global-extensions-dir (constantly extensions)]
-        (with-redefs-fn {#'pyx/package-operation (fn [_ {:keys [source]}] (selected source))}
-          (fn []
-            (expect (= "Done." (get (pyx/update-package! "vis-saved" {:directory (str extensions)}) "next")))
-            (expect (= "0.2.0"
-                       (get-in (first (filter #(= "global" (:scope %)) (config/extension-package-scopes)))
-                               [:packages "vis-saved" "version"])))
-            (expect (str/includes? (get (pyx/rollback-package! "vis-written" {:directory (str extensions)})
-                                        "next")
-                                   "pins version 0.1.0, so the next extension sync restores it"))
-            (expect (str/includes? (slurp (io/file global "config.yml")) "version: 0.1.0")
-                    "A hand-written pin stays as the person wrote it")))))))
-
-(defdescribe runtime-local-python-package-operations
-  (it "can change the Python pointer without editing a shared declaration"
-      (let [operations (atom [])
-            selected {"name" "vis-greeter" "version" "1.1.0"}]
-        (with-redefs-fn {#'pyx/package-operation (fn [op options] (swap! operations conj [op options]) selected)
-                         #'pyx/follow-declared-pin! (fn [& _] (throw (AssertionError. "Shared pin must not change")))}
-          (fn []
-            (doseq [operation [pyx/update-package! pyx/rollback-package!]]
-              (expect (= selected (operation "example/greeter" {:directory "extensions" :no-pin-write true}))))
-            (expect (= ["update" "rollback"] (mapv first @operations)))
-            (expect (not-any? #(contains? (second %) :no-pin-write) @operations))))))
-  (it "removes a Python installation through the real SDK bridge"
-      (#'fixtures/with-shared-packages
-       (fn [_]
-         (let [directory (.toFile (Files/createTempDirectory "vis-python-remove" (make-array FileAttribute 0)))
-               source (io/file "apps/vis-docs/examples/vis-greeter")
-               options {:directory (str directory) :trust true}
-               result (pyx/install-package! (.getCanonicalPath source) options)
-               current (.toPath (io/file directory "vis-greeter" "current"))]
-           (expect (= "# Installed packages and private installer state.\n/*/\n/.*\n"
-                      (slurp (io/file directory ".gitignore"))))
-           (expect (Files/isSymbolicLink current))
-           (expect (= (get result "version") (get (pyx/remove-package! "vis-greeter" options) "version")))
-           (expect (not (Files/isSymbolicLink current)))
-           (expect (.isFile (io/file (get result "path") "extension.py")))))))
-  (it "refuses an invalid descriptor through the real SDK bridge"
-      (#'fixtures/with-shared-packages
-       (fn [_]
-         (let [directory (.toFile (Files/createTempDirectory "vis-python-invalid" (make-array FileAttribute 0)))
-               source (.toFile (Files/createTempDirectory "vis-python-source" (make-array FileAttribute 0)))
-               greeter (io/file "apps/vis-docs/examples/vis-greeter")]
-           (doseq [file ["pyproject.toml" "extension.py"]]
-             (io/copy (io/file greeter file) (io/file source file)))
-           (spit (io/file source "vis-extension.json")
-                 (str/replace-first (slurp (io/file greeter "vis-extension.json"))
-                                    "\"category\"" "\"kind\""))
-           (expect (str/includes?
-                     (try (pyx/install-package! (.getCanonicalPath source) {:directory (str directory) :trust true})
-                          (catch Exception error (.getMessage error)))
-                     "Invalid vis-extension.json: / - missing required property \"category\" (required)")))))))
-
-(defdescribe
-  install-save-project-and-sync-roundtrip
-  (it
-    "install save project and sync roundtrip"
-    (#'fixtures/with-shared-packages
-     (fn [_]
-       (#'fixtures/with-fresh-loaded
-        {}
-        (fn [_ {:keys [ext-dir]}]
-          (let [source
-                (doto (io/file ext-dir "source") .mkdirs)
-
-                directory
-                (str (io/file ext-dir ".vis/extensions"))
-
-                yaml
-                (io/file ext-dir "vis.yml")]
-
-            (spit (io/file source "pyproject.toml")
-                  (str "[project]\nname='vis-saved-fixture'\nversion='1.0.0'\n"
-                       "description='Saved extension fixture'\nrequires-python='>=3.11'\n"
-                       "dependencies=['vis-agent>=0.1.0']\n[tool.vis]\ncategory='tools'\n"))
-            (spit (io/file source "extension.py") "# Source admission must not import this file.\n")
-            (spit yaml "# Keep project notes.\nextensions: {}\n")
-            (with-redefs [workspace/cwd
-                          (constantly (str ext-dir))
-
-                          config/config-dir
-                          (constantly (str (io/file ext-dir "global")))
-
-                          config/global-extensions-dir
-                          (constantly (io/file ext-dir "global/extensions"))
-
-                          python-runtime/ensure-project!
-                          identity]
-
-              (expect (throws? Exception
-                               #(pyx/install-package!
-                                  (str source)
-                                  {:save true :project true :directory directory})))
-              (expect (= "# Keep project notes.\nextensions: {}\n" (slurp yaml)))
-              (with-redefs [config/save-extension-declaration!
-                            (fn [& _]
-                              (throw (ex-info "Fixture save failure" {})))]
-                (expect (= "Fixture save failure"
-                           (try (pyx/install-package!
-                                  (str source)
-                                  {:trust true :save true :project true :directory directory})
-                                nil
-                                (catch Exception error (.getMessage error))))))
-              (expect (not (.exists (io/file directory "vis-saved-fixture" "current")))
-                      "A failed config write removes only the newly admitted link")
-              (expect (= "# Keep project notes.\nextensions: {}\n" (slurp yaml)))
-              (let [manual (pyx/install-package! (str source)
-                                                 {:trust true :project true :directory directory})]
-                (expect (nil? (get manual "saved_config")))
-                (expect (= "# Keep project notes.\nextensions: {}\n" (slurp yaml))))
-              (let [result
-                    (pyx/install-package!
-                      (str source)
-                      {:trust true :save true :project true :directory directory})
-
-                    project
-                    (first (filter #(= "project" (:scope %)) (config/extension-package-scopes)))]
-
-                (expect (= (str yaml) (get result "saved_config")))
-                (expect (nil? (get result "save_state")) "Rollback internals stay inside the host")
-                (expect (str/includes? (slurp yaml) "# Keep project notes."))
-                (expect (= (.getCanonicalPath source)
-                           (get-in project [:packages "vis-saved-fixture" "source"])))
-                (expect (= ["cached"]
-                           (mapv #(get % "status")
-                                 (pyx/sync-packages! {:trust true :project true})))))))))))))
+(defdescribe retains-the-claim-for-a-loaded-release
+  (it "keeps a claim on a loaded release so prune cannot remove it (#444)"
+      (let [directory (#'fixtures/temp-dir)
+            snapshot (doto (io/file directory "vis-release-fixture" "1.0.0") .mkdirs)
+            current (io/file directory "vis-release-fixture" "current")]
+        (spit (io/file snapshot "receipt.json") "{}")
+        (Files/createSymbolicLink (.toPath current) (.getFileName (.toPath snapshot))
+                                  (make-array FileAttribute 0))
+        (#'pyx/claim-package-snapshot! current)
+        (expect (= :held (paths/claim-state snapshot))))))
 
 (defdescribe
   sync-reports-removed-declaration-as-orphaned
@@ -520,7 +281,10 @@
                        "description='Orphan extension fixture'\nrequires-python='>=3.11'\n"
                        "dependencies=['vis-agent>=0.1.0']\n[tool.vis]\ncategory='tools'\n"))
             (spit (io/file source "extension.py") "# Source admission must not import this file.\n")
-            (spit yaml "extensions: {}\n")
+             (spit yaml "extensions:
+  vis-orphan-fixture:
+    source: ./source
+")
             (with-redefs [workspace/cwd
                           (constantly (str ext-dir))
 
@@ -533,9 +297,7 @@
                           python-runtime/ensure-project!
                           identity]
 
-              (pyx/install-package! (str source)
-                                    {:trust true :save true :project true :directory directory})
-              (expect (= ["cached"] (statuses {:trust true :project true})))
+               (expect (= ["installed"] (statuses {:trust true :project true})))
               (spit yaml "extensions: {}\n")
               (expect (= ["orphaned"] (statuses {:trust true :project true}))
                       "Removing a declaration reports the installed package without --prune")
@@ -568,9 +330,6 @@
           (let [source
                 (doto (io/file ext-dir "source") .mkdirs)
 
-                directory
-                (str (io/file ext-dir ".vis/extensions"))
-
                 checked
                 (atom [])]
 
@@ -582,7 +341,10 @@
                   (str "from blockether import vis\n"
                        "def ping():\n    \"Answer a fixed reply.\"\n    return 'pong'\n"
                        "ext = vis.Extension(name='vis-once-fixture', description='Single preparation fixture', alias='once')\next.tool(ping, activity=vis.activity.Activity(label='Ping fixture', show_start=False))\n"))
-            (spit (io/file ext-dir "vis.yml") "extensions: {}\n")
+             (spit (io/file ext-dir "vis.yml") "extensions:
+  vis-once-fixture:
+    source: ./source
+")
             (with-redefs [workspace/cwd
                           (constantly (str ext-dir))
 
@@ -597,8 +359,7 @@
                             (swap! checked conj (.getCanonicalPath (io/file project)))
                             packages)]
 
-              (pyx/install-package! (str source)
-                                    {:trust true :save true :project true :directory directory})
+               (expect (= ["installed"] (mapv #(get % "status") (pyx/sync-packages! {:trust true :project true}))))
               (reset! checked [])
               (let [result (pyx/prepare-project! (str ext-dir))]
                 (expect (zero? (:failed result)) (pr-str result)))

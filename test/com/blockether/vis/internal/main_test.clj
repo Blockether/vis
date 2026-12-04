@@ -409,7 +409,9 @@
                (apply str (repeat 40 "a"))] :project true "plugins/greeting"
               (apply str (repeat 40 "a"))]]]
       (let [calls (atom [])]
-        (with-redefs [config/effective-runtime (constantly "python")
+        (with-redefs [config/effective-runtime (constantly "toy-extension")
+                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      extension-install/check-runtime! (constantly nil)
                       extension-install/install!
                       (fn [opts]
                         (swap! calls conj opts)
@@ -420,7 +422,7 @@
         (let [args (first @calls)]
           (expect (= 1 (count @calls)))
           (expect (= "./vis-greeter" (:source args)))
-          (expect (= "python" (:runtime args)))
+          (expect (= "toy-extension" (:runtime args)))
           (expect (= trusted (boolean (:trust args))))
           (expect (= folder (:subdirectory args)))
           (expect (= revision (:revision args)))
@@ -442,7 +444,9 @@
     "passes explicit save intent and scope without changing ordinary installation"
     (doseq [scope [nil "--project" "--global"]]
       (let [calls (atom [])]
-        (with-redefs [config/effective-runtime (constantly "python")
+        (with-redefs [config/effective-runtime (constantly "toy-extension")
+                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      extension-install/check-runtime! (constantly nil)
                       extension-install/install!
                       (fn [opts]
                         (swap! calls conj opts)
@@ -472,7 +476,9 @@
         (expect (= ["Installed example/extensions@1.2.0 (github). /reload"] @lines))))
   (it "passes version selection to install without losing the project scope"
       (let [calls (atom [])]
-        (with-redefs [config/effective-runtime (constantly "python")
+        (with-redefs [config/effective-runtime (constantly "toy-extension")
+                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      extension-install/check-runtime! (constantly nil)
                       extension-install/install!
                       (fn [opts]
                         (swap! calls conj opts)
@@ -486,8 +492,12 @@
   (it "dispatches approved version discovery with installed and update information"
       (let [lines (atom [])]
         (with-redefs [commandline/stdout! #(swap! lines conj %)
-                      python-extensions/package-versions
-                      (fn [source options]
+                      config/effective-runtime (constantly "toy-extension")
+                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      extension-install/check-runtime! (constantly nil)
+                      extension-install/versions
+                      (fn [id source options]
+                        (expect (= "toy-extension" id))
                         (expect (= "example/extensions" source))
                         (expect (= "plugins/greeting" (:subdirectory options)))
                         {"installed" "1.0.0"
@@ -503,37 +513,45 @@
   (it "passes explicit trust, version and project to lifecycle operations"
       (doseq [command ["update" "rollback"]]
         (let [calls (atom [])
-              operation (fn [name options]
-                          (swap! calls conj [name options])
-                          {"name" name "version" "1.2.0" "mode" "github" "next" "/reload"})]
-
-          (with-redefs [python-extensions/update-package! operation
-                        python-extensions/rollback-package! operation]
-
+              directory (fs/file "fixture-extensions")
+              operation (fn [id action source options]
+                          (swap! calls conj [id action source options])
+                          {"name" source "version" "1.2.0" "mode" "github" "next" "/reload"})]
+          (with-redefs [config/effective-runtime (constantly "toy-extension")
+                        runtime-activation/activate-boot-catalog! (constantly nil)
+                        extension-install/check-runtime! (constantly nil)
+                        extension-install/directory (fn [scope]
+                                                      (expect (= :project scope))
+                                                      directory)
+                        extension-install/change! operation]
             (with-out-str (commandline/dispatch!
                             (#'main/root-command)
                             ["vis-agent" "extension" command "example/extensions" "--trust"
                              "--version" "1.2.0" "--project" "--subdirectory" "plugins/greeting"])))
-          (expect (= [["example/extensions"
+          (expect (= [["toy-extension" (keyword command) "example/extensions"
                        {:trust true
                         :version "1.2.0"
                         :subdirectory "plugins/greeting"
-                        :no-pin-write true
-                        :directory (str (System/getProperty "user.dir") "/.vis/extensions")}]]
+                        :scope :project
+                        :directory directory}]]
                      @calls))))))
 
-(defdescribe extension-python-remove-command-test
-  (it "removes the selected Python pointer without calling Babashka"
-      (let [calls (atom [])]
-        (with-redefs [config/effective-runtime (constantly "python")
-                      extension-install/remove! (fn [& _] (throw (AssertionError. "Wrong runtime")))
-                      python-extensions/remove-package!
-                      (fn [name opts]
-                        (swap! calls conj [name (str (:directory opts))])
-                        {"name" name "version" "1.0.0" "mode" "source"})]
+(defdescribe extension-remove-command-test
+  (it "removes the selected runtime's project pointer"
+      (let [calls (atom [])
+            directory (fs/file "fixture-extensions")]
+        (with-redefs [config/effective-runtime (constantly "toy-extension")
+                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      extension-install/check-runtime! (constantly nil)
+                      extension-install/directory (fn [scope]
+                                                    (expect (= :project scope))
+                                                    directory)
+                      extension-install/remove! (fn [id name target]
+                                                  (swap! calls conj [id name target])
+                                                  {"name" name "version" "1.0.0" "mode" "source"})]
           (with-out-str (commandline/dispatch! (#'main/root-command)
                                                ["vis-agent" "extension" "remove" "vis-greeter" "--project"])))
-        (expect (= [["vis-greeter" (str (System/getProperty "user.dir") "/.vis/extensions")]] @calls)))))
+        (expect (= [["toy-extension" "vis-greeter" directory]] @calls)))))
 
 (defdescribe extension-package-commands-test
   (it "routes every package command to the selected runtime without invoking Python"
@@ -554,10 +572,6 @@
                       extension-install/remove! (record! :remove result)
                       extension-install/sync! (record! :sync [])
                       python-extensions/load-python-extensions! unexpected
-                      python-extensions/remove-package! unexpected
-                      python-extensions/update-package! unexpected
-                      python-extensions/rollback-package! unexpected
-                      python-extensions/package-versions unexpected
                       python-extensions/sync-packages! unexpected]
           (run! "install" "./vis-greeter" "--trust" "--save" "--project")
           (run! "list")
@@ -585,24 +599,30 @@
   extension-sync-command-test
   (it "preserves explicit trust, scope, cache refresh and removal intent"
       (let [calls (atom [])]
-        (with-redefs [python-extensions/sync-packages! (fn [options]
-                                                         (swap! calls conj options)
-                                                         [])]
+        (with-redefs [config/effective-runtime (constantly "toy-extension")
+                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      extension-install/check-runtime! (constantly nil)
+                      extension-install/sync! (fn [id options]
+                                                (swap! calls conj [id options])
+                                                [])]
           (with-out-str (commandline/dispatch! (#'main/root-command)
                                                ["vis-agent" "extension" "sync" "--trust" "--project"
                                                 "--refresh" "--prune" "--dry-run"])))
-        (expect (= [{:trust true :project true :global nil :refresh true :prune true :dry-run true}]
-                   @calls))))
+        (expect (= [["toy-extension" {:trust true :project true :global nil
+                                       :refresh true :prune true :dry-run true}]] @calls))))
   (it "does not report a partially failed sync as success"
-      (with-redefs [python-extensions/sync-packages! (constantly [{"scope" "project"
-                                                                   "name" "fixture"
-                                                                   "status" "failed"
-                                                                   "error" "Fixture failure"}])]
+      (with-redefs [config/effective-runtime (constantly "toy-extension")
+                    runtime-activation/activate-boot-catalog! (constantly nil)
+                    extension-install/check-runtime! (constantly nil)
+                    extension-install/sync! (constantly [{"scope" "project"
+                                                        "name" "fixture"
+                                                        "status" "failed"
+                                                        "error" "Fixture failure"}])]
         (expect (try (with-out-str (commandline/dispatch! (#'main/root-command)
-                                                          ["vis-agent" "extension" "sync"
-                                                           "--trust"]))
+                                                          ["vis-agent" "extension" "sync" "--trust"]))
                      false
-                     (catch clojure.lang.ExceptionInfo _ true))))))
+                     (catch clojure.lang.ExceptionInfo error
+                       (= {:vis/user-error true :failed 1} (ex-data error))))))))
 
 (defdescribe
   parse-run-args-test
@@ -1664,18 +1684,11 @@
       (expect (= {:err ["vis-agent: --days expects a whole number, got: abc"] :exit 2}
                  (cli-error #(commandline/parse-args [{:name "days" :kind :flag :type :int}]
                                                      ["--days" "abc"])))))
-  (it "gives the reason of an extension package refusal without the Python class"
-      (expect (= {:err ["vis-agent: No approved releases for example/missing"] :exit 2}
-                 (cli-error
-                   #(with-redefs-fn
-                      {#'python-extensions/package-call
-                       (fn [_]
-                         (throw (ex-info
-                                  "ValueError: No approved releases for example/missing"
-                                  {:type
-                                   :com.blockether.vis.internal.python.extensions/python-raised})))}
-                      (fn []
-                        (python-extensions/package-versions "example/missing" {})))))))
+  (it "gives the reason of an extension package refusal"
+      (expect (= {:err ["vis-agent: Use a GitHub owner/repository or Extension Center listing."] :exit 2}
+                 (cli-error #(with-redefs [runtime-packages/descriptor (constantly {"roles" ["extension"]})]
+                               (extension-install/versions "toy-extension" "fixture"
+                                                           {:directory (fs/file ".")}))))))
   (it
     "gives the gateway's reason for a refused speech request"
     (expect
