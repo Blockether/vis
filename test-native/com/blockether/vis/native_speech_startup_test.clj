@@ -73,7 +73,8 @@
    it registers. A client that starts in that gap finds no gateway for its DB and starts
    a detached one, which keeps writing into `home` after the test kills its own tree."
   [^File home]
-  (boolean (some #(str/ends-with? (.getName ^File %) ".edn")
+  (boolean (some #(let [name (.getName ^File %)]
+                    (and (str/ends-with? name ".json") (not (str/ends-with? name ".boot.json"))))
                  (.listFiles (io/file home ".vis" "gateway" "registry")))))
 
 (defn- with-native-gateway
