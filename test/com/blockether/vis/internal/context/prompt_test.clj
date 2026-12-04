@@ -8,6 +8,7 @@
             [com.blockether.vis.internal.context.agents :as agents]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.context.prompt :as prompt]
+            [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.python-surface :as python-surface]
             [com.blockether.vis.internal.paths :as paths]
@@ -234,14 +235,14 @@
                      (reduce + 0 (map :tokens rows))))
           (expect (= {:label "Main AGENTS.md" :path "/work/AGENTS.md"}
                      (select-keys (row "Main AGENTS.md") [:label :path])))
-          (doseq [label ["Vis core system prompt" "Main AGENTS.md" "Built-in tools and rules"
+          (doseq [label ["Common rules" "Runtime rules" "Main AGENTS.md" "Built-in tools and rules"
                          "Extension: demo" "Sandbox and Python runtime"
                          "Session and environment context" "Conversation and tool results"
                          "Tool declarations"]]
             (expect (pos? (long (:tokens (row label) 0)))))
           ;; What is left over is message framing, not the aggregate #268 reported.
           (expect (< (long (:tokens (row "System instructions") 0))
-                     (long (:tokens (row "Vis core system prompt")))))
+                     (long (:tokens (row "Runtime rules")))))
           (expect (not (str/includes? (pr-str health) "house rule"))))))))
 
 (defdescribe
@@ -522,9 +523,37 @@
 
         (doseq [ch [:web nil]]
           (expect (= text (text-for ch)) (str ch)))
-        (expect (= cli (str/replace text (var-get #'python-surface/PROGRESS_NOTE_RULES) "")))
-        (doseq [rule ["Before a long step" "write one sentence for the user"]]
-          (expect (not (str/includes? cli rule)) rule)))))
+        (let [rule "- Long step or changed plan -> one sentence for the user.\n"]
+          (expect (str/includes? text rule))
+          (expect (not (str/includes? cli rule)))
+          (expect (= cli (str/replace text rule "")))))))
+
+(defn- core-prompt-parts
+  [environment interactive?]
+  (->> (get (prompt/prompt-map environment {:interactive? interactive?}) "messages")
+       (some #(when (= "system-prompt" (get % "tag")) (get % "parts")))))
+
+(defdescribe system-prompt-owners-test
+  (it "sends the same common rules for both runtimes without naming either runtime or tool"
+      (doseq [interactive? [true false]]
+        (let [python (core-prompt-parts {} interactive?)
+              babashka (core-prompt-parts {:runtime-id "babashka" :runtime/adapter babashka/adapter} interactive?)
+              common (fn [parts]
+                       (some #(when (and (= "vis" (get % "owner"))
+                                         (= "Common rules" (get % "label")))
+                                (get % "content"))
+                             parts))
+              text (common python)]
+          (expect (not (str/blank? text)))
+          (expect (= text (common babashka)))
+          (expect (not (re-find #"(?i)babashka|bb\.edn|python|pyproject|\b(?:py3|bb)\b" text)))
+          (doseq [[owner parts] [["runtime:python" python] ["runtime:babashka" babashka]]]
+            (let [runtime-text (some #(when (= owner (get % "owner")) (get % "content")) parts)]
+              (expect (not (str/blank? runtime-text)))
+              (doseq [line (str/split-lines text)
+                      :when (str/starts-with? line "- ")
+                      sentence (str/split (subs line 2) #"(?<=[.!?])\s+")]
+                (expect (not (str/includes? runtime-text sentence)) (str owner ": " sentence)))))))))
 
 (defdescribe prompt-core-test
              ;; User decision: `## Calls` gives ls, cat, grep and patch their signatures
@@ -540,7 +569,7 @@
              ;; and Pi passed as many tasks with a 2,313 character prompt. The state machine left,
              ;; `show` and `edit` took the file idioms, and the budget fell to 1800.
              (it "keeps the core prompt under its fixed size budget"
-                 (let [text (python-surface/core-section true)]
+                 (let [text (prompt/build-system-prompt {})]
                    (expect (< (count text) 1800))))
              (it "calls no removed sandbox tool in its examples"
                  ;; f82c39273 removed `run` but the gather example kept `gather(run(x), run(y))`,

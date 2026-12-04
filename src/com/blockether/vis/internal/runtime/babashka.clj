@@ -361,12 +361,9 @@
           (request! context "restore"
                     {"source" source "values" (update-vals values #(json/read-json (String. ^bytes % StandardCharsets/UTF_8)))}
                     5000)))
-      (core-section [_ interactive?]
+      (core-section [_ _interactive?]
         (str "`bb`, your only tool, runs Babashka in a sandbox. Print the result with `println`. "
-             "Define helpers with `defn` and data with `def`. Keep secrets out of output and files. "
-             "For analysis or a preview, do not change files. For a bug, reproduce it first. "
-             "After the last edit, run the affected tests and name the checks you could not run."
-             (when interactive? "\nFor a long step, give the user a short progress note.")))
+             "Define helpers with `defn` and data with `def`."))
       (prompt-section [_ environment _]
         (extension/with-context {:env environment}
           (str "Use `(vis/tools)` to list tools and `(vis/apropos pattern)` to find them. "

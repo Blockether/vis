@@ -550,7 +550,7 @@
                        (reduce + 0 (map :tokens (:breakdown health)))))
             (expect (= {:label "Main AGENTS.md" :path "/work/AGENTS.md"}
                        (select-keys (row "Main AGENTS.md") [:label :path])))
-            (expect (pos? (long (:tokens (row "Vis core system prompt") 0))))
+            (expect (pos? (long (:tokens (row "Runtime rules") 0))))
             (expect (not (str/includes? (pr-str health) "house rule")))))
         (finally (loop-env/dispose-environment! base-environment))))))
 

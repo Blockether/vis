@@ -13,9 +13,12 @@ audit = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(audit)
 
 
-def raw(runtime="python", audience="leader", interactive=True, core="Core rules.", extra=True):
+def raw(runtime="python", audience="leader", interactive=True, core="Core rules.", extra=True, common=False):
     """One answer of GET /v1/sessions/:sid/prompt."""
     parts = [{"owner": f"runtime:{runtime}", "label": "Vis core system prompt", "content": core}]
+    if common:
+        parts[0]["label"] = "Runtime rules"
+        parts.insert(0, {"owner": "vis", "label": "Common rules", "content": "Shared rules."})
     if extra and audience == "leader":
         parts.append({"owner": "extension:demo", "label": "Extension: demo (leader)", "content": "Lead.", "audience": "leader"})
     for p in parts:
@@ -58,6 +61,17 @@ def test_accept_then_drift_names_the_changed_part(home):
     drift = pa.drift()[0]
     assert drift.changed == ("runtime:python | Vis core system prompt",)
     assert pa.snapshot().parts[0].status == "changed"
+
+
+def test_old_baseline_with_new_vis_rules(home, monkeypatch):
+    audit.PromptAudit().accept("Before the split")
+    monkeypatch.setattr(audit, "_raw_prompt", lambda r, a, i: raw(r or "python", a or "leader", common=True))
+    variant = audit._state_payload()["variants"][0]
+    assert variant["baseline_at"] is not None
+    assert variant["by_owner"] == {"vis": 6, "runtime:python": 5, "extension:demo": 2}
+    common = variant["parts"][0]
+    assert (common["key"], common["status"]) == ("vis | Common rules", "new")
+    assert variant["parts"][-1]["status"] == "same"
 
 
 def test_decision_goes_stale_when_its_text_changes_and_resolve_closes_it(home):

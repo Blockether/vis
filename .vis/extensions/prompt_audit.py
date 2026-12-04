@@ -1,9 +1,9 @@
 """Prompt audit — see what the system prompt holds and decide about each part.
 
 The gateway answers `GET /v1/sessions/:sid/prompt` with the stable system messages
-of a session, part by part, and with the owner of each part: the runtime
-(`runtime:python`, `runtime:babashka`), an extension, the project guidance, the
-session block or the turn rules. This extension reads that answer for each
+of a session, part by part. Vis owns the common rules (`vis`). Other owners
+include the runtime (`runtime:<id>`), extensions, the project, the session, and
+turn rules. This extension reads that answer for each
 runtime and role, keeps an audited baseline, and opens a local HTML page. The
 page and this extension share one loopback server, so a change that a person
 asks for in the page is in the ledger at once. The model reads the open changes

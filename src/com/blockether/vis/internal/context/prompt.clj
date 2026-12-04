@@ -4,7 +4,7 @@
    Provider messages are explicit blocks in send order: core system rules,
    project instructions (AGENTS.md / CLAUDE.md when present), extension
    fragments, user request. Per-iteration user-role context is the
-   engine snapshot rendered as a Python dict (`session`) by the loop."
+   engine snapshot rendered by the loop."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -349,34 +349,53 @@
                           (when proj-dir
                             (read-prompt-file (io/file proj-dir "APPEND_SYSTEM.md")))]))}))
 
+(defn- common-rules
+  [interactive?]
+  (str
+    "## Decide\n"
+    "- Question, analysis or preview -> answer; change no files.\n"
+    "- Reported bug -> reproduce it -> fix the cause with the smallest change, in local style.\n"
+    "- Edits done -> run the affected tests -> answer first, concisely; name checks you could not run.\n"
+    "- If the agent is not interactive, do not ask; state one assumption; skip and name a destructive step.\n"
+    (when interactive? "- Long step or changed plan -> one sentence for the user.\n")
+    "\n## Block\n"
+    "- Each block costs a model round trip -> do the independent reads, edits and checks of a step in one block.\n"
+    "- Two or more independent commands or tool calls -> run them at the same time.\n"
+    "- Same code a second time -> a named helper with a one-line docstring.\n"
+    "- Print only what you need. Uncertain write -> read back; do not write again.\n"
+    "- Work in the project checkout, not in a copy or a temporary worktree. Secrets stay out of answers, logs and files.\n"
+    "- Facts in a fold gist stay known."))
+
 (defn- system-prompt-blocks
-  "Send-order pieces of the system prompt: the base text, whether a user file or
-   config replaced it, and the custom blocks appended after it.
-   `build-system-prompt` joins them; the context breakdown attributes the base
-   and the additions as separate rows. `:interactive? false` removes the
-   progress-note rules from the core text."
+  "Parts of the system prompt in send order. A replacement takes the place of
+   the default parts but leaves the additions in place."
   [{:keys [system-prompt workspace-root interactive? environment] :or {interactive? true}}]
   (binding [workspace/*workspace-root* (or workspace-root workspace/*workspace-root*)]
     (let [addendum (when (string? system-prompt) (extension/normalize-prompt-text system-prompt))
           cfg (config-system-prompt)
           files (system-prompt-file-overrides)
-          file-replace (:replace files)
-          cfg-replace? (and (nil? file-replace) (boolean (:is-replace cfg)))
+          replacement (or (:replace files) (when (:is-replace cfg) (:text cfg)))
           cfg-prompt (when (and cfg (not (:is-replace cfg))) (:text cfg))
-          base (or file-replace
-                   (when cfg-replace? (:text cfg))
-                   (str "You are "
-                        (if workspace-root (config/agent-name workspace-root) (config/agent-name))
-                        ". " (runtime/session-core-section environment interactive?)))
-          extra-parts (into []
-                            (filter #(util/non-blank-string? (:content %)))
-                            (into [{:owner "turn" :label "Turn rules (goal, voice)" :content addendum}
-                                   {:owner "config" :label "Config system_prompt" :content cfg-prompt}]
-                                  (map #(hash-map :owner "file" :label "APPEND_SYSTEM.md" :content %))
-                                  (:appends files)))
-          extras (mapv :content extra-parts)]
+          base-parts (if replacement
+                       [{:owner "custom" :label "Custom system prompt" :content replacement}]
+                       [{:owner "vis" :label "Agent name"
+                         :content (str "You are "
+                                       (if workspace-root (config/agent-name workspace-root) (config/agent-name))
+                                       ".")}
+                        {:owner "vis" :label "Common rules" :content (common-rules interactive?)}
+                        {:owner (str "runtime:" (:id (runtime/session-descriptor environment)))
+                         :label "Runtime rules"
+                         :content (runtime/session-core-section environment interactive?)}])]
+      (filterv #(util/non-blank-string? (:content %))
+               (into (conj base-parts
+                           {:owner "turn" :label "Turn rules (goal, voice)" :content addendum}
+                           {:owner "config" :label "Config system_prompt" :content cfg-prompt})
+                     (map #(hash-map :owner "file" :label "APPEND_SYSTEM.md" :content %))
+                     (:appends files))))))
 
-      {:base base :replaced? (boolean (or file-replace cfg-replace?)) :extras extras :extra-parts extra-parts})))
+(defn- join-system-prompt-parts
+  [parts]
+  (str/join "\n\n" (map :content parts)))
 
 (defn build-system-prompt
   "Core system prompt + optional caller addendum + config prompt +
@@ -391,12 +410,11 @@
 
    Full rewrite precedence for the base: `<workspace>/.vis/SYSTEM.md` >
    `~/.vis/SYSTEM.md` > config `:system-prompt` map with `:replace? true` >
-   `CORE_SYSTEM_PROMPT`. When a file/config replaces the base, addenda and
+   the default base. When a file/config replaces the base, addenda and
    append files are still appended after it. `workspace-root` scopes all project
    config and file lookups; an omitted root keeps the caller's workspace binding."
   [opts]
-  (let [{:keys [base extras]} (system-prompt-blocks opts)]
-    (str/join "\n\n" (into [base] extras))))
+  (join-system-prompt-parts (system-prompt-blocks opts)))
 
 (defn- guidance-rows
   "List rows for guidance files that are not loaded. Files directly in their roots share one
@@ -744,7 +762,7 @@
   "Assemble provider-prefix messages.
 
    Send order is explicit and tested:
-     `SYSTEM-PROMPT`         - CORE_SYSTEM_PROMPT + caller addendum
+     `SYSTEM-PROMPT`         - Vis and runtime rules + caller addendum
      `PROJECT-INSTRUCTIONS`  - AGENTS.md / CLAUDE.md contents (when present)
      `TURN-SYSTEM-CONTEXT`   - turn-scoped runtime capability context. Today
                                it contains extension prompt fragments; future
@@ -760,7 +778,7 @@
 
    Optional opts:
      `:system-prompt`            - caller addendum appended to CORE.
-     `:session-context`          - rendered fenced-Python `session = {…}` block
+     `:session-context`          - rendered session context block
         (standing session state: workspace / env / routing / tools). Embedded
         ONCE here as a cached system message; the loop re-emits only the
         `session[...] = …` structural delta in the conversation when it changes
@@ -771,27 +789,15 @@
   (when-not (contains? opts :active-extensions)
     (throw (ex-info "assemble-stable-prompt-messages requires :active-extensions"
                     {:type :vis/missing-active-extensions})))
-  (let [core-blocks
+  (let [core-parts
         (system-prompt-blocks {:environment environment
                                :system-prompt system-prompt
                                :workspace-root (get-in environment [:workspace :root])
                                ;; A one-shot `:cli` run is not interactive (see `session.agents`).
                                :interactive? (get opts :interactive? (not= :cli (:channel environment)))})
 
-        core-content
-        (str/join "\n\n" (into [(:base core-blocks)] (:extras core-blocks)))
-
         core-block
-        (prompt-block "system-prompt" core-content)
-
-        core-parts
-        (cond-> [{:owner (if (:replaced? core-blocks)
-                           "custom"
-                           (str "runtime:" (:id (runtime/session-descriptor environment))))
-                  :label (if (:replaced? core-blocks) "Custom system prompt" "Vis core system prompt")
-                  :content (:base core-blocks)}]
-          (seq (:extras core-blocks))
-          (into (:extra-parts core-blocks)))
+        (prompt-block "system-prompt" (join-system-prompt-parts core-parts))
 
         project-block
         (project-instructions-block environment active-extensions)

@@ -86,7 +86,7 @@
                 (expect (str/includes? (:body response) "\"agent_name\":\"Ada\"")))
               (expect (str/starts-with? (prompt/build-system-prompt {:workspace-root (.getPath
                                                                                        project)})
-                                        "You are Ada. "))
+                                        "You are Ada.\n\n"))
               (.mkdirs (io/file project ".vis"))
               (spit (io/file project ".vis/config.yml") "agent_name: Overlay\n")
               (expect (= "Overlay" (state/session-agent-name sid)))

@@ -83,6 +83,7 @@ sets the allowed fields and their limits.
 | `session.state` | Set `ephemeral` to a reason if the worker has no saved state. For saved state, set `format_id` and `format_version`. |
 | `session.prompts` | Paths to the `core` and `capabilities` text that Vis adds to the session prompt. |
 
+Vis adds the common rules, so put only runtime rules in the runtime prompt.
 Use package-relative paths for the description and prompts. Save those files as UTF-8 text.
 The gateway starts each command without a shell. It replaces `${runtime_dir}` with the runtime
 package path and `${control_socket}` with the socket path for a worker. It also supplies

@@ -744,7 +744,7 @@
                     (pr-str (document/explain "gateway" "session_prompt" body)))
             (expect (= ["system-prompt" "turn-system-context" "session-context"]
                        (remove #{"project-instructions"} (map #(get % "tag") (get body "messages")))))
-            (expect (every? owners ["runtime:python" "extension:test.kernel" "extension:test.demo" "session"]))
+            (expect (every? owners ["vis" "runtime:python" "extension:test.kernel" "extension:test.demo" "session"]))
             (expect (= "leader" (get body "audience")))
             (expect (some #(and (= "extension:test.demo" (get % "owner")) (= "leader" (get % "audience"))) parts)))
           (let [{:keys [status body]} (call handler :get (str "/v1/sessions/" sid "/prompt?audience=subagent&interactive=false"))]

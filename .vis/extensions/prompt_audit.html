@@ -7,7 +7,7 @@
 <style>
 /*VIS-THEME*/
 :root { --mono:'JetBrains Mono Variable',ui-monospace,Menlo,monospace; --o-runtime:var(--code-syntax-number); --o-extension:var(--code-syntax-special);
-  --o-project:var(--code-success); --o-session:var(--footer-warning); --o-other:var(--code-syntax-keyword) }
+  --o-vis:var(--primary); --o-project:var(--code-success); --o-session:var(--footer-warning); --o-other:var(--code-syntax-keyword) }
 
 
 * { box-sizing:border-box }
@@ -93,7 +93,7 @@ h2.band { display:flex; justify-content:space-between; align-items:center; gap:1
 </main>
 <script>
 const TOKEN = new URLSearchParams(location.search).get('t');
-const KINDS = ['runtime','extension','project','session'];
+const KINDS = ['vis','runtime','extension','project','session'];
 const kind = owner => { const k = owner.split(':')[0]; return KINDS.includes(k) ? k : 'other'; };
 const color = owner => `var(--o-${kind(owner)})`;
 const $ = id => document.getElementById(id);
@@ -167,7 +167,7 @@ function render() {
   $('sum').textContent = `${parts.length} parts · ${fmt(current.chars)} characters · ` + (audited ? `audited ${new Date(current.baseline_at * 1000).toLocaleDateString('en-GB')}` : 'not audited');
   const kinds = {}; parts.forEach(p => kinds[kind(p.owner)] = (kinds[kind(p.owner)] || 0) + p.tokens);
   $('bar').innerHTML = parts.map((p, i) => `<div title="${esc(p.label)} · ${p.tokens}" style="flex:${Math.max(p.tokens, 1)};background:${color(p.owner)}"></div>`).join('');
-  $('legend').innerHTML = Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, t]) => `<span><i style="background:var(--o-${k})"></i>${k} <b>${fmt(t)}</b></span>`).join('');
+  $('legend').innerHTML = Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, t]) => `<span><i style="background:var(--o-${k})"></i>${k === 'vis' ? 'Vis' : k} <b>${fmt(t)}</b></span>`).join('');
   $('openBox').style.display = open.length ? '' : 'none';
   $('openCount').textContent = open.length;
   $('open').innerHTML = open.map(d => request(d, d.key.split(' | ').pop())).join('');
