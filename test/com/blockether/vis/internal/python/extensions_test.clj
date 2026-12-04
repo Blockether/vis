@@ -11542,7 +11542,13 @@ def catalog_probe(names: list[str], signature: str):
                        "assert skill_hit.body.startswith('Use when the user requests a greeting'), repr(skill_hit)\n"
                        "assert 'vis-greeter@1.0.0' in doc(skill_hit)\n"
                        "assert 'references/style.md' in doc(skill_hit)\n"
-                       "assert 'Do not send it to another service' in doc(skill_hit)\n"
+                       "assert "
+                       (pr-str
+                         (-> (get sources "greeter/current/skills/greeting/SKILL.md")
+                             (str/split #"(?m)^---$" 3)
+                             peek
+                             str/trim))
+                       " in doc(skill_hit)\n"
                        "assert greet.hello.contract['name'] == 'greet.hello'\n"
                        "assert 'Unicode code points' in doc('greet.hello')\n"
                        "assert (await greet.hello('Ada')).text == 'Hello, Ada!'\n"
