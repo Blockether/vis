@@ -3,232 +3,133 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prompt audit · Vis</title>
+<title>Prompt audit</title>
 <style>
-/*VIS-THEMES*/
-:root { --mono:'JetBrains Mono Variable','JetBrains Mono','SFMono-Regular',Menlo,Consolas,monospace;
-  --pri:var(--primary,var(--accent)); --pri-fg:var(--primary-fg,var(--bg)); --edge:var(--line,var(--field-edge));
-  --o-runtime:var(--code-syntax-number); --o-extension:var(--code-syntax-special); --o-project:var(--code-success);
-  --o-session:var(--warning-border); --o-turn:var(--code-error); --o-other:var(--code-syntax-keyword); }
-* { box-sizing:border-box; border-radius:0 }
-html { background:var(--page,var(--bg)) }
-body { margin:0; font:13px/20px var(--mono); color:var(--fg); background:var(--page,var(--bg)); font-variant-ligatures:none; -webkit-font-smoothing:antialiased }
-::selection { background:color-mix(in oklab,var(--pri) 35%,transparent) }
-.num { font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap }
-.dim { color:var(--dialog-hint,var(--dim)) } .b { font-weight:700 }
-/* top band */
-.top { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:10px; padding:0 14px; height:40px;
-  background:var(--dialog-title-bg); color:var(--dialog-title-fg); }
-/* The band's own pair, mirrored: the same two colours in each theme, never a third one. */
-.top .mark { font-weight:800; letter-spacing:.12em; font-size:12px; padding:2px 6px; background:var(--dialog-title-fg); color:var(--dialog-title-bg) }
-.top .name { font-weight:700; font-size:13px } .top .sp { flex:1 }
-.top select { background:transparent; color:inherit; border:1px solid color-mix(in oklab,var(--dialog-title-fg) 35%,transparent) }
-.top select option { color:var(--fg); background:var(--bg) }
-.top .btn { color:var(--dialog-title-fg); border-color:color-mix(in oklab,var(--dialog-title-fg) 35%,transparent) }
-.top .btn:hover:not(:disabled) { background:color-mix(in oklab,var(--dialog-title-fg) 10%,transparent) }
-.top .btn.primary { background:var(--dialog-title-fg); color:var(--dialog-title-bg); border-color:var(--dialog-title-fg) }
-.top .btn.primary:hover:not(:disabled) { background:color-mix(in oklab,var(--dialog-title-fg) 88%,var(--dialog-title-bg)) }
-/* controls */
-select, input, .btn, .chip { font:700 11px/16px var(--mono); }
-select { height:28px; padding:0 6px; border:1px solid var(--field-edge); background:var(--input-field-bg); color:var(--fg); cursor:pointer }
-input[type=text] { height:28px; padding:0 10px; width:100%; min-width:0; border:1px solid var(--field-edge); background:var(--input-field-bg);
-  color:var(--fg); font-weight:400 } input::placeholder { color:var(--dialog-hint) }
-input:focus, select:focus { outline:none; border-color:var(--pri); box-shadow:0 0 0 1px color-mix(in oklab,var(--pri) 30%,transparent) }
-.btn { height:28px; padding:0 12px; border:1px solid var(--field-edge); background:transparent; color:var(--fg); cursor:pointer; white-space:nowrap }
-.btn:hover:not(:disabled) { background:color-mix(in oklab,var(--fg) 5%,transparent) } .btn:active:not(:disabled) { transform:scale(.98) }
-.btn.primary { background:var(--pri); border-color:var(--pri); color:var(--pri-fg) }
-.btn.quiet { border-color:transparent; color:var(--dialog-hint) } .btn.quiet:hover { color:var(--fg) }
-.btn:disabled { opacity:.4; cursor:not-allowed }
-.seg { display:inline-flex } .seg .chip + .chip { margin-left:-1px }
-.chip { height:28px; min-width:28px; padding:0 9px; border:1px solid var(--field-edge); background:transparent; color:var(--dialog-hint); cursor:pointer; position:relative }
-.chip:hover { color:var(--fg) } .chip.on { background:var(--pri); border-color:var(--pri); color:var(--pri-fg); z-index:1 }
-/* layout */
-main { max-width:1180px; margin:0 auto; padding:18px 20px 80px }
-.band { display:flex; align-items:center; gap:10px; margin:26px 0 10px; font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--dialog-hint) }
-.band::after { content:''; flex:1; height:1px; background:var(--edge) } .band .tail { order:3; letter-spacing:0; text-transform:none; font-weight:400 }
-.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); border:1px solid var(--edge); background:var(--surface) }
-.stat { padding:10px 14px; border-right:1px solid var(--edge) } .stat:last-child { border-right:0 }
-.stat .l { font-size:10px; line-height:16px; text-transform:uppercase; letter-spacing:.08em; color:var(--dialog-hint) }
-.stat .v { font-size:17px; line-height:24px; font-weight:700 } .stat .v.warn { color:var(--warning-border) } .stat .v.ok { color:var(--code-success) }
-.bar { display:flex; height:14px; background:var(--panel2,var(--surface)); border:1px solid var(--edge) }
-.bar > div { min-width:1px; cursor:pointer; border-right:1px solid var(--page,var(--bg)) } .bar > div:hover { filter:brightness(1.15) saturate(1.2) }
-.legend { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:0 24px; margin-top:10px; font-size:11px }
-.legend div { display:flex; gap:8px; align-items:center; padding:3px 0; border-bottom:1px dotted var(--edge) }
-.legend i { width:8px; height:8px; flex:none } .legend .n { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-/* tables */
-.tbl { width:100%; border-collapse:collapse; background:var(--surface); border:1px solid var(--edge); font-size:11px }
-.tbl th { text-align:left; font-weight:700; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--dialog-hint); padding:6px 10px;
-  border-bottom:1px solid var(--edge); background:var(--panel2,var(--surface)); white-space:nowrap }
-.tbl td { padding:4px 10px; border-bottom:1px solid color-mix(in oklab,var(--edge) 55%,transparent); vertical-align:top }
-.tbl tr:hover td { background:var(--hover) } .tbl tfoot td { font-weight:700; border-top:1px solid var(--edge); border-bottom:0 }
-.tbl .miss { color:color-mix(in oklab,var(--dialog-hint) 50%,transparent); text-align:center }
-.own { display:inline-block; width:6px; height:6px; margin-right:8px; vertical-align:middle }
-/* parts */
-.filters { display:flex; gap:10px; align-items:center; margin-bottom:10px }
-.part { border:1px solid var(--edge); border-left:3px solid var(--c); background:var(--surface); margin-top:-1px }
-.part.open { margin:10px 0; } .part + .part.open, .part.open + .part { margin-top:10px }
-.row { display:grid; grid-template-columns:1fr auto 70px 90px 14px; gap:14px; align-items:center; padding:7px 12px; cursor:pointer }
-.row:hover { background:var(--hover) }
-.row .t { font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.row .m { font-size:10px; line-height:16px; color:var(--dialog-hint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.row .share { height:4px; background:var(--panel2,var(--hover)) } .row .share i { display:block; height:100%; background:var(--c) }
-.row .caret { color:var(--dialog-hint); transition:transform .15s } .part.open .caret { transform:rotate(90deg) }
-.tag { font-size:10px; line-height:14px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:1px 6px; border:1px solid currentColor }
-.tag.new { color:var(--warning-border) } .tag.changed { color:var(--code-error) } .tag.same { color:var(--dialog-hint); border-color:transparent }
-.tag.dec { color:var(--pri) }
-.body { display:none; border-top:1px solid var(--edge) } .part.open .body { display:block }
-pre { margin:0; padding:12px 14px; max-height:440px; overflow:auto; white-space:pre-wrap; word-break:break-word; font:12px/18px var(--mono);
-  background:var(--code-bg); color:var(--code-fg); border-bottom:1px solid var(--edge) }
-.decs { padding:6px 12px 0 } .dline { font-size:11px; padding:4px 0; border-bottom:1px dotted var(--edge); color:var(--dialog-hint) }
-.dline b { color:var(--fg); text-transform:uppercase; letter-spacing:.06em; margin-right:6px } .dline.stale { color:var(--code-error) }
-.decide { display:flex; gap:8px; padding:10px 12px; align-items:center; flex-wrap:wrap } .decide input { flex:1; min-width:220px }
-.empty { padding:12px 14px; border:1px dashed var(--edge); color:var(--dialog-hint); font-size:11px }
+/*VIS-THEME*/
+:root { --mono:'JetBrains Mono Variable',ui-monospace,Menlo,monospace; --o-runtime:var(--code-syntax-number); --o-extension:var(--code-syntax-special);
+  --o-project:var(--code-success); --o-session:var(--footer-warning); --o-other:var(--code-syntax-keyword) }
+* { box-sizing:border-box }
+body { margin:0; font:13px/20px var(--mono); color:var(--fg); background:var(--bg); font-variant-ligatures:none }
+.num { font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap } .dim { color:var(--dim) }
+header { position:sticky; top:0; z-index:2; display:flex; gap:10px; align-items:center; padding:8px 20px; background:var(--bg); border-bottom:1px solid var(--code-border) }
+header h1 { font-size:13px; margin:0 } header .sp { flex:1 }
+select, input, button { font:11px/16px var(--mono); height:28px; color:var(--fg); border:1px solid var(--code-border); background:var(--input-field-bg); border-radius:0 }
+select { padding:0 6px } input { padding:0 8px; flex:1; min-width:0 } input:focus, select:focus { outline:none; border-color:var(--fg) }
+button { padding:0 10px; font-weight:700; background:transparent; cursor:pointer } button:hover:not(:disabled) { background:var(--hover) }
+button.primary { background:var(--button-bg); color:var(--button-fg); border-color:var(--button-bg) } button:disabled { opacity:.4; cursor:default }
+button.on { background:var(--fg); color:var(--bg); border-color:var(--fg) }
+main { max-width:960px; margin:0 auto; padding:16px 20px 80px }
+h2 { font-size:11px; font-weight:700; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; margin:28px 0 8px }
+.bar { display:flex; height:8px; margin-top:6px } .bar div { margin-right:1px }
+.legend { display:flex; gap:18px; flex-wrap:wrap; font-size:11px; margin-top:8px } .legend i { display:inline-block; width:8px; height:8px; margin-right:6px }
+.part { border-bottom:1px solid var(--code-border) } .part:first-child { border-top:1px solid var(--code-border) }
+.row { display:flex; gap:12px; align-items:baseline; padding:7px 0 7px 10px; cursor:pointer; border-left:3px solid var(--c) }
+.row:hover { background:var(--hover) } .row .t { flex:1; font-weight:700 } .row .s { font-size:11px }
+.changed { color:var(--err) } .new { color:var(--footer-warning) }
+.body { display:none; padding:4px 0 12px 13px } .part.open .body { display:block }
+.md { max-height:560px; overflow:auto; padding:4px 14px 4px 0 }
+.md h1, .md h2, .md h3, .md h4 { font-size:13px; margin:14px 0 4px; color:var(--fg); text-transform:none; letter-spacing:0 }
+.md h1 { font-size:15px } .md p { margin:6px 0 } .md ul, .md ol { margin:4px 0; padding-left:22px } .md li { margin:1px 0 }
+.md code { background:var(--code-bg); padding:0 3px } .md a { color:var(--link-fg) }
+.md pre { background:var(--code-bg); border:1px solid var(--code-border); padding:8px 10px; margin:8px 0; white-space:pre-wrap; word-break:break-word; font:12px/18px var(--mono) }
+.md pre code { padding:0; background:none } .md .sec { margin:14px 0 4px; font-size:11px; color:var(--dim) }
+.decide { display:flex; gap:6px; margin-top:10px } .seg button + button { margin-left:-1px }
+.dec { font-size:11px; color:var(--dim); margin-top:6px } .dec b { color:var(--fg) }
+table { width:100%; border-collapse:collapse; font-size:11px } td { padding:4px 0; border-bottom:1px solid var(--code-border); vertical-align:top } td + td { padding-left:12px }
 #err { color:var(--err); font-size:11px }
-/* dialog */
-.scrim { position:fixed; inset:0; background:color-mix(in oklab,var(--bg) 55%,transparent); display:none; align-items:center; justify-content:center; z-index:20 }
-.scrim.on { display:flex } .dlg { width:min(520px,92vw); background:var(--box-bg); border:1px solid var(--dialog-border); box-shadow:6px 6px 0 var(--dialog-shadow,transparent) }
-.dlg h3 { margin:0; padding:8px 12px; font-size:12px; background:var(--dialog-title-bg); color:var(--dialog-title-fg) }
-.dlg .in { padding:14px 12px 4px } .dlg .act { display:flex; justify-content:flex-end; gap:8px; padding:12px }
 </style>
 </head>
 <body>
-<div class="top">
-  <span class="mark">VIS</span><span class="name">Prompt audit</span>
-  <select id="variant" title="Runtime / role / channel"></select>
-  <span class="sp"></span><span id="err"></span>
-  <select id="theme" title="Theme"></select>
-  <button class="btn" id="refresh">Refresh</button>
-  <button class="btn primary" id="accept" title="Store the current parts of each variant as the audited baseline">Accept as audited</button>
-</div>
+<header><h1>Prompt audit</h1><select id="variant"></select><span id="sum" class="dim"></span><span class="sp"></span><span id="err"></span>
+  <button id="refresh">Refresh</button><button class="primary" id="accept">Accept as audited</button></header>
 <main>
-  <div id="stats" class="stats"></div>
-  <div class="band">Where the tokens go</div>
   <div id="bar" class="bar"></div><div id="legend" class="legend"></div>
-  <div class="band">Open decisions<span class="tail dim" id="openN"></span></div>
-  <div id="open"></div>
-  <div class="band">Parts in send order<span class="tail dim" id="partsN"></span></div>
-  <div class="filters"><span class="seg"><button class="chip on" data-f="all">All</button><button class="chip" data-f="diff">New or changed</button></span>
-    <span class="sp" style="flex:1"></span><button class="btn quiet" id="expand">Expand all</button></div>
-  <div id="parts"></div>
-  <div class="band">Parts per runtime and role<span class="tail dim">tokens</span></div>
-  <div id="matrix"></div>
+  <div id="openBox"><h2>Open decisions</h2><table id="open"></table></div>
+  <h2>Parts in send order</h2><div id="parts"></div>
 </main>
-<div class="scrim" id="scrim"><div class="dlg"><h3 id="dlgT"></h3><div class="in"><input type="text" id="dlgI"></div>
-  <div class="act"><button class="btn quiet" id="dlgNo">Cancel</button><button class="btn primary" id="dlgOk">OK</button></div></div></div>
 <script>
 const TOKEN = new URLSearchParams(location.search).get('t');
-const THEMES = window.VIS_THEMES || [];
-const KINDS = ['runtime','extension','project','session','turn'];
+const KINDS = ['runtime','extension','project','session'];
 const kind = owner => { const k = owner.split(':')[0]; return KINDS.includes(k) ? k : 'other'; };
 const color = owner => `var(--o-${kind(owner)})`;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => Number(n).toLocaleString('en-US');
-const when = t => new Date(t*1000).toLocaleString('en-GB', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
-let state = null, current = null, filter = 'all';
-const opened = new Set(), picked = {};
+let state = null, current = null; const opened = new Set(), picked = {};
 
-// theme
-const pickTheme = t => { document.documentElement.dataset.theme = t; localStorage.setItem('vis-theme', t); };
-$('theme').innerHTML = THEMES.map(t => `<option>${esc(t)}</option>`).join('');
-const saved = localStorage.getItem('vis-theme');
-$('theme').value = THEMES.includes(saved) ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'blockether-dark' : 'blockether-light');
-pickTheme($('theme').value); $('theme').onchange = e => pickTheme(e.target.value);
-
-function ask(title, initial = '') {
-  return new Promise(done => {
-    $('dlgT').textContent = title; $('dlgI').value = initial; $('scrim').classList.add('on'); $('dlgI').focus();
-    const end = v => { $('scrim').classList.remove('on'); $('dlgOk').onclick = $('dlgNo').onclick = $('dlgI').onkeydown = null; done(v); };
-    $('dlgOk').onclick = () => end($('dlgI').value); $('dlgNo').onclick = () => end(null);
-    $('dlgI').onkeydown = e => { if (e.key === 'Enter') end($('dlgI').value); if (e.key === 'Escape') end(null); };
-  });
+// Markdown: fences, headings, lists, paragraphs, inline code, bold, http links.
+function inline(s) {
+  return s.split(/(`[^`]+`)/).map(x => x.startsWith('`') && x.endsWith('`') && x.length > 1 ? `<code>${esc(x.slice(1, -1))}</code>`
+    : esc(x).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')).join('');
 }
+function md(src) {
+  const lines = String(src).split('\n'), out = []; let para = [], list = null;
+  const flush = () => { if (para.length) out.push(`<p>${inline(para.join(' '))}</p>`); para = []; };
+  const close = () => { if (list) out.push(list.items.map(it => it).join('') + `</${list.tag}>`.repeat(1)); list = null; };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) { flush(); close(); const body = []; for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) body.push(lines[i]); out.push(`<pre><code>${esc(body.join('\n'))}</code></pre>`); continue; }
+    let m;
+    if ((m = l.match(/^(#{1,6})\s+(.*)/))) { flush(); close(); const n = Math.min(m[1].length, 4); out.push(`<h${n}>${inline(m[2])}</h${n}>`); continue; }
+    if ((m = l.match(/^;;\s*--\s*(.*?)\s*-*$/))) { flush(); close(); out.push(`<div class="sec">${esc(m[1].toLowerCase())}</div>`); continue; }
+    if ((m = l.match(/^(\s*)([-*]|\d+\.)\s+(.*)/))) {
+      flush(); const tag = /\d/.test(m[2]) ? 'ol' : 'ul', pad = Math.floor(m[1].length / 2);
+      if (!list || list.tag !== tag) { close(); list = { tag, items: [`<${tag}>`] }; }
+      list.items.push(`<li style="margin-left:${pad * 18}px">${inline(m[3])}</li>`); continue;
+    }
+    if (!l.trim()) { flush(); close(); continue; }
+    if (list && /^\s+\S/.test(l)) { const last = list.items.pop(); list.items.push(last.replace(/<\/li>$/, ' ' + inline(l.trim()) + '</li>')); continue; }
+    close(); para.push(l.trim());
+  }
+  flush(); close(); return out.join('');
+}
+
 async function api(path, body) {
   const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Audit-Token': TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-  const data = await r.json();
-  if (!r.ok || data.error) throw new Error(data.error || r.status);
-  return data;
+  const data = await r.json(); if (!r.ok || data.error) throw new Error(data.error || r.status); return data;
 }
 async function load() {
   $('err').textContent = 'loading…';
-  try { state = await api('/api/state'); $('err').textContent = ''; render(); }
-  catch (e) { $('err').textContent = e.message; }
+  try { state = await api('/api/state'); $('err').textContent = ''; render(); } catch (e) { $('err').textContent = e.message; }
 }
-function note() {
-  if (!window.vis || !state) return;
-  const open = state.decisions.filter(d => !d.resolved);
-  window.vis.setAgentNote(`Prompt audit page: ${open.length} open decisions. Read them with prompt_audit.decisions().`);
-}
-const stat = (l, v, tone = '') => `<div class="stat"><div class="l">${l}</div><div class="v ${tone}">${v}</div></div>`;
 function render() {
   const sel = $('variant'), keep = sel.value;
   sel.innerHTML = state.variants.map(v => `<option>${esc(v.variant)}</option>`).join('');
   sel.value = state.variants.some(v => v.variant === keep) ? keep : state.variants[0].variant;
   current = state.variants.find(v => v.variant === sel.value);
-  const parts = current.parts, n = parts.filter(p => p.status === 'new').length, c = parts.filter(p => p.status === 'changed').length;
-  const open = state.decisions.filter(d => !d.resolved);
-  $('stats').innerHTML = stat('Tokens', fmt(current.tokens)) + stat('Characters', fmt(current.chars)) + stat('Parts', parts.length)
-    + stat('New', n, n ? 'warn' : '') + stat('Changed', c, c ? 'warn' : '') + stat('Open decisions', open.length, open.length ? 'warn' : 'ok')
-    + stat('Audited', current.baseline_at ? when(current.baseline_at) : 'never', current.baseline_at ? '' : 'warn');
-  // bar + legend
-  $('bar').innerHTML = parts.map((p, i) => `<div title="${esc(p.label)} · ${p.tokens} tokens" style="flex:${Math.max(p.tokens,1)};background:${color(p.owner)}" onclick="go(${i})"></div>`).join('');
-  const total = current.tokens || 1;
-  $('legend').innerHTML = Object.entries(current.by_owner).sort((a, b) => b[1] - a[1]).map(([o, t]) =>
-    `<div><i style="background:${color(o)}"></i><span class="n">${esc(o)}</span><span class="num b">${fmt(t)}</span><span class="num dim" style="width:42px">${(100*t/total).toFixed(1)}%</span></div>`).join('');
-  // open decisions
-  $('openN').textContent = open.length ? `${open.length}` : '';
-  $('open').innerHTML = open.length ? `<table class="tbl"><thead><tr><th>When</th><th>Who</th><th>Part</th><th>Verdict</th><th>Note</th><th></th></tr></thead><tbody>` + open.map(d =>
-    `<tr><td class="dim">${when(d.at)}</td><td>${esc(d.by)}</td><td>${esc(d.key)}${d.stale ? ' <span class="tag changed">text changed</span>' : ''}</td><td><span class="tag dec">${esc(d.verdict)}</span></td><td>${esc(d.note)}</td>` +
-    `<td class="num"><button class="btn quiet" onclick="resolveD('${d.id}')">Close</button></td></tr>`).join('') + '</tbody></table>'
-    : '<div class="empty">No open decisions. Open a part below and choose a verdict.</div>';
-  // parts
-  const max = Math.max(...parts.map(p => p.tokens), 1);
-  const shown = parts.map((p, i) => [p, i]).filter(([p]) => filter === 'all' || p.status !== 'same');
-  $('partsN').textContent = `${shown.length} of ${parts.length}`;
-  $('parts').innerHTML = shown.map(([p, i]) => {
-    const decs = state.decisions.filter(d => d.key === p.key), live = decs.filter(d => !d.resolved).length;
-    const meta = [p.owner, p.message, p.audience && `${p.audience} only`, p.path].filter(Boolean).map(esc).join(' · ');
-    const v = picked[p.key];
-    return `<div class="part ${opened.has(p.key) ? 'open' : ''}" id="p${i}" style="--c:${color(p.owner)}">
-      <div class="row" onclick="toggle('${esc(p.key)}', ${i})"><div style="min-width:0"><div class="t">${esc(p.label)}</div><div class="m">${meta}</div></div>
-        <div>${live ? `<span class="tag dec">${live} open</span> ` : ''}<span class="tag ${p.status}">${p.status}</span></div>
-        <div class="num"><b>${fmt(p.tokens)}</b> <span class="dim">tok</span></div>
-        <div class="share"><i style="width:${(100*p.tokens/max).toFixed(1)}%"></i></div><span class="caret">›</span></div>
-      <div class="body"><pre>${esc(p.content)}</pre>
-        ${decs.length ? `<div class="decs">${decs.map(d => `<div class="dline ${d.stale ? 'stale' : ''}"><b>${esc(d.verdict)}</b>${esc(d.by)} · ${when(d.at)}${d.note ? ` — ${esc(d.note)}` : ''}${d.resolved ? ` · closed: ${esc(d.resolved)}` : ''}${d.stale ? ' · text changed since' : ''}</div>`).join('')}</div>` : ''}
-        <div class="decide"><span class="seg">${state.verdicts.map(x => `<button class="chip ${v === x ? 'on' : ''}" onclick="pick(${i}, '${x}')">${x}</button>`).join('')}</span>
-          <input type="text" id="n${i}" placeholder="Why, or what to write instead" onkeydown="if(event.key==='Enter')save(${i})">
-          <button class="btn primary" id="s${i}" ${v ? '' : 'disabled'} onclick="save(${i})">Save</button></div></div></div>`;
-  }).join('') || '<div class="empty">No new or changed parts since the last audit.</div>';
-  // matrix
-  const keys = [];
-  state.variants.forEach(v => v.parts.forEach(p => { if (!keys.some(k => k[0] === p.key)) keys.push([p.key, p]); }));
-  const cell = (v, k) => { const p = v.parts.find(x => x.key === k); return p ? `<td class="num">${fmt(p.tokens)}</td>` : '<td class="miss">·</td>'; };
-  $('matrix').innerHTML = `<table class="tbl"><thead><tr><th>Part</th>${state.variants.map(v => `<th class="num">${esc(v.variant.replaceAll('/', ' / '))}</th>`).join('')}</tr></thead><tbody>` +
-    keys.map(([k, p]) => `<tr><td><span class="own" style="background:${color(p.owner)}"></span>${esc(p.label)} <span class="dim">${esc(p.owner)}</span></td>${state.variants.map(v => cell(v, k)).join('')}</tr>`).join('') +
-    `</tbody><tfoot><tr><td>Total</td>${state.variants.map(v => `<td class="num">${fmt(v.tokens)}</td>`).join('')}</tr></tfoot></table>`;
-  note();
+  const parts = current.parts, audited = !!current.baseline_at, open = state.decisions.filter(d => !d.resolved);
+  $('sum').textContent = `${fmt(current.tokens)} tokens · ${parts.length} parts` + (audited ? '' : ' · not audited');
+  const kinds = {}; parts.forEach(p => kinds[kind(p.owner)] = (kinds[kind(p.owner)] || 0) + p.tokens);
+  $('bar').innerHTML = parts.map((p, i) => `<div title="${esc(p.label)} · ${p.tokens}" style="flex:${Math.max(p.tokens, 1)};background:${color(p.owner)}"></div>`).join('');
+  $('legend').innerHTML = Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, t]) => `<span><i style="background:var(--o-${k})"></i>${k} <b>${fmt(t)}</b></span>`).join('');
+  $('openBox').style.display = open.length ? '' : 'none';
+  $('open').innerHTML = open.map(d => `<tr><td><b>${esc(d.verdict)}</b></td><td>${esc(d.key)}${d.stale ? ' <span class="changed">changed since</span>' : ''}<div class="dim">${esc(d.note)}</div></td><td class="num"><button onclick="resolveD('${d.id}')">Close</button></td></tr>`).join('');
+  $('parts').innerHTML = parts.map((p, i) => {
+    const decs = state.decisions.filter(d => d.key === p.key && !d.resolved), v = picked[p.key];
+    const status = audited && p.status !== 'same' ? `<span class="s ${p.status}">${p.status}</span>` : '';
+    return `<div class="part ${opened.has(p.key) ? 'open' : ''}" style="--c:${color(p.owner)}">
+      <div class="row" onclick="toggle(${i})"><span class="t">${esc(p.label)}</span>${status}<span class="s dim">${esc(p.owner)}</span><span class="num" style="width:60px">${fmt(p.tokens)}</span></div>
+      <div class="body"><div class="md">${opened.has(p.key) ? md(p.content) : ''}</div>
+        ${decs.map(d => `<div class="dec"><b>${esc(d.verdict)}</b> ${esc(d.note)}</div>`).join('')}
+        <div class="decide"><span class="seg">${state.verdicts.map(x => `<button class="${v === x ? 'on' : ''}" onclick="pick(${i}, '${x}')">${x}</button>`).join('')}</span>
+          <input id="n${i}" placeholder="Why" onkeydown="if(event.key==='Enter')save(${i})"><button class="primary" id="s${i}" ${v ? '' : 'disabled'} onclick="save(${i})">Save</button></div></div></div>`;
+  }).join('');
 }
-function go(i) { const p = current.parts[i]; if (filter !== 'all' && p.status === 'same') { filter = 'all'; syncFilter(); } opened.add(p.key); render(); $('p' + i).scrollIntoView({behavior:'smooth', block:'start'}); }
-function toggle(key) { opened.has(key) ? opened.delete(key) : opened.add(key); const keepNotes = notes(); render(); restore(keepNotes); }
-function pick(i, v) { const k = current.parts[i].key; picked[k] = picked[k] === v ? undefined : v; const keepNotes = notes(); render(); restore(keepNotes); }
 const notes = () => Object.fromEntries([...document.querySelectorAll('.decide input')].map(e => [e.id, e.value]));
-const restore = m => Object.entries(m).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
+const rerender = () => { const n = notes(); render(); Object.entries(n).forEach(([id, v]) => { if ($(id)) $(id).value = v; }); };
+function toggle(i) { const k = current.parts[i].key; opened.has(k) ? opened.delete(k) : opened.add(k); rerender(); }
+function pick(i, v) { const k = current.parts[i].key; picked[k] = picked[k] === v ? undefined : v; rerender(); }
 async function save(i) {
-  const p = current.parts[i], verdict = picked[p.key]; if (!verdict) return;
-  $('s' + i).disabled = true;
+  const p = current.parts[i], verdict = picked[p.key]; if (!verdict) return; $('s' + i).disabled = true;
   try { await api('/api/decision', { variant: current.variant, key: p.key, verdict, note: $('n' + i).value }); delete picked[p.key]; await load(); }
   catch (e) { $('err').textContent = e.message; $('s' + i).disabled = false; }
 }
 async function resolveD(id) {
-  const why = await ask('Close the decision', 'done in <commit>, or rejected: why'); if (why === null) return;
+  const why = prompt('Close note', 'done'); if (why === null) return;
   try { await api('/api/resolve', { id, note: why }); await load(); } catch (e) { $('err').textContent = e.message; }
 }
-function syncFilter() { document.querySelectorAll('[data-f]').forEach(b => b.classList.toggle('on', b.dataset.f === filter)); }
-document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; syncFilter(); render(); });
-$('expand').onclick = () => { const all = current.parts.every(p => opened.has(p.key)); current.parts.forEach(p => all ? opened.delete(p.key) : opened.add(p.key)); $('expand').textContent = all ? 'Expand all' : 'Collapse all'; render(); };
 $('variant').onchange = render; $('refresh').onclick = load;
-$('accept').onclick = async () => { const why = await ask('Note for this audit'); if (why === null) return;
+$('accept').onclick = async () => { const why = prompt('Audit note', ''); if (why === null) return;
   try { await api('/api/accept', { note: why }); await load(); } catch (e) { $('err').textContent = e.message; } };
 load();
 </script>

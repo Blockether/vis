@@ -36,7 +36,7 @@ from blockether import vis
 VERDICTS = ("keep", "cut", "rewrite", "move", "question")
 AUDIENCES = ("leader", "subagent")
 _PAGE = Path(__file__).with_name("prompt_audit.html")
-# The page wears the themes and the font of the Companion app.
+# The page wears the Blockether Light theme and the font of the Companion app.
 _COMPANION = Path(__file__).resolve().parents[2] / "apps" / "vis-companion"
 _THEMES = _COMPANION / "src" / "lib" / "themes.generated.css"
 _FONT = _COMPANION / "node_modules" / "@fontsource-variable" / "jetbrains-mono" / "files" / "jetbrains-mono-latin-wght-normal.woff2"
@@ -388,17 +388,17 @@ def _state_payload() -> dict:
 
 
 def _page() -> str:
-    """The page with the Companion themes and font, when the checkout has them."""
+    """The page in the Blockether Light theme and the font of the Companion app, when the checkout has them."""
     css = _THEMES.read_text() if _THEMES.is_file() else ""
+    light = re.search(r":root,\s*\[data-theme='blockether-light'\]\s*\{.*?\n\}", css, re.S)
+    css = light.group(0) if light else ""
     if _FONT.is_file():
         font = base64.b64encode(_FONT.read_bytes()).decode()
         css += (
             "@font-face{font-family:'JetBrains Mono Variable';font-weight:100 800;"
             f"src:url(data:font/woff2;base64,{font}) format('woff2')}}"
         )
-    themes = re.findall(r"\[data-theme='([\w-]+)'\]", css)
-    script = f"<script>window.VIS_THEMES={json.dumps(themes)}</script>"
-    return _PAGE.read_text().replace("/*VIS-THEMES*/", css).replace("</head>", script + "</head>", 1)
+    return _PAGE.read_text().replace("/*VIS-THEME*/", css)
 
 
 def _handler(server: _Server):
