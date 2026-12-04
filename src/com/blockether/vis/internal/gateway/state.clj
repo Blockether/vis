@@ -4059,7 +4059,7 @@
 (defn- trace-revision
   "A retry replaces the persisted steps with new IDs. IDs also detect added or removed steps."
   [iterations]
-  (util/sha256-hex (util/canonical-json (mapv :id iterations))))
+  (persistance/iteration-trace-revision (mapv :id iterations)))
 
 (defn- transcript-turn
   "Hydrate one persisted turn in the canonical remote-channel shape and attach
@@ -4573,14 +4573,8 @@
   [tid before revision]
   (try (when-let [turn-id (some-> tid str parse-uuid)]
          (let [db (lp/db-info)
-               iterations (vec (persistance/db-list-session-turn-iterations db turn-id))
-               current (when revision (trace-revision iterations))
-               prefix? (and before (<= 1 (long before) (count iterations)) (= revision current))]
-           (cond-> {:iterations (hydrated-turn-trace db (if prefix?
-                                                          (subvec iterations 0 before)
-                                                          iterations))}
-             prefix? (assoc :prefix-revision current)
-             (and current (not prefix?)) (assoc :trace-revision current))))
+                trace (persistance/db-read-turn-trace db turn-id before revision)]
+            (update trace :iterations #(hydrated-turn-trace db %))))
        (catch Throwable t
          (tel/log! :warn ["gateway: turn-trace hydration failed" tid (ex-message t)])
          nil)))

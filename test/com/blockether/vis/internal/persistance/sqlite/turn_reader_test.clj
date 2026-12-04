@@ -149,3 +149,43 @@
         (expect (= 1 (count (filter #{prose} @decoded))))
         (expect (= (zipmap (map (comp str :id) shown) shown)
                    (persistence/db-list-iterations db (map :id shown) options))))))
+
+(defdescribe trace-prefix-reader-test
+  (it "reads only matching prefix payloads and returns a full repair after a retry"
+      (let [db (h/store)
+            sid (h/store-session! db {})
+            tid (persistence/db-store-session-turn! db {:parent-session-id sid})
+            add! (fn [n]
+                   (h/store-iteration! db {:session-turn-id tid :code (str "prefix step " n)
+                                          :llm-routing {:trace [{:event/type :llm.routing/provider-retry
+                                                                 :attempt n}]}}))
+            _ (doseq [n (range 100)] (add! n))
+            full (persistence/db-list-session-turn-iterations db tid)
+            revision (persistence/iteration-trace-revision (mapv :id full))
+            statements (atom [])
+            decoded (atom [])
+            decode codec/decode
+            execute! jdbc/execute!
+            prefix (with-redefs [jdbc/execute! (fn [ds statement & opts]
+                                                 (swap! statements conj statement)
+                                                 (apply execute! ds statement opts))
+                                  codec/decode (fn [value & opts] (let [data (apply decode value opts)]
+                                                             (when (and (string? data) (str/starts-with? data "prefix step "))
+                                                               (when (empty? opts) (swap! decoded conj data)))
+                                                             data))]
+                     (persistence/db-read-turn-trace db tid 3 revision))]
+        (expect (= {:prefix-revision revision :iterations (subvec full 0 3)} prefix))
+        (expect (= ["prefix step 0" "prefix step 1" "prefix step 2"] @decoded))
+        (doseq [statement @statements
+                :when (str/includes? (first statement) "session_turn_iteration")]
+          (let [[sql & args] statement
+                plan (execute! (:datasource db) (into [(str "EXPLAIN QUERY PLAN " sql)] args))]
+            (expect (some #(str/includes? (:detail %) "session_turn_state_id=?") plan))))
+        (expect (= {:iterations full} (persistence/db-read-turn-trace db tid nil nil)))
+        (expect (= {:iterations full :trace-revision revision}
+                   (persistence/db-read-turn-trace db tid 101 revision)))
+        (persistence/db-retry-session-turn! db tid {:status :running})
+        (add! 100)
+        (let [latest (persistence/db-list-session-turn-iterations db tid)]
+          (expect (= {:iterations latest :trace-revision (persistence/iteration-trace-revision (mapv :id latest))}
+                     (persistence/db-read-turn-trace db tid 1 revision)))))))

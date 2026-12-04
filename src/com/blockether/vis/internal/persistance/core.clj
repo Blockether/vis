@@ -20,6 +20,11 @@
   [owner-id root]
   (str "workspace:" (util/sha256-hex (util/canonical-json [(or owner-id "local") root]))))
 
+(defn iteration-trace-revision
+  "Hash the ordered iteration IDs. A retry or a change to the list gives a new hash."
+  [ids]
+  (util/sha256-hex (util/canonical-json (vec ids))))
+
 ;; Full-text search query DSL
 
 (def search-query-dsl-doc
@@ -371,6 +376,8 @@
    are a separate protocol for the same JVM method-size limit as `AutomationStore`."
   (db-with-read-snapshot [db-info f]
     "Call `f` with a store that reads one snapshot. Finish all reads before `f` returns.")
+  (db-read-turn-trace [db-info session-turn-ref before revision]
+    "Latest display iterations, or their prefix when the revision still matches.")
   (db-session-turn-window [db-info session-ref limit offset])
   (db-previous-session-request-usage [db-info session-ref current-turn-ref])
   (db-session-fold-count [db-info session-ref]

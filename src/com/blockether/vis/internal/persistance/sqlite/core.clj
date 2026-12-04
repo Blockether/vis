@@ -7443,8 +7443,13 @@
           (:at_ms row)
           (assoc :at-ms (:at_ms row))))))
 
+(defn- iteration-state-filter
+  [state-column position-column state-id last-position]
+  (let [state-filter [:= state-column state-id]]
+    (if last-position [:and state-filter [:<= position-column last-position]] state-filter)))
+
 (defn- routing-events-for-state
-  [db-info state-id-s]
+  [db-info state-id-s last-position]
   (try (reduce
          (fn [events row]
            (update events (:session_turn_iteration_id row) (fnil conj []) (row->routing-event row)))
@@ -7455,7 +7460,8 @@
                   :join [:session_turn_iteration
                          [:= :session_turn_iteration.id
                           :llm_routing_event.session_turn_iteration_id]]
-                  :where [:= :session_turn_iteration.session_turn_state_id state-id-s]
+                  :where (iteration-state-filter :session_turn_iteration.session_turn_state_id
+                                                  :session_turn_iteration.position state-id-s last-position)
                   :order-by [[:llm_routing_event.position :asc]]}))
        (catch SQLException _ {})))
 
@@ -7613,16 +7619,16 @@
 
 (defn- iterations-for-state-id
   "Iteration views for one concrete `session_turn_state.id`, position-ordered."
-  [db-info state-id-s]
+  [db-info state-id-s last-position request-health?]
   (let [rows
         (query! db-info
-                {:select [:*]
+                {:select (if request-health? [:*] display-iteration-columns)
                  :from :session_turn_iteration
-                 :where [:= :session_turn_state_id state-id-s]
+                 :where (iteration-state-filter :session_turn_state_id :position state-id-s last-position)
                  :order-by [[:position :asc]]})
 
         traces
-        (when (seq rows) (routing-events-for-state db-info state-id-s))]
+        (when (seq rows) (routing-events-for-state db-info state-id-s last-position))]
 
     (with-request-roots db-info
                         (with-activity-pages db-info
@@ -7642,9 +7648,34 @@
   [db-info session-turn-id]
   (if (and (ds db-info) session-turn-id)
     (if-let [state (latest-session-turn-state db-info (->ref session-turn-id))]
-      (iterations-for-state-id db-info (:id state))
+      (iterations-for-state-id db-info (:id state) nil true)
       [])
     []))
+
+(defn db-read-turn-trace
+  "Select a matching prefix before loading its payloads, on one read snapshot."
+  [db-info session-turn-id before revision]
+  (let [read-trace
+        (fn [db]
+          (let [state-id (when (and (ds db) session-turn-id)
+                           (:id (query-one! db {:select [:id]
+                                                :from :session_turn_state
+                                                :where [:= :session_turn_soul_id (->ref session-turn-id)]
+                                                :order-by [[:version :desc]]
+                                                :limit 1})))
+                steps (when (and revision state-id)
+                        (query! db {:select [:id :position]
+                                    :from :session_turn_iteration
+                                    :where [:= :session_turn_state_id state-id]
+                                    :order-by [:position]}))
+                current (when revision (persistance/iteration-trace-revision (mapv (comp ->uuid :id) steps)))
+                last-position (when (and before (<= 1 (long before) (count steps)) (= revision current))
+                                (:position (nth steps (dec (long before)))))
+                iterations (if state-id (iterations-for-state-id db state-id last-position false) [])]
+            (cond-> {:iterations iterations}
+              last-position (assoc :prefix-revision current)
+              (and current (not last-position)) (assoc :trace-revision current))))]
+    (db-with-read-snapshot db-info read-trace)))
 
 (defn db-list-session-turns-iterations
   "Batch latest-state iteration views, keyed by string turn ID.
