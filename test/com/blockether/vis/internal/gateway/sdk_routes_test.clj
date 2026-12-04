@@ -399,7 +399,7 @@
               (expect (document/valid-json? "gateway" "error_response" body))
               (expect (= {"type" "invalid_client_extension"
                           "manifest_field" "env"
-                          "message" "Invalid client extension field: env."
+                          "message" "A client extension cannot declare env."
                           "is_public" true}
                          (get body "error")))))))))
 

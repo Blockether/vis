@@ -408,7 +408,7 @@ def test_a_remote_event_stream_is_compressed_and_gives_each_event_when_written()
 @pytest.mark.parametrize(
     "marker, message, shown",
     [
-        (True, "Invalid client extension field: env.", True),
+        (True, "A client extension cannot declare env.", True),
         (None, "private gateway details", False),
         (1, "private gateway details", False),
         (True, "the caller token is private-token", False),
@@ -423,6 +423,7 @@ def test_gateway_error_only_displays_public_text(marker, message, shown):
             "error": {
                 "type": "invalid_client_extension",
                 "is_public": marker,
+                "manifest_field": "env",
                 "message": message,
             }
         }

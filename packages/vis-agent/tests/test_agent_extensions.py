@@ -239,7 +239,7 @@ def test_gateway_accepts_a_plain_tool(gateway):
         ) == {"status": "success", "result": None}
 
 
-def test_gateway_requires_activity_and_unique_names(gateway):
+def test_gateway_requires_detachable_tools_and_unique_names(gateway):
     def read():
         """Read no application data."""
         return None
