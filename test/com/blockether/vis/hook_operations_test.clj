@@ -46,17 +46,19 @@
                  (map second (re-seq #"@ext\.method[^\n]*\n\s*def\s+(\w+)" text))
                  (map second (re-seq #"ext\.tool\(\s*(\w+)" text))))))
 
-(defn- door-handle?
-  "True when the engine matcher of a hook name can match `name` under some door,
-   such as `linear.search` or the pattern `linear.*`. The extension that owns the
-   door names the handles, so a file alone cannot resolve them: the engine asks
-   `util/glob-under?` of the first name of each loaded door (`extension/core.clj`
-   `handle?`), and a bare `.` cannot name anything."
+(defn- door-pattern?
+  "True when the engine's own validator takes `name` for a tool of a door or of a
+   host operation, such as `linear.search`, `linear.*` or `*.watch`. That validator
+   is `unmatched-op-hooks` (`extension/core.clj:3443`): it asks `util/glob-under?`
+   of the first name of each handle (`handle?`, `extension/core.clj:3486`), and its
+   `scoped?` (`extension/core.clj:3501`) bounds the shape of a name, so a leading
+   wildcard is a pattern and a leading dot names nothing. The extensions that own
+   the doors are not loaded here, so the root is the name's own first part."
   [^String name]
-  (let [root (first (str/split name #"[.*]" 2))]
-    (and (seq root)
-         (or (str/includes? name ".") (str/includes? name "*"))
-         (util/glob-under? (str root ".") name))))
+  (boolean
+    (and (or (str/includes? name ".") (str/includes? name "*"))
+         (re-matches #"[a-z*][a-z0-9_*]*(\..+)?" name)
+         (util/glob-under? (str (first (str/split name #"[.*]" 2)) ".") name))))
 
 (defn- documents
   "Every file a reader copies a hook declaration from: the examples and the manual."
@@ -80,18 +82,21 @@
         (expect (seq hooks) "no hook declaration was found, so nothing was checked")
         (doseq [[file {:keys [names ops]}] hooks
                 name names]
-          (expect (or (contains? ops name) (door-handle? name))
+          (expect (or (contains? ops name) (door-pattern? name))
                   (str file ": the hook names `" name "`, which is no operation")))))
-  (it "reads a name from a list constant and accepts only a real handle"
+  (it "reads a name from a list constant and accepts only a name the engine matches"
       ;; Regression: the check accepted any name with a dot, so a malformed
-      ;; `STEPS = ["py3", "."]` passed.
+      ;; `STEPS = ["py3", "."]` passed, and a prefix guard then rejected the
+      ;; leading wildcard that the engine runs (`extension/core_test.clj` `ptn.*`
+      ;; and `*.watch`).
       (expect (= ["py3" "bash"]
                  (op-names
                    (str "STEPS = [\"py3\", \"bash\"]\n" "ext.hook(when=\"before\", op=STEPS)"))))
-      (expect (door-handle? "linear.search"))
-      (expect (door-handle? "linear.*"))
-      (expect (door-handle? "linear."))
-      (expect (door-handle? "li*"))
-      (expect (not (door-handle? ".")))
-      (expect (not (door-handle? ".search")))
-      (expect (not (door-handle? "py3")))))
+      (expect (door-pattern? "linear.search"))
+      (expect (door-pattern? "linear.*"))
+      (expect (door-pattern? "*.watch"))
+      (expect (door-pattern? "li*"))
+      (expect (not (door-pattern? ".")))
+      (expect (not (door-pattern? ".search")))
+      (expect (not (door-pattern? "linear.")))
+      (expect (not (door-pattern? "py3")))))
