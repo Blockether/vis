@@ -8,6 +8,7 @@
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.persistance.core :as ps]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
+            [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
@@ -3015,3 +3016,23 @@
       (ps/db-council-bind-wake! db entry-id b "turn-1")
       (expect (= [] (held)))
       (expect (= [entry-id] (mapv :entry_id (ps/db-council-pending db b "turn-1" gid 0 20)))))))
+
+(defdescribe
+  child-question-carry-read-test
+  (it
+    "reads questions once when input state changes during the lookup"
+    (with-council
+      (let [{:keys [db gid ids fleet]} (world)
+            sid (first ids)
+            activation (get-in @fleet [sid :activation-id])
+            state (atom {})
+            reads (atom 0)]
+
+        (with-redefs [agents/open-questions (fn [_ _]
+                                            (when (= 1 (swap! reads inc))
+                                              (swap! state assoc :test-marker true))
+                                            [])]
+          (council 'prepare-input! db sid activation gid state ["turn" 0] 8192)
+          (expect (= 1 @reads))
+          (expect (:test-marker @state))
+          (expect (:children-carried? @state)))))))

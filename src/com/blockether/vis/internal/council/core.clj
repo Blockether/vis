@@ -580,29 +580,25 @@
                               (not (withdrawn? db (pending %))))
                         (keys pending))))))
 
+(defn- child-questions-to-carry
+  "Build the required replies to carry from the previous activation."
+  [db sid iteration-key]
+  (into {}
+        (keep (fn [{:keys [session_id entry_id]}]
+                (let [{:keys [thread_id replies]} (ps/db-council-get db entry_id)]
+                  (when-not (some :reply_entry_id replies)
+                    [entry_id
+                     {:entry_id entry_id
+                      :thread_id (or thread_id entry_id)
+                      :author_session_id session_id
+                      :due_iteration (inc (long (second iteration-key)))}]))))
+        (agents/open-questions db sid)))
+
 (defn- carry-child-questions
-  "`input-state` with the open child questions of `sid` as required replies of group `gid`, once
-   for each activation. A leader that asked the person keeps these questions for its next turn."
-  [input-state db sid gid iteration-key]
-  (if (:children-carried? input-state)
-    input-state
-    (let [open
-          (open-child-questions db sid)
-
-          carried
-          (into {}
-                (keep (fn [{:keys [session_id entry_id]}]
-                        (when (contains? open entry_id)
-                          [entry_id
-                           {:entry_id entry_id
-                            :thread_id (or (:thread_id (ps/db-council-get db entry_id)) entry_id)
-                            :author_session_id session_id
-                            :due_iteration (inc (long (second iteration-key)))}])))
-                (agents/open-questions db sid))]
-
-      (cond-> (assoc input-state :children-carried? true)
-        (seq carried)
-        (update-in [:required gid] #(merge carried %))))))
+  [state gid carried]
+  (cond-> (assoc state :children-carried? true)
+    (seq carried)
+    (update-in [:required gid] #(merge carried %))))
 
 (defn restore-input!
   "Recover obligations, the cursor and the last shown due set of turn `turn` from this running
@@ -796,7 +792,10 @@
                    (get-in old [:cursors gid] 0)
 
                    state
-                   (swap! input-state carry-child-questions db sid gid iteration-key)
+                   (if (:children-carried? old)
+                     old
+                     (let [carried (child-questions-to-carry db sid iteration-key)]
+                       (swap! input-state carry-child-questions gid carried)))
 
                    pending
                    (pending-replies db sid gid input-state)
