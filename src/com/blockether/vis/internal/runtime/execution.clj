@@ -2,6 +2,7 @@
   "Host execution and checkpoint gates for session runtimes."
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -52,7 +53,7 @@
         (throw (ex-info "Session runtime is not enterable" {:runtime-id (:runtime-id environment)})))
       (runtime/context environment))))
 
-(defn run-block!
+(defn- run-runtime-block!
   [environment source options]
   (let [adapter (runtime/adapter environment)]
     (if (runtime/python-session? environment)
@@ -100,3 +101,26 @@
             (when context (runtime/replace-worker! adapter environment))
             (throw t))
           (finally (when unregister! (unregister!))))))))
+
+(defn run-block!
+  "Run a block in the pinned runtime through its operation hooks."
+  [environment source options]
+  (if (runtime/babashka-session? environment)
+      (let [env
+            (dissoc environment :tool-call/provider)
+
+            result
+            (extension/invoke-operation
+              :bb
+              env
+              (fn [{:keys [code]}]
+                (let [out (run-runtime-block! environment code options)]
+                  (if (:error out)
+                    (extension/failure {:result out :error (:error out)})
+                    (extension/success {:result out}))))
+              [{:code source}]
+              :run-after?
+              #(not (cancellation/cancelled? (:cancel-token environment))))]
+
+        (or (:result result) {:error (:error result) :duration-ms 0}))
+      (run-runtime-block! environment source options)))

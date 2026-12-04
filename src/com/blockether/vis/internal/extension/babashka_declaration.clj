@@ -129,7 +129,7 @@
   [docs value tool]
   (let [sym (when (and (tagged-literal? value) (= var-tag (:tag value))) (:form value))]
     (when-not (symbol? sym)
-      (throw (ex-info "Declare a tool handler as :fn #'handler." {:span (meta tool)})))
+      (throw (ex-info "Declare a handler as :fn #'handler." {:span (meta tool)})))
     (when (namespace sym)
       (throw (ex-info "Use a local unqualified handler Var." {:span (meta tool)})))
     {:name (name sym) :doc (get docs sym)}))

@@ -3451,9 +3451,9 @@
     extensions))
 
 (def host-operations
-  "Operations that are not tools but run op hooks: the Python block. With the
-   tools and `gate-ops`, they are every name that an op hook can match."
-  #{:py3})
+  "Operations that are not tools but run op hooks. These operations, tools, and
+   `gate-ops` give the names that an op hook can match."
+  #{:py3 :bb})
 
 (defn handle-roots
   "The first name of each handle that a door of `ext` has now, such as `linear`.
@@ -3626,21 +3626,22 @@
                     (assoc app :extension (:ext/name ext))))))
         (registered-extensions nil)))
 
+(defn extension-keybindings
+  "Project extension bindings to their wire shape, in extension and declaration order."
+  [extensions]
+  (into []
+        (mapcat (fn [ext]
+                  (map (fn [b]
+                         (cond-> (assoc (dissoc b :run-fn) :extension (:ext/name ext))
+                           (and (or (:command b) (:run b)) (not (:group b)))
+                           (assoc :group "Extensions")))
+                       (:ext/keybindings ext))))
+        extensions))
+
 (defn keybindings
-  "The TUI key bindings of the registered extensions: each `:ext/keybindings`
-   entry with its `:extension` name, in extension order, then declaration order.
-   A command or run binding without a `:group` gets the `Extensions` group. The
-   wire shape keeps no `:run-fn`."
+  "List the TUI key bindings of the extensions registered for `root`."
   ([] (keybindings (workspace/cwd-root)))
-  ([root]
-   (into []
-         (mapcat (fn [ext]
-                   (map (fn [b]
-                          (cond-> (assoc (dissoc b :run-fn) :extension (:ext/name ext))
-                            (and (or (:command b) (:run b)) (not (:group b)))
-                            (assoc :group "Extensions")))
-                        (:ext/keybindings ext))))
-         (registered-extensions root))))
+  ([root] (extension-keybindings (registered-extensions root))))
 
 (defn run-keybinding-fn
   "The `:run-fn` of the run binding that `extension` declares for `key` in

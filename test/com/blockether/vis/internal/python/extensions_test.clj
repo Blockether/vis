@@ -18,6 +18,7 @@
     [com.blockether.vis.internal.gateway.wiring :as wiring]
     [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
     [com.blockether.vis.internal.python.env :as ep]
+    [com.blockether.vis.internal.extension.callbacks :as callbacks]
     [com.blockether.vis.internal.extension.core :as extension]
     [com.blockether.vis.internal.context.agents :as agents]
     [com.blockether.vis.internal.context.prompt :as prompt-context]
@@ -5221,7 +5222,7 @@ ext.hook(when='before', op=['fs_access'])(_fs_gate)
   "Op-hook payloads carry ORDINARY host data — a keyword op enum, keyword arg
    keys, keyword result values. Unstringified they died on the STRINGS-ONLY
    boundary INSIDE the hook, taking down the very call the hook only observed."
-  (let [payload #'pyx/op-hook-payload]
+  (let [payload callbacks/op-hook-payload]
     (it "a before-hook payload is strings-only and crosses the boundary intact"
         (let [p (payload :patch [{:path "/x/a.clj" :edits [{:from "12:a1b" :replace "x"}]}])]
           (expect (= {"op" "patch"

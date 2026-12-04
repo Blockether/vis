@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
+            [com.blockether.vis.internal.channel.slash :as slash]
             [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.loop.environment :as environment]
@@ -73,6 +74,7 @@
                                                           (make-array FileAttribute 0)))
             package (io/file dir "vis-greeter")
             bb-only (io/file dir "vis-fixture")
+            callbacks (io/file dir "vis-callbacks")
             router (svar/make-router [{:id :lmstudio
                                        :api-key "test"
                                        :base-url "http://127.0.0.1:1234/v1"
@@ -82,6 +84,13 @@
 
         (copy-tree! (io/file "apps/vis-docs/examples/vis-greeter") package)
         (copy-tree! (io/file "test/resources/extensions/babashka-v2") bb-only)
+        (let [entry (io/file callbacks "babashka/extension.bb")]
+          (io/make-parents entry)
+          (spit entry
+                (str/replace (slurp "test/resources/extensions/babashka-callbacks.bb")
+                             ":name \"vis-greeter\""
+                             ":name \"vis-callbacks\""))
+          (spit (io/file callbacks "babashka/bb.edn") "{}"))
         (try
           (binding [workspace/*workspace-root* (str dir)
                     runtime/*adapters* (atom {"babashka" babashka/adapter})]
@@ -92,40 +101,54 @@
 
               (install-package! dir package)
               (install-package! dir bb-only)
+              (install-package! dir callbacks)
               (let [env (environment/create-environment router
                                                         {:runtime-id "babashka"
                                                          :db (str (io/file dir "session.db"))})
                     scope (:babashka/scope env)]
 
-                (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
-                     (expect (= "Hello, Ada!\n" (block! env "(println (greeter/greet \"Ada\"))")))
-                     (expect (= "Hello, Ada?\n"
-                                (block! env "(println (hello/greet \"Ada\" {:mark \"?\"}))")))
-                     (expect (= 2 (count (owned-workers scope))))
-                     (let [[_ entry] (first (filter #(= "vis-greeter" (second (key %)))
-                                                    (owned-workers scope)))
-                           sid (:session-id env)
-                           block "(println (greeter/greet \"Ada\"))"]
+                (try
+                  (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+                  (expect (= "Hello, Ada!\n" (block! env "(println (greeter/greet \"Ada\"))")))
+                  (expect (= "Hello, Ada?\n"
+                             (block! env "(println (hello/greet \"Ada\" {:mark \"?\"}))")))
+                  (expect (= 3 (count (owned-workers scope))))
+                  (let [binding (first (:ext/keybindings
+                                         (first (filter #(= "vis-callbacks" (:ext/name %))
+                                                        (babashka-packages/command-catalog)))))
+                        live-env (assoc env :channel "tui")
+                        result (slash/dispatch live-env
+                                               {:channel/id :tui :session/id (:session-id live-env)}
+                                               (:command binding))]
 
-                       (swap! environment/cache assoc sid (#'environment/new-cache-entry env))
-                       (doseq [file ["babashka/extension.bb" "vis-extension.json" "pyproject.toml"]]
-                         (let [f (io/file package file)]
-                           (spit f (str/replace (slurp f) "1.0.0" "1.0.1"))))
-                       (let [f (io/file package "babashka/extension.bb")]
-                         (spit f (str/replace (slurp f) "Hello" "Welcome")))
-                       (install-package! dir package)
-                       (expect (= "Hello, Ada!\n"
-                                  (environment/with-turn-lock sid #(block! % block))))
-                       (python-extensions/announce-reload!)
-                       (expect (= "Welcome, Ada!\n"
-                                  (environment/with-turn-lock sid #(block! % block))))
-                       (expect (true? @(:closed? entry)))
-                       (let [current (mapv val (owned-workers scope))]
-                         (environment/dispose-environment! env)
-                         (expect (empty? (owned-workers scope)))
-                         (expect (every? #(true? @(:closed? %)) current))))
-                     (finally (swap! environment/cache dissoc (:session-id env))
-                              (environment/dispose-environment! env)
-                              (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
-                                                                                  env))))))))
+                    (expect (= "Hello, Ada!" (get-in result [:result :slash/title]))))
+                  (let [blocked (guest/run-block! env "(println :blocked)" nil)]
+                    (expect (= "The Babashka guard refused this block."
+                               (get-in blocked [:error :message])))
+                    (expect (nil? (:stdout blocked))))
+                  (let [[_ entry] (first (filter #(= "vis-greeter" (second (key %)))
+                                                 (owned-workers scope)))
+                        sid (:session-id env)
+                        block "(println (greeter/greet \"Ada\"))"]
+
+                    (swap! environment/cache assoc sid (#'environment/new-cache-entry env))
+                    (doseq [file ["babashka/extension.bb" "vis-extension.json" "pyproject.toml"]]
+                      (let [f (io/file package file)]
+                        (spit f (str/replace (slurp f) "1.0.0" "1.0.1"))))
+                    (let [f (io/file package "babashka/extension.bb")]
+                      (spit f (str/replace (slurp f) "Hello" "Welcome")))
+                    (install-package! dir package)
+                    (expect (= "Hello, Ada!\n" (environment/with-turn-lock sid #(block! % block))))
+                    (python-extensions/announce-reload!)
+                    (expect (= "Welcome, Ada!\n"
+                               (environment/with-turn-lock sid #(block! % block))))
+                    (expect (true? @(:closed? entry)))
+                    (let [current (mapv val (owned-workers scope))]
+                      (environment/dispose-environment! env)
+                      (expect (empty? (owned-workers scope)))
+                      (expect (every? #(true? @(:closed? %)) current))))
+                  (finally (swap! environment/cache dissoc (:session-id env))
+                           (environment/dispose-environment! env)
+                           (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
+                                                                               env))))))))
           (finally (checkpoint/delete-tree! dir)))))))

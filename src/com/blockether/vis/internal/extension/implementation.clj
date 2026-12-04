@@ -7,6 +7,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.extension-declaration :as declaration]
             [com.blockether.vis.internal.extension.babashka-declaration :as babashka]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.session.runtime :as runtime])
   (:import [java.io File InputStream]
            [java.nio ByteBuffer]
@@ -69,6 +70,19 @@
                (str "The package descriptor does not match the extension schema: "
                     (document/explain-text explanation contract)))
              {}))
+  (check-unique! "hook ID" (map #(get % "id") (get contract "hooks")))
+  (check-unique! "slash command name" (map #(get % "name") (get contract "slash_commands")))
+  (doseq [{:strs [ops phase is_async]}
+          (get contract "hooks")
+
+          :let [gates
+                (keep extension/gate-op ops)]
+          :when (seq gates)]
+
+    (when-not (and (= "before" phase) (not is_async) (= (count gates) (count ops)))
+      (refuse!
+        "Gates must use synchronous before hooks and cannot share hooks with other operations."
+        {})))
   (let [tools (declaration/tools contract)]
     (when (> (count tools) 256)
       (refuse! "An extension can declare at most 256 tools and methods." {}))

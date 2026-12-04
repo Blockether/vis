@@ -10,7 +10,10 @@
             [com.blockether.vis.contract.extension-declaration :as declaration]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.context.loop :as loop]
+            [com.blockether.vis.internal.extension.babashka-callbacks :as bb-callbacks]
+            [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
@@ -26,7 +29,8 @@
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [com.blockether.vis.internal.workspace.read-gate :as read-gate])
+            [com.blockether.vis.internal.workspace.read-gate :as read-gate]
+            [taoensso.telemere :as tel])
   (:import [java.io BufferedInputStream BufferedReader File Writer]
            [java.lang ProcessBuilder$Redirect]
            [java.net URLEncoder]
@@ -35,7 +39,8 @@
            [java.nio.file.attribute FileAttribute]
            [java.security MessageDigest]
            [java.util Base64 HexFormat UUID]
-           [java.util.concurrent CancellationException]
+           [java.util.concurrent CancellationException RejectedExecutionException ThreadPoolExecutor
+            TimeUnit]
            [java.util.concurrent.locks ReentrantLock]))
 
 (set! *warn-on-reflection* true)
@@ -234,7 +239,14 @@
 (defn- exchange-lines!
   [{:keys [in out]} request service]
   (when-not (document/valid? host-document
-                             (if (= "load" (:op request)) "load_request" "call_request")
+                             (case (:op request)
+                               "load"
+                               "load_request"
+
+                               "callback"
+                               "callback_request"
+
+                               "call_request")
                              request)
     (throw (ex-info "Invalid Babashka extension request." {:type ::protocol})))
   (write-line! out request)
@@ -944,9 +956,14 @@
 
       (throw (ex-info "Unknown Vis extension service." {})))))
 
+(def ^:private ^:dynamic *active-workers*
+  "Workers that cannot accept a call until the current nested host service returns."
+  #{})
+
 (defn- stop-entry!
-  [{:keys [worker closed?] :as entry}]
+  [{:keys [worker closed? hook-worker] :as entry}]
   (locking worker (reset! closed? true) (stop-process! (first (reset-vals! worker nil))))
+  (.shutdownNow ^ThreadPoolExecutor hook-worker)
   (cancel-shells! entry (constantly true)))
 
 (defn- discard-worker!
@@ -982,11 +999,18 @@
            (catch Throwable t (discard-worker! entry process) (throw t))))))
 
 (defn- invoke-worker!
-  [{:keys [^ReentrantLock calls timeout-ms] :as entry} environment request dir secrets]
-  (if extension/*nested-tool-call?*
-    (when-not (.tryLock calls)
-      (throw (ex-info "The Babashka extension is busy; the nested tool call cannot wait." {})))
-    (.lockInterruptibly calls))
+  [{:keys [^ReentrantLock calls timeout-ms worker] :as entry} environment request dir secrets]
+  (when (contains? *active-workers* worker)
+    (throw (ex-info "The Babashka extension is busy; the nested callback cannot wait."
+                    {:type ::callback-cycle})))
+  (cond (or extension/*nested-tool-call?* (seq *active-workers*))
+        (when-not (.tryLock calls)
+          (throw (ex-info "The Babashka extension is busy; the nested tool call cannot wait." {})))
+        (and timeout-ms (= "callback" (:op request)))
+        (when-not (.tryLock calls (long timeout-ms) TimeUnit/MILLISECONDS)
+          (throw (ex-info "The Babashka extension callback timed out waiting for the worker."
+                          {:type ::timeout})))
+        :else (.lockInterruptibly calls))
   (try (let [token (:cancel-token environment)]
          (when (cancellation/cancelled? token) (throw (InterruptedException.)))
          (let [process (ensure-worker! entry)
@@ -997,10 +1021,11 @@
                             (finally (cancel-shells! entry #(identical? call (:call %))))))
                dispose! (cancellation/on-cancel! token stop!)]
 
-           (try (let [reply (exchange! process
-                                       request
-                                       (partial run-service entry environment call dir secrets)
-                                       timeout-ms)]
+           (try (let [reply (binding [*active-workers* (conj *active-workers* worker)]
+                              (exchange! process
+                                         request
+                                         (partial run-service entry environment call dir secrets)
+                                         timeout-ms))]
                   (when (cancellation/cancelled? token) (throw (InterruptedException.)))
                   reply)
                 (catch Throwable t
@@ -1045,9 +1070,42 @@
         (assoc :type (keyword (or type "boolean")))
         (update :persist? #(if (nil? %) true %)))))
 
+(defn- invoke-callback!
+  [entry environment id payload]
+  (let [dir
+        (atom nil)
+
+        secrets
+        (atom [])
+
+        request
+        {:op "callback" :version 1 :id id :payload payload}]
+
+    (try (let [{:keys [error value] :as reply}
+               (invoke-worker! (-> entry
+                                   (assoc :spec @(:callback-spec entry))
+                                   (update :timeout-ms #(or % settings/*eval-timeout-ms*)))
+                               environment
+                               request
+                               dir
+                               secrets)]
+           (check-secret! secrets reply)
+           (when error (throw (ex-info error {:type ::callback-error :callback id})))
+           value)
+         (finally (locking dir (delete-temp! (first (reset-vals! dir ::closed))))))))
+
+(defn- enqueue-hook!
+  [{:keys [worker closed? contract hook-worker]} run]
+  (when-not (or @closed? (contains? *active-workers* worker))
+    (try (.execute ^ThreadPoolExecutor hook-worker ^Runnable run)
+         (catch RejectedExecutionException _
+           (when-not @closed?
+             (tel/log!
+               {:level :warn :id ::hook-dropped :data {:extension (get contract "name")}}))))))
+
 (defn- registry-spec
   [{:keys [contract] :as entry}]
-  (let [{:strs [name alias description version category settings env skills prompts]}
+  (let [{:strs [name alias description version category settings env skills]}
         contract
 
         alias
@@ -1056,73 +1114,74 @@
         grouped?
         (seq (get contract "groups"))]
 
-    (cond-> {:ext/name name
-             :ext/description description
-             :ext/version version
-             :ext/kind category
-             :ext/source-nses ['com.blockether.vis.internal.extension.babashka-worker]
-             :ext/toggles (mapv setting-spec settings)
-             :ext/env (mapv #(hash-map :name % :required? true) env)
-             :ext/grants (mapv #(security-policy/extension-grant name
-                                                                 %
-                                                                 {:home (System/getProperty
-                                                                          "user.home")
-                                                                  :vis-home (config/config-dir)})
-                               (get contract "grants"))
-             :ext/engine
-             {:ext.engine/alias (symbol alias)
-              :ext.engine/exact-symbol-names? (boolean grouped?)
-              :ext.engine/symbols
-              (mapv
-                (fn [[group {:strs [id doc result activity tag] :as tool}]]
-                  (let [rpc-id
-                        (declaration/tool-id group id)
+    (merge
+      {:ext/name name
+       :ext/description description
+       :ext/version version
+       :ext/kind category
+       :ext/source-nses ['com.blockether.vis.internal.extension.babashka-worker]
+       :ext/toggles (mapv setting-spec settings)
+       :ext/env (mapv #(hash-map :name % :required? true) env)
+       :ext/grants (mapv #(security-policy/extension-grant name
+                                                           %
+                                                           {:home (System/getProperty "user.home")
+                                                            :vis-home (config/config-dir)})
+                         (get contract "grants"))
+       :ext/engine {:ext.engine/alias (symbol alias)
+                    :ext.engine/exact-symbol-names? (boolean grouped?)
+                    :ext.engine/symbols
+                    (mapv
+                      (fn [[group {:strs [id doc result activity tag] :as tool}]]
+                        (let [rpc-id
+                              (declaration/tool-id group id)
 
-                        {:keys [required optional]}
-                        (get-in entry [:tools rpc-id])
+                              {:keys [required optional]}
+                              (get-in entry [:tools rpc-id])
 
-                        argv
-                        (into ['env] (map #(symbol (kebab (get % "name")))) required)
+                              argv
+                              (into ['env] (map #(symbol (kebab (get % "name")))) required)
 
-                        sym
-                        (if grouped?
-                          (symbol (if group (kebab group) alias) (kebab id))
-                          (symbol (kebab id)))]
+                              sym
+                              (if grouped?
+                                (symbol (if group (kebab group) alias) (kebab id))
+                                (symbol (kebab id)))]
 
-                    (assoc (extension/symbol-entry
-                             {:symbol sym
-                              :doc doc
-                              :arglists [(cond-> argv
-                                           (seq optional)
-                                           (conj 'options))]
-                              :fn (fn [environment & args]
-                                    (extension/success {:result
-                                                        (invoke! entry environment rpc-id args)}))}
-                             (cond-> {:inject-env? true
-                                      :tag (keyword (or tag "observation"))
-                                      :description doc
-                                      :result "Data that satisfies the declared result schema."
-                                      :on-error-fn extension/tool-failure-on-error}
-                               activity
-                               (assoc :presenter
-                                 (keyword (get activity "presenter")) :activity
-                                 (cond-> {:show-start (get activity "show_start" true)}
-                                   (get activity "label")
-                                   (assoc :headline (get activity "label"))))
+                          (assoc (extension/symbol-entry
+                                   {:symbol sym
+                                    :doc doc
+                                    :arglists [(cond-> argv
+                                                 (seq optional)
+                                                 (conj 'options))]
+                                    :fn (fn [environment & args]
+                                          (extension/success
+                                            {:result (invoke! entry environment rpc-id args)}))}
+                                   (cond-> {:inject-env? true
+                                            :tag (keyword (or tag "observation"))
+                                            :description doc
+                                            :result
+                                            "Data that satisfies the declared result schema."
+                                            :on-error-fn extension/tool-failure-on-error}
+                                     activity
+                                     (assoc :presenter
+                                       (keyword (get activity "presenter")) :activity
+                                       (cond-> {:show-start (get activity "show_start" true)}
+                                         (get activity "label")
+                                         (assoc :headline (get activity "label"))))
 
-                               (seq optional)
-                               (assoc :params
-                                 (mapv (fn [{:strs [name doc]}]
-                                         (cond-> {:name name}
-                                           (seq doc)
-                                           (assoc :note doc)))
-                                       optional))))
-                      :extension/result-schema result
-                      :extension/tool-contract tool)))
-                (declaration/tools contract))}
-             :extension/skills skills}
-      (get prompts "babashka")
-      (assoc :ext/prompt-fn (get prompts "babashka")))))
+                                     (seq optional)
+                                     (assoc :params
+                                       (mapv (fn [{:strs [name doc]}]
+                                               (cond-> {:name name}
+                                                 (seq doc)
+                                                 (assoc :note doc)))
+                                             optional))))
+                            :extension/result-schema result
+                            :extension/tool-contract tool)))
+                      (declaration/tools contract))}
+       :extension/skills skills}
+      (bb-callbacks/contributions contract
+                                  (partial invoke-callback! entry)
+                                  (partial enqueue-hook! entry)))))
 
 (defn pool "Make the gateway-owned pool. Close it before gateway shutdown." [] (atom {}))
 
@@ -1188,8 +1247,10 @@
                          :setting-home-root setting-home-root
                          :state-dir (or state-dir (state-directory (or state-scope scope) name))
                          :worker (atom nil)
+                         :callback-spec (volatile! nil)
                          :closed? (atom false)
                          :calls (ReentrantLock.)
+                         :hook-worker (callbacks/hook-worker name (constantly nil))
                          :shell-origin (str "babashka-extension:" (UUID/randomUUID))
                          :shells (atom {})
                          :startup-timeout-ms startup-timeout-ms
@@ -1201,6 +1262,7 @@
                                       (declaration/tools contract))}
                   entry (assoc entry :spec (extension/build-extension (registry-spec entry)))]
 
+              (vreset! (:callback-spec entry) (:spec entry))
               (ensure-worker! entry)
               (swap! pool assoc key entry)
               (when current (stop-entry! current))

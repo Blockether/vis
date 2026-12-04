@@ -2216,6 +2216,11 @@
                           :label (:label ws) :git (git/workspace-status (:root ws))})
          (catch Throwable _ nil))))
 
+(defn session-runtime-id
+  "Read the saved runtime without creating a session environment."
+  [sid]
+  (some-> (lp/db-info) (persistance/db-get-session sid) :runtime-id))
+
 (defn session-workspace-info
   "Read the workspace metadata for a session, or nil if it is not available."
   [sid]

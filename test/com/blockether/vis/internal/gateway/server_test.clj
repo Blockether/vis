@@ -16,6 +16,7 @@
     [com.blockether.vis.internal.decisions.core :as decision-core]
     [com.blockether.vis.internal.decisions.registry :as decision-registry]
     [com.blockether.vis.internal.decisions.jobs :as decision-jobs]
+    [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
     [com.blockether.vis.internal.extension.core :as extension]
     [com.blockether.vis.internal.extension.registry :as registry]
     [com.blockether.vis.internal.external-opener :as external-opener]
@@ -2422,6 +2423,54 @@
                        (expect (= 200 (:status response)))
                        (expect (= [:python [:palette :tui nil]] @calls))
                        (expect (= "/python-echo" (get-in body ["commands" 0 "name"]))))))))
+
+(defdescribe
+  babashka-command-catalog-test
+  (it
+    "lists the Babashka slash commands and keybindings without loading Python"
+    (let [sid
+          (random-uuid)
+
+          request
+          {:path-params {:sid (str sid)} :query-params {"channel" "tui"}}]
+
+      (with-redefs [state/session-workspace-info
+                    (constantly {"root" "/tmp"})
+
+                    state/session-runtime-id
+                    (constantly "babashka")
+
+                    extension/registered-extensions
+                    (constantly [{:ext/name "python"
+                                  :ext/source-scope :project
+                                  :ext/slash-commands [{:slash/name "python-only"}]}])
+
+                    python-extensions/ensure-python-extensions-loaded!
+                    (fn []
+                      (throw (AssertionError. "Loaded Python.")))
+
+                    babashka-packages/command-catalog
+                    (constantly [{:ext/name "bbsdk"
+                                  :ext/slash-commands
+                                  [{:slash/name "greet" :slash/doc "Greet." :slash/saveable? true}]
+                                  :ext/keybindings
+                                  [{:key "g" :label "Greet" :command "/greet Ada"}]}])]
+
+        (let [commands
+              (get (wire/parse-json (:body (#'sessions-api/slashes-handler request))) "commands")
+
+              bindings
+              (get (wire/parse-json (:body (#'sessions-api/keybindings-handler request)))
+                   "keybindings")]
+
+          (expect (some #{{"name" "/greet" "doc" "Greet." "saveable" true}} commands))
+          (expect (not-any? #(= "/python-only" (get % "name")) commands))
+          (expect (= [{"key" "g"
+                       "label" "Greet"
+                       "command" "/greet Ada"
+                       "extension" "bbsdk"
+                       "group" "Extensions"}]
+                     bindings)))))))
 
 (defdescribe slashes-handler-refuses-an-unknown-session
              (it "slashes handler refuses an unknown session"

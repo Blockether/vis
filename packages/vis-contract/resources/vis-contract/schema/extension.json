@@ -51,6 +51,12 @@
         }
       }
     },
+    "activation": {"$ref": "#/$defs/callback"},
+    "context": {"$ref": "#/$defs/callback"},
+    "prompt": {"$ref": "#/$defs/prompt_callback"},
+    "hooks": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/hook"}},
+    "slash_commands": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/slash_command"}},
+    "keybindings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/command_keybinding"}},
     "settings": {
       "type": "array",
       "maxItems": 128,
@@ -129,6 +135,49 @@
     "implementations"
   ],
   "$defs": {
+    "callback": {
+      "type": "object", "additionalProperties": false, "required": ["handler"],
+      "properties": {"handler": {"$ref": "#/$defs/tool/properties/handler"}}
+    },
+    "prompt_callback": {
+      "type": "object", "additionalProperties": false, "required": ["handler"],
+      "properties": {
+        "handler": {"$ref": "#/$defs/tool/properties/handler"},
+        "audience": {"$ref": "gateway.json#/$defs/client_extensions/properties/extensions/items/properties/prompt_audience"}
+      }
+    },
+    "hook": {
+      "type": "object", "additionalProperties": false, "required": ["id", "phase", "handler"],
+      "properties": {
+        "id": {"$ref": "#/$defs/identifier"},
+        "handler": {"$ref": "#/$defs/tool/properties/handler"},
+        "doc": {"$ref": "#/$defs/tool/properties/doc"},
+        "phase": {"enum": ["before", "after", "turn.answer/validate", "session_provider_kickoff"]},
+        "ops": {
+          "type": "array", "minItems": 1, "maxItems": 128, "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^\\S+$"}
+        },
+        "is_async": {"type": "boolean"}
+      },
+      "if": {"properties": {"phase": {"enum": ["before", "after"]}}},
+      "then": {"required": ["ops"]},
+      "else": {"required": ["doc"], "not": {"anyOf": [{"required": ["ops"]}, {"required": ["is_async"]}]}}
+    },
+    "slash_command": {
+      "type": "object", "additionalProperties": false, "required": ["name", "handler"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^/\\s]+$"},
+        "handler": {"$ref": "#/$defs/tool/properties/handler"},
+        "doc": {"$ref": "#/$defs/tool/properties/doc"},
+        "usage": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "saveable": {"type": "boolean"}
+      }
+    },
+    "command_keybinding": {
+      "$ref": "gateway.json#/$defs/keybinding",
+      "required": ["key", "command", "label"],
+      "not": {"anyOf": [{"required": ["extension"]}, {"required": ["action"]}, {"required": ["run"]}]}
+    },
     "grant": {
       "type": "object",
       "additionalProperties": false,
@@ -413,6 +462,17 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {"required": ["activation"]}, {"required": ["context"]}, {"required": ["prompt"]},
+          {"required": ["hooks"]}, {"required": ["slash_commands"]}, {"required": ["keybindings"]}
+        ]
+      },
+      "then": {
+        "properties": {"contract_version": {"const": 2}, "implementations": {"required": ["babashka"]}}
+      }
+    },
     {
       "if": {
         "properties": {

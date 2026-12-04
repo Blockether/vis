@@ -30,6 +30,29 @@
         (expect (= fixture
                    (babashka/read-file!
                      (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb"))))))
+  (it "validates the callback rows only for a version 2 Babashka implementation"
+      (let [fixture
+            (babashka/read-file! (io/file "test/resources/extensions/babashka-callbacks.bb"))
+
+            v1
+            (json/read-json (slurp "test/resources/extensions/babashka-v1/vis-extension.json"))
+
+            python-only
+            (-> fixture
+                (assoc "tools" []
+                       "implementations" {"python" {"entry" "extension.py"}}))]
+
+        (expect (document/valid? "extension" fixture))
+        (expect (not (document/valid? "extension" (assoc v1 "context" (get fixture "context")))))
+        (expect (not (document/valid? "extension" python-only)))
+        (expect (not (document/valid? "extension" (assoc-in fixture ["keybindings" 0 "run"] true))))
+        (expect (not (document/valid? "extension" (assoc-in fixture ["hooks" 0 "ops"] []))))
+        (expect (= fixture (implementation/validate! fixture)))
+        (doseq [invalid [(update fixture "hooks" conj (first (get fixture "hooks")))
+                         (assoc-in fixture ["hooks" 2 "is_async"] true)]]
+          (expect (try (implementation/validate! invalid)
+                       false
+                       (catch clojure.lang.ExceptionInfo e (:vis/user-error (ex-data e))))))))
   (it "matches the Greeter publication copy to the Babashka declaration"
       (expect (= @greeter
                  (json/read-json (with-out-str (implementation/print-manifest!

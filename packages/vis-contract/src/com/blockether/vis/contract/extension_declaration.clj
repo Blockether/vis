@@ -25,10 +25,18 @@
 
 (defn- fail! [value message] (throw (ex-info message {:span (meta value)})))
 
+(defn- name-text [value] (if (keyword? value) (subs (str value) 1) value))
+
 (defn- field-name
   [value]
   (cond (string? value) value
         (and (keyword? value) (not (namespace value))) (case value
+                                                         :async?
+                                                         "is_async"
+
+                                                         :saveable?
+                                                         "saveable"
+
                                                          :secret?
                                                          "is_secret"
 
@@ -106,12 +114,56 @@
       (and (not (contains? fields "doc")) (some? doc))
       (assoc "doc" doc))))
 
+(defn callback-id
+  "The worker RPC ID of a callback. Callback IDs and tool IDs do not share a table."
+  ([kind] kind)
+  ([kind id] (str kind "/" id)))
+
+(defn- project-callback
+  [handler-info callbacks kind key-field value]
+  (let [fields
+        (object value
+                field-name
+                (fn [k v]
+                  (case k
+                    "fn"
+                    v
+
+                    "phase"
+                    (name-text v)
+
+                    "ops"
+                    (rows v name-text)
+
+                    "name"
+                    (name-text v)
+
+                    (field-data k v))))
+
+        handler
+        (get fields "fn")
+
+        {:keys [name doc]}
+        (handler-info handler value)
+
+        id
+        (if key-field (callback-id kind (get fields key-field)) (callback-id kind))]
+
+    (when (contains? fields "handler") (fail! value "Use :fn #'handler, not :handler."))
+    (vswap! callbacks assoc id handler)
+    (cond-> (assoc (dissoc fields "fn") "handler" name)
+      (and key-field (not (contains? fields "doc")) (some? doc))
+      (assoc "doc" doc))))
+
 (defn project
   "Return the JSON descriptor and a local handler table. HANDLER-INFO checks one handler value."
   [form ns-name handler-info]
   (when-not (and (map? form) (= #{:vis/extension} (set (keys form))))
     (fail! form "Use {:vis/extension {...}} as the last form."))
   (let [handlers
+        (volatile! {})
+
+        callbacks
         (volatile! {})
 
         body
@@ -124,6 +176,15 @@
                   (case k
                     "tools"
                     (rows v #(project-tool handler-info handlers nil %))
+
+                    ("activation" "context" "prompt")
+                    (project-callback handler-info callbacks k nil v)
+
+                    "hooks"
+                    (rows v #(project-callback handler-info callbacks k "id" %))
+
+                    "slash_commands"
+                    (rows v #(project-callback handler-info callbacks k "name" %))
 
                     "groups"
                     (rows v
@@ -157,4 +218,5 @@
                    (assoc "contract_version" 2
                           "implementations" (assoc implementations
                                               "babashka" {"entry" entry "ns" ns-name})))
-     :handlers @handlers}))
+     :handlers @handlers
+     :callbacks @callbacks}))

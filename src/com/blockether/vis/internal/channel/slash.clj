@@ -87,9 +87,10 @@
    client can keep that command in its prompt history. Registered/channel-native
    names always win."
   ([channel] (slash-palette channel nil))
-  ([channel extra]
+  ([channel extra] (slash-palette channel extra (registered-slashes)))
+  ([channel extra slashes]
    (let [avail
-         (filter #(spec-visible-for-channel? channel %) (registered-slashes))
+         (filter #(spec-visible-for-channel? channel %) slashes)
 
          parent-paths
          (into #{} (keep #(let [p (vec (:slash/parent %))] (when (seq p) p))) avail)

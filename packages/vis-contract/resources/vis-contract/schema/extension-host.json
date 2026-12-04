@@ -6,6 +6,7 @@
   "oneOf": [
     {"$ref": "#/$defs/load_request"},
     {"$ref": "#/$defs/call_request"},
+    {"$ref": "#/$defs/callback_request"},
     {"$ref": "#/$defs/service_request"},
     {"$ref": "#/$defs/reply"},
     {"$ref": "#/$defs/error"}
@@ -427,6 +428,65 @@
       },
       "additionalProperties": false,
       "required": ["op", "id", "args"]
+    },
+    "callback_request": {
+      "type": "object", "additionalProperties": false, "required": ["op", "version", "id", "payload"],
+      "properties": {
+        "op": {"const": "callback"},
+        "version": {"const": 1},
+        "id": {"type": "string"},
+        "payload": {"type": "object"}
+      },
+      "oneOf": [
+        {"properties": {"id": {"enum": ["activation", "context", "prompt"]}, "payload": {"$ref": "#/$defs/callback_environment"}}},
+        {"properties": {"id": {"pattern": "^slash_commands/[^/\\s]+$"}, "payload": {"$ref": "#/$defs/slash_payload"}}},
+        {"properties": {"id": {"pattern": "^hooks/[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"}, "payload": {"$ref": "#/$defs/hook_payload"}}}
+      ]
+    },
+    "callback_environment": {
+      "type": "object", "additionalProperties": false,
+      "required": ["cwd", "workspace_root", "project_root", "session_id", "channel"],
+      "properties": {
+        "cwd": {"type": "string"}, "workspace_root": {"type": "string"},
+        "project_root": {"type": ["string", "null"]}, "session_root": {"type": "string"},
+        "session_id": {"type": ["string", "null"]}, "channel": {"type": ["string", "null"]}
+      }
+    },
+    "slash_payload": {
+      "type": "object", "additionalProperties": false,
+      "required": ["args", "raw", "channel", "session_id", "workspace_root", "project_root"],
+      "properties": {
+        "args": {"type": "array", "items": {"type": "string"}}, "raw": {"type": "string"},
+        "channel": {"type": ["string", "null"]}, "session_id": {"type": ["string", "null"]},
+        "workspace_root": {"type": "string"}, "project_root": {"type": ["string", "null"]}
+      }
+    },
+    "hook_payload": {
+      "type": "object",
+      "oneOf": [
+        {"required": ["op", "args"], "additionalProperties": false,
+          "properties": {
+            "op": {"type": "string"}, "args": {"type": "array"}, "result": {},
+            "session_id": {"type": "string"}, "turn": {"type": "integer"}, "iteration": {"type": "integer"},
+            "call_id": {"type": "string"}, "started_at": {"type": "number"}, "ended_at": {"type": "number"},
+            "preview": {"type": "object"}, "operation": {"type": "string"}, "path": {"type": "string"}
+          }},
+        {
+          "required": ["phase", "environment", "answer", "iteration", "blocks"], "additionalProperties": false,
+          "properties": {
+            "phase": {"const": "turn.answer/validate"}, "environment": {"$ref": "#/$defs/callback_environment"},
+            "answer": {}, "iteration": {"type": ["integer", "null"]}, "blocks": {},
+            "user_request": {}, "previous_blocks": {}, "code_entries": {}
+          }
+        },
+        {
+          "required": ["phase", "environment", "provider"], "additionalProperties": false,
+          "properties": {
+            "phase": {"const": "session_provider_kickoff"}, "environment": {"$ref": "#/$defs/callback_environment"},
+            "provider": {"type": "object", "required": ["id"], "properties": {"id": {"type": ["string", "null"]}}, "additionalProperties": false}
+          }
+        }
+      ]
     },
     "service_request": {
       "type": "object",

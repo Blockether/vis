@@ -5,6 +5,8 @@
       "value": {"op": "load", "namespace": "vis-greeter.core", "ids": ["greet"]}
     },
     {"definition": "load_reply", "value": {"value": true}},
+    {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "hooks/remember", "payload": {"op": "py3", "args": ["code"], "result": 2}}},
+    {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "slash_commands/greet", "payload": {"args": ["Ada"], "raw": "/greet Ada", "channel": "tui", "session_id": "example", "workspace_root": "/workspace", "project_root": "/workspace"}}},
     {
       "definition": "call_request",
       "value": {"op": "call", "id": "greet", "args": ["Ada"], "options": {"punctuation": "!"}}
@@ -47,6 +49,8 @@
     }
   ],
   "invalid_frames": [
+    {"definition": "callback_request", "value": {"op": "callback", "version": 2, "id": "hooks/remember", "payload": {"op": "py3", "args": []}}},
+    {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "prompt", "payload": {"op": "py3", "args": []}}},
     {
       "definition": "call_request",
       "value": {"op": "call", "id": "greet", "args": {"name": "Ada"}}

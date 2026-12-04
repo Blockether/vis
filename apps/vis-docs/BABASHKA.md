@@ -91,3 +91,49 @@ those paths. It loads only the package source and prepared dependency paths. It
 does not download dependencies or run tasks. The installer records prepared
 paths as absolute paths in `classpath.json`. Each path must stay in the installed
 package.
+
+## Callbacks
+
+Add callback rows to the same export map. Each `:fn` names a local Var. Each
+handler takes one map with string keys. For example:
+
+```clojure
+(defn- greet-command [event]
+  (let [[person] (get event "args")]
+    {:title (str "Hello, " person "!")}))
+
+(defn- check-block [event]
+  (let [[block] (get event "args")]
+    (when (= "(println :draft)" (get block "code"))
+      {:marker :block :reason "Use a final value, not the draft marker."})))
+
+(defn- workspace-prompt [env]
+  (str "Work in " (get env "workspace_root") "."))
+```
+
+In `{:vis/extension {...}}`, add these fields:
+
+```clojure
+:slash-commands [{:name :greet :fn #'greet-command :usage "NAME" :saveable true}]
+:keybindings [{:key "g" :label "Say hello" :command "/greet Ada"}]
+:hooks [{:id :check-block :phase :before :ops [:bb] :fn #'check-block}]
+:prompt {:fn #'workspace-prompt :audience :leader}
+```
+
+- Slash commands receive `args`, `raw`, `channel`, `session_id`,
+  `workspace_root`, and `project_root`. Return text or a map with `:status`,
+  `:title`, `:body`, and `:data`. Use `:status :error` to report a refusal.
+- `:context {:fn #'context-data}` returns a map to merge into the model's
+  session data. `:activation {:fn #'active}` returns whether to use the
+  extension. Both get the same environment fields as the prompt. A prompt
+  returns text; its audience is `:all`, `:leader`, or `:subagent`.
+- Operation hooks use `:before` or `:after`. A synchronous `:before` hook can
+  allow a call with `nil`, block it with `{:marker :block :reason "..."}`, or
+  add variables with `{:marker :env :env {"NAME" "value"}}`. An `:after` hook
+  also gets `result`; its return does not change it. Set `:async? true` to
+  observe without waiting. The `:fs/access` gate is synchronous and refuses
+  access if the hook fails.
+- A `:turn.answer/validate` hook gets the candidate in `answer`. Return `nil`
+  to accept, or `{:reject true :message "..."}` to ask the model to correct
+  it. A `:session_provider_kickoff` hook can return
+  `{:llm-headers {"Header-Name" "value"}}`. Lifecycle hooks take no `:ops`.

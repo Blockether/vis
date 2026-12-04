@@ -1,4 +1,5 @@
 (in-ns 'vis.extension.worker)
+
 (clojure.core/refer 'clojure.core)
 
 (require '[cheshire.core :as json]
@@ -58,21 +59,29 @@
             ids))))
 
 (defn- local-handler-info
-  [entry namespace v _tool]
+  [entry namespace v _row]
   (let [{:keys [name ns doc macro file]} (meta v)]
     (when-not (and (var? v) (not macro) (fn? @v) (= namespace (str ns)) (= entry file))
-      (throw (ex-info "A declared handler must be a local Var that holds a non-macro function." {})))
+      (throw (ex-info "A declared handler must be a local Var that holds a non-macro function."
+                      {})))
     {:name (str name) :doc doc}))
 
 (defn- load-declaration!
   [entry contract]
-  (let [path (.getCanonicalPath (java.io.File. entry))
-        namespace (get-in contract ["implementations" "babashka" "ns"])
-        {:keys [handlers] realized :contract}
-        (declaration/project (load-file path) namespace (partial local-handler-info path namespace))]
+  (let [path
+        (.getCanonicalPath (java.io.File. entry))
+
+        namespace
+        (get-in contract ["implementations" "babashka" "ns"])
+
+        {:keys [handlers callbacks] realized :contract}
+        (declaration/project (load-file path)
+                             namespace
+                             (partial local-handler-info path namespace))]
+
     (when-not (= contract realized)
       (throw (ex-info "The loaded declaration does not match the installed descriptor." {})))
-    handlers))
+    {:tools handlers :callbacks callbacks}))
 
 (defn- call-tool!
   [tools host-call id args options]
@@ -129,21 +138,30 @@
             *in*
             (java.io.StringReader. "")]
 
-    (let [tools (atom {})]
+    (let [exports (atom {})]
       (loop []
 
-        (when-let [{:strs [op namespace ids entry contract id args options]} (receive!)]
+        (when-let [{:strs [op namespace ids entry contract id args options version payload]}
+                   (receive!)]
           (case op
             "load"
             (reply! (fn []
-                      (reset! tools (if entry
-                                      (load-declaration! entry contract)
-                                      (load-tools! namespace ids)))
+                      (reset! exports (if entry
+                                        (load-declaration! entry contract)
+                                        {:tools (load-tools! namespace ids)}))
                       true))
 
             "call"
             (reply! (fn []
-                      (call-tool! @tools host-call id args options)))
+                      (call-tool! (:tools @exports) host-call id args options)))
+
+            "callback"
+            (reply! (fn []
+                      (let [handler (get-in @exports [:callbacks id])]
+                        (when-not (and (= 1 version) (map? payload) handler)
+                          (throw (ex-info "Unknown Babashka callback or payload version." {})))
+                        (binding [extension/*host-call* host-call]
+                          (handler payload)))))
 
             (throw (ex-info "Unknown Babashka extension request." {})))
           (recur))))))

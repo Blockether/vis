@@ -7,6 +7,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.channel.file-picker :as file-picker]
             [com.blockether.vis.internal.channel.slash :as slash]
+            [com.blockether.vis.internal.extension.babashka-packages :as babashka-packages]
             [com.blockether.vis.internal.extension.client :as client-extensions]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.push :as push]
@@ -25,6 +26,15 @@
   [{:name "/help" :doc "Show the available slash commands."}
    {:name "/new-session" :doc "Create and open a new session. Optional text starts its first turn."}
    {:name "/sessions" :doc "Return to the session list."}])
+
+(defn- babashka-command-catalog
+  "List the installed command metadata in a Babashka session's workspace."
+  []
+  (let [packages (babashka-packages/command-catalog)
+        names (into #{} (map :ext/name) packages)]
+    (into (filterv #(not (or (contains? % :ext/source-scope) (names (:ext/name %))))
+                   (extension/registered-extensions))
+          packages)))
 
 (defn- slashes-handler
   "GET /v1/sessions/:sid/slashes[?channel=web|tui] — load Python extensions in
@@ -48,11 +58,18 @@
                       nil)]
 
         (if channel
-          (extension/with-context
-            {:env {:session-id sid :workspace/root root}}
-            (python-extensions/ensure-python-extensions-loaded!)
-            (http/json-response
-              {:commands (slash/slash-palette channel (when (= :web channel) web-native-slashes))}))
+          (extension/with-context {:env {:session-id sid :workspace/root root}}
+                                  (let [native (when (= :web channel) web-native-slashes)
+                                        commands
+                                        (if (= "babashka" (state/session-runtime-id sid))
+                                          (slash/slash-palette channel
+                                                               native
+                                                               (mapcat :ext/slash-commands
+                                                                       (babashka-command-catalog)))
+                                          (do (python-extensions/ensure-python-extensions-loaded!)
+                                              (slash/slash-palette channel native)))]
+
+                                    (http/json-response {:commands commands})))
           (http/error-response 400 :invalid-request "channel must be web or tui")))
       (http/session-404 (get-in request [:path-params :sid])))
     (http/session-404 (get-in request [:path-params :sid]))))
@@ -66,8 +83,12 @@
     (if-let [info (state/session-workspace-info sid)]
       (let [root (get info "root")]
         (extension/with-context {:env {:session-id sid :workspace/root root}}
-                                (python-extensions/ensure-python-extensions-loaded!)
-                                (http/json-response {:keybindings (extension/keybindings)})))
+                                (let [bindings
+                                      (if (= "babashka" (state/session-runtime-id sid))
+                                        (extension/extension-keybindings (babashka-command-catalog))
+                                        (do (python-extensions/ensure-python-extensions-loaded!)
+                                            (extension/keybindings)))]
+                                  (http/json-response {:keybindings bindings}))))
       (http/session-404 (get-in request [:path-params :sid])))
     (http/session-404 (get-in request [:path-params :sid]))))
 

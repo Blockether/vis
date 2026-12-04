@@ -45,6 +45,7 @@
             [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.format :as fmt]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
+            [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
@@ -81,7 +82,7 @@
   (:import [java.io File]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
-           [java.util.concurrent ArrayBlockingQueue ThreadFactory ThreadPoolExecutor ThreadPoolExecutor$AbortPolicy TimeUnit]
+           [java.util.concurrent ArrayBlockingQueue ThreadPoolExecutor TimeUnit]
            [java.util.concurrent.atomic AtomicLong]
            [java.util.concurrent.locks Condition Lock ReentrantLock ReentrantReadWriteLock]))
 
@@ -409,30 +410,6 @@
         (set? x) (mapv plainify x)
         :else x))
 
-(defn- stringify-deep
-  "Deep-convert host data to the strings-only shape the `->py` boundary
-   accepts, so a map carrying keyword keys AND keyword values (a svar
-   provider, a config, a selection event, a tool result) can cross INTO a
-   Python callback. Keyword/symbol keys and values become their name string
-   (leading `:` stripped, namespace kept); scalars pass through. `->py` forbids
-   keywords outright, so without this an enrich-models / on-selected / render
-   arg would throw a boundary violation before the Python fn ever runs."
-  [x]
-  (letfn [(k->s [k]
-            (cond (keyword? k) (subs (str k) 1)
-                  (symbol? k) (str k)
-                  (string? k) k
-                  :else (str k)))]
-    (cond (map? x) (into {}
-                         (map (fn [[k v]]
-                                [(k->s k) (stringify-deep v)]))
-                         x)
-          (sequential? x) (mapv stringify-deep x)
-          (set? x) (mapv stringify-deep x)
-          (keyword? x) (subs (str x) 1)
-          (symbol? x) (str x)
-          :else x)))
-
 (defn- host-tool-result
   "Unwrap a HOST tool envelope into the payload Python asked for.
 
@@ -445,15 +422,15 @@
    `:result`, deep-stringified; a failing envelope becomes an ordinary
    exception raised in the calling extension frame, where it can be caught.
 
-   Non-envelope values (a plain map, a string) pass through `stringify-deep`
+   Non-envelope values (a plain map, a string) pass through `callbacks/stringify-deep`
    unchanged, so a host callback that already returns wire data is unaffected."
   [envelope]
   (if (and (map? envelope) (contains? envelope :success?))
     (if (:success? envelope)
-      (stringify-deep (:result envelope))
+      (callbacks/stringify-deep (:result envelope))
       (throw (ex-info (or (not-empty (str (:message (:error envelope)))) "host tool call failed")
-                      {:type ::host-tool-failed :error (stringify-deep (:error envelope))})))
-    (stringify-deep envelope)))
+                      {:type ::host-tool-failed :error (callbacks/stringify-deep (:error envelope))})))
+    (callbacks/stringify-deep envelope)))
 
 ;; Durable state (`vis.state`) — backed by the `extension_aggregate` table
 ;; (one row per key, kind "py-state", :global scope), NOT the filesystem.
@@ -869,7 +846,7 @@
 
       (binding [*suspended-contexts* (conj *suspended-contexts* sess)
                  extension/*nested-tool-call?* true]
-        (stringify-deep (apply f (arguments (plainify args) (plainify kwargs))))))))
+        (callbacks/stringify-deep (apply f (arguments (plainify args) (plainify kwargs))))))))
 
 (defn- put!
   "Record host callable `f` under the guest name `n`.
@@ -2440,15 +2417,7 @@
           (some-> (env-raw-root env)
                   workspace/workspace-root))]
 
-    (cond-> {"cwd" root
-             "workspace_root" root
-             "project_root" (context-project-root ctx root)
-             "session_id" (some-> (:session-id env)
-                                  str)
-             "channel" (some-> (:channel env)
-                               str)}
-      session-root
-      (assoc "session_root" session-root))))
+    (callbacks/slim-environment env root (context-project-root ctx root) session-root)))
 
 (defn- call-py-ext
   "Lease a session-owned context through the complete call, including host cleanup."
@@ -2498,63 +2467,6 @@
                            (tel/log! {:level :warn
                                       :id ::context-cleanup-failed
                                       :data {:extension ext-name}}))))))))
-
-(defn- sctx->env
-  "The environment a slash callback runs in. A turn dispatches its slash command
-   inside the session's extension context, so the callback inherits that whole
-   environment, as a tool call does: the session's trusted worker and a
-   `vis.ctx.workspace.root()` that follows its live workspace (#301).
-   Without a bound environment for that session, the callback gets only the
-   persistence handle and session id the dispatcher stamps onto the slash ctx
-   (see `slash/dispatch`)."
-  [sctx]
-  (let [session-id
-        (:session/id sctx)
-
-        ambient
-        extension/*current-environment*]
-
-    (if (and (some? session-id)
-             (= (str session-id)
-                (some-> (:session-id ambient)
-                        str)))
-      ambient
-      (cond-> {}
-        (:db-info sctx)
-        (assoc :db-info (:db-info sctx))
-
-        session-id
-        (assoc :session-id session-id)))))
-
-(defn- op-name
-  "Python spelling of an op: `\"patch\"` for a tool, `\"py3\"` for
-   a host operation — the same string an `OpHook` registers with."
-  [op-kw]
-  (subs (str op-kw) 1))
-
-(defn- op-hook-coordinates
-  [env {:keys [turn iteration call-id started-at-ms ended-at-ms]}]
-  (let [session-id (or (:session-id env) (:session-id extension/*current-environment*))]
-    (cond-> {}
-      session-id (assoc "session_id" (str session-id))
-      turn (assoc "turn" turn)
-      iteration (assoc "iteration" iteration)
-      call-id (assoc "call_id" call-id)
-      started-at-ms (assoc "started_at" (/ (double started-at-ms) 1000.0))
-      ended-at-ms (assoc "ended_at" (/ (double ended-at-ms) 1000.0)))))
-
-(defn- op-hook-payload
-  "STRINGS-ONLY `{'op' 'args' ['result']}` payload for a Python op hook.
-
-   Host tool args and results are ORDINARY Clojure data — keyword keys, keyword
-   enum values, symbols — and `->py` rejects every one of those outright. An
-   unstringified payload therefore threw a boundary violation INSIDE the hook,
-   killing the very call the hook was only observing (a `:before` guard fails
-   open, but an `:after` hook's throw surfaces on the tool). Every other Python
-   callback adapter (render, enrich-models, on-selected) already crosses through
-   `stringify-deep`; op hooks now do the same."
-  ([op-kw args] (stringify-deep {"op" (op-name op-kw) "args" (vec args)}))
-  ([op-kw args result] (stringify-deep {"op" (op-name op-kw) "args" (vec args) "result" result})))
 
 (def ^:private ^:dynamic *healing-symbol*
   "True while a healed retry is in flight, so one torn-down context triggers at
@@ -2661,23 +2573,6 @@
            (log-callback-failure! ::ctx-failed {:extension ext-name} t)
            {}))))
 
-(defn- py-result->slash
-  "The slash result of a Python callback's return: None, a text, a
-   `vis.slash.ok(...)`/`vis.slash.error(...)` map or any other value."
-  [ext-name res]
-  (cond (nil? res) {:slash/status :ok :slash/title (str ext-name ": done")}
-        (string? res) {:slash/status :ok :slash/title res}
-        (map? res) (cond-> {:slash/status (if (= "error" (get res "status")) :error :ok)}
-                     (get res "title")
-                     (assoc :slash/title (str (get res "title")))
-
-                     (string? (get res "body"))
-                     (assoc :slash/body (get res "body"))
-
-                     (some? (get res "data"))
-                     (assoc :slash/data (get res "data")))
-        :else {:slash/status :ok :slash/title (wire/json-str res)}))
-
 (defn- app-hook-adapter
   "`:ext/app-hook-fn` for the `app_hook` callable that `extension_bootstrap.py` adds to
    each registration. Vis calls it in the session of an app of the extension. The
@@ -2705,28 +2600,9 @@
    'project_root'}` and returns `vis.slash.ok(...)` / `vis.slash.error(...)` (or a plain string / None)."
   [ext-name ctx pyfn]
   (fn [sctx]
-    ;; The payload crosses INTO Python (string keys); the response crossed
-    ;; BACK via `->clj` (string keys as well).
-    (let [env
-          (sctx->env sctx)
-
-          {:strs [workspace_root project_root]}
-          (slim-env env ctx)
-
-          payload
-          {"channel" (some-> (:channel/id sctx)
-                             name)
-           "args" (mapv str (:command/argv sctx))
-           "raw" (str (:command/raw sctx))
-           "session_id" (some-> (:session/id sctx)
-                                str)
-           "workspace_root" workspace_root
-           "project_root" project_root}
-
-          res
-          (call-py-ext ext-name env ctx pyfn [payload])]
-
-      (py-result->slash ext-name res))))
+    (let [env (callbacks/slash-environment sctx)
+          payload (callbacks/slash-payload sctx (slim-env env ctx))]
+      (callbacks/slash-result ext-name (call-py-ext ext-name env ctx pyfn [payload])))))
 
 (defn- automation-adapter
   "The `:run` fn of one `vis.Automation(...)` entry. The runner calls it in the
@@ -2786,7 +2662,7 @@
 
           ;; None shows nothing: the function tells the person with vis.notify.
           {:slash/keys [status title body]}
-          (if (nil? res) {:slash/status :ok} (py-result->slash ext-name res))]
+          (if (nil? res) {:slash/status :ok} (callbacks/slash-result ext-name res))]
 
       (cond-> {"status" (name status)}
         title
@@ -2795,154 +2671,35 @@
         body
         (assoc "body" body)))))
 
-(defn- op-preview
-  "What the call would write, when its op can say so before it runs (`patch` puts
-   `:op/preview` in the env), or nil. A preview that fails is left out: the hook
-   still decides, and the op itself reports what is wrong with the call."
-  [env op-kw args]
-  (when-let [preview (:op/preview env)]
-    (try (preview args)
-         (catch Throwable t
-           (tel/log! {:level :warn :id ::op-preview-failed :data {:op op-kw :error (ex-message t)}})
-           nil))))
-
-(defn- run-repaired-op
-  "Pass a repair through the operation's contract and report the actual source."
-  [env op-kw args preview repair next-fn]
-  (try (let [source
-             (get repair "source")
-
-             notes
-             (get repair "notes")
-
-             _
-             (when-not (and (string? source)
-                            (sequential? notes)
-                            (seq notes)
-                            (every? util/non-blank-string? notes))
-               (throw (ex-info "A repair needs source text and non-empty notes." {})))
-
-             repaired-args
-             (case op-kw
-               :patch
-               (if-let [transform (:op/repair env)]
-                 (transform args preview repair)
-                 (throw (ex-info "This patch has no repair contract." {})))
-
-               (throw (ex-info "This operation does not accept a repair." {})))]
-
-         (next-fn repaired-args))
-       (catch Throwable t
-         (extension/failure {:result nil
-                             :error {:message (ex-message t)
-                                     :hint
-                                     "Read the source and correct the edit before retrying."}}))))
-
 (defn- guard-adapter
-  "Python `phase='before'` hook -> a host :around op hook. The callable
-   receives `{'op', 'args'}`, plus `'preview'` (`{'path', 'before', 'after'}`)
-   when the op can show what it would write. Returning `vis.hook.block(reason)`
-   refuses the op with a failure envelope the model reads; its `hint`, when
-   given, replaces the advice to ask the user. None allows it; `vis.hook.repair`
-   submits source to the patch repair contract before the patch writes, and
-   `vis.hook.env` allows it with more variables in `*call-env*`.
-   A hook error fails OPEN (op runs) — a broken guard must not brick the
-   loop."
   [ext-name ctx pyfn]
-  (fn [env op-kw args next-fn]
-    (let [preview
-          (op-preview env op-kw args)
-
-          payload
-          (cond-> (merge (op-hook-payload op-kw args)
-                          (op-hook-coordinates env extension/*op-hook-context*))
-            preview
-            (assoc "preview" (stringify-deep preview)))
-
-          res
-          (try (call-py-ext ext-name env ctx pyfn [payload])
-               (catch Throwable t
-                 (log-callback-failure! ::op-hook-failed {:extension ext-name :op op-kw} t)
-                 nil))]
-
-      (cond (and (map? res) (= "block" (get res "marker")))
-            (let [hint (get res "hint")]
-              (extension/failure
-                {:result nil
-                 :error {:message (str (or (get res "reason") "Blocked by a Python extension hook"))
-                         :hint (if (util/non-blank-string? hint)
-                                 (str hint " Blocked by the '" ext-name "' Python extension.")
-                                 (str "Blocked by the '"
-                                      ext-name
-                                      "' Python extension. Ask the user before retrying."))}}))
-            (and (map? res) (= "repair" (get res "marker")))
-            (run-repaired-op env op-kw args preview res next-fn)
-            (and (map? res) (= "env" (get res "marker")))
-            (binding [*call-env* (merge *call-env*
-                                        (update-vals (get res "env")
-                                                     #(some-> %
-                                                              str)))]
-              (next-fn args))
-            :else (next-fn args)))))
+  (callbacks/guard-adapter ext-name "Python"
+                           (fn [env payload] (call-py-ext ext-name env ctx pyfn [payload]))
+                           (fn [delta run] (binding [*call-env* (merge *call-env* delta)] (run)))
+                           (fn [op t]
+                             (log-callback-failure! ::op-hook-failed {:extension ext-name :op op} t))))
 
 (defn- gate-adapter
-  "Python hook on a GATE op -> a host `:gate` hook. The callable receives that
-   gate's own ctx, string-keyed (for `fs_access`: `{'operation', 'path'}`);
-   returning `vis.hook.block(reason)` REFUSES with that sentence and returning None
-   allows.
-
-   A hook error fails CLOSED — the opposite of `guard-adapter` — because a
-   boundary that opens when its guard breaks is not a boundary. That asymmetry is
-   the whole reason a gate is its own shape."
   [ext-name ctx pyfn]
-  (fn [env op-kw gate-ctx]
-    (try (let [payload
-               (reduce-kv (fn [m k v]
-                            (assoc m (name k) (str v)))
-                          {}
-                          gate-ctx)
-
-               payload
-               (merge payload {"op" (op-name op-kw) "args" []}
-                      (op-hook-coordinates env extension/*op-hook-context*))
-
-               res
-               (call-py-ext ext-name env ctx pyfn [payload])]
-
-           (when (and (map? res) (= "block" (get res "marker")))
-             {:reason (str (or (get res "reason")
-                               (str "Refused by the '" ext-name "' extension.")))}))
-         (catch Throwable t
-           (tel/log! {:level :warn
-                      :id ::gate-hook-failed
-                      :data {:extension ext-name :op op-kw :error (ex-message t)}})
-           {:reason (str "the '" ext-name
-                         "' extension's " (name op-kw)
-                         " guard failed, and a boundary fails closed: " (ex-message t))}))))
+  (callbacks/gate-adapter ext-name
+                          (fn [env payload] (call-py-ext ext-name env ctx pyfn [payload]))
+                          (fn [op t]
+                            (tel/log! {:level :warn :id ::gate-hook-failed
+                                       :data {:extension ext-name :op op :error (ex-message t)}}))))
 
 (defonce ^:private op-hook-workers (atom {}))
-
-(defn- hook-worker
-  [ext-name on-stopped]
-  (let [factory (reify ThreadFactory
-                  (newThread [_ task]
-                    (doto (Thread. ^Runnable task (str "vis-op-hook-" ext-name))
-                      (.setDaemon true))))]
-    (proxy [ThreadPoolExecutor] [1 1 0 TimeUnit/MILLISECONDS
-                                 (ArrayBlockingQueue. 256) factory (ThreadPoolExecutor$AbortPolicy.)]
-      (terminated [] (on-stopped)))))
 
 (defn- enqueue-op-hook!
   [ext-name ctx env op-kw args result pyfn after?]
   (let [env (or (not-empty env) extension/*current-environment*)
-        coordinates (op-hook-coordinates env extension/*op-hook-context*)
+        coordinates (callbacks/op-hook-coordinates env extension/*op-hook-context*)
         call-env *call-env*
         job (fn [source]
               (try (binding [*op-hook-source-entry* source
                              *call-env* call-env]
                      (let [event (if after?
-                                   (op-hook-payload op-kw args (:result result))
-                                   (op-hook-payload op-kw args))]
+                                   (callbacks/op-hook-payload op-kw args (:result result))
+                                   (callbacks/op-hook-payload op-kw args))]
                        (call-py-ext ext-name env ctx pyfn [(merge event coordinates)])))
                    (catch Throwable t
                      (log-callback-failure! ::op-hook-failed
@@ -2954,7 +2711,7 @@
                      (let [[worker burst source closed?]
                            (or (get @op-hook-workers ctx)
                                (when-let [source (source-entry ext-name ctx)]
-                                 (let [row [(hook-worker ext-name
+                                 (let [row [(callbacks/hook-worker ext-name
                                                          #(do (discard-context! ctx)
                                                               (swap! op-hook-workers dissoc ctx)))
                                             (volatile! false) source]]
@@ -2983,8 +2740,8 @@
     (if async?
       (enqueue-op-hook! ext-name ctx env op-kw args result pyfn true)
       (try (call-py-ext ext-name env ctx pyfn
-                       [(merge (op-hook-payload op-kw args (:result result))
-                               (op-hook-coordinates env extension/*op-hook-context*))])
+                       [(merge (callbacks/op-hook-payload op-kw args (:result result))
+                               (callbacks/op-hook-coordinates env extension/*op-hook-context*))])
            (catch Throwable t
              (log-callback-failure! ::op-hook-failed {:extension ext-name :op op-kw} t))))
     result))
@@ -3060,22 +2817,7 @@
 
 (defn- ->slash-spec
   [ext-name ctx spec]
-  (let [doc
-        (get spec "doc")
-
-        usage
-        (get spec "usage")]
-
-    (cond-> {:slash/name (str (get spec "name"))
-             :slash/run-fn (slash-adapter ext-name ctx (get spec "run"))}
-      (string? doc)
-      (assoc :slash/doc doc)
-
-      (string? usage)
-      (assoc :slash/usage usage)
-
-      (true? (get spec "saveable"))
-      (assoc :slash/saveable? true))))
+  (callbacks/slash-spec spec (slash-adapter ext-name ctx (get spec "run"))))
 
 (defn- ->op-hook-entries
   [ext-name ctx spec]
@@ -3381,7 +3123,7 @@
 (defn- enrich-models-fn-adapter
   "Wrap a Python `enrich_models(provider, router_opts)` callable as
    `:provider/enrich-models-fn`. The host hands the svar-shaped provider and
-   the router opts INTO Python as plain string-keyed dicts (`stringify-deep`);
+   the router opts INTO Python as plain string-keyed dicts (`callbacks/stringify-deep`);
    each returned model goes through `->svar-model`. A non-sequential return or
    any error yields nil, which the loop's `enrich-provider-models` treats as 'no
    enrichment' — the router still builds on svar's conservative defaults."
@@ -3391,7 +3133,7 @@
                               nil
                               ctx
                               pyfn
-                              [(stringify-deep svar-provider) (stringify-deep router-opts)])]
+                              [(callbacks/stringify-deep svar-provider) (callbacks/stringify-deep router-opts)])]
            (when (sequential? r) (mapv ->svar-model r)))
          (catch Throwable t
            (tel/log! {:level :warn
@@ -3403,12 +3145,12 @@
   "Wrap a Python `on_selected(event)` callable as `:provider/on-selected-fn` —
    a side-effect hook run after the active provider changes and config is
    persisted. The event `{:previous-provider :provider :config :source}` crosses
-   INTO Python as a plain string-keyed dict (`stringify-deep`); the return is
+   INTO Python as a plain string-keyed dict (`callbacks/stringify-deep`); the return is
    ignored (the contract is nil). Errors are logged and swallowed so a broken
    hook never blocks provider selection."
   [ext-name ctx pyfn]
   (fn [event]
-    (try (call-py-ext ext-name nil ctx pyfn [(stringify-deep event)])
+    (try (call-py-ext ext-name nil ctx pyfn [(callbacks/stringify-deep event)])
          (catch Throwable t
            (tel/log! {:level :warn
                       :id ::provider-fn-failed
@@ -3527,11 +3269,7 @@
 
         keybindings
         (mapv (fn [binding]
-                (cond-> (into {}
-                              (keep (fn [k]
-                                      (when-some [v (get binding k)]
-                                        [(keyword k) v])))
-                              ["key" "command" "action" "label" "group"])
+                (cond-> (callbacks/command-keybinding binding)
                   (some? (get binding "run"))
                   (assoc :run
                     true :run-fn

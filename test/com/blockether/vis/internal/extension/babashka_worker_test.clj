@@ -5,12 +5,15 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.channel.events :as events]
+            [com.blockether.vis.internal.channel.slash :as slash]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.extension.babashka-declaration :as babashka-declaration]
             [com.blockether.vis.internal.extension.babashka-worker :as worker]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.implementation :as implementation]
+            [com.blockether.vis.internal.loop.iteration :as iteration]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.gateway.client :as gateway-client]
@@ -80,6 +83,20 @@
 
     (spit manifest (json/write-json-str (change contract)))
     (spit (io/file *package* "babashka/src/vis_greeter/core.clj") source)))
+
+(defn- register-callbacks!
+  [& [opts]]
+  (let [entry
+        (io/file *package* "babashka/extension.bb")
+
+        manifest
+        (io/file *package* "vis-extension.json")]
+
+    (io/delete-file manifest)
+    (io/copy (io/file "test/resources/extensions/babashka-callbacks.bb") entry)
+    (spit manifest
+          (wire/json-str (implementation/read-source! (.getCanonicalFile ^File *package*))))
+    (register! opts)))
 
 (defn- error-of [f] (try (f) nil (catch clojure.lang.ExceptionInfo e e)))
 
@@ -166,6 +183,96 @@
           (expect (= {"type" "string"} (:extension/result-schema tool)))
           (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"])))
           (expect (= "Hello, Ada!" (extension/invoke-symbol-wrapper spec tool ["Ada"] {})))))
+    (it "runs declared prompt, activation, context, slash and keybinding contributions"
+        (let [{:keys [spec]}
+              (register-callbacks!)
+
+              sid
+              (random-uuid)
+
+              env
+              {:channel "tui" :session-id sid :extensions (atom [spec])}
+
+              ctx
+              {:channel/id :tui :session/id sid}
+
+              dispatch
+              #(extension/with-context {:env env} (slash/dispatch env ctx %))]
+
+          (expect ((:ext/activation-fn spec) env))
+          (expect (not ((:ext/activation-fn spec) (assoc env :channel "other"))))
+          (expect (str/starts-with? ((:ext/leader-prompt-fn spec) env) "Use this workspace: "))
+          (expect (nil? (:ext/prompt-fn spec)))
+          (expect (= {"sdk_context" {"seen_session" (str sid)}}
+                     (extension/ctx-contributions env [spec])))
+          (expect (true? (:slash/saveable? (first (:ext/slash-commands spec)))))
+          (with-redefs [extension/registered-extensions (constantly [spec])]
+            (let [[binding] (extension/keybindings)]
+              (expect (= "Extensions" (:group binding)))
+              (expect (= {:slash/status :ok
+                          :slash/title "Hello, Ada!"
+                          :slash/data {"raw" "/bbsdk-greet Ada" "channel" "tui"}}
+                         (:result (dispatch (:command binding)))))))
+          (expect (= :run-failed (:reason (dispatch "/bbsdk-greet fail"))))))
+    (it
+      "runs guards, asynchronous observers and lifecycle hooks through the engine"
+      (let [{:keys [spec] :as entry}
+            (register-callbacks!)
+
+            env
+            {:extensions (atom [spec]) :session-id (random-uuid)}
+
+            invoke
+            #(extension/invoke-operation :py3
+                                         env
+                                         (fn [_]
+                                           (extension/success
+                                             {:result (python-extensions/sdk-call-env env)}))
+                                         [%])
+
+            last-run
+            #(worker/invoke! entry env "last_run" [])]
+
+        (expect (= "Invalid syntax." (get-in (invoke "block") [:error :message])))
+        (expect (:success? (invoke "error")))
+        (expect (= {"VIS_SYNTAX_CHECKED" "yes"} (:result (invoke "allow"))))
+        (let [event (loop [left 100]
+                      (let [event (last-run)]
+                        (if (or (zero? left) (= ["allow"] (get event "args")))
+                          event
+                          (do (Thread/sleep 20) (recur (dec left))))))]
+          (expect (= "py3" (get event "op")))
+          (expect (= {"VIS_SYNTAX_CHECKED" "yes"} (get event "result")))
+          (expect (= (str (:session-id env)) (get event "session_id")))
+          (expect (string? (get event "call_id")))
+          (expect (number? (get event "ended_at"))))
+        (expect (re-find #"Add the requested result"
+                         (iteration/final-answer-gate-error env 1 [] {:answer "missing"} [spec])))
+        (expect (nil? (iteration/final-answer-gate-error env 1 [] {:answer "done"} [spec])))
+        (expect (= {"X-Vis-Test" "test"}
+                   (extension/session-provider-kickoff-llm-headers env [spec] {:id "test"})))
+        (let [gate #(extension/run-gate-hooks :fs/access env {:operation :read :path %})]
+          (expect (nil? (gate "/allowed")))
+          (expect (= "Path is blocked." (:reason (gate "/blocked"))))
+          (expect (str/includes? (:reason (gate "/broken")) "boundary fails closed")))))
+    (it "bounds a worker callback and starts a fresh worker on the next call"
+        (let [{:keys [spec worker]}
+              (register-callbacks! {:timeout-ms 300})
+
+              env
+              {:channel "tui" :session-id (random-uuid) :extensions (atom [spec])}
+
+              ctx
+              {:channel/id :tui :session/id (:session-id env)}
+
+              old
+              @worker]
+
+          (expect (= :run-failed (:reason (slash/dispatch env ctx "/bbsdk-greet slow"))))
+          (expect (nil? @worker))
+          (expect (= "Hello, Ada!"
+                     (get-in (slash/dispatch env ctx "/bbsdk-greet Ada") [:result :slash/title])))
+          (expect (not (identical? old @worker)))))
     (it "loads a prepared package through the installer current link"
         (let [store
               (io/file *package* "extensions")
@@ -978,7 +1085,7 @@
                "        id (:id row)]"
                "    {:matches (= row (dissoc (vis/get-attachment id) :position))"
                "     :text (String. (vis/read-attachment id) \"UTF-8\")"
-               "     :names (mapv :filename (vis/list-attachments)) :audience (:audience row)}))"))
+               "     :names (mapv :filename (vis/list-attachments \"note.txt\")) :audience (:audience row)}))"))
         (binding [capture/*attachment-sink* (atom [])]
           (expect
             (= {"matches" true "text" "Ada" "names" ["note.txt"] "audience" "user"}

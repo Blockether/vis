@@ -1,0 +1,177 @@
+(ns com.blockether.vis.internal.extension.babashka-callbacks
+  "Build host contributions for the callbacks exported by a Babashka package."
+  (:require [com.blockether.vis.contract.extension-declaration :as declaration]
+            [com.blockether.vis.internal.extension.callbacks :as callbacks]
+            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.python.extensions :as python-extensions]
+            [com.blockether.vis.internal.workspace.core :as workspace]
+            [taoensso.telemere :as tel]))
+
+(defn- public-environment
+  [env]
+  (let [session-root
+        (workspace/workspace-root env)
+
+        root
+        (or session-root (workspace/cwd-root))]
+
+    (callbacks/slim-environment env root root (when (:session-id env) session-root))))
+
+(defn- log-failure!
+  [ext-name id t]
+  (tel/log! {:level :warn
+             :id ::callback-failed
+             :data {:extension ext-name :callback id :error (extension/callback-error t)}}))
+
+(defn- environment-adapter
+  [ext-name id invoke coerce fallback]
+  (fn [env]
+    (try (coerce (invoke env id (public-environment env)))
+         (catch Throwable t (log-failure! ext-name id t) fallback))))
+
+(defn- slash-adapter
+  [ext-name id invoke]
+  (fn [sctx]
+    (let [env (callbacks/slash-environment sctx)]
+      (callbacks/slash-result
+        ext-name
+        (invoke env id (callbacks/slash-payload sctx (public-environment env)))))))
+
+(defn- lifecycle-hook
+  [phase id doc invoke]
+  {:phase (keyword phase)
+   :id (keyword id)
+   :doc doc
+   :fn (fn [{:keys [environment provider] :as ctx}]
+         (let [payload
+               (case phase
+                 "turn.answer/validate"
+                 (into {"phase" phase "environment" (public-environment environment)}
+                       (keep (fn [[field key]]
+                               (when (contains? ctx key)
+                                 [field (callbacks/stringify-deep (get ctx key))])))
+                       [["answer" :answer] ["iteration" :iteration] ["blocks" :blocks]
+                        ["user_request" :user-request] ["previous_blocks" :previous-blocks]
+                        ["code_entries" :code-entries]])
+
+                 "session_provider_kickoff"
+                 {"phase" phase
+                  "environment" (public-environment environment)
+                  "provider" {"id" (some-> (:id provider)
+                                           str)}})
+
+               reply
+               (invoke environment payload)]
+
+           ;; Keep the header names as strings. Do not keywordize user data.
+           (if (map? reply)
+             (case phase
+               "turn.answer/validate"
+               (select-keys
+                 (update-keys reply #(get {"reject" :reject "message" :message "hint" :hint} % %))
+                 [:reject :message :hint])
+
+               "session_provider_kickoff"
+               (update-keys reply #(if (= "llm_headers" %) :llm-headers %)))
+             reply)))})
+
+(defn- observe
+  [ext-name id invoke enqueue! env op args result after? async?]
+  (let [env
+        (or (not-empty env) extension/*current-environment*)
+
+        coordinates
+        (callbacks/op-hook-coordinates env extension/*op-hook-context*)
+
+        run
+        (bound-fn []
+                  (try (let [event (if after?
+                                     (callbacks/op-hook-payload op args (:result result))
+                                     (callbacks/op-hook-payload op args))]
+                         (invoke env (merge event coordinates)))
+                       (catch Throwable t (log-failure! ext-name id t))))]
+
+    (if async? (enqueue! run) (run))))
+
+(defn- operation-hooks
+  [ext-name id {:strs [ops phase is_async]} invoke enqueue!]
+  (let [after?
+        (= "after" phase)
+
+        observe!
+        (partial observe ext-name id invoke enqueue!)
+
+        on-error
+        (fn [_ t]
+          (log-failure! ext-name id t))
+
+        with-env
+        (fn [delta run]
+          (binding [python-extensions/*call-env* (merge python-extensions/*call-env* delta)]
+            (run)))]
+
+    (mapv (fn [op]
+            (if-let [gate (extension/gate-op op)]
+              {:op gate :phase :gate :fn (callbacks/gate-adapter ext-name invoke on-error)}
+              (merge
+                {:op (keyword op)}
+                (cond after? {:phase :after
+                              :fn (fn [env op args result]
+                                    (observe! env op args result true is_async)
+                                    result)}
+                      is_async {:phase :before
+                                :fn (fn [env op args]
+                                      (observe! env op args nil false true)
+                                      args)}
+                      :else
+                      {:phase :around
+                       :fn
+                       (callbacks/guard-adapter ext-name "Babashka" invoke with-env on-error)}))))
+          ops)))
+
+(defn contributions
+  "Build the engine descriptor from validated data and a worker invocation function."
+  [{:strs [name hooks slash_commands keybindings activation context prompt prompts]} invoke
+   enqueue!]
+  (cond-> {:ext/slash-commands (mapv (fn [row]
+                                       (callbacks/slash-spec row
+                                                             (slash-adapter name
+                                                                            (declaration/callback-id
+                                                                              "slash_commands"
+                                                                              (get row "name"))
+                                                                            invoke)))
+                                     slash_commands)
+           :ext/keybindings (mapv callbacks/command-keybinding keybindings)
+           :ext/op-hooks (into []
+                               (mapcat (fn [{:strs [id] :as row}]
+                                         (let [rpc (declaration/callback-id "hooks" id)]
+                                           (operation-hooks name
+                                                            id
+                                                            row
+                                                            (fn [env payload]
+                                                              (invoke env rpc payload))
+                                                            enqueue!))))
+                               (filter #(contains? % "ops") hooks))
+           :ext/hooks (into []
+                            (keep (fn [{:strs [id phase doc] :as row}]
+                                    (when-not (contains? row "ops")
+                                      (lifecycle-hook phase
+                                                      id
+                                                      doc
+                                                      (fn [env payload]
+                                                        (invoke env
+                                                                (declaration/callback-id "hooks" id)
+                                                                payload))))))
+                            hooks)}
+    activation
+    (assoc :ext/activation-fn (environment-adapter name "activation" invoke boolean false))
+
+    context
+    (assoc :ext/ctx-fn (environment-adapter name "context" invoke #(if (map? %) % {}) {}))
+
+    (get prompts "babashka")
+    (assoc :ext/prompt-fn (get prompts "babashka"))
+
+    prompt
+    (assoc (extension/prompt-key (get prompt "audience"))
+      (environment-adapter name "prompt" invoke #(when (string? %) %) nil))))
