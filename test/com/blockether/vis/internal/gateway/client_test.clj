@@ -410,6 +410,24 @@
                          {:body {:hello "world"} :timeout-ms 1200}]]
                        @calls)))))))
 
+(defdescribe get-if-running-test
+  (it "authenticates a read without starting a gateway or taking a lease"
+      (let [sent (atom nil)
+            response {:status 200 :body "{}"}]
+        (with-redefs-fn {#'client/remote-gateway (constantly nil)
+                         (rv 'db-target) (constantly :memory)
+                         #'discovery/read-registry (constantly fake-entry)
+                         #'discovery/registry-fresh? (fn [entry _] (= fake-entry entry))
+                         (rv 'assert-compatible!) identity
+                         #'client/ensure-gateway! #(throw (ex-info "Must not start a gateway" {}))
+                         (rv 'ensure-client!) #(throw (ex-info "Must not take a lease" {}))
+                         #'http/request (fn [opts] (reset! sent opts) response)}
+          (fn []
+            (expect (= response (client/get-if-running! "/v1/voice/model")))
+            (expect (= :get (:method @sent)))
+            (expect (= "http://127.0.0.1:7890/v1/voice/model" (:uri @sent)))
+            (expect (= "Bearer s" (get-in @sent [:headers "Authorization"]))))))))
+
 (defdescribe request-waits-for-the-store
   (it "waits for readiness and repeats only the request refused by the starting store"
       (let [calls (atom [])

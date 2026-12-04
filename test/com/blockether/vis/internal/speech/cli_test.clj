@@ -2,6 +2,7 @@
   (:require [com.blockether.vis.internal.speech.cli :as speech]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.gateway.client :as client]
+            [com.blockether.vis.internal.gateway.discovery :as discovery]
             [lazytest.core :refer [defdescribe expect it]]))
 
  ;; Regression, user report: local speech required an AI provider to create a temporary session.
@@ -50,9 +51,18 @@
                  (#'speech/download-families {"all" true "vibevoice" true})))
       ;; Qwen3-TTS is 3.7 GB and also comes only by name.
       (expect (= [:qwen] (#'speech/download-families {"qwen" true}))))
+  (it "does not start a gateway for speech diagnostics"
+      (let [starts (atom 0)]
+        (with-redefs [client/remote-gateway (constantly nil)
+                      config/resolve-db-spec (constantly :memory)
+                      discovery/read-registry (constantly nil)
+                      client/ensure-gateway! (fn [] (swap! starts inc) (throw (ex-info "No gateway" {})))]
+          (let [msgs (speech/doctor-fn {})]
+            (expect (some #(re-find #"gateway unavailable" (:message %)) msgs))
+            (expect (zero? @starts))))))
   (it "runs diagnostics from one gateway-owned model snapshot"
       (let [calls (atom 0)]
-        (with-redefs [speech/model-status (fn []
+        (with-redefs [speech/model-status (fn [_]
                                             (swap! calls inc)
                                             {:parakeet {:state :ready :installed? true}
                                              :speech {:piper {:state :ready}

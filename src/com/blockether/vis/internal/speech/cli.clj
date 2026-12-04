@@ -19,33 +19,24 @@
   [body]
   (if (bytes? body) (String. ^bytes body StandardCharsets/UTF_8) (str body)))
 
+(defn- checked-json!
+  [response]
+  (when response
+    (let [body (or (wire/parse-json (response-text (:body response))) {})
+          status (long (:status response))]
+      (when (>= status 400)
+        ;; Older routes send the sentence as the whole `error` value.
+        (let [error (get body "error")
+              message (if (map? error) (get error "message") (some-> error str))]
+          (throw (ex-info (or (not-empty message) (str "gateway HTTP " status))
+                          (cond-> {:http-status status :body body}
+                            (< status 500)
+                            (assoc :vis/user-error true))))))
+      body)))
+
 (defn- response-json!
   ([method path] (response-json! method path {}))
-  ([method path opts]
-   (let [response
-         (gateway-client/request! method path opts)
-
-         body
-         (or (wire/parse-json (response-text (:body response))) {})]
-
-     (when (>= (long (:status response)) 400)
-       ;; The gateway answers `{"error": {"type" .., "message" ..}}`; older routes send
-       ;; the sentence as the whole `error` value.
-       (let [error
-             (get body "error")
-
-             status
-             (long (:status response))]
-
-         (throw (ex-info (or (not-empty (if (map? error)
-                                          (get error "message")
-                                          (some-> error
-                                                  str)))
-                             (str "gateway HTTP " status))
-                         (cond-> {:http-status status :body body}
-                           (< status 500)
-                           (assoc :vis/user-error true))))))
-     body)))
+  ([method path opts] (checked-json! (gateway-client/request! method path opts))))
 
 (defn- audio-file!
   "The readable audio file at `path`, or a refusal that names the path."
@@ -79,26 +70,21 @@
   (str "/v1/" (if (= :transcribe direction) "voice" "speech") "/model?engine=" (enc engine-id)))
 
 (defn- model-state
-  [target]
-  (let [m (response-json! :get (model-path target))]
+  [get-json target]
+  (when-let [m (get-json (model-path target))]
     {:state (keyword (or (get m "status") "unavailable"))
      :progress (get m "progress")
      :error (get m "error")}))
 
 (defn model-status
   "Gateway-reported speech readiness. No model state is duplicated in this process."
-  []
-  (let [parakeet
-        (model-state (:parakeet model-targets))
-
-        piper
-        (model-state (:piper model-targets))
-
-        pocket
-        (model-state (:pocket-tts model-targets))]
-
-    {:parakeet (assoc parakeet :installed? (= :ready (:state parakeet)))
-     :speech {:piper piper :pocket-tts pocket}}))
+  ([] (model-status #(response-json! :get %)))
+  ([get-json]
+   (let [parakeet (model-state get-json (:parakeet model-targets))
+         piper (model-state get-json (:piper model-targets))
+         pocket (model-state get-json (:pocket-tts model-targets))]
+     {:parakeet (assoc parakeet :installed? (= :ready (:state parakeet)))
+      :speech {:piper piper :pocket-tts pocket}})))
 
 (defn- runtime-message
   []
@@ -120,7 +106,8 @@
 
 (defn doctor-fn
   [_environment]
-  (let [status (try (model-status) (catch Throwable t {:error (or (ex-message t) (str t))}))]
+  (let [status (try (model-status #(checked-json! (gateway-client/get-if-running! %)))
+                    (catch Throwable _ nil))]
     [(runtime-message) (model-message ::parakeet :parakeet (:parakeet status))
      (model-message ::speech :piper (get-in status [:speech :piper]))
      (model-message ::pocket-speech :pocket-tts (get-in status [:speech :pocket-tts]))]))

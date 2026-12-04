@@ -1347,6 +1347,18 @@
        (ensure-client! entry))
      (gw-send! entry verb path opts))))
 
+(defn get-if-running!
+  "Read from a running gateway without starting it or taking a client lease.
+   Return nil when no local gateway answers. A configured remote target must answer."
+  [path]
+  (let [entry (if-let [remote (remote-gateway)]
+                (ensure-remote-gateway! remote)
+                (let [entry (discovery/read-registry (db-target))]
+                  (when (discovery/registry-fresh? entry probe-entry?)
+                    (assert-compatible! entry))))]
+    (when entry
+      (send-http! entry "GET" path {:timeout-ms health-probe-timeout-ms}))))
+
 (defn export-atif!
   "Fetch the ATIF JSON of a saved session. Answers the raw HTTP response."
   [sid]
