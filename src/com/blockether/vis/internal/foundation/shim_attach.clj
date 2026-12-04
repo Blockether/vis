@@ -759,7 +759,7 @@
     (if (nil? filename)
       rows
       (->> rows
-           (filter #(= (str filename) (:filename %)))
+           (filter #(= filename (:filename %)))
            (sort-by #(or (:version %) 1))
            vec))))
 
@@ -782,6 +782,10 @@
                                            extension/*current-environment*)))
       {:ext.symbol/tag tag})))
 
+(def list-attachment-rows
+  "Return the descriptors for FILENAME, or all descriptors if it is nil."
+  (attachment-tool 'list_attachments :observation list-attachments))
+
 (defn- attachment-read-tool
   "Allow a guest to request typed argument errors without changing other clients' replies."
   [symbol f]
@@ -791,7 +795,7 @@
                      (try (f target version)
                           (catch clojure.lang.ExceptionInfo e
                             (if-let [kind (and typed-errors? (:file/error-type (ex-data e)))]
-                              {"version_error" kind}
+                              {"version_error" kind "message" (ex-message e)}
                               (throw e)))))))
 
 (defn- validation-task!
@@ -855,10 +859,10 @@
    "__vis_live_app__" (attachment-tool 'attach :mutation view/app-json!)
    "__vis_live_app_changed__" (attachment-tool 'attach :observation start-app-watch!)
    "__vis_live_app_validation__" (attachment-tool 'attach :observation #(wire/json-str (validation-task! %)))
-   "__vis_list_attachments__" (attachment-tool 'list_attachments
-                                               :observation
-                                               (fn [& [filename]]
-                                                 (json/write-json-str (list-attachments filename))))
+   "__vis_list_attachments__"
+   (with-meta (fn [& [filename]]
+                (wire/json-str (list-attachment-rows (some-> filename str))))
+              (meta list-attachment-rows))
    "__vis_get_attachment__" (attachment-read-tool
                               'get_attachment
                               (fn [target version]

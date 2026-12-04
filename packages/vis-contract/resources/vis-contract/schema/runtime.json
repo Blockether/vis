@@ -960,7 +960,8 @@
       "additionalProperties": false,
       "properties": {
         "kind": {"enum": ["TypeError", "ValueError", "FileNotFoundError", "IsADirectoryError", "PermissionError", "NotADirectoryError", "OSError", "RuntimeError"]},
-        "message": {"type": "string"}
+        "message": {"type": "string"},
+        "reason": {"const": "invalid_path"}
       },
       "required": ["kind", "message"]
     },

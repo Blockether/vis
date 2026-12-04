@@ -39,7 +39,7 @@ def __vis_install_file__():
         )
         if "__vis_file_error__" in reply:
             error = reply["__vis_file_error__"]
-            if path_error is not None and error["message"] == "Give a file path string.":
+            if path_error is not None and error.get("reason") == "invalid_path":
                 raise path_error
             raise builtins[error["kind"]](error["message"])
         return reply

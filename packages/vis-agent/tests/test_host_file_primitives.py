@@ -56,3 +56,20 @@ def test_file_call_is_one_raw_request(tool, refused, monkeypatch):
         assert run(path, *args) == "result"
     tail = [2, None, {"limit": 250}] if tool == "show" else [[["old", "new"]], None]
     assert calls == [{"tool": tool, "args": [str(path), *tail], "kwargs": None}]
+
+
+def test_only_path_reason_restores_the_original_error(monkeypatch):
+    original = LookupError("path conversion happened")
+
+    class BadPath:
+        def __fspath__(self):
+            raise original
+
+    error = {"kind": "TypeError", "message": "Change the path."}
+    show = load_shim(monkeypatch, lambda _: {"__vis_file_error__": error})["show"]
+    with pytest.raises(TypeError, match="Change the path"):
+        show(BadPath())
+    error["reason"] = "invalid_path"
+    with pytest.raises(LookupError) as raised:
+        show(BadPath())
+    assert raised.value is original

@@ -311,14 +311,9 @@
                       (app-request ctx "open" {"view" source}))))))
 
 (defn- attachments
-  [ctx & [filename]]
-  (let [rows (mapv attachment-row (json/read-json (artifact ctx "__vis_list_attachments__")))]
-    (if filename
-      (->> rows
-           (filter #(= filename (get % "filename")))
-           (sort-by #(get % "version"))
-           vec)
-      rows)))
+  [{:keys [environment]} & [filename]]
+  (extension/with-context {:env environment}
+    (wire/->wire (attach/list-attachment-rows (when filename filename)))))
 
 (defn- artifact-read
   [ctx op target & [version]]

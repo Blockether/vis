@@ -6,6 +6,8 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
+            [com.blockether.vis.internal.foundation.mpl-capture :as mpl]
+            [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.foundation.shim-file :as shim-file]
             [com.blockether.vis.internal.python.env :as python]
             [com.blockether.vis.internal.python.host :as host]
@@ -82,6 +84,40 @@
         (matches! "file_error_envelope" error)
         (expect (= {"__vis_file_error__" {"kind" "ValueError" "message" "show: limit must be a positive integer"}}
                    error))))
+  (it "identifies a path error without using its message"
+      (let [door (get-in (first (extension/ext-sandbox-shims shim-file/vis-extension))
+                         [:shim/bindings "__vis_file_call__"])
+            request (assoc-in (sample "file_request") ["args" 0] nil)
+            error (door request)]
+        (matches! "file_error_envelope" error)
+        (expect (= "invalid_path" (get-in error ["__vis_file_error__" "reason"])))))
+  (it "selects attachment versions before making guest rows"
+      (let [guest-list (guest/handler {} "attachments")
+            bridge (get (attach/attach-bridge-bindings) "__vis_list_attachments__")
+            source [{:id "v2" :filename "chart.png" :version 2 :media-type "image/png"}
+                    {:id "notes" :filename "notes.txt" :version 1}
+                    {:id "v1" :filename "chart.png" :version 1 :media-type "image/png"}]]
+        (binding [mpl/*attachment-reader* {:list (constantly source)}]
+          (let [expected (mapv #(update-keys % (fn [k] (str/replace k "-" "_")))
+                                 (json/read-json (bridge "chart.png")))
+                decoded (atom 0)
+                read-json json/read-json]
+            (with-redefs [json/read-json (fn [& args] (swap! decoded inc) (apply read-json args))]
+              (let [actual (guest-list "chart.png")]
+                (expect (= ["v1" "v2"] (mapv #(get % "id") actual)))
+                (expect (= expected actual))
+                (expect (= "image/png" (get-in actual [0 "media_type"])))
+                (expect (= ["v2" "notes" "v1"] (mapv #(get % "id") (guest-list))))
+                (expect (zero? @decoded))))))))
+  (it "returns the gateway's typed version error and message"
+      (let [door (get (attach/attach-bridge-bindings) "__vis_get_attachment__")]
+        (binding [mpl/*attachment-reader* {:list (constantly [])}]
+          (doseq [[version kind] [["first" "ValueError"] [[] "TypeError"]]]
+            (let [reply (door "chart.png" version true)]
+              (matches! "guest_value" reply)
+              (expect (= {"version_error" kind
+                          "message" (str "get_attachment: version must be an integer, got " (wire/json-str version))}
+                         (select-keys reply ["version_error" "message"]))))))))
   (it "accepts host page tokens, print, bytes and binding changes"
       (let [bytes (sample "bytes_envelope")
             store (pages/new-store)

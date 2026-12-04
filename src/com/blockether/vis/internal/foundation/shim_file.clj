@@ -26,9 +26,11 @@
 
            (throw (ex-info "Unknown file operation." {})))
          (catch clojure.lang.ExceptionInfo e
-           (if-let [kind (:file/error-type (ex-data e))]
-             {"__vis_file_error__" {"kind" kind "message" (ex-message e)}}
-             (throw e))))))
+           (let [{:keys [file/error-type file/error-reason]} (ex-data e)]
+             (if error-type
+               {"__vis_file_error__" (cond-> {"kind" error-type "message" (ex-message e)}
+                                      error-reason (assoc "reason" error-reason))}
+               (throw e)))))))
 
 (def vis-extension
   (extension/extension

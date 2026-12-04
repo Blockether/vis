@@ -8,6 +8,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
@@ -462,10 +463,13 @@
     :answer {"error" "KeyError" "message" "'bad_field'" "printed" ""}
     :reason "Session.inspect returns a plain dictionary, not the sandbox's display record."}
    {:door :extension
-    :rows #{:read-version-wrong :read-version-fraction :show-version-wrong :show-version-word}
+    :rows #{:get-version-wrong :read-version-wrong :read-version-fraction :show-version-wrong :show-version-word}
     :fields-fn (fn [answer]
-                 (update answer "message" #(str/replace % #"^(read|show)_attachment:" "get_attachment:")))
-    :reason "The caller selects an attachment version with Attachment.get before reading or showing it."}
+                 (update answer "message"
+                         #(-> %
+                              (str/replace #"^(read|show)_attachment:" "get_attachment:")
+                              (str/replace #"got \"([a-z]+)\"$" "got '$1'"))))
+    :reason "Attachment.get selects the version before read or show. The SDK uses Python quotes for an invalid string; the gateway uses JSON quotes."}
    {:door :extension
     :rows #{:read-unknown :show-unknown}
     :fields-fn (fn [answer]
@@ -630,10 +634,15 @@
                                (keyword (get row "name"))
 
                                got
-                               (whole-view (sandbox id))]
-                         :when (not= (get row "expect") got)]
+                               (whole-view (sandbox id))
 
-                     {:row id :expected (get row "expect") :got got}))]
+                               expected
+                               (cond-> (get row "expect")
+                                 (#{:get-version-wrong :show-version-word} id)
+                                 (update "message" str/replace "'first'" (wire/json-str "first")))]
+                         :when (not= expected got)]
+
+                     {:row id :expected expected :got got}))]
 
           ;; A row id names one row, so that no answer replaces another.
           (expect (= (count cases) (count known)))
