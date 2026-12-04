@@ -111,8 +111,8 @@
 (defn leader-cancel-notice
   "The notice that settles a subagent turn that its leader stopped, or nil when the cancel
    `source` is not the leader. Clients show it instead of a user cancel notice: no person
-   stopped that session. `:agent-cancel` is a subagent Task cancel and `:parent-cancel` is the
-   stop of the leader turn."
+   stopped that session. `:agent-cancel` is a subagent Task cancel, `:parent-cancel` is the
+   stop of the leader turn and `:parent-failed` is its failure."
   [id source]
   (case source
     :agent-cancel
@@ -120,6 +120,9 @@
 
     :parent-cancel
     (notice id leader-cancel-notice-code "Cancelled when the leader turn stopped.")
+
+    :parent-failed
+    (notice id leader-cancel-notice-code "Cancelled when the leader turn failed.")
 
     nil))
 

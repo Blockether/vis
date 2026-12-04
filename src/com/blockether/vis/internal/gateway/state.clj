@@ -4709,6 +4709,18 @@
     (:stopped? entry)
     (= "cancelled" (some-> (peek (persistance/db-list-session-turns-meta db sid)) :status name))))
 
+(declare cancel-children!)
+
+(defn- stop-team!
+  "Cancel each active child of leader `sid`. `source` names the end of the leader turn."
+  [db sid source]
+  (try (when-let [ids (seq (agents/active-child-ids db sid))]
+         (cancel-children! {:db-info db :router (loop-router/get-router)} (str sid) (vec ids) source))
+       (catch Exception e
+         (tel/log! {:level :warn
+                    :id ::team-stop-failed
+                    :data {:session-id sid :error-class (.getName (class e))}}))))
+
 (defn- finish-turn!
   [sid tid patch]
   ;; Before the turn leaves the registry: a wake that sees the session idle sees the hold too.
@@ -4743,7 +4755,14 @@
                (tel/log! {:level :warn
                           :id ::agent-outcome-failed
                           :data {:session-id sid :error-class (.getName (class e))}}))))
-      (archive-terminal-turn! sid tid patch))))
+      (do
+        ;; Regression, user report: a leader turn that failed left its children at work, and no
+        ;; turn read their results. A gateway that stops keeps the team for its next start.
+        (when (and (contains? #{"failed" "cancelled"} (:status patch))
+                   (not (contains? #{:gateway-shutdown :gateway-drain}
+                                   (some-> (turn-record sid tid) :cancel-token cancellation/cancel-reason))))
+          (stop-team! db sid (if (= "failed" (:status patch)) :parent-failed :parent-cancel)))
+        (archive-terminal-turn! sid tid patch)))))
 
 (defn- turn-terminal-payload
   "Payload for a TERMINAL turn event (`turn.completed` / `turn.failed` /
@@ -8296,8 +8315,6 @@
         :not-queued
         {:error :not-queued :status status}))))
 
-(declare cancel-children!)
-
 (defn cancel-turn!
   "Fire the cancellation token of a running turn. Returns
    `{:status \"cancelling\"}` or `{:error ...}`. The stop of a leader turn also cancels each
@@ -8346,14 +8363,7 @@
                        (some-> (:cancel-token turn) (cancellation/cancel! source))
                        ;; Regression, user report: a stop left each child that the leader did not
                        ;; wait for at work. After the leader's token: no iteration starts a child.
-                       (when-not (agents/info db sid)
-                         (try (when-let [ids (seq (agents/active-child-ids db sid))]
-                                (cancel-children! {:db-info db :router (loop-router/get-router)}
-                                                  (str sid) (vec ids) :leader-stop))
-                              (catch Exception e
-                                (tel/log! {:level :warn
-                                           :id ::team-stop-failed
-                                           :data {:session-id sid :error-class (.getName (class e))}})))))
+                       (when-not (agents/info db sid) (stop-team! db sid :parent-cancel)))
                      {:status "cancelling"})))))
 
 (defn cancel-session-turns!

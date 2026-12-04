@@ -2360,8 +2360,38 @@
           (expect (= {:status "cancelling"} (gateway/cancel-turn! leader "parent-turn")))
           (expect (= [leader child] @armed))
           (expect (cancellation/cancelled? token))
-          (expect (cancellation/cancelled? child-token))
-          (expect (= "cancelled" (:status (agents/info db child)))))))))
+          (expect (= :parent-cancel (cancellation/cancel-reason child-token))
+                  "The child turn names the leader stop, not a person")
+          (expect (= "cancelled" (:status (agents/info db child))))))))
+  ;; Regression, user report: a leader turn that failed left its children at work.
+  (doseq [[status reason stopped?]
+          [["failed" nil true]
+           ["completed" nil false]
+           ;; A gateway that stops keeps the team for its next start.
+           ["failed" :gateway-shutdown false]]]
+
+    (it
+      (str "a leader turn that ends " status (when reason (str " after " (name reason)))
+           (if stopped? " stops" " keeps") " its child")
+      (let [db (h/store)
+            leader (str (h/store-session! db {:channel :api}))
+            child (child! db leader {})
+            token (cancellation/cancellation-token)
+            child-token (cancellation/cancellation-token)
+            registry (atom {leader {:current-turn "parent-turn"
+                                    :turns {"parent-turn" {:status "running" :cancel-token token}}}
+                            child {:current-turn "child-turn"
+                                   :turns {"child-turn" {:status "running" :cancel-token child-token}}}})]
+        (when reason (cancellation/cancel! token reason))
+        (with-redefs-fn {#'lp/db-info (constantly db)
+                         #'gateway/registry registry
+                         #'gateway/archive-terminal-turn! (fn [& _])
+                         #'gateway/start-cancel-terminal-backstop! (fn [& _])}
+          (fn []
+            (#'gateway/finish-turn! leader "parent-turn" {:status status :content []})
+            (expect (= stopped? (cancellation/cancelled? child-token)))
+            (expect (= (if stopped? :parent-failed nil) (cancellation/cancel-reason child-token)))
+            (expect (= (if stopped? "cancelled" "queued") (:status (agents/info db child))))))))))
 
 (defdescribe
   inactive-and-incomplete-delegations-do-not-allocate-children-test

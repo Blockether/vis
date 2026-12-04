@@ -251,6 +251,7 @@ these rules:
 | When | What Vis does |
 |---|---|
 | You stop the leader's turn | Cancels each active child Task of the leader, also a Task that the leader does not wait for. |
+| The leader's turn fails | Cancels each active child Task of the leader. A gateway restart keeps them. |
 | The leader answers while a child runs | Refuses the answer until each child ends or the leader cancels it. A child question for you still ends the turn. |
 | A child uses all its iterations | Keeps the child idle until the leader adds iterations and starts a follow-up. |
 | A child stops | Accepts a follow-up only during the leader's active turn. |

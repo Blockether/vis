@@ -8292,7 +8292,7 @@
 (defdescribe
   leader-cancel-notice-test
   (doseq [[source leader?]
-          [[:agent-cancel true] [:parent-cancel true] [:client-cancel-turn false]]
+          [[:agent-cancel true] [:parent-cancel true] [:parent-failed true] [:client-cancel-turn false]]
 
           path
           [:engine :worker-throw :backstop]]
