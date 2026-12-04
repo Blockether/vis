@@ -1450,6 +1450,68 @@
                                  :diff "@@ -1 +1 @@\n-before\n+after"
                                  :lines {"added" 0 "removed" 0 "modified" 1}}}))
 
+(defn activity-content-probe
+  "Observed test operation that publishes a presentation the contract refuses."
+  [_]
+  (extension/publish-activity! {"headline" "echo \"\bvis\b\"" "summary" "" "content" []})
+  (extension/success {:result {:ok true}}))
+
+(defdescribe
+  refused-presentation-test
+  ;; Regression, user report: a presentation the contract refuses blocked the whole call,
+  ;; so `await bash('echo "\bvis\b"')` never ran. The picture is optional; the call is not.
+  (it "runs the call whose start presentation the contract refuses"
+      (let [events
+            (atom [])
+
+            sym
+            (extension/symbol #'activity-success-probe
+                              {:tag :observation :activity {:headline "echo \"\bvis\b\""}})
+
+            ext
+            {:ext/name "test.activity" :ext/engine {:ext.engine/symbols [sym]}}
+
+            result
+            (binding [extension/*tool-event-sink* #(swap! events conj %)]
+              (extension/invoke-symbol-wrapper ext sym [{}] {}))]
+
+        (expect (true? (:ok result)))
+        (expect (= [:start :terminal] (mapv :phase @events)))
+        (expect (nil? (:presentation (first @events))))
+        (expect (every? nil? (map activity-event/event-error @events)))))
+  (it "still fails the call when the writer refuses for another reason"
+      ;; Regression, verifier report: the refusal guard swallowed every content error, so a
+      ;; malformed invocation id reported success instead of failing the call.
+      (let [sym
+            (extension/symbol #'activity-content-probe {:tag :observation})
+
+            ext
+            {:ext/name "test.activity" :ext/engine {:ext.engine/symbols [sym]}}
+
+            failure
+            (try (with-redefs [activity-event/content-event
+                               (fn [& _]
+                                 (throw (ex-info "Invalid Activity event: malformed invocation id"
+                                                 {:type :activity/invalid-event})))]
+                   (binding [extension/*tool-event-sink* (fn [_])]
+                     (extension/invoke-symbol-wrapper ext sym [{}] {})))
+                 nil
+                 (catch Throwable t (ex-message t)))]
+
+        (expect (= "Invalid Activity event: malformed invocation id" failure))))
+  (it "keeps a running row when a published presentation is refused"
+      (let [sym
+            (extension/symbol #'activity-content-probe {:tag :observation})
+
+            ext
+            {:ext/name "test.activity" :ext/engine {:ext.engine/symbols [sym]}}
+
+            result
+            (binding [extension/*tool-event-sink* (fn [_])]
+              (extension/invoke-symbol-wrapper ext sym [{}] {}))]
+
+        (expect (true? (:ok result))))))
+
 (defdescribe
   invocation-lifecycle-event-test
   (it "carries exact argument identity from real invocation wrappers to the reader"

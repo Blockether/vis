@@ -133,10 +133,33 @@
   "Invocation-scoped presentation writer. No invocation coordinates cross into Python."
   nil)
 
+(defn- refused-presentation?
+  "Whether `t` is the refusal of a presentation and nothing else.
+
+   `content-event` names that one refusal `:activity/invalid-content`. Every other error
+   of the writer - a malformed invocation id, a broken lifecycle edge - is a defect of
+   the caller and stays a failure of the call, exactly as it was before."
+  [t]
+  (and (instance? clojure.lang.ExceptionInfo t)
+       (= :activity/invalid-content (:type (ex-data t)))))
+
 (defn publish-activity!
-  "Replace headline, summary, content and sections; false outside an observed invocation."
+  "Replace headline, summary, content and sections; false outside an observed invocation.
+
+   A presentation the contract refuses costs the update, never the call: the running row
+   keeps the picture it has, exactly as a terminal event drops such a presentation. The
+   warning names the refusal only; the presentation and its text never reach the log."
   [presentation]
-  (if *activity-content-sink* (do (*activity-content-sink* presentation) true) false))
+  (if *activity-content-sink*
+    (do (try (*activity-content-sink* presentation)
+             (catch Throwable t
+               (if (refused-presentation? t)
+                 (tel/log! {:level :warn
+                            :id ::content-dropped
+                            :msg "Activity content update refused by the contract"})
+                 (throw t))))
+        true)
+    false))
 
 (defn- record-tool-event!
   [event]

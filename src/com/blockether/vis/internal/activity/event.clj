@@ -10,7 +10,8 @@
             [com.blockether.vis.internal.activity.presenter :as presenter]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.util :as util])
+            [com.blockether.vis.internal.util :as util]
+            [taoensso.telemere :as tel])
   (:import [java.io File]
            [java.nio.charset StandardCharsets]
            [java.util UUID]
@@ -358,6 +359,36 @@
 
 (defn- valid-id? [x] (try (UUID/fromString (str x)) true (catch Throwable _ false)))
 
+(defn- accepted-presentation?
+  "Whether the contract accepts `presentation`; a check that cannot finish refuses it.
+
+   The bounds walk casts a tally count to `long`, so a count past `long` makes the check
+   throw before the tool runs. An unchecked presentation is a refused presentation."
+  [presentation]
+  (try (true? (contract/valid-presentation? presentation)) (catch Exception _ false)))
+
+(defn- kept-presentation
+  "A presentation the contract accepts, else nil with one warning.
+
+   A terminal event already drops a presentation the contract refuses, so a presenter
+   bug costs the picture and never the call. The start phase follows the same rule; the
+   rest of the event is still validated and a broken one is still rejected."
+  [presentation]
+  (when presentation
+    (if (accepted-presentation? presentation)
+      presentation
+      (do (tel/log! {:level :warn
+                     :id ::refused-presentation
+                     :msg "Activity start presentation dropped: the contract refused it"})
+          nil))))
+
+(defn- settled-presentation
+  "Keep the authored presentation only when the contract accepts it."
+  [event]
+  (if-let [presentation (kept-presentation (:presentation event))]
+    (assoc event :presentation presentation)
+    (dissoc event :presentation)))
+
 (defn event-error
   "Nil for a valid event, otherwise the lifecycle contract violation."
   [event]
@@ -488,7 +519,7 @@
 (defn content-event
   "Validate an authored replacement; separate opaque handle identity from visible content."
   [ctx invocation {:keys [operation presenter activity workspace-root]} presentation]
-  (when-not (contract/valid-presentation? presentation)
+  (when-not (accepted-presentation? presentation)
     (throw (ex-info "Invalid or oversized Activity presentation"
                     {:type :activity/invalid-content})))
   (let [public
@@ -497,7 +528,7 @@
         handle-id
         (get public "handle_id")]
 
-    (when-not (contract/valid-presentation? public)
+    (when-not (accepted-presentation? public)
       (throw (ex-info "Invalid or oversized Activity presentation"
                       {:type :activity/invalid-content})))
     (checked (cond-> (assoc (base-event ctx invocation operation presenter :content)
@@ -627,9 +658,7 @@
   [result]
   (if (map? result) (not-empty (apply dissoc result activity-declaration-keys)) result))
 
-(defn- shell-presenter?
-  [operation declared]
-  (= :bash (presenter/presenter-for operation declared)))
+(defn- shell-presenter? [operation declared] (= :bash (presenter/presenter-for operation declared)))
 
 (defn- follow-up-shell-operation?
   [operation]
@@ -756,80 +785,88 @@
         (read-key ctx operation args)
 
         ;; A built-in can name its running row from its arguments, as Bash names the command.
+        ;; A presenter that throws costs the picture, never the call.
         start-presentation
         (when-let [start (get-in details [:activity :start])]
-          (some->> (start details args)
-                   wire/->wire
-                   redact
-                   (compact-presentation workspace-root)))]
+          (try (some->> (start details args)
+                        wire/->wire
+                        redact
+                        (compact-presentation workspace-root))
+               (catch Exception _
+                 (tel/log! {:level :warn
+                            :id ::presenter-failed
+                            :msg "Activity start presenter failed: the row keeps its plain text"})
+                 nil)))]
 
     (checked
-      (cond-> (merge (base-event ctx invocation operation presenter :start)
-                     (select-keys invocation [:parent-invocation-id])
-                     {:status :running})
-        (false? (get-in details [:activity :show-start]))
-        (assoc :show-start false)
+      (settled-presentation
+        (cond-> (merge (base-event ctx invocation operation presenter :start)
+                       (select-keys invocation [:parent-invocation-id])
+                       {:status :running})
+          (false? (get-in details [:activity :show-start]))
+          (assoc :show-start false)
 
-        argument
-        (assoc :argument-summary (:text argument))
+          argument
+          (assoc :argument-summary (:text argument))
 
-        identity
-        (assoc :argument-key identity)
+          identity
+          (assoc :argument-key identity)
 
-        target-identity
-        (assoc :read-key target-identity)
+          target-identity
+          (assoc :read-key target-identity)
 
-        extension
-        (assoc :extension extension)
+          extension
+          (assoc :extension extension)
 
-        symbol
-        (assoc :symbol symbol)
+          symbol
+          (assoc :symbol symbol)
 
-        (get-in details [:activity :headline])
-        (assoc :presentation
-          {"headline" (bounded-text (paths/compact-path-text workspace-root
-                                                             (util/redact-secret-text
-                                                               (get-in details
-                                                                       [:activity :headline])))
-                                    max-summary-bytes)
-           "summary" (bounded-text (paths/compact-path-text workspace-root
-                                                            (util/redact-secret-text (or label "")))
-                                   max-summary-bytes)
-           "content" []})
+          (get-in details [:activity :headline])
+          (assoc :presentation
+            {"headline" (bounded-text (paths/compact-path-text workspace-root
+                                                               (util/redact-secret-text
+                                                                 (get-in details
+                                                                         [:activity :headline])))
+                                      max-summary-bytes)
+             "summary" (bounded-text (paths/compact-path-text workspace-root
+                                                              (util/redact-secret-text (or label
+                                                                                           "")))
+                                     max-summary-bytes)
+             "content" []})
 
-        start-presentation
-        (assoc :presentation start-presentation)
+          start-presentation
+          (assoc :presentation start-presentation)
 
-        label
-        (assoc :label
-          (bounded-text (paths/compact-path-text workspace-root (util/redact-secret-text label))
-                        max-summary-bytes))
+          label
+          (assoc :label
+            (bounded-text (paths/compact-path-text workspace-root (util/redact-secret-text label))
+                          max-summary-bytes))
 
-        phrase
-        (assoc :phrase
-          (bounded-text (paths/compact-path-text workspace-root (util/redact-secret-text phrase))
-                        max-summary-bytes))
+          phrase
+          (assoc :phrase
+            (bounded-text (paths/compact-path-text workspace-root (util/redact-secret-text phrase))
+                          max-summary-bytes))
 
-        classification
-        (assoc :classification classification)
+          classification
+          (assoc :classification classification)
 
-        token
-        (assoc :group-token (bounded-text token max-summary-bytes))
+          token
+          (assoc :group-token (bounded-text token max-summary-bytes))
 
-        group-head
-        (assoc :group-head (redact group-head))
+          group-head
+          (assoc :group-head (redact group-head))
 
-        summary-format
-        (assoc :summary-format summary-format)
+          summary-format
+          (assoc :summary-format summary-format)
 
-        shell-handle
-        (assoc :handle-id shell-handle)
+          shell-handle
+          (assoc :handle-id shell-handle)
 
-        refs
-        (assoc :resources refs)
+          refs
+          (assoc :resources refs)
 
-        (:is-truncated argument)
-        (assoc :argument-truncated true)))))
+          (:is-truncated argument)
+          (assoc :argument-truncated true))))))
 
 (defn- result-presentation
   "Render complete redacted result content; only the always-visible labels are summaries."

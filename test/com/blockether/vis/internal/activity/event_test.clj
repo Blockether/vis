@@ -29,6 +29,88 @@
                    (expect (event/visible-event? (assoc start :phase :terminal))))))
 
 (defdescribe
+  refused-start-presentation-test
+  ;; Regression, user report: a presentation the contract refuses reached `checked`, so the
+  ;; tool call itself failed and its command never ran. A terminal event already drops such a
+  ;; presentation; the start phase keeps the plain row text and still validates the rest.
+  (it "drops a start presentation the contract refuses"
+      (let [ctx
+            (event/context)
+
+            invocation
+            (event/invocation ctx nil)
+
+            command
+            "echo \"\bvis\b\""
+
+            details
+            {:operation :bash
+             :presenter :bash
+             :activity {:start (fn [_ _]
+                                 {:headline command :summary "" :content []})}
+             :args [command]}
+
+            start
+            (event/start-event ctx invocation details)]
+
+        (expect (nil? (event/event-error start)))
+        (expect (= :start (:phase start)))
+        (expect (nil? (:presentation start)))
+        (expect (nil? (:presentation (event/start-event ctx
+                                                        invocation
+                                                        (update details :activity dissoc :start)))))
+        (expect (= "malformed invocation id"
+                   (event/event-error (assoc start :invocation-id "not-a-uuid"))))
+        (expect (= "unknown lifecycle phase" (event/event-error (assoc start :phase :middle))))))
+  (it "drops a start presentation the contract cannot check"
+      ;; Regression, verifier report: a tally count past `long` made the bounds walk throw
+      ;; before the tool ran, so an unchecked presentation blocked the call.
+      (let [ctx
+            (event/context)
+
+            invocation
+            (event/invocation ctx nil)
+
+            unbounded
+            {:headline "Checked the tally"
+             :summary "one tally"
+             :content [{:type :tally
+                        :segments [{:label "passed" :count 9223372036854775808N :tone "ok"}]
+                        :total 1}]}
+
+            start
+            (event/start-event ctx
+                               invocation
+                               {:operation :bash
+                                :presenter :bash
+                                :activity {:start (fn [_ _]
+                                                    unbounded)}
+                                :args ["echo"]})]
+
+        (expect (nil? (event/event-error start)))
+        (expect (nil? (:presentation start)))
+        (expect (= :start (:phase start)))))
+  (it "drops a start presenter that throws"
+      (let [ctx
+            (event/context)
+
+            invocation
+            (event/invocation ctx nil)
+
+            details
+            {:operation :bash
+             :presenter :bash
+             :activity {:start (fn [_ _]
+                                 (throw (ex-info "presenter failed" {})))}
+             :args ["echo"]}
+
+            start
+            (event/start-event ctx invocation details)]
+
+        (expect (nil? (event/event-error start)))
+        (expect (nil? (:presentation start))))))
+
+(defdescribe
   shell-activity-event-test
   (it "shows command control characters as text in start and terminal events"
       (doseq [[command shown aside]
