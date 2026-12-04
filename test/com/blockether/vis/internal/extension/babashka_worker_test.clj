@@ -656,13 +656,14 @@
           (with-redefs [config/load-config-raw (constantly {})]
             (expect (= "project" (invoke "python.environment")))
             (expect (= "auto" (invoke "python.dependency_sync"))))
-          (with-redefs [config/load-config-raw (constantly {"python" {"environment" "shared"
-                                                                      "dependency_sync" "never"}})]
+          (with-redefs [config/load-config-raw (constantly {"runtime_settings"
+                                                            {"python" {"environment" "shared"
+                                                                       "dependency_sync" "never"}}})]
             (expect (= "shared" (invoke "python.environment")))
             (expect (= "never" (invoke "python.dependency_sync")))
             (expect (= "This Vis config key is not available to the extension SDK."
                        (ex-message (error-of #(invoke "python.tls_strict"))))))
-          (with-redefs [config/load-config-raw (constantly {"python" {"environment" "other"}})]
+          (with-redefs [config/load-config-raw (constantly {"runtime_settings" {"python" {"environment" "other"}}})]
             (expect (= "python.environment must be project or shared"
                        (ex-message (error-of #(invoke "python.environment"))))))))
     (it "gives Babashka tools the same call environment delta and scratch variables as Python"

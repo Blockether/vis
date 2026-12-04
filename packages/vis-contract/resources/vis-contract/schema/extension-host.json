@@ -656,12 +656,7 @@
       "type": "object",
       "properties": {
         "payload": {"$ref": "common.json#/$defs/non_blank_string"},
-        "result": {
-          "anyOf": [
-            {"$ref": "config.json#/$defs/python/properties/environment"},
-            {"$ref": "config.json#/$defs/python/properties/dependency_sync"}
-          ]
-        }
+        "result": {"type": "string"}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
