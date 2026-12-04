@@ -90,6 +90,9 @@
             (expect (= "extension" ((guest/handler ctx "ui_state"))))
             (expect (= (get-in catalog ["vis.ui/state" "contract"])
                        ((guest/handler ctx "contract") "ui.state")))))))
+  (it "finds a UI tool by its original dotted name"
+      (let [apropos (guest/handler {:language :clojure} "apropos")]
+        (expect (= ["vis.ui/state"] (mapv #(get % "name") (apropos "^ui\\.state$"))))))
   (it "accepts MCP bindings with and without a tool input schema"
       (let [schema {"type" "object"}]
         (with-redefs [guest/bound-row (constantly {})
@@ -108,13 +111,13 @@
         (matches! "file_error_envelope" error)
         (expect (= {"__vis_file_error__" {"kind" "ValueError" "message" "show: limit must be a positive integer"}}
                    error))))
-  (it "identifies a path error without using its message"
+  (it "sends only the published file error fields for an invalid path"
       (let [door (get-in (first (extension/ext-sandbox-shims shim-file/vis-extension))
                          [:shim/bindings "__vis_file_call__"])
             request (assoc-in (sample "file_request") ["args" 0] nil)
             error (door request)]
         (matches! "file_error_envelope" error)
-        (expect (= "invalid_path" (get-in error ["__vis_file_error__" "reason"])))))
+        (expect (= {"__vis_file_error__" {"kind" "TypeError" "message" "Give a file path string."}} error))))
   (it "selects attachment versions before making guest rows"
       (let [guest-list (guest/handler {} "attachments")
             bridge (get (attach/attach-bridge-bindings) "__vis_list_attachments__")

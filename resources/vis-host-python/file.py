@@ -39,7 +39,12 @@ def __vis_install_file__():
         )
         if "__vis_file_error__" in reply:
             error = reply["__vis_file_error__"]
-            if path_error is not None and error.get("reason") == "invalid_path":
+            # The published file error has only a kind and a message.
+            if (
+                path_error is not None
+                and error["kind"] == "TypeError"
+                and error["message"] == "Give a file path string."
+            ):
                 raise path_error
             raise builtins[error["kind"]](error["message"])
         return reply

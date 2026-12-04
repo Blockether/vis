@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.runtime.guest
   "The catalog and RPC operations shared by guest languages."
   (:require [charred.api :as json]
+            [clojure.set :as set]
             [clojure.string :as str]
             [clojure.walk :as walk]
             [com.blockether.vis.contract.wire :as wire]
@@ -635,6 +636,8 @@
                 (when (and dispatch-id (not= id dispatch-id)) [id dispatch-id])))
         verbs))
 
+(def ^:private legacy-dispatch-ids (set/map-invert dispatch-aliases))
+
 (defn- builder-entry
   [{:strs [name doc fields options primary primary_arg]}]
   (let [required
@@ -797,7 +800,10 @@
         #(re-find re (str %))
 
         {named true rest false}
-        (group-by #(boolean (or (match? (get % "id")) (match? (get % "name"))))
+        (group-by (fn [{:strs [id name]}]
+                    (boolean (or (match? id) (match? name)
+                                 (when-let [legacy (get legacy-dispatch-ids id)]
+                                   (match? legacy)))))
                   (current-catalog ctx))]
 
     (mapv (fn [{:strs [name local body]}]

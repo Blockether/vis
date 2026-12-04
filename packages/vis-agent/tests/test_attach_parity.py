@@ -297,3 +297,38 @@ def test_sandbox_attach_refuses_app_callbacks(hook):
     assert len(calls) == 1
     assert calls[0]["hooks"] == [hook]
     assert calls[0]["app"]["op"] == "open"
+
+
+@pytest.mark.parametrize(
+    "error, exception, message",
+    [
+        (
+            {"version_error": "ValueError"},
+            ValueError,
+            "get_attachment: version must be an integer, got 'first'",
+        ),
+        (
+            {"version_error": "TypeError"},
+            TypeError,
+            "get_attachment: version must be an integer, got 'first'",
+        ),
+        (
+            {"version_error": "ValueError", "message": "Gateway refusal."},
+            ValueError,
+            "Gateway refusal.",
+        ),
+    ],
+)
+def test_sandbox_attachment_version_error_replies(error, exception, message):
+    shim = Path(__file__).parents[3] / "resources/vis-host-python/attach.py"
+    calls = []
+
+    def reply(*args):
+        calls.append(args)
+        return error
+
+    scope = run_path(str(shim), init_globals={"__vis_get_attachment__": reply})
+    with pytest.raises(exception) as raised:
+        scope["get_attachment"]("chart.png", "first")
+    assert str(raised.value) == message
+    assert calls == [("chart.png", "first", True)]

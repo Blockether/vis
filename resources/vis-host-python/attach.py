@@ -67,7 +67,10 @@ def __vis_install_attach__():
             reply = send(target, version, True)
             if isinstance(reply, dict) and "version_error" in reply:
                 cls = TypeError if reply["version_error"] == "TypeError" else ValueError
-                raise cls(reply["message"])
+                message = reply.get("message")
+                if message is None:
+                    message = f"{verb}: version must be an integer, got {version!r}"
+                raise cls(message)
             return reply
 
         return door

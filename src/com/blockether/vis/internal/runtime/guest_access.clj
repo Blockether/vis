@@ -18,9 +18,7 @@
   "Use session filesystem access for a guest grep, not the host-tool search policy."
   false)
 
-(defn fail!
-  ([kind text] (throw (ex-info text {:file/error-type kind})))
-  ([kind reason text] (throw (ex-info text {:file/error-type kind :file/error-reason reason}))))
+(defn fail! [kind text] (throw (ex-info text {:file/error-type kind})))
 
 (defn home [env] (or (get-in env [:security-policy :home]) (System/getProperty "user.home")))
 
@@ -103,7 +101,7 @@
   "Resolve and authorize REQUESTED. Does not open anything or authorize a later open.
    Returns the requested absolute and canonical paths (the latter can be missing)."
   [env requested op]
-  (when-not (string? requested) (fail! "TypeError" "invalid_path" "Give a file path string."))
+  (when-not (string? requested) (fail! "TypeError" "Give a file path string."))
   (let [source
         (.resolve (path (root env)) (path (expand-home env requested)))
 

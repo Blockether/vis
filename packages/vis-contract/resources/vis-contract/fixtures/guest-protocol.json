@@ -460,10 +460,6 @@
       "value": {"__vis_file_error__": {"kind": "ValueError", "message": "show: start must be a positive integer"}}
     },
     {
-      "definition": "file_error_envelope",
-      "value": {"__vis_file_error__": {"kind": "TypeError", "message": "Give a file path string.", "reason": "invalid_path"}}
-    },
-    {
       "definition": "page_next",
       "value": {
         "door": "page_next",
