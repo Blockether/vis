@@ -20,20 +20,32 @@
                                        JsonParser$Feature
                                        JsonToken
                                        StreamReadConstraints)
-           (java.io Closeable IOException InputStream OutputStream)
+           (java.io Closeable DataOutputStream IOException InputStream OutputStream)
            (java.nio ByteBuffer)
            (java.nio.charset StandardCharsets)
-           (java.nio.file Files InvalidPathException LinkOption OpenOption Path)
+           (java.nio.file CopyOption
+                          Files
+                          FileVisitResult
+                          InvalidPathException
+                          LinkOption
+                          OpenOption
+                          Path
+                          SimpleFileVisitor
+                          StandardCopyOption)
+           (java.nio.file.attribute BasicFileAttributes FileAttribute)
+           (java.security DigestOutputStream MessageDigest)
            (java.util UUID)
            (java.util.concurrent CompletableFuture ExecutionException TimeUnit TimeoutException)))
 
 (set! *warn-on-reflection* true)
 
-(def ^:private no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+(def ^:private ^"[Ljava.nio.file.LinkOption;" no-follow
+  (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
-(def ^:private follow-links (make-array LinkOption 0))
+(def ^:private ^"[Ljava.nio.file.LinkOption;" follow-links (make-array LinkOption 0))
 
-(def ^:private open-no-follow (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))
+(def ^:private ^"[Ljava.nio.file.OpenOption;" open-no-follow
+  (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))
 
 (def ^:private ^String descriptor-name "vis-runtime.json")
 
@@ -202,74 +214,309 @@
         "commands" commands
         :runtime-dir root))))
 
+(def ^:private package-entry-limit 65536)
+
+(def ^:private package-byte-limit (* 8 1024 1024 1024))
+
+(defn- package-entries!
+  [^Path root]
+  (let [paths
+        (java.util.ArrayList.)
+
+        add!
+        (fn [^Path entry ^BasicFileAttributes attrs]
+          (when-not (and (not (.isOther attrs))
+                         (or (.isRegularFile attrs) (.isDirectory attrs))
+                         (= entry (.toRealPath entry follow-links)))
+            (refuse! "Use only regular files and directories in a runtime package, without links."))
+          (when (>= (.size paths) package-entry-limit)
+            (refuse! "Remove extra entries from the runtime package."))
+          (.add paths entry)
+          FileVisitResult/CONTINUE)]
+
+    (Files/walkFileTree root
+                        (proxy [SimpleFileVisitor] []
+                          (preVisitDirectory [dir attrs] (add! dir attrs))
+                          (visitFile [file attrs] (add! file attrs))))
+    (vec paths)))
+
+(defn- relative-name [^Path root ^Path entry] (str/join "/" (map str (.relativize root entry))))
+
+(defn- mode
+  [^Path entry]
+  (let [views (.supportedFileAttributeViews (.getFileSystem entry))]
+    (cond (contains? views "unix") (str (Files/getAttribute entry "unix:mode" no-follow))
+          (contains? views "dos") (str (Files/getAttribute entry "dos:readonly" no-follow))
+          :else (str (Files/isReadable entry)
+                     ":" (Files/isWritable entry)
+                     ":" (Files/isExecutable entry)))))
+
+(defn- hash-file!
+  [^DataOutputStream out ^Path entry ^bytes chunk size]
+  (with-open [input (Files/newInputStream entry open-no-follow)]
+    (loop [left (long size)]
+      (let [n (.read input chunk)]
+        (cond (and (neg? n) (zero? left)) nil
+              (or (neg? n) (> n left)) (refuse! "Do not change a runtime package during review.")
+              :else (do (.write out chunk 0 n) (recur (- left n))))))))
+
+(defn- digest!
+  [^Path root]
+  (let [^MessageDigest digest
+        (util/sha256-digest)
+
+        chunk
+        (byte-array 65536)]
+
+    (try (when-not (= root (directory! root))
+           (refuse! "Do not replace a runtime package directory with a link."))
+         (with-open [out (DataOutputStream. (DigestOutputStream. (OutputStream/nullOutputStream)
+                                                                 digest))]
+           (reduce
+             (fn [total ^Path entry]
+               (let [^BasicFileAttributes attrs
+                     (Files/readAttributes entry BasicFileAttributes no-follow)
+                     file? (.isRegularFile attrs)
+                     size (if file? (.size attrs) 0)]
+
+                 (when-not (and (not (.isOther attrs))
+                                (or file? (.isDirectory attrs))
+                                (= entry (.toRealPath entry follow-links)))
+                   (refuse!
+                     "Use only regular files and directories in a runtime package, without links."))
+                 (when (> size (- package-byte-limit total))
+                   (refuse! "Reduce the runtime package to 8 GiB or less."))
+                 (.writeUTF out (relative-name root entry))
+                 (.writeUTF out (mode entry))
+                 (.writeBoolean out file?)
+                 (.writeLong out size)
+                 (when file? (hash-file! out entry chunk size))
+                 (+ total size)))
+             0
+             (sort-by #(relative-name root %) (package-entries! root))))
+         (util/bytes->hex (.digest digest))
+         (catch IOException _ (refuse! "Make all runtime package entries readable.")))))
+
 (def ^:dynamic ^:private *registry* (atom {}))
 
-(defn- add-descriptor!
-  [registry {:strs [id] :as verified}]
-  (if-let [existing (get registry id)]
+(defn- add-descriptor
+  [registry {:strs [id version] :as verified}]
+  (if-let [existing (get-in registry [id version])]
     (if (= existing verified)
       registry
-      (refuse!
-        (str "Runtime " id " is already registered. Restart Vis to select a different package.")))
-    (assoc registry id verified)))
+      (refuse! (str "Runtime "
+                    id
+                    " version "
+                    version
+                    " is already registered with different bytes or location.")))
+    (assoc-in registry [id version] verified)))
 
-(defn register!
-  "Verify and register one explicit package directory. Do not replace an existing binding."
-  [dir]
-  (let [verified (read-descriptor! dir)]
-    (swap! *registry* add-descriptor! verified)
-    verified))
-
-(defn descriptor "Return the registered descriptor for `id`, or nil." [id] (get @*registry* id))
-
-(defn descriptors
-  "Return registered descriptors in order by ID."
-  []
-  (mapv val (sort-by key @*registry*)))
+(defn- path-name [^Path path] (str (.getFileName path)))
 
 (defn- directories
   [^Path root limit]
   (try (with-open [entries (Files/newDirectoryStream root)]
-         (let [paths (into [] (take 257) entries)
-               dirs (filterv #(Files/isDirectory ^Path % no-follow) paths)]
-
-           (when (or (> (count paths) 256) (> (count dirs) limit))
+         (let [dirs (into []
+                          (comp (filter #(Files/isDirectory ^Path % no-follow)) (take (inc limit)))
+                          entries)]
+           (when (> (count dirs) limit)
              (refuse! (str "Remove extra entries from the runtime package directory " root ".")))
            dirs))
        (catch IOException _ (refuse! (str "Make " root " readable.")))))
 
-(defn- path-name [^Path path] (str (.getFileName path)))
-
 (defn- newer? [a b] (try (gateway/newer-release? a b) (catch NumberFormatException _ false)))
 
-(defn- latest-directory
-  [id-dir]
-  (->> (directories id-dir 256)
-       (filter #(Files/exists (.resolve ^Path % descriptor-name) no-follow))
-       (sort-by path-name)
-       (reduce (fn [latest next]
-                 (if (and latest (newer? (path-name latest) (path-name next))) latest next))
-               nil)))
+(defn- latest
+  [versions]
+  (reduce (fn [latest next]
+            (if (and latest (newer? (get latest "version") (get next "version"))) latest next))
+          nil
+          (map val (sort-by key versions))))
+
+(defn descriptor
+  "Return the newest registered release for `id`, or the exact release with `version` and `digest`."
+  ([id] (latest (get @*registry* id)))
+  ([id version digest]
+   (let [value (get-in @*registry* [id version])]
+     (when (= digest (:digest value)) value))))
+
+(defn descriptors
+  "Return the newest registered release per ID, in ID order."
+  []
+  (mapv (comp latest val) (sort-by key @*registry*)))
+
+(defn- marker
+  ^Path [^Path store ^Path version-dir suffix]
+  (let [key
+        (relative-name store version-dir)
+
+        digest
+        (util/sha256-hex (.getBytes ^String key StandardCharsets/UTF_8))]
+
+    (.resolve store (str ".release-" digest suffix))))
+
+(defn- record-review!
+  [^Path store ^Path review digest]
+  (let [stage (Files/createTempFile store ".review-" ".tmp" (make-array FileAttribute 0))]
+    (try (paths/spit-private! (.toFile stage) digest)
+         (Files/move stage review (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))
+         (finally (Files/deleteIfExists stage)))))
+
+(defn- match-review?
+  [^Path review digest]
+  (and (Files/isRegularFile review no-follow)
+       (with-open [in (Files/newInputStream review open-no-follow)]
+         (= digest (String. (.readNBytes in 65) StandardCharsets/UTF_8)))))
+
+(defn- verify-descriptor!
+  [dir]
+  (let [{:keys [runtime-dir] :as value} (read-descriptor! dir)]
+    (assoc value :digest (digest! runtime-dir))))
+
+(defn- store-descriptor!
+  [root ^Path id-dir ^Path version-dir]
+  (let [review
+        (marker root version-dir ".sha256")
+
+        reviewed?
+        (Files/exists review no-follow)
+
+        value
+        (try (when-not (= version-dir (directory! version-dir))
+               (refuse! "Keep each runtime package inside its store, without links."))
+             (verify-descriptor! version-dir)
+             (catch clojure.lang.ExceptionInfo e (when-not reviewed? (throw e))))]
+
+    (if (and reviewed? (not (and value (match-review? review (:digest value)))))
+      (do
+        (tel/log!
+          {:level :warn
+           :id ::package-changed
+           :data {:runtime-id (path-name id-dir) :version (path-name version-dir)}}
+          "A reviewed runtime package has changed. Install the original bytes to use this version.")
+        nil)
+      (let [{:strs [id version] :keys [digest]} value]
+        (when-not (and (= id (path-name id-dir)) (= version (path-name version-dir)))
+          (refuse! (str "Match the id and version in "
+                        descriptor-name
+                        " to the directory names at "
+                        version-dir
+                        ".")))
+        (when-not reviewed? (record-review! root review digest))
+        (assoc value :store-root root)))))
+
+(defn- register-descriptor! [value] (swap! *registry* add-descriptor value) value)
+
+(defn register!
+  "Verify and register one explicit package directory. Do not replace an existing release."
+  [dir]
+  (let [root
+        (directory! dir)
+
+        store
+        (some-> root
+                .getParent
+                .getParent)
+
+        installed
+        (io/file (paths/vis-home) "runtimes")]
+
+    (if (and (.isDirectory installed) (= store (directory! installed)))
+      (paths/with-claim-lock (.toFile ^Path store)
+                             #(register-descriptor!
+                                (or (store-descriptor! store (.getParent root) root)
+                                    (refuse! "The reviewed runtime package has changed."))))
+      (register-descriptor! (verify-descriptor! root)))))
+
+(defn- refresh-store
+  [registry root releases]
+  (let [kept (reduce-kv (fn [result id versions]
+                          (let [remaining (into {}
+                                                (remove (fn [[_ value]]
+                                                          (= root (:store-root value))))
+                                                versions)]
+                            (if (seq remaining) (assoc result id remaining) result)))
+                        {}
+                        registry)]
+    (reduce add-descriptor kept releases)))
 
 (defn discover!
-  "Register the newest package per ID under `root/<id>/<version>`. Return the verified descriptors."
+  "Register all verified releases under `root/<id>/<version>`. Return the newest release per ID."
   [root]
-  (let [verified (into []
-                       (keep (fn [id-dir]
-                               (when-let [version-dir (latest-directory id-dir)]
-                                 (let [{:strs [id version] :as value} (read-descriptor!
-                                                                        version-dir)]
-                                   (when-not (and (= id (path-name id-dir))
-                                                  (= version (path-name version-dir)))
-                                     (refuse! (str "Match the id and version in "
-                                                   descriptor-name
-                                                   " to the directory names at "
-                                                   version-dir
-                                                   ".")))
-                                   value))))
-                       (sort-by path-name (directories (directory! root) 64)))]
-    (swap! *registry* #(reduce add-descriptor! % verified))
-    verified))
+  (let [root (directory! root)]
+    (paths/with-claim-lock
+      (.toFile root)
+      (fn []
+        (let [verified (into []
+                             (comp (mapcat #(directories % 256))
+                                   (filter #(Files/exists (.resolve ^Path % descriptor-name)
+                                                          no-follow))
+                                   (keep #(store-descriptor! root (.getParent ^Path %) %)))
+                             (directories root 64))]
+          (swap! *registry* refresh-store root verified)
+          (mapv (comp latest val) (sort-by key (reduce add-descriptor {} verified))))))))
+
+(defn unavailable!
+  "Refuse a missing or changed package without selecting another runtime."
+  [id digest]
+  (throw (ex-info (str "Install runtime " id " with digest " digest " to use this session.")
+                  {:status 409 :type :runtime-package-unavailable :runtime-id id :digest digest})))
+
+(defn verify!
+  "Verify that a registered package still has the reviewed bytes."
+  [{:strs [id] :keys [digest runtime-dir] :as value}]
+  (when-not (and digest
+                 (= digest (try (digest! runtime-dir) (catch clojure.lang.ExceptionInfo _ nil))))
+    (unavailable! id digest))
+  value)
+
+(defn pin!
+  "Retain a reviewed release before publishing a stored session. Keep the marker for offline stores."
+  [{:keys [^Path store-root ^Path runtime-dir] :as value}]
+  (if store-root
+    (paths/with-claim-lock (.toFile store-root)
+                           (fn []
+                             (verify! value)
+                             (let [pin (marker store-root runtime-dir ".pin")]
+                               (when-not (Files/exists pin no-follow)
+                                 (record-review! store-root pin (:digest value))))))
+    (verify! value)))
+
+(defn prune!
+  "Remove unpinned older releases from `root`. Keep the review records. Return the number removed."
+  [root]
+  (let [root (directory! root)]
+    (paths/with-claim-lock
+      (.toFile root)
+      (fn []
+        (reduce (fn [removed {:strs [id version] :keys [store-root ^Path runtime-dir digest]}]
+                  (if (and (= root store-root)
+                           (Files/isDirectory runtime-dir no-follow)
+                           (not (Files/exists (marker store-root runtime-dir ".pin") no-follow))
+                           (match-review? (marker store-root runtime-dir ".sha256") digest))
+                    (let [entries (package-entries! runtime-dir)
+                          trash (Files/createTempDirectory (.getParent runtime-dir)
+                                                           ".prune-"
+                                                           (make-array FileAttribute 0))
+                          moved (.resolve trash "release")]
+
+                      (try (Files/move runtime-dir
+                                       moved
+                                       (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))
+                           (swap! *registry* (fn [registry]
+                                               (let [remaining (dissoc (get registry id) version)]
+                                                 (if (seq remaining)
+                                                   (assoc registry id remaining)
+                                                   (dissoc registry id)))))
+                           (doseq [^Path entry (rseq entries)]
+                             (Files/delete (.resolve moved (.relativize runtime-dir entry))))
+                           (inc removed)
+                           (finally (Files/deleteIfExists trash))))
+                    removed))
+                0
+                (mapcat (fn [versions]
+                          (remove #{(latest versions)} (vals versions)))
+                        (vals @*registry*)))))))
 
 (defn- positive-limit
   [value bound option]
@@ -484,7 +731,7 @@
   [id operation request
    {:keys [read write network session-token placeholders trusted? timeout-ms max-output-bytes]}]
   (let [{:keys [runtime-dir] :as verified}
-        (or (descriptor id) (refuse! (str "Register runtime " id " first.")))
+        (verify! (or (descriptor id) (refuse! (str "Register runtime " id " first."))))
 
         operation
         (role-name operation)

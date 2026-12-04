@@ -44,8 +44,10 @@
                            "UTF-8")
                    request
                    (assoc :body
-                     (ByteArrayInputStream. (.getBytes ^String (wire/json-str request)
-                                                       StandardCharsets/UTF_8)))))
+                     (ByteArrayInputStream. (if (bytes? request)
+                                              request
+                                              (.getBytes ^String (wire/json-str request)
+                                                         StandardCharsets/UTF_8))))))
 
         output
         (ByteArrayOutputStream.)]
@@ -221,12 +223,141 @@
                         "error")]
             (expect (str/includes? (get error "message") "Start with a letter."))))))))
 
+(defn- package-release!
+  [dir version]
+  (spit (io/file (str dir) "version.txt") version)
+  (spit (io/file (str dir) "vis-runtime.json")
+        (wire/json-str (assoc toy/descriptor "version" version))))
+
+(defn- restart-catalog!
+  []
+  (reset! activation/*boot-view* nil)
+  (reset! runtime/*adapters* {})
+  (reset! (var-get #'packages/*registry*) {})
+  (#'activation/load-boot-catalog!))
+
+(defn- run-release!
+  [handler uri]
+  (get
+    (response! 200 "session_block" (call handler :post (str uri "/run") {:code "package-version"}))
+    "result"))
+
+(defn- snapshot-bytes!
+  [handler uri]
+  (let [response
+        (handler {:request-method :get :uri (str uri "/snapshot")})
+
+        output
+        (ByteArrayOutputStream.)]
+
+    (expect (= 200 (:status response)))
+    (body/write-body-to-stream (:body response) response output)
+    (.toByteArray output)))
+
+(defn- expect-package-unavailable!
+  [response digest]
+  (let [error (get (response! 409 "error_response" response) "error")]
+    (expect (= "runtime-package-unavailable" (get error "type")))
+    (expect (= "toy" (get error "runtime_id")))
+    (expect (str/includes? (get error "message") digest))))
+
+(defdescribe
+  session-release-pins
+  (it
+    "resumes and forks from the exact release, including after registry restart"
+    (with-runtime-package!
+      toy/descriptor
+      (fn [dir]
+        (toy/install! dir)
+        (package-release! dir "1.0.0"))
+      (fn [handler root create!]
+        (let [v1
+              (packages/descriptor "toy")
+
+              digest
+              (:digest v1)
+
+              dir
+              (:runtime-dir v1)
+
+              newer
+              (fs/path (fs/parent dir) "2.0.0")
+
+              first-session
+              (create! {:runtime_id "toy"})
+
+              uri
+              (str "/v1/sessions/" (get first-session "id"))
+
+              snapshot
+              (delay (snapshot-bytes! handler uri))]
+
+          (run-session! handler first-session "toy_block" "source")
+          (expect (= "1.0.0" (run-release! handler uri)))
+          (expect (= 204 (:status (call handler :post (str uri "/release")))))
+          (fs/copy-tree dir newer {:copy-attributes true})
+          (package-release! newer "2.0.0")
+          (restart-catalog!)
+          (expect (= "1.0.0" (run-release! handler uri)))
+          (expect (= "2.0.0"
+                     (run-release! handler
+                                   (str "/v1/sessions/" (get (create! {:runtime_id "toy"}) "id")))))
+          (let [response
+                (call handler :post (str uri "/forks") {})
+
+                child
+                (get-in response [:body "session" "id"])]
+
+            (expect (= 200 (:status response)) (pr-str response))
+            (try (expect (= "1.0.0" (run-release! handler (str "/v1/sessions/" child))))
+                 (finally (when child (loop/close! child)))))
+          (let [restored
+                (response! 201
+                           "session"
+                           (call handler :post "/v1/sessions/actions/import" @snapshot))
+
+                child
+                (get restored "id")]
+
+            (try (expect (= "1.0.0" (run-release! handler (str "/v1/sessions/" child))))
+                 (finally (when child (loop/close! child)))))
+          (spit (io/file (str dir) "version.txt") "tampered")
+          (expect-package-unavailable!
+            (call handler :post (str uri "/run") {:code "package-version"})
+            digest)
+          (expect (= 204 (:status (call handler :post (str uri "/release")))))
+          (restart-catalog!)
+          (expect (nil? (packages/descriptor "toy" "1.0.0" digest)))
+          (expect-package-unavailable!
+            (call handler :post (str uri "/run") {:code "package-version"})
+            digest)
+          (fs/delete-tree dir)
+          (restart-catalog!)
+          (expect-package-unavailable!
+            (call handler :post (str uri "/run") {:code "package-version"})
+            digest)
+          (expect-package-unavailable! (call handler :post (str uri "/turns") {:request "Continue"})
+                                       digest)
+          (expect-package-unavailable! (call handler :post (str uri "/forks") {}) digest)
+          (expect-package-unavailable!
+            (call handler :post "/v1/sessions/actions/import" @snapshot)
+            digest)
+          (let [latest-digest (:digest (packages/descriptor "toy"))]
+            (spit (io/file (str newer) "version.txt") "tampered")
+            (packages/discover! (fs/parent (fs/parent newer)))
+            (expect-package-unavailable!
+              (call handler :post "/v1/sessions" {:runtime_id "toy" :root root})
+              latest-digest)))))))
+
 (def ^:private echo-package (io/file "examples/runtime-echo"))
 
 (defn- install-echo!
   [dir]
   (fs/copy-tree echo-package dir)
-  (#'toy/jdk-tool! "jlink" ["--add-modules" "java.base" "--output" (str (io/file dir "jre"))])
+  (#'toy/jdk-tool!
+   "jlink"
+   ["--disable-plugin" "dedup-legal-notices" "--add-modules" "java.base" "--output"
+    (str (io/file dir "jre"))])
   (#'toy/jdk-tool! "javac" ["-d" (str dir) (str (io/file dir "EchoWorker.java"))]))
 
 (defn- echo-turn!

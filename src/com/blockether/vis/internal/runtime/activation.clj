@@ -4,7 +4,7 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.babashka :as legacy]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
             [com.blockether.vis.internal.session.runtime :as runtime])
@@ -35,13 +35,29 @@
       (throw (ex-info "Invalid runtime variant" {:runtime-id runtime-id})))
     variant))
 
+(defn- make-package-adapter
+  [descriptor]
+  ;; Remove this bridge when the session worker uses the common protocol.
+  (or (legacy/package-adapter descriptor) (process/make-adapter descriptor)))
+
+(defn- package-binding
+  [{:keys [digest] :as descriptor} adapter]
+  {:package descriptor :adapter (or adapter (make-package-adapter descriptor)) :digest digest})
+
 (defn- register-package-adapter!
   [compiled id]
   (when-let [descriptor (packages/descriptor id)]
     (when (and (some #{"session"} (get descriptor "roles")) (not (contains? compiled id)))
       (locking runtime/*adapters*
-        (when-not (some #(= id (:id %)) (runtime/descriptors))
-          (runtime/register! (process/make-adapter descriptor)))))))
+        (let [current (get @runtime/*adapters* id)
+              previous (::package (meta current))]
+
+          (cond (= previous descriptor) (package-binding descriptor current)
+                (or previous (not-any? #(= id (:id %)) (runtime/descriptors)))
+                (let [fresh (with-meta (make-package-adapter (packages/verify! descriptor))
+                              {::package descriptor})]
+                  (if previous (swap! runtime/*adapters* assoc id fresh) (runtime/register! fresh))
+                  (package-binding descriptor fresh))))))))
 
 (defn activate!
   "Verify the next boot catalog and register approved session packages.
@@ -100,35 +116,62 @@
                        (catch Throwable release (.addSuppressed t release)))
                    (throw t)))))))))
 
+(defn- package-pin
+  [pin]
+  (when (string? pin)
+    (when-let [[_ version digest] (re-matches #"(?s)(.{1,80})/([0-9a-f]{64})" pin)]
+      [version digest])))
+
+(defn- pinned-package!
+  [id version digest]
+  (if-let [descriptor (packages/descriptor id version digest)]
+    (packages/verify! descriptor)
+    (packages/unavailable! id digest)))
+
+(defn check-session-pin!
+  "Check that a stored package pin still resolves before accepting new work."
+  [id pin]
+  (when-let [[version digest] (package-pin pin)]
+    (pinned-package! id version digest)))
+
 (defn session-binding!
-  "Resolve the pin of an existing session or select a binding for a new session.
-   Digests do not cross the public API."
-  [id digest]
-  (if digest
-    (or (restore-variant! id digest)
-        (throw (ex-info "The pinned session runtime is not available in this build"
-                        {:status 409 :type :runtime-unavailable :runtime-id id})))
-    (do (register-package-adapter! (:compiled @*boot-view*) id)
-        (runtime/require-available! id)
-        (or (get-in @*boot-view* [:active id]) {:adapter (runtime/adapter {:runtime-id id})}))))
+  "Resolve the exact saved runtime pin, or select a binding for a new session.
+   Package pins store `version/digest`; legacy artifact pins store only the digest."
+  [id pin]
+  (if-let [[version digest] (package-pin pin)]
+    (package-binding (pinned-package! id version digest) nil)
+    (if pin
+      (or (when (and (string? pin) (re-matches #"[0-9a-f]{64}" pin)) (restore-variant! id pin))
+          (throw (ex-info "The pinned session runtime is not available in this build"
+                          {:status 409 :type :runtime-unavailable :runtime-id id})))
+      (or (register-package-adapter! (:compiled @*boot-view*) id)
+          (do (runtime/require-available! id)
+              (or (get-in @*boot-view* [:active id])
+                  (let [adapter (runtime/adapter {:runtime-id id})]
+                    (when-let [previous (::package (meta adapter))]
+                      (packages/unavailable! id (:digest previous)))
+                    {:adapter adapter})))))))
 
 (defn pin-session!
-  "Retain the selected bytes before publishing the durable session row."
-  [{:keys [digest] :as ref}]
-  (when digest (artifact/pin! (:store @*boot-view*) ref))
-  digest)
+  "Retain the selected bytes before publishing the stored session row. Return the storage pin."
+  [{:keys [digest package] :as ref}]
+  (cond package (do (packages/pin! package) (str (get package "version") "/" digest))
+        digest (do (artifact/pin! (:store @*boot-view*) ref) digest)))
 
-(defn- load-boot-catalog! []
+(defn- load-boot-catalog!
+  []
   (locking *boot-view*
     (or @*boot-view*
-        (let [root (io/file (paths/vis-home) "runtimes")
-              descriptors (when (.exists root) (packages/discover! root))]
+        (let [root
+              (io/file (paths/vis-home) "runtimes")
+
+              descriptors
+              (when (.exists root) (packages/discover! root))]
+
           (doseq [descriptor descriptors]
-            ;; Remove this bridge when the session worker uses the common protocol.
-            (if-let [adapter (babashka/package-adapter descriptor)]
-              (runtime/register! adapter)
-              (register-package-adapter! nil (get descriptor "id"))))
+            (register-package-adapter! nil (get descriptor "id")))
           (reset! *boot-view* {:store (artifact/root) :variants {}})))))
+
 (def ^:private boot-catalog (delay (load-boot-catalog!)))
 
 (defn activate-boot-catalog! [] @boot-catalog)

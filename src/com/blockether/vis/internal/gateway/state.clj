@@ -2225,6 +2225,13 @@
   [sid]
   (some-> (lp/db-info) (persistance/db-get-session sid) :runtime-id))
 
+(defn check-session-runtime!
+  "Check the session package pin without creating a session environment."
+  [sid]
+  (when-let [{:keys [runtime-id runtime-artifact-digest]} (some-> (lp/db-info)
+                                                                  (persistance/db-get-session sid))]
+    (runtime-activation/check-session-pin! runtime-id runtime-artifact-digest)))
+
 (defn session-workspace-info
   "Read the workspace metadata for a session, or nil if it is not available."
   [sid]
@@ -9830,7 +9837,9 @@
                              (checkpoint/fork! sid fork-id remap whole? format))))))})
                 (throw (ex-info "Could not fork this session" {:type :session/fork-failed})))
             (catch Exception e
-              (throw (ex-info "Could not fork this session" {:type :session/fork-failed} e)))
+              (if (= :runtime-package-unavailable (:type (ex-data e)))
+                (throw e)
+                (throw (ex-info "Could not fork this session" {:type :session/fork-failed} e))))
             (finally
               (doseq [id @staged]
                 (try (when-not (persistance/db-get-session db id) (python-env/delete-session-defs! id))

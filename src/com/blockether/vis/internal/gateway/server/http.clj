@@ -54,6 +54,14 @@
   [status type message & {:as extra}]
   (error-response status type (util/redact-secret-text message) (assoc extra :is_public true)))
 
+(defn runtime-package-error
+  "Return the public error for a missing reviewed release. Throw other errors."
+  [e]
+  (let [{:keys [status type runtime-id]} (ex-data e)]
+    (if (= :runtime-package-unavailable type)
+      (public-error-response status type (ex-message e) :runtime_id runtime-id)
+      (throw e))))
+
 (defn- client-extension-field-message
   [field]
   (let [defs (get (document/schema-document "gateway") "$defs")

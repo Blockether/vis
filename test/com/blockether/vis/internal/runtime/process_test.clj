@@ -170,16 +170,12 @@
                      (runtime/close! adapter environment)
                      (expect (not (.isAlive ^Process (:process context)))))))
   (it "refuses a worker with a different protocol version"
-      (let [adapter
-            (adapter!)
-
-            marker
-            (io/file *root* "mismatch")]
-
+      (let [marker (io/file *root* "mismatch")]
         (try (spit marker "")
-             (expect (= :runtime/protocol
-                        (try (runtime/start! adapter {})
-                             (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+             (let [adapter (adapter!)]
+               (expect (= :runtime/protocol
+                          (try (runtime/start! adapter {})
+                               (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
              (finally (fs/delete marker)))))
   (it "evaluates a block, streams output and binds a data slot"
       (with-worker (fn [adapter environment context]

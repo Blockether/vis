@@ -76,7 +76,10 @@
 (defn stage!
   "Stage the real interpreter package in a fresh directory."
   [root]
-  (jdk-tool! "jlink" "--add-modules" "java.base" "--output" (str (io/file root "jre")))
+  (jdk-tool! "jlink"
+             "--disable-plugin" "dedup-legal-notices"
+             "--add-modules" "java.base"
+             "--output" (str (io/file root "jre")))
   (let [classes
         (-> Worker
             .getProtectionDomain

@@ -181,39 +181,93 @@ esac
               (wire/json-str (assoc-in manifest ["commands" "extension"] ["run" "${unknown}"])))
       (expect (user-error? #(packages/read-descriptor! dir) "unknown command placeholder")))))
 
-(defdescribe registry-tests
-             (it "keeps one immutable binding per ID and permits the same descriptor again"
-                 (let [dir
-                       (fixture! "package" manifest)
+(defdescribe
+  registry-tests
+  (it "keeps one immutable binding per release and permits the same descriptor again"
+      (let [dir
+            (fixture! "package" manifest)
 
-                       other
-                       (fixture! "other" (assoc manifest "version" "2.0.0"))
+            v1
+            (packages/register! dir)
 
-                       descriptor
-                       (packages/register! dir)]
+            v2
+            (packages/register! (fixture! "other" (assoc manifest "version" "2.0.0")))]
 
-                   (expect (= descriptor (packages/register! dir)))
-                   (expect (user-error? #(packages/register! other) "already registered"))
-                   (expect (= descriptor (packages/descriptor "toy")))
-                   (expect (= [descriptor] (packages/descriptors)))))
-             (it "discovers the newest release in the explicit store only"
-                 (let [^Path store (fs/create-dirs (.resolve ^Path *root* "store"))]
-                   (fixture! "elsewhere" (assoc manifest "id" "example"))
-                   (fixture! "store/toy/1.0.9" (assoc manifest "version" "1.0.9"))
-                   (fixture! "store/toy/1.0.10" (assoc manifest "version" "1.0.10"))
-                   (fs/create-dirs (.resolve store "toy/2.0.0"))
-                   (expect (= ["1.0.10"] (mapv #(get % "version") (packages/discover! store))))
-                   (expect (= "1.0.10" (get (packages/descriptor "toy") "version")))
-                   (expect (nil? (packages/descriptor "example")))))
-             (it "does not register a package under a different directory ID"
-                 (let [^Path store (fs/create-dirs (.resolve ^Path *root* "store"))]
-                   (fixture! "store/example/1.0.0" manifest)
-                   (expect (user-error? #(packages/discover! store) "Match the id and version"))
-                   (expect (empty? (packages/descriptors)))))
-             (it "refuses more than 64 IDs"
-                 (doseq [i (range 65)]
-                   (fs/create-dirs (.resolve ^Path *root* (str "example-" i))))
-                 (expect (user-error? #(packages/discover! *root*) "Remove extra entries"))))
+        (expect (= v1 (packages/register! dir)))
+        (expect (= v1 (packages/descriptor "toy" "1.0.0" (:digest v1))))
+        (expect (= [v2] (packages/descriptors)))
+        (write! dir "run" "Changed bytes")
+        (expect (user-error? #(packages/register! dir) "already registered"))
+        (expect (= (:digest v1) (:digest (ex-data (refusal #(packages/verify! v1))))))))
+  (it "uses stable path order and includes file permissions in the digest"
+      {:skip (when (fs/windows?) "This case changes POSIX file permissions.")}
+      (let [a
+            (fixture! "a" manifest)
+
+            b
+            (fixture! "b" manifest)]
+
+        (write! a "x" "x")
+        (write! a "y" "y")
+        (write! b "y" "y")
+        (write! b "x" "x")
+        (with-bindings {#'packages/*registry* (atom {})}
+          (expect (= (:digest (#'packages/verify-descriptor! a)) (:digest (packages/register! b)))))
+        (let [before (packages/register! a)]
+          (fs/set-posix-file-permissions (.resolve a "x") "rwx------")
+          (expect (= :runtime-package-unavailable
+                     (:type (ex-data (refusal #(packages/verify! before)))))))))
+  (it "refuses links outside the commands and descriptor"
+      {:skip (when (fs/windows?) "Creation of Windows symbolic links requires extra privileges.")}
+      (let [dir (fixture! "package" manifest)]
+        (Files/createSymbolicLink (.resolve dir "link")
+                                  (fixture! "outside" manifest)
+                                  (make-array FileAttribute 0))
+        (expect (user-error? #(packages/register! dir) "without links"))))
+  (it "keeps a pinned release across discovery and prunes only unused older releases"
+      (let [store
+            (fs/create-dirs (fs/path *root* "store"))
+
+            v1-dir
+            (fixture! "store/toy/1.0.0" manifest)
+
+            v2-dir
+            (fixture! "store/toy/2.0.0" (assoc manifest "version" "2.0.0"))
+
+            v3-dir
+            (fixture! "store/toy/3.0.0" (assoc manifest "version" "3.0.0"))]
+
+        (packages/discover! store)
+        (let [v1 (#'packages/verify-descriptor! v1-dir)]
+          (packages/pin! (packages/descriptor "toy" "1.0.0" (:digest v1)))
+          (with-bindings {#'packages/*registry* (atom {})}
+            (packages/discover! store)
+            (expect (= 1 (packages/prune! store)))
+            (expect (fs/exists? v1-dir))
+            (expect (not (fs/exists? v2-dir)))
+            (expect (fs/exists? v3-dir))
+            (write! v1-dir "run" "Tampered bytes")
+            (packages/discover! store)
+            (expect (nil? (packages/descriptor "toy" "1.0.0" (:digest v1))))
+            (expect (= "3.0.0" (get (packages/descriptor "toy") "version")))))))
+  (it "discovers the newest release in the explicit store only"
+      (let [^Path store (fs/create-dirs (.resolve ^Path *root* "store"))]
+        (fixture! "elsewhere" (assoc manifest "id" "example"))
+        (fixture! "store/toy/1.0.9" (assoc manifest "version" "1.0.9"))
+        (fixture! "store/toy/1.0.10" (assoc manifest "version" "1.0.10"))
+        (fs/create-dirs (.resolve store "toy/2.0.0"))
+        (expect (= ["1.0.10"] (mapv #(get % "version") (packages/discover! store))))
+        (expect (= "1.0.10" (get (packages/descriptor "toy") "version")))
+        (expect (nil? (packages/descriptor "example")))))
+  (it "does not register a package under a different directory ID"
+      (let [^Path store (fs/create-dirs (.resolve ^Path *root* "store"))]
+        (fixture! "store/example/1.0.0" manifest)
+        (expect (user-error? #(packages/discover! store) "Match the id and version"))
+        (expect (empty? (packages/descriptors)))))
+  (it "refuses more than 64 IDs"
+      (doseq [i (range 65)]
+        (fs/create-dirs (.resolve ^Path *root* (str "example-" i))))
+      (expect (user-error? #(packages/discover! *root*) "Remove extra entries"))))
 
 (defn- with-tool
   [run]

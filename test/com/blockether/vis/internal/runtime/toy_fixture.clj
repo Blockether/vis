@@ -45,7 +45,9 @@
             "Build the Toy worker with scripts/build-toy-worker.ps1 and set VIS_TOY_WORKER_EXE."
             {})))
       (fs/copy built (io/file dir "ToyWorker.exe")))
-    (do (jdk-tool! "jlink" ["--add-modules" "java.base" "--output" (str (io/file dir "jre"))])
+    (do (jdk-tool! "jlink"
+                   ["--disable-plugin" "dedup-legal-notices" "--add-modules" "java.base" "--output"
+                    (str (io/file dir "jre"))])
         (jdk-tool! "javac" ["-d" (str dir) "test/resources/fixtures/runtime/ToyWorker.java"])))
   (doseq [[path text] {"vis-runtime.json" (wire/json-str descriptor)
                        "tool.txt" "Run one Toy block."

@@ -324,6 +324,7 @@
 
 (defn- launch!
   [{:keys [runtime-dir] :as descriptor} environment]
+  (packages/verify! descriptor)
   (let [base
         (when-let [policy-fn (:jail-policy-fn environment)]
           (policy-fn))
@@ -610,7 +611,8 @@
 (defn make-adapter
   "Make a session adapter from one registered package descriptor."
   [{:strs [id roles display_name language version protocol_version session] :as descriptor}]
-  (when-not (and (some #{"session"} roles) (= descriptor (packages/descriptor id)))
+  (when-not (and (some #{"session"} roles)
+                 (= descriptor (packages/descriptor id version (:digest descriptor))))
     (fail! :runtime/package "Register a runtime package with the session role first."))
   (let [{:strs [tool state prompts]}
         session

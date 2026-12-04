@@ -72,6 +72,7 @@
 (defn start!
   "Launch the registered extension command with the verified package and one private socket."
   [{:keys [descriptor root startup-timeout-ms]}]
+  (packages/verify! descriptor)
   (let [base (.toPath (.getCanonicalFile (io/file "/tmp")))
         attrs (into-array FileAttribute [(PosixFilePermissions/asFileAttribute
                                            (PosixFilePermissions/fromString "rwx------"))])

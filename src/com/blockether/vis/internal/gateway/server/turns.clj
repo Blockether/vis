@@ -169,7 +169,7 @@
         (str/blank? text) comments
         :else (str text "\n\n" comments)))
 
-(defn- submit-turn-handler
+(defn- submit-turn
   "POST a turn. The `comments` refs name saved app drafts: the turn text takes
    them, and the drafts are removed when the turn is accepted."
   [request]
@@ -201,6 +201,7 @@
 
             result
             (when-not (or archived? missing-upload?)
+              (state/check-session-runtime! sid)
               (state/submit-turn! sid
                                   {:request (with-comments (get body "request") (:text comments))
                                    :idempotency-key (get body "idempotency_key")
@@ -218,9 +219,10 @@
 
         (when (:turn result) (gw-view/clear-comments! sid (:drafts comments)))
         (cond archived? (http/session-archived-409 sid)
-              missing-upload?
-              (http/error-response 400 :invalid-upload "attachment upload is missing or expired"
-                                   :upload-ids (filterv string? missing-ids))
+              missing-upload? (http/error-response 400
+                                                   :invalid-upload
+                                                   "attachment upload is missing or expired"
+                                                   :upload-ids (filterv string? missing-ids))
               (:turn result) (http/json-response (if (:idempotent? result) 200 202) (:turn result))
               (= :turn-in-progress (:error result))
               (http/error-response 409
@@ -233,6 +235,10 @@
               :else (http/error-response 400
                                          :invalid-request
                                          (or (:message result) "invalid request")))))))
+
+(defn- submit-turn-handler
+  [request]
+  (try (submit-turn request) (catch clojure.lang.ExceptionInfo e (http/runtime-package-error e))))
 
 (defn- run-block-handler
   "POST /sessions/:sid/run — run one block `code` with the session runtime,
@@ -254,8 +260,10 @@
           (state/session-archived? sid) (http/session-archived-409 sid)
           (not (and (string? code) (not (str/blank? code))))
           (http/error-response 400 :invalid-request "code must be a non-blank string")
-          :else (let [{:keys [result error?]} (lp/run-block! sid code)]
-                  (http/json-response {:result result :is_error error?})))))
+          :else (try (state/check-session-runtime! sid)
+                     (let [{:keys [result error?]} (lp/run-block! sid code)]
+                       (http/json-response {:result result :is_error error?}))
+                     (catch clojure.lang.ExceptionInfo e (http/runtime-package-error e))))))
 
 (defn- list-turns-handler
   "GET the session's turns. `?status=queued` narrows the response to the live

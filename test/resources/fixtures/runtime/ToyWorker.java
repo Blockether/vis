@@ -84,6 +84,7 @@ public class ToyWorker {
                         send(out, "{\"event\":\"output\",\"block\":\"" + block
                              + "\",\"stream\":\"stdout\",\"data\":\"begin\"}");
                         var result = "42";
+                        String stdout = "hello";
                         switch (source) {
                             case "crash": return;
                             case "garbage": send(out, "not JSON"); return;
@@ -120,12 +121,15 @@ public class ToyWorker {
                                      + call + "\",\"service\":\"" + target + "\",\"payload\":{\"x\":7}}");
                                 result = "\"" + field(in.readLine(), "value") + "\"";
                                 break;
+                            case "package-version":
+                                stdout = Files.readString(root.resolve("version.txt"));
+                                break;
                             case "data": result = "\"" + data + "\""; break;
                             case "set": saved = "ChQe"; break;
                             case "set-large": saved = "QUFB".repeat(350_000); break;
                             case "get": result = "\"" + saved + "\""; break;
                         }
-                        String stdout = source.equals("get") ? "restored:" + saved : "hello";
+                        if (source.equals("get")) stdout = "restored:" + saved;
                         value = "{\"stdout\":\"" + stdout + "\",\"value\":" + result + ",\"settled\":true}";
                         break;
                     case "check_source":

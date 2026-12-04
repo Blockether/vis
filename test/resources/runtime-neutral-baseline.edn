@@ -1,4 +1,4 @@
-{:total 1528
+{:total 1526
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/loop/python_exec.clj"
@@ -151,7 +151,7 @@
   "src/com/blockether/vis/internal/provider/vendor/opencode_go.clj" 1
   "src/com/blockether/vis/internal/provider/vendor/openrouter.clj" 1
   "src/com/blockether/vis/internal/provider/vendor/zai.clj" 1
-  "src/com/blockether/vis/internal/runtime/activation.clj" 3
+  "src/com/blockether/vis/internal/runtime/activation.clj" 1
   "src/com/blockether/vis/internal/runtime/execution.clj" 3
   "src/com/blockether/vis/internal/runtime/guest.clj" 17
   "src/com/blockether/vis/internal/runtime/guest_docs.clj" 11

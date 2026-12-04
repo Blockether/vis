@@ -314,6 +314,8 @@
                            (http/public-error-response status code "Select an installed runtime from GET /v1/runtimes." extra)
                            (= code :runtime-unavailable)
                            (http/public-error-response status code "Select an available session runtime." extra)
+                           (= code :runtime-package-unavailable)
+                           (http/runtime-package-error e)
                            (= code :extension/unknown)
                            (http/public-error-response status code "Select a known extension." extra)
                            :else (http/client-extension-error-response status code (ex-message e)
@@ -1074,7 +1076,9 @@
     (let [{through "through_turn_id"} (http/body-json request)]
       (try (http/json-response {:session (state/fork-session! sid through)})
            (catch clojure.lang.ExceptionInfo e
-             (http/error-response 409 (:type (ex-data e) :session/fork-failed) (ex-message e)))))
+             (if (= :runtime-package-unavailable (:type (ex-data e)))
+               (http/runtime-package-error e)
+               (http/error-response 409 (:type (ex-data e) :session/fork-failed) (ex-message e))))))
     (http/session-404 (get-in request [:path-params :sid]))))
 
 (defn- session-alert-handler
@@ -1134,9 +1138,15 @@
     :session/unsupported-version
     (http/public-error-response 400 :session/unsupported-version (ex-message e))
 
+    :runtime-package-unavailable
+    (http/runtime-package-error e)
+
     (:unknown-runtime :runtime-unavailable)
-    (http/public-error-response 400 (:type (ex-data e)) "Select an available session runtime."
-                         :runtime_id (:runtime-id (ex-data e)))
+    (http/public-error-response 400
+                                (:type (ex-data e))
+                                "Select an available session runtime."
+                                :runtime_id
+                                (:runtime-id (ex-data e)))
 
     :session/snapshot-too-large
     (http/public-error-response 413 :session/snapshot-too-large (ex-message e))
