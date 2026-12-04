@@ -25,9 +25,9 @@
   6)
 
 (defn- stop-all-row?
-  "Show the stop all row: it asks its question, or it stops more than one thing."
-  [confirm? live agents]
-  (or confirm? (> (+ (long live) (count agents)) 1)))
+  "Show the stop all row: it asks its question, or more than one row runs. A row has its own stop."
+  [confirm? live]
+  (or confirm? (> (long live) 1)))
 
 (defn label
   "What the row runs: the contract label, else the name without its turn prefix."
@@ -73,7 +73,7 @@
   (let [cols (long cols)
         held (hold (:held st) (:rows dock) now)
         ;; Once shown, the row stays until the list hides: the rows above it keep their lines.
-        stop-all? (or (:stop-all? st) (stop-all-row? confirm? (count (remove :ended-at held)) (:agents dock)))
+        stop-all? (or (:stop-all? st) (stop-all-row? confirm? (count (remove :ended-at held))))
         chrome (+ (long chrome-rows) (if stop-all? 2 0))]
     (when (and (seq held) (>= cols (long min-cols)))
       (let [total (long (count held))

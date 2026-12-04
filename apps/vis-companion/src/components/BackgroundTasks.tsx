@@ -119,8 +119,8 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
   const clock = useClock(isOpen);
   const running = isOpen ? held.flatMap(({ task, endedAt }) => endedAt === undefined ? [task] : []) : tasks;
   const canStopAll = running.length + agents.length > 0;
-  // A row has its own stop: stop all is for more than one thing, or for its question.
-  const showStopAll = confirming || running.length + agents.length > 1;
+  // A row has its own stop: stop all is for more than one row, or for its question.
+  const showStopAll = confirming || running.length > 1;
 
   useLayoutEffect(() => {
     if (!menu) return;
@@ -297,8 +297,8 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
 
 // The rows of the list are a table, as the team table: KIND, COMMAND, TIME and the stop action,
 // with a hairline after each cell but the last.
-const ROW = 'grid grid-cols-[4ch_minmax(0,1fr)_8ch_9ch] items-baseline gap-x-3 border-b border-edge px-3 py-1.5 font-mono text-meta';
-const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1.5 after:-right-1.5 after:w-px after:bg-edge';
+const ROW = 'grid grid-cols-[4ch_minmax(0,1fr)_8ch_9ch] items-baseline gap-x-3 border-b border-edge px-3 py-1 font-mono text-meta';
+const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1 after:-right-1.5 after:w-px after:bg-edge';
 
 type RowProps = {
   task: BackgroundTask; time?: string; isEnded: boolean; isCurrent: boolean; isCancelling: boolean;
@@ -312,7 +312,7 @@ function BackgroundRow({ task, time, isEnded, isCurrent, isCancelling, onSelect,
       <span className={`uppercase text-dialog-hint ${CELL_RULE}`}>{task.kind}</span>
       <span className={`min-w-0 ${CELL_RULE}`}>
         <button type="button" title={name} onClick={onSelect}
-          className={`block w-full truncate text-left text-ui font-bold focus-visible:outline-none ${isEnded ? 'text-dialog-hint' : 'text-white mouse:hover:text-accent-ink'}`}>
+          className={`block w-full truncate text-left font-bold focus-visible:outline-none ${isEnded ? 'text-dialog-hint' : 'text-white mouse:hover:text-accent-ink'}`}>
           {name}
         </button>
       </span>
@@ -321,7 +321,7 @@ function BackgroundRow({ task, time, isEnded, isCurrent, isCancelling, onSelect,
         {isEnded
           ? <span className="text-dialog-hint">ended</span>
           : (
-            <Button variant="quiet" density="inline" className="px-0" aria-label={`Stop ${name}`}
+            <Button variant="quiet" density="inline" className="-my-0.5 px-0" aria-label={`Stop ${name}`}
               aria-keyshortcuts={isCurrent ? 'x' : undefined} disabled={isCancelling} onClick={onStop}>
               <span className={`underline underline-offset-2 ${isCurrent ? 'text-err-ink' : 'text-dialog-foreground'}`}>
                 {isCancelling ? 'stopping…' : 'stop'}

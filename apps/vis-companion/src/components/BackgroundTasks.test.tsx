@@ -249,13 +249,18 @@ it('uses Escape to leave the confirmation first and the popover second', () => {
   }
 });
 
-it('shows stop all only for more than one thing to stop', () => {
+it('shows stop all only for more than one row, also when subagents run', () => {
   mount([row('t1', 'Watch files')]);
   fireEvent.click(chip());
   expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
   key('Escape');
   cleanups.splice(0).forEach((cleanup) => cleanup());
   mount([row('t1', 'Watch files'), row('t2', 'Review', { kind: 'subagent' })]);
+  fireEvent.click(chip());
+  expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
+  key('Escape');
+  cleanups.splice(0).forEach((cleanup) => cleanup());
+  mount([row('t1', 'Watch files'), row('t3', 'Build')]);
   fireEvent.click(chip());
   expect(within(dialog()).getByRole('button', { name: /stop all/ })).toBeEnabled();
 });

@@ -62,11 +62,13 @@
       (let [[st] (open {} [(task 1)])]
         (expect (some? (second (open st []))))
         (expect (= 0 (get-in (second (open st [])) [:dock :count])))))
-  (it "shows the stop all row only for more than one thing to stop, or for its question"
+  (it "shows the stop all row only for more than one row, or for its question"
       (let [one (second (open {} [(task 1)]))
+            one-with-agents (popover/measure (assoc (dock [(task 1)]) :agents [{"id" "a1"}]) {} 110 28 100000)
             asked (second (open {:confirm? true} [(task 1)]))
             two (second (open {} [(task 1) (task 2)]))]
         (expect (false? (:stop-all? one)))
+        (expect (false? (:stop-all? one-with-agents)))
         (expect (= (+ 2 (long (:h one))) (:h asked)))
         (expect (:stop-all? two))
         (expect (:stop-all? (second (open (assoc (first (open {} [(task 1) (task 2)])) :sel "t1") [(task 1)]))))))
