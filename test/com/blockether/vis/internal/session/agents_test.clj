@@ -231,6 +231,41 @@
           (#'gateway/drop-session! child)
           (loop-env/dispose-environment! env))))))
 
+;; Regression, user report: a leader answered while child M1 still ran, so the ended turn showed
+;; a running subagent.
+(defdescribe
+  running-children-hold-the-turn-test
+  (it
+    "refuses the final answer of a leader until each child ended or got a cancel request"
+    (let [db (h/store)
+          router (svar/make-router [{:id :lmstudio :api-key "test"
+                                     :base-url "http://127.0.0.1:1234/v1"
+                                     :models [{:name "model" :context 200000}]}])
+          leader (str (h/store-session! db {:channel :api}))
+          child (child! db leader {})
+          env (loop-env/create-environment router {:db db :session leader})
+          turn (ps/db-store-session-turn! db {:parent-session-id leader :user-request "Do it"})
+          requests (atom [])]
+      (try
+        (let [answer (with-redefs [svar/ask-code!
+                                   (fn [_ opts]
+                                     (when (= 2 (count (swap! requests conj (pr-str (:messages opts)))))
+                                       (ps/db-agent-update! db child {:status "completed"}))
+                                     {:stop-reason :end :tokens {} :content "Done."})]
+                       (iteration/iteration-loop env "Do it" {:session-turn-id turn}))]
+          (expect (= 2 (count @requests)) "The answer with a running child does not end the turn")
+          (expect (re-find #"Subagents still run" (second @requests)))
+          (expect (= {:answer "Done."} (:answer answer))))
+        (ps/db-agent-update! db child {:status "running"})
+        (expect (string? (iteration/final-answer-gate-error env 1 [] {:answer "Done."})))
+        (with-redefs [council/awaits-person? (constantly true)]
+          (expect (nil? (iteration/final-answer-gate-error env 1 [] {:answer "Which one?"}))
+                  "A turn that asks the person a child question ends suspended"))
+        (ps/db-agent-update! db child {:status "cancelled"})
+        (expect (nil? (iteration/final-answer-gate-error env 1 [] {:answer "Done."})))
+        (finally
+          (loop-env/dispose-environment! env))))))
+
 (defn- start!
   "Store the first model iteration of the current task of `child` at epoch ms `at`."
   [db child at]

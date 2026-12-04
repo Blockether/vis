@@ -461,6 +461,9 @@
                      :answer answer-value}
                     extra-ctx)]
      (or (council/reply-error environment)
+         ;; A turn that leaves a child question to the person ends suspended, with its children.
+         (when-let [running (agents/running-children-error environment)]
+           (when-not (council/awaits-person? environment) running))
          (agents/verifier-outcome-error environment)
          (some (fn [ext]
                  (some (fn [{:keys [id phase] hook-fn :fn :as hook}]

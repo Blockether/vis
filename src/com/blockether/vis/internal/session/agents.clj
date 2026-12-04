@@ -1105,12 +1105,26 @@
   "Stored statuses of a child that can still open a request."
   #{"queued" "running" "waiting"})
 
-(defn- active-children?
-  "Whether a child of `owner` can still ask it a question or request budget or files."
+(defn- active-children
+  "The rows of the children of `owner` that can still ask it a question or request budget or files."
   [db owner]
   (let [live? (or (get @runtime :live?) (constantly false))]
-    (boolean (some #(or (contains? active-child-statuses (:status %)) (live? (str (:session_id %))))
-                   (siblings db owner)))))
+    (filterv #(or (contains? active-child-statuses (:status %)) (live? (str (:session_id %))))
+      (siblings db owner))))
+
+(defn- active-children? [db owner] (boolean (seq (active-children db owner))))
+
+;; Regression, user report: a leader answered while child M1 still ran. The transcript shows a
+;; team in the turn that started it, so the ended turn showed a running subagent.
+(defn running-children-error
+  "The veto of a final answer while a child of this session works. The turn that started a
+   child ends only after the child ended or got a cancel request."
+  [{:keys [db-info session-id]}]
+  (when (and db-info session-id)
+    (when-let [ids (seq (keep #(when-not (attempt-cancelled? %) (or (:id %) (:session_id %)))
+                              (active-children db-info session-id)))]
+      (str "Subagents still run: " (str/join ", " ids) ". This turn cannot end while a subagent runs. "
+           "Wait for each one and check its result, or cancel it. Then give the final answer."))))
 
 (defn- end-watches!
   "Take each pending request watch of `owner` and settle it with `(outcome after)`."
