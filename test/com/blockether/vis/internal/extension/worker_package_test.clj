@@ -4,6 +4,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.approval :as approval]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
@@ -342,6 +343,103 @@
                                    (catch clojure.lang.ExceptionInfo error
                                      (:type (ex-data error)))))))))
              (finally (worker/close! pool) (fs/delete-tree root)))))))
+
+(defn- stage-contributing-example!
+  [root]
+  (let [example
+        (io/file "apps/vis-docs/examples/vis-greeter")
+
+        contributions
+        (runtime-fixture/source-file runtime-id "test/fixtures/sdk-contributions/contributions.json")
+
+        declaration
+        (merge (wire/parse-json (slurp (io/file example "vis-extension.json")))
+               (wire/parse-json (slurp contributions))
+               {"implementations" {runtime-id "extension.py"}})]
+
+    (fs/copy-tree (.getParentFile contributions) root)
+    (fs/create-dirs (io/file root "src"))
+    (io/copy (io/file example "extension.py") (io/file root "src/greeter.py"))
+    (spit (io/file root "vis-extension.json") (wire/json-str declaration))
+    root))
+
+(defdescribe
+  sdk-extension-contributions
+  (it
+    "binds the Greeter SDK example with reviewed grants and calls its contributions"
+    (when-not (fs/windows?)
+      (let [root
+            (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix
+                                                             "vis-extension-contributions-"})))
+
+            env
+            {:runtime-id runtime-id :workspace/root (str root)}
+
+            pool
+            (worker/pool)]
+
+        (try
+          (binding [packages/*registry* (atom {})]
+            (with-redefs [paths/extension-approvals-dir (constantly (str (io/file root
+                                                                                  "receipts")))]
+              (stage-runtime! (io/file root "runtimes"))
+              (let [source (stage-contributing-example! (io/file root "source"))
+                    installed (install/install! {:source (str source)
+                                                 :directory (io/file root "extensions")
+                                                 :scope :project
+                                                 :runtime runtime-id
+                                                 :trust true})
+                    register! (fn [approved?]
+                                (worker/register! pool
+                                                  {:scope :example
+                                                   :package-root (get installed "path")
+                                                   :environment env
+                                                   :approved-install? approved?}))]
+
+                (expect (re-find #"requested read"
+                                 (try (register! false)
+                                      (catch clojure.lang.ExceptionInfo e (ex-message e)))))
+                (expect (empty? @pool))
+                (let [{:keys [spec] :as entry}
+                      (register! (boolean (install/approved-install runtime-id installed)))
+                      [tool] (extension/ext-symbols spec)
+                      [provider] (:ext/providers spec)
+                      [setting preference] (:ext/toggles spec)
+                      [automation] (:ext/automations spec)
+                      [slash-command] (:ext/slash-commands spec)
+                      grant-path (str (io/file (get installed "path") "src/greeter.py"))
+                      output (atom [])
+                      common "Use the greeting tool to return a greeting."]
+
+                  (expect (= "Hello, Ada!" (:result ((:ext.symbol/fn tool) env "Ada"))))
+                  (expect (some #(and (= grant-path (:path %)) (= :read (:mode %)))
+                                (:ext/grants spec)))
+                  (expect (= (str common "\n\nUse names as strings.") ((:ext/prompt-fn spec) env)))
+                  (expect (= common ((:ext/prompt-fn spec) (assoc env :runtime-id "other"))))
+                  (expect (= "Hello, Ada!"
+                             (:slash/title ((:slash/run-fn slash-command)
+                                             {:command/argv ["Ada"] :environment env}))))
+                  (expect (= {:token "test-token" :api-style :openai-compatible-responses}
+                             ((:provider/get-token-fn provider))))
+                  (expect (= :ok ((:provider/auth-fn provider) #(swap! output conj %))))
+                  (expect (= ["Sign in to the test provider."] @output))
+                  (expect
+                    (re-find
+                      #"active sign-in call"
+                      (try (worker/dispatch-callback! entry env "slash_commands/stale-printer" {})
+                           (catch clojure.lang.ExceptionInfo e (ex-message e)))))
+                  (expect (= ["Sign in to the test provider."] @output))
+                  (expect (= {"X-Greeting-Provider" "greeting_test"}
+                             (extension/session-provider-kickoff-llm-headers env
+                                                                             [spec]
+                                                                             {:id "greeting_test"})))
+                  (expect (nil? ((:read-fn setting) (str root))))
+                  ((:write-fn setting) (str root) "Hi")
+                  ((:on-change-fn preference) {:old "Hello" :new "Hi" :scope "project"})
+                  (expect (= "Hi" ((:read-fn setting) (str root))))
+                  (expect (= {"change" ["Hello" "Hi" "project"] "request" "Ada" "root" (str root)}
+                             ((:run automation) env {"request" "Ada"})))))))
+          (finally (worker/close! pool) (fs/delete-tree root)))))))
 
 (defdescribe
   third-runtime-install
