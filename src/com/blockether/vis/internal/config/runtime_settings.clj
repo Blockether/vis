@@ -368,20 +368,37 @@
 
    A nil deadline disables this watchdog while an extension executes, a human
    is being asked, or a live view is watched. Polling observes the full budget
-   restored after the final park or hold is released."
-  [fut deadline timeout-value]
-  (loop []
+   restored after the final park or hold is released. An optional hard deadline
+   also applies when the wall is lifted. It uses `System/nanoTime`."
+  ([fut deadline timeout-value] (await-wall fut deadline timeout-value nil))
+  ([fut deadline timeout-value hard-deadline]
+   (loop []
 
-    (let [at
-          (deref deadline)
+     (let [at
+           @deadline
 
-          remaining
-          (long (if at (- (long at) (util/now-ms)) LIFTED_WALL_POLL_MS))]
+           cap
+           (some-> hard-deadline
+                   deref)
 
-      (if (pos? remaining)
-        (let [r (deref fut remaining timeout-value)]
-          (if (identical? timeout-value r) (recur) r))
-        ;; A call may have parked or reset the wall after the first read.
-        (if (locking deadline (= at @deadline)) timeout-value (recur))))))
+           now
+           (util/now-ms)
+
+           remaining
+           (long (min (if at (- (long at) now) Long/MAX_VALUE)
+                      (if cap (quot (- (long cap) (System/nanoTime)) 1000000) Long/MAX_VALUE)
+                      (if (or hard-deadline (nil? at)) LIFTED_WALL_POLL_MS Long/MAX_VALUE)))]
+
+       (if (pos? remaining)
+         (let [r (deref fut remaining timeout-value)]
+           (if (identical? timeout-value r) (recur) r))
+         ;; A call may have parked or reset the wall after the first read.
+         (if (locking deadline
+               (and (= at @deadline)
+                    (= cap
+                       (some-> hard-deadline
+                               deref))))
+           timeout-value
+           (recur)))))))
 
 (def ^:dynamic *rlm-context* "Dynamic context for RLM debug logging." nil)

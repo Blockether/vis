@@ -217,6 +217,66 @@ public class ToyWorker {
         }
     }
 
+    private static String timedHostCall(BufferedReader in, BufferedWriter out, String eval,
+                                        String source, long call, String service) throws Exception {
+        var block = field(eval, "block");
+        var limit = StateTransfer.number(eval, "timeout_ms") * 1_000_000L;
+        var started = System.nanoTime();
+        long park = 0;
+        long parkStart = 0;
+        long parkBudget = 0;
+        long paused = 0;
+        boolean resumed = false;
+        send(out, "{\"id\":" + call + ",\"op\":\"host_call\",\"call\":\"" + block
+            + "\",\"service\":\"" + service + "\",\"payload\":{}}");
+        for (String frame; (frame = in.readLine()) != null;) {
+            var now = System.nanoTime();
+            switch (field(frame, "op")) {
+                case "park_eval" -> {
+                    if (park != 0 || !block.equals(field(frame, "block"))) {
+                        throw new IllegalArgumentException("Expected one park for the active block");
+                    }
+                    park = id(frame);
+                    parkStart = now;
+                    parkBudget = StateTransfer.number(frame, "budget_ms") * 1_000_000L;
+                    if (!source.equals("park-no-ack")) {
+                        send(out, "{\"id\":" + park + ",\"value\":{\"park\":" + park + "}}");
+                    }
+                }
+                case "resume_eval" -> {
+                    if (park == 0 || !block.equals(field(frame, "block"))
+                        || StateTransfer.number(frame, "park") != park) {
+                        throw new IllegalArgumentException("Expected resume for the active park");
+                    }
+                    paused += Math.min(parkBudget, now - parkStart);
+                    if (source.equals("park-no-resume-ack")) continue;
+                    send(out, "{\"id\":" + id(frame) + ",\"value\":{\"park\":" + park + "}}");
+                    park = 0;
+                    resumed = true;
+                }
+                case "cancel" -> {
+                    if (!block.equals(field(frame, "call"))) {
+                        throw new IllegalArgumentException("Expected cancel for the active block");
+                    }
+                    send(out, "{\"id\":" + id(frame) + ",\"value\":{}}");
+                    send(out, "{\"event\":\"output\",\"block\":\"" + block
+                        + "\",\"stream\":\"stderr\",\"data\":\" cancelled while parked\"}");
+                    return null;
+                }
+                case "" -> {
+                    if (id(frame) != call || park != 0) {
+                        throw new IllegalArgumentException("Expected a host result after resume");
+                    }
+                    if (now - started - paused >= limit) return "\"local_timeout\"";
+                    if (resumed) return "\"resumed\"";
+                    return "\"not_parked\"";
+                }
+                default -> throw new IllegalArgumentException("Unexpected control request");
+            }
+        }
+        return "null";
+    }
+
     private static String probeProcess(String path, String argument) throws Exception {
         if (path.isEmpty()) return "not mapped";
         try {
@@ -254,6 +314,7 @@ public class ToyWorker {
         var scratch = Path.of(args[1]);
         testBoundary(root, scratch);
         var mismatch = Files.exists(root.resolve("mismatch"));
+        var evalPark = Files.exists(root.resolve("eval-park"));
         try (var socket = SocketChannel.open(StandardProtocolFamily.UNIX)) {
             socket.connect(UnixDomainSocketAddress.of(args[0]));
             var in = new BufferedReader(new InputStreamReader(Channels.newInputStream(socket), StandardCharsets.UTF_8));
@@ -274,7 +335,8 @@ public class ToyWorker {
                     case "hello":
                         value = "{\"protocol_version\":" + (mismatch ? 2 : 1)
                             + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\",\"migrate_state\""
-                            + (System.getProperty("os.name").startsWith("Windows") ? "" : ",\"chunked_session\"") + "]}";
+                            + (System.getProperty("os.name").startsWith("Windows") ? "" : ",\"chunked_session\"")
+                            + (evalPark ? ",\"eval_park\"" : "") + "]}";
                         break;
                     case "bind":
                         extension = Path.of(field(line, "package_dir"));
@@ -343,6 +405,15 @@ public class ToyWorker {
                                 in.readLine();
                                 Thread.sleep(60_000);
                                 return;
+                            case "park-wait":
+                            case "park-no-ack":
+                            case "park-no-resume-ack":
+                                result = timedHostCall(in, out, line, source, ++reverseID, service);
+                                if (result == null) {
+                                    stdout = "";
+                                    result = "null";
+                                }
+                                break;
                             case "public-contract": result = "\"" + publicDescription + "\""; break;
                             case "tool-error":
                             case "tool":

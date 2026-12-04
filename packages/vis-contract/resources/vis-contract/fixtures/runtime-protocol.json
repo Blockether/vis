@@ -64,8 +64,12 @@
     },
     "Report worker capabilities": {
       "definition": "hello_result",
-      "value": {"protocol_version": 1, "capabilities": ["check_source", "format_source"]}
+      "value": {"protocol_version": 1, "capabilities": ["check_source", "format_source", "eval_park"]}
     },
+    "Park an eval": {"definition": "park_eval_request", "value": {"id": 71, "op": "park_eval", "block": "block-8", "budget_ms": 1810000}},
+    "Resume an eval": {"definition": "resume_eval_request", "value": {"id": 72, "op": "resume_eval", "block": "block-8", "park": 71}},
+    "Acknowledge resume": {"definition": "reply", "value": {"id": 72, "value": {"park": 71}}},
+    "Identify the acknowledged park": {"definition": "eval_park_result", "value": {"park": 71}},
     "Cancel a call": {"definition": "cancel_request", "value": {"id": 2, "op": "cancel", "call": "call-5"}},
     "Stop a worker": {"definition": "stop_request", "value": {"id": 3, "op": "stop"}},
     "Request a host service": {
@@ -195,6 +199,10 @@
     }
   },
   "invalid": {
+    "Reject a park above its time limit": {"definition": "park_eval_request", "rule": "maximum", "value": {"id": 71, "op": "park_eval", "block": "block-8", "budget_ms": 1810001}},
+    "Reject a park with no time budget": {"definition": "park_eval_request", "rule": "minimum", "value": {"id": 71, "op": "park_eval", "block": "block-8", "budget_ms": 0}},
+    "Reject a resume without a park ID": {"definition": "resume_eval_request", "rule": "required", "value": {"id": 72, "op": "resume_eval", "block": "block-8"}},
+    "Reject an acknowledgement without a park ID": {"definition": "eval_park_result", "rule": "required", "value": {}},
     "Refuse a frame above twenty MiB": {"definition": "worker_frame_bytes", "rule": "maximum", "value": 20971521},
     "Refuse a source transfer above four MiB": {"definition": "source_transfer", "rule": "maximum", "value": {"size": 4194305, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
     "Refuse a block with two source forms": {"definition": "eval_request", "rule": "oneOf", "value": {"id": 44, "op": "eval", "block": "block-large", "limits": {}, "source": "hello", "source_ref": {"size": 4, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},

@@ -112,10 +112,11 @@
   "Run `evaluate` on a worker with block bindings. `on-timeout` takes the Future.
    `on-error` takes the Future and the error. Both return result maps.
    `cancel!` and `recover-output` can take the Future. `watch!` can take the
-   deadline atom and return a function that stops the monitor."
+   deadline atom and return a function that stops the monitor. `park-deadline`
+   can set a hard deadline that also applies when the eval wall is lifted."
   [environment
    {:keys [timeout-ms worker-name tool-event-fn attachment-reader evaluate on-timeout on-error
-           cancel! watch! recover-output]}]
+           cancel! watch! recover-output park-deadline]}]
   (let [start
         (util/now-ms)
 
@@ -196,7 +197,7 @@
 
     (try
       (let [result
-            (try (settings/await-wall worker deadline expired)
+            (try (settings/await-wall worker deadline expired park-deadline)
                  (catch ExecutionException e (on-error worker (.getCause e)))
                  (catch Throwable e (on-error worker e))
                  (finally (when stop-monitor! (stop-monitor!))

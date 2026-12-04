@@ -4,11 +4,13 @@
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.execution :as execution]
+            [com.blockether.vis.internal.runtime.eval-park :as eval-park]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
             [com.blockether.vis.internal.runtime.session-services :as services]
@@ -161,6 +163,86 @@
                             :digest (get-in environment [:runtime/artifact :digest])}
                            (:package-pin fresh))))
               (finally (fs/delete-tree next-root))))))))
+
+(defn- with-park-worker
+  [capable? handler f]
+  (let [marker (io/file *root* "eval-park")]
+    (try (when capable? (spit marker ""))
+         (with-worker (fn [adapter environment context]
+                        (expect (= capable? (contains? (:capabilities context) "eval_park")))
+                        (runtime/bind-tools! adapter context [{:id "wait" :handler handler}] [])
+                        (f adapter environment context)))
+         (finally (when capable? (fs/delete marker))))))
+
+(defdescribe
+  eval-park-protocol
+  (it "acknowledges the park and resume for a wait longer than the local timeout"
+      (with-park-worker true
+                        (fn [_]
+                          (settings/park-blocking-wall #(Thread/sleep 1200))
+                          "done")
+                        (fn [adapter environment _]
+                          (let [answer (result adapter environment "park-wait" {:timeout-ms 800})]
+                            (expect (:settled answer))
+                            (expect (= "resumed" (:value answer)))))))
+  (it "does not pause the local timer of a worker without the capability"
+      (with-park-worker false
+                        (fn [_]
+                          (settings/park-blocking-wall #(Thread/sleep 1200))
+                          "done")
+                        (fn [adapter environment _]
+                          (let [answer (result adapter environment "park-wait" {:timeout-ms 800})]
+                            (expect (:settled answer))
+                            (expect (= "local_timeout" (:value answer)))))))
+  (it "receives cancel while the worker is parked and reaps it"
+      (let [parked
+            (promise)
+
+            hold
+            (promise)]
+
+        (with-park-worker true
+                          (fn [_]
+                            (settings/park-blocking-wall #(do (deliver parked true) @hold)))
+                          (fn [adapter environment context]
+                            (let [run (cancellation/worker-future
+                                        "test-park-cancel"
+                                        #(result adapter environment "park-wait"))]
+                              (try (expect (true? (deref parked 5000 nil)))
+                                   (runtime/cancel! adapter context false)
+                                   (let [answer (deref run 5000 nil)]
+                                     (expect (= :vis/interrupted (get-in answer [:error :type])))
+                                     (expect (= "begin cancelled while parked" (:stdout answer)))
+                                     (expect (not (.isAlive ^Process (:process context)))))
+                                   (finally (deliver hold nil))))))))
+  (it "does not run the wait when the park acknowledgement is missing"
+      (let [entered? (atom false)]
+        (with-park-worker true
+                          (fn [_]
+                            (settings/park-blocking-wall #(reset! entered? true)))
+                          (fn [adapter environment context]
+                            (expect (:timeout? (result adapter environment "park-no-ack")))
+                            (expect (false? @entered?))
+                            (expect (not (.isAlive ^Process (:process context))))))))
+  (it "times out when the resume acknowledgement is missing"
+      (with-park-worker true
+                        (fn [_]
+                          (settings/park-blocking-wall (constantly "done")))
+                        (fn [adapter environment context]
+                          (expect (:timeout? (result adapter environment "park-no-resume-ack")))
+                          (expect (not (.isAlive ^Process (:process context)))))))
+  (it "ends an acknowledged park when its budget runs out"
+      (with-redefs-fn {#'eval-park/budget-ms 400}
+        #(with-park-worker true
+                           (fn [_]
+                             (settings/park-blocking-wall (fn []
+                                                            (Thread/sleep 5000))))
+                           (fn [adapter environment context]
+                             (let [answer
+                                   (result adapter environment "park-wait" {:timeout-ms 10000})]
+                               (expect (:timeout? answer))
+                               (expect (< (:duration-ms answer) 5000))
+                               (expect (not (.isAlive ^Process (:process context))))))))))
 
 (defn- with-live-worker
   [f]

@@ -11,6 +11,7 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.runtime.block-execution :as block-execution]
             [com.blockether.vis.internal.runtime.checkpoint-bundle :as bundle]
+            [com.blockether.vis.internal.runtime.eval-park :as eval-park]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.runtime.state-transfer :as state-transfer]
@@ -199,24 +200,37 @@
 
 (defn- send-host-reply!
   [context evaluation {:strs [id] :as call}]
-  (let [result (host-result context evaluation call)]
+  (let [invoke
+        #(host-result context evaluation call)
+
+        result
+        (if-let [park (:park evaluation)]
+          (eval-park/with-call! park invoke)
+          (invoke))]
+
     (send! context (if (contains? result "error") "error" "reply") (assoc result "id" id))))
 
 (defn- dispatch-host-call!
-  [{:keys [tools] :as context} {:keys [pending] :as evaluation} {:strs [service] :as call}]
-  (if (get-in @tools [service :parallel?])
-    (let [live (swap! pending #(filterv (fn [^Future f]
-                                          (not (.isDone f)))
-                                 %))]
-      (when (>= (count live) 8) (fail! :runtime/protocol "Too many concurrent host calls."))
-      (swap! pending conj
-        (cancellation/worker-future "runtime-host-call"
-                                    (bound-fn [] (send-host-reply! context evaluation call)))))
-    (send-host-reply! context evaluation call)))
+  [{:keys [tools] :as context} {:keys [pending park serial-call] :as evaluation}
+   {:strs [service] :as call}]
+  (let [parallel? (get-in @tools [service :parallel?])]
+    (if (or park parallel?)
+      (let [live (swap! pending #(filterv (fn [^Future f] (not (.isDone f))) %))]
+        (when (>= (count live) 8) (fail! :runtime/protocol "Too many concurrent host calls."))
+        ;; A park needs the reader for acknowledgements. Keep non-parallel calls
+        ;; in order on a separate lane while the reader continues to pump frames.
+        (let [prior (when-not parallel? @serial-call)
+              worker (cancellation/worker-future "runtime-host-call"
+                                                 (bound-fn []
+                                                           (when prior @prior)
+                                                           (send-host-reply! context evaluation call)))]
+          (swap! pending conj worker)
+          (when-not parallel? (reset! serial-call worker))))
+      (send-host-reply! context evaluation call))))
 
 (defn- reply!
   [{:keys [in reverse-id] :as context} id result-definition
-   {:keys [block output! cancel-id] :as evaluation}]
+   {:keys [block output! cancel-id park] :as evaluation}]
   (loop [messages 0]
     (when (= 4096 messages)
       (fail! :runtime/protocol "The runtime sent too many frames for one request."))
@@ -235,6 +249,7 @@
               (reset! reverse-id call-id)
               (dispatch-host-call! context evaluation call)
               (recur (inc messages)))
+            (eval-park/acknowledge! park frame) (recur (inc messages))
             (and cancel-id (= @cancel-id (get frame "id")) (some? @cancel-id))
             (do (validate! (if (contains? frame "error") "error" "reply") frame)
                 (recur (inc messages)))
@@ -272,6 +287,7 @@
           (when evaluation
             (assoc evaluation
               :pending (atom [])
+              :serial-call (when (:park evaluation) (atom nil))
               :sent sent
               :worker-ready worker-ready))
 
@@ -280,12 +296,14 @@
 
           worker
           (cancellation/worker-future "runtime-request"
-                                      (bound-fn
-                                        []
-                                        (send! context (str op "_request")
-                                               (assoc fields "id" id "op" op))
-                                        (deliver sent true)
-                                        (reply! context id result-definition evaluation)))]
+                                      (bound-fn []
+                                                (send! context
+                                                       (str op "_request")
+                                                       (assoc fields
+                                                         "id" id
+                                                         "op" op))
+                                                (deliver sent true)
+                                                (reply! context id result-definition evaluation)))]
 
       (reset! request-worker worker)
       (deliver worker-ready worker)
@@ -295,11 +313,11 @@
            (catch Exception e
              (when-not (= :runtime/worker-error (:type (ex-data e))) (finish! context :failed))
              (throw e))
-           (finally (when-let [pending (:pending evaluation)]
+           (finally (reset! active nil)
+                    (when-let [pending (:pending evaluation)]
                       (doseq [^Future f @pending]
                         (.cancel f true)))
-                    (reset! request-worker nil)
-                    (reset! active nil))))))
+                    (reset! request-worker nil))))))
 
 (defn- request-default!
   [context op fields result-definition]
@@ -548,7 +566,8 @@
         type
         (:type (ex-data e))]
 
-    (cond (= :runtime/timeout type) {:message "The runtime block timed out."}
+    (cond (or (= :runtime/timeout type) (= :park-timeout reason)) {:message
+                                                                   "The runtime block timed out."}
           (or @cancel-id (= :cancelled reason) (instance? InterruptedException e))
           block-execution/interrupted-error
           (= :runtime/worker-error type) {:message (ex-message e)}
@@ -652,8 +671,10 @@
     (source-request! context "check_source" source {} "check_source_result" timeout nil)))
 
 (defn- eval-block!
-  [environment source {:keys [timeout-ms output-fn tool-event-fn]
-                       admitted :runtime/context breached? :runtime/rss-breached?}]
+  [environment source
+   {:keys [timeout-ms output-fn tool-event-fn]
+    admitted :runtime/context
+    breached? :runtime/rss-breached?}]
   (let [start
         (util/now-ms)
 
@@ -672,13 +693,16 @@
         context
         (or admitted (runtime/context environment))
 
+        park-deadline
+        (when (contains? (:capabilities context) "eval_park") (atom nil))
+
         failure
         (fn [e]
           (cond-> {:lru {}
                    :stdout (locking out (.toString out StandardCharsets/UTF_8))
                    :error (block-error context cancel-id e)
                    :settled false}
-            (= :runtime/timeout (:type (ex-data e)))
+            (or (= :runtime/timeout (:type (ex-data e))) (= :park-timeout @(:stop-reason context)))
             (assoc :timeout? true)))]
 
     (try
@@ -688,28 +712,49 @@
           environment
           {:worker-name "runtime-eval"
            :timeout-ms timeout
-           :watch! #(let [pid (:worker-pid context)]
-                      (lifecycle/watch-block! (:runtime/on-busy environment) pid pid % timeout breached?))
+           :park-deadline park-deadline
+           :watch! #(let [pid (:worker-pid context)] (lifecycle/watch-block! (:runtime/on-busy
+                                                                               environment)
+                                                                             pid
+                                                                             pid
+                                                                             %
+                                                                             timeout
+                                                                             breached?))
            :tool-event-fn tool-event-fn
            :attachment-reader (when-let [reader-fn (:runtime/attachment-reader-fn environment)]
                                 (reader-fn environment))
            :evaluate
            (fn []
-             (let [outcome (if (seq problems)
-                             {:settled true :source-rejected? true :error (source-error problems)}
-                             (eval-source! context
-                                           (or replacement source)
-                                           timeout
-                                           {:block block
-                                            :origin (assoc (select-keys extension/*op-hook-context*
-                                                                        [:turn :iteration])
-                                                      :block block)
-                                            :cancel-id cancel-id
-                                            :token (:cancel-token environment)
-                                            :output! (fn [event]
-                                                       (save-output! out event)
-                                                       (when output-fn (output-fn event)))}
-                                           out))]
+             (let [outcome
+                   (if (seq problems)
+                     {:settled true :source-rejected? true :error (source-error problems)}
+                     (eval-source!
+                       context
+                       (or replacement source)
+                       timeout
+                       {:block block
+                        :origin (assoc (select-keys extension/*op-hook-context* [:turn :iteration])
+                                  :block block)
+                        :cancel-id cancel-id
+                        :token (:cancel-token environment)
+                        :park (when park-deadline
+                                (eval-park/state
+                                  park-deadline
+                                  {:block block
+                                   :next-id #(swap! (:serial context) inc)
+                                   :closed? #(or @cancel-id
+                                                 @(:stop-reason context)
+                                                 (not= block (:block @(:active context))))
+                                   :send! #(send! context %1 %2)
+                                   :fail! (fn [reason]
+                                            (finish! context reason block)
+                                            (fail!
+                                              :runtime/protocol
+                                              "The runtime did not acknowledge the eval park."))}))
+                        :output! (fn [event]
+                                   (save-output! out event)
+                                   (when output-fn (output-fn event)))}
+                       out))]
                (cond-> (assoc outcome :lru {})
                  (or (seq problems)
                      replacement

@@ -114,6 +114,8 @@
         {"$ref": "#/$defs/bind_tools_request"},
         {"$ref": "#/$defs/bind_data_request"},
         {"$ref": "#/$defs/eval_request"},
+        {"$ref": "#/$defs/park_eval_request"},
+        {"$ref": "#/$defs/resume_eval_request"},
         {"$ref": "#/$defs/check_source_request"},
         {"$ref": "#/$defs/format_source_request"},
         {"$ref": "#/$defs/capture_request"},
@@ -266,6 +268,38 @@
       },
       "oneOf": [{"required": ["source"]}, {"required": ["source_ref"]}],
       "required": ["id", "op", "block", "limits"]
+    },
+    "park_eval_request": {
+      "description": "Use only for an active session eval when hello lists eval_park. The worker pauses its local eval timer and replies with eval_park_result. The park ID is this request ID. Use a monotonic timer to limit the pause to budget_ms from receipt of this request, even if resume_eval does not arrive. A park does not disable cancel. The host can stop the eval if an acknowledgement is missing or the park budget expires.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "park_eval"},
+        "block": {"$ref": "#/$defs/name"},
+        "budget_ms": {"$ref": "#/$defs/eval_park_budget_ms"}
+      },
+      "required": ["id", "op", "block", "budget_ms"]
+    },
+    "resume_eval_request": {
+      "description": "End the park for this block. Resume the local eval timer with its unused budget and reply with eval_park_result. The host waits for this reply before it returns the result of the last parked host call. There is at most one park at a time for a block.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "resume_eval"},
+        "block": {"$ref": "#/$defs/name"},
+        "park": {"$ref": "#/$defs/frame_id"}
+      },
+      "required": ["id", "op", "block", "park"]
+    },
+    "eval_park_budget_ms": {"type": "integer", "minimum": 1, "maximum": 1810000},
+    "eval_park_result": {
+      "description": "Acknowledge park_eval or resume_eval. Set park to the ID of the park_eval request.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"park": {"$ref": "#/$defs/frame_id"}},
+      "required": ["park"]
     },
     "check_source_request": {
       "type": "object",
