@@ -1,0 +1,442 @@
+"""Bind a validated package descriptor without deriving metadata from its code."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
+from hashlib import sha256
+from inspect import Parameter, Signature, getattr_static, isfunction, unwrap
+from keyword import iskeyword
+from typing import Any
+
+from ._activity_runtime import activity_call
+from ._symbols import (
+    _contract_type_source,
+    _ContractType,
+    _default_source,
+    _inert_signature,
+    _require_sync,
+    _SignatureSource,
+)
+from ._wire import freeze, to_wire
+from .activity import Activity
+
+JSON = dict[str, Any]
+_Site = tuple[str, str, str]
+current: ContextVar[PackageBindings | None] = ContextVar(
+    "vis.package_bindings", default=None
+)
+_ANY: _ContractType = {"kind": "any", "name": "Any"}
+_SCALARS = {"boolean": "bool", "integer": "int", "number": "float", "string": "str"}
+
+
+def _type(shape: Any, defs: Mapping[str, Any]) -> _ContractType:
+    """Project JSON Schema into the types shown by Catalog and help."""
+    remaining = 512
+
+    def project(shape: Any, seen: frozenset[str], depth: int) -> _ContractType:
+        nonlocal remaining
+        remaining -= 1
+        if not isinstance(shape, Mapping) or remaining < 0 or depth > 12:
+            return _ANY.copy()
+
+        def child(value: Any) -> _ContractType:
+            return project(value, seen, depth + 1)
+
+        ref = shape.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            name = ref.removeprefix("#/$defs/").replace("~1", "/").replace("~0", "~")
+            target = defs.get(name)
+            if ref in seen:
+                return {"kind": "reference", "name": name}
+            if target is not None:
+                return project(target, seen | {ref}, depth + 1)
+        kind = shape.get("type")
+        variants = shape.get("anyOf", shape.get("oneOf"))
+        result: _ContractType
+        if isinstance(variants, (list, tuple)) and len(variants) >= 2:
+            result = {
+                "kind": "union",
+                "name": "Union",
+                "arguments": [child(item) for item in variants[:32]],
+            }
+        elif isinstance(kind, (list, tuple)):
+            result = {
+                "kind": "union",
+                "name": "Union",
+                "arguments": [child({"type": item}) for item in kind],
+            }
+        elif isinstance(kind, str) and kind in _SCALARS:
+            result = {"kind": "scalar", "name": _SCALARS[kind]}
+        elif kind == "null":
+            result = {"kind": "null", "name": "None"}
+        elif kind == "array":
+            result = {
+                "kind": "generic",
+                "name": "list",
+                "arguments": [child(shape.get("items"))],
+            }
+        elif kind == "object":
+            props = shape.get("properties")
+            title = shape.get("title")
+            if isinstance(title, str) and title.strip() and isinstance(props, Mapping):
+                required = shape.get("required", ())
+                result = {
+                    "kind": "record",
+                    "name": title,
+                    "fields": [
+                        {
+                            "name": key,
+                            "type": child(value),
+                            "required": key in required,
+                            "has_default": isinstance(value, Mapping)
+                            and "default" in value,
+                            "default_is_none": isinstance(value, Mapping)
+                            and "default" in value
+                            and value["default"] is None,
+                        }
+                        for key, value in list(props.items())[:128]
+                    ],
+                }
+                sequence = shape.get("x-vis-sequence-field")
+                if isinstance(sequence, str) and sequence in props:
+                    result["sequence_field"] = sequence
+            else:
+                result = {
+                    "kind": "generic",
+                    "name": "dict",
+                    "arguments": [{"kind": "scalar", "name": "str"}, _ANY.copy()],
+                }
+        else:
+            result = _ANY.copy()
+        if "description" in shape:
+            result["description"] = shape["description"]
+        return result
+
+    return project(shape, frozenset(), 0)
+
+
+def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
+    """Use canonical rows for the symbol shape and signature."""
+    parameters, signature = [], []
+    for p in row["parameters"]:
+        key, required = p["name"], p["required"]
+        if not key.isidentifier() or iskeyword(key) or p.get("aliases"):
+            raise ValueError(
+                f"Tool {name!r}: invalid Python parameter or alias for {key!r}"
+            )
+        if required == ("default" in p):
+            raise ValueError(
+                f"Tool {name!r}: parameter {key!r} must have a default only if optional"
+            )
+        default = _default_source(p.get("default")) if not required else None
+        if not required and default is None:
+            raise ValueError(f"Tool {name!r}: unsupported default for {key!r}")
+        value_type = _type({"type": p["type"]}, defs)
+        if "doc" in p:
+            value_type["description"] = p["doc"]
+        parameters.append(
+            {
+                "name": key,
+                "type": value_type,
+                "kind": "positional_or_keyword",
+                "required": required,
+                "has_default": not required,
+                "default_is_none": default == "None",
+                "default_source": default,
+            }
+        )
+        signature.append(
+            Parameter(
+                key,
+                Parameter.POSITIONAL_OR_KEYWORD,
+                default=Parameter.empty if required else _SignatureSource(default),
+                annotation=_SignatureSource(_contract_type_source(value_type)),
+            )
+        )
+    returns = _type(row["result"], defs)
+    try:
+        text = str(
+            Signature(
+                signature,
+                return_annotation=_SignatureSource(_contract_type_source(returns)),
+            )
+        )
+    except ValueError as error:
+        raise ValueError(f"Tool {name!r}: {error}") from None
+    return {
+        "version": 1,
+        "name": name,
+        "tag": row.get("tag", "observation"),
+        "description": row["doc"],
+        "signature": text,
+        "parameters": parameters,
+        "returns": returns,
+    }
+
+
+def _id(site: _Site) -> str:
+    return "bind_" + sha256(json.dumps(site).encode()).hexdigest()
+
+
+def _json_default_matches(actual: Any, expected: Any) -> bool:
+    if type(actual) is not type(expected):
+        return False
+    if type(expected) is list:
+        return len(actual) == len(expected) and all(
+            _json_default_matches(a, b) for a, b in zip(actual, expected, strict=True)
+        )
+    if type(expected) is dict:
+        return (
+            all(type(key) is str for key in actual)
+            and actual.keys() == expected.keys()
+            and all(_json_default_matches(actual[k], v) for k, v in expected.items())
+        )
+    return actual == expected
+
+
+def _check_signature(name: str, fn: Callable[..., Any], rows: list[JSON]) -> None:
+    try:
+        actual = tuple(_inert_signature(fn).parameters.values())
+    except (TypeError, ValueError) as error:
+        raise TypeError(
+            f"Tool {name!r}: cannot inspect its signature: {error}"
+        ) from None
+    if len(actual) != len(rows):
+        raise TypeError(
+            f"Tool {name!r}: signature does not match the declared parameter count"
+        )
+    for item, row in zip(actual, rows, strict=True):
+        if item.kind != Parameter.POSITIONAL_OR_KEYWORD:
+            raise TypeError(
+                f"Tool {name!r}: parameter {item.name!r} must be positional-or-keyword"
+            )
+        if item.name != row["name"]:
+            raise TypeError(
+                f"Tool {name!r}: expected parameter {row['name']!r}, found {item.name!r}"
+            )
+        if (item.default is Parameter.empty) != row["required"]:
+            raise TypeError(f"Tool {name!r}: requiredness differs for {item.name!r}")
+        if not row["required"] and not _json_default_matches(
+            item.default, row["default"]
+        ):
+            raise TypeError(f"Tool {name!r}: default differs for {item.name!r}")
+
+
+def _member(obj: Any, path: str) -> tuple[Any, Any]:
+    """Resolve only the named path and bind only standard method descriptors."""
+    value = obj
+    for part in path.split("."):
+        if not part.isidentifier() or part.startswith("_"):
+            raise AttributeError(path)
+        owner = type(value)
+        raw = getattr_static(value, part)
+        cls_value = getattr_static(owner, part, None)
+        if isinstance(raw, (staticmethod, classmethod)):
+            value = raw.__get__(value, owner)
+        elif isfunction(raw) and cls_value is raw:
+            try:
+                own = object.__getattribute__(value, "__dict__")
+            except AttributeError:
+                own = {}
+            value = raw if part in own else raw.__get__(value, owner)
+        elif getattr_static(type(raw), "__get__", None) is not None:
+            raise AttributeError(path)
+        else:
+            value = raw
+    return value, getattr(value, "__func__", value)
+
+
+class PackageBindings:
+    """One frozen descriptor and the callbacks supplied by one entry module."""
+
+    def __init__(self, declaration: JSON) -> None:
+        if declaration.get("contract_version") != 2 or "python" not in declaration.get(
+            "implementations", {}
+        ):
+            raise ValueError(
+                "A Python binding needs a version 2 descriptor with a Python entry"
+            )
+        self.declaration: Mapping[str, Any] = freeze(declaration)  # type: ignore[assignment]
+        self._finished = False
+        self.slots: dict[_Site, str] = {}
+        self.tools: dict[_Site, JSON] = {}
+        self.callbacks: dict[str, Callable[..., Any]] = {}
+        self.app_hooks: dict[str, Callable[..., Any]] = {}
+        self.exposed: dict[str, object] = {}
+        self.normalized = self._normalize(to_wire(self.declaration))
+
+    def _normalize(self, data: JSON) -> JSON:
+        defs = data.get("$defs", {})
+        data["runtime"] = "python"
+        data.setdefault("alias", data["name"].removeprefix("vis-").replace("-", "_"))
+
+        def rewrite(
+            row: JSON, field: str, kind: str, name: str, *, app: bool = False
+        ) -> None:
+            handler = row.get(field)
+            if handler is None:
+                return
+            site = (kind, name, field)
+            if site in self.slots:
+                raise ValueError(f"Duplicate Python slot {kind} {name!r} ({field})")
+            self.slots[site] = handler
+            row[field] = ("vis-json:" if app else "") + _id(site)
+
+        def tool(row: JSON, group: str | None = None) -> None:
+            name = row["id"] if group is None else f"{group}.{row['id']}"
+            row.setdefault("handler", row["id"])
+            row.setdefault("tag", "observation")
+            row["contract"] = _contract(row, name, defs)
+            rewrite(row, "handler", "tool", name)
+            self.tools["tool", name, "handler"] = row
+
+        for row in data["tools"]:
+            tool(row)
+        for group in data.get("groups", []):
+            for row in group["methods"]:
+                tool(row, group["namespace"])
+        for kind in ("activation", "context", "prompt"):
+            if kind in data:
+                rewrite(data[kind], "handler", kind, kind)
+        for field, kind, key in (
+            ("hooks", "hook", "id"),
+            ("slash_commands", "slash", "name"),
+            ("keybindings", "keybinding", "key"),
+            ("automations", "automation", "key"),
+            ("apps", "app", "key"),
+            ("app_actions", "app_action", "id"),
+            ("network_filters", "network_filter", "id"),
+        ):
+            for row in data.get(field, []):
+                rewrite(
+                    row,
+                    "handler",
+                    kind,
+                    row.get(key, row.get("handler", "")),
+                    app=kind in {"app", "app_action"},
+                )
+        for row in data.get("settings", []):
+            if "validate_fn" in row:
+                raise ValueError(
+                    f"Setting {row['id']!r}: Python does not support validate_fn"
+                )
+            for slot in ("on_change", "read", "write"):
+                rewrite(row, slot, "setting", row["id"])
+        for row in data.get("providers", []):
+            for slot in row.get("callbacks", {}):
+                rewrite(row["callbacks"], slot, "provider", row["id"])
+        return data
+
+    def bind(
+        self,
+        kind: str,
+        fn: Callable[..., Any],
+        *,
+        name: str | None = None,
+        slot: str = "handler",
+        activity: Activity | None = None,
+    ) -> None:
+        label = name if name is not None else getattr(fn, "__name__", "<callback>")
+        if name is not None and (kind, name, slot) in self.slots:
+            sites = [(kind, name, slot)]
+        else:
+            sites = [
+                site
+                for site, handler in self.slots.items()
+                if site[0] == kind and site[2] == slot and handler == label
+            ]
+        if len(sites) != 1:
+            issue = "Unknown" if not sites else "Ambiguous"
+            raise ValueError(f"{issue} Python binding for {kind} {label!r} ({slot})")
+        self._bind(sites[0], fn, activity)
+
+    def _bind(
+        self, site: _Site, fn: Callable[..., Any], activity: Activity | None
+    ) -> None:
+        cid = _id(site)
+        kind, name, slot = site
+        if cid in self.callbacks:
+            raise ValueError(f"Duplicate Python binding for {kind} {name!r} ({slot})")
+        if not callable(fn):
+            raise TypeError(
+                f"Python binding for {kind} {name!r} ({slot}) must be callable"
+            )
+        if kind == "setting" and slot == "read":
+            _require_sync(fn, f"Python setting {name!r} read")
+        if kind in {"app", "app_action"}:
+            _require_sync(fn, f"Python {kind} {name!r}")
+            self.app_hooks["vis-json:" + cid] = fn
+        if row := self.tools.get(site):
+            _check_signature(name, fn, row["parameters"])
+            if activity is not None and activity.render is not None:
+                fn = activity_call(
+                    fn, Activity(**row.get("activity", {}), render=activity.render)
+                )
+        self.callbacks[cid] = fn
+
+    def expose(self, name: str, obj: object) -> None:
+        if not any(
+            group["namespace"] == name for group in self.declaration.get("groups", ())
+        ):
+            raise ValueError(f"Unknown Python tool group {name!r}")
+        if name in self.exposed:
+            raise ValueError(f"Duplicate Python tool group {name!r}")
+        self.exposed[name] = obj
+
+    def finish(self, methods: Mapping[int, Any]) -> None:
+        if self._finished:
+            return
+        used = set()
+        for group in self.declaration.get("groups", ()):
+            name = group["namespace"]
+            if name not in self.exposed:
+                continue
+            for row in group["methods"]:
+                site = ("tool", f"{name}.{row['id']}", "handler")
+                path = self.slots[site]
+                try:
+                    fn, raw = _member(self.exposed[name], path)
+                except AttributeError:
+                    raise ValueError(
+                        f"Missing Python binding for tool {site[1]!r}: no method {path!r}"
+                    ) from None
+                found = unwrap(raw, stop=lambda cb: id(cb) in methods)
+                metadata = methods.get(id(found))
+                if metadata is not None:
+                    used.add(id(found))
+                self._bind(site, fn, metadata[3] if metadata else None)
+        for key in methods.keys() - used:
+            fn = methods[key][0]
+            raise ValueError(f"Unknown Python binding for method {fn.__qualname__!r}")
+        missing = [
+            f"{kind} {name!r} ({slot})"
+            for kind, name, slot in self.slots
+            if _id((kind, name, slot)) not in self.callbacks
+        ]
+        if missing:
+            raise ValueError("Missing Python binding for " + ", ".join(missing))
+        self._finished = True
+
+    def tool_specs(self) -> tuple[JSON, ...]:
+        def symbol(row: JSON) -> JSON:
+            return {
+                "name": row["id"],
+                "marker": "symbol",
+                "doc": row["doc"],
+                "hidden": row.get("hidden", False),
+                "contract": row["contract"],
+            }
+
+        return (
+            *(symbol(row) for row in self.normalized["tools"]),
+            *(
+                {
+                    "marker": "namespace",
+                    "name": group["namespace"],
+                    "methods": [symbol(row) for row in group["methods"]],
+                }
+                for group in self.normalized.get("groups", [])
+            ),
+        )

@@ -1,0 +1,304 @@
+"""Check that package metadata and Python bindings have separate owners."""
+
+from dataclasses import dataclass
+from typing import Annotated
+
+import pytest
+from blockether.vis import Extension
+from blockether.vis._extension_bindings import PackageBindings, current
+from blockether.vis._records import encode
+from blockether.vis._symbols import _app_hook_ref
+from blockether.vis.activity import Activity
+from blockether.vis.types import Catalog, Items
+
+
+def descriptor(*, tools=(), **rows):
+    return {
+        "contract_version": 2,
+        "name": "vis-example",
+        "version": "1.0.0",
+        "description": "Read an example.",
+        "category": "tools",
+        "implementations": {"python": {"entry": "extension.py"}},
+        "tools": list(tools),
+        **rows,
+    }
+
+
+def tool(id="echo", handler="echo", **rows):
+    return {
+        "id": id,
+        "handler": handler,
+        "doc": "Return the value.",
+        "parameters": [],
+        "result": {"type": "string"},
+        **rows,
+    }
+
+
+def test_catalog_reads_the_frozen_json_without_running_code():
+    data = descriptor(
+        tools=[
+            tool(
+                parameters=[
+                    {
+                        "name": "text",
+                        "type": "string",
+                        "required": False,
+                        "default": "x",
+                    }
+                ]
+            )
+        ]
+    )
+    ext = Extension(declaration=data)
+    data["tools"][0]["doc"] = "Changed after construction."
+
+    @ext.tool
+    def echo(text="x"):
+        """Never used as tool metadata."""
+        raise AssertionError("Catalog must not run a tool")
+
+    assert ext.to_declaration()["tools"][0]["doc"] == "Return the value."
+    cat = Catalog(ext)
+    assert cat.help("echo").text == "echo(text: str = 'x') -> str\n\nReturn the value."
+    assert cat.spec("echo").parameters[0].default_source == "'x'"
+
+
+def test_catalog_projects_a_shared_result_schema_to_a_record():
+    data = descriptor(
+        tools=[tool(result={"$ref": "#/$defs/Entries"})],
+        **{
+            "$defs": {
+                "Entries": {
+                    "type": "object",
+                    "title": "Entries",
+                    "x-vis-sequence-field": "items",
+                    "properties": {
+                        "items": {"type": "array", "items": {"type": "string"}}
+                    },
+                    "required": ["items"],
+                }
+            }
+        },
+    )
+    ext = Extension(declaration=data)
+
+    @ext.tool
+    def echo():
+        return {"items": []}
+
+    result = Catalog(ext).spec("echo").returns
+    assert result.sequence_field == "items"
+    assert result.fields[0].required
+    assert result.fields[0].type.arguments[0].name == "str"
+    assert "-> 'Entries'" in Catalog(ext).help("echo").text
+
+
+@pytest.mark.parametrize(
+    "message, functions",
+    [
+        ("Missing.*echo", []),
+        ("Duplicate.*echo", [lambda: "a", lambda: "b"]),
+        ("Unknown.*other", [lambda: "a"]),
+    ],
+)
+def test_binding_parity(message, functions):
+    ext = Extension(declaration=descriptor(tools=[tool()]))
+    with pytest.raises(ValueError, match=message):
+        for fn in functions:
+            ext.tool(name="other" if "Unknown" in message else "echo")(fn)
+        ext.to_declaration()
+
+
+@pytest.mark.parametrize(
+    "fn, diagnostic",
+    [
+        (lambda b, a=1: None, "expected parameter"),
+        (lambda a, /, b=1: None, "positional-or-keyword"),
+        (lambda a, *, b=1: None, "positional-or-keyword"),
+        (lambda a, *b: None, "positional-or-keyword"),
+        (lambda a, **b: None, "positional-or-keyword"),
+        (lambda a, b: None, "requiredness"),
+        (lambda a, b=True: None, "default differs"),
+        (lambda a: None, "parameter count"),
+        (lambda a, b=1, c=None: None, "parameter count"),
+    ],
+)
+def test_signature_parity(fn, diagnostic):
+    data = descriptor(
+        tools=[
+            tool(
+                parameters=[
+                    {"name": "a", "type": "integer", "required": True},
+                    {"name": "b", "type": "integer", "required": False, "default": 1},
+                ]
+            )
+        ]
+    )
+    ext = Extension(declaration=data)
+    with pytest.raises(TypeError, match=f"echo.*{diagnostic}"):
+        ext.tool(name="echo")(fn)
+
+
+def test_groups_resolve_only_declared_paths_and_keep_descriptors():
+    data = descriptor(
+        groups=[
+            {
+                "namespace": "helpers",
+                "methods": [
+                    tool("public_named", "nested.value"),
+                    tool("class_name", "name"),
+                    tool("kind", "kind"),
+                ],
+            }
+        ]
+    )
+    ext = Extension(declaration=data)
+
+    class Nested:
+        def __init__(self):
+            self.state = "state"
+
+        @ext.method
+        def value(self):
+            return self.state
+
+    class Helpers:
+        def __init__(self):
+            self.nested = Nested()
+
+        @classmethod
+        def name(cls):
+            return cls.__name__
+
+        @ext.method
+        @staticmethod
+        def kind():
+            return "kind"
+
+        @property
+        def ignored(self):
+            raise AssertionError("Do not resolve descriptors outside the declaration")
+
+    ext.expose(Helpers(), name="helpers")
+    _, callbacks = ext._declaration()
+    assert [fn() for fn in callbacks.values()] == ["state", "Helpers", "kind"]
+    assert [row.name for row in Catalog(ext).spec("helpers").members] == [
+        "helpers.class_name",
+        "helpers.kind",
+        "helpers.public_named",
+    ]
+
+
+def test_activity_and_sequence_record_keep_their_python_implementation():
+    data = descriptor(
+        tools=[tool(activity={"presenter": "generic", "show_start": False})]
+    )
+    ext = Extension(declaration=data)
+    phases = []
+
+    @dataclass(frozen=True)
+    class Entry:
+        name: str
+
+    @dataclass(frozen=True)
+    class Entries:
+        items: Annotated[list[Entry | str], Items]
+
+    def show(*, phase, **_):
+        phases.append(phase)
+
+    @ext.tool(activity=Activity(render=show))
+    def echo():
+        return Entries([Entry("Ada"), "ready"])
+
+    _, callbacks = ext._declaration()
+    value = encode(next(iter(callbacks.values()))())
+    assert phases == ["success"]
+    assert value["__vis_sequence_field__"] == "items"
+    assert value["__vis_attrs__"]["items"][0]["__vis_attrs__"] == {"name": "Ada"}
+
+
+def test_callback_slots_and_app_names_do_not_change_on_reload():
+    data = descriptor(
+        hooks=[
+            {
+                "id": "check",
+                "handler": "before_tool",
+                "phase": "before",
+                "ops": ["bash"],
+            }
+        ],
+        activation={"handler": "active"},
+        slash_commands=[{"name": "test", "handler": "test_command"}],
+        providers=[
+            {
+                "id": "provider",
+                "label": "Provider",
+                "callbacks": {"get_token_fn": "token"},
+            }
+        ],
+        settings=[
+            {
+                "id": "show",
+                "label": "Show",
+                "type": "boolean",
+                "default": True,
+                "scopes": ["user"],
+                "on_change": "change",
+            }
+        ],
+        apps=[
+            {
+                "placement": "session",
+                "key": "open",
+                "title": "Open",
+                "handler": "open_app",
+            }
+        ],
+        app_actions=[{"id": "refresh", "handler": "refresh_app"}],
+        automations=[
+            {
+                "key": "night",
+                "name": "Night",
+                "handler": "run",
+                "triggers": [{"kind": "once", "at": "2030-01-01T00:00:00Z"}],
+            }
+        ],
+        network_filters=[{"id": "filter", "handler": "filter_request"}],
+    )
+
+    def load(value):
+        package = PackageBindings(data)
+        token = current.set(package)
+        try:
+            ext = Extension()
+
+            def callback(*args):
+                return value
+
+            ext.hook("check")(callback)
+            ext.callback("activation")(callback)
+            ext.slash("test")(callback)
+            ext.provider("provider")(callback)
+            assert ext.setting("show", on_change=callback)._data["default"] is True
+            ext.app(key="open")(callback)
+            ext.automation("night")(callback)
+            ext.network_filter(id="filter")(callback)
+
+            @ext.app_action("refresh")
+            def refresh():
+                return value
+
+            ext.to_declaration()
+            return package, _app_hook_ref("Reload", refresh)
+        finally:
+            current.reset(token)
+
+    old, ref = load("old")
+    new, new_ref = load("new")
+    assert ref == new_ref
+    assert old.app_hooks[ref]() == "old"
+    assert new.app_hooks[ref]() == "new"
+    assert old.callbacks.keys() == new.callbacks.keys()

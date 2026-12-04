@@ -2081,7 +2081,18 @@ def _app_hook_ref(
     extension file: the module name of that file changes with each load, so its
     namespace finds the name.
     """
+    from . import _binding, _extension_bindings
+
     _require_sync(fn, name)
+    binding = _binding.current.get()
+    package = _extension_bindings.current.get() or getattr(
+        getattr(binding, "extension", None), "_package", None
+    )
+    if package is not None:
+        for ref, callback in package.app_hooks.items():
+            if callback is fn:
+                return ref
+        raise TypeError(f"{name} must bind a declared app action in vis-extension.json")
     qualname = getattr(fn, "__qualname__", None) or ""
     scope = getattr(fn, "__globals__", None)
     found = None

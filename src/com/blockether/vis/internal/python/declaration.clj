@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.python.declaration
   "Bind declaration callback IDs to the existing Python callback adapters."
-  (:require [com.blockether.vis.internal.extension.declaration :as declaration]
+  (:require [com.blockether.vis.contract.toggle :as toggle-contract]
+            [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.result :as result-schema]))
 
 (defn- callable [id] {"__vis_callable__" id})
@@ -71,7 +72,10 @@
                     "keybindings" (mapv #(cond-> (assoc % "marker" "keybinding") (get % "handler")
                                            (handler-> "run"))
                                         keybindings)
-                    "settings" (mapv #(reduce bind-field % ["on_change" "read" "write"]) settings)
+                    "settings" (mapv #(reduce bind-field
+                                              (merge {"scopes" toggle-contract/default-scopes} %)
+                                              ["on_change" "read" "write"])
+                                     settings)
                     "automations" (mapv #(handler-> % "run") automations)
                     "providers" (mapv #(merge (assoc (dissoc % "callbacks") "marker" "provider")
                                               (update-vals (get % "callbacks" {}) callable))

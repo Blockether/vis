@@ -21,6 +21,7 @@ _vis_sdk.inherit_thread_binding()
 
 from blockether.vis import _binding as _vis_binding  # noqa: E402
 from blockether.vis import _declare as _vis_declare  # noqa: E402
+from blockether.vis import _extension_bindings as _vis_bindings  # noqa: E402
 from blockether.vis import _logging as _vis_logging  # noqa: E402
 from blockether.vis import _records as _vis_records  # noqa: E402
 from blockether.vis import _symbols as _vis_symbols  # noqa: E402
@@ -43,13 +44,20 @@ def __vis_seal__(value):
     return _vis_records.encode(value, seal=_vis_seal_callable)
 
 
-def __vis_load_extension__(source, filename, attributes):
-    """Run the entry and discover its declaration in this host binding."""
-    global _vis_base
-    with _vis_binding.bind(
-        _vis_replace(_vis_base, session_id=_vis_host.bound_session())
-    ):
-        entry = __import__("vis_runtime").exec_module(
+_vis_package = None
+
+
+def __vis_prepare_extension__(descriptor_json):
+    """Normalize a host-validated descriptor before any package code runs."""
+    global _vis_package
+    _vis_package = _vis_bindings.PackageBindings(_vis_json.loads(descriptor_json))
+    return _vis_package.normalized
+
+
+def _vis_exec_entry(source, filename, attributes):
+    token = _vis_bindings.current.set(_vis_package)
+    try:
+        return __import__("vis_runtime").exec_module(
             globals(),
             "extension",
             source,
@@ -57,11 +65,28 @@ def __vis_load_extension__(source, filename, attributes):
             flags=__import__("__future__").annotations.compiler_flag,
             attributes=attributes,
         )
+    finally:
+        _vis_bindings.current.reset(token)
+
+
+def __vis_load_extension__(source, filename, attributes):
+    """Run the entry and discover its declaration in this host binding."""
+    global _vis_base
+    if _vis_package is not None:
+        _vis_base = _vis_replace(_vis_base, owner=_vis_package.declaration["name"])
+    with _vis_binding.bind(
+        _vis_replace(_vis_base, session_id=_vis_host.bound_session())
+    ):
+        if _vis_package is not None:
+            _vis_declare._resolve_env(_vis_package.declaration.get("env", ()), _vis_host.declare_env)
+        entry = _vis_exec_entry(source, filename, attributes)
         try:
             declaration = _vis_declare.discover(
                 entry, resolve_env=_vis_host.declare_env
             )
         except _vis_errors.ExtensionNotFound:
+            if _vis_package is not None:
+                raise
             spec = _vis_backend.registration["spec"]
             if spec is not None:
                 _vis_base = _vis_replace(_vis_base, owner=spec["name"])
@@ -72,10 +97,13 @@ def __vis_load_extension__(source, filename, attributes):
                 _vis_base, owner=declaration.name, extension=declaration
             )
             with _vis_binding.bind(_vis_base):
+                if _vis_package is not None and declaration._package is not _vis_package:
+                    raise TypeError("Bind this package with Extension()")
                 spec, callbacks = declaration._declaration()
                 _vis_callables.update(callbacks)
                 _vis_callables["app_hook"] = __vis_app_hook__
-                _vis_backend.registration["spec"] = spec
+                if _vis_package is None:
+                    _vis_backend.registration["spec"] = spec
 
 
 def __vis_registration__():
@@ -90,9 +118,15 @@ def __vis_app_hook__(app):
     `app["hook"]` is that name; the function gets the other keys.
     """
     app = dict(app)
+    ref = app.pop("hook")
+    if ref.startswith("vis-json:"):
+        hook = _vis_package.app_hooks.get(ref) if _vis_package is not None else None
+        if hook is None:
+            raise LookupError(f"The loaded package has no app hook {ref!r}")
+        return hook(app)
     # The host runs the extension file as the module `<this namespace>__extension`.
     entry = __import__("sys").modules[__name__ + "__extension"]
-    hook = _vis_symbols._app_hook_function(app.pop("hook"), vars(entry))
+    hook = _vis_symbols._app_hook_function(ref, vars(entry))
     return hook(app)
 
 

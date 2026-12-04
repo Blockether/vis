@@ -500,6 +500,7 @@ Write one `vis-extension.json` at the package root for a version 2 package. Pyth
 Extension Center, and tool documentation use that declaration. The entry files bind handlers.
 Do not generate JSON from the code. Extension Center requires the JSON file.
 
+[Bind Python handlers](extension-api.md#bind-python-handlers) with `Extension()` in `extension.py`.
 For local use without the JSON file, declare the package in code. Use decorators in Python or
 [a terminal form in Babashka](#declare-a-babashka-extension).
 
@@ -553,13 +554,13 @@ pythonpath = ["src"]
 | --- | --- |
 | `project.name` | Normalized package name. Must match `vis-extension.json` and the registered extension name |
 | `project.version` | Must match `vis-extension.json` when you publish |
-| `project.description` | Python project metadata. Extension Center uses the description in `vis-extension.json` |
+| `project.description` | Required for version 1 and Python packages without JSON. Version 2 uses the JSON description |
 | `project.keywords` | Up to two unique tags, each 1 to 24 lowercase letters or digits, with single hyphens between words |
 | `project.requires-python` | Must allow Vis's embedded interpreter. Vis does not download another Python |
 | `project.dependencies` | Must include an unconditional `vis-agent` requirement that allows the running release |
-| `tool.vis.category` | Python project metadata. Extension Center uses the category in `vis-extension.json` |
+| `tool.vis.category` | Required for version 1 and Python packages without JSON. Version 2 uses the JSON category |
 | `tool.vis.source_paths` | Import roots inside the package, such as `src`, not the `vis_greeter` package directory |
-| `tool.vis.skills` | Optional relative skill directories or tables with `path` and [`settings`](#leave-a-skill-out-of-settings) |
+| `tool.vis.skills` | [Skill directories](#bundled-skills) for version 1 and Python packages without JSON |
 
 Choose tags for what your extension does, such as `browser` or `testing`. Tags appear on cards and
 extension pages but do not grant the **Official** badge. Publish a new release to change tags on an
@@ -639,8 +640,8 @@ For a terminal-form declaration:
 ## Bundled skills
 
 List up to 64 relative directories that each contain `SKILL.md`. Use `skills` in
-`vis-extension.json`. For Python package setup, use `tool.vis.skills` in `pyproject.toml`.
-For a Babashka terminal form, use `:skills`. Vis rejects duplicate paths or names, and paths
+the version 2 `vis-extension.json`. In a version 1 Python package or a Python package without
+JSON, use `tool.vis.skills` in `pyproject.toml`. For a Babashka terminal form, use `:skills`. Vis rejects duplicate paths or names, and paths
 or resource symlinks outside the package. PEP 723 scripts cannot declare skills.
 
 Vis lists the skill as `<normalized-project-name>/<skill-name>`, such as `vis-greeter/greeting`. It

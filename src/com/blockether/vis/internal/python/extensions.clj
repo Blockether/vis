@@ -48,6 +48,7 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.result :as result-schema]
             [com.blockether.vis.internal.extension.declaration :as declaration]
+            [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.extension.provider-callbacks :as provider-callbacks]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
@@ -1995,7 +1996,7 @@
   "Evaluate admitted extension `source` in the open namespace `ctx`.
    `entry-path` is the canonical source entry file exposed through Python's
    conventional module globals. Returns the sealed registration data."
-  [ctx label ^File snap entry-path source packages bound-env]
+  [ctx label ^File snap entry-path source packages bound-env descriptor]
   (let [frozen-home
         (.getCanonicalPath (.getParentFile snap))
 
@@ -2071,22 +2072,25 @@
                  "                __vis_site__ + __vis_pathos__.sep)):\n"
                  "        del __vis_pathsys__.modules[__vis_name__]\n"))
           (exec-in! ctx bootstrap-python)
-          (exec-in! ctx (postponed-annotations-python source)))))
-    (let [sealed (run-in ctx "__vis_registration__()")]
-      ;; The load opened every view key that the extension still uses.
-      (view/close-unclaimed-stale! label)
-      sealed)))
+          (let [registration (when descriptor
+                               (run-in ctx (str "__vis_prepare_extension__("
+                                                (python-string-literal (json/write-json-str descriptor))
+                                                ")")))]
+            (exec-in! ctx (postponed-annotations-python source))
+            ;; The load opened every view key that the extension still uses.
+            (view/close-unclaimed-stale! label)
+            (if descriptor registration (run-in ctx "__vis_registration__()"))))))))
 
 (defn- context-opener
   "The fn that opens pending namespace `ctx` in `worker`. It evaluates the extension.
    When that evaluation registers other data than `sealed`, the namespace closes,
    `stale!` runs and the operation fails."
-  [worker ctx label ^File snap entry-path source packages bound-env sealed stale!]
+  [worker ctx label ^File snap entry-path source packages bound-env descriptor sealed stale!]
   (fn []
     (try (pyext/trust! worker ctx true)
          (pyext/install-runtime! worker ctx)
          (when-not (= sealed
-                      (evaluate-extension! ctx label snap entry-path source packages bound-env))
+                      (evaluate-extension! ctx label snap entry-path source packages bound-env descriptor))
            (throw (ex-info (str "Python extension " label
                                 " registered other data than its saved manifest."
                                 " It loads again at the next session or /reload.")
@@ -2101,12 +2105,12 @@
   "Evaluate admitted extension `source` in a new trusted namespace of `worker`.
    Returns the sealed and the unsealed registration without touching the Clojure
    registry."
-  [worker label ^File snap entry-path source packages bound-env]
+  [worker label ^File snap entry-path source packages bound-env descriptor]
   (let [ctx (build-context worker label)]
     (swap! context-lifecycle assoc
       ctx
       {:snapshot (.getCanonicalPath snap) :calls 0 :project-path (::project-path bound-env)})
-    (try (let [sealed (evaluate-extension! ctx label snap entry-path source packages bound-env)]
+    (try (let [sealed (evaluate-extension! ctx label snap entry-path source packages bound-env descriptor)]
            ;; The registry keeps a registration namespace when its worker restarts (#475).
            (when (= worker pyext/shared-key)
              (swap! context-lifecycle assoc-in
@@ -2119,6 +2123,7 @@
                                source
                                packages
                                bound-env
+                               descriptor
                                sealed
                                (fn []))))
            {:context ctx
@@ -2131,12 +2136,12 @@
    namespace of `worker`. The first Python operation in the namespace evaluates the
    extension (#407). When that evaluation registers other data, the namespace closes,
    `stale!` runs and the operation fails. Returns the unsealed registration."
-  [worker label ^File snap entry-path source packages bound-env sealed stale!]
+  [worker label ^File snap entry-path source packages bound-env descriptor sealed stale!]
   (let [ctx
         (context-name label)
 
         open
-        (context-opener worker ctx label snap entry-path source packages bound-env sealed stale!)]
+        (context-opener worker ctx label snap entry-path source packages bound-env descriptor sealed stale!)]
 
     (swap! context-workers assoc ctx worker)
     (swap! context-lifecycle assoc
@@ -2323,7 +2328,8 @@
                                         (:path entry)
                                         (:source entry)
                                         (:packages entry)
-                                        (assoc env ::project-path (:project-path entry)))]
+                                        (assoc env ::project-path (:project-path entry))
+                                         (:descriptor entry))]
      (assoc row :callables (registration-callables (:registration row)))))
 
 (defn- session-callable
@@ -4032,7 +4038,7 @@
     (vec (sort-by first files))))
 
 (defn- code-sha
-  "One digest over every `.py` under the import root. An extension's identity is
+  "One digest over the descriptor and every `.py` under the import root. Its identity is
    its WHOLE tree, never its entry file alone: `def run(): import helper` reads
    `helper.py` at CALL time, so entry-only identity let a module edited after the
    load execute in the trusted context with no `/reload` behind it."
@@ -4040,7 +4046,7 @@
   (util/sha256-hex (str/join
                      "\n"
                      (keep (fn [[^String rel ^File f]]
-                             (when (str/ends-with? rel ".py")
+                             (when (or (= "vis-extension.json" rel) (str/ends-with? rel ".py"))
                                (str rel " " (util/sha256-hex (Files/readAllBytes (.toPath f))))))
                            (source-files root)))))
 
@@ -4403,6 +4409,19 @@ __import__('vis_sdk').load()
         (tel/log!
           {:level :debug :id ::manifest-write-failed :data {:file path :error (ex-message t)}})))))
 
+(defn- package-descriptor
+  [^File snap ^File entry metadata]
+  (when (and (= "extension.py" (.getName entry)) (.isFile (io/file snap "vis-extension.json")))
+    (let [descriptor (implementation/read-manifest! snap)]
+      (when (= 2 (get descriptor "contract_version"))
+        (implementation/validate! descriptor)
+        (when-not (= (.getName entry) (get-in descriptor ["implementations" "python" "entry"]))
+          (throw (ex-info "vis-extension.json does not declare this Python entry." {})))
+        (doseq [key ["name" "version"]
+                :when (and metadata (not= (get metadata key) (get descriptor key)))]
+          (throw (ex-info (str "vis-extension.json " key " must match project." key ".") {})))
+        descriptor))))
+
 (defn- load-file!
   "Evaluate one extension file in a fresh trusted context and register the
    extension it declares. The import root - the file's own directory - is FROZEN
@@ -4444,6 +4463,12 @@ __import__('vis_sdk').load()
          project-root
          (:project-root frozen)
 
+          metadata
+          (:package-metadata frozen)
+
+          descriptor
+          (package-descriptor snap f metadata)
+
          project-path
          (entry-project-path path project-root)
 
@@ -4459,6 +4484,7 @@ __import__('vis_sdk').load()
                                         source
                                         (:packages frozen)
                                         bound-env
+                                        descriptor
                                         (:registration manifest)
                                         #(io/delete-file (:file manifest) true))
            (initialize-extension-context! pyext/shared-key
@@ -4467,7 +4493,8 @@ __import__('vis_sdk').load()
                                           path
                                           source
                                           (:packages frozen)
-                                          bound-env))
+                                          bound-env
+                                           descriptor))
 
          ctx
          (:context initialized)]
@@ -4477,8 +4504,7 @@ __import__('vis_sdk').load()
          (when (nil? reg)
            (throw (ex-info (str "No Extension in " (.getName f))
                            {:type ::no-registration :file path})))
-         (let [metadata (:package-metadata frozen)
-               spec (registration->spec ctx reg)
+         (let [spec (registration->spec ctx reg)
                ;; #399: a glob entry never replaces another file's extension by name.
                _ (when-let [owner (when claimed (claimed (:ext/name spec)))]
                    (throw (ex-info (str "Extension `"
@@ -4489,15 +4515,23 @@ __import__('vis_sdk').load()
                                    {:type ::name-conflict :extension (:ext/name spec) :file path})))
                _ (when (and metadata (not= (get metadata "name") (:ext/name spec)))
                    (throw (ex-info "Extension name must match normalized project.name" {})))
-               spec (if metadata
-                      (cond-> (assoc spec
-                                :ext/version (get metadata "version")
-                                :ext/kind (get metadata "category")
-                                :ext/description (get metadata "description")
-                                :ext/skills (discovery/read-package-skills snap metadata))
-                        (get metadata "repository")
-                        (assoc :ext/repository (get metadata "repository")))
-                      spec)
+                spec (cond-> spec
+                       (and metadata (not descriptor))
+                       (assoc :ext/version (get metadata "version")
+                              :ext/kind (get metadata "category")
+                              :ext/description (get metadata "description"))
+
+                       (or metadata descriptor)
+                       (assoc :ext/skills
+                              (discovery/read-package-skills
+                                snap (if descriptor
+                                       (update descriptor "skills" #(mapv (fn [item]
+                                                                          (if (string? item) {"path" item} item))
+                                                                        %))
+                                       metadata)))
+
+                       (get metadata "repository")
+                       (assoc :ext/repository (get metadata "repository")))
                ;; The tier tag lets a session that does not read this tier turn the
                ;; extension off (see `scoped/engine-mode`).
                validated (if-let [root (:project-root frozen)]
@@ -4521,6 +4555,7 @@ __import__('vis_sdk').load()
             :roots (:roots frozen)
             :packages (:packages frozen)
             :package-metadata (:package-metadata frozen)
+             :descriptor descriptor
             :snapshot (.getCanonicalPath snap)
             :source source
             :ext-name (:ext/name spec)

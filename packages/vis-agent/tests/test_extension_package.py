@@ -490,6 +490,20 @@ def releases(tmp_path, monkeypatch):
         (repository / "plugins/greeting/src/greeter.py").write_text(
             f'VERSION = "{version}"'
         )
+        if version != "1.0.0":
+            (repository / "plugins/greeting/vis-extension.json").write_text(
+                json.dumps(
+                    {
+                        "contract_version": 2,
+                        "name": "vis-greeter",
+                        "version": version,
+                        "description": "Read a released greeting.",
+                        "category": "workflows",
+                        "tools": [],
+                        "implementations": {"python": {"entry": "extension.py"}},
+                    }
+                )
+            )
         git("add", ".")
         git(
             "-c",
@@ -715,11 +729,16 @@ def test_version_install_update_and_rollback_use_real_pinned_checkouts(
     assert updated["version"] == "1.1.0"
     assert initial.exists()
     assert active.resolve() != initial
+    assert (active / "vis-extension.json").is_file()
+    assert package.inspect_source(active)["category"] == "workflows"
+    assert package.inspect_source(active)["description"] == "Read a released greeting."
     assert not package.versions(source, directory=target)["update_available"]
     restored = package.rollback(source, target, trust=True)
     assert restored["revision"] == first["revision"]
     assert package.inspect_source(active)["repository"] == inspected["repository"]
     assert '"1.0.0"' in (active / "src/greeter.py").read_text()
+    assert not (active / "vis-extension.json").exists()
+    assert package.inspect_source(active)["category"] == "tools"
     assert all(args[-1] != "HEAD" for args in commands if "fetch" in args)
     assert len([args for args in commands if "fetch" in args]) == 2
     assert updated["repository"] == "example/extensions"

@@ -30,7 +30,7 @@ from typing import (
 )
 from weakref import WeakKeyDictionary
 
-from blockether.vis import _binding, errors
+from blockether.vis import _binding, _extension_bindings, errors
 from blockether.vis._ops import Entity, operation
 from blockether.vis._symbols import (
     Automation,
@@ -474,9 +474,10 @@ class Extension:
 
     def __init__(
         self,
-        name: str,
+        name: str | None = None,
         *,
-        description: str,
+        description: str | None = None,
+        declaration: Mapping[str, Any] | None = None,
         alias: str | None = None,
         version: str | None = None,
         prompt: str | Callable[..., Any] | None = None,
@@ -497,6 +498,61 @@ class Extension:
         settings: Sequence[_SettingDeclaration[bool] | _SettingDeclaration[str]] = (),
         grants: Sequence[Grant] = (),
     ) -> None:
+        package = _extension_bindings.current.get()
+        if declaration is not None:
+            if package is not None:
+                raise TypeError("Vis already supplies the package declaration")
+            from ._contracts import problems
+
+            data = _extension_bindings.to_wire(declaration)
+            if faults := problems("extension", None, data):
+                raise ValueError(f"Invalid package declaration: {' '.join(faults)}")
+            package = _extension_bindings.PackageBindings(data)
+        self._package = package
+        if package is not None:
+            if any(
+                (
+                    name is not None,
+                    description is not None,
+                    alias is not None,
+                    version is not None,
+                    env is not None,
+                    kind is not None,
+                    prompt_audience != "all",
+                    symbols,
+                    slash_commands,
+                    keybindings,
+                    session_app,
+                    global_app,
+                    automations,
+                    op_hooks,
+                    providers,
+                    network_filters,
+                    settings,
+                    grants,
+                )
+            ):
+                raise TypeError("Declare package metadata only in vis-extension.json")
+            name = package.declaration["name"]
+            description = package.declaration["description"]
+            alias = package.declaration.get("alias")
+            version = package.declaration.get("version")
+            kind = package.declaration.get("category")
+            env = package.declaration.get("env", ())
+            for callback_kind, fn in (
+                ("prompt", prompt),
+                ("activation", activation),
+                ("context", ctx),
+            ):
+                if fn is not None:
+                    if not callable(fn):
+                        raise TypeError(
+                            f"Python {callback_kind} binding must be callable"
+                        )
+                    package.bind(callback_kind, fn)
+        if name is None or description is None:
+            argument = "name" if name is None else "description"
+            raise TypeError(f"Extension is missing the required argument {argument!r}")
         self.name = name
         self.description = description
         self.alias: str | None = (
@@ -579,6 +635,9 @@ class Extension:
         """Export a function as a tool."""
 
         def decorate(actual: _Decorated) -> _Decorated:
+            if self._package is not None:
+                self._package.bind("tool", actual, name=name, activity=activity)
+                return actual
             self._add(
                 "symbols",
                 lambda: Symbol(
@@ -597,6 +656,9 @@ class Extension:
     def expose(self, obj: object, *, name: str | None = None) -> None:
         """Export the public methods of an object under one name."""
         public_name = name if name is not None else type(obj).__name__
+        if self._package is not None:
+            self._package.expose(public_name, obj)
+            return
         self._add(
             "symbols",
             lambda: Symbol(
@@ -645,6 +707,10 @@ class Extension:
         def decorate(actual: _DecoratedMethod) -> _DecoratedMethod:
             # Preserve the descriptor type in the result of this decorator.
             declared = _method_function(actual)
+            if self._package is not None and id(declared) in self._methods:
+                raise ValueError(
+                    f"Duplicate Python binding for method {declared.__qualname__!r}"
+                )
             self._methods[id(declared)] = (declared, tag, is_hidden, activity)
             self._compiled = None
             return actual
@@ -653,7 +719,7 @@ class Extension:
 
     def slash(
         self,
-        name: str,
+        name: str | None = None,
         *,
         description: str | None = None,
         usage: str | None = None,
@@ -662,10 +728,18 @@ class Extension:
         """Register a user-facing slash command."""
 
         def decorate(fn: _F) -> _F:
-            self._add(
-                "slash_commands",
-                lambda: SlashCommand(name, fn, description, usage, saveable),
-            )
+            if self._package is not None:
+                self._package.bind("slash", fn, name=name)
+                return fn
+
+            def build() -> SlashCommand:
+                if name is None:
+                    raise TypeError(
+                        "slash requires a name without a package declaration"
+                    )
+                return SlashCommand(name, fn, description, usage, saveable)
+
+            self._add("slash_commands", build)
             return fn
 
         return decorate
@@ -682,6 +756,11 @@ class Extension:
         """Bind a callback, a slash command or a TUI action to a key."""
 
         def add(fn: Callable[..., Any] | None) -> None:
+            if self._package is not None:
+                if fn is None:
+                    raise TypeError(f"Declare keybinding {key!r} in vis-extension.json")
+                self._package.bind("keybinding", fn, name=key)
+                return
             self._add(
                 "keybindings",
                 lambda: Keybinding(key, command, action, label, group, fn),
@@ -699,9 +778,9 @@ class Extension:
 
     def automation(
         self,
-        key: str,
+        key: str | None = None,
         *,
-        triggers: Sequence[Mapping[str, Any]],
+        triggers: Sequence[Mapping[str, Any]] = (),
         name: str | None = None,
         description: str | None = None,
         session: str = "temporary",
@@ -712,9 +791,16 @@ class Extension:
         rules = _copy_declarations(triggers)
 
         def decorate(fn: _F) -> _F:
-            self._add(
-                "automations",
-                lambda: Automation(
+            if self._package is not None:
+                self._package.bind("automation", fn, name=key)
+                return fn
+
+            def build() -> Automation:
+                if key is None:
+                    raise TypeError(
+                        "automation requires a key without a package declaration"
+                    )
+                return Automation(
                     key=key,
                     run=fn,
                     triggers=rules,
@@ -723,32 +809,45 @@ class Extension:
                     session=session,
                     push=push,
                     enabled=enabled,
-                ),
-            )
+                )
+
+            self._add("automations", build)
             return fn
 
         return decorate
 
     def hook(
         self,
+        id: str | None = None,
         *,
-        when: Literal["before", "after"],
-        op: str | Sequence[str],
+        when: Literal["before", "after"] | None = None,
+        op: str | Sequence[str] = (),
         is_async: bool = False,
     ) -> _Decorator:
         """Run a callback before or after a host operation."""
         operations = (op,) if isinstance(op, str) else _copy_declarations(op)
 
         def decorate(fn: _F) -> _F:
-            self._add("op_hooks", lambda: OpHook(operations, fn, when, is_async))
+            if self._package is not None:
+                self._package.bind("hook", fn, name=id)
+                return fn
+
+            def build() -> OpHook:
+                if when is None:
+                    raise TypeError(
+                        "hook requires a phase without a package declaration"
+                    )
+                return OpHook(operations, fn, when, is_async)
+
+            self._add("op_hooks", build)
             return fn
 
         return decorate
 
     def provider(
         self,
-        id: str,
-        label: str,
+        id: str | None = None,
+        label: str | None = None,
         *,
         callback: _ProviderCallback = "get_token_fn",
         **options: Unpack[_ProviderOptions],
@@ -756,7 +855,18 @@ class Extension:
         """Register a provider with the decorated function in the given callback slot."""
 
         def decorate(fn: _F) -> _F:
+            if self._package is not None:
+                self._package.bind("provider", fn, name=id, slot=callback)
+                for slot in _PROVIDER_CALLBACKS:
+                    if (extra := options.get(slot)) is not None:
+                        self._package.bind("provider", extra, name=id, slot=slot)
+                return fn
+
             def build() -> _Provider:
+                if id is None or label is None:
+                    raise TypeError(
+                        "provider requires id and label without a package declaration"
+                    )
                 if callback not in _PROVIDER_CALLBACKS:
                     raise ValueError(f"Unknown provider callback {callback!r}")
                 if callback in options:
@@ -771,15 +881,22 @@ class Extension:
         return decorate
 
     @overload
-    def network_filter(self, fn: _F, /) -> _F: ...
+    def network_filter(self, fn: _F, /, *, id: str | None = None) -> _F: ...
 
     @overload
-    def network_filter(self, fn: None = None, /) -> _Decorator: ...
+    def network_filter(
+        self, fn: None = None, /, *, id: str | None = None
+    ) -> _Decorator: ...
 
-    def network_filter(self, fn: _F | None = None, /) -> _F | _Decorator:
+    def network_filter(
+        self, fn: _F | None = None, /, *, id: str | None = None
+    ) -> _F | _Decorator:
         """Register a callback for network policy."""
 
         def decorate(actual: _Decorated) -> _Decorated:
+            if self._package is not None:
+                self._package.bind("network_filter", actual, name=id)
+                return actual
             self._add("network_filters", lambda: NetworkFilter(actual))
             return actual
 
@@ -789,8 +906,8 @@ class Extension:
         self,
         name: str,
         *,
-        label: str,
-        default: _SettingValue,
+        label: str | None = None,
+        default: _SettingValue | None = None,
         type: str = "boolean",
         choices: Sequence[str] = (),
         scopes: Sequence[str] | None = None,
@@ -802,6 +919,24 @@ class Extension:
         write: Callable[[str, _SettingValue | None], Any] | None = None,
     ) -> Setting[_SettingValue]:
         """Declare a setting and return the handle that reads it."""
+        if self._package is not None:
+            rows = {
+                row["id"]: row for row in self._package.declaration.get("settings", ())
+            }
+            if name not in rows:
+                raise ValueError(f"Unknown Python setting {name!r}")
+            for slot, fn in (
+                ("on_change", on_change),
+                ("read", read),
+                ("write", write),
+            ):
+                if fn is not None:
+                    self._package.bind("setting", fn, name=name, slot=slot)
+            return Setting(self.name, name, rows[name]["default"], _read=read)
+        if label is None or default is None:
+            raise TypeError(
+                "setting requires label and default without a package declaration"
+            )
         declaration = _SettingDeclaration(
             id=name,
             label=label,
@@ -827,14 +962,16 @@ class Extension:
         reason: str,
     ) -> None:
         """Declare a path that a jailed child process needs."""
+        if self._package is not None:
+            raise TypeError("Declare grants in vis-extension.json")
         self._add("grants", lambda: Grant(path, mode, reason=reason))
 
     def app(
         self,
         *,
-        placement: Literal["session", "global"],
-        key: str,
-        title: str,
+        placement: Literal["session", "global"] | None = None,
+        key: str | None = None,
+        title: str | None = None,
         icon: str | None = None,
         surfaces: Mapping[str, Any] | None = None,
         roles: Sequence[str] | None = None,
@@ -842,7 +979,15 @@ class Extension:
         """Declare the function that opens a session or global app."""
 
         def decorate(fn: _F) -> _F:
+            if self._package is not None:
+                self._package.bind("app", fn, name=key)
+                return fn
+
             def build() -> SessionApp | GlobalApp:
+                if title is None or key is None:
+                    raise TypeError(
+                        "app requires key and title without a package declaration"
+                    )
                 if placement == "session":
                     return SessionApp(key, title, fn, icon, surfaces, roles)
                 if placement != "global":
@@ -856,8 +1001,29 @@ class Extension:
 
         return decorate
 
+    def app_action(self, id: str | None = None) -> _Decorator:
+        """Bind a named app hook from the package declaration."""
+        return self._package_callback("app_action", id)
+
+    def callback(self, kind: Literal["prompt", "activation", "context"]) -> _Decorator:
+        """Bind a package prompt, activation, or context callback."""
+        return self._package_callback(kind, kind)
+
+    def _package_callback(self, kind: str, id: str | None) -> _Decorator:
+        if self._package is None:
+            raise TypeError(f"{kind} requires a version 2 package declaration")
+        package = self._package
+
+        def decorate(fn: _F) -> _F:
+            package.bind(kind, fn, name=id)
+            return fn
+
+        return decorate
+
     def _tool_specs(self) -> tuple[object, ...]:
         """Compile only tool declarations for the offline catalog."""
+        if self._package is not None:
+            return self._package.tool_specs()
         symbols = (
             *self._initial["symbols"],
             *(make() for make in self._pending.get("symbols", ())),
@@ -905,6 +1071,11 @@ class Extension:
     def _declaration(self) -> tuple[dict[str, object], dict[str, Any]]:
         from ._extension_contract import project
 
+        if self._package is not None:
+            self._package.finish(self._methods)
+            return _extension_bindings.to_wire(
+                self._package.declaration
+            ), self._package.callbacks
         return project(self._compile()._spec())
 
     def to_declaration(self) -> dict[str, object]:
@@ -995,8 +1166,9 @@ def _load(
                     f"{module.__name__} already loaded another Extension"
                 )
             return previous
-        extension._compile()
-        _resolve_env(extension.env, resolve_env)
+        if extension._package is None:
+            extension._compile()
+            _resolve_env(extension.env, resolve_env)
         _loaded[module] = extension
         return extension
 

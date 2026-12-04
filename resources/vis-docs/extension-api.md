@@ -6,6 +6,7 @@ SDK as scripts [connected to Vis](python-sdk.md).
 ## When to use
 
 - **Your extension must add a tool.** Read [Registration](#registration) and [Tools](#tools).
+- **A package needs one declaration for Python and Babashka.** [Bind Python handlers](#bind-python-handlers).
 - **People need to change your extension's behavior.** Add [Settings](#settings).
 - **Your tool must read a file or run a command.** Read [Filesystem and processes](#filesystem-and-processes).
 - **Your tool needs a person to approve work.** Read [Asking the human and showing live work](#asking-the-human-and-showing-live-work).
@@ -48,6 +49,61 @@ def quantity(part: str) -> int:
 `kind`, `prompt_audience`, and `ctx`. Registration does not run callbacks at import time.
 Use `ext.network_filter` to declare a network filter. To declare a provider with `ext.provider(...)`,
 read [Provider extensions](provider-extensions.md).
+
+### Bind Python handlers
+
+For a version 2 [extension package](extension-packages.md#package-manifest), put the tool ID,
+parameter rows, result schema, and help text in `vis-extension.json`. The same file provides
+these values to Python, Babashka, and Extension Center. Do not copy the declarations into Python.
+
+For example, declare a tool with ID `quantity`, handler `lookup`, and a required string parameter
+named `part`. Set `result` to `{"type": "integer"}`. Bind the handler in `extension.py`:
+
+```python
+from blockether.vis import Extension
+
+ext = Extension()
+
+@ext.tool
+def lookup(part: str) -> int:
+    return {"gear": 12}.get(part, 0)
+```
+
+If you omit `handler`, name the function after the tool ID. Use `@ext.tool(name="quantity")`
+to bind by tool ID. Bind each declared callback once. Vis reports a missing, duplicate, or
+unknown binding when the package loads.
+
+List parameters in their Python order. Use positional-or-keyword parameters only. An optional
+parameter must have a JSON `default` that matches its Python default. Vis rejects parameter aliases,
+keyword-only parameters, positional-only parameters, and variadic parameters in this mode.
+
+Keep record classes and their annotations in Python. Vis checks the result data against `result`
+and keeps the record that a caller receives.
+
+For typed help, give an object schema a `title` and list
+its `properties`. Add `x-vis-sequence-field` with the name of the property that holds the items
+if the record acts as a sequence. Use the same result schema for validation and help. Do not write
+a separate tool `contract`.
+
+Use these bindings for other rows:
+
+| Row | Python binding |
+|---|---|
+| Group | `ext.expose(obj, name="group")`. Each method `handler` is a path on `obj`, such as `nested.lookup` |
+| Slash command, hook, or automation | `@ext.slash("name")`, `@ext.hook("id")`, or `@ext.automation("key")` |
+| Keybinding or network filter | `@ext.keybinding("key")` or `@ext.network_filter(id="id")` |
+| Provider callback | `@ext.provider("id", callback="get_token_fn")` |
+| Setting | `ext.setting("id")`. Pass declared callbacks as `on_change`, `read`, or `write` |
+| App and app action | `@ext.app(key="key")` and `@ext.app_action("id")`. Use a declared app action for `on_reload` |
+| Prompt, activation, or context callback | `@ext.callback("prompt")`, `@ext.callback("activation")`, or `@ext.callback("context")` |
+
+For custom Activity output, use `Activity(render=render)` with `@ext.tool` or `@ext.method`.
+Put the presenter, label, and `show_start` in JSON. Put environment names in `env` in JSON.
+Vis resolves these names before it runs `extension.py`.
+
+To read help outside Vis, load the same JSON as a package resource. Pass the parsed data to
+`Catalog(Extension(declaration=data))`. No tools run. A version 1 package or a script without a
+package descriptor still declares its tools in Python.
 
 ### Provider authoring records
 
