@@ -32,8 +32,7 @@
        same id is allowed (idempotent boot path) and merges over
        prior metadata; the live VALUE in `state` is left alone so a
        user override survives a reload."
-  (:require [clojure.string :as str]
-            [com.blockether.vis.contract.toggle :as toggle-contract]))
+  (:require [com.blockether.vis.contract.toggle :as toggle-contract]))
 
 ;; Registries
 
@@ -227,20 +226,11 @@
   [id]
   (boolean (value-of id)))
 
-(defn choices-of
-  "Vec of legal choices for an `:enum` toggle. Empty when `id` is
-   unregistered or registered as `:boolean`."
-  [id]
-  (or (:choices (get @registry id)) []))
-
-(defn type-of "`:boolean` / `:enum` / nil for unknown." [id] (:type (get @registry id)))
-
 (defn set-value!
   "Set `id` to `value` and notify listeners. Returns the new value.
    Validation matches the registered `:type`:
      `:boolean` — must already BE a boolean; anything else throws, so a
-                  truthy string can never mean its own opposite. `set-enabled!`
-                  casts, `coerce-config-value` and `wire-value` parse.
+                  string cannot turn a toggle on. `set-enabled!` casts its input.
      `:enum`    — must be one of `:choices`; otherwise throws
                    `:vis.toggles/invalid-value` so the bug surfaces
                    at the call site instead of later in render."
@@ -327,70 +317,6 @@
     (let [new (value-of id)]
       (when (not= old new) (notify! {:id id :old old :new new}))
       new)))
-
-(defn coerce-config-value
-  "Coerce a raw config value (from hand-written `vis.yml`, where YAML has no
-   keyword literal, or from the machine `state.yml` round-trip) onto the
-   REGISTERED toggle's type so a config-declared toggle behaves like a UI flip:
-     `:boolean` — real booleans pass through; strings map by truthy token
-                  (`true`/`1`/`yes`/`on` → true, anything else → false).
-     `:enum`    — a string matches the choice whose `name` equals it,
-                  case-insensitively (`reasoning_level: deep` → `:deep`); an
-                  already-legal value passes through unchanged.
-   Unregistered / untyped ids return the value unchanged (hydrate then drops
-   the orphan)."
-  [id v]
-  (let [spec (get @registry id)]
-    (case (:type spec)
-      :boolean
-      (cond (boolean? v) v
-            (string? v) (contains? toggle-contract/boolean-true-tokens
-                                   (str/lower-case (str/trim v)))
-            :else (boolean v))
-
-      :enum
-      (let [target (some-> (cond (keyword? v) (name v)
-                                 (string? v) v
-                                 :else nil)
-                           str/trim
-                           str/lower-case)]
-        (or (some (fn [c]
-                    (when (and target (= target (str/lower-case c))) c))
-                  (:choices spec))
-            v))
-
-      v)))
-
-(defn wire-value
-  "Coerce ONE value that arrived over the wire (`POST /v1/settings`) onto the
-   REGISTERED type of `id`, using the vocabulary the CLI's `--toggles` already
-   accepts: `true`/`on`/`yes`/`1` and `false`/`off`/`no`/`0` for a `:boolean`, the
-   name of a registered choice (case-insensitive) for an `:enum`.
-
-   Answers `{:value v}` — a one-entry map, because the legal value `false` is
-   itself falsey — or nil when the wire named nothing legal. Deliberately
-   STRICTER than [[coerce-config-value]]: a hand-written YAML line may degrade to
-   `false`, but a client asking for `\"maybe\"` deserves a refusal, not a
-   coin-flip stored as its choice."
-  [id v]
-  (case (type-of id)
-    :boolean
-    (cond (boolean? v) {:value v}
-          (string? v) (let [token (str/lower-case (str/trim v))]
-                        (cond (contains? toggle-contract/boolean-true-tokens token) {:value true}
-                              (contains? toggle-contract/boolean-false-tokens token) {:value
-                                                                                      false})))
-
-    :enum
-    (let [target (some-> (cond (keyword? v) (name v)
-                               (string? v) v)
-                         str/trim
-                         str/lower-case)]
-      (some (fn [c]
-              (when (and target (= target (str/lower-case (name c)))) {:value c}))
-            (choices-of id)))
-
-    nil))
 
 ;; Listener ops
 
