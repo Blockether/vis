@@ -2426,9 +2426,7 @@
                  (let [id (package-runtime!)
                        directory (package-directory project)]
                    (print-package-result "Removed"
-                                         (if (extension-install/legacy-runtime? id)
-                                           (python-extensions/remove-package! name {:directory directory})
-                                           (extension-install/remove! id name directory)))))})
+                                         (extension-install/remove! id name directory))))})
 
 (registry/register-cmd!
   {:cmd/name "sync"
@@ -2465,9 +2463,7 @@
 
            id (package-runtime!)
            opts {:trust trust :project project :global global :refresh refresh :prune prune :dry-run dry-run}
-           results (if (extension-install/legacy-runtime? id)
-                     (python-extensions/sync-packages! opts)
-                     (extension-install/sync! id opts))
+           results (extension-install/sync! id opts)
 
            failed
            (count (filter #(= "failed" (get % "status")) results))]
@@ -2515,9 +2511,7 @@
      (let [id (package-runtime!)
            directory (package-directory project)
            opts {:subdirectory subdirectory}
-           result (if (extension-install/legacy-runtime? id)
-                    (python-extensions/package-versions source (assoc opts :directory (str directory)))
-                    (extension-install/versions id source (assoc opts :directory directory)))]
+           result (extension-install/versions id source (assoc opts :directory directory))]
        (when-let [installed (get result "installed")]
          (commandline/stdout! (str "Installed: " installed
                                    ". " (if (get result "update_available")
@@ -2531,15 +2525,14 @@
                                    (when (get release "prerelease") "  prerelease"))))
        result))})
 
-(doseq [[command action operation] [["update" "Selected" #'python-extensions/update-package!]
-                                    ["rollback" "Restored" #'python-extensions/rollback-package!]]]
+(doseq [[command action] [["update" "Selected"] ["rollback" "Restored"]]]
   (registry/register-cmd!
     {:cmd/name command
      :cmd/parent ["extension"]
      :cmd/internal? true
      :cmd/doc (if (= command "update")
                 "Explicitly select a newer approved extension release. Never updates automatically."
-                "Select an older approved release. The legacy store can restore its previous release without --version.")
+                "Select an older approved release with --version.")
      :cmd/usage (str "vis-agent extension "
                      command
                      " SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]")
@@ -2564,11 +2557,9 @@
                          directory (package-directory project)
                          opts {:trust trust :subdirectory subdirectory :version version}]
                      (print-package-result action
-                                           (if (extension-install/legacy-runtime? runtime)
-                                             (operation source (assoc opts :directory (str directory) :no-pin-write true))
-                                             (extension-install/change! runtime (keyword command) source
-                                                                        (assoc opts :directory directory
-                                                                               :scope (if project :project :global)))))))}))
+                                           (extension-install/change! runtime (keyword command) source
+                                              (assoc opts :directory directory
+                                                     :scope (if project :project :global))))))}))
 
 ;; Dispatcher entry point (-main)
 

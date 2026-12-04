@@ -1,10 +1,16 @@
 import errno
+import json
+import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 
 
 def greet(person, /, *, suffix="!", probe_port=None):
+    if person == "run-program":
+        programs = json.loads(os.environ["VIS_EXTENSION_EXECUTABLES"])
+        return subprocess.check_output([programs["echo"], "Approved program"], text=True).strip()
     if person == "bad-result":
         return 42
     if probe_port is not None:

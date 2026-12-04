@@ -99,19 +99,12 @@
               (edit-contract! source #(update % "implementations" dissoc "babashka"))
               (expect (str/includes? (message #(install/install! (request source target))) "has no babashka implementation"))
               (expect (not (.exists target))))))))
-  (it "delegates a Python project without preparing Babashka"
-      (with-test-directory
-        (fn [directory]
-          (let [source (copy-greeter! (io/file directory "source"))
-                target (io/file directory "extensions")]
-            (io/delete-file (io/file source "babashka/bb.edn"))
-            (with-redefs [runtime/descriptors (runtimes "python")
-                          packages/descriptor (constantly {"roles" ["session"]})
-                          python/install-package! (fn [path opts] [path opts])]
-              (let [[path opts] (install/install! (assoc (request source target) :runtime "python"))]
-                (expect (= (.getCanonicalPath source) path))
-                (expect (= (.getCanonicalPath target) (:directory opts)))
-                (expect (not (contains? opts :runtime)))))))))
+  (it "requires the extension role even for the default session runtime"
+      (with-redefs [runtime/descriptors (runtimes "python")
+                    packages/descriptor (constantly {"roles" ["session"]})
+                    python/install-package! (fn [& _] (throw (AssertionError. "Unexpected legacy call")))]
+        (expect (str/includes? (message #(install/install! {:source "absent" :runtime "python" :trust true}))
+                               "not available for extensions"))))
   (when-let [archive (runtime-fixture/archive "babashka")]
     (it "refuses paths that leave the package during the confined files operation"
         (with-test-directory
@@ -335,7 +328,9 @@
                              #'install/checkout! (fn [_ _ path]
                                                    (doseq [name ["vis-extension.json" "extension.py"]]
                                                      (io/copy (io/file greeter name) (io/file path name))))
-                             #'python/install-package! (fn [source args] [source (:revision args)])}
+                             #'packages/descriptor (constantly {"roles" ["extension"]})
+                              #'install/install-runtime-package! (fn [_ _ _ project repository _ revision _]
+                                                                   [(or repository (.getCanonicalPath ^File project)) revision])}
               (fn []
                 (doseq [source [slug repository listing]]
                   (expect (= [repository sha] (install/install! (assoc opts :source source))) source))
@@ -344,7 +339,7 @@
                 (expect (= "Select a revision or version only for GitHub sources."
                            (message #(install/install! (assoc opts :source (str "./" slug) :revision sha))))))))
           (finally (#'install/delete-tree! owner)))))
-  (it "verifies an approved release before the Python installer receives its commit"
+  (it "verifies an approved release before the package installer receives its commit"
       (with-test-directory
         (fn [directory]
           (let [repository "https://github.com/example/greeter"
@@ -363,9 +358,10 @@
                              #'install/checkout! (fn [url commit root]
                                                    (swap! checkout conj [url commit])
                                                    (copy-greeter! (io/file root folder)))
-                             #'python/install-package! (fn [url args]
-                                                         (swap! installs conj [url (:revision args) (:subdirectory args)])
-                                                         {"mode" "github"})}
+                             #'packages/descriptor (constantly {"roles" ["extension"]})
+                              #'install/install-runtime-package! (fn [_ _ _ _ url path commit _]
+                                                                   (swap! installs conj [url commit path])
+                                                                   {"mode" "github"})}
               (fn []
                 (swap! approved assoc "name" "other")
                 (expect (str/includes? (message #(install/install! opts)) "does not match the reviewed release"))

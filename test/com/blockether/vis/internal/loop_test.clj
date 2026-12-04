@@ -10980,13 +10980,14 @@
 
     (it "rebuilds the rows in creation order and keeps the rows that no catalog supplies"
         (expect (= [["native" nil 1] ["kept" "global" 2] ["added" "global" 1] ["shadow" "project" 1]
-                    ["project" "project" 2] ["client" nil 2] ["custom" nil 1]]
+                    ["project" "project" 2] ["package" nil 2] ["client" nil 2] ["custom" nil 1]]
                    (mapv (juxt :ext/name :ext/source-scope :version)
                          (#'loop-env/reseated-extensions
                           [native (row "removed" "global" 1) (row "kept" "global" 1)
-                           (row "project" "project" 1) (row "client" nil 1) (row "custom" nil 1)]
+                           (row "project" "project" 1) (row "client" nil 1) (row "custom" nil 1)
+                            (assoc (row "package" nil 2) :com.blockether.vis.internal.extension.package-catalog/package true)]
                           [native (row "kept" "global" 2) (row "shadow" "global" 1)
-                           (row "added" "global" 1)]
+                           (row "added" "global" 1) (row "package" "global" 3)]
                           [(row "shadow" "project" 1) (row "project" "project" 2)]
                           [(row "client" nil 2)])))))
     (it

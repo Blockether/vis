@@ -1147,16 +1147,16 @@
                                   ;; A Babashka session has no Python rows. The other runtime
                                   ;; can be absent, so it loads only its own packages.
                                   (not= runtime-id runtime/python-id)
-                                  (do (doseq [ext (or catalog (extension/registered-extensions))
-                                              :when (not (python-extension-row? ext))]
-                                        (install-extension! env ext))
-                                      (refresh-package-extensions! env))
+                                  (doseq [ext (or catalog (extension/registered-extensions))
+                                          :when (not (python-extension-row? ext))]
+                                    (install-extension! env ext))
                                   catalog
                                   (doseq [ext catalog] (install-extension! env ext))
                                   :else
                                   (do (python-extensions/ensure-python-extensions-loaded!
                                         (when defer-project-extensions? {:global-only? true}))
-                                      (extension/register-extensions! env install-extension!))))
+                                      (extension/register-extensions! env install-extension!)))
+                                (refresh-package-extensions! env))
         (doseq [ext (client-extensions/extensions-for session-id)]
           (install-extension! env ext))
         (let [final-env (loop-router/kickoff-session-providers env)]
@@ -2074,7 +2074,10 @@
         (into #{} (map :ext/name) project)
 
         supplied
-        (concat (remove #(project-names (:ext/name %)) global) project clients)
+        (concat (remove #(project-names (:ext/name %)) global)
+                project
+                (filter ::package-catalog/package rows)
+                clients)
 
         supplied-names
         (into #{} (map :ext/name) supplied)]

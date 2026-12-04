@@ -28,10 +28,12 @@
         root
         (io/file store runtime-id (get manifest "version"))]
 
-    (fs/create-dirs root)
-    (fixture/stage! root)
-    (spit (io/file root "vis-runtime.json") (wire/json-str (assoc manifest "id" runtime-id)))
-    (packages/discover! store)))
+    (if-let [bundled (System/getenv "VIS_TEST_BUNDLED_RUNTIME")]
+      (packages/register! bundled)
+      (do (fs/create-dirs root)
+          (fixture/stage! root)
+          (spit (io/file root "vis-runtime.json") (wire/json-str (assoc manifest "id" runtime-id)))
+          (packages/discover! store)))))
 
 (defn- stage-extension!
   [root]
@@ -77,6 +79,8 @@
                         "trust")))
     result))
 
+(declare copy-program!)
+
 (defdescribe
   extension-worker-package
   (it
@@ -97,7 +101,14 @@
                                                                                   "receipts")))]
               (stage-runtime! (io/file root "runtimes"))
               (let [package (stage-extension! (io/file root "source"))
-                    installed (install! root runtime-id package "1.0.0")
+                    manifest (io/file package "vis-extension.json")
+                    program (io/file root "bin/echo")
+                    _ (io/make-parents program)
+                    _ (copy-program! "/bin/echo" program)
+                    _ (spit manifest (wire/json-str (assoc (wire/parse-json (slurp manifest))
+                                                      "executables" [{"name" "echo" "reason" "Print a label."}])))
+                    installed (with-redefs [approval/host-path (constantly (str (.getParentFile program)))]
+                                (install! root runtime-id package "1.0.0"))
                     receipt (install/approved-install runtime-id installed)
                     entry (worker/register! pool
                                             {:scope :test
@@ -110,6 +121,8 @@
                     call! (partial (:ext.symbol/fn tool) env)]
 
                 (expect (= 'greet (:ext.symbol/symbol tool)))
+                (expect (= (str program) (get-in receipt ["executables" 0 "path"])))
+                (expect (= "Approved program" (:result (call! "run-program"))))
                 (expect (= "Hello, Ada!" (:result (call! "Ada"))))
                 (expect (= "Hello, Ada." (:result (call! "Ada" {"suffix" "."}))))
                 (expect (= ::worker/invalid-result

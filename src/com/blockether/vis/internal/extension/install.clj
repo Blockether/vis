@@ -11,7 +11,6 @@
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.python.extensions :as python]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
@@ -673,18 +672,7 @@
       (fail! "The selected project folder must be inside the source."))
     project))
 
-(defn legacy-runtime?
-  "True when the selected runtime uses the legacy extension store."
-  [id]
-  (and (= id runtime/python-id)
-       (not-any? #{"extension"} (get (packages/descriptor id) "roles"))))
-
-(defn check-runtime!
-  "Refuse a runtime that cannot prepare extension packages."
-  [runtime]
-  (if (legacy-runtime? runtime)
-    (runtime/require-available! runtime)
-    (implementation/check-runtime! runtime)))
+(def check-runtime! implementation/check-runtime!)
 
 (defn install!
   "Install one runtime's implementation. Scope is :project or :global."
@@ -707,8 +695,7 @@
         _ (when (and local (or revision version)) (fail! "Select a revision or version only for GitHub sources."))
         release (when (and repository (not revision)) (approved-release! repository folder version))
         commit (or revision (get release "revision"))
-        legacy? (legacy-runtime? runtime)
-        plan (when (and (not legacy?) save) (config/prepare-extension-save {:project (= scope :project)}))
+        plan (when save (config/prepare-extension-save {:project (= scope :project)}))
         temporary (when repository (Files/createTempDirectory "vis-extension-" attributes))]
     (try
       (let [project (if local
@@ -724,16 +711,9 @@
         (when (and release (not= (select-keys release ["name" "version"])
                                  (select-keys (:contract selected) ["name" "version"])))
           (fail! "The package contract does not match the reviewed release."))
-        (when (and legacy? (seq (get-in selected [:contract "executables"])))
-          (fail! "Declared executables require a package worker."))
-        (if legacy?
-          (python/install-package! (or repository (.getPath project))
-                                            {:directory (.getPath destination) :trust true :save save
-                                             :project (= scope :project) :revision commit
-                                             :subdirectory (if repository folder "")})
-          (do (package-store/prepare-directory! destination)
-                         (install-runtime-package! runtime destination selected project repository folder commit
-                                            {:plan plan :managed managed :expected expected :trusted? trust}))))
+        (package-store/prepare-directory! destination)
+        (install-runtime-package! runtime destination selected project repository folder commit
+                                  {:plan plan :managed managed :expected expected :trusted? trust}))
       (finally (when temporary (delete-tree! temporary))))))
 
 (defn- runtime-store
@@ -745,30 +725,25 @@
       store)))
 
 (defn- installed-package
-  [runtime ^File container]
+  [^File container]
   (let [name (.getName container)
         folder (.toPath container)
         current (.resolve folder "current")]
     (when (and (re-matches @name-pattern name) (Files/isDirectory folder no-follow))
       (when-let [version (pointer-version current)]
-        (let [^Path snapshot (.resolve folder ^Path version)
-              receipt (snapshot-data snapshot)
-              package-worker? (not (legacy-runtime? runtime))]
-          (when (if package-worker? receipt (.isFile (io/file (.toFile snapshot) "extension.py")))
+        (let [^Path snapshot (.resolve folder ^Path version)]
+          (when-let [receipt (snapshot-data snapshot)]
             (merge {"name" name "version" (str version)} receipt
-                   {"path" (str snapshot) "mode" (if (get receipt "repository_url") "github" "source")}
-                   (when package-worker?
-                     {"managed" (= version (pointer-version (.resolve folder ".sync-current")))}))))))))
+                   {"path" (str snapshot) "mode" (if (get receipt "repository_url") "github" "source")
+                    "managed" (= version (pointer-version (.resolve folder ".sync-current")))})))))))
 
 (defn installed
-  "List active package pointers in the selected store. Do not load either implementation."
+  "List active package pointers in the selected store without loading code."
   [runtime ^File destination]
-  (let [destination (.getCanonicalFile destination)
-        store (if (legacy-runtime? runtime) destination (runtime-store destination runtime))]
-    (->> (some-> store .listFiles)
-         (keep #(installed-package runtime %))
-         (sort-by #(get % "name"))
-         vec)))
+  (->> (some-> (runtime-store (.getCanonicalFile destination) runtime) .listFiles)
+       (keep installed-package)
+       (sort-by #(get % "name"))
+       vec))
 
 (defn approved-install
   "Return a valid installer receipt for this installed package, or nil."
@@ -847,7 +822,7 @@
               package-path (.toPath container)]
           (when (Files/isDirectory package-path no-follow)
             (recover-transaction! id package-path)
-            (when-let [installed (installed-package id container)]
+            (when-let [installed (installed-package container)]
               (when (or (nil? prune-version)
                         (and (get installed "managed") (= prune-version (get installed "version"))))
                 (package-transaction! id (packages/descriptor id) package-path nil nil false nil nil)
