@@ -84,8 +84,8 @@
   "Restore the selected state. For a format change, convert all retained references,
    verify the new live revision by restoring it, and publish once under the commit lock.
    `convert!` receives the original format and sealed files; `replay!` receives the
-   selected state. Neither callback gets access to the snapshot store."
-  [sid format source-file convert! replay!]
+   selected state. `read!` prepares the chosen revision under the snapshot pin."
+  [sid format source-file convert! replay! read!]
   (let [state
         (checkpoint/with-snapshot-lock
           sid
@@ -103,7 +103,7 @@
                                       (when (not= format from) [rev [from manifest]]))))
                             (revisions catalog))]
               (if (empty? old)
-                (checkpoint/read-revision-state sid live format)
+                (read! live)
                 (let [staged (volatile! {})]
                   (try
                     (doseq [[rev [from manifest]] old]
@@ -125,7 +125,7 @@
                         (vswap! staged assoc rev (get next "revision"))))
                     (let [catalog (replace-refs catalog @staged)]
                       (when-let [saved
-                                 (checkpoint/read-revision-state sid (get catalog "live") format)]
+                                 (read! (get catalog "live"))]
                         (replay! saved))
                       (checkpoint/write-catalog! sid catalog)
                       nil)

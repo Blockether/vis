@@ -23,7 +23,7 @@
           (expect (seq cases))
           (doseq [[label {:strs [value] :as test-case}] cases]
             (expect (nil? (explain-case schema-name test-case)) label)
-            (when (or (contains? value "id") (contains? value "event"))
+            (when (and (map? value) (or (contains? value "id") (contains? value "event")))
               (expect (nil? (document/explain schema-name value)) label))))))
   (it "rejects each invalid case for its named rule"
       (doseq [schema-name ["runtime-package" "runtime-protocol"]]

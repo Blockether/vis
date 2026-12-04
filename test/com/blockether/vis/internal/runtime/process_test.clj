@@ -590,3 +590,65 @@
                 (expect (= catalog (checkpoint/read-catalog sid)))
                 (expect (= revision (get (wire/parse-json (slurp moved)) "revision")))
                 (finally (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))))))
+
+(defn- publish-toy!
+  [adapter context sid stage!]
+  (let [generation "chunked-test"
+        owner (checkpoint/begin-snapshot! sid nil generation)]
+    (checkpoint/publish! sid nil generation owner (fn [f] (f)) true (constantly true)
+                         (partial stage! adapter context sid) (fn [] nil))))
+
+(defdescribe chunked-session
+  (it "checks and evaluates a source of exactly four MiB"
+      (when-not (fs/windows?)
+        (with-worker
+          (fn [adapter environment _]
+            (let [source (.repeat "x" (* 4 1024 1024))]
+              (expect (= 42 (:value (result adapter environment source)))))))))
+  (it "captures source and value blobs above the old frame bounds"
+      (when-not (fs/windows?)
+        (with-worker
+          (fn [adapter environment context]
+            (let [sid (random-uuid)]
+              (try
+                (expect (:settled (result adapter environment "chunk-large")))
+                (let [{:keys [status revision]} (publish-toy! adapter context sid @#'execution/stage!)
+                      manifest (when revision (checkpoint/read-manifest sid revision (runtime/snapshot adapter)))]
+                  (expect (= :committed status))
+                  (expect (= (* 4 1024 1024) (get-in manifest ["source" "size"])))
+                  (expect (= (* 128 1024 1024) (reduce + (map #(get % "size") (vals (get manifest "values")))))))
+                (finally (checkpoint/delete-tree! (checkpoint/snapshot-dir sid)))))))))
+  (it "restores verified large source and value blobs from a prior revision"
+      (when-not (fs/windows?)
+        (with-worker
+          (fn [adapter environment context]
+            (let [sid (random-uuid)
+                  source (byte-array (* 4 1024 1024) (byte 120))
+                  value (byte-array (* 16 1024 1024))]
+              (try
+                (let [save (publish-toy!
+                             adapter context sid
+                             (fn [adapter _ sid previous]
+                               (checkpoint/stage! sid previous (runtime/snapshot adapter) "helpers.test"
+                                                  (alength source) source
+                                 (fn [dir prior _]
+                                   {"values" {"saved" (checkpoint/stage-blob! dir prior (alength value) value)}
+                                    "inventory" {"saved" "bytes"} "omissions" {}}))))]
+                  (expect (= :committed (:status save))))
+                (runtime/restore! adapter context sid)
+                (expect (= 16777216 (:value (result adapter environment "chunk-restored"))))
+                (finally (checkpoint/delete-tree! (checkpoint/snapshot-dir sid)))))))))
+  (it "never publishes invalid chunks or an oversized archive directory"
+      (when-not (fs/windows?)
+        (doseq [kind ["missing" "reordered" "duplicate" "oversized" "directory"]]
+          (with-worker
+            (fn [adapter environment context]
+              (let [sid (random-uuid)]
+                (try
+                  (let [before (publish-toy! adapter context sid @#'execution/stage!)]
+                    (expect (= :committed (:status before)))
+                    (expect (:settled (result adapter environment (str "chunk-" kind))))
+                    (let [after (publish-toy! adapter context sid @#'execution/stage!)]
+                      (expect (= :failed (:status after)) kind)
+                      (expect (= (:revision before) (get (checkpoint/read-catalog sid) "live")) kind)))
+                  (finally (checkpoint/delete-tree! (checkpoint/snapshot-dir sid)))))))))))

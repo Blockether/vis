@@ -27,6 +27,10 @@
   (prompt-section [adapter environment active-extensions] "Runtime capability text for this turn.")
   (provider-tool [adapter] "Provider tool schema, including the block source argument."))
 
+(defprotocol StagedCheckpoint
+  (stage-checkpoint! [adapter context sid previous legacy!]
+    "Stage state while holding the revision pin, or call the bounded inline fallback."))
+
 (defprotocol ArtifactVariants
   (new-variant [adapter artifact] "Make an uninstalled adapter for this artifact only."))
 

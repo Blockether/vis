@@ -10,7 +10,7 @@
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]))
 
-(defn- stage!
+(defn- stage-inline!
   [adapter context sid previous]
   (let [{:keys [source source-file values inventory omissions]} (runtime/capture adapter context)]
     (when (string? source)
@@ -22,6 +22,16 @@
           {"values" (into {} (map (fn [[nm raw]]
                                    [nm (checkpoint/stage-blob! dir prior (* 16 1024 1024) raw)])) values)
            "inventory" inventory "omissions" (or omissions {})})))))
+
+(defn- stage!
+  [adapter context sid previous]
+  (if (satisfies? runtime/StagedCheckpoint adapter)
+    (runtime/stage-checkpoint! adapter
+                               context
+                               sid
+                               previous
+                               #(stage-inline! adapter context sid previous))
+    (stage-inline! adapter context sid previous)))
 
 (defn admit-block!
   "Under the turn lock, refresh the worker and admit it at the final grant read.
@@ -84,7 +94,10 @@
                        (checkpoint/publish! sid turn-id generation owner
                          (partial cancellation/when-live! token) publish-mode
                          #(runtime/probe adapter environment) #(stage! adapter context sid %) (fn [] nil)))]
-            (when (and context (or discard? (cancellation/cancelled? token)))
+            (when (and context (or discard?
+                                   (cancellation/cancelled? token)
+                                   (and (= :failed (:status save))
+                                        (not (runtime/probe adapter environment)))))
               (runtime/replace-worker! adapter environment))
             (when (:first-turn? save)
               (checkpoint/prune-turns! sid

@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.runtime.process
   "Confined session workers that speak the runtime protocol."
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.walk :as walk]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
@@ -9,12 +10,14 @@
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
+            [com.blockether.vis.internal.runtime.checkpoint-bundle :as bundle]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.runtime.state-transfer :as state-transfer]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.session.state-migration :as state-migration]
             [com.blockether.vis.internal.util :as util]
@@ -35,7 +38,7 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private frame-limit (* 20 1024 1024))
+(def ^:private frame-limit (bundle/limit "worker_frame_bytes"))
 
 (def ^:private output-limit (* 64 1024))
 
@@ -44,6 +47,8 @@
 (def ^:private request-ms 5000)
 
 (def ^:private state-ms 15000)
+
+(def ^:private transfer-ms 120000)
 
 (def ^:private cancel-ms 250)
 
@@ -552,15 +557,74 @@
     {:message (str/join "\n" (map #(if (string? %) % (get % "message")) problems))
      :data {:problems problems}}))
 
+(defn- transfer-requests
+  [context timeout-ms]
+  (let [deadline (+ (util/now-ms) timeout-ms)]
+    (fn [op fields definition]
+      (let [left (- deadline (util/now-ms))]
+        (when (<= left 0) (fail! :runtime/timeout "The runtime transfer exceeded its deadline."))
+        (request! context op fields definition (min left state-ms) nil)))))
+
+(defn- chunked? [context] (contains? (:capabilities context) "chunked_session"))
+
+(defn- source-request!
+  [{:keys [lock] :as context} op source fields definition timeout evaluation]
+  (locking lock
+    (let [supported?
+          (chunked? context)
+
+          maximum
+          (bundle/limit "checkpoint_source_bytes")
+
+          _
+          (when (and supported? (> (count source) maximum))
+            (fail! :runtime/protocol "The block source exceeds the byte limit."))
+
+          bytes
+          (when supported? (util/utf8 source))
+
+          exchange!
+          (transfer-requests context timeout)
+
+          inline-limit
+          (get-in (document/schema-document "runtime-protocol") ["$defs" "source" "maxLength"])
+
+          _
+          (when (and bytes (> (alength bytes) maximum))
+            (fail! :runtime/protocol "The block source exceeds the byte limit."))
+
+          chunk-source?
+          (and bytes (> (alength bytes) inline-limit))]
+      (try (let [input (if chunk-source?
+                           {"source_ref" (state-transfer/upload! exchange! bytes)}
+                           {"source" source})
+                   {{:strs [size digest]} "source_ref" :as reply}
+                   (request! context op (merge fields input) definition timeout evaluation)]
+
+               (if size
+                 (do (when-not (chunked? context)
+                       (fail! :runtime/protocol "The runtime did not negotiate source transfer."))
+                     (let [raw (state-transfer/download! exchange! size digest)
+                           text (str (.decode (.newDecoder StandardCharsets/UTF_8)
+                                              (ByteBuffer/wrap raw)))]
+
+                       (assoc (dissoc reply "source_ref") "source" text)))
+                 reply))
+             (catch Exception e
+               (when (or chunk-source? (not= :runtime/worker-error (:type (ex-data e))))
+                 (finish! context :failed))
+               (throw e))))))
+
 (defn- eval-source!
   [context source timeout {:keys [block cancel-id] :as evaluation} ^ByteArrayOutputStream out]
   (let [{:strs [stdout error value settled] :as reply}
-        (request! context
-                  "eval"
-                  {"block" block "source" source "limits" {"timeout_ms" timeout}}
-                  "eval_result"
-                  timeout
-                  evaluation)]
+        (source-request! context
+                         "eval"
+                         source
+                         {"block" block "limits" {"timeout_ms" timeout}}
+                         "eval_result"
+                         timeout
+                         evaluation)]
     (cond-> {:stdout (if (empty? stdout) (.toString out StandardCharsets/UTF_8) stdout)
              :settled settled}
       (contains? reply "value")
@@ -621,12 +685,13 @@
             (request-default! context "bind_data" {"slots" (wire/->wire (slots-fn environment))} nil)))
         (let [{replacement "source" problems "problems"} (when (contains? (:capabilities context)
                                                                           "check_source")
-                                                           (request! context
-                                                                     "check_source"
-                                                                     {"source" source}
-                                                                     "check_source_result"
-                                                                     timeout
-                                                                     nil))
+                                                           (source-request! context
+                                                                            "check_source"
+                                                                            source
+                                                                            {}
+                                                                            "check_source_result"
+                                                                            timeout
+                                                                            nil))
               display (when (or (seq problems)
                                 replacement
                                 (not (contains? (:capabilities context) "format_source")))
@@ -681,6 +746,50 @@
             nil
             state-ms
             nil))
+
+(defn- stage-state!
+  [{:keys [lock] :as context} sid previous format]
+  (locking lock
+    (try (bundle/with-file! (fn [archive]
+                              (let [request!
+                                    (transfer-requests context transfer-ms)
+
+                                    {:strs [size digest]}
+                                    (request! "capture_state" {} "state_seal")]
+
+                                (with-open [out (io/output-stream archive)]
+                                  (state-transfer/download! request! size digest out))
+                                (bundle/stage! archive sid previous format))))
+         (catch Exception e (finish! context :failed) (throw e)))))
+
+(defn- restore-checkpoint!
+  [context sid format]
+  (try
+    (bundle/with-file!
+      (fn [archive]
+        (let [request (transfer-requests context transfer-ms)]
+          (state-migration/restore!
+            sid format source-file
+            (partial state-transfer/migrate! context request)
+            (fn [{:keys [transfer bundle] :as saved}]
+              (cond
+                transfer (state-transfer/restore! context request transfer)
+                bundle (with-open [in (io/input-stream bundle)]
+                         (request "restore_state" {"seal" (state-transfer/upload-stream! request in)} nil))
+                :else (restore-state! context saved)))
+            (fn [rev]
+              (when rev
+                (let [manifest (checkpoint/read-manifest sid rev format)
+                      transfer (get manifest "transfer")]
+                  (cond
+                    (and transfer (contains? (:capabilities context) "migrate_state"))
+                    (bundle/export-transfer! archive sid rev transfer)
+
+                    (and (not transfer) (chunked? context))
+                    (bundle/export-revision! archive sid rev format)
+
+                    :else (checkpoint/read-revision-state sid rev format)))))))))
+    (catch Exception e (finish! context :failed) (throw e))))
 
 (defn- prompt-sections!
   [{:keys [lock tools] :as context}]
@@ -785,16 +894,7 @@
         (snapshot [_] format)
         (capture [_ context] (capture! context))
         (restore! [_ context sid]
-          (when (contains? format "format_id")
-            (let [request #(request! context %1 %2 %3 state-ms nil)]
-              (state-migration/restore! sid
-                                        format
-                                        source-file
-                                        (partial state-transfer/migrate! context request)
-                                        (fn [{:keys [transfer] :as saved}]
-                                          (if transfer
-                                            (state-transfer/restore! context request transfer)
-                                            (restore-state! context saved)))))))
+          (when (contains? format "format_id") (restore-checkpoint! context sid format)))
         (core-section [_ _] core)
         (prompt-section [_ environment _]
           (or (when-let [context (runtime/context-if-built environment)]
@@ -808,4 +908,7 @@
            :schema {:type "object"
                     :properties {source_parameter {:type "string"}}
                     :required [source_parameter]
-                    :additionalProperties false}}))))
+                    :additionalProperties false}})
+      runtime/StagedCheckpoint
+        (stage-checkpoint! [_ context sid previous legacy!]
+          (if (chunked? context) (stage-state! context sid previous format) (legacy!))))))

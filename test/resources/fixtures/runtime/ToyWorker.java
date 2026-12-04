@@ -10,13 +10,7 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.util.Arrays;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.zip.ZipInputStream;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.util.regex.Pattern;
 
 // A protocol fixture, not a JSON parser. It reads only the known test fields.
@@ -30,19 +24,6 @@ public class ToyWorker {
         var match = Pattern.compile("\"id\"\\s*:\\s*(\\d+)").matcher(json);
         if (!match.find()) throw new IllegalArgumentException("No request ID");
         return Long.parseLong(match.group(1));
-    }
-
-    private static int number(String json, String key) {
-        var match = Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d+)").matcher(json);
-        if (!match.find()) throw new IllegalArgumentException("No " + key);
-        return Integer.parseInt(match.group(1));
-    }
-
-    private static void verifySeal(String frame, byte[] raw) throws Exception {
-        var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw));
-        if (raw.length != number(frame, "size") || !digest.equals(field(frame, "digest"))) {
-            throw new IllegalArgumentException("Bad seal");
-        }
     }
 
     private static void send(BufferedWriter out, String frame) throws Exception {
@@ -84,6 +65,157 @@ public class ToyWorker {
         });
     }
 
+    private static final class StateTransfer {
+        private static final int MIB = 1024 * 1024;
+        private final Path input;
+        private final Path output;
+        private String mode = "";
+        private int restored;
+        private boolean checked;
+
+        StateTransfer(Path scratch) {
+            input = scratch.resolve("chunk-input");
+            output = scratch.resolve("chunk-output");
+        }
+
+        private static long number(String json, String key) {
+            var match = Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d+)").matcher(json);
+            if (!match.find()) throw new IllegalArgumentException("No " + key);
+            return Long.parseLong(match.group(1));
+        }
+
+        private static String hash(byte[] bytes) throws Exception {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        }
+
+        private static String digest(Path path) throws Exception {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            try (var in = new java.security.DigestInputStream(Files.newInputStream(path), digest)) {
+                in.transferTo(java.io.OutputStream.nullOutputStream());
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        }
+
+        private void verify(String request) throws Exception {
+            if (Files.size(input) != number(request, "size") || !digest(input).equals(field(request, "digest"))) {
+                throw new IllegalArgumentException("Invalid seal");
+            }
+        }
+
+        String source(String request, boolean check) throws Exception {
+            if (!request.contains("\"source_ref\"")) return field(request, "source");
+            try {
+                verify(request);
+                var text = Files.readString(input, StandardCharsets.UTF_8);
+                if (text.length() != 4 * MIB || !text.equals("x".repeat(4 * MIB))) {
+                    throw new IllegalArgumentException("Expected the full source");
+                }
+                if (!check && !checked) throw new IllegalArgumentException("Expected check before eval");
+                checked = check;
+                return "chunked-source";
+            } finally {
+                Files.delete(input);
+            }
+        }
+
+        String chunk(String request) throws Exception {
+            var offset = number(request, "offset");
+            if (field(request, "action").equals("write")) {
+                var raw = java.util.Base64.getDecoder().decode(field(request, "data"));
+                if (offset == 0) Files.createFile(input);
+                if (Files.size(input) != offset || raw.length < 1 || raw.length > 768 * 1024) {
+                    throw new IllegalArgumentException("Invalid chunk");
+                }
+                Files.write(input, raw, java.nio.file.StandardOpenOption.APPEND);
+                return "{}";
+            }
+            var size = Math.toIntExact(number(request, "size"));
+            if (mode.equals("missing") && offset > 0) return "{}";
+            if (mode.equals("duplicate") && offset > 0) offset = 0;
+            if (mode.equals("reordered") && offset == 0) offset = size;
+            var bytes = new byte[size + (mode.equals("oversized") ? 1 : 0)];
+            try (var file = new java.io.RandomAccessFile(output.toFile(), "r")) {
+                file.seek(offset);
+                file.readFully(bytes, 0, size);
+            }
+            return "{\"offset\":" + offset + ",\"data\":\"" + java.util.Base64.getEncoder().encodeToString(bytes) + "\"}";
+        }
+
+        private static void entry(java.util.zip.ZipOutputStream zip, String name, byte[] raw, boolean directory) throws Exception {
+            var entry = new java.util.zip.ZipEntry(name);
+            if (directory) entry.setComment("x".repeat(65535));
+            zip.putNextEntry(entry);
+            zip.write(raw);
+            zip.closeEntry();
+        }
+
+        String capture(String saved) throws Exception {
+            boolean large = mode.equals("large");
+            boolean directory = mode.equals("directory");
+            byte[] source = new byte[large ? 4 * MIB : 0];
+            java.util.Arrays.fill(source, (byte) 'x');
+            byte[] raw = large ? new byte[16 * MIB] : mode.isEmpty()
+                ? java.util.Base64.getDecoder().decode(saved) : new byte[directory ? 1 : 3 * MIB];
+            if (!large && !directory && !mode.isEmpty()) new java.util.Random(37).nextBytes(raw);
+            var rows = new StringBuilder();
+            var inventory = new StringBuilder();
+            var count = large ? 8 : directory ? 16 : 1;
+            var hashes = new String[count];
+            for (int i = 0; i < count; i++) {
+                if (large || directory) raw[0] = (byte) i;
+                hashes[i] = hash(raw);
+                if (i > 0) { rows.append(','); inventory.append(','); }
+                var name = i == 0 ? "saved" : "saved" + i;
+                rows.append("\"").append(name).append("\":{\"size\":").append(raw.length)
+                    .append(",\"digest\":\"").append(hashes[i]).append("\"}");
+                inventory.append("\"").append(name).append("\":\"bytes\"");
+            }
+            var manifest = "{\"source\":{\"path\":\"helpers.txt\",\"encoding\":\"utf-8\",\"size\":"
+                + source.length + ",\"digest\":\"" + hash(source) + "\"},\"values\":{" + rows
+                + "},\"inventory\":{" + inventory + "},\"omissions\":{}}";
+            try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(output))) {
+                zip.setLevel(1);
+                entry(zip, "manifest.json", manifest.getBytes(StandardCharsets.UTF_8), directory);
+                entry(zip, "helpers.txt", source, directory);
+                for (int i = 0; i < count; i++) {
+                    if (large || directory) raw[0] = (byte) i;
+                    entry(zip, hashes[i] + ".bin", raw, directory);
+                }
+            }
+            return "{\"size\":" + Files.size(output) + ",\"digest\":\"" + digest(output) + "\"}";
+        }
+
+        String restore(String request, String saved) throws Exception {
+            try {
+                verify(request);
+                try (var probe = Files.newInputStream(input)) {
+                    if (probe.read() != 'P' || probe.read() != 'K') {
+                        return Files.readString(input, StandardCharsets.UTF_8);
+                    }
+                }
+                try (var zip = new java.util.zip.ZipFile(input.toFile())) {
+                    var manifest = new String(zip.getInputStream(zip.getEntry("manifest.json")).readAllBytes(),
+                                              StandardCharsets.UTF_8);
+                    var source = zip.getEntry(field(manifest, "path"));
+                    if (source.getName().equals("helpers.test") && source.getSize() != 4 * MIB) {
+                        throw new IllegalArgumentException("Expected the old helper source");
+                    }
+                    var blob = zip.stream().filter(entry -> entry.getName().endsWith(".bin")).findFirst().orElse(null);
+                    if (blob == null) return saved;
+                    restored = Math.toIntExact(blob.getSize());
+                    if (restored < 1024) {
+                        try (var in = zip.getInputStream(blob)) {
+                            return java.util.Base64.getEncoder().encodeToString(in.readAllBytes());
+                        }
+                    }
+                    return saved;
+                }
+            } finally {
+                Files.delete(input);
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 1) {
             extensionPackage(args[0]);
@@ -104,8 +236,7 @@ public class ToyWorker {
             var in = new BufferedReader(new InputStreamReader(Channels.newInputStream(socket), StandardCharsets.UTF_8));
             var out = new BufferedWriter(new OutputStreamWriter(Channels.newOutputStream(socket), StandardCharsets.UTF_8));
             var saved = "AAEC/w==";
-            var upload = new ByteArrayOutputStream();
-            byte[] converted = null;
+            var transfer = new StateTransfer(scratch);
             var service = "";
             var data = "unbound";
             Path extension = null;
@@ -118,7 +249,8 @@ public class ToyWorker {
                 switch (op) {
                     case "hello":
                         value = "{\"protocol_version\":" + (mismatch ? 2 : 1)
-                            + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\",\"migrate_state\"]}";
+                            + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\",\"migrate_state\""
+                            + (System.getProperty("os.name").startsWith("Windows") ? "" : ",\"chunked_session\"") + "]}";
                         break;
                     case "bind":
                         extension = Path.of(field(line, "package_dir"));
@@ -138,12 +270,16 @@ public class ToyWorker {
                         break;
                     case "eval":
                         var block = field(line, "block");
-                        var source = field(line, "source");
+                        var source = transfer.source(line, false);
                         send(out, "{\"event\":\"output\",\"block\":\"" + block
                              + "\",\"stream\":\"stdout\",\"data\":\"begin\"}");
                         var result = "42";
                         String stdout = "hello";
+                        if (source.startsWith("chunk-") && !source.equals("chunk-restored")) {
+                            transfer.mode = source.substring("chunk-".length());
+                        }
                         switch (source) {
+                            case "chunk-restored": result = Integer.toString(transfer.restored); break;
                             case "crash": return;
                             case "garbage": send(out, "not JSON"); return;
                             case "wrong-block":
@@ -191,7 +327,7 @@ public class ToyWorker {
                         value = "{\"stdout\":\"" + stdout + "\",\"value\":" + result + ",\"settled\":true}";
                         break;
                     case "check_source":
-                        value = switch (field(line, "source")) {
+                        value = switch (transfer.source(line, true)) {
                             case "invalid" -> "{\"problems\":[\"Use a valid form.\"]}";
                             case "repair" -> "{\"problems\":[],\"source\":\"set\"}";
                             default -> "{\"problems\":[]}";
@@ -199,26 +335,16 @@ public class ToyWorker {
                         break;
                     case "format_source": value = "{\"source\":\"formatted\"}"; break;
                     case "prompt_sections": value = "{\"core\":\"Rules\",\"capabilities\":\"Live capabilities\"}"; break;
+                    case "capture_state": value = transfer.capture(saved); break;
                     case "capture": value = "{\"values\":{\"saved\":\"" + saved
                                      + "\"},\"inventory\":{\"saved\":\"bytes\"},\"omissions\":{}}"; break;
                     case "restore": saved = field(line, "saved"); break;
-                    case "state_chunk":
-                        var offset = number(line, "offset");
-                        if (field(line, "action").equals("write")) {
-                            if (offset != upload.size()) throw new IllegalArgumentException("Bad offset");
-                            upload.writeBytes(Base64.getDecoder().decode(field(line, "data")));
-                        } else {
-                            var dataPart = Arrays.copyOfRange(converted, offset, offset + number(line, "size"));
-                            value = "{\"offset\":" + offset + ",\"data\":\"" + Base64.getEncoder().encodeToString(dataPart) + "\"}";
-                        }
-                        break;
+                    case "state_chunk": value = transfer.chunk(line); break;
                     case "migrate_state":
                         if (!field(line, "format_id").equals("old-toy")) throw new IllegalArgumentException("Bad format");
-                        converted = null;
-                        var revision = upload.toByteArray();
-                        verifySeal(line, revision);
-                        upload.reset();
-                        try (var zip = new ZipInputStream(new ByteArrayInputStream(revision))) {
+                        transfer.verify(line);
+                        byte[] converted = null;
+                        try (var zip = new ZipInputStream(Files.newInputStream(transfer.input))) {
                             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                                 if (entry.getName().equals("helpers.old")) converted = zip.readAllBytes();
                                 else if (!entry.getName().equals("manifest.json")) {
@@ -227,16 +353,14 @@ public class ToyWorker {
                                     break;
                                 }
                             }
+                        } finally {
+                            Files.delete(transfer.input);
                         }
                         if (converted == null) continue;
-                        var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(converted));
-                        value = "{\"size\":" + converted.length + ",\"digest\":\"" + hash + "\"}";
+                        Files.write(transfer.output, converted);
+                        value = "{\"size\":" + converted.length + ",\"digest\":\"" + StateTransfer.hash(converted) + "\"}";
                         break;
-                    case "restore_state":
-                        verifySeal(line, upload.toByteArray());
-                        saved = upload.toString(StandardCharsets.UTF_8);
-                        upload.reset();
-                        break;
+                    case "restore_state": saved = transfer.restore(line, saved); value = "{}"; break;
                     case "stop": return;
                     default: throw new IllegalArgumentException("Unexpected operation: " + op);
                 }

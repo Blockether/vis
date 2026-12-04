@@ -1,5 +1,17 @@
 {
   "valid": {
+    "Read a four MiB source transfer": {"definition": "source_transfer", "value": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+    "Capture through a sealed archive": {"definition": "capture_state_request", "value": {"id": 41, "op": "capture_state"}},
+    "Evaluate uploaded source": {"definition": "eval_request", "value": {"id": 44, "op": "eval", "block": "block-large", "limits": {}, "source_ref": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
+    "Check uploaded source": {"definition": "check_source_request", "value": {"id": 45, "op": "check_source", "source_ref": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
+    "Return a transferred replacement": {"definition": "check_source_result", "value": {"problems": [], "source_ref": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
+    "Publish the frame byte limit": {"definition": "worker_frame_bytes", "value": 20971520},
+    "Publish exact value bounds": {"definition": "checkpoint_value_bytes", "value": 16777216},
+    "Publish the total byte limit": {"definition": "checkpoint_total_bytes", "value": 134217728},
+    "Publish the manifest byte limit": {"definition": "checkpoint_manifest_bytes", "value": 8388608},
+    "Publish the ZIP directory byte limit": {"definition": "checkpoint_directory_bytes", "value": 1048576},
+    "Read an opaque bundle manifest": {"definition": "checkpoint_bundle", "value": {"source": {"path": "helpers.test", "encoding": "utf-8", "size": 4194304, "digest": "dddddddddddddddddddddddddddddddd"}, "values": {"v": {"size": 16777216, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}, "inventory": {"v": "bytes"}, "omissions": {}}},
+
     "Start an opaque upload": {"definition": "state_chunk_request", "value": {"id": 12, "op": "state_chunk", "action": "write", "offset": 0, "data": "AQI="}},
     "Read converted bytes": {"definition": "state_chunk_request", "value": {"id": 13, "op": "state_chunk", "action": "read", "offset": 0, "size": 2}},
     "Convert a sealed revision": {
@@ -152,6 +164,14 @@
     }
   },
   "invalid": {
+    "Refuse a frame above twenty MiB": {"definition": "worker_frame_bytes", "rule": "maximum", "value": 20971521},
+    "Refuse a source transfer above four MiB": {"definition": "source_transfer", "rule": "maximum", "value": {"size": 4194305, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+    "Refuse a block with two source forms": {"definition": "eval_request", "rule": "oneOf", "value": {"id": 44, "op": "eval", "block": "block-large", "limits": {}, "source": "hello", "source_ref": {"size": 4, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
+    "Refuse a blob above sixteen MiB": {"definition": "checkpoint_value_bytes", "rule": "maximum", "value": 16777217},
+    "Refuse total state above 128 MiB": {"definition": "checkpoint_total_bytes", "rule": "maximum", "value": 134217729},
+    "Refuse a manifest above eight MiB": {"definition": "checkpoint_manifest_bytes", "rule": "maximum", "value": 8388609},
+    "Refuse a ZIP directory above one MiB": {"definition": "checkpoint_directory_bytes", "rule": "maximum", "value": 1048577},
+
     "A read must give a size": {"definition": "state_chunk_request", "rule": "required", "value": {"id": 16, "op": "state_chunk", "action": "read", "offset": 0}},
     "One transfer is at most 256 MiB": {"definition": "migrate_state_result", "rule": "maximum", "value": {"size": 268435457, "digest": "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"}},
     "Rejected source cannot also have a replacement": {

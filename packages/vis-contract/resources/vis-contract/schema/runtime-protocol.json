@@ -117,6 +117,7 @@
         {"$ref": "#/$defs/check_source_request"},
         {"$ref": "#/$defs/format_source_request"},
         {"$ref": "#/$defs/capture_request"},
+        {"$ref": "#/$defs/capture_state_request"},
         {"$ref": "#/$defs/restore_request"},
         {"$ref": "#/$defs/state_chunk_request"},
         {"$ref": "#/$defs/migrate_state_request"},
@@ -242,13 +243,15 @@
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "eval"},
         "block": {"$ref": "#/$defs/name"},
+        "source_ref": {"$ref": "#/$defs/source_transfer"},
         "source": {"$ref": "#/$defs/source"},
         "limits": {
           "$ref": "#/$defs/json_object",
           "description": "The host sets the limits for this worker or operation."
         }
       },
-      "required": ["id", "op", "block", "source", "limits"]
+      "oneOf": [{"required": ["source"]}, {"required": ["source_ref"]}],
+      "required": ["id", "op", "block", "limits"]
     },
     "check_source_request": {
       "type": "object",
@@ -257,9 +260,11 @@
       "properties": {
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "check_source"},
+        "source_ref": {"$ref": "#/$defs/source_transfer"},
         "source": {"$ref": "#/$defs/source"}
       },
-      "required": ["id", "op", "source"]
+      "oneOf": [{"required": ["source"]}, {"required": ["source_ref"]}],
+      "required": ["id", "op"]
     },
     "format_source_request": {
       "type": "object",
@@ -271,6 +276,59 @@
         "source": {"$ref": "#/$defs/source"}
       },
       "required": ["id", "op", "source"]
+    },
+    "worker_frame_bytes": {"type": "integer", "minimum": 1, "maximum": 20971520},
+    "checkpoint_source_bytes": {"type": "integer", "minimum": 0, "maximum": 4194304},
+    "checkpoint_value_bytes": {"type": "integer", "minimum": 0, "maximum": 16777216},
+    "checkpoint_total_bytes": {"type": "integer", "minimum": 0, "maximum": 134217728},
+    "checkpoint_manifest_bytes": {"type": "integer", "minimum": 0, "maximum": 8388608},
+    "checkpoint_directory_bytes": {"type": "integer", "minimum": 0, "maximum": 1048576},
+    "source_transfer": {
+      "description": "A sealed transfer of UTF-8 source. Requires the chunked_session capability.",
+      "allOf": [{"$ref": "#/$defs/state_seal"}, {"properties": {"size": {"$ref": "#/$defs/checkpoint_source_bytes"}}}]
+    },
+    "capture_state_request": {
+      "description": "Return a state_seal for a checkpoint_bundle archive. Requires the chunked_session capability.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "capture_state"}},
+      "required": ["id", "op"]
+    },
+    "checkpoint_artifact_digest": {"type": "string", "pattern": "^(?:[0-9a-f]{32}|[0-9a-f]{64})$(?![\\s\\S])"},
+    "checkpoint_bundle": {
+      "description": "A flat, single-disk ZIP (no ZIP64 or archive comment) starts with this manifest.json, followed by its source, then one .bin file per distinct value digest. Its central directory must fit checkpoint_directory_bytes. Files contain the exact stored bytes. The sum of value sizes must fit checkpoint_total_bytes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {"type": "string", "maxLength": 256, "pattern": "^helpers\\.[a-z0-9]+$(?![\\s\\S])"},
+            "encoding": {"const": "utf-8"},
+            "size": {"$ref": "#/$defs/checkpoint_source_bytes"},
+            "digest": {"$ref": "#/$defs/checkpoint_artifact_digest"}
+          },
+          "required": ["path", "encoding", "size", "digest"]
+        },
+        "values": {
+          "type": "object",
+          "maxProperties": 1024,
+          "propertyNames": {"$ref": "#/$defs/name"},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "size": {"$ref": "#/$defs/checkpoint_value_bytes"},
+              "digest": {"$ref": "#/$defs/checkpoint_artifact_digest"}
+            },
+            "required": ["size", "digest"]
+          }
+        },
+        "inventory": {"$ref": "#/$defs/capture_result/properties/inventory"},
+        "omissions": {"$ref": "#/$defs/capture_result/properties/omissions"}
+      },
+      "required": ["source", "values", "inventory", "omissions"]
     },
     "capture_request": {
       "type": "object",
@@ -353,7 +411,7 @@
       "required": ["size", "digest"]
     },
     "restore_state_request": {
-      "description": "Replay the uploaded opaque state from a successful migration. Consume the transfer on success or refusal.",
+      "description": "Replay a checkpoint_bundle archive for chunked_session or opaque state from migrate_state. Consume the upload on success or refusal.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -428,10 +486,11 @@
       "maxProperties": 2,
       "properties": {
         "problems": {"$ref": "#/$defs/problems"},
+        "source_ref": {"$ref": "#/$defs/source_transfer"},
         "source": {"$ref": "#/$defs/source"}
       },
       "required": ["problems"],
-      "if": {"required": ["source"]},
+      "if": {"anyOf": [{"required": ["source"]}, {"required": ["source_ref"]}]},
       "then": {"properties": {"problems": {"maxItems": 0}}}
     },
     "format_source_result": {
