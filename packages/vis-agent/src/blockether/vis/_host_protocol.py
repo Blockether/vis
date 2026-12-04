@@ -42,8 +42,10 @@ class Host(Protocol):
         """List the files that Git sees in the working copy, or None without Git."""
         ...
 
-    def setting_declaration(self, spec: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Validate a declaration and fill defaults from the contract schema."""
+    def setting_declarations(
+        self, specs: Sequence[Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Validate the declarations and fill defaults from the contract schema."""
         ...
 
     def setting(self, id: str, default: _SettingValue) -> _SettingValue:

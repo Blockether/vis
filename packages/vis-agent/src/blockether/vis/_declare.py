@@ -23,7 +23,6 @@ from typing import (
     TypedDict,
     TypeVar,
     Unpack,
-    cast,
     get_args,
     get_origin,
     get_type_hints,
@@ -525,6 +524,7 @@ class Extension:
         }
         self._apps = {"session_app": session_app, "global_app": global_app}
         self._pending: dict[str, list[Callable[[], Any]]] = {}
+        self._compiled: tuple[object, dict[str, Any], _CompiledExtension] | None = None
         self._methods: dict[
             int,
             tuple[
@@ -537,6 +537,7 @@ class Extension:
 
     def _add(self, field: str, factory: Callable[[], Any]) -> None:
         self._pending.setdefault(field, []).append(factory)
+        self._compiled = None
 
     @overload
     def tool(
@@ -645,6 +646,7 @@ class Extension:
             # Preserve the descriptor type in the result of this decorator.
             declared = _method_function(actual)
             self._methods[id(declared)] = (declared, tag, is_hidden, activity)
+            self._compiled = None
             return actual
 
         return decorate if fn is None else decorate(fn)
@@ -814,7 +816,7 @@ class Extension:
             read=read,
             write=write,
         )
-        self._add("settings", lambda: _validate_setting(declaration))
+        self._add("settings", lambda: declaration)
         return Setting(self.name, name, default, _read=read)
 
     def grant(
@@ -863,11 +865,28 @@ class Extension:
         return tuple(symbol._spec() for symbol in symbols)
 
     def _compile(self) -> _CompiledExtension:
+        binding = _binding.current.get()
+        host = binding.backend if binding is not None else None
+        validate = getattr(host, "setting_declarations", None)
+        context = host if validate is not None else None
+        header = {
+            "name": self.name,
+            "description": self.description,
+            "alias": self.alias,
+            "version": self.version,
+            "prompt": self.prompt,
+            "env": _copy_declarations(self.env),
+            "activation": self.activation,
+            "kind": self.kind,
+            "prompt_audience": self.prompt_audience,
+            "ctx": self.ctx,
+        }
+        if self._compiled is not None:
+            owner, previous, compiled = self._compiled
+            if owner is context and header == previous:
+                return compiled
+
         members = dict(self._initial)
-        if isinstance(members["settings"], tuple):
-            members["settings"] = tuple(
-                _validate_setting(value) for value in members["settings"]
-            )
         apps = dict(self._apps)
         for field, factories in self._pending.items():
             values = tuple(factory() for factory in factories)
@@ -877,20 +896,11 @@ class Extension:
                 if len(values) != 1 or apps.get(field) is not None:
                     raise ValueError(f"An extension can declare only one {field}")
                 apps[field] = values[0]
-        return _CompiledExtension(
-            name=self.name,
-            description=self.description,
-            alias=self.alias,
-            version=self.version,
-            prompt=self.prompt,
-            env=self.env,
-            activation=self.activation,
-            kind=self.kind,
-            prompt_audience=self.prompt_audience,
-            ctx=self.ctx,
-            **members,
-            **apps,
-        )
+        if isinstance(members["settings"], tuple):
+            members["settings"] = _validate_settings(members["settings"], validate)
+        compiled = _CompiledExtension(**header, **members, **apps)
+        self._compiled = (context, header, compiled)
+        return compiled
 
     def to_declaration(self) -> dict[str, object]:
         """Build and validate the declaration that the engine reads."""
@@ -902,55 +912,62 @@ def _copy_declarations(values: Any) -> Any:
     return tuple(values) if isinstance(values, (list, tuple)) else values
 
 
-def _validate_setting(setting: Any) -> Any:
-    if not isinstance(setting, _SettingDeclaration):
-        return setting
+def _validate_settings(
+    settings: tuple[Any, ...],
+    host_validate: Callable[[list[dict[str, object]]], Sequence[Mapping[str, Any]]]
+    | None,
+) -> tuple[Any, ...]:
+    if not settings or not all(
+        isinstance(item, _SettingDeclaration) for item in settings
+    ):
+        return settings  # The extension reports the invalid declaration type.
+
+    specs = []
+    declarations = []
+    for setting in settings:
+        declaration = replace(setting)
+        declaration._prepare()
+        spec = declaration._spec()
+        spec.pop("on_change", None)
+        # The host needs only the presence of the storage callbacks.
+        for callback in ("read", "write"):
+            if callback in spec:
+                spec[callback] = True
+        specs.append(spec)
+        declarations.append(declaration)
+    if host_validate is None:
+        validated = [_local_setting_declaration(spec) for spec in specs]
+    else:
+        validated = host_validate(specs)
+    return tuple(
+        replace(declaration, scopes=tuple(spec["scopes"]))
+        for declaration, spec in zip(declarations, validated, strict=True)
+    )
+
+
+def _local_setting_declaration(spec: Mapping[str, object]) -> dict[str, object]:
     from blockether.vis import _contracts
 
-    # Copy before setting default scopes so repeated compilation has no side effects.
-    declaration = replace(setting)
-    declaration._prepare()
-    spec = declaration._spec()
-    spec.pop("on_change", None)
-    # Python keeps the functions. The host checks only which callbacks are present.
-    storage = {
-        callback: True
-        for callback in ("read", "write")
-        if spec.pop(callback, None) is not None
-    }
-    if storage and (
-        problems := _contracts.problems("toggle", "setting_storage_callbacks", storage)
+    spec = dict(spec)
+    storage = {key: spec.pop(key) for key in ("read", "write") if key in spec}
+    for rule, value in (
+        ("setting_storage_callbacks", storage),
+        ("python_setting_choices", spec),
     ):
-        raise ValueError(f"Invalid setting {declaration.id}: {' '.join(problems)}")
-    if spec.get("type") == "enum":
-        choices = {key: spec[key] for key in ("type", "choices") if key in spec}
-        if problems := _contracts.problems("toggle", "python_setting_choices", choices):
-            raise ValueError(f"Invalid setting {declaration.id}: {' '.join(problems)}")
-    binding = _binding.current.get()
-    host_validate = (
-        getattr(binding.backend, "setting_declaration", None) if binding else None
+        if problems := _contracts.problems("toggle", rule, value):
+            raise ValueError(f"Invalid setting {spec.get('id')}: {' '.join(problems)}")
+    spec.setdefault(
+        "scopes",
+        _contracts.rule("toggle", "contribution", "properties", "scopes", "default"),
     )
-    if host_validate is not None:
-        spec = host_validate(spec)
-    else:
-        spec.setdefault(
-            "scopes",
-            _contracts.rule(
-                "toggle", "contribution", "properties", "scopes", "default"
-            ),
+    if problems := _contracts.problems("toggle", "contribution", spec):
+        name = spec.get("id")
+        label = (
+            f"Invalid setting {name}" if isinstance(name, str) else "Invalid setting"
         )
-        if problems := _contracts.problems("toggle", "contribution", spec):
-            name = spec.get("id")
-            label = (
-                f"Invalid setting {name}"
-                if isinstance(name, str)
-                else "Invalid setting"
-            )
-            raise ValueError(f"{label}: {' '.join(problems)}")
-        _validate_setting_default(
-            declaration.type, declaration.default, declaration.choices
-        )
-    return replace(declaration, scopes=tuple(cast(Sequence[str], spec["scopes"])))
+        raise ValueError(f"{label}: {' '.join(problems)}")
+    _validate_setting_default(spec["type"], spec["default"], spec.get("choices", ()))
+    return spec
 
 
 _Loaded = WeakKeyDictionary[ModuleType, Extension]
@@ -973,7 +990,7 @@ def _load(
                     f"{module.__name__} already loaded another Extension"
                 )
             return previous
-        extension.to_declaration()
+        extension._compile()
         _resolve_env(extension.env, resolve_env)
         _loaded[module] = extension
         return extension

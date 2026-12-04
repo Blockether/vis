@@ -187,18 +187,54 @@ def test_external_setting_needs_both_callbacks(options):
         )
 
 
+def test_extension_compiles_once_and_batches_its_settings():
+    from types import ModuleType, SimpleNamespace
+
+    from blockether.vis import _binding
+    from blockether.vis._backend.host import HostBackend
+    from blockether.vis._declare import discover
+
+    calls = []
+
+    def validate(specs):
+        calls.append([spec["id"] for spec in specs])
+        return [{**spec, "scopes": ["global"]} for spec in specs]
+
+    module = ModuleType("settings_test")
+    extension = module.ext = Extension("settings-test", description="Settings test")
+    for number in range(3):
+        extension.setting(f"test_{number}", label="Test setting", default=True)
+    host = HostBackend(SimpleNamespace(setting_declarations=validate))
+    with _binding.bind(_binding.Binding(host, "host")):
+        discover(module, resolve_env=lambda _: "{}")
+        first = extension.to_declaration()
+        assert extension.to_declaration() == first
+        assert calls == [["test_0", "test_1", "test_2"]]
+        first["settings"][0]["scopes"].append("project")
+        assert extension.to_declaration()["settings"][0]["scopes"] == ["global"]
+        extension.setting("test_late", label="Late setting", default=False)
+        extension.prompt = "New prompt."
+        late = extension.to_declaration()
+        assert late["prompt"] == "New prompt."
+        assert late["settings"][-1]["id"] == "test_late"
+        assert calls[-1] == ["test_0", "test_1", "test_2", "test_late"]
+        extension.prompt = "Changed prompt."
+        assert extension.to_declaration()["prompt"] == "Changed prompt."
+
+
 def test_setting_declaration_keeps_the_host_error():
     from types import SimpleNamespace
 
     from blockether.vis import _binding
     from blockether.vis._backend.host import HostBackend
 
-    def reject(spec):
+    def reject(specs):
+        (spec,) = specs
         assert spec["default"] == "on"
         assert "is_persist" not in spec
         raise ValueError("Invalid setting: default must be true or false")
 
-    door = SimpleNamespace(setting_declaration=reject)
+    door = SimpleNamespace(setting_declarations=reject)
     with _binding.bind(_binding.Binding(HostBackend(door), "host")):
         with pytest.raises(ValueError, match="default must be true or false"):
             declaration(id="external_test", label="Invalid", default="on")

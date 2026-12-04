@@ -181,27 +181,13 @@ def python_runtime() -> dict[str, JSONValue]:
     }
 
 
-def setting_declaration(spec: Mapping[str, JSONValue]) -> dict[str, JSONValue]:
-    """Use the package's own JSON Schemas for outside-host declarations."""
-    from ._contracts import definition, problems
-    from ._declare import _validate_setting_default
+def setting_declarations(
+    specs: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Validate declarations with the package schemas."""
+    from ._declare import _local_setting_declaration
 
-    spec = dict(spec)
-    spec.setdefault(
-        "scopes",
-        definition("toggle", "contribution")["properties"]["scopes"]["default"],
-    )
-    found = problems("toggle", "contribution", spec)
-    if found:
-        name = spec.get("id")
-        label = (
-            f"Invalid setting {name}" if isinstance(name, str) else "Invalid setting"
-        )
-        raise ValueError(f"{label}: {' '.join(found)}")
-    _validate_setting_default(
-        spec.get("type", "boolean"), spec["default"], spec.get("choices", ())
-    )
-    return spec
+    return [_local_setting_declaration(spec) for spec in specs]
 
 
 def setting(id: str, default: _T) -> _T:
@@ -1955,7 +1941,7 @@ _IMPLEMENTATIONS = {
     "python_dependency_sync": python_dependency_sync,
     "python_runtime": python_runtime,
     "workspace_files": workspace_files,
-    "setting_declaration": setting_declaration,
+    "setting_declarations": setting_declarations,
     "setting": setting,
     "setting_root": workspace_root,
     "state_get": state_get,

@@ -171,8 +171,10 @@ class HostBackend(RouteBackend):
             name, definition, json.dumps(value, allow_nan=False)
         )
 
-    def setting_declaration(self, spec: dict[str, object]) -> dict[str, Any]:
-        return self.door.setting_declaration(spec)
+    def setting_declarations(
+        self, specs: list[dict[str, object]]
+    ) -> list[dict[str, Any]]:
+        return self.door.setting_declarations(specs)
 
     @staticmethod
     def _setting_default(setting: dict[str, Any], root: str) -> Any:

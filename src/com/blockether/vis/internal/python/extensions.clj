@@ -1285,21 +1285,26 @@
             (let [value (json/read-json payload :key-fn identity)
                   errors (contract-document/explain-json document definition value)]
               (if errors (contract-document/explain-lines errors value) []))))
-    (put! g
-          "__vis_host_setting_declaration__"
-          (fn [spec]
-            (let [spec
-                  (merge {"scopes" toggle-contract/default-scopes} spec)
-
-                  value
-                  (cond-> (wire/->engine spec)
-                    (get spec "type")
-                    (update :type keyword))]
-
-              (when-not (toggle-contract/contribution-valid? value)
-                (throw (ex-info (toggle-contract/contribution-message "Invalid setting" value)
-                                {:type :settings/invalid-declaration})))
-              spec)))
+    (put! g "__vis_host_setting_declarations__"
+          (fn [specs]
+            (mapv (fn [spec]
+                    (let [storage (select-keys spec ["read" "write"])
+                          spec (dissoc (merge {"scopes" toggle-contract/default-scopes} spec)
+                                       "read" "write")]
+                      (doseq [[rule data] [["setting_storage_callbacks" storage]
+                                           ["python_setting_choices" spec]]]
+                        (when-let [problems (contract-document/explain-json "toggle" rule data)]
+                          (throw (ex-info (str "Invalid setting " (get spec "id") ": "
+                                               (contract-document/joined-lines
+                                                 (contract-document/explain-lines problems data)))
+                                          {:type :settings/invalid-declaration}))))
+                      (let [value (cond-> (wire/->engine spec)
+                                    (get spec "type") (update :type keyword))]
+                        (when-not (toggle-contract/contribution-valid? value)
+                          (throw (ex-info (toggle-contract/contribution-message "Invalid setting" value)
+                                          {:type :settings/invalid-declaration}))))
+                      spec))
+                  specs)))
     (put!
       g
       "__vis_host_setting__"
