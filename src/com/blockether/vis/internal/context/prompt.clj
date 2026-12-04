@@ -349,6 +349,17 @@
                           (when proj-dir
                             (read-prompt-file (io/file proj-dir "APPEND_SYSTEM.md")))]))}))
 
+(def ^:private PROGRESS_RULES
+  "Rules for the notes that a person reads while the work runs. A one-shot
+   `:cli` run has no reader for them, so its prompt leaves them out."
+  (str
+    "\n## Tell the user\n"
+    "- Text next to a tool call reaches the user while you work.\n"
+    "- Request that needs work -> before the first tool call, one sentence: what you understood and the first step.\n"
+    "- Large work -> give a short plan when you know enough.\n"
+    "- Finding, decision, blocker or changed plan -> one or two sentences: where you are and the next step. "
+    "Routine reads and searches need no note.\n"))
+
 (defn- common-rules
   [interactive?]
   (str
@@ -357,7 +368,7 @@
     "- Reported bug -> reproduce it -> fix the cause with the smallest change, in local style.\n"
     "- Edits done -> run the affected tests -> answer first, concisely; name checks you could not run.\n"
     "- If the agent is not interactive, do not ask; state one assumption; skip and name a destructive step.\n"
-    (when interactive? "- Long step or changed plan -> one sentence for the user.\n")
+    (when interactive? PROGRESS_RULES)
     "\n## Block\n"
     "- Each block costs a model round trip -> do the independent reads, edits and checks of a step in one block.\n"
     "- Two or more independent commands or tool calls -> run them at the same time.\n"

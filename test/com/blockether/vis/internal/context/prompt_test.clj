@@ -523,10 +523,16 @@
 
         (doseq [ch [:web nil]]
           (expect (= text (text-for ch)) (str ch)))
-        (let [rule "- Long step or changed plan -> one sentence for the user.\n"]
-          (expect (str/includes? text rule))
-          (expect (not (str/includes? cli rule)))
-          (expect (= cli (str/replace text rule "")))))))
+        ;; User decision: an interactive run acknowledges the request, gives a plan for
+        ;; large work and says where it is. One weak rule did not make the model do it.
+        (let [section #"(?s)\n## Tell the user\n.*?(?=\n## )"
+              rules (re-find section text)]
+          (doseq [rule ["- Request that needs work -> before the first tool call, one sentence:"
+                        "- Large work -> give a short plan"
+                        "where you are and the next step"]]
+            (expect (str/includes? (str rules) rule) rule))
+          (expect (not (str/includes? cli "## Tell the user")))
+          (expect (= cli (str/replace text section "")))))))
 
 (defn- core-prompt-parts
   [environment interactive?]
@@ -568,9 +574,11 @@
              ;; User decision after an audit of 111 CTB trajectories: no model text named a state,
              ;; and Pi passed as many tasks with a 2,313 character prompt. The state machine left,
              ;; `show` and `edit` took the file idioms, and the budget fell to 1800.
+             ;; User report: with one progress rule the model did not acknowledge a request, give
+             ;; a plan or say where it was. The `## Tell the user` rules grew the budget to 2150.
              (it "keeps the core prompt under its fixed size budget"
                  (let [text (prompt/build-system-prompt {})]
-                   (expect (< (count text) 1800))))
+                   (expect (< (count text) 2150))))
              (it "calls no removed sandbox tool in its examples"
                  ;; f82c39273 removed `run` but the gather example kept `gather(run(x), run(y))`,
                  ;; so a model that copied it got NameError: name 'run' is not defined.
