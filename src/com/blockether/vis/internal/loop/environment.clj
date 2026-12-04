@@ -544,7 +544,7 @@
         (let [dir (checkpoint/snapshot-dir sid)]
           (paths/create-private-dirs! dir)
           (with-open [channel (paths/open-private-lock! (.toPath (io/file dir "runtime-migration.lock")))
-                      file-lock (.lock ^java.nio.channels.FileChannel channel)]
+                      _file-lock (.lock ^java.nio.channels.FileChannel channel)]
             (let [observed (:runtime-artifact-digest (persistance/db-get-session db sid))]
               (when-not (or (= old-pin observed) (= pin observed))
                 (throw (checkpoint/snapshot-fault :pin-changed)))
