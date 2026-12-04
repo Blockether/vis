@@ -73,9 +73,10 @@ If you omit `handler`, name the function after the tool ID. Use `@ext.tool(name=
 to bind by tool ID. Bind each declared callback once. Vis reports a missing, duplicate, or
 unknown binding when the package loads.
 
-List parameters in their Python order. Use positional-or-keyword parameters only. An optional
-parameter must have a JSON `default` that matches its Python default. Vis rejects parameter aliases,
-keyword-only parameters, positional-only parameters, and variadic parameters in this mode.
+List parameters in their Python order. Set `"keyword_only": true` for Python parameters after `*`,
+whether required or optional. An optional parameter must have a JSON `default` that matches its
+Python default. Vis rejects parameter aliases, positional-only parameters, and variadic parameters
+in this mode.
 
 Keep record classes and their annotations in Python. Vis checks the result data against `result`
 and keeps the record that a caller receives.

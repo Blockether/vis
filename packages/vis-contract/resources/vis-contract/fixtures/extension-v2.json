@@ -14,7 +14,8 @@
         {
           "name": "value",
           "type": "string",
-          "required": true
+          "required": true,
+          "keyword_only": true
         }
       ],
       "result": {
@@ -40,6 +41,7 @@
               "name": "punctuation",
               "type": "string",
               "required": false,
+              "keyword_only": true,
               "aliases": [
                 "mark"
               ],

@@ -261,6 +261,10 @@
           ]
         },
         "required": {"type": "boolean"},
+        "keyword_only": {
+          "type": "boolean",
+          "description": "If true, Python callers pass this parameter by name. Babashka uses the required field to select positional arguments and options."
+        },
         "default": {},
         "aliases": {
           "type": "array",

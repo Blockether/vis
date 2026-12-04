@@ -714,9 +714,10 @@ def render_types(gateway, documents):
                 if status.startswith("2") and "schema" in variant:
                     renderer.named(variant["schema"])
     renderer.named("client_call_result")
+    renderer.named("parameter", "extension.json")
     head = (
-        '"""Generated gateway wire types. Do not edit.\n\n'
-        "These types come from `vis-contract/schema/gateway.json`.\n"
+        '"""Generated wire types. Do not edit.\n\n'
+        "These types come from the schemas in `vis-contract/schema/`.\n"
         "Run `python tests/test_contracts.py` in `packages/vis-agent` to\n"
         'write this file again.\n"""\n\n'
         "from __future__ import annotations\n\n"

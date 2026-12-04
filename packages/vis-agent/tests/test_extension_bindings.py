@@ -116,7 +116,7 @@ def test_binding_parity(message, functions):
     [
         (lambda b, a=1: None, "expected parameter"),
         (lambda a, /, b=1: None, "positional-or-keyword"),
-        (lambda a, *, b=1: None, "positional-or-keyword"),
+        (lambda a, *, b=1: None, "parameter 'b' must be positional-or-keyword"),
         (lambda a, *b: None, "positional-or-keyword"),
         (lambda a, **b: None, "positional-or-keyword"),
         (lambda a, b: None, "requiredness"),
@@ -139,6 +139,69 @@ def test_signature_parity(fn, diagnostic):
     ext = Extension(declaration=data)
     with pytest.raises(TypeError, match=f"echo.*{diagnostic}"):
         ext.tool(name="echo")(fn)
+
+
+def test_keyword_only_parameters_keep_their_kind_in_help_and_bindings():
+    data = descriptor(
+        tools=[
+            tool(
+                parameters=[
+                    {
+                        "name": "text",
+                        "type": "string",
+                        "required": True,
+                        "keyword_only": False,
+                    },
+                    {
+                        "name": "end",
+                        "type": "string",
+                        "required": False,
+                        "default": "!",
+                        "keyword_only": True,
+                    },
+                    {
+                        "name": "prefix",
+                        "type": "string",
+                        "required": True,
+                        "keyword_only": True,
+                    },
+                ]
+            )
+        ]
+    )
+    ext = Extension(declaration=data)
+
+    with pytest.raises(TypeError, match="echo.*parameter 'end' must be keyword-only"):
+        ext.tool(name="echo")(lambda text, end="!", *, prefix: text)
+
+    @ext.tool
+    def echo(text, *, end="!", prefix):
+        return prefix + text + end
+
+    cat = Catalog(ext)
+    assert cat.help("echo").text.startswith(
+        "echo(text: str, *, end: str = '!', prefix: str) -> str"
+    )
+    assert [row.kind for row in cat.spec("echo").parameters] == [
+        "positional_or_keyword",
+        "keyword_only",
+        "keyword_only",
+    ]
+    _, callbacks = ext._declaration()
+    run = next(iter(callbacks.values()))
+    assert run("Ada", prefix="Hi ") == "Hi Ada!"
+
+
+def test_legacy_declaration_projects_keyword_only_parameters():
+    ext = Extension("legacy", description="Keep named parameters.")
+
+    @ext.tool
+    def echo(text: str, *, prefix: str, end: str = "!") -> str:
+        """Return the greeting."""
+        return prefix + text + end
+
+    rows = ext.to_declaration()["tools"][0]["parameters"]
+    assert [row.get("keyword_only") for row in rows] == [None, True, True]
 
 
 def test_groups_resolve_only_declared_paths_and_keep_descriptors():

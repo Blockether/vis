@@ -29,6 +29,8 @@
 
         (expect (document/valid? "extension" fixture))
         (expect (document/valid? "extension" python-only))
+        (expect (not (document/valid? "extension"
+                                      (assoc-in fixture ["tools" 0 "parameters" 0 "keyword_only"] "yes"))))
         (expect (= fixture
                    (babashka/read-file!
                      (io/file "test/resources/extensions/babashka-v2/babashka/extension.bb"))))))

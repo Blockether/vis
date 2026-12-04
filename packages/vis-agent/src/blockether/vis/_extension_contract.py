@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 import json
+from hashlib import sha256
 from os import fspath
 from typing import Any
 
 from ._records import encode_declaration
-
 
 _PROVIDER_FIELDS = ("id", "label", "preset", "is_managed")
 _SCALAR_TYPES = {
@@ -64,6 +63,7 @@ def project(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
                     "name": p["name"],
                     "type": _type_summary(p["type"]),
                     "required": p["required"],
+                    **({"keyword_only": True} if p["kind"] == "keyword_only" else {}),
                 }
                 for p in signature["parameters"]
             ],

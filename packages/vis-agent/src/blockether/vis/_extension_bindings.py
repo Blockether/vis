@@ -6,7 +6,14 @@ import json
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from hashlib import sha256
-from inspect import Parameter, Signature, getattr_static, isfunction, unwrap
+from inspect import (
+    Parameter,
+    Signature,
+    _ParameterKind,
+    getattr_static,
+    isfunction,
+    unwrap,
+)
 from keyword import iskeyword
 from typing import Any
 
@@ -133,6 +140,7 @@ def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
         default = _default_source(p.get("default")) if not required else None
         if not required and default is None:
             raise ValueError(f"Tool {name!r}: unsupported default for {key!r}")
+        kind = _parameter_kind(p)
         value_type = _type({"type": p["type"]}, defs)
         if "doc" in p:
             value_type["description"] = p["doc"]
@@ -140,7 +148,7 @@ def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
             {
                 "name": key,
                 "type": value_type,
-                "kind": "positional_or_keyword",
+                "kind": kind.name.lower(),
                 "required": required,
                 "has_default": not required,
                 "default_is_none": default == "None",
@@ -150,7 +158,7 @@ def _contract(row: JSON, name: str, defs: Mapping[str, Any]) -> JSON:
         signature.append(
             Parameter(
                 key,
-                Parameter.POSITIONAL_OR_KEYWORD,
+                kind,
                 default=Parameter.empty if required else _SignatureSource(default),
                 annotation=_SignatureSource(_contract_type_source(value_type)),
             )
@@ -196,6 +204,14 @@ def _json_default_matches(actual: Any, expected: Any) -> bool:
     return actual == expected
 
 
+def _parameter_kind(row: JSON) -> _ParameterKind:
+    return (
+        Parameter.KEYWORD_ONLY
+        if row.get("keyword_only")
+        else Parameter.POSITIONAL_OR_KEYWORD
+    )
+
+
 def _check_signature(name: str, fn: Callable[..., Any], rows: list[JSON]) -> None:
     try:
         actual = tuple(_inert_signature(fn).parameters.values())
@@ -208,10 +224,10 @@ def _check_signature(name: str, fn: Callable[..., Any], rows: list[JSON]) -> Non
             f"Tool {name!r}: signature does not match the declared parameter count"
         )
     for item, row in zip(actual, rows, strict=True):
-        if item.kind != Parameter.POSITIONAL_OR_KEYWORD:
-            raise TypeError(
-                f"Tool {name!r}: parameter {item.name!r} must be positional-or-keyword"
-            )
+        expected = _parameter_kind(row)
+        if item.kind != expected:
+            kind = expected.name.lower().replace("_", "-")
+            raise TypeError(f"Tool {name!r}: parameter {item.name!r} must be {kind}")
         if item.name != row["name"]:
             raise TypeError(
                 f"Tool {name!r}: expected parameter {row['name']!r}, found {item.name!r}"

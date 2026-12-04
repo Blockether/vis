@@ -166,7 +166,13 @@ test('cards show the repository name and badge, then owner and version, then sta
 test('the Center accepts the shared v2 fixture and rejects its invalid variants', () => {
   const fixtures = '../../packages/vis-contract/resources/vis-contract/fixtures/';
   const valid = readFileSync(fixtures + 'extension-v2.json', 'utf8');
-  expect(extensionContract(valid).implementations.babashka.entry).toBe('babashka/extension.bb');
+  const descriptor = extensionContract(valid);
+  expect(descriptor.implementations.babashka.entry).toBe('babashka/extension.bb');
+  expect(descriptor.tools[0].parameters[0]).toMatchObject({ required: true, keyword_only: true });
+  expect(descriptor.groups[0].methods[0].parameters[1]).toMatchObject({ required: false, keyword_only: true });
+  const wrongKind = JSON.parse(valid);
+  wrongKind.tools[0].parameters[0].keyword_only = 'yes';
+  expect(() => extensionContract(JSON.stringify(wrongKind))).toThrow('Invalid vis-extension.json');
   const runtime = readFileSync(fixtures + 'extension-declaration.json', 'utf8');
   expect(() => extensionContract(runtime)).toThrow('a package cannot select its active runtime');
   const invalid = JSON.parse(readFileSync(fixtures + 'extension-v2-invalid.json', 'utf8'));

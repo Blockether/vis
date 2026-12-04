@@ -1,6 +1,6 @@
-"""Generated gateway wire types. Do not edit.
+"""Generated wire types. Do not edit.
 
-These types come from `vis-contract/schema/gateway.json`.
+These types come from the schemas in `vis-contract/schema/`.
 Run `python tests/test_contracts.py` in `packages/vis-agent` to
 write this file again.
 """
@@ -4662,6 +4662,30 @@ class ClientCallResultVariant2(TypedDict):
 
 
 ClientCallResult: TypeAlias = ClientCallResultVariant1 | ClientCallResultVariant2
+
+
+ExtensionJsonType: TypeAlias = Literal[
+    "null",
+    "boolean",
+    "integer",
+    "number",
+    "string",
+    "array",
+    "object",
+]
+
+
+ExtensionIdentifier: TypeAlias = str
+
+
+class ExtensionParameter(TypedDict):
+    name: CommonNonBlankString
+    type: ExtensionJsonType | list[ExtensionJsonType]
+    required: bool
+    keyword_only: NotRequired[bool]
+    default: NotRequired[JSONValue]
+    aliases: NotRequired[list[ExtensionIdentifier]]
+    doc: NotRequired[str]
 
 
 class BlockActivityData(TypedDict):

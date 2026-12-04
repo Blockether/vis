@@ -2822,6 +2822,22 @@ def respond(value: str) -> Reply:
                    (get-in (first (extension/ext-symbols (registered "vis-bind-fixture")))
                            [:ext.symbol/contract "description"]))))))
   (it
+    "calls a version 2 tool with a required keyword-only argument"
+    (let [manifest (assoc-in (binding-descriptor "Return a value." "respond")
+                             ["tools" 0 "parameters" 0 "keyword_only"]
+                             true)
+          source (str/replace bind-fixture-source "def respond(value:" "def respond(*, value:")]
+      (with-fresh-loaded
+        {"extension.py" source "vis-extension.json" (json-text manifest)}
+        (fn [loaded _]
+          (expect (= 0 (:failed loaded)) (pr-str (pyx/load-failures)))
+          (let [echo (symbol-fn (registered "vis-bind-fixture") 'echo)
+                kwargs (with-meta {"value" "Ada"}
+                         {:com.blockether.vis.internal.python.host/keyword-arguments true})]
+            (expect (= "Ada"
+                       (get-in (:result (echo kwargs))
+                               ["__vis_attrs__" "items" 0 "__vis_attrs__" "value"]))))))))
+  (it
     "rejects missing, duplicate, unknown and mismatched Python bindings"
     (doseq
       [[source diagnostic]
