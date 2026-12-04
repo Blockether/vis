@@ -5,7 +5,7 @@
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.sandbox.policy :as policy]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [lazytest.core :refer [defdescribe expect it]])
+            [lazytest.core :refer [defdescribe expect it throws?]])
   (:import [java.io File]
            [java.nio.file FileVisitOption Files Path]))
 
@@ -855,3 +855,69 @@
            (finally (with-open [paths (Files/walk home (make-array FileVisitOption 0))]
                       (doseq [^Path path (reverse (iterator-seq (.iterator paths)))]
                         (Files/deleteIfExists path))))))))
+
+(defdescribe deny-walk-cache-test
+  (it "evicts old results by entry count and retained path length"
+      (let [seen (atom {})
+            a {:deny-read ["/cache/a*"]}
+            b {:deny-read ["/cache/b*"]}
+            large {:deny-read ["/cache/large*"]}]
+        (with-redefs [policy/os-binds-deny-paths? (constantly true)
+                      policy/deny-walks (atom {:pending {} :completed {}})
+                      policy/deny-walk-max-entries 1
+                      policy/deny-walk-max-chars 1024
+                      policy/deny-walk-refresh-nanos Long/MAX_VALUE
+                      policy/expand-deny-lists (fn [lists _ _]
+                                                 (swap! seen update lists (fnil inc 0))
+                                                 {:deny-read [(if (= large lists)
+                                                                (.repeat "a" 2048)
+                                                                (first (:deny-read lists)))]})]
+          (doseq [lists [a a b a large large a]]
+            (expect (seq (:deny-read (policy/jail-deny-paths lists)))))
+          (expect (= {a 2 b 1 large 2} @seen)))))
+  (it "shares a pending walk across evictions and retries a failed walk"
+      (let [seen (atom {})
+            denied {:deny-read ["/cache/denied*"]}
+            retry {:deny-write ["/cache/retry*"]}
+            release (promise)
+            result {:deny-read ["/cache/denied-file"]}]
+        (with-redefs [policy/os-binds-deny-paths? (constantly true)
+                      policy/deny-walks (atom {:pending {} :completed {}})
+                      policy/deny-walk-max-entries 1
+                      policy/deny-walk-refresh-nanos Long/MAX_VALUE
+                      policy/expand-deny-lists
+                      (fn [lists _ _]
+                        (let [attempt (get (swap! seen update lists (fnil inc 0)) lists)]
+                          (cond (= denied lists) (deref release 5000 ::timeout)
+                                (and (= retry lists) (= 1 attempt)) (throw (ex-info "walk failed" {}))
+                                :else lists)))]
+          (let [pending (:pending (#'policy/deny-walk! denied))]
+            (try
+              (expect (throws? java.util.concurrent.ExecutionException #(policy/jail-deny-paths retry)))
+              (expect (= retry (policy/jail-deny-paths retry)))
+              (doseq [i (range 3)]
+                (let [other {:deny-read [(str "/cache/other-" i "*")]}]
+                  (expect (= other (policy/jail-deny-paths other)))))
+              (expect (identical? pending (:pending (#'policy/deny-walk! denied))))
+              (finally (deliver release result)))
+            (expect (= result @pending (policy/jail-deny-paths denied)))
+            (expect (= 1 (get @seen denied)))
+            (expect (= 2 (get @seen retry)))))))
+  (it "uses a cached deny result during refresh and then uses the new result"
+      (let [rules {:deny-read ["/cache/secret*"]}
+            original {:deny-read ["/cache/secret1"]}
+            refreshed {:deny-read ["/cache/secret1" "/cache/secret2"]}
+            release (promise)
+            calls (atom 0)]
+        (with-redefs [policy/os-binds-deny-paths? (constantly true)
+                      policy/deny-walks (atom {:pending {} :completed {}})
+                      policy/deny-walk-refresh-nanos 0
+                      policy/expand-deny-lists
+                      (fn [_ _ _] (if (= 1 (swap! calls inc)) original (deref release 5000 ::timeout)))]
+          (expect (= original (policy/jail-deny-paths rules)))
+          (let [pending (:pending (#'policy/deny-walk! rules))]
+            (try (expect (= original (policy/jail-deny-paths rules)))
+                 (finally (deliver release refreshed)))
+            (expect (= refreshed @pending)))
+          (with-redefs [policy/deny-walk-refresh-nanos Long/MAX_VALUE]
+            (expect (= refreshed (policy/jail-deny-paths rules))))))))

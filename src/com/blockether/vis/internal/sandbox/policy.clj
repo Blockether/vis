@@ -259,36 +259,69 @@
   "A shared deny walk older than this starts a new one in the background."
   (* 5 1000 1000 1000))
 
-;; Shared deny walks, by deny lists: {lists {:paths … :started nanos :pending future}}.
-(defonce ^:private deny-walks (atom {}))
+(def ^:private deny-walk-max-entries 32)
+(def ^:private deny-walk-max-chars 1048576)
+(def ^:private deny-walk-idle-nanos (* 60 1000 1000 1000))
+
+;; Keep running walks until they finish. Only completed results count against the cache budget.
+(defonce ^:private deny-walks (atom {:pending {} :completed {}}))
+
+(defn- trim-deny-walks
+  [entries ^long now]
+  (loop [remaining (seq (sort-by (fn [[_ entry]] (- now (long (:used entry)))) entries))
+         kept (transient {})
+         chars 0]
+    (if-let [[key entry] (first remaining)]
+      (let [total (+ chars (long (:chars entry)))]
+        (cond (or (>= (count kept) (long deny-walk-max-entries))
+                  (>= (- now (long (:used entry))) (long deny-walk-idle-nanos))) (persistent! kept)
+              (> total (long deny-walk-max-chars)) (recur (next remaining) kept chars)
+              :else (recur (next remaining) (assoc! kept key entry) total)))
+      (persistent! kept))))
+
+(defn- finish-deny-walk!
+  [key entry]
+  (locking deny-walks
+    (let [now (System/nanoTime)]
+      (swap! deny-walks (fn [{:keys [pending completed]}]
+                          {:pending (dissoc pending key)
+                           :completed (trim-deny-walks
+                                        (if entry (assoc completed key (assoc entry :used now)) completed)
+                                        now)})))))
+
+(defn- start-deny-walk
+  [[lists base home :as key] started]
+  (future (try (let [paths (expand-deny-lists lists base home)]
+                 (finish-deny-walk! key {:paths paths
+                                         :started started
+                                         :chars (+ (util/string-chars key)
+                                                   (util/string-chars paths))})
+                 paths)
+               (catch Throwable t
+                 (finish-deny-walk! key nil)
+                 (throw t)))))
 
 (defn- deny-walk!
-  "The shared walk entry of `lists`. Start a background walk when none runs and the last
-   one started more than [[deny-walk-refresh-nanos]] ago."
+  "Return the shared walk for these rules and roots. Refresh an old result in the background."
   [lists]
-  (locking deny-walks
-    (let [{:keys [pending started] :as entry} (get @deny-walks lists)]
-      (if (or pending
-              (and started (< (- (System/nanoTime) (long started)) (long deny-walk-refresh-nanos))))
-        entry
-        (let [now (System/nanoTime)
-              walk (future (try (let [paths (expand-deny-lists lists
-                                                               (System/getProperty "user.dir")
-                                                               (System/getProperty "user.home"))]
-                                  (locking deny-walks
-                                    (swap! deny-walks assoc lists {:paths paths :started now}))
-                                  paths)
-                                (catch Throwable t
-                                  (locking deny-walks
-                                    (swap! deny-walks update lists dissoc :pending))
-                                  (throw t))))]
-
-          (get (swap! deny-walks assoc-in [lists :pending] walk) lists))))))
+  (let [key [lists (System/getProperty "user.dir") (System/getProperty "user.home")]]
+    (locking deny-walks
+      (let [{:keys [pending completed]} @deny-walks
+            now (System/nanoTime)
+            {:keys [started used] :as cached} (get completed key)
+            entry (when (and used (< (- now (long used)) (long deny-walk-idle-nanos)))
+                    (assoc cached :used now))
+            fresh? (and entry (< (- now (long started)) (long deny-walk-refresh-nanos)))
+            walk (or (get pending key) (when-not fresh? (start-deny-walk key now)))]
+        (reset! deny-walks {:pending (cond-> pending walk (assoc key walk))
+                            :completed (if entry (assoc completed key entry) (dissoc completed key))})
+        (cond-> entry walk (assoc :pending walk))))))
 
 (defn jail-deny-paths
   "Concrete paths for each list of `lists`, `{key [pattern …]}`, when the OS jail of this
    host denies only concrete paths, else nil. Sessions with the same rules share one walk. A
-   walk older than 5 s is renewed in the background, so only the first call waits (#396)."
+   walk older than 5 s is renewed in the background. If there is no cached result, the
+   caller waits for the walk (#396)."
   [lists]
   (when (and (os-binds-deny-paths?) (some glob? (mapcat val lists)))
     (let [{:keys [paths pending]} (deny-walk! lists)]
