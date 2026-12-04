@@ -3,6 +3,7 @@
    line, and one regular expression over names and page outlines."
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.docs.corpus :as dc]
+            [com.blockether.vis.internal.extension.manifest :as docs-manifest]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [lazytest.core :refer [defdescribe expect it throws?]]))
 
@@ -238,6 +239,35 @@ Whole skill body."}
             (dc/forget-records!)
             (#'dc/skill-entries)
             (expect (= 2 @builds)))))))
+
+(defdescribe
+  in-flight-read-test
+  "A `/reload` that lands while a corpus read is in flight must WIN. The read keeps its
+   own answer for its own caller, but it stores nothing: the revision it captured is no
+   longer the current one, so caching under it put the text the reload dropped straight
+   back in front of the next ask — a reload could not be observed at all."
+  (it "does not store a read that a forget-records! overtook"
+      (let [source (atom [[{:name "probe-call" :kind "function" :text "Old contract."}]])
+            reads (atom 0)
+            text-of (fn [] (some #(when (= "probe-call" (:name %)) (:text %)) (dc/entries)))]
+        (dc/forget-records!)
+        (try
+          (with-redefs-fn {#'docs-manifest/apropos-resource-paths (constantly ["probe-resource"])
+
+                           #'docs-manifest/read-apropos-resources
+                           (fn []
+                             (let [read-no (swap! reads inc)
+                                   stale @source]
+                               (when (= 1 read-no)
+                                 ;; The reload lands NOW, with this read already in flight.
+                                 (reset! source
+                                         [[{:name "probe-call" :kind "function" :text "New contract."}]])
+                                 (dc/forget-records!))
+                               stale))}
+            (fn []
+              (expect (= "Old contract." (text-of)))
+              (expect (= "New contract." (text-of)))))
+          (finally (dc/forget-records!))))))
 
 (defdescribe
   revision-test

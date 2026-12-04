@@ -241,12 +241,15 @@
    sections. Rendered once per corpus revision: a page edited and re-read by
    `/reload` shows on the next request instead of at the next restart."
   []
-  (let [revision (doc-corpus/revision)
+  (let [started-at (doc-corpus/revision)
         cached @rendered]
-    (if (and cached (= revision (:revision cached)))
+    (if (and cached (= started-at (:revision cached)))
       (:site cached)
       (let [site (collect*)]
-        (reset! rendered {:revision revision :site site})
+        ;; A `/reload` that landed while this render ran already dropped the read the
+        ;; pages came from: serve this request, store nothing under a stale revision.
+        (when (= started-at (doc-corpus/revision))
+          (reset! rendered {:revision started-at :site site}))
         site))))
 
 ;; theme (VIS palette) — enterprise docs layout
@@ -429,16 +432,21 @@
 
 (def ^:private search-json
   "The whole manual as one JSON document per serving `mode` — only the result
-   hrefs differ. Kept per corpus revision in ONE entry: the corpus cannot change under
-   a running process, so each mode is rendered once until `/reload` re-reads it."
-  (let [memo (atom {})]
+   hrefs differ. Kept per corpus revision, one entry PER MODE: the corpus cannot change
+   under a running process, so each mode is rendered once until `/reload` re-reads it,
+   and a live request between two static writes does not throw the static answer away."
+  (let [memo (atom nil)]
     (fn [mode]
       (let [revision (doc-corpus/revision)
-            k [revision mode]]
-        (or (get @memo k)
-            (let [body (json/write-json-str {"pages" (search-entries (collect) mode)})]
-              (reset! memo {k body})
-              body))))))
+            cached @memo]
+        (if (and cached (= revision (:revision cached)))
+          (or (get-in cached [:bodies mode])
+              (let [body (json/write-json-str {"pages" (search-entries (collect) mode)})]
+                (swap! memo update :bodies assoc mode body)
+                body))
+          (let [body (json/write-json-str {"pages" (search-entries (collect) mode)})]
+            (swap! memo (constantly {:revision revision :bodies {mode body}}))
+            body))))))
 
 (def ^:private prism-js (delay (slurp (io/resource "vis-transcript/prism.min.js"))))
 

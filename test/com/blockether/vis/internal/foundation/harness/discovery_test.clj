@@ -500,7 +500,33 @@
             (binding [extension/*current-environment* {}]
               (expect (= ["a" "b" "c"] (mapv :name (d/skills))))
               ;; One read per registered extension, not per skill.
-              (expect (= 2 @modes))))))))
+              (expect (= 2 @modes)))))))
+  (it "reads no extension mode for a list of skills that all carry their own switch"
+      (let [modes (atom 0)]
+        (with-redefs-fn {#'d/ensure! (fn [] {:skills [{:name "local-a" :description "A." :body "Body."}
+                                                      {:name "local-b" :description "B." :body "Body."}]})
+                         #'extension/registered-extensions (fn [] [{:ext/name "vis-ext"}])
+                         #'scoped/engine-mode (fn [& _] (swap! modes inc) "auto")}
+          (fn []
+            (binding [extension/*current-environment* {}]
+              (expect (= ["local-a" "local-b"] (mapv :name (d/skills))))
+              ;; Nothing follows a package, so nothing scans the registry.
+              (expect (= 0 @modes)))))))
+  (it "reads the registry only as far as ONE packaged skill's own extension"
+      (let [modes (atom 0)
+            registry [{:ext/name "other-a"} {:ext/name "vis-ext"} {:ext/name "other-b"}]]
+        (with-redefs-fn {#'extension/registered-extensions (fn [] registry)
+                         #'scoped/engine-mode (fn [& _] (swap! modes inc) "auto")}
+          (fn []
+            (binding [extension/*current-environment* {}]
+              (expect (d/skill-enabled? {} {:name "solo"
+                                            :description "Packaged."
+                                            :body "Body."
+                                            :settings? false
+                                            :tool :vis-package
+                                            :package {:name "vis-ext"}}))
+              ;; Stops at its owner: ONE read, not one per registered extension.
+              (expect (= 1 @modes))))))))
 
 (defdescribe config-source-skill-test
              (it "maps a skill file to its configuration tier"

@@ -204,6 +204,18 @@
   ;; same maps until a `SKILL.md` changes, and two equal sets build equal entries.
   (atom nil))
 
+(defonce ^:private invalidation
+  ;; How many times the corpus was told that its sources changed. `pages` of the docs
+  ;; site and every derived cache read this instead of a `generation` of their own.
+  (atom 0))
+
+(defn revision
+  "How many times the corpus was told to read its sources again. A reader that keeps
+   a rendering of the corpus — the docs site — keys that rendering on this, so
+   `/reload` reaches the site as well as `doc`."
+  []
+  @invalidation)
+
 (defn- manifest-records
   "Every static record the manifest names, in manifest order and already whole:
    checked against `:vis.doc/record` and carrying its `:text`.
@@ -211,21 +223,27 @@
    Read on the FIRST ask, then cached: a distribution's documents cannot change under
    a running process, so the resources stay resources and nothing is baked into a
    native image. `forget-records!` is how an edited page becomes visible in a
-   development JVM."
+   development JVM.
+
+   A read that was already in flight when `forget-records!` ran keeps its answer for
+   its own caller but STORES nothing: the revision it captured is no longer the
+   current one, and caching under it would put the text the reload dropped back in
+   front of the next ask."
   []
   (or @cached-records
-      (reset! cached-records (into []
-                                   (comp (mapcat (fn [[resource value]]
-                                                   (map #(checked-record resource %) value)))
-                                         (map resolved-record))
-                                   (map vector
-                                        (manifest/apropos-resource-paths)
-                                        (manifest/read-apropos-resources))))))
+      (let [started-at
+            (revision)
 
-(defonce ^:private invalidation
-  ;; How many times the corpus was told that its sources changed. `pages` of the docs
-  ;; site and every derived cache read this instead of a `generation` of their own.
-  (atom 0))
+            records
+            (into []
+                  (comp (mapcat (fn [[resource value]]
+                                  (map #(checked-record resource %) value)))
+                        (map resolved-record))
+                  (map vector
+                       (manifest/apropos-resource-paths)
+                       (manifest/read-apropos-resources)))]
+        (when (= started-at (revision)) (reset! cached-records records))
+        records)))
 
 (defn forget-records!
   "Drop the cached read so the next ask reaches for the resources again — what
@@ -237,13 +255,6 @@
   (reset! skill-cache nil)
   (swap! invalidation inc)
   nil)
-
-(defn revision
-  "How many times the corpus was told to read its sources again. A reader that keeps
-   a rendering of the corpus — the docs site — keys that rendering on this, so
-   `/reload` reaches the site as well as `doc`."
-  []
-  @invalidation)
 
 (defn- skill-entries*
   [skills]
@@ -283,14 +294,22 @@
 
    Built ONCE per discovered set: the parse is already cached, so the only work left
    here is joining every body into its entry text, which `skill-entries*` drops when
-   discovery answers the same value again."
+   discovery answers the same value again. Like [[manifest-records]], a read that
+   spans a `forget-records!` stores nothing."
   []
-  (let [skills (discovery/skills)
-        cached @skill-cache]
+  (let [started-at
+        (revision)
+
+        skills
+        (discovery/skills)
+
+        cached
+        @skill-cache]
     (if (and cached (= skills (:skills cached)))
       (:entries cached)
       (let [entries (skill-entries* skills)]
-        (reset! skill-cache {:skills skills :entries entries})
+        (when (= started-at (revision))
+          (reset! skill-cache {:skills skills :entries entries}))
         entries))))
 
 (register-source! :manifest-apropos #'manifest-records)

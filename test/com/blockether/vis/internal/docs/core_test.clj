@@ -474,6 +474,38 @@
         (say "links to " frag " on this page, which is not a heading here")))))
 
 (defdescribe
+  search-json-memo-test
+  "The search index of the manual is one JSON document per serving `mode` — only the
+   result hrefs differ — and it was kept in ONE slot, so a live request between two
+   static writes threw the static answer away and the next static page rebuilt all of
+   it. One entry per mode for the current corpus revision."
+  (it "answers each mode from its own entry, and rebuilds only on a reload"
+      (let [search-json (deref #'docs/search-json)
+            real (deref #'docs/search-entries)
+            builds (atom 0)]
+        (doc-corpus/forget-records!)
+        (try
+          (with-redefs-fn {#'docs/search-entries (fn [site mode]
+                                                   (swap! builds inc)
+                                                   (real site mode))}
+            (fn []
+              (let [live (search-json :live)]
+                (expect (string? live))
+                (expect (= 1 @builds))
+                (search-json :static)
+                (expect (= 2 @builds))
+                ;; Alternating modes: both answers are already there.
+                (expect (= live (search-json :live)))
+                (expect (= 2 @builds))
+                (search-json :static)
+                (expect (= 2 @builds)))
+              ;; A reload re-reads the corpus, so both modes are built again.
+              (doc-corpus/forget-records!)
+              (search-json :live)
+              (expect (= 3 @builds))))
+          (finally (doc-corpus/forget-records!))))))
+
+(defdescribe
   docs-page-canon-test
   "One canonical page shape, so the pages read as ONE manual instead of sixteen
    documents: the contract is stated in the `docs` ns docstring and checked here."

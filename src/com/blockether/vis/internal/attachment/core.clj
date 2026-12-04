@@ -1425,13 +1425,18 @@
   (atom {}))
 
 (defn- content-digest
-  "The digest of the bytes `payload` carries, kept per STORE ROW. Only `:id` names a
-   row for certain: it is minted once when the row is written and never reused, while
-   a path names a file that a later turn can replace. A payload with no id — an inline
-   upload, or a file the initial request scanned — is hashed every time, exactly as
-   before."
-  ^String [{:keys [id size] :as _attachment} ^String payload]
-  (if id
+  "The digest of the bytes `payload` carries, kept per STORE ROW — a row whose bytes
+   live in the database, where `:id` plus `:size` names them and nothing rewrites them
+   under the same id and length.
+
+   A row that carries a `:storage-uri` is NOT such a row: its bytes were fetched from
+   an external backend just now, and a backend can hand back different bytes under the
+   same handle and length (a file rewritten in place, an object overwritten). A digest
+   remembered from an earlier turn would then send those earlier bytes, so such a row —
+   and a payload with no id at all, an inline upload or a file the initial request
+   scanned — is hashed every time, exactly as before."
+  ^String [{:keys [id size storage-uri] :as _attachment} ^String payload]
+  (if (and id (nil? storage-uri))
     (util/cached digest-cache
                  512
                  [id size]

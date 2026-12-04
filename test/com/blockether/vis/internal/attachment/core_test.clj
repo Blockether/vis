@@ -9,6 +9,7 @@
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.fixtures :as fixtures]
             [com.blockether.vis.internal.attachment.image-convert :as image-convert]
+            [com.blockether.vis.internal.attachment.storage :as storage]
             [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [defdescribe describe expect it]])
   (:import [java.awt.image BufferedImage]
@@ -1258,6 +1259,51 @@
             (attachments/wire-image (dissoc row :id))
             (attachments/wire-image (dissoc row :id))
             (expect (= 5 @calls)))))))
+
+(defdescribe
+  external-storage-digest-test
+  "A row that carries a `:storage-uri` was fetched from a backend just now, and a
+   backend can hand back DIFFERENT bytes under the same handle and length: a file
+   rewritten in place, an object overwritten. A digest remembered from an earlier turn
+   would then hand the send gate the earlier bytes — and the gate would replay the
+   cached verdict for them."
+  (it "hashes bytes fetched from external storage on every send"
+      (let [dir (Files/createTempDirectory "vis-ext-digest" (make-array java.nio.file.attribute.FileAttribute 0))
+            backend (storage/file-backend {:dir (str dir) :id :digest-probe})
+            sha util/sha256
+            calls (atom 0)]
+        (storage/register-backend! backend)
+        (try
+          (let [uri
+                ((:storage/put-fn backend) {:bytes tiny-png-bytes :media-type "image/png"})
+
+                row
+                {:id "ext-row-1"
+                 :storage-uri uri
+                 :filename "ext.png"
+                 :media-type "image/png"
+                 :size (alength ^bytes tiny-png-bytes)}
+
+                ;; What the loop hands the gate: the row with its bytes hydrated.
+                replay
+                (fn [] (attachments/wire-image (storage/hydrate row)))]
+
+            (with-redefs-fn {#'util/sha256 (fn [^bytes b] (swap! calls inc) (sha b))}
+              (fn []
+                (expect (string? (:base64 (replay))))
+                (expect (string? (:base64 (replay))))
+                ;; Fetched bytes: hashed per send, never remembered.
+                (expect (= 2 @calls))
+                ;; The backend now serves same-length garbage under the same handle.
+                (let [path (java.nio.file.Path/of (subs uri (count "file://")) (make-array String 0))
+                      junk (byte-array (alength ^bytes tiny-png-bytes))]
+                  (Files/write path
+                               ^bytes junk
+                               ^"[Ljava.nio.file.OpenOption;" (make-array java.nio.file.OpenOption 0))
+                  (let [verdict (replay)]
+                    (expect (nil? (:base64 verdict)))
+                    (expect (string? (:reason verdict))))))))
+          (finally (storage/deregister-backend! :digest-probe))))))
 
 (defdescribe
   wire-images-test
