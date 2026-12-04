@@ -24,7 +24,7 @@
             [com.blockether.vis.internal.gateway.view :as gateway-view]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.loop.environment :as loop-env]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.internal.runtime.block-execution :as block-execution]
             [com.blockether.vis.internal.loop.router :as router]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.provider.service :as providers]
@@ -140,7 +140,7 @@
     ;; A sampling request of an MCP server gets its answer from the router of the loop.
     (sampling/install-model! #'router/llm-text!)
     (journal/set-relevant-sid-fn! #'state/session-known?)
-    (python-exec/set-history-owner-fn! #'journal/process-stamp)
+    (block-execution/set-history-owner-fn! #'journal/process-stamp)
     ;; Housekeeping keeps the files of a session whose turn runs in any process.
     (housekeeping/set-live-turn-id-fn! #'journal/live-turn-id)
     (journal/set-relevant-sids-fn! #'state/tracked-session-ids)

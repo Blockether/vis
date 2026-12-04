@@ -270,7 +270,7 @@
                     #'jail/live-jail (constantly nil)
                     #'python-exec/retire-python-context-once! (constantly nil)
                     #'env/renew-python-sandbox! (constantly nil)
-                    #'python-exec/run-with-timing (constantly {:timeout? true :error {:type :timeout}})
+                    #'python-exec/run-python-code (constantly {:timeout? true :error {:type :timeout}})
                     #'env/snapshot-guest-value (fn [sid expr] (swap! captures inc) ((capture "tainted") sid expr))}]
         (with-redefs-fn redefs #(expect (:timeout? (python-exec/execute-code environment "pass"))))
         (expect (zero? @captures))))

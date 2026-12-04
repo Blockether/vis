@@ -8,35 +8,23 @@
    under an older epoch is replaced unless the reload left its policy unchanged."
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.internal.activity.block :as activity-block]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as ctx-renderer]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
-            [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.host :as python-host]
+            [com.blockether.vis.internal.runtime.block-execution :as block-execution]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
-            [com.blockether.vis.internal.view.core :as view]
-            [com.blockether.vis.internal.view.materializer :as live]
             [taoensso.telemere :as tel]))
-
-(defonce ^:private history-owner-fn
-  ;; Slot: the gateway wiring sets the process stamp that owns durable Activity history.
-  (atom (constantly nil)))
-
-(defn set-history-owner-fn!
-  "Set the function that returns this process as owner of durable Activity history."
-  [f]
-  (reset! history-owner-fn f))
 
 (def ^:private BARE_STRING_RE #"^\s*\"[^\"]*\"\s*$")
 
@@ -281,29 +269,6 @@
 
 (def attachment-descriptor shim-attach/attachment-descriptor)
 
-(defn- envelope-with-settled-views
-  "Fold the semantic live views a Python block ABANDONED onto its envelope.
-
-   These are user-authored `vis.views.open` views, whose close verdict is a documented
-   model result. Their records ride as `:attachments`, while the picture they ended
-   on is appended to stdout because the interrupted block never returned that result
-   itself."
-  [envelope swept]
-  (if-not swept
-    envelope
-    (let [document (str/join "\n\n"
-                             (mapv (fn [verdict]
-                                     (live/->markdown (:view verdict) {:result verdict}))
-                                   (:verdicts swept)))]
-      (cond-> envelope
-        (seq (:attachments swept))
-        (update :attachments (fnil into []) (:attachments swept))
-
-        (not (str/blank? document))
-        (update :stdout
-                (fn [printed]
-                  (if (str/blank? (str printed)) document (str printed "\n\n" document))))))))
-
 (defn- envelope-with-task-notices
   [envelope]
   (let [ended (for [{:keys [id name]} (:task-ended-notices envelope)]
@@ -317,36 +282,6 @@
     (cond-> (dissoc envelope :task-ended-notices :task-detach-notices)
       (or (seq ended) (seq detached))
       (update :stdout #(str/join "\n" (concat ended (when-not (str/blank? %) [%]) detached))))))
-
-(defn- envelope-with-human-stops
-  "Append one host line to stdout for each live view that a person stopped in this block.
-   The stop and its note go to the extension that drove the view, and the block's own
-   prints can drop them. This line makes sure that the model reads them."
-  [envelope stops]
-  (if-not (seq stops)
-    envelope
-    (let [notice (str/join "\n" (mapv #(str "[Vis] " (view/human-stop-text %)) stops))]
-      (update envelope
-              :stdout
-              (fn [printed]
-                (if (str/blank? (str printed)) notice (str printed "\n\n" notice)))))))
-
-(defn- activity-store
-  "Durable Activity history for a block that belongs to a saved conversation."
-  [env]
-  (let [db
-        (:db-info env)
-
-        sid
-        (:session-id env)]
-
-    (when (and db sid)
-      (let [history-id (str (random-uuid))
-            owner (@history-owner-fn)]
-        {:history-id history-id
-         :apply! #(persistance/db-activity-apply! db sid history-id (assoc % :history-owner owner))
-         :settle! #(persistance/db-activity-settle! db history-id %1 %2 %3)
-         :page #(persistance/db-activity-page db sid history-id {})}))))
 
 (def ^:private BUSY_NOTICE_MS
   "Time that a block computes with its wall running before channels show it. A
@@ -518,309 +453,100 @@
         (deliver stopped true)
         (.join thread 1000)))))
 
-(defn- run-python-code
-  "Run an agent code block through the embedded Python sandbox. Wraps the
-   worker-future + cancellation + tool-event/render sinks + `*1`/`*e` recovery
-   stack around `env/run-python-block` (whole-block; tools fire in order through
-   their ProxyExecutable wrappers, which read the SAME dynamic sinks)."
-  [python-context code & {:keys [tool-event-fn env]}]
-  (let [thrown
-        (atom nil)
+(defn- evaluate
+  [python-context code env]
+  (let [guest-error?
+        (volatile! false)
 
-        activity-block
-        (activity-block/start! {:store (activity-store env)
-                                :on-snapshot (:activity/on-snapshot env)
-                                :on-late-snapshot (:activity/on-late-snapshot env)
-                                :on-event tool-event-fn})
+        result
+        (extension/invoke-operation
+          :py3
+          (dissoc env :tool-call/provider)
+          (fn [{:keys [code]}]
+            (vreset! guest-error? false)
+            (let [out (env/run-python-block python-context
+                                            code
+                                            {:form-cap (:form-cap env)
+                                             :origin (select-keys extension/*op-hook-context*
+                                                                  [:turn :iteration])
+                                             :block (::block env)})]
+              ;; Only the guest operation can confirm a completed reply.
+              (vreset! guest-error? (::env/guest-error? (meta out)))
+              (if (:error out)
+                (extension/failure {:result out :error (:error out)})
+                (extension/success {:result out}))))
+          [{:code code}]
+          :run-after?
+          #(not (or (cancellation/cancelled? (:cancel-token env)) (env/retired-context-error env))))
 
-        cancel-token
+        out
+        (or (:result result) {:forms [] :error (:error result)})]
+
+    (cond-> (assoc (envelope-with-task-notices out) :lru {})
+      @guest-error?
+      (assoc ::settled-guest-error? true))))
+
+(defn- timed-out
+  [python-context worker env timeout-ms]
+  (let [retired-before?
+        (some? (env/retired-context-error env))
+
+        _
+        (interrupt-block! python-context worker env :await-unwind? true)
+
+        retired?
+        (some? (env/retired-context-error env))
+
+        ;; Read the print buffer before renewal disposes it.
+        out
+        (unwound-stdout python-context worker)
+
+        token
         (:cancel-token env)
 
-        attachment-reader
-        (shim-attach/session-reader env)
+        restarted?
+        (and retired?
+             (not retired-before?)
+             (not (cancellation/cancelled? token))
+             (env/renew-python-sandbox! env (partial cancellation/when-live! token)))]
 
-        reinspection-sink
-        (atom [])
+    (cond-> {:lru {}
+             :timeout? true
+             :error (timeout-error timeout-ms
+                                   (cond restarted? :restarted
+                                         retired? :retired
+                                         (:python-sandbox-factory env) :discarded
+                                         :else :kept))}
+      out
+      (assoc :stdout out))))
+
+(defn- run-python-code
+  [python-context code & {:keys [tool-event-fn env]}]
+  (let [token
+        (:cancel-token env)
 
         timeout-ms
         (long (rt/eval-timeout-ms-for-code rt/*eval-timeout-ms* code))
 
-        ;; MOVABLE wall: an input View pause inside the block parks this clock
-        ;; instead of dying at it, and a live view LIFTS it entirely for as long
-        ;; as the human is watching (see rt/parkable-wall).
-        {eval-deadline :deadline eval-park :park eval-hold :hold}
-        (rt/parkable-wall (util/now-ms) timeout-ms)
+        error
+        #(python-op-error python-context % code token)]
 
-        ;; Host callbacks inherit this token. Only this block can abandon its views.
-        block-owner
-        (atom false)
-
-        ;; A view the block opened and never closed. Sweeping it is the run's last
-        ;; act, so a wall or a cancel cannot leave a pane painting a picture that
-        ;; will never move again. Never at the cost of the block's own answer.
-        ;; The close lands HERE, on the loop thread, because the guest is unwinding and
-        ;; can no longer reach the host — so the record a settled view files would go
-        ;; to the collector this block has already drained: a row listed nowhere, and
-        ;; the picture the human watched lost at the moment they stopped watching. The
-        ;; sweep carries a collector of its own and hands back both halves — the rows
-        ;; to store, and the verdict every view it closed ended on.
-        sweep-abandoned!
-        (fn [ending]
-          (let [sink (atom [])]
-            (try (when-let [verdicts (seq (binding [mpl-capture/*attachment-sink* sink]
-                                            (view/close-abandoned! block-owner ending)))]
-                   {:verdicts (vec verdicts) :attachments (mpl-capture/drain sink)})
-                 (catch Throwable t
-                   (tel/log! {:level :warn
-                              :id ::abandoned-live-sweep-failed
-                              :error t
-                              :msg "Could not close the live views this block abandoned"})
-                   nil))))
-
-        exec-future
-        (cancellation/worker-future
-          "vis-python-eval"
-          (fn []
-            (try
-              ;; THE session context, installed on the thread the guest actually runs
-              ;; on. A sandbox SHIM bridge (`ls`, `attach`, …) reads the AMBIENT
-              ;; context — only an extension SYMBOL installs its own around every
-              ;; call — and this worker future starts bare, so without this the
-              ;; block's shims ran session-less: `workspace/*filesystem-roots*` empty
-              ;; (`ls` refusing a bound extra filesystem root that `cat`/`grep` on the
-              ;; same path accept) and a nil environment reaching the `:fs/access`
-              ;; gate that is supposed to hide a tree from the listing too.
-              ;; #507: the provider of this tool call is bound for this block only. A
-              ;; callback that keeps the environment map runs later and must not see it.
-              (extension/with-context
-                {:env (dissoc env :tool-call/provider)}
-                (binding [extension/*tool-call-provider*
-                          (:tool-call/provider env)
-
-                          rt/*blocking-wall-park*
-                          eval-park
-
-                          rt/*blocking-wall-hold*
-                          eval-hold
-
-                          python-host/*hold-task-activity*
-                          (partial activity-block/hold! activity-block)
-
-                          extension/*tool-event-sink*
-                          (fn [event] (activity-block/record! activity-block task/*task* event))
-
-                          extension/*tool-event-context*
-                          (:context activity-block)
-
-                          extension/*activity-history-id*
-                          (:history-id activity-block)
-
-                          mpl-capture/*attachment-reader*
-                          attachment-reader
-
-                          mpl-capture/*attachment-reinspection-sink*
-                          reinspection-sink
-
-                          view/*block-owner*
-                          block-owner
-
-                          view/*task-view-home*
-                          (:task-view-home env)]
-
-                  ;; One persistent interpreter per session: globals (defs,
-                  ;; imports, vars) carry across calls/turns NATURALLY.
-                  (let [guest-error? (volatile! false)
-                        result
-                        (extension/invoke-operation
-                          :py3
-                          (dissoc env :tool-call/provider)
-                          (fn [{:keys [code]}]
-                            (vreset! guest-error? false)
-                            (let [out (env/run-python-block python-context
-                                                            code
-                                                            {:form-cap (:form-cap env)
-                                                              :origin (select-keys extension/*op-hook-context*
-                                                                                   [:turn :iteration])
-                                                               :block (::block env)})]
-                              ;; Only the guest operation can confirm a completed reply.
-                              (vreset! guest-error? (::env/guest-error? (meta out)))
-                              (if (:error out)
-                                (extension/failure {:result out :error (:error out)})
-                                (extension/success {:result out}))))
-                          [{:code code}]
-                          :run-after? #(not (or (cancellation/cancelled? cancel-token)
-                                                (env/retired-context-error env))))
-
-                        out
-                        (or (:result result) {:forms [] :error (:error result)})]
-
-                    (cond-> (assoc (envelope-with-task-notices out)
-                              :lru {}
-                              :reinspect-attachments (mpl-capture/drain-reinspections reinspection-sink))
-                      @guest-error? (assoc ::settled-guest-error? true)))))
-              (catch Throwable e
-                (reset! thrown e)
-                {:lru {} :forms [] :error (python-op-error python-context e code cancel-token)}))))
-
-        dispose-cancel-hook
-        (when cancel-token
-          (cancellation/on-cancel! cancel-token
-                                   (fn []
-                                     ;; The documented cancel first: it unwinds guest
-                                     ;; frames and every host wait that polls
-                                     ;; `rt/guest-safepoint!`. A context that refuses
-                                     ;; that interrupt is retired before the Java
-                                     ;; interrupt can strand its GIL.
-                                     (interrupt-block! python-context exec-future env))))
-
-        ;; A block that computes for a long time without a tool call shows how long,
-        ;; how hard and when its wall stops it (`python` turn progress).
-        stop-busy-monitor!
-        (start-busy-monitor! (:runtime/on-busy env) python-context eval-deadline timeout-ms)
-
-        timeout-sentinel
-        (Object.)
-
-        raw-execution-result
-        (try (rt/await-wall exec-future eval-deadline timeout-sentinel)
-             (catch Throwable e
-               (reset! thrown e)
-               (interrupt-block! python-context exec-future env :stop-awaited? (cancellation/cancelled? cancel-token))
-               {:lru {}
-                ::unconfirmed-unwind? true
-                :error (python-op-error python-context e code cancel-token)})
-             (finally (when stop-busy-monitor! (stop-busy-monitor!))
-                      (when dispose-cancel-hook
-                        (try (dispose-cancel-hook) (catch Throwable _ nil)))))
-
-        execution-result
-        (if (and (cancellation/cancelled? cancel-token) (:error raw-execution-result))
-          (assoc raw-execution-result
-            :error {:message "Python execution was interrupted" :type :vis/interrupted})
-          raw-execution-result)]
-
-    (try
-      (if (identical? timeout-sentinel execution-result)
-        ;; Eval timeout: interrupt the guest at a bytecode boundary. A guest the
-        ;; exception cannot reach retires its environment before the Java interrupt.
-        (let [retired-before?
-              (some? (env/retired-context-error env))
-
-              _
-              (interrupt-block! python-context exec-future env :await-unwind? true)
-
-              retired?
-              (some? (env/retired-context-error env))
-
-              ;; The unwinding guest cannot reach the host any more, so its `with` never
-              ;; closes: the wall that killed the block ends its views too, and the model
-              ;; still reads the picture they held.
-              ;;
-              ;; What the block PRINTED before the wall is real work — progress lines of
-              ;; a fetch loop, results already computed. An interrupted block unwinds
-              ;; through its own outcome and hands that capture buffer back, so the
-              ;; envelope is never a bare `Timeout` and nothing else: that is
-              ;; unactionable, and the model re-runs the whole block blind.
-              ;; A stop that lost the race to a block that just finished still finds
-              ;; that block's outcome in the future.
-              out
-              (unwound-stdout python-context exec-future)
-
-              ;; A block parked in native code did not respond to the stop, so its
-              ;; worker was killed. The turn goes on in a fresh interpreter that the
-              ;; next block builds. Only this block's own retirement renews, never a
-              ;; cancelled turn's, and only after the old worker's stdout was drained
-              ;; above, because renewal disposes it.
-              restarted?
-              (and retired?
-                   (not retired-before?)
-                   (not (cancellation/cancelled? cancel-token))
-                   (env/renew-python-sandbox! env (partial cancellation/when-live! cancel-token)))
-
-              envelope
-              (cond-> {:lru {}
-                       :error (timeout-error timeout-ms
-                                             (cond restarted? :restarted
-                                                   retired? :retired
-                                                   ;; [[execute-code]] renews this context.
-                                                   (:python-sandbox-factory env) :discarded
-                                                   :else :kept))
-                       :timeout? true}
-                out
-                (assoc :stdout out))
-
-              activity-envelope
-              (activity-block/settle! activity-block envelope)
-
-              swept
-              (sweep-abandoned! {:reason :timeout
-                                 :error (str "the run watching this view was stopped at its "
-                                             (/ timeout-ms 1000)
-                                             "s wall")})]
-
-          (-> (envelope-with-settled-views activity-envelope swept)
-              (envelope-with-human-stops (view/take-human-stops! block-owner))))
-        (let [;; A cancel unwinds the same way a wall does. An ordinary Python
-              ;; exception does NOT — `with vis.views.open` closes on its way out — so this
-              ;; finds nothing to sweep and says nothing.
-              ;;
-              ;; Cancellation may interrupt the host wait before the guest has returned
-              ;; its outcome, and a host failure (a lost worker, an unreadable outcome)
-              ;; never reads it. Recover the output exactly as the timeout path does, or
-              ;; what the block printed before the failure disappears from the transcript.
-              out
-              (when (and (:error execution-result) (str/blank? (str (:stdout execution-result))))
-                (unwound-stdout python-context exec-future))
-
-              recovered-result
-              (cond-> execution-result
-                out
-                (assoc :stdout out))
-
-              activity-envelope
-              (activity-block/settle! activity-block recovered-result)
-
-              swept
-              (when (:error recovered-result)
-                (sweep-abandoned! {:reason :failed
-                                   :error (or (:message (:error recovered-result))
-                                              "the run that opened this view ended")}))]
-
-          (-> (envelope-with-settled-views activity-envelope swept)
-              (envelope-with-human-stops (view/take-human-stops! block-owner)))))
-      ;; Stops that land after the block took them are not for a later block.
-      (finally (reset! block-owner true) (view/take-human-stops! block-owner)))))
-
-(defn- run-with-timing
-  [python-context code _sandbox-ns timeout-ms start-time tool-event-fn env]
-  (let [run!
-        (fn []
-          (run-python-code python-context code :tool-event-fn tool-event-fn :env env))
-
-        execution-result
-        (if timeout-ms
-          (binding [rt/*eval-timeout-ms* (rt/clamp-eval-timeout-ms timeout-ms)]
-            (run!))
-          (run!))
-
-        finished-time
-        (util/now-ms)
-
-        execution-time
-        (- (long finished-time) (long start-time))]
-
-    (cond-> execution-result
-      true
-      (assoc :execution-started-at-ms
-        start-time :execution-finished-at-ms
-        finished-time :duration-ms
-        execution-time)
-
-      (:timeout? execution-result)
-      (assoc :timeout? true)
-
-      (not (:timeout? execution-result))
-      (assoc :timeout? false))))
+    (block-execution/run-block!
+      env
+      {:worker-name "vis-python-eval"
+       :timeout-ms timeout-ms
+       :tool-event-fn tool-event-fn
+       :attachment-reader (shim-attach/session-reader env)
+       :evaluate #(try (evaluate python-context code env)
+                       (catch Throwable e {:lru {} :forms [] :error (error e)}))
+       :cancel! #(interrupt-block! python-context % env)
+       :watch! #(start-busy-monitor! (:runtime/on-busy env) python-context % timeout-ms)
+       :on-error
+       (fn [worker cause]
+         (interrupt-block! python-context worker env :stop-awaited? (cancellation/cancelled? token))
+         {:lru {} ::unconfirmed-unwind? true :error (error cause)})
+       :on-timeout #(timed-out python-context % env timeout-ms)
+       :recover-output #(unwound-stdout python-context %)})))
 
 (defonce
   ^{:doc
@@ -885,7 +611,7 @@
    that caching them is not worth the correctness footgun."
   [environment code & {:keys [timeout-ms tool-event-fn]}]
   (binding [rt/*rlm-context* (merge rt/*rlm-context* {:rlm-phase :execute-code})]
-    (let [[python-context sandbox-ns] (admit-python-block! environment)
+    (let [[python-context] (admit-python-block! environment)
            environment (assoc environment ::block (task/call-id))
            sid (:session-id environment)
           token (:cancel-token environment)
@@ -900,13 +626,10 @@
           exec (try
                  ;; The Python sandbox surfaces its own syntax/empty-block
                  ;; errors via env/run-python-block.
-                 (run-with-timing python-context
-                                  code
-                                  sandbox-ns
-                                  timeout-ms
-                                  start-time
-                                  tool-event-fn
-                                  environment)
+                 (if timeout-ms
+                   (binding [rt/*eval-timeout-ms* (rt/clamp-eval-timeout-ms timeout-ms)]
+                     (run-python-code python-context code :tool-event-fn tool-event-fn :env environment))
+                   (run-python-code python-context code :tool-event-fn tool-event-fn :env environment))
                  (catch Throwable e
                    {:lru {}
                     :error (try (extension/ex->op-error e {:form-source code})

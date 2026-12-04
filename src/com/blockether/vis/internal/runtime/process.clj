@@ -9,7 +9,7 @@
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.foundation.mpl-capture :as capture]
+            [com.blockether.vis.internal.runtime.block-execution :as block-execution]
             [com.blockether.vis.internal.runtime.checkpoint-bundle :as bundle]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
@@ -90,15 +90,14 @@
     (locking write-lock (while (.hasRemaining buffer) (.write socket buffer)))))
 
 (defn- wait-for!
-  ([worker timeout-ms] (wait-for! worker timeout-ms nil))
-  ([worker timeout-ms deadline]
-   (let [finished (try (if deadline
-                         (settings/await-wall worker deadline ::timed-out)
-                         (deref worker timeout-ms ::timed-out))
-                       (catch ExecutionException e (throw (.getCause e))))]
-     (when (= ::timed-out finished)
-       (fail! :runtime/timeout "The runtime worker did not reply before its deadline."))
-     finished)))
+  [worker timeout-ms]
+  (let [finished
+        (try (if timeout-ms (deref worker timeout-ms ::timed-out) @worker)
+             (catch ExecutionException e (throw (.getCause e))))]
+
+    (when (= ::timed-out finished)
+      (fail! :runtime/timeout "The runtime worker did not reply before its deadline."))
+    finished))
 
 (defn- close-channel!
   [^Closeable channel]
@@ -271,31 +270,19 @@
           _
           (reset! active evaluation)
 
-          {:keys [deadline park hold]}
-          (when evaluation (settings/parkable-wall (util/now-ms) timeout-ms))
-
           worker
-          (binding [settings/*blocking-wall-park*
-                    (or park settings/*blocking-wall-park*)
-
-                    settings/*blocking-wall-hold*
-                    (or hold settings/*blocking-wall-hold*)]
-
-            (cancellation/worker-future "runtime-request"
-                                        (bound-fn
-                                          []
-                                          (send! context
-                                                 (str op "_request")
-                                                 (assoc fields
-                                                   "id" id
-                                                   "op" op))
-                                          (deliver sent true)
-                                          (reply! context id result-definition evaluation))))]
+          (cancellation/worker-future "runtime-request"
+                                      (bound-fn
+                                        []
+                                        (send! context (str op "_request")
+                                               (assoc fields "id" id "op" op))
+                                        (deliver sent true)
+                                        (reply! context id result-definition evaluation)))]
 
       (reset! request-worker worker)
       (deliver worker-ready worker)
       (when @stop-reason (.cancel ^Future worker true))
-      (try (wait-for! worker timeout-ms deadline)
+      (try (wait-for! worker timeout-ms)
            (catch InterruptedException e (cancel-block! context) (throw e))
            (catch Exception e
              (when-not (= :runtime/worker-error (:type (ex-data e))) (finish! context :failed))
@@ -547,7 +534,7 @@
 
     (cond (= :runtime/timeout type) {:message "The runtime block timed out."}
           (or @cancel-id (= :cancelled reason) (instance? InterruptedException e))
-          {:message "The runtime block was cancelled." :type :vis/interrupted}
+          block-execution/interrupted-error
           (= :runtime/worker-error type) {:message (ex-message e)}
           :else {:message "The runtime worker stopped or sent an invalid frame."})))
 
@@ -599,7 +586,7 @@
                            {"source_ref" (state-transfer/upload! exchange! bytes)}
                            {"source" source})
                    {{:strs [size digest]} "source_ref" :as reply}
-                   (request! context op (merge fields input) definition timeout evaluation)]
+                   (request! context op (merge fields input) definition (when-not evaluation timeout) evaluation)]
 
                (if size
                  (do (when-not (chunked? context)
@@ -634,15 +621,24 @@
       (assoc :error {:message (util/redact-secret-text (get error "message"))})
 
       @cancel-id
-      (assoc :error {:message "The runtime block was cancelled." :type :vis/interrupted})
+      (assoc :error block-execution/interrupted-error)
 
       (and (not settled) (not error) (not @cancel-id))
       (assoc :error {:message "The runtime did not settle the block."}))))
 
+(defn- prepare-source!
+  [context environment source timeout]
+  (bind-context! context environment)
+  (when (contains? (:capabilities context) "session_services")
+    (when-let [slots-fn (:runtime/block-slots-fn environment)]
+      (request-default! context "bind_data" {"slots" (wire/->wire (slots-fn environment))} nil)))
+  (when (contains? (:capabilities context) "check_source")
+    (source-request! context "check_source" source {} "check_source_result" timeout nil)))
+
 (defn- eval-block!
   [environment source {:keys [timeout-ms output-fn tool-event-fn] admitted :runtime/context}]
   (let [start
-        (System/nanoTime)
+        (util/now-ms)
 
         block
         (str (random-uuid))
@@ -659,69 +655,64 @@
         context
         (or admitted (runtime/context environment))
 
-        attachments
-        (atom [])
-
-        reinspections
-        (atom [])
-
-        result
-        (fn []
-          (let [artifacts (capture/drain attachments)
-                shown (capture/drain-reinspections reinspections)]
-            (cond-> {:duration-ms (quot (- (System/nanoTime) start) 1000000) :lru {}}
-              artifacts (assoc :attachments artifacts)
-              shown (assoc :reinspect-attachments shown))))]
-
-    (binding [extension/*tool-event-sink* tool-event-fn
-              capture/*attachment-sink* attachments
-              capture/*attachment-reinspection-sink* reinspections
-              capture/*attachment-reader* (when-let [reader-fn (:runtime/attachment-reader-fn environment)]
-                                            (reader-fn environment))]
-      (try
-        (bind-context! context environment)
-        (when (contains? (:capabilities context) "session_services")
-          (when-let [slots-fn (:runtime/block-slots-fn environment)]
-            (request-default! context "bind_data" {"slots" (wire/->wire (slots-fn environment))} nil)))
-        (let [{replacement "source" problems "problems"} (when (contains? (:capabilities context)
-                                                                          "check_source")
-                                                           (source-request! context
-                                                                            "check_source"
-                                                                            source
-                                                                            {}
-                                                                            "check_source_result"
-                                                                            timeout
-                                                                            nil))
-              display (when (or (seq problems)
-                                replacement
-                                (not (contains? (:capabilities context) "format_source")))
-                        {:display-code source})
-              outcome (if (seq problems)
-                        {:settled true :source-rejected? true :error (source-error problems)}
-                        (eval-source! context
-                                      (or replacement source)
-                                      timeout
-                                      {:block block
-                                       :origin (assoc (select-keys extension/*op-hook-context* [:turn :iteration])
-                                                 :block block)
-                                       :cancel-id cancel-id
-                                       :token (:cancel-token environment)
-                                       :output! (fn [event]
-                                                  (save-output! out event)
-                                                  (when output-fn (output-fn event)))}
-                                      out))]
-
-          (cond-> (merge (result) display outcome)
-            (and replacement (not= source replacement))
-            (assoc :auto-repaired true :repaired-source replacement)))
-        (catch Exception e
-          (when (instance? InterruptedException e) (.interrupt (Thread/currentThread)))
-          (cond-> (assoc (result)
-                    :stdout (locking out (.toString out StandardCharsets/UTF_8))
-                    :error (block-error context cancel-id e)
-                    :settled false)
+        failure
+        (fn [e]
+          (cond-> {:lru {}
+                   :stdout (locking out (.toString out StandardCharsets/UTF_8))
+                   :error (block-error context cancel-id e)
+                   :settled false}
             (= :runtime/timeout (:type (ex-data e)))
-            (assoc :timeout? true)))))))
+            (assoc :timeout? true)))]
+
+    (try
+      (let [{replacement "source" problems "problems"}
+            (prepare-source! context environment source timeout)]
+        (block-execution/run-block!
+          environment
+          {:worker-name "runtime-eval"
+           :timeout-ms timeout
+           :tool-event-fn tool-event-fn
+           :attachment-reader (when-let [reader-fn (:runtime/attachment-reader-fn environment)]
+                                (reader-fn environment))
+           :evaluate
+           (fn []
+             (let [outcome (if (seq problems)
+                             {:settled true :source-rejected? true :error (source-error problems)}
+                             (eval-source! context
+                                           (or replacement source)
+                                           timeout
+                                           {:block block
+                                            :origin (assoc (select-keys extension/*op-hook-context*
+                                                                        [:turn :iteration])
+                                                      :block block)
+                                            :cancel-id cancel-id
+                                            :token (:cancel-token environment)
+                                            :output! (fn [event]
+                                                       (save-output! out event)
+                                                       (when output-fn (output-fn event)))}
+                                           out))]
+               (cond-> (assoc outcome :lru {})
+                 (or (seq problems)
+                     replacement
+                     (not (contains? (:capabilities context) "format_source")))
+                 (assoc :display-code source)
+
+                 (and replacement (not= source replacement))
+                 (assoc :auto-repaired
+                   true :repaired-source
+                   replacement))))
+           :on-error (fn [_ cause]
+                       ;; The request already stops on protocol faults. A wait interrupted
+                       ;; by the turn must unwind the running evaluation instead.
+                       (when (instance? InterruptedException cause) (cancel-block! context))
+                       (failure cause))
+           :on-timeout (fn [_]
+                         (finish! context :failed block)
+                         (failure (ex-info "The runtime block timed out."
+                                           {:type :runtime/timeout})))}))
+      (catch Exception e
+        (when (instance? InterruptedException e) (.interrupt (Thread/currentThread)))
+        (assoc (failure e) :duration-ms (- (util/now-ms) start))))))
 
 (defn- capture!
   [context]

@@ -5,12 +5,12 @@
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.internal.activity.block :as activity-block]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.python.env :as legacy-state]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
+            [com.blockether.vis.internal.runtime.guest-file :as guest-file]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.packages-test :as package-fixtures]
             [com.blockether.vis.internal.runtime.process :as process]
@@ -818,19 +818,14 @@
                     (loop-env/create-environment router {:db :memory :runtime-id id})
 
                     sid
-                    (:session-id env)
-
-                    block
-                    (activity-block/start! {})]
+                    (:session-id env)]
 
                 (try
                   (let [table
-                        (run-block! env
-                                    table-code
-                                    {:tool-event-fn #(activity-block/record! block %)})
+                        (run-block! env table-code)
 
                         app
-                        (run-block! env app-code {:tool-event-fn #(activity-block/record! block %)})
+                        (run-block! env app-code)
 
                         attachment
                         (first (:attachments app))
@@ -841,8 +836,7 @@
 
                     {:table table
                      :app app
-                     :stored stored
-                     :activity (:activity (activity-block/settle! block app))})
+                     :stored stored})
                   (finally (loop-env/dispose-environment! env)
                            (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))]
 
@@ -884,8 +878,8 @@
               (expect (= (data (:stored compiled)) (data (:stored package))))
               (expect (= ["package-table.app.json"] (mapv :filename (attachments package))))
               (expect (= (attachments compiled) (attachments package)))
-              (expect (nil? (:activity compiled)))
-               (expect (= (:activity compiled) (:activity package)))))
+              (expect (nil? (get-in compiled [:app :activity])))
+              (expect (= (get-in compiled [:app :activity]) (get-in package [:app :activity])))))
           (finally (fs/delete-tree work)))))))
 
 (defn- legacy-revision!
@@ -992,3 +986,109 @@
             (expect (string? (:source (checkpoint/read-state sid
                                                              legacy-state/snapshot-format
                                                              "helpers.py")))))))))
+
+(defdescribe
+  block-execution-parity
+  (it
+    "settles the same Activity and live view when either session block is cancelled"
+    (when-not (fs/windows?)
+      (fs/with-temp-dir
+        [work {:prefix "vis-block-parity-"}]
+        (let [router
+              (svar/make-router [{:id :lmstudio
+                                  :api-key "test"
+                                  :base-url "http://127.0.0.1:1234/v1"
+                                  :models [{:name "fixture"}]}])
+
+              show!
+              guest-file/show!
+
+              source
+              (str "listing = ls('.', limit=1)\n" "print('before stop')\n"
+                   "shown = show('fixture.txt')\n" "while True: pass")
+
+              run!
+              (fn [id]
+                (let [env
+                      (loop-env/create-environment router {:db :memory :runtime-id id})
+
+                      sid
+                      (:session-id env)
+
+                      token
+                      (cancellation/cancellation-token)
+
+                      opened
+                      (promise)]
+
+                  (try
+                    (expect (nil? (:error (run-block! env "pass"))))
+                    ;; Both file doors call the same host service. Open a live view there
+                    ;; so the test observes the owning block without a guest-only view API.
+                    (with-redefs [guest-file/show! (fn [& args]
+                                                     (let [result (apply show! args)
+                                                           live (view/open-live!
+                                                                  {:session-id sid
+                                                                   :title "Watching"
+                                                                   :nodes [{:id "status"
+                                                                            :type "status"
+                                                                            :text
+                                                                            "Fixture progress"}]})]
+
+                                                       (deliver opened (:id live))
+                                                       result))]
+                      (let [evaluation
+                            (cancellation/worker-future
+                              "block-parity-test"
+                              (bound-fn [] (run-block! (assoc env :cancel-token token) source)))]
+                        (try (let [id (deref opened 15000 nil)]
+                               (expect (some? id))
+                               (cancellation/cancel! token)
+                               (let [{:keys [activity attachments error stdout timeout? snapshot]
+                                      :as result}
+                                     (deref evaluation 15000 nil)]
+                                 (expect result)
+                                 (expect (some #(= id (:view-id %)) attachments) (pr-str result))
+                                 (expect (nil? (view/live-view id)))
+                                 {:rows (mapv #(select-keys %
+                                                            [:operation :presenter :state :summary
+                                                             :fallback])
+                                              (:rows activity))
+                                  :attachments (mapv #(select-keys %
+                                                                   [:filename :media-type :kind
+                                                                    :audience :reason])
+                                                     attachments)
+                                  ;; The snapshot note belongs to each adapter, not to the view.
+                                  :stdout (first (str/split stdout #"(?m)^\w+ snapshot refused"))
+                                  :error error
+                                  :timeout? timeout?
+                                  :snapshot (:status snapshot)}))
+                             (finally (cancellation/cancel! token)
+                                      (.cancel ^java.util.concurrent.Future evaluation true)))))
+                    (finally (loop-env/dispose-environment! env)
+                             (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))]
+
+          (spit (str (fs/path work "fixture.txt")) "Fixture")
+          (binding [activation/*boot-view*
+                    (atom nil)
+
+                    runtime/*adapters*
+                    (atom {})
+
+                    workspace/*workspace-root*
+                    (str work)]
+
+            (let [compiled
+                  (run! "python")
+
+                  package
+                  (run! "n5-package")]
+
+              (expect (= [["ls" "succeeded"]] (mapv (juxt :operation :state) (:rows compiled))))
+              (expect (= :refused (:snapshot compiled)))
+              (expect (seq (:attachments compiled)))
+              (expect (str/includes? (:stdout compiled) "before stop"))
+              (expect (str/includes? (:stdout compiled) "Fixture progress"))
+              (expect (= :vis/interrupted (get-in compiled [:error :type])))
+              (expect (false? (:timeout? compiled)))
+              (expect (= compiled package) (pr-str {:compiled compiled :package package})))))))))

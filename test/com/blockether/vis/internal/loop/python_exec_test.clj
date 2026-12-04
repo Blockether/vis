@@ -84,7 +84,7 @@
 (defdescribe after-hook-lifecycle-test
   (it "does not run an after hook when the turn is cancelled or the context is retired"
       (doseq [[end! error] [[(fn [token _] (cancellation/cancel! token :gateway-drain))
-                             {:message "Python execution was interrupted" :type :vis/interrupted}]
+                             {:message "Code execution was interrupted" :type :vis/interrupted}]
                             [(fn [_ retired?] (reset! retired? true)) {:message "Python error"}]]]
         (expect (= {:result {:stdout "Output before failure" :error error} :observed []}
                    (failed-block end!)))))

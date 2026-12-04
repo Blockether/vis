@@ -152,7 +152,8 @@
       gateway.runtime gateway.discovery gateway.diagnostics foundation.harness.discovery
       foundation.housekeeping foundation.mpl-capture runtime.python-surface runtime.guest-docs
       runtime.guest-access runtime.guest-file runtime.guest-discovery runtime.guest-display
-      runtime.guest-pages runtime.guest-wait runtime.execution runtime.packages runtime.process runtime.session-tasks]]
+      runtime.guest-pages runtime.guest-wait runtime.execution runtime.block-execution
+      runtime.packages runtime.process runtime.session-tasks]]
     ;; Built-in extensions and the dispatcher that exposes their handlers.
     [extensions
      [foundation python.extensions python.test-runner extension.worker extension.worker-transport
@@ -244,7 +245,7 @@
      com.blockether.vis.internal.gateway.journal/set-deliver-fn!
      com.blockether.vis.internal.gateway.journal/set-relevant-sid-fn!
      com.blockether.vis.internal.gateway.journal/set-relevant-sids-fn!
-     com.blockether.vis.internal.loop.python-exec/set-history-owner-fn!
+     com.blockether.vis.internal.runtime.block-execution/set-history-owner-fn!
      com.blockether.vis.internal.provider.service/set-router-rebuild-hook!
      com.blockether.vis.internal.python.env/install-extension-hooks!
      com.blockether.vis.internal.python.extensions/install-test-slash!

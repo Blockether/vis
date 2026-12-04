@@ -7,7 +7,7 @@
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.loop :as lp]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.internal.runtime.block-execution :as block-execution]
             [com.blockether.vis.internal.persistance.core :as ps]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.task :as task]
@@ -86,7 +86,7 @@
             sid (str (h/store-session! db {:channel :api}))
             add! (fn [owner]
                    (with-redefs [journal/process-stamp (constantly owner)]
-                     (let [store (#'python-exec/activity-store {:db-info db :session-id sid})
+                     (let [store (#'block-execution/activity-store {:db-info db :session-id sid})
                            activity (block/start! {:store store})
                            ctx (:context activity)
                            inv (event/invocation ctx nil)

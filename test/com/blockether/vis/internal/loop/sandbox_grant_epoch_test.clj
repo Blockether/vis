@@ -49,7 +49,7 @@
                          (when (= 1 (count sync)) (after-audit! sid publish!))))
                      #'env/begin-snapshot! (fn [& _]
                                              (when after-admission! (after-admission! publish!)))
-                     #'python-exec/run-with-timing (fn [context & _]
+                     #'python-exec/run-python-code (fn [context & _]
                                                      (swap! dispatches conj
                                                        [context (current-rules)])
                                                      {})}

@@ -358,9 +358,13 @@
          (when-let [task (and wire? (swept-state @sessions session id))]
            {:task task})))))
 
+(def ^:dynamic *hold-activity*
+  "Keep block Activity open until an admitted Task finishes."
+  nil)
+
 (defn start!
   "Start `run` once. It returns `{:state :done|:failed|:cancelled, ...}`."
-  [session {:keys [hold-activity cancel-on-request?] :as opts} run]
+  [session {:keys [hold-activity cancel-on-request?] :or {hold-activity *hold-activity*} :as opts} run]
   (let [[{:keys [id] :as row} ticket] (register! session opts {:cancel-on-request? cancel-on-request?})
         sid (str session)
         path (key-for sid id)]

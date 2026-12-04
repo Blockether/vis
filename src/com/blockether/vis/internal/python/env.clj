@@ -2305,7 +2305,7 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
   (let [parsed (parse-block session code)]
     (if-let [err (empty-block-error parsed)]
       (do (discard-block-stdout! session) {:forms [{:source code :error err}] :error err})
-      (let [sink (atom [])
+      (let [sink (or mpl-capture/*attachment-sink* (atom []))
             repair (some->> (:refused parsed)
                             (repair-block session code))
             source (or (:code repair) code)]
@@ -2325,7 +2325,7 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
                   out (not-empty (str/trim-newline (str (:stdout outcome))))
                   printed? (and out (not (str/blank? out)))
                   raised (:error outcome)
-                  attachments (mpl-capture/drain sink)]
+                  attachments (mpl-capture/take-attachments! sink)]
 
               (when-not raised (clear-block-failures! session))
               (cond-> {}

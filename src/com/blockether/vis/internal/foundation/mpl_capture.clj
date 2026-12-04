@@ -131,6 +131,11 @@
   (not-empty (vec (some-> sink
                           deref))))
 
+(defn take-attachments!
+  "Return and remove the attachments collected so far."
+  [sink]
+  (not-empty (first (reset-vals! sink []))))
+
 (def
   ^:dynamic
   ^{:doc

@@ -170,7 +170,6 @@
 (def ^:dynamic *caller* nil)
 (def ^:dynamic *callback-call* nil)
 (def ^:dynamic *task-origin* nil)
-(def ^:dynamic *hold-task-activity* nil)
 
 (defn conveying*
   "Publish this invocation's bindings for callbacks on another thread."
@@ -361,7 +360,7 @@
     (task/start! sid (assoc tool-spec :name name
                             :label (if mcp? name (task-label binding-name args name))
                             :public-name (when mcp? name)
-                            :origin *task-origin* :hold-activity *hold-task-activity*
+                            :origin *task-origin*
                             :cancel-on-request? (= "bash" binding-name))
                  #(binding [rt/*blocking-wall-park* nil
                             rt/*blocking-wall-hold* nil]

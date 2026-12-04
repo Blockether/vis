@@ -32,6 +32,7 @@
     [com.blockether.vis.internal.loop.iteration :as iteration]
     [com.blockether.vis.internal.loop.python-exec :as python-exec]
     [com.blockether.vis.internal.context.renderer :as ctx-renderer]
+    [com.blockether.vis.internal.runtime.block-execution :as block-execution]
     [com.blockether.vis.internal.runtime.execution :as runtime-execution]
     [com.blockether.vis.internal.session.runtime :as session-runtime]
     [com.blockether.vis.internal.loop.router :as loop-router]
@@ -4199,7 +4200,7 @@
   ;; Regression: a person stopped a live view with a note, but the block printed only
   ;; its own fields, so the model never read the note.
   (it "appends each live view that a person stopped to the block output"
-      (let [notice (deref #'python-exec/envelope-with-human-stops)]
+      (let [notice (deref #'block-execution/envelope-with-human-stops)]
         (expect (= {:stdout "done"} (notice {:stdout "done"} [])))
         (expect (= (str "done\n\n[Vis] The person stopped the live view \"CI\" with this note: "
                         "Stop now. Do not watch it again. Read the note and answer the person.")

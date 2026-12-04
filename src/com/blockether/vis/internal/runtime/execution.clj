@@ -4,6 +4,7 @@
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.persistance.core :as persistance]
+            [com.blockether.vis.internal.runtime.block-execution :as block-execution]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -80,7 +81,7 @@
             unregister! (when context (cancellation/on-cancel! token #(runtime/cancel! adapter context true)))]
         (try
           (let [result (if (cancellation/cancelled? token)
-                         {:error {:message "Runtime block cancelled"}}
+                         {:error block-execution/interrupted-error}
                          (runtime/eval-block! adapter environment source (assoc options :runtime/context context)))
                 discard? (or (:timeout? result)
                              (false? (:settled result))
@@ -106,7 +107,7 @@
                 8))
             (cond-> result
               (cancellation/cancelled? token)
-              (assoc :error {:message "Runtime block cancelled" :type :vis/interrupted})
+              (assoc :error block-execution/interrupted-error)
               (and discard? context (not (cancellation/cancelled? token)))
               (update-in [:error :message]
                          #(str % (when (seq %) " ") "Vis discarded the changes of this block and restarted "
