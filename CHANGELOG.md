@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.9.0] - 2026-12-04
+
 ### Added
 
 - Contract: `runtime.json` describes the protocol between a host and a guest runtime: the worker frames, the tool binding row and the reply envelopes.
 
 ### Changed
 
+- Store: Vis starts a new SQLite store, `~/.vis/vis.mdb/store.db`. It does not open, change or migrate the old `vis.db`, so sessions from earlier versions do not show. A store from another schema is refused with an error. Each stored value is one JSON frame, compressed with zstd level 3. On real data a frame is about 29% of the JSON size, and a new store of the same work uses about 53% less disk.
+- Gateway: state files, wire values, digests, cache keys and display text use JSON. Product code does not use EDN or the Clojure printer, and lint refuses `pr-str`, `prn-str`, `prn` and `pr` outside tests.
+- Attachments: `attach` refuses a `kind` or `media_type` that is not a string, in `py3`, in a sandbox worker and in an extension. A wrong `audience` shows as JSON text.
+- SDK: `Client.local()` and the test gateway wait for `/readyz`, so a call does not get `store-starting`. The SDK reads session snapshot format version 3.
 - Prompt: the core prompt tells the agent to work in the project checkout, not in a copy or a temporary worktree. The rule that sent temporary files to `$TMPDIR` is removed.
 - Runtime: the Babashka guest is a small RPC client. The host declares each guest tool, its tag, its help page and its contract in one table and sends them to the guest. The guest keeps the transport, file reads and writes, and `vis/gather`.
 - Runtime: in Babashka, `vis/ls`, `vis/show`, `vis/edit`, `vis/attach` and the log tools give the same text, limits and errors as in Python. The `vis.ui` builders use the same defaults as in Python.
@@ -27,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Store: Nippy, the store migrations, the migration of EDN state files and the import of version 1 session snapshots. A retry of a Council or agent request from before the upgrade can give a conflict.
 - Prompt: the session scratch size warning. It changed the stable system prompt, so the provider cache of the next request could not be used.
 - Activity: `fold_session` no longer adds a Folded steps row. The fold receipt stays in the output of the block.
 - Board app: the `vis-board` package and its Companion prototypes are removed for now. `vis.ui.board` stays in the SDK. To remove an installed Board, delete `~/.vis/extensions/vis-board/current`, then `/reload`.
