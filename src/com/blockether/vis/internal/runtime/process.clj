@@ -317,7 +317,9 @@
                     (when-let [pending (:pending evaluation)]
                       (doseq [^Future f @pending]
                         (.cancel f true)))
-                    (reset! request-worker nil))))))
+                    (reset! request-worker nil)
+                    (when-let [block (:block evaluation)]
+                      (task/leave-block! (session-tasks/task-session (:task-owner context)) block)))))))
 
 (defn- request-default!
   [context op fields result-definition]

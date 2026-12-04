@@ -136,3 +136,105 @@
             result (task/await-first! session ids (min poll-ms left) settings/*blocking-wall-park*)]
 
         (if (and (empty? (:done result)) (seq (:pending result)) (pos? left)) (recur) result)))))
+
+
+(defn- council-task
+  [session id]
+  (when (string? id)
+    (let [row (task/guest-task session id)]
+      (when (or (= :subagent (:kind row)) (= :council (:readiness row))) row))))
+
+(defn- owned-council-task
+  [handle]
+  (when (map? handle)
+    (let [{:strs [id token]} handle]
+      (when (string? token)
+        (let [row (council-task (:session *block*) id)]
+          (when (= token (:restore-key row)) row))))))
+
+(defn child-specs
+  "Resolve owned attempt references before starting Council children."
+  [specs]
+  (letfn [(child [ref]
+            (if (and (map? ref) (contains? ref "__vis_handle__"))
+              (or (:child-session-id (owned-council-task (get ref "__vis_handle__")))
+                  (throw (ex-info "The subagent task does not belong to this session."
+                                  {:file/error-type "LookupError"})))
+              ref))
+          (spec [row]
+            (cond-> row
+              (and (map? row) (contains? row "child"))
+              (update "child" child)
+
+              (and (map? row) (vector? (get row "after")))
+              (update "after" #(mapv child %))))]
+    (cond (vector? specs) (mapv spec specs)
+          (map? specs) (spec specs)
+          :else specs)))
+
+(defn- poll-council-task
+  [session block id {:strs [token leave observation read]}]
+  (if-let [result (when id
+                    (task/await! session
+                                 id
+                                 {:block block
+                                  :token (when (integer? token) [block token])
+                                  :timeout-ms 0
+                                  :leave? (true? leave)
+                                  :observation? (true? observation)
+                                  :hold settings/*blocking-wall-hold*}))]
+    (do (task/observed! session id)
+        (if (true? read) (task-reply result) {"state" (name (:state result))}))
+    {"state" "missing"}))
+
+(defn- operate-council-task
+  [operation {:strs [handle argument]}]
+  (let [{:keys [session call]}
+        *block*
+
+        row
+        (owned-council-task handle)
+
+        id
+        (:id row)]
+
+    (case operation
+      "restore"
+      row
+
+      "await"
+      (poll-council-task session call id argument)
+
+      "cancel"
+      (boolean (and id (task/cancel! session id :agent :cancel argument)))
+
+      "record"
+      (when (= :subagent (:kind row)) (:record (task/status session id)))
+
+      "ack"
+      (when id (task/acknowledge! session id))
+
+      "cancelling"
+      (if id (task/cancelling session id) 0)
+
+      "uncancel"
+      (when id (task/uncancel! session id))
+
+      "rename"
+      (when id (task/rename! session id (str argument))))))
+
+(def ^:private council-operations
+  #{"restore" "await" "cancel" "record" "ack" "cancelling" "uncancel" "rename"})
+
+(defn operate-council!
+  "Run Council Task operations for the session bound to the connection."
+  [{:strs [operation requests]}]
+  (check-cancel! *block*)
+  (when-not (and *block* (vector? requests) (<= (count requests) 256) (every? map? requests))
+    (throw (ex-info "Supply at most 256 Task requests from an admitted block."
+                    {:file/error-type "ValueError"})))
+  (cond (and (= "list" operation) (empty? requests))
+        (let [session (:session *block*)]
+          (into [] (keep #(council-task session (:id %))) (task/tasks session)))
+        (council-operations operation) (mapv #(operate-council-task operation %) requests)
+        :else (throw (ex-info "Unknown Council Task operation." {:file/error-type "ValueError"}))))

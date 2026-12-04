@@ -6,6 +6,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.event-check :as event-check]
             [com.blockether.vis.internal.gateway.server :as server]
@@ -686,3 +687,115 @@
                    [(update-in (vec (take 4 run)) [0 "limits"] dissoc "filesystem" "proxy")
                     (fixed-block-id (butlast evaluation) "block-1")
                     (into [stop] (fixed-block-id cancel "block-2"))]))))))
+
+
+(def ^:private council-leader-source
+  (str
+    "import asyncio\n"
+    "one, two = await council.run(['Fixture child asks.', 'Fixture child ends.'])\n"
+    "assert [one.id, two.id] == ['a1', 'a2']\n"
+    "assert len({one.session_id, two.session_id, one.task_id, two.task_id}) == 4\n"
+    "assert {one, two}.issubset(asyncio.all_tasks())\n"
+    "watch = council.changed()\n"
+    "cancelled, = await council.run([{'task': 'Fixture child stays queued.', 'after': [one]}])\n"
+    "assert cancelled.cancel()\n" "try:\n"
+    "    await cancelled\n" "except asyncio.CancelledError:\n"
+    "    assert cancelled.record().status == 'cancelled'\n" "else:\n"
+    "    raise AssertionError('The attempt did not cancel.')\n"
+    "done, pending = await asyncio.wait([watch], timeout=15, return_when=asyncio.FIRST_COMPLETED)\n"
+    "assert done == {watch} and not pending\n" "batch = watch.result()\n"
+    "request, = batch['requests']\n"
+    "assert request['session_id'] == one.session_id and one.record().status == 'asking'\n"
+    "assert (await one) is one\n" "later = council.changed(after=batch['cursor'])\n"
+    "assert later.cancel() and one.record().status == 'asking'\n"
+    "await council.publish('Use the short answer.', reply_to=request['entry_id'])\n"
+    "assert (await one).status == 'completed' and one.record().answer == 'Question answered.'\n"
+    "assert (await two).status == 'completed' and two.record().answer == 'Second child done.'\n"
+    "assert (await council.changed(after=batch['cursor']))['requests'] == []\n"
+    "print('Both children completed.')"))
+
+(defn- fake-council-model
+  [tool source-parameter]
+  (let [seen (atom {})]
+    (fn [_ {:keys [messages]}]
+      (let [match (some (fn [{:keys [role content]}]
+                          (when (#{:user "user"} role)
+                            (let [text (str content)]
+                              (cond (str/includes? text "Fixture child asks.") :ask
+                                    (str/includes? text "Fixture child ends.") :end
+                                    (str/includes? text "Run the Council fixture.") :leader))))
+                        (rseq (vec messages)))
+            step (get (swap! seen update match (fnil inc 0)) match)
+            block (fn [code]
+                    {:stop-reason :tool-calls
+                     :tool-calls [{:id (str "fixture-" (name match))
+                                   :name tool
+                                   :input {source-parameter code}}]})]
+
+        (case match
+          :leader
+          (if (= step 1) (block council-leader-source) {:stop-reason :end :content "Leader done."})
+
+          :ask
+          (if (= step 1)
+            (block
+              "assert await council.ask('Which answer?', reply_timeout_s=20) == 'Use the short answer.'")
+            {:stop-reason :end :content "Question answered."})
+
+          :end
+          {:stop-reason :end :content "Second child done."}
+
+          (throw (ex-info "The fixture did not recognize the model request."
+                          {:messages messages})))))))
+
+(defdescribe
+  package-council-task-test
+  (it
+    "runs two children, answers a request and cancels one queued attempt"
+    (when-not (fs/windows?)
+      (let [descriptor
+            (assoc (wire/parse-json (slurp (io/resource "vis-session-package/vis-runtime.json")))
+              "id" "council-fixture")
+
+            {:strs [name source_parameter]}
+            (get-in descriptor ["session" "tool"])
+
+            enabled?
+            toggles/enabled?]
+
+        (with-redefs [toggles/enabled?
+                      #(or (#{"council" "subagents"} %) (enabled? %))
+
+                      svar/ask-code!
+                      (fake-council-model name source_parameter)]
+
+          (with-runtime-package!
+            descriptor
+            (fn [root]
+              (real/stage! root)
+              (spit (io/file root "vis-runtime.json") (wire/json-str descriptor)))
+            (fn [handler _ create!]
+              (let [sid
+                    (get (create! {:runtime_id "council-fixture"}) "id")
+
+                    uri
+                    (str "/v1/sessions/" sid)
+
+                    tid
+                    (get (response! 202
+                                    "turn"
+                                    (call handler
+                                          :post
+                                          (str uri "/turns")
+                                          {:request "Run the Council fixture."}))
+                         "turn_id")]
+
+                (expect (= "turn.completed" (get (await-terminal! sid tid) "type")))
+                (let [transcript
+                      (response! 200 "transcript" (call handler :get (str uri "/transcript")))
+
+                      block
+                      (get-in transcript ["turns" 0 "iterations" 0 "forms" 0])]
+
+                  (expect (= "Both children completed." (str/trim (get block "stdout" "")))
+                          (pr-str block)))))))))))

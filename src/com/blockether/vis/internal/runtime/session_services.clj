@@ -11,7 +11,8 @@
             [com.blockether.vis.internal.runtime.guest-docs :as docs]
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis.internal.runtime.session-live :as live]
-            [com.blockether.vis.internal.runtime.session-shell :as shell]))
+            [com.blockether.vis.internal.runtime.session-shell :as shell]
+            [com.blockether.vis.internal.runtime.session-tasks :as tasks]))
 
 (def ^:private shared-help
   {"ls" "ls" "show" "show" "edit" "edit" "attach" "attach"
@@ -157,7 +158,12 @@
     (cond-> (into
               (into (filterv #(not= "grep" (:id %)) tools)
                     (concat (shell/bindings service env! call) (live/bindings service env!)))
-              [(service "fold_session"
+              [(service "council_task_operation"
+                        "Operate on owned Council attempts and watches."
+                        ["operation" "requests"]
+                        []
+                        tasks/operate-council!)
+               (service "fold_session"
                         "Fold completed work. Pass a gist to keep a short summary."
                         ["key"]
                         ["gist"]

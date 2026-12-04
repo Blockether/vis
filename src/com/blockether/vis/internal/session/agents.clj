@@ -17,6 +17,7 @@
             [com.blockether.vis.internal.provider.auth-health :as auth-health]
             [com.blockether.vis.internal.python.host :as host]
             [com.blockether.vis.internal.provider.service :as provider-service]
+            [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.sandbox.policy :as policy]
             [com.blockether.vis.internal.session.iteration :as iteration]
@@ -1147,7 +1148,8 @@
         handoff (atom nil)
         finish (fn [complete! outcome] (complete! (constantly outcome)))
         {:keys [row complete!]}
-        (task/start-manual! owner {:name "council.changed()" :origin host/*task-origin*
+        (task/start-manual! owner {:name "council.changed()"
+                                  :origin (or session-tasks/*origin* host/*task-origin*)
                                   :guest-data {:readiness :council :cancel-on-await false}
                                   :public-name "council.changed"
                                   :listed? false
@@ -1797,7 +1799,10 @@
    the child uses its original grant. A budget-limited attempt has ended. Use `await council.extend(...)`
    before you start a new attempt."
   [env tasks]
-  (let [started (start-tasks env tasks)]
+  (let [started (if session-tasks/*block*
+                  (start-tasks (assoc env :task-origin session-tasks/*origin*)
+                               (session-tasks/child-specs tasks))
+                  (start-tasks env tasks))]
     (extension/success
       {:result {"__vis_subagent_tasks__" (wire/->wire started)}
        :metadata {:activity/resources
@@ -2369,7 +2374,7 @@
     (fn [[v sym call params result-doc]]
       (extension/symbol v
                         (cond-> {:symbol sym
-                                 :package-session? (not (#{'council.run 'council.changed} sym))
+                                 :package-session? true
                                  :inject-env? true
                                  :active-fn (fn [env]
                                               (enabled? (:db-info env) (:session-id env)))
