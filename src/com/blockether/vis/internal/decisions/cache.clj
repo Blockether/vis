@@ -23,7 +23,9 @@
            (catch NumberFormatException _ default))
       default)))
 
-(defn- limits
+(defn limits
+  "The residency limits of this process, from the extension environment. Call it once
+   per inference through [[with-limits]] instead of once per allocation."
   []
   (or *limits*
       {:max-models (setting "VIS_DECISION_MAX_RESIDENT" 2 1 8)
@@ -33,6 +35,11 @@
        :max-infer (setting "VIS_DECISION_MAX_INFER" 1 1 8)
        :max-waiters (setting "VIS_DECISION_MAX_WAITERS" 8 0 64)
        :wait-ms (setting "VIS_DECISION_WAIT_MS" 60000 1000 180000)}))
+
+(defmacro with-limits
+  "Evaluate `body` with one resolution of [[limits]] bound to `*limits*`."
+  [& body]
+  `(binding [*limits* (or *limits* (limits))] ~@body))
 
 (defn- busy!
   []
@@ -142,10 +149,8 @@
                       (do (swap! entries assoc key entry) nil))))]
     (when retired (close! retired))))
 
-(defn with-resident!
-  "Use one immutable version. Cold requests share one load; idle LRU closes before a
-   new load. `weight-bytes` sizes its memory reservation. All waits and reservations
-   are bounded; no active native session closes."
+(defn- with-resident!*
+  "[[with-resident!]] with the process limits already bound."
   [key weight-bytes loader operation]
   (let [limits
         (limits)
@@ -182,12 +187,20 @@
                (when (= ::timeout outcome) (busy!))
                (when-let [error (:error outcome)]
                  (throw error))
-               (with-resident! key weight-bytes loader operation))
+               (with-resident!* key weight-bytes loader operation))
              (finally (locking lock
                         (when (= :loading (:status (get @entries key)))
                           (swap! entries update-in [key :waiters] dec)))))
         (let [value (:value selection)]
           (try (operation value) (finally (release! key))))))))
+
+(defn with-resident!
+  "Use one immutable version. Cold requests share one load; idle LRU closes before a
+   new load. `weight-bytes` sizes its memory reservation. All waits and reservations
+   are bounded; no active native session closes. The residency limits resolve once
+   per call: they read the extension environment seven times."
+  [key weight-bytes loader operation]
+  (with-limits (with-resident!* key weight-bytes loader operation)))
 
 (defn enable!
   "Allow new allocations after the gateway starts. Old retiring leases are not reused."

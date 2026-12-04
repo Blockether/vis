@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.decisions.cache-test
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.config.core :as config]
             [lazytest.core :refer [defdescribe expect it]]
             [com.blockether.vis.internal.decisions.cache :as cache]))
 
@@ -240,3 +241,20 @@
             (expect (= :ready (cache/status :small)))
             (expect (= [:large] @closes))
             (finally (cache/release-idle!)))))))
+
+(defdescribe
+  residency-limits-resolve-once-per-call
+  ;; PM-6: `*limits*` had no binder, so every allocation read the extension environment
+  ;; seven times: VIS_DECISION_MAX_RESIDENT, the budget, the reserve and four more.
+  (it "reads the extension environment once around one resident call"
+      (let [reads (atom 0)
+            setting config/extension-env-value]
+        (binding [cache/*limits* nil]
+          (with-redefs [config/extension-env-value (fn [name]
+                                                     (swap! reads inc)
+                                                     (setting name))]
+            (cache/release-idle!)
+            (try (expect (= :ok (cache/with-resident! :limits-probe 0 (constantly {:close (fn [])}) (constantly :ok))))
+                 ;; the limits resolve once, even though the call allocates and releases
+                 (expect (= 7 @reads))
+                 (finally (cache/release-idle!))))))))
