@@ -1757,12 +1757,10 @@
     (try (complete! #(deref retire)) (finally @retire))))
 
 (defn- process-descriptor
-  [entry snapshot]
-  {"id" (get-in entry [:task :id])
-   "kind" "bash"
-   "name" (get-in entry [:task :name])
-   "snapshot" snapshot
-   "token" (:generation entry)})
+  [{:keys [task generation]} snapshot]
+  (let [{:keys [id name session-id]} task]
+    {"id" id "kind" "bash" "name" name "snapshot" snapshot "token" generation
+     "restore_key" (:restore-key (task/guest-task session-id id))}))
 
 (defn task-result
   "Return the bash process descriptor at a Python-facing start boundary."

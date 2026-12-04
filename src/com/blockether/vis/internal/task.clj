@@ -217,7 +217,7 @@
   [session {:keys [kind name label origin detachable? guest-data guest? public-name listed?]
             :or {kind :tool detachable? true guest? true listed? true}} extra]
   (let [sid (str session)
-        ticket (Object.)
+        ticket (call-id)
         parent-path (when (and *ticket* (= sid (first *task*))) (apply key-for *task*))]
     (locking sessions
       (when-not (admitting?)
@@ -259,9 +259,9 @@
 (defn guest-task
   "The guest descriptor, or nil for a Task it does not own."
   [session id]
-  (let [{:keys [row guest? guest-data]} (get-in @sessions (key-for session id))]
+  (let [{:keys [row guest? guest-data ticket]} (get-in @sessions (key-for session id))]
     (when guest?
-      (merge (select-keys row [:id :name :kind]) guest-data))))
+      (assoc (merge (select-keys row [:id :name :kind]) guest-data) :restore-key ticket))))
 
 (defn shell-capability
   "The shell process generation registered by this exact origin, or nil."
@@ -728,10 +728,20 @@
    (sweep-where! session reason admission
                  (fn [id entry]
                    (when (or (and admission
-                                  (or (:admission entry) (running-shell? entry))
+                                  (or (some-> (:admission entry) deref)
+                                       (and (nil? (:admission entry)) (running-shell? entry)))
                                   (not (identical? admission (:admission entry))))
                              (and (contains? prior-shells id) (running-shell? entry)))
                      (release-waiters! entry admission))))))
+
+(defn discard-block!
+  "Stop Tasks started by the discarded block. Keep earlier Tasks and their results,
+   including Tasks started outside Python. Release waits from the retired context."
+  [session block admission]
+  (sweep-where! session :worker-death admission
+                (fn [_ entry]
+                  (when-not (= block (get-in entry [:row :origin :block]))
+                    (release-waiters! entry admission)))))
 
 (defn sweep-retired!
   "Stop the Tasks of Python contexts that admit no more Tasks. Keep the other Tasks,

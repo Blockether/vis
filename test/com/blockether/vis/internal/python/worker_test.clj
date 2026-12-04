@@ -29,29 +29,22 @@
 
 (wiring/install!)
 
+(defn- make-worker-context [sid]
+  (let [root (.getCanonicalPath (java.io.File. (System/getProperty "user.dir")))
+        roots-fn (constantly [root])]
+    (env/create-python-context {'worker-echo identity}
+                               roots-fn
+                               {:worker? true
+                                :session-id sid
+                                :worker-policy-fn (fn [] {:roots-fn roots-fn :net-enabled? false})
+                                :jail-enabled? true
+                                :enabled? false}
+                               nil)))
+
 (defn- with-worker-context
   "Run `f` with the session of a fresh confined session worker, then dispose it."
   [f]
-  (let [root
-        (.getCanonicalPath (java.io.File. (System/getProperty "user.dir")))
-
-        roots-fn
-        (constantly [root])
-
-        made
-        (env/create-python-context {'worker-echo (fn [value]
-                                                   value)}
-                                   roots-fn
-                                   {:worker? true
-                                    :worker-policy-fn (fn []
-                                                        {:roots-fn roots-fn :net-enabled? false})
-                                    :jail-enabled? true
-                                    :enabled? false}
-                                   nil)
-
-        session
-        (:python-context made)]
-
+  (let [session (:python-context (make-worker-context nil))]
     (try (f session) (finally (env/dispose-python-context! session)))))
 
 (defdescribe worker-host-task-test
@@ -2278,6 +2271,96 @@ print(worker_value)"))))
           (expect (not (contains? (get-in snapshot [:outbound :last-completed]) :thread)))))))
 
 (defdescribe worker-failed-block-test
+  (it "keeps previous Tasks across a discarded block and cancels that block's Tasks"
+      (let [sid (str (random-uuid))
+            gates {"kept" (promise) "cancel" (promise) "discard" (promise)}
+            payload "job = task_watch('discard')\nraise ValueError('discard this block')"
+            py-run-block @#'env/py-run-block
+            make (fn [] (delay
+                          (let [{context :python-context :as sandbox} (make-worker-context sid)]
+                            (try
+                              (env/set-python-bindings!
+                                context [{:sym 'task-watch :task? true
+                                          :val (fn [id]
+                                                 (let [gate (get gates id)]
+                                                   (task/install-interrupt!
+                                                     (fn [reason]
+                                                       (deliver gate reason)
+                                                       (when (= id "cancel")
+                                                         (deliver (get gates "kept") "ready"))))
+                                                   (deref gate 30000 ::timeout)))}])
+                              (env/restore-session-defs! context sid)
+                              sandbox
+                              (catch Throwable t
+                                (env/dispose-python-context! context)
+                                (throw t))))))
+            environment {:session-id sid
+                         :python-sandbox (atom (make))
+                         :python-sandbox-factory make
+                         :python-context-retired-atom (atom false)}]
+        (try
+          (let [first-block (python-exec/execute-code environment
+                              "keep = task_watch('kept')\ncancel = task_watch('cancel')")
+                old (env/python-context environment)]
+            (expect (some? (get-in first-block [:snapshot :revision])) (pr-str first-block))
+            (let [failed (with-redefs-fn {#'env/py-run-block
+                                         (fn [context code]
+                                           (let [reply (py-run-block context code)]
+                                             ;; A confirmed Python exception keeps partial state.
+                                             ;; Discard this block because its reply cannot be read.
+                                             (if (= code payload) "{}" reply)))}
+                           #(python-exec/execute-code environment payload))]
+              (expect (str/includes? (get-in failed [:error :message]) "did not return a block result"))
+              (expect (= :refused (get-in failed [:snapshot :status])))
+              (expect (not (worker/worker-live? old))))
+            (let [next-block (python-exec/execute-code environment
+                               "import asyncio
+assert asyncio.all_tasks() == {keep, cancel}
+assert not keep.done() and not cancel.done()
+assert cancel.cancel()
+print(await keep)")]
+              (expect (= "ready\n" (:stdout next-block)) (pr-str next-block)))
+            (expect (= :cancel (deref (get gates "cancel") 5000 nil)))
+            (expect (= :interrupt (deref (get gates "discard") 5000 nil))))
+          (finally
+            (run! #(deliver % "ready") (vals gates))
+            (env/dispose-sandbox! environment)
+            (task/sweep! sid :session-close)
+            (env/delete-session-defs! sid)))))
+  (it "does not restore a saved Task reference to a fork's Task with the same ID"
+      (let [source (str (random-uuid))
+            fork (str (random-uuid))
+            source-context (:python-context (make-worker-context source))
+            fork-context (:python-context (make-worker-context fork))
+            finish (promise)]
+        (try
+          (env/set-python-bindings!
+            source-context [{:sym 'task-watch :task? true :val (fn [] (deref finish 30000 nil))}])
+          (env/set-python-bindings!
+            fork-context [{:sym 'task-watch :task? true :val (fn [] (deref finish 30000 nil))}])
+          (expect (= "1\n" (:stdout (env/run-python-block source-context
+                                        "original = task_watch()\nprint(original.get_name().startswith('t1 ') * 1)"))))
+          (expect (= "1\n" (:stdout (env/run-python-block fork-context
+                                        "unrelated = task_watch()\nprint(unrelated.get_name().startswith('t1 ') * 1)"))))
+          (expect (= :committed (:status (env/checkpoint-session-turn! source-context source nil))))
+          (expect (env/fork-session-defs! source fork [] true))
+          (env/restore-session-defs! fork-context fork)
+          (let [result (env/run-python-block fork-context
+                         "assert original.done() and not unrelated.done()
+assert not original.cancel()
+assert not unrelated.cancelling()
+try:
+    await original
+except LookupError as error:
+    print(error)")]
+            (expect (= "This Task no longer belongs to the session\n" (:stdout result)) (pr-str result)))
+          (finally
+            (deliver finish true)
+            (env/dispose-python-context! source-context)
+            (env/dispose-python-context! fork-context)
+            (doseq [sid [source fork]]
+              (task/sweep! sid :session-close)
+              (env/delete-session-defs! sid))))))
   (it "keeps the worker, globals, and Tasks after a Python exception"
       (with-worker-context
         (fn [session]

@@ -1880,16 +1880,23 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
     (when-not (= answer ::over-budget) answer)))
 
 (defn retire-python-context!
-  "Stop the worker. Keep the shell Tasks that were running before its block."
+  "Stop the worker. Keep the shell Tasks that ran before its block.
+   When `discarded-block` is set, stop only Tasks started by that block."
   ([session]
    (retire-python-context! session "its interpreter or control plane stopped answering" true))
   ([session reason capture-hang?]
+   (retire-python-context! session reason capture-hang? nil))
+  ([session reason capture-hang? discarded-block]
    (when-let [k (worker-of session)]
      (let [admission (python-host/task-admission session)
            prior-shells (python-host/prior-shells session)]
        (task/close-admission! admission)
        (try (if capture-hang? (pyext/retire-worker! k reason) (pyext/retire-worker! k reason false))
-            (finally (task/sweep! (python-host/task-session session) :worker-death prior-shells admission))))
+            (finally
+               (let [sid (python-host/task-session session)]
+                 (if discarded-block
+                   (task/discard-block! sid discarded-block admission)
+                   (task/sweep! sid :worker-death prior-shells admission))))))
      (close-extension-contexts! session))
    ;; Full disposal may still need the session that owns these Tasks.
    (python-host/forget-session! session true)
@@ -1913,7 +1920,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
               (when (seq tasks) (pyext/pending-task-replies k tasks)))))))
 
 (defn- with-block-call [session origin f]
-  (let [call (task/call-id)
+  (let [call (or (:block origin) (task/call-id))
         sid (python-host/task-session session)
         ended (task/take-ended-notices! sid)]
     (swap! block-calls assoc session call)
@@ -2481,7 +2488,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
           ;; The doors run on the interpreter's own threads, so the bindings above
           ;; travel to them explicitly - see `python-host/conveying`.
           (with-block-call
-            session (:origin opts)
+            session (assoc (:origin opts) :block (:block opts))
             (fn []
              (let [outcome (read-json (py-run-block session source))
                   _ (when-not (and (string? (:stdout outcome))

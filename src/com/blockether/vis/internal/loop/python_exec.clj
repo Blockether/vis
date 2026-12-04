@@ -102,11 +102,11 @@
   "Cancel whatever is EXECUTING in `python-context` right now, at a bytecode
    boundary. Protocol failures propagate: unlike a normal false reply, they mean
    the session worker itself cannot be trusted or reused."
-  [python-context await-unwind?]
+  [python-context stop-awaited?]
   (boolean (when python-context
-             (if await-unwind?
-               (env/interrupt-guest! python-context false)
-               (env/interrupt-guest! python-context)))))
+             (if stop-awaited?
+               (env/interrupt-guest! python-context)
+               (env/interrupt-guest! python-context false)))))
 
 (defn- retire-python-context-under-lock!
   "Kill one abandoned environment's Python process at most once. Process teardown
@@ -126,8 +126,9 @@
                      (str "its Python process did not stop (" reason "), so the gateway killed it"))]
         (env/log-sandbox-stop! (:session-id environment) :worker-retired detail)
         (try (case reason
-               :discarded-invocation (env/retire-python-context! python-context detail false)
-               :unconfirmed-unwind (env/retire-python-context! python-context "block unwind was not confirmed" true)
+               :discarded-invocation (env/retire-python-context! python-context detail false (::block environment))
+               :unconfirmed-unwind (env/retire-python-context! python-context "block unwind was not confirmed" true
+                                                                 (::block environment))
                (env/retire-python-context! python-context))
              (catch Throwable _ nil))
         (tel/log! {:level :warn
@@ -188,12 +189,15 @@
    plane. A normal false is the race where the block already finished. A worker
    that cannot answer, or cannot unwind an accepted interrupt, is killed and its
    environment retired so later work gets one fresh process."
-  [python-context exec-future environment & {:keys [await-unwind?]}]
-  (let [pending-replies
-        (env/pending-guest-replies python-context (not await-unwind?))
+  [python-context exec-future environment & {:keys [await-unwind?] :as options}]
+  (let [stop-awaited?
+        (get options :stop-awaited? (not await-unwind?))
+
+        pending-replies
+        (env/pending-guest-replies python-context stop-awaited?)
 
         landed?
-        (try (interrupt-guest! python-context await-unwind?)
+        (try (interrupt-guest! python-context stop-awaited?)
              (catch Throwable t
                (retire-python-worker! python-context
                                       exec-future
@@ -636,7 +640,8 @@
                                                             code
                                                             {:form-cap (:form-cap env)
                                                               :origin (select-keys extension/*op-hook-context*
-                                                                                   [:turn :iteration])})]
+                                                                                   [:turn :iteration])
+                                                               :block (::block env)})]
                               ;; Only the guest operation can confirm a completed reply.
                               (vreset! guest-error? (::env/guest-error? (meta out)))
                               (if (:error out)
@@ -680,7 +685,7 @@
         (try (rt/await-wall exec-future eval-deadline timeout-sentinel)
              (catch Throwable e
                (reset! thrown e)
-               (interrupt-block! python-context exec-future env)
+               (interrupt-block! python-context exec-future env :stop-awaited? (cancellation/cancelled? cancel-token))
                {:lru {}
                 ::unconfirmed-unwind? true
                 :error (python-op-error python-context e code cancel-token)})
@@ -881,7 +886,8 @@
   [environment code & {:keys [timeout-ms tool-event-fn]}]
   (binding [rt/*rlm-context* (merge rt/*rlm-context* {:rlm-phase :execute-code})]
     (let [[python-context sandbox-ns] (admit-python-block! environment)
-          sid (:session-id environment)
+           environment (assoc environment ::block (task/call-id))
+           sid (:session-id environment)
           token (:cancel-token environment)
           turn-id (:session-turn-id (ctx-loop/read-turn-state environment))
           owner (when-not (cancellation/cancelled? token)

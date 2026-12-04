@@ -433,12 +433,16 @@
           (if (= "_task_invoke" tool)
             (invoke-guest-task! sid call arg f args tool-spec display)
             (let [row (start-guest-task! sid arg f args tool-spec display)]
-              {"id" (:id row) "name" (:name row)})))
+              (wire/->wire (task/guest-task sid (:id row))))))
         (throw (ex-info (str "no Task tool named `" arg "` in this session") {})))
 
       ;; Wire keys, as in a tool result: a SubagentTask reads `child_id`, not `child-id`.
+      ;; A checkpoint supplies one reference, including its registry lifetime key.
       (= tool "_task_list")
-      (into [] (keep #(some-> (task/guest-task sid (:id %)) wire/->wire)) (task/tasks sid))
+      (if arg
+         (let [row (task/guest-task sid arg)]
+           (when (and (string? x) (= x (:restore-key row))) (wire/->wire row)))
+         (into [] (keep #(some-> (task/guest-task sid (:id %)) wire/->wire)) (task/tasks sid)))
 
       (= tool "_task_await_batch")
       (mapv (fn [[id options]] (await-guest-task sid call id (dissoc options "timeout_ms"))) arg)

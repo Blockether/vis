@@ -183,7 +183,7 @@
            #'python-env/retire-python-context!
            (fn
              ([_] (swap! stops conj [:capture-hang (realized? reply)]))
-             ([_ _ capture-hang?]
+             ([_ _ capture-hang? _]
               (swap! stops conj [(if capture-hang? :capture-hang :skip-hang) (realized? reply)])))}
           (fn []
             (try
@@ -210,7 +210,7 @@
            #'python-env/retire-python-context!
            (fn
              ([_] (swap! stops conj :capture-hang))
-             ([_ _ capture-hang?] (swap! stops conj (if capture-hang? :capture-hang :skip-hang))))}
+             ([_ _ capture-hang? _] (swap! stops conj (if capture-hang? :capture-hang :skip-hang))))}
           (fn []
             (expect (= :vis/interrupted (get-in (python-exec/execute-code env "pass") [:error :type])))
             (expect (= [:skip-hang] @stops))))))

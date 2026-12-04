@@ -2305,7 +2305,7 @@
                                     "while True: pass") 1000)
                   failed-pid (pid "failed")
                   fresh (ep/python-context environment)
-                  lost (ep/run-python-block fresh "print(prior.pid)")
+                  kept (ep/run-python-block fresh "print(prior.pid)")
                   attached (ep/run-python-block fresh
                              "sh = await bash(op='attach', id='prior')\nprint(sh.pid)")]
               (expect (:timeout? failed) (pr-str failed))
@@ -2313,8 +2313,7 @@
               (expect (some? failed-pid))
               (expect (shell-pid-gone? failed-pid))
               (expect (= (str prior-pid) (some-> (:stdout attached) str/trim)) (pr-str attached))
-              (expect (str/includes? (get-in lost [:error :message] "") "await bash(op=\"attach\", id=\"<alias>\")")
-                      (pr-str lost))
+              (expect (= (str prior-pid) (some-> (:stdout kept) str/trim)) (pr-str kept))
               (expect (= generation (:generation (#'shell/bg-entry sid "prior"))))
               (ep/dispose-sandbox! environment)
               (expect (shell-pid-gone? prior-pid))))
