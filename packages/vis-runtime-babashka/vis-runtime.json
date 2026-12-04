@@ -1,0 +1,65 @@
+{
+  "descriptor_version": 1,
+  "id": "babashka",
+  "version": "1.12.214",
+  "display_name": "Babashka",
+  "language": "clojure",
+  "protocol_version": 1,
+  "roles": [
+    "extension"
+  ],
+  "commands": {
+    "package": [
+      "${runtime_dir}/bb",
+      "--config",
+      "${runtime_dir}/bb.edn",
+      "${runtime_dir}/package_tool.clj"
+    ],
+    "extension": [
+      "${runtime_dir}/bb",
+      "--config",
+      "${runtime_dir}/bb.edn",
+      "${runtime_dir}/package_tool.clj",
+      "worker"
+    ]
+  },
+  "platforms": {
+    "windows-x64": {
+      "commands": {
+        "package": [
+          "${runtime_dir}/bb.exe",
+          "--config",
+          "${runtime_dir}/bb.edn",
+          "${runtime_dir}/package_tool.clj"
+        ],
+        "extension": [
+          "${runtime_dir}/bb.exe",
+          "--config",
+          "${runtime_dir}/bb.edn",
+          "${runtime_dir}/package_tool.clj",
+          "worker"
+        ]
+      }
+    }
+  },
+  "sandbox": {
+    "boot_read": [
+      "."
+    ],
+    "allocations": [
+      "scratch",
+      "cache"
+    ],
+    "network": {
+      "prepare": "proxy",
+      "extension": "policy"
+    }
+  },
+  "extension": {
+    "markers": [
+      "babashka/extension.bb",
+      "babashka/bb.edn"
+    ],
+    "implementation_schema": "schema/implementation.json"
+  }
+}

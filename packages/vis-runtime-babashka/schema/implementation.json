@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "entry": {"enum": ["babashka/extension.bb", "babashka/bb.edn"]},
+    "ns": {"type": "string", "maxLength": 240, "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$"}
+  },
+  "required": ["entry", "ns"]
+}

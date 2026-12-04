@@ -170,6 +170,16 @@ jobs:
         env:
           BABASHKA_PLATFORM: ${{ runner.os == 'macOS' && 'macos-arm64' || 'linux-x64' }}
         run: bin/stage-babashka-package "$BABASHKA_PLATFORM" "target/vis-runtime-babashka-$BABASHKA_PLATFORM.tar.gz"
+      - name: Test the Babashka runtime package
+        if: runner.os == 'macOS' || matrix.part == 'other'
+        env:
+          BABASHKA_PLATFORM: ${{ runner.os == 'macOS' && 'macos-arm64' || 'linux-x64' }}
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/vis-babashka-tests.XXXXXX")"
+          trap 'rm -rf "$scratch"' EXIT
+          tar -xzf "target/vis-runtime-babashka-$BABASHKA_PLATFORM.tar.gz" -C "$scratch" bb
+          cd packages/vis-runtime-babashka
+          "$scratch/bb" --config bb-test.edn test
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.9.2"
