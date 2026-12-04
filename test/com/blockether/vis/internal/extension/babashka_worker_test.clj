@@ -11,6 +11,7 @@
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.extension.babashka-declaration :as babashka-declaration]
             [com.blockether.vis.internal.extension.babashka-worker :as worker]
+            [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.implementation :as implementation]
@@ -316,7 +317,7 @@
                                          env
                                          (fn [_]
                                            (extension/success
-                                             {:result (python-extensions/sdk-call-env env)}))
+                                             {:result (callbacks/call-env env)}))
                                          [%])
 
             last-run
@@ -703,9 +704,9 @@
               #(worker/invoke! entry % "greet" ["Ada"])]
 
           (expect (= {} (invoke {})))
-          (binding [python-extensions/*call-env*
+          (binding [callbacks/*call-env*
                     {"PATH" "/test/bin" "UNSET_ME" nil "TMPDIR" "/not-session-scratch"}]
-            (expect (= (python-extensions/sdk-call-env env) (invoke env)))
+            (expect (= (callbacks/call-env env) (invoke env)))
             (expect (= {"PATH" "/test/bin"
                         "UNSET_ME" nil
                         "TMPDIR" (:session/scratch env)

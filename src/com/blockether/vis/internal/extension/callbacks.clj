@@ -2,6 +2,7 @@
   "Host adapters shared by extension SDKs. The runtime supplies the guest invocation."
   (:require [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel])
   (:import [java.util.concurrent ArrayBlockingQueue ThreadFactory ThreadPoolExecutor
@@ -206,6 +207,17 @@
                                      :hint
                                      "Read the source and correct the edit before retrying."}}))))
 
+(def ^:dynamic *call-env*
+  "Environment variables that `before` op hooks added to the tool call running on
+   this thread with `vis.hook.env`, as `{name value}`; a nil value unsets a name.
+   `vis.ctx.env.call()` reads it, so the tool can give it to the processes it starts."
+  nil)
+
+(defn call-env
+  "Return the hook environment and the session scratch variables for a tool call."
+  [environment]
+  (merge *call-env* (paths/scratch-env (:session/scratch environment))))
+
 (defn guard-adapter
   "A `phase='before'` hook -> a host :around op hook. The callable
    receives `{'op', 'args'}`, plus `'preview'` (`{'path', 'before', 'after'}`)
@@ -216,7 +228,7 @@
    `vis.hook.env` allows it with more variables in `*call-env*`.
    A hook error fails OPEN (op runs) — a broken guard must not brick the
    loop."
-  [ext-name runtime invoke with-env on-error]
+  [ext-name runtime invoke on-error]
   (fn [env op-kw args next-fn]
     (let [preview
           (op-preview env op-kw args)
@@ -245,10 +257,9 @@
                                       " extension. Ask the user before retrying."))}}))
             (and (map? res) (= "repair" (get res "marker")))
             (run-repaired-op env op-kw args preview res next-fn)
-            (and (map? res) (= "env" (get res "marker"))) (with-env (update-vals (get res "env")
-                                                                                 #(some-> %
-                                                                                          str))
-                                                                    #(next-fn args))
+            (and (map? res) (= "env" (get res "marker")))
+            (binding [*call-env* (merge *call-env* (update-vals (get res "env") #(some-> % str)))]
+              (next-fn args))
             :else (next-fn args)))))
 
 (defn gate-adapter
@@ -296,3 +307,56 @@
     (proxy [ThreadPoolExecutor] [1 1 0 TimeUnit/MILLISECONDS (ArrayBlockingQueue. 256) factory
                                  (ThreadPoolExecutor$AbortPolicy.)]
       (terminated [] (on-stopped)))))
+
+(defn automation-spec
+  "Build an engine automation descriptor from SDK metadata and its run function."
+  [spec run]
+  {:key (str (get spec "key"))
+   :name (str (or (get spec "name") (get spec "key")))
+   :doc (str (get spec "doc"))
+   :triggers (vec (get spec "triggers"))
+   :session (if (= "persistent" (get spec "session")) "persistent" "temporary")
+   :push (not (false? (get spec "push")))
+   :enabled (not (false? (get spec "enabled")))
+   :run run})
+
+(defn network-filter
+  "Adapt an SDK callback as a host egress network filter `(fn [ctx])`.
+   Fires at BOTH phases: the callable receives the decrypted request
+   `{'phase','method','host','path','headers'}` on the way out and the upstream
+   response `{'phase','method','host','path','status','headers'}` on the way back
+   (`'phase'` distinguishes them). Returning `vis.hook.block(reason)` DENIES (a denied
+   response yields a 403 instead of the body), returning None allows it.
+   FAIL-CLOSED: a hook error DENIES (a security filter must never fail open)."
+  [ext-name call]
+  (fn [c]
+    (let [payload
+          (cond-> {"phase" (some-> (:phase c)
+                                   name)
+                   "method" (some-> (:method c)
+                                    str)
+                   "host" (:host c)
+                   "path" (:path c)
+                   "headers" (or (:headers c) {})}
+            (contains? c :status)
+            (assoc "status" (:status c)))
+
+          err
+          (atom nil)
+
+          res
+          (try (call payload)
+               (catch Throwable t
+                 (let [e (extension/normalize-error t)]
+                   (reset! err e)
+                   (tel/log! {:level :warn
+                              :id ::network-filter-failed
+                              :data {:extension ext-name :error (:message e)}})
+                   {"marker" "block"
+                    "reason" (str "network filter error in '" ext-name "': " (:message e))})))]
+
+      (if (and (map? res) (= "block" (get res "marker")))
+        (cond-> {:allow? false :reason (str (or (get res "reason") "blocked by network filter"))}
+          @err
+          (assoc :error @err))
+        {:allow? true}))))

@@ -53,6 +53,7 @@
     [com.blockether.vis.internal.provider.auth-health :as auth-health]
     [com.blockether.vis.internal.provider.error :as perr]
     [com.blockether.vis.internal.config.core :as config]
+    [com.blockether.vis.internal.extension.provider-callbacks :as provider-callbacks]
     [com.blockether.vis.internal.extension.registry :as registry]
     [com.blockether.vis.internal.python.env :as env]
     [com.blockether.vis.internal.persistance.core :as persistance]
@@ -14532,7 +14533,7 @@
            :models [{:name "claude-sonnet-5-5" :input-limit 70000}]}
 
           enriched
-          (#'python-extensions/->svar-model
+          (#'provider-callbacks/->svar-model
            {"name" "claude-sonnet-5-5"
             "context" 1000000
             "is_tool_calls_supported" true

@@ -3,7 +3,7 @@
   (:require [com.blockether.vis.contract.extension-declaration :as declaration]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.python.extensions :as python-extensions]
+            [com.blockether.vis.internal.extension.provider-callbacks :as provider-callbacks]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [taoensso.telemere :as tel]))
 
@@ -103,12 +103,7 @@
 
         on-error
         (fn [_ t]
-          (log-failure! ext-name id t))
-
-        with-env
-        (fn [delta run]
-          (binding [python-extensions/*call-env* (merge python-extensions/*call-env* delta)]
-            (run)))]
+          (log-failure! ext-name id t))]
 
     (mapv (fn [op]
             (if-let [gate (extension/gate-op op)]
@@ -126,7 +121,7 @@
                       :else
                       {:phase :around
                        :fn
-                       (callbacks/guard-adapter ext-name "Babashka" invoke with-env on-error)}))))
+                       (callbacks/guard-adapter ext-name "Babashka" invoke on-error)}))))
           ops)))
 
 (def ^:dynamic *provider-printer*
@@ -173,12 +168,12 @@
   "Build the scheduler rows without starting the worker."
   [contract run]
   (mapv (fn [{:strs [key] :as row}]
-          (python-extensions/sdk-automation-spec row #(run key %1 %2)))
+          (callbacks/automation-spec row #(run key %1 %2)))
         (get contract "automations")))
 
 (defn- provider
   [name invoke {:strs [id callbacks] :as row}]
-  (python-extensions/sdk-provider-entry
+  (provider-callbacks/provider-entry
     name
     row
     (fn [slot]
@@ -188,7 +183,8 @@
             (binding [*provider-printer* (when auth? (first args))]
               (invoke extension/*current-environment*
                       (declaration/callback-id (declaration/callback-id "providers" id) slot)
-                      {"args" (if auth? [] args)}))))))))
+                      {"args" (if auth? [] args)}))))))
+    {:runtime "Babashka"}))
 
 (defn provider-contributions
   "Build descriptors with the common provider coercions, without starting a worker."
@@ -206,7 +202,7 @@
                                                     (merge (public-environment env) payload))))
           :ext/providers (provider-contributions contract invoke)
           :ext/network-filters (mapv (fn [index]
-                                       (python-extensions/sdk-network-filter
+                                       (callbacks/network-filter
                                          name
                                          #(invoke extension/*current-environment*
                                                   (declaration/callback-id "network_filters" index)
