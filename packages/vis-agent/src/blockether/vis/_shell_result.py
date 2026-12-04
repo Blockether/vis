@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from types import NotImplementedType
-from typing import Any, Never, cast
+from typing import TYPE_CHECKING, Any, Never, cast
 
-from ._types_generated import BashLogPage
 from ._vis_records import shape_text
 from ._wire import JSONValue
+
+if TYPE_CHECKING:
+    from ._types_generated import BashLogPage
 
 # The words of a log read that mean another word. The engine reads the same words.
 _SHELL_LOG_ALIASES = {

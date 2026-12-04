@@ -53,6 +53,29 @@ assert not hasattr(blockether.vis, '_host')
     assert result.returncode == 0, result.stderr
 
 
+def test_extension_worker_does_not_import_view_types_at_startup(tmp_path):
+    import os
+    import subprocess
+
+    code = """
+import sys
+from blockether.vis import _binding, _declare, _logging, _records, _symbols, errors
+from blockether.vis._backend.host import HostBackend
+assert 'blockether.vis._entities.view' not in sys.modules
+from blockether.vis import _shell_result, _structured
+assert 'blockether.vis._types_generated' not in sys.modules
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_extension_is_available_from_the_sdk_namespace():
     from blockether.vis import Extension
 

@@ -16,7 +16,6 @@ from typing import (
     TypeVar,
 )
 
-from blockether.vis import _types_generated as _types
 from blockether.vis._wire import JSONValue
 
 if TYPE_CHECKING:
@@ -24,6 +23,8 @@ if TYPE_CHECKING:
     from jsonschema.exceptions import ValidationError
     from pydantic import BaseModel
     from pydantic_core import ErrorDetails, SchemaValidator
+
+    from blockether.vis import _types_generated as _types
 
 ResponseModel = TypeVar("ResponseModel", bound="BaseModel")
 
