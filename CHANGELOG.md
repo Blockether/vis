@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.9.1] - 2026-12-04
+
+### Fixed
+
+- Gateway: a CLI command that starts while the gateway store opens waits for `/readyz` and sends the request again, with the same body. Before, it stopped with `The gateway store is starting.`
+- Speech: local speech and transcription in the native binary no longer stop the process. The native image registers the ONNX node metadata constructor.
+
 ## [v0.9.0] - 2026-12-04
 
 ### Added
