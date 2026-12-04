@@ -776,7 +776,7 @@
   "test/com/blockether/vis/internal/session/agents_test.clj" 15
   "test/com/blockether/vis/internal/session/goals_boundary_test.clj" 10
   "test/com/blockether/vis/internal/session/goals_tool_test.clj" 11
-  "test/com/blockether/vis/internal/session/runtime_test.clj" 35
+  "test/com/blockether/vis/internal/session/runtime_test.clj" 34
   "test/com/blockether/vis/internal/session/titling_test.clj" 2
   "test/com/blockether/vis/internal/system_trust_test.clj" 1
   "test/com/blockether/vis/internal/task_test.clj" 23
@@ -796,7 +796,7 @@
   "test/com/blockether/vis/release_abi_test.clj" 10
   "test/com/blockether/vis/release_bundle_test.clj" 145
   "test/com/blockether/vis/runtime_neutral_test.clj" 14
-  "test/com/blockether/vis/test_builtins.clj" 3
+  "test/com/blockether/vis/test_builtins.clj" 4
   "test/com/blockether/vis/test_python_context.clj" 27
   "test/com/blockether/vis/test_selection.clj" 15
   "test/com/blockether/vis/test_selection_test.clj" 21
