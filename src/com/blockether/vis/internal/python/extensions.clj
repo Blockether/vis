@@ -3945,12 +3945,13 @@
   nil)
 
 (def ^:private package-python
-  "Python that executes `extension_package.py`. A scan context compiled its 1500
-   lines again each time (5-14 ms); `vis_code` now compiles them once per worker."
-  (delay (cached-exec-python (classpath-src "blockether/vis/extension_package.py")
-                             "blockether/vis/extension_package.py"
-                             "0"
-                             "globals()")))
+  "Load the staged SDK for its contracts, then run `extension_package.py`.
+   Cache the compiled source once per worker."
+  (delay (str "__import__('vis_sdk').load()\n"
+              (cached-exec-python (classpath-src "blockether/vis/extension_package.py")
+                                  "blockether/vis/extension_package.py"
+                                  "0"
+                                  "globals()"))))
 
 (def ^:private ^:dynamic *package-worker* nil)
 

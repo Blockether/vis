@@ -70,14 +70,14 @@ _activation: contextvars.ContextVar[dict[str, str | None] | None] = (
 
 @cache
 def _name_pattern() -> re.Pattern[str]:
-    from ._contracts import schema
+    from blockether.vis._contracts import schema
 
     return re.compile(schema("extension")["properties"]["name"]["pattern"])
 
 
 @cache
 def _path_pattern() -> tuple[re.Pattern[str], int]:
-    from ._contracts import definition
+    from blockether.vis._contracts import definition
 
     rule = definition("extension", "relative_path")
     return re.compile(rule["pattern"]), rule["maxLength"]
