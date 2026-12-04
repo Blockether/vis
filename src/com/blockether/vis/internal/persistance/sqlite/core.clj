@@ -5335,7 +5335,7 @@
                                         [:= :session_turn_iteration_id nil] [:= :queued_turn_id nil]
                                         [:= :position position]]})]
           (when (and (attachments/audio-media-type? media_type)
-                     (str/blank? transcription)
+                     (str/blank? (<-blob transcription))
                      (set-transcription-status! tx-info id status))
             (turn-attachment-address tx-info id)))))))
 
@@ -7695,7 +7695,7 @@
                           (into [(str "SELECT i.id, i.position, i.status, i.created_at, "
                                       "i.llm_actual_provider, i.llm_actual_model, "
                                       "CASE WHEN i.llm_actual_provider IS NULL AND "
-                                      "ltrim(i.code, char(9)||char(10)||char(13)||' ') LIKE '/%' "
+                                      "ltrim(vis_text(i.code), char(9)||char(10)||char(13)||' ') LIKE '/%' "
                                       "THEN 1 ELSE 0 END AS local_command_candidate, "
                                       "s.session_turn_soul_id AS turn_id, "
                                       "COALESCE(r.revision, (SELECT revision FROM session_turn_replay_revision WHERE id = -1)) AS replay_revision "
