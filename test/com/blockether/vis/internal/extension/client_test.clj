@@ -5,6 +5,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.client :as client]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.gateway.server.http :as http]
             [com.blockether.vis.internal.gateway.server.instance :as instance]
             [com.blockether.vis.internal.gateway.server.views :as views]
             [com.blockether.vis.internal.gateway.state :as state]
@@ -204,14 +205,26 @@
   (it "names an unsupported field without changing the registration"
       (with-registration
         (fn [sid env original]
-          (let [field "env"
-                body (assoc-in (payload "lookup") ["extensions" 0 field] true)]
-            (expect (not (contract/valid-json? "gateway" "client_extensions" body)))
-            (let [error (try (client/register! sid "owner" body (constantly true) env)
-                             (catch clojure.lang.ExceptionInfo e e))]
-              (expect (= :invalid_client_extension (:code (ex-data error))))
-              (expect (= field (:manifest-field (ex-data error))))
-              (expect (re-find (re-pattern field) (ex-message error)))
+          (doseq [path (concat (map #(vector "extensions" 0 %)
+                                       ["activation" "automations" "ctx" "env" "global_app"
+                                        "grants" "keybindings" "network_filters" "op_hooks" "providers"
+                                        "session_app" "settings" "slash_commands"])
+                               [["extensions" 0 "symbols" 0 "detachable"]])]
+            (let [field (peek path)
+                  body (assoc-in (payload "lookup") path true)
+                  error (try (client/register! sid "owner" body (constantly true) env)
+                             (catch clojure.lang.ExceptionInfo e e))
+                  {:keys [status code manifest-field]} (ex-data error)
+                  response (http/client-extension-error-response status code (ex-message error)
+                                                                 manifest-field nil)]
+              (expect (not (contract/valid-json? "gateway" "client_extensions" body)))
+              (expect (= 400 (:status response)))
+              (expect (= :invalid_client_extension code))
+              (expect (= {"error" {"type" "invalid_client_extension"
+                                    "is_public" true
+                                    "manifest_field" field
+                                    "message" (str "A client extension cannot declare " field ".")}}
+                         (wire/parse-json (:body response))))
               (expect (= original (client/extensions-for sid)))))))))
 
 (defdescribe tools-with-no-activity

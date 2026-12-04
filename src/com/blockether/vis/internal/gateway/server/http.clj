@@ -2,6 +2,7 @@
   "Request parsing and JSON responses shared by the gateway route handlers."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.util :as util]))
@@ -53,13 +54,25 @@
   [status type message & {:as extra}]
   (error-response status type (util/redact-secret-text message) (assoc extra :is_public true)))
 
+(defn- client-extension-field-message
+  [field]
+  (let [defs (get (document/schema-document "gateway") "$defs")
+        manifest (get-in defs ["client_extensions" "properties"])
+        properties (get-in manifest ["extensions" "items" "properties"])
+        tool (get-in properties ["symbols" "items" "properties"])
+        gate (get-in properties ["gates" "items" "properties"])]
+    (if (or (contains? manifest field) (contains? properties field)
+            (contains? tool field) (contains? gate field))
+      (str "Invalid client extension field: " field ".")
+      (str "A client extension cannot declare " field "."))))
+
 (defn client-extension-error-response
   "Show the failed declaration field, not the contents of the declaration."
   [status code message field extra]
   (case code
     :invalid_client_extension
     (if field
-      (public-error-response status code (str "Invalid client extension field: " field ".")
+      (public-error-response status code (client-extension-field-message field)
                              (assoc extra :manifest_field field))
       (public-error-response status code "Check the client extension declaration." extra))
 
