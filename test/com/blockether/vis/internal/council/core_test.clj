@@ -3036,3 +3036,53 @@
           (expect (= 1 @reads))
           (expect (:test-marker @state))
           (expect (:children-carried? @state)))))))
+
+(defdescribe
+  batched-obligation-read-test
+  (it
+    "reads due replies in order with a fixed number of queries"
+    (with-council
+      (let [{:keys [db gid ids fleet] :as w} (team-world)
+            [leader child missing] ids
+            receiver (get-in @fleet [leader :activation-id])
+            child-world (assoc w :actor {:session-id child
+                                         :activation-id (get-in @fleet [child :activation-id])
+                                         :source "host"})
+            requests (mapv #(publish child-world {:content (str "Question " %)
+                                                  :ping [leader] :reply_required true})
+                           (range 100))
+            ids (mapv :entry_id requests)
+            queries (atom [])
+            query-var (ns-resolve 'com.blockether.vis.internal.persistance.sqlite.core 'query!)
+            query @query-var
+            open-requests (into {child {:recipient leader :entry_id (first ids)}
+                                 missing {:recipient leader :entry_id (second ids)}}
+                                (map (fn [n] [(str "other-child-" n) {:recipient "other-leader"
+                                                                     :entry_id n}]))
+                                (range 100))]
+
+        (with-redefs-fn {#'agents/questions (atom open-requests)
+                         query-var (fn [store statement]
+                                     (swap! queries conj statement)
+                                     (query store statement))}
+          (fn []
+            (expect (= [{:session_id child :entry_id (first ids)}]
+                       (agents/open-questions db leader)))
+            (expect (= [[:in :session_id (sort [child missing])]]
+                       (mapv #(update (:where %) 2 sort) @queries)))
+            (doseq [n [1 100]]
+              (let [required (into {} (map (juxt :entry_id identity)) (take n (rseq requests)))
+                    state (atom {:required {gid required}})]
+                (reset! queries [])
+                (expect (= (vec (take-last n ids))
+                           (mapv :entry_id (council 'pending-replies db leader gid state))))
+                (expect (= 3 (count @queries)))))
+            (publish (assoc w :actor {:session-id leader :activation-id receiver :source "host"})
+                     {:content "Answered." :reply_to (first ids)})
+            (ps/db-council-interrupt! db leader receiver)
+            (let [state (atom {:required {gid (into {} (map (juxt :entry_id identity)) requests)}
+                               :interrupted {gid #{(second ids)}}})]
+              (expect (= [(second ids)]
+                         (mapv :entry_id (council 'pending-replies db leader gid state))))
+              (ps/db-agent-update! db child {:status "cancelled"})
+              (expect (empty? (council 'pending-replies db leader gid state))))))))))

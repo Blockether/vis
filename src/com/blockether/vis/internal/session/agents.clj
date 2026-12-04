@@ -1241,16 +1241,14 @@
   "The open questions that the children of session `sid` wait on, as `{:session_id child
    :entry_id id}` rows. A child asks its own parent, so the row of a deleted child stays out."
   [db sid]
-  (let [sid (str sid)]
-    (into []
-          (keep (fn [[child {:keys [entry_id]}]]
-                  (when (and entry_id
-                             (= sid
-                                (some-> (info db child)
-                                        :parent_id
-                                        str)))
-                    {:session_id child :entry_id entry_id})))
-          @questions)))
+  (let [sid (str sid)
+        candidates (into []
+                         (keep (fn [[child {:keys [entry_id recipient]}]]
+                                 (when (and entry_id (= sid recipient))
+                                   {:session_id child :entry_id entry_id})))
+                         @questions)
+        children (ps/db-agent-info-many db (map :session_id candidates))]
+    (filterv #(= sid (:parent_id (get children (:session_id %)))) candidates)))
 
 ;; Team signals. A wait parks on `team-signal` until the generation of its key moves: the team of a
 ;; leader for a child change, or a Council thread for a reply. The fallback tick covers a change in

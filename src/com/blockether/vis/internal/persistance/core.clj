@@ -377,7 +377,11 @@
     "Read only `{:position :council-input}` of the latest iterations with Council input,
      keyed by turn id. A non-nil `position` selects one iteration position.")
   (db-council-get-many [db-info ids]
-    "Read the Council entries with these ids and their reply states."))
+    "Read the Council entries with these ids and their reply states.")
+  (db-agent-info-many [db-info ids]
+    "Read managed child metadata by session ID.")
+  (db-council-obligation-states [db-info sid ids]
+    "Read Council reply metadata by entry ID without loading the entry body."))
 
 (defprotocol HostWorkStore
   "Durable Task publication and recovery of work from a dead process."

@@ -531,68 +531,73 @@
                  (remove #(contains? skipped-ids (:entry_id %)) rows))))
          (catch Exception e (when (realized? job) (swap! input-state dissoc :lookup)) (throw e)))))
 
-(defn- open-child-questions
-  "The ids of the questions that children of `sid` still wait on, without a saved reply. The
-   ping of such a question stays an obligation after the turn that received it ends."
-  [db sid]
+(defn- open-question-ids
+  "The ids of child questions without a saved reply from any recipient."
+  [questions entries]
   (into #{}
-        (comp (map :entry_id) (remove #(some :reply_entry_id (:replies (ps/db-council-get db %)))))
-        (agents/open-questions db sid)))
+        (comp (map :entry_id)
+              (remove (fn [id]
+                        (let [{:keys [reply_required has_reply]} (get entries id)]
+                          (and (= 1 reply_required) (= 1 has_reply))))))
+        questions))
 
-(defn- withdrawn?
-  "True when a child wrote `request` in a task that its leader cancelled. Its wait ended, and a
-   reply does not restart it."
-  [db request]
-  (let [agent (agents/info db (:author_session_id request))]
-    (agents/request-withdrawn? agent
-                               (when (seq (:runs agent))
-                                 (or (:created_at request)
-                                     (:created_at (ps/db-council-get db (:entry_id request))))))))
+(defn- open-child-questions
+  [db sid]
+  (let [questions (agents/open-questions db sid)]
+    (open-question-ids questions (ps/db-council-obligation-states db sid (map :entry_id questions)))))
+
+(defn- unanswered?
+  [{:keys [state reply_entry_id]}]
+  (and (nil? reply_entry_id) (contains? #{"pending" "delivered"} state)))
+
+(defn- interrupted?
+  [{:keys [reply_required state]}]
+  (and (= 1 reply_required) (= "interrupted" state)))
+
+(defn- required-replies
+  [db state gid open entries]
+  (let [pending (get-in state [:required gid])
+        interrupted (get-in state [:interrupted gid])
+        due (filterv (fn [id]
+                       (let [entry (get entries id)]
+                         (or (unanswered? entry)
+                             (contains? open id)
+                             (and (contains? interrupted id) (interrupted? entry)))))
+                     (sort (keys pending)))
+        authors (ps/db-agent-info-many db (map (comp :author_session_id pending) due))]
+    (into []
+          (comp (map pending)
+                (remove (fn [{:keys [entry_id author_session_id created_at]}]
+                          (let [agent (get authors author_session_id)]
+                            (agents/request-withdrawn? agent
+                                                       (when (seq (:runs agent))
+                                                         (or created_at (:created_at (get entries entry_id)))))))))
+          due)))
 
 (defn pending-replies
   "Delivered obligations only. Reading the log or editing Python session metadata cannot clear them.
    An open child question or a delivered request in a resumed turn can have an interrupted ping.
    The request of a cancelled child is not an obligation."
   [db sid gid input-state]
-  (let [state
-        @input-state
-
-        pending
-        (get-in state [:required gid])
-
-        unanswered
-        (set (ps/db-council-unanswered db sid (vec (keys pending))))
-
-        open
-        (when (seq pending) (open-child-questions db sid))
-
-        interrupted
-        (get-in state [:interrupted gid])]
-
-    (mapv pending
-          (sort (filter #(and (or (contains? unanswered %)
-                                  (contains? open %)
-                                  (and (contains? interrupted %)
-                                       (some (fn [reply]
-                                               (and (= sid (:session_id reply))
-                                                    (= "interrupted" (:state reply))))
-                                             (:replies (ps/db-council-get db %)))))
-                              (not (withdrawn? db (pending %))))
-                        (keys pending))))))
+  (let [state @input-state]
+    (if-let [ids (seq (keys (get-in state [:required gid])))]
+      (let [questions (agents/open-questions db sid)
+            entries (ps/db-council-obligation-states db sid ids)]
+        (required-replies db state gid (open-question-ids questions entries) entries))
+      [])))
 
 (defn- child-questions-to-carry
   "Build the required replies to carry from the previous activation."
-  [db sid iteration-key]
+  [questions open entries iteration-key]
   (into {}
         (keep (fn [{:keys [session_id entry_id]}]
-                (let [{:keys [thread_id replies]} (ps/db-council-get db entry_id)]
-                  (when-not (some :reply_entry_id replies)
-                    [entry_id
-                     {:entry_id entry_id
-                      :thread_id (or thread_id entry_id)
-                      :author_session_id session_id
-                      :due_iteration (inc (long (second iteration-key)))}]))))
-        (agents/open-questions db sid)))
+                (when (contains? open entry_id)
+                  [entry_id
+                   {:entry_id entry_id
+                    :thread_id (get-in entries [entry_id :thread_id] entry_id)
+                    :author_session_id session_id
+                    :due_iteration (inc (long (second iteration-key)))}])))
+        questions))
 
 (defn- carry-child-questions
   [state gid carried]
@@ -609,17 +614,16 @@
       (let [required
             (into {} (comp (mapcat :pending_replies) (map (juxt :entry_id identity))) batches)
 
+            entries
+            (ps/db-council-obligation-states db sid (keys required))
+
             unanswered
-            (set (ps/db-council-unanswered db sid (vec (keys required))))
+            (into #{} (comp (filter unanswered?) (map :entry_id)) (vals entries))
 
             interrupted
             (into #{}
-                  (filter (fn [id]
-                            (let [entry (ps/db-council-get db id)]
-                              (and (= gid (:group_id entry))
-                                   (some #(and (= sid (:session_id %)) (= "interrupted" (:state %)))
-                                         (:replies entry))))))
-                  (remove unanswered (keys required)))
+                  (comp (filter #(and (= gid (:group_id %)) (interrupted? %))) (map :entry_id))
+                  (vals entries))
 
             after
             (reduce max 0 (keep :after batches))
@@ -791,14 +795,29 @@
              (let [after
                    (get-in old [:cursors gid] 0)
 
+                   carry?
+                   (not (:children-carried? old))
+
+                   ids
+                   (keys (get-in old [:required gid]))
+
+                   questions
+                   (when (or carry? (seq ids)) (agents/open-questions db sid))
+
+                   entries
+                   (ps/db-council-obligation-states db sid (if carry? (into (vec ids) (map :entry_id) questions) ids))
+
+                   open
+                   (open-question-ids questions entries)
+
                    state
-                   (if (:children-carried? old)
-                     old
-                     (let [carried (child-questions-to-carry db sid iteration-key)]
-                       (swap! input-state carry-child-questions gid carried)))
+                   (if carry?
+                     (let [carried (child-questions-to-carry questions open entries iteration-key)]
+                       (swap! input-state carry-child-questions gid carried))
+                     old)
 
                    pending
-                   (pending-replies db sid gid input-state)
+                   (required-replies db state gid open entries)
 
                    sent-ids
                    (when (= (first iteration-key) (get-in state [:shown gid :turn]))

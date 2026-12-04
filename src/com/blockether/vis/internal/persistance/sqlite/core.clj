@@ -6025,6 +6025,16 @@
                  db
                  {:select agent-columns :from :session_agent :where [:= :session_id (str sid)]}))))
 
+(defn db-agent-info-many
+  [db ids]
+  (when (ds db)
+    (into {}
+          (comp (map agent-row) (map (juxt :session_id identity)))
+          (mapcat (fn [chunk]
+                    (query! db {:select agent-columns :from :session_agent
+                                :where [:in :session_id (vec chunk)]}))
+                  (partition-all 500 (distinct (keep ->ref ids)))))))
+
 (defn db-agent-list
   "One team's persisted children, or all children for a batched session list."
   [db leader-id]
@@ -8509,6 +8519,24 @@
   [db ids]
   (when (seq ids)
     (council-rows db (query! db {:select [:*] :from [:council_entry] :where [:in :id (vec ids)]}))))
+
+(defn db-council-obligation-states
+  [db sid ids]
+  (into {}
+        (map (juxt :entry_id identity))
+        (mapcat (fn [chunk]
+                  (query! db
+                          {:select [[:e.id :entry_id] [[:coalesce :e.thread_id :e.id] :thread_id]
+                                    :e.group_id :e.created_at :e.reply_required :p.state :p.reply_entry_id
+                                    [[:exists {:select [1] :from [[:council_ping :r]]
+                                               :where [:and [:= :r.entry_id :e.id]
+                                                       [:not= :r.reply_entry_id nil]]}]
+                                     :has_reply]]
+                           :from [[:council_entry :e]]
+                           :left-join [[:council_ping :p] [:and [:= :p.entry_id :e.id]
+                                                          [:= :p.recipient_sid sid]]]
+                           :where [:in :e.id (vec chunk)]}))
+                (partition-all 500 (distinct ids)))))
 
 (defn db-council-replay
   [db sid key]
