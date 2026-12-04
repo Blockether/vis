@@ -19,6 +19,7 @@
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.runtime.process-package-test :as real]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -205,6 +206,30 @@
                  (loop/close! sid))
                (sqlite/db-close! store)
                (fs/delete-tree home)))))
+
+(defdescribe
+  distribution-session-package
+  (it
+    "pins the installed distribution package and resumes on that package"
+    {:skip (when (fs/windows?) "The staged session package does not support Windows.")}
+    (let [descriptor (wire/parse-json (slurp (io/resource "vis-session-package/vis-runtime.json")))
+          id (get descriptor "id")]
+      (with-runtime-package!
+        descriptor
+        real/stage!
+        (fn [handler _ create!]
+          (with-redefs [config/distribution-config (constantly {"runtime" id})]
+            (let [sid (get (create! {}) "id")
+                  uri (str "/v1/sessions/" sid)
+                  pin (:runtime-artifact-digest (persistence/db-get-session (loop/db-info) sid))]
+              (expect (= (str (get descriptor "version") "/" (:digest (packages/descriptor id))) pin))
+              (expect (= "42"
+                         (get-in (call handler :post (str uri "/run") {:code "answer = 42\nprint(answer)"})
+                                 [:body "result"])))
+              (expect (= 204 (:status (call handler :post (str uri "/release")))))
+              (expect (= "42"
+                         (get-in (call handler :post (str uri "/run") {:code "print(answer)"})
+                                 [:body "result"]))))))))))
 
 (defdescribe
   user-runtime-package

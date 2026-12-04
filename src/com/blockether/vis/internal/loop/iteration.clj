@@ -847,7 +847,7 @@
           ;; a typed routing-trace event so the UI shows what the heal cost
           ;; instead of silence.
           empty-reply-resend-events (atom [])
-          _ (when-not (runtime/python-session? environment)
+          _ (when-not (runtime/direct-block? environment)
               (when-not (and (runtime/enterable? environment)
                              (do (runtime/context environment)
                                  (runtime/enterable? environment)))
@@ -1293,8 +1293,8 @@
                                  :envelope envelope
                                  :role block-role)
                     formatted (or (:display-code execution)
-                                   (when-let [adapter (runtime/adapter environment)]
-                                     (runtime/format-source adapter expr)))
+                                   (when (runtime/direct-block? environment)
+                                     (runtime/format-source (runtime/adapter environment) expr)))
                     display (cond-> block-display
                               (and (not (str/blank? formatted)) (not= expr formatted))
                               (assoc :display-code formatted))

@@ -5,7 +5,8 @@
    security snapshot), keeps Python extension symbols in sync, caches live
    environments, reaps idle ones, applies `/reload` and provider changes to
    cached sessions, and serializes turns per session."
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [com.blockether.anomaly.core :as anomaly]
             [com.blockether.vis.internal.attachment.compactor :as compactor]
             [com.blockether.vis.internal.config.core :as config]
@@ -38,11 +39,11 @@
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
             [com.blockether.vis.internal.runtime.session-services :as session-services]
             [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
-            [com.blockether.vis.internal.runtime.python :as python-runtime]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
@@ -209,7 +210,7 @@
                  deref
                  (remove #(bound-names (env/sym->py-name %)))
                  not-empty
-                 (#(if (runtime/python-session? environment) (env/unowned-bindings python-context %) %)))]
+                 (#(if (runtime/direct-block? environment) (env/unowned-bindings python-context %) %)))]
 
     ;; A failed sync leaves no key, so the next sync binds again. Until the sync
     ;; completes, the tracked names also hold each name that it can bind.
@@ -335,7 +336,7 @@
    ;; `sync-extension-symbols-into!` with its own fresh context, and with this
    ;; environment, which the line below keeps for it.
    (some-> (:extension-sync environment) (swap! assoc :env environment))
-   (when-let [context (if (runtime/python-session? environment)
+   (when-let [context (if (runtime/direct-block? environment)
                        (env/python-context-if-built environment)
                        (runtime/context-if-built environment))]
      (sync-extension-symbols-into! context environment active-extensions))
@@ -528,6 +529,34 @@
         (throw (ex-info "Session has no readable saved workspace"
                         {:type :session/workspace-missing :session-id session-id})))))
 
+(defn- migration-error
+  [id cause]
+  (ex-info "Vis could not migrate the saved session state. The saved data was retained."
+           {:type :runtime-state-migration :status 409 :runtime-id id}
+           cause))
+
+(defn- restore-runtime!
+  [adapter context db sid persisted binding]
+  (let [old-pin (:runtime-artifact-digest persisted)
+        pin (runtime-activation/stored-package-pin binding)]
+    (if (and persisted pin (not= pin old-pin))
+      (try
+        (let [dir (checkpoint/snapshot-dir sid)]
+          (paths/create-private-dirs! dir)
+          (with-open [channel (paths/open-private-lock! (.toPath (io/file dir "runtime-migration.lock")))
+                      file-lock (.lock ^java.nio.channels.FileChannel channel)]
+            (let [observed (:runtime-artifact-digest (persistance/db-get-session db sid))]
+              (when-not (or (= old-pin observed) (= pin observed))
+                (throw (checkpoint/snapshot-fault :pin-changed)))
+              (runtime-activation/pin-session! binding)
+              (runtime/restore! adapter context sid)
+              (when-not (or (= pin observed)
+                            (persistance/db-compare-session-runtime-pin! db sid old-pin pin))
+                (throw (checkpoint/snapshot-fault :pin-changed))))))
+        (catch Exception e
+          (throw (migration-error (:runtime-id persisted) e))))
+      (runtime/restore! adapter context sid))))
+
 (defn create-environment
   "Creates a vis environment (component) for session lifecycle and
    querying.
@@ -573,11 +602,10 @@
             persisted-session (when resolved-session-id
                                 (persistance/db-get-session db-info resolved-session-id))
             runtime-id (or (if persisted-session (:runtime-id persisted-session) runtime-id)
-                           runtime/python-id)
+                            (config/effective-runtime))
             runtime-binding (runtime-activation/session-binding! runtime-id (:runtime-artifact-digest persisted-session))
-            guest-adapter (if (= runtime-id runtime/python-id)
-                            python-runtime/adapter
-                            (:adapter runtime-binding))
+            guest-adapter (:adapter runtime-binding)
+            direct? (satisfies? runtime/DirectBlockExecution guest-adapter)
             _ (when-not guest-adapter
                 (throw (ex-info "Session runtime is not installed" {:runtime-id runtime-id})))
             ;; A rebuild normally receives only the session id. Recover the immutable
@@ -1016,12 +1044,12 @@
                   ;; It also carries what used to sit beside it as `:python-engine`
                   ;; and `:initial-ns-keys` — both come out of the same build. The
                   ;; atom lets `env/renew-python-sandbox!` swap in a replacement.
-                  :python-sandbox (when (= runtime-id runtime/python-id) (atom (new-sandbox)))
-                  :python-sandbox-factory (when (= runtime-id runtime/python-id) new-sandbox)
+                  :python-sandbox (when direct? (atom (new-sandbox)))
+                  :python-sandbox-factory (when direct? new-sandbox)
                   :runtime/retired? (atom false)
-                  :runtime/guest (when-not (= runtime-id runtime/python-id) (atom nil))
+                  :runtime/guest (when-not direct? (atom nil))
                   :runtime/guest-factory
-                  (when-not (= runtime-id runtime/python-id)
+                  (when-not direct?
                     (fn []
                       (let [base @environment-atom
                             environment (or (:env @(:extension-sync base)) base)
@@ -1039,7 +1067,7 @@
                                                                         (get compaction 'fold-session))
                                              tools)))})]
                         (try
-                          (runtime/restore! guest-adapter context session-id)
+                          (restore-runtime! guest-adapter context db-info session-id persisted-session runtime-binding)
                           (doseq [[sym val] custom :when (and (some? val) (not (fn? val)))]
                             (runtime/bind-data! guest-adapter context sym val))
                           (sync-extension-symbols-into! context environment
@@ -2577,7 +2605,7 @@
       (cond (not (identical? entry (get m k))) false
             (compare-and-set! cache m (dissoc m k))
             (do (let [environment (:environment entry)]
-                  (if (runtime/python-session? environment)
+                  (if (runtime/direct-block? environment)
                     (python-exec/retire-python-context-once! (env/python-context-if-built environment)
                                                              environment :environment-detached nil)
                     (runtime/close! (runtime/adapter environment) environment)))

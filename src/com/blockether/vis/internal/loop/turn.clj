@@ -1329,7 +1329,7 @@
           _ (doseq [[sym val] (or custom-bindings {})]
               (when val
                 (runtime/bind-data! (runtime/adapter env)
-                                    (if (runtime/python-session? env) (env/python-context env) (runtime/context env))
+                                    (if (runtime/direct-block? env) (env/python-context env) (runtime/context env))
                                     sym val)))
           ;; Workspace pin lives on the env itself (set in create-environment).
           ;; Opts may carry namespaced `:workspace/*` overrides for unusual

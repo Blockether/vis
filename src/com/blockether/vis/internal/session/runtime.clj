@@ -27,6 +27,10 @@
   (prompt-section [adapter environment active-extensions] "Runtime capability text for this turn.")
   (provider-tool [adapter] "Provider tool schema, including the block source argument."))
 
+(defprotocol DirectBlockExecution
+  (run-direct-block! [adapter environment source options]
+    "Run a compatibility adapter that owns its own block lifecycle."))
+
 (defprotocol StagedCheckpoint
   (stage-checkpoint! [adapter context sid previous legacy!]
     "Stage state while holding the revision pin, or call the bounded inline fallback."))
@@ -65,9 +69,7 @@
 (defn descriptors
   "Public descriptors for the runtimes this gateway knows about."
   []
-  (->> (into {python-id python/descriptor}
-             (map (fn [[id adapter]] [id (descriptor adapter)])) @*adapters*)
-       vals
+  (->> (map descriptor (vals @*adapters*))
        (remove #(packages/operation-unavailable? (packages/descriptor (:id %)) :session))
        (sort-by :id) vec))
 
@@ -88,6 +90,9 @@
   "Return the adapter pinned by the environment, or the default in a bare test environment."
   [environment]
   (or (:runtime/adapter environment) (get @*adapters* (or (:runtime-id environment) python-id))))
+
+(defn direct-block? [environment]
+  (satisfies? DirectBlockExecution (adapter environment)))
 
 (defn python-session? [environment]
   (= python-id (or (:runtime-id environment) python-id)))

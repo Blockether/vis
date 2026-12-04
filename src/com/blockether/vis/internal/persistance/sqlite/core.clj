@@ -3865,6 +3865,16 @@
                  (->json goal) (->ref session-id) revision])))
           0)))))
 
+(defn db-compare-session-runtime-pin!
+  "Set the package pin only if the stored pin still matches."
+  [db-info session-id expected next-pin]
+  (locking sqlite-write-lock
+    (pos? (long (or (:next.jdbc/update-count
+                      (first (jdbc/execute! (ds db-info)
+                               ["UPDATE session_soul SET runtime_artifact_digest = ? WHERE id = ? AND runtime_artifact_digest IS ?"
+                                next-pin (->ref session-id) expected])))
+                    0)))))
+
 (defn db-get-session-model-pref
   "The persisted model preference for a session (soul id) as
    `{:provider p :model m}`, or nil for the router default. Channel-neutral:

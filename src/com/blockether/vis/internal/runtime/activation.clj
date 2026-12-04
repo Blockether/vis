@@ -2,6 +2,7 @@
   "Bind the runtime packages discovered at process start."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.babashka :as legacy]
@@ -55,7 +56,7 @@
               previous (::package (meta current))]
 
           (cond (= previous descriptor) (package-binding descriptor current)
-                (or previous (not-any? #(= id (:id %)) (runtime/descriptors)))
+                (or previous (nil? current))
                 (let [fresh (with-meta (make-package-adapter (packages/verify! descriptor))
                               {::package descriptor})]
                   (if previous (swap! runtime/*adapters* assoc id fresh) (runtime/register! fresh))
@@ -118,7 +119,8 @@
                        (catch Throwable release (.addSuppressed t release)))
                    (throw t)))))))))
 
-(defn- package-pin
+(defn package-pin
+  "Return the version and digest of a stored package pin, or nil."
   [pin]
   (when (string? pin)
     (when-let [[_ version digest] (re-matches #"(?s)(.{1,80})/([0-9a-f]{64})" pin)]
@@ -131,11 +133,23 @@
         (packages/verify! descriptor))
     (packages/unavailable! id digest)))
 
+(declare reviewed-migration-binding!)
+
+(defn- distribution-runtime? [id]
+  (= id (get (config/distribution-config) "runtime")))
+
+(defn- distribution-migration!
+  [id pin]
+  (let [target (get-in (config/distribution-config) ["runtime_migrations" id pin])]
+    (reviewed-migration-binding! id pin target)))
+
 (defn check-session-pin!
   "Check that a stored package pin still resolves before accepting new work."
   [id pin]
-  (when-let [[version digest] (package-pin pin)]
-    (pinned-package! id version digest)))
+  (if-let [[version digest] (package-pin pin)]
+    (pinned-package! id version digest)
+    (when (and pin (distribution-runtime? id))
+      (distribution-migration! id pin))))
 
 (defn session-binding!
   "Resolve the exact saved runtime pin, or select a binding for a new session.
@@ -144,9 +158,11 @@
   (if-let [[version digest] (package-pin pin)]
     (package-binding (pinned-package! id version digest) nil)
     (if pin
-      (or (when (and (string? pin) (re-matches #"[0-9a-f]{64}" pin)) (restore-variant! id pin))
-          (throw (ex-info "The pinned session runtime is not available in this build"
-                          {:status 409 :type :runtime-unavailable :runtime-id id})))
+      (if (distribution-runtime? id)
+        (distribution-migration! id pin)
+        (or (when (and (string? pin) (re-matches #"[0-9a-f]{64}" pin)) (restore-variant! id pin))
+            (throw (ex-info "The pinned session runtime is not available in this build"
+                            {:status 409 :type :runtime-unavailable :runtime-id id}))))
       (or (register-package-adapter! (:compiled @*boot-view*) id)
           (do (runtime/require-available! id)
               (or (get-in @*boot-view* [:active id])
@@ -160,7 +176,7 @@
    supplies the reviewed mapping, and only publishes it after state migration."
   [id old-digest target-pin]
   (let [[version digest] (package-pin target-pin)]
-    (when-not version (packages/unavailable! id target-pin))
+    (when-not version (packages/unavailable! id old-digest))
     (when-not (and (string? old-digest) (re-matches #"[0-9a-f]{64}" old-digest))
       (packages/unavailable! id old-digest))
     (let [store (or (:store @*boot-view*) (artifact/root))
@@ -170,10 +186,15 @@
       (try (package-binding (pinned-package! id version digest) nil)
            (finally (artifact/release! store ref))))))
 
+(defn stored-package-pin
+  "Return the form of a package binding that the session store records."
+  [{:keys [digest package]}]
+  (when package (str (get package "version") "/" digest)))
+
 (defn pin-session!
   "Retain the selected bytes before publishing the stored session row. Return the storage pin."
   [{:keys [digest package] :as ref}]
-  (cond package (do (packages/pin! package) (str (get package "version") "/" digest))
+  (cond package (do (packages/pin! package) (stored-package-pin ref))
         digest (do (artifact/pin! (:store @*boot-view*) ref) digest)))
 
 (defn- load-boot-catalog!

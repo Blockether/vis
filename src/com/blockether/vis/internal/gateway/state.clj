@@ -9833,7 +9833,9 @@
                      (let [{:keys [group-id project-id runtime-id runtime-artifact-digest]} (persistance/db-get-session tx sid)]
                        (cond group-id (persistance/db-set-session-group! tx fork-id group-id)
                              project-id (persistance/db-set-session-project! tx fork-id project-id))
-                       (if (or (nil? runtime-id) (= runtime-id session-runtime/python-id))
+                       (when runtime-id (runtime-activation/check-session-pin! runtime-id runtime-artifact-digest))
+                        (if (and (not (runtime-activation/package-pin runtime-artifact-digest))
+                                 (or (nil? runtime-id) (= runtime-id session-runtime/python-id)))
                          (python-env/fork-session-defs! sid fork-id remap whole?)
                          (let [binding (runtime-activation/session-binding! runtime-id runtime-artifact-digest)
                                format (session-runtime/snapshot (:adapter binding))]

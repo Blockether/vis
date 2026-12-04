@@ -91,6 +91,7 @@
   ;; --- Session lifecycle ---
   (db-store-session! [db-info opts])
   (db-get-session [db-info ref])
+  (db-compare-session-runtime-pin! [db-info session-id expected next-pin])
   (db-resolve-session-id [db-info sel])
   (db-list-sessions [db-info channel])
   (db-search-session-ids [db-info channel query])

@@ -203,7 +203,7 @@
 (defn selection-error?
   "Return true for a typed package selection error."
   [type]
-  (contains? #{:runtime-package-unavailable :runtime-unsupported-platform} type))
+  (contains? #{:runtime-package-unavailable :runtime-unsupported-platform :runtime-state-migration} type))
 
 (defn expand-command
   "Return the argv for `role`. Use keyword keys for placeholder values. The package root always supplies :runtime_dir."
