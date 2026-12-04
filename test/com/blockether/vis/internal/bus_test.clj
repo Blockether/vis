@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.bus :as bus]
+            [com.blockether.vis.contract.wire :as wire]
             [lazytest.core :refer [defdescribe expect it throws?]])
   (:import (java.util.concurrent CountDownLatch TimeUnit)))
 
@@ -61,6 +62,40 @@
              (expect (every? #(document/valid? "gateway" "bus_signal" %) @got))
              (expect (empty? @foreign))
              (finally (bus/forget-context! :ctx) (bus/forget-context! :other-ctx)))))
+  (it "splits the published topic once and skips routing and JSON work for other sessions"
+      (let [ext (fresh)
+            ctx (keyword (fresh))
+            split #'bus/words
+            match #'bus/matches-words?
+            encode wire/canonical-json-str
+            calls (atom [])
+            publisher {:owner ext :session "a"}
+            [got latch deliver] (collector 1)
+            raw "{\"z\":1.0, \"a\":2}"]
+        (try (dotimes [_ 64] (subscribe ext ctx "b" nil "job.#" identity))
+             (with-redefs-fn {#'bus/words (fn [text] (swap! calls conj :split) (split text))
+                              #'bus/matches-words? (fn [p topic] (swap! calls conj :match) (match p topic))
+                              #'wire/canonical-json-str (fn [x] (swap! calls conj :encode) (encode x))}
+               (fn []
+                 (expect (= 0 (bus/publish! publisher "job.done" {"k" "v"} "session")))
+                 (expect (= [:split] @calls))
+                 (subscribe ext ctx "a" nil "job.#" deliver)
+                 (reset! calls [])
+                 (expect (= 1 (bus/publish-json! publisher "job.done" raw "session")))
+                 (expect (= [:split :match] @calls))
+                 (expect (waited? latch))
+                 (expect (= raw (bus/data-json (first @got))))))
+             (finally (bus/forget-context! ctx)))))
+  (it "keeps the JSON encoding of in-process signals"
+      (let [ext (fresh)
+            ctx (keyword (fresh))
+            value (array-map "z" "Café / \u2028" "a" 5.5)
+            [got latch deliver] (collector 1)]
+        (try (subscribe ext ctx "work" deliver)
+             (expect (= 1 (bus/publish! {:owner ext} "work" value "global")))
+             (expect (waited? latch))
+             (expect (= (json/write-json-str value) (bus/data-json (first @got))))
+             (finally (bus/forget-context! ctx)))))
   (it "keeps a subscriber after its handler fails"
       (let [ext (fresh)
             [got latch deliver] (collector 1)]

@@ -32,10 +32,17 @@
 
 (defn- words [s] (seq (str/split s #"\." -1)))
 
-(defn- vis-word?
-  "True when the first word of topic or pattern `text` is `vis`."
-  [text]
-  (= "vis" (first (str/split text #"\." 2))))
+(defn- matches-words?
+  [pattern topic]
+  (and (= (= "vis" (first pattern)) (= "vis" (first topic)))
+       (loop [ps pattern
+              ts topic]
+         (let [p (first ps)]
+           (cond (= "#" p) true
+                 (nil? ps) (nil? ts)
+                 (nil? ts) false
+                 (or (= "*" p) (= p (first ts))) (recur (next ps) (next ts))
+                 :else false)))))
 
 (defn matches?
   "True when subscription pattern `pattern` gets the signals of `topic`. `*` takes the
@@ -43,15 +50,7 @@
    topic with the first word `vis` needs a pattern with the first word `vis`. The SDK
    gives the same answers: see `vis-contract/fixtures/bus-patterns.json`."
   [pattern topic]
-  (and (= (vis-word? pattern) (vis-word? topic))
-       (loop [ps (words pattern)
-              ts (words topic)]
-         (let [p (first ps)]
-           (cond (= "#" p) true
-                 (nil? ps) (nil? ts)
-                 (nil? ts) false
-                 (or (= "*" p) (= p (first ts))) (recur (next ps) (next ts))
-                 :else false)))))
+  (matches-words? (words pattern) (words topic)))
 
 (defn- fail!
   [message data]
@@ -99,7 +98,7 @@
         :context context
         :session session
         :scope scope
-        :pattern pattern
+        :pattern (words pattern)
         :deliver deliver
         :agent (agent nil)
         :waiting (atom 0)})
@@ -135,10 +134,10 @@
    from session `session`."
   [row {:keys [owner topic scope session]}]
   (and (or (= :vis owner) (= owner (:owner row)))
-       (matches? (:pattern row) topic)
        (case scope
          "global" (not= "session" (:scope row))
-         "session" (and (not= "global" (:scope row)) (= session (:session row))))))
+         "session" (and (not= "global" (:scope row)) (= session (:session row))))
+       (matches-words? (:pattern row) topic)))
 
 (defn- deliver!
   [id {:keys [owner deliver waiting] :as row} signal]
@@ -170,26 +169,28 @@
                  "use words of a-z, 0-9, '_' and '-', joined with '.'")
 
         scope
-        (scope-for scope session)]
+        (scope-for scope session)
 
-    (cond (and (not= :vis owner) (vis-word? topic-name))
+        topic
+        (words topic-name)]
+
+    (cond (and (not= :vis owner) (= "vis" (first topic)))
           (fail! (str "only Vis publishes a topic that starts with 'vis.': " (wire/json-str topic-name))
                  {:error :bus-topic :topic topic-name})
           (and (= :vis owner)
                (not (document/valid? "gateway" "bus_vis_signal" {"topic" topic-name "data" data})))
           (fail! (str "a signal of Vis needs a topic and data of bus_vis_signal: " (wire/json-str topic-name))
                  {:error :bus-topic :topic topic-name}))
-    (let [signal
-          (with-meta {"topic" topic-name "data" data "scope" scope "published_at_ms" (util/now-ms)}
-                     {::data-json (or data-json (json/write-json-str data))})
-
-          source
-          {:owner owner :topic topic-name :scope scope :session session}
+    (let [source
+          {:owner owner :topic topic :scope scope :session session}
 
           targets
           (filterv (fn [[_ row]] (hears? row source)) @subscriptions)]
 
-      (doseq [[id row] targets] (deliver! id row signal))
+      (when (seq targets)
+        (let [signal (with-meta {"topic" topic-name "data" data "scope" scope "published_at_ms" (util/now-ms)}
+                                {::data-json (or data-json (wire/canonical-json-str data))})]
+          (doseq [[id row] targets] (deliver! id row signal))))
       (count targets))))
 
 (defn publish!
