@@ -1,47 +1,9 @@
 (in-ns 'vis.extension.worker)
 (clojure.core/refer 'clojure.core)
 
-(require '[babashka.classpath :as cp]
-         '[cheshire.core :as json]
-         '[clojure.edn :as edn]
-         '[clojure.java.io :as io]
+(require '[cheshire.core :as json]
          '[clojure.string :as str]
          '[vis.extension :as extension])
-
-(import '[java.io File])
-
-(defn- load-package-paths!
-  [prepared?]
-  (let [root
-        (.getCanonicalFile (io/file ""))
-
-        config
-        (io/file root "babashka/bb.edn")
-
-        under-root?
-        #(-> (.getCanonicalFile ^File %)
-             .toPath
-             (.startsWith (.toPath root)))]
-
-    (when-not (under-root? config) (throw (ex-info "The Babashka config leaves its package." {})))
-    (let [config
-          (edn/read-string (slurp config :encoding "UTF-8"))
-
-          paths
-          (or (:paths config) ["src"])]
-
-      (when-not (and (map? config) (sequential? paths) (every? string? paths))
-        (throw (ex-info "Invalid Babashka extension paths in bb.edn." {})))
-      (when (and (not prepared?) (or (seq (:deps config)) (seq (:pods config))))
-        (throw (ex-info "Prepare the Babashka extension dependencies before loading the package."
-                        {})))
-      (doseq [path paths]
-        (let [file (.getCanonicalFile (io/file root "babashka" path))]
-          (when-not (and (under-root? file)
-                         (.exists file)
-                         (not (str/includes? (.getPath file) File/pathSeparator)))
-            (throw (ex-info (str "Invalid Babashka extension classpath path: " path) {})))
-          (cp/add-classpath (.getPath file)))))))
 
 (defn- wire-key
   [k]
@@ -79,8 +41,7 @@
 (defn- kebab [id] (str/replace id "_" "-"))
 
 (defn- load-tools!
-  [namespace ids prepared?]
-  (load-package-paths! prepared?)
+  [namespace ids]
   (let [ns-sym (symbol namespace)]
     (require ns-sym)
     (let [publics (ns-publics ns-sym)]
@@ -153,11 +114,11 @@
     (let [tools (atom {})]
       (loop []
 
-        (when-let [{:strs [op namespace ids id args options prepared]} (receive!)]
+        (when-let [{:strs [op namespace ids id args options]} (receive!)]
           (case op
             "load"
             (reply! (fn []
-                      (reset! tools (load-tools! namespace ids prepared))
+                      (reset! tools (load-tools! namespace ids))
                       true))
 
             "call"

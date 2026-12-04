@@ -2,6 +2,7 @@
   "Prepare one package implementation for the gateway's selected runtime."
   (:require [babashka.http-client :as http]
             [charred.api :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
@@ -231,6 +232,7 @@
 (defn- prepare-babashka!
   [^Path snapshot ^Path stage]
   (let [config (.resolve snapshot "babashka/bb.edn")
+        settings (edn/read-string (slurp (.toFile config) :encoding "UTF-8"))
         exe (babashka-executable!)
         command [(.getAbsolutePath exe) "--config" (str config)]
         cwd (.toFile (.getParent config))
@@ -248,8 +250,14 @@
                       (catch Exception _ nil))]
       (when-not (and classpath (or (nil? (:value classpath)) (string? (:value classpath))))
         (fail! "Babashka returned invalid classpath data."))
-      (spit (.toFile (.resolve snapshot "classpath.json"))
-            (wire/json-str (vendor-classpath! snapshot (:value classpath))) :encoding "UTF-8"))))
+      (let [paths (vendor-classpath! snapshot (:value classpath))
+            default-src (.resolve snapshot "babashka/src")
+            paths (cond-> paths
+                    (and (nil? (:paths settings)) (Files/isDirectory default-src no-follow)
+                         (not (some #{(str default-src)} paths)))
+                    (conj (str default-src)))]
+        (spit (.toFile (.resolve snapshot "classpath.json"))
+              (wire/json-str paths) :encoding "UTF-8")))))
 
 (defn- ensure-directory!
   ^File [^File parent name]

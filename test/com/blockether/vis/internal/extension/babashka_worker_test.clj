@@ -115,6 +115,8 @@
     (it "loads a prepared package through the installer current link"
         (let [store (io/file *package* "extensions")
               current (io/file store ".runtimes/babashka/vis-greeter/current")]
+          ;; Babashka reports no source paths if :paths is absent.
+          (spit (io/file *package* "babashka/bb.edn") "{}")
           (with-redefs-fn {#'runtime/descriptors (constantly [{:id "babashka" :available true}])
                            #'install/babashka-executable! (constantly @binary)
                            #'python-extensions/install-package!
@@ -127,7 +129,7 @@
           (expect (= [(.getCanonicalPath (io/file current "babashka/src"))]
                      (json/read-json (slurp (io/file current "classpath.json")))))
           (let [entry (register! {:package-root current})]
-            (expect (:prepared? entry))
+            (expect (str/includes? (:classpath entry) "babashka/src"))
             (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"]))))))
     (it "reports a missing var before registration"
         (set-tool! identity "(ns vis-greeter.core) (defn- greet [name] name)")
@@ -394,6 +396,18 @@
             (let [result (worker/invoke! (register!) env "greet" [(str file)])]
               (expect (= ["report.txt" "bytes.txt"] (mapv #(get % "filename") result)))
               (expect (= ["RmlsZQ==" "Qnl0ZXM="] (mapv :base64 @attachments)))))))
+    (it "loads custom source paths without running the package startup config"
+        (let [source (io/file *package* "babashka/src/vis_greeter/core.clj")
+              target (io/file *package* "babashka/custom/nested/vis_greeter/core.clj")]
+          (io/make-parents target)
+          (io/copy source target)
+          (io/delete-file source)
+          (spit (io/file *package* "bb.edn") "This is not valid Babashka config")
+          (spit (io/file *package* "babashka/bb.edn")
+                "{:paths [\"custom/nested\"] :init (throw (ex-info \"Do not run init\" {}))}")
+          (expect (= "Hello, Ada!" (worker/invoke! (register!) {} "greet" ["Ada"])))
+          (spit (io/file *package* "babashka/bb.edn") "{:paths [\"../..\"]}")
+          (expect (str/includes? (ex-message (error-of register!)) "leaves its package"))))
     (it "refuses a package with unprepared dependencies"
         (spit (io/file *package* "babashka/bb.edn")
               "{:paths [\"src\"] :deps {example/libs {:local/root \"missing\"}}}")
@@ -417,7 +431,9 @@
           (set-tool! identity
                      (str "(ns vis-greeter.core (:require [extdep :as dep]))"
                           " (defn greet [name] (str (dep/prefix) \", \" name \"!\"))"))
-          (spit marker (json/write-json-str [(.getCanonicalPath dep-root)]))
+          (spit marker (wire/json-str [(.getCanonicalPath dep-root)
+                                      (.getCanonicalPath (io/file *package* "babashka/src"))]))
+          (io/delete-file (io/file *package* "babashka/bb.edn"))
           (expect (= "Greetings, Ada!" (worker/invoke! (register!) {} "greet" ["Ada"])))
           (spit marker (json/write-json-str [(.getCanonicalPath (io/file *package* ".."))]))
           (expect (str/includes? (ex-message (error-of register!)) "leaves its package"))))

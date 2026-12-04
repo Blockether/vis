@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.extension.babashka-worker
   "Load a contract into a trusted worker owned by one extension scope."
   (:require [charred.api :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.walk :as walk]
@@ -63,11 +64,31 @@
         (when-not (and (vector? paths) (every? #(and (string? %) (.isAbsolute (io/file %))) paths))
           (throw (ex-info "Expected absolute paths in the Babashka extension classpath.json file."
                           {:type ::contract})))
-        paths))))
+        ;; Old installs can omit the default source path from their classpath export.
+        ;; If the package config has been removed, the prepared list is sufficient.
+        (let [config (package-path root "babashka/bb.edn")
+              default-src (package-path root "babashka/src")]
+          (if (and (.isDirectory default-src)
+                   (not (some #{(.getPath default-src)} paths))
+                   (.isFile config)
+                   (nil? (:paths (edn/read-string (slurp config :encoding "UTF-8")))))
+            (conj paths (.getPath default-src))
+            paths))))))
+
+(defn- raw-classpath
+  [^File root]
+  (let [config (edn/read-string (slurp (package-path root "babashka/bb.edn") :encoding "UTF-8"))
+        paths (or (:paths config) ["src"])]
+    (when-not (and (map? config) (sequential? paths) (every? string? paths))
+      (throw (ex-info "Invalid Babashka extension paths in bb.edn." {:type ::registration})))
+    (when (or (seq (:deps config)) (seq (:pods config)))
+      (throw (ex-info "Prepare the Babashka extension dependencies before loading the package."
+                      {:type ::registration})))
+    (mapv #(str (io/file "babashka" %)) paths)))
 
 (defn- package-classpath
-  [^File root prepared]
-  (->> prepared
+  [^File root entries]
+  (->> entries
        (map (fn [path]
               (let [f
                     (io/file path)
@@ -805,7 +826,7 @@
   (locking worker (when (compare-and-set! worker process nil) (stop-process! process))))
 
 (defn- ensure-worker!
-  [{:keys [worker closed? contract startup-timeout-ms prepared?] :as entry}]
+  [{:keys [worker closed? contract startup-timeout-ms] :as entry}]
   (let [process (locking worker
                   (when @closed?
                     (throw (ex-info "The Babashka extension is closed." {:type ::closed})))
@@ -819,7 +840,6 @@
       (try (let [{:keys [value error]}
                  (exchange! process
                             {:op "load"
-                             :prepared prepared?
                              :namespace (get-in contract ["implementations" "babashka" "ns"])
                              :ids (mapv #(get % "id") (get contract "tools"))}
                             nil
@@ -975,19 +995,13 @@
     (check-unique! "tool ID" (mapv #(get % "id") (get contract "tools")))
     (check-unique! "setting ID" (mapv #(get % "id") (get contract "settings")))
     (let [classpath
-          (or classpath (prepared-classpath root))
-
-          prepared?
-          (some? classpath)
-
-          classpath
-          (package-classpath root classpath)
+          (package-classpath root (or classpath (prepared-classpath root) (raw-classpath root)))
 
           key
           [scope name]
 
           install
-          [root contract executable classpath prepared?]]
+          [root contract executable classpath]]
 
       (locking pool
         (when (nil? @pool)
@@ -1001,7 +1015,6 @@
                          :classpath classpath
                          :executable executable
                          :path-env path-env
-                         :prepared? prepared?
                          :state-dir (or state-dir (state-directory (or state-scope scope) name))
                          :worker (atom nil)
                          :closed? (atom false)
