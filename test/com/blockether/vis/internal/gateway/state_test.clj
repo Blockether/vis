@@ -1264,10 +1264,12 @@
                    (with-redefs [lp/db-info
                                  (constantly :db)
 
-                                 persistance/db-list-session-turn-iterations
-                                 (fn [_ turn-id]
+                                 persistance/db-read-turn-trace
+                                 (fn [_ turn-id before revision]
                                    (expect (= tid turn-id))
-                                   [{:id (random-uuid) :forms [{:src "attach(page)"}]}])
+                                   (expect (nil? before))
+                                   (expect (nil? revision))
+                                   {:iterations [{:id (random-uuid) :forms [{:src "attach(page)"}]}]})
 
                                  persistance/db-list-iterations-attachments-meta
                                  (constantly {})]
@@ -8785,8 +8787,8 @@
           (atom 0)]
 
       (with-redefs-fn {#'lp/db-info (constantly ::db)
-                       #'persistance/db-list-session-turn-iterations (fn [_ _]
-                                                                       [{:id iteration-id}])
+                       #'persistance/db-read-turn-trace (fn [_ _ _ _]
+                                                          {:iterations [{:id iteration-id}]})
                        #'persistance/db-list-iterations-attachments (fn [_ _]
                                                                       (swap! byte-lister-calls inc)
                                                                       {(str iteration-id) rows})
