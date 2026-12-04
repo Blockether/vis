@@ -31,30 +31,31 @@ lan_tries="${VIS_SMOKE_LAN_TIMEOUT_S:-$tries}"
 unset VIS_GATEWAY_URL VIS_GATEWAY_TOKEN
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/vis-gateway-routes.XXXXXX")"
-port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
-
-# The address this machine answers on for everyone else. The UDP socket only
-# picks the interface of the default route — nothing is ever sent.
-lan="${VIS_SMOKE_LAN_HOST:-$(python3 -c '
-import socket
-
-probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-try:
-    probe.connect(("10.255.255.255", 1))
-    address = probe.getsockname()[0]
-except OSError:
-    address = ""
-finally:
-    probe.close()
-print("" if address.startswith("127.") else address)
-')}"
-
-# A wildcard bind is what serves both routes at once, and it is what `--pair`
-# and the desktop app expect to find.
-"$vis" gateway start --host 0.0.0.0 --port "$port" --db "$work/gateway.db" \
-  >"$work/gateway.log" 2>&1 &
+# A wildcard bind serves both routes. Port 0 lets the kernel choose the port
+# when the gateway binds it; no process can take it between two binds.
+"$vis" gateway start --host 0.0.0.0 --port 0 --db "$work/gateway.db" \
+  --token-file "$work/gateway.token" >"$work/gateway.log" 2>&1 &
 gateway_pid=$!
 trap 'kill "$gateway_pid" 2>/dev/null || true; wait "$gateway_pid" 2>/dev/null || true; rm -rf "$work"' EXIT
+
+# Find the source address on the route the host would use. These commands
+# query the route table without sending a packet.
+lan_address() {
+  case "$(uname -s)" in
+    Darwin)
+      local interface
+      interface="$(/sbin/route -n get 10.255.255.255 2>/dev/null | awk '$1 == "interface:" { print $2 }')" || return 0
+      [ -n "$interface" ] || return 0
+      /sbin/ifconfig "$interface" 2>/dev/null | awk '$1 == "inet" && $2 !~ /^127\./ { print $2; exit }' || true
+      ;;
+    Linux)
+      ip -4 route get 10.255.255.255 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src" && $(i + 1) !~ /^127\./) { print $(i + 1); exit } }' || true
+      ;;
+  esac
+}
+
+lan="${VIS_SMOKE_LAN_HOST:-$(lan_address)}"
+port=0
 
 # `/healthz` carries no token on any bind, which is why it is the probe both
 # clients already use.
@@ -63,7 +64,13 @@ probe_route() {
   local label="$2"
   local left="$3"
   while [ "$left" -gt 0 ]; do
-    if curl -fsS --max-time 3 "http://$host:$port/healthz" 2>/dev/null | grep -q '"status"'; then
+    if [ "$port" = 0 ]; then
+      port="$(sed -n 's|^vis-agent gateway listening on http://0\.0\.0\.0:\([0-9][0-9]*\)$|\1|p' "$work/gateway.log")"
+      port="${port:-0}"
+    fi
+    local body
+    if [ "$port" != 0 ] && body="$(curl -fsS --noproxy '*' --max-time 3 "http://$host:$port/healthz" 2>/dev/null)" &&
+       [[ "$body" == *'"status"'* ]]; then
       echo "ok: $label reaches http://$host:$port"
       return 0
     fi

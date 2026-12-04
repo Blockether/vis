@@ -244,7 +244,7 @@ jobs:
           elif [ -z "$THREAD_BASE" ] || [ "$THREAD_BASE" = 0000000000000000000000000000000000000000 ]; then
             THREAD_BASE="$(git rev-parse HEAD^)"
           fi
-          python3 bin/check-thread-diff.py "$THREAD_BASE" HEAD
+          bin/check-thread-diff "$THREAD_BASE" HEAD
 
   # The TUI is its own project and never loads the engine, so its suite has its own job
   # and does not wait for the engine suite.

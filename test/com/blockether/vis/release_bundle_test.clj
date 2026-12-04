@@ -5275,6 +5275,7 @@
                "        self.wfile.write(body)\n\n" "    def log_message(self, *args):\n"
                "        pass\n\n" "socketserver.TCPServer.allow_reuse_address = True\n"
                "with socketserver.TCPServer(('127.0.0.1', int(sys.argv[1])), Health) as server:\n"
+               "    print('vis-agent gateway listening on http://0.0.0.0:' + str(server.server_address[1]), flush=True)\n"
                "    server.serve_forever()\n"))
     (write-executable!
       (io/file dir "vis-agent")
