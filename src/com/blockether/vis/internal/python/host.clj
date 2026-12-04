@@ -245,13 +245,24 @@
     (seq kwargs)
     (conj (with-meta kwargs {::keyword-arguments true}))))
 
-(defonce ^:private task-sessions (atom {}))
+(defonce ^:private task-owners (atom {}))
 
 (defn own-tasks! [context session]
-  (when session (swap! task-sessions assoc context (str session)))
+  (swap! task-owners assoc context {:session (str (or session context)) :admission (atom true)
+                                    :prior-shells (atom nil)})
   nil)
 
-(defn task-session [context] (get @task-sessions context context))
+(defn task-session [context] (get-in @task-owners [context :session] context))
+
+(defn task-admission [context] (get-in @task-owners [context :admission]))
+
+(defn prior-shells [context] (some-> (get-in @task-owners [context :prior-shells]) deref))
+
+(defn note-prior-shells!
+  "Record the shell Tasks that a failed block must not stop."
+  [context]
+  (when-let [slot (get-in @task-owners [context :prior-shells])]
+    (reset! slot (task/running-shell-ids (task-session context)))))
 
 (defn council-arguments
   "Resolve Council task references against the calling session before a tool sees them."
@@ -494,6 +505,7 @@
         (call-args (guest-records (get request "args")) (guest-records (get request "kwargs")))
 
         task-op? (and session (not *guest-thread?*) (contains? task-ops tool))
+        admission (task-admission session)
         start-tool (first (get request "args"))
         f (if task-op?
             (fn [] (task-call session call tool (get-in @registry [session start-tool]) request))
@@ -512,7 +524,10 @@
                  :msg "a sandbox call named a session other than its own"}))
     (envelope tool
               (if f
-                (let [reply (answer-in-frame session call tool f (when-not task-op? args))]
+                (let [call! (fn [& args]
+                               (binding [task/*admission* (or admission task/*admission*)]
+                                 (apply f args)))
+                       reply (answer-in-frame session call tool call! (when-not task-op? args))]
                   (if (contains? reply "value")
                     (update reply "value" #(cond->> (python-display tool %)
                                             session (pages/seal (session-pages session) session)))
@@ -639,10 +654,11 @@
    The interpreter's namespace is closed by whoever owns the session; this is
    the host half, and leaving it behind would keep every closure a finished
    session captured."
-  [session]
-  (let [gone (count (get @registry session))]
-    (swap! page-stores dissoc session)
-    (swap! registry dissoc session)
-    (swap! task-tools dissoc session)
-    (swap! task-sessions dissoc session)
-    gone))
+  ([session] (forget-session! session false))
+  ([session keep-task-owner?]
+   (let [gone (count (get @registry session))]
+     (swap! page-stores dissoc session)
+     (swap! registry dissoc session)
+     (swap! task-tools dissoc session)
+     (when-not keep-task-owner? (swap! task-owners dissoc session))
+     gone)))

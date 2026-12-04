@@ -1666,15 +1666,14 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
               (str "Python sandbox of session " session-id " stops (" (name cause) "): " detail))
     nil))
 
-(defn dispose-python-context!
-  "Drop `session`: its sandbox, separate trusted extension worker, host bindings
-   and the right for this environment to run Python again. Gateway teardown kills
-   the processes rather than entering an interpreter that may be wedged."
-  [session]
+(defn- close-python-context!
+  [session sweep?]
   (when session
     (locking disposed-sessions
       (swap! disposed-sessions conj session))
-    (task/sweep! (python-host/task-session session) :worker-death)
+    (when sweep?
+      (task/close-admission! (python-host/task-admission session))
+      (task/sweep! (python-host/task-session session) :worker-death))
     (swap! restore-reports dissoc session)
     (discard-block-stdout! session)
     (python-host/forget-session! session)
@@ -1687,6 +1686,18 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
     (swap! write-grants dissoc session)
     nil))
 
+(defn dispose-python-context!
+  "Close this Python context and stop all its session Tasks."
+  [session]
+  (close-python-context! session true))
+
+(defn with-context-lifecycle!
+  "Serialize context changes. Do not build a sandbox under this lock."
+  [environment f]
+  (if-let [retired (:python-context-retired-atom environment)]
+    (locking retired (f))
+    (f)))
+
 (defn dispose-sandbox!
   "Close the environment's sandbox without building it. Serialize with first
    initialization and renewal so teardown cannot miss an interpreter still being
@@ -1695,10 +1706,15 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   (let [close! (fn []
                  (when-let [retired (:python-context-retired-atom environment)]
                    (reset! retired true))
-                 (dispose-python-context! (python-context-if-built environment)))]
+                 (let [session (python-context-if-built environment)]
+                   (if (and session (not (python-context-disposed? session)))
+                     (dispose-python-context! session)
+                     ;; A replacement can still be cold when the session closes.
+                     (when-let [sid (:session-id environment)]
+                       (task/sweep! sid :worker-death)))))]
     (if-let [slot (:python-sandbox environment)]
-      (locking slot (close!))
-      (close!))))
+      (locking slot (with-context-lifecycle! environment close!))
+      (with-context-lifecycle! environment close!))))
 
 (defn renew-python-sandbox!
   "Replace a retired sandbox with a fresh, unbuilt one and answer whether it did.
@@ -1723,13 +1739,15 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
 
      (boolean (when (and slot make retired)
                 (locking slot
-                  (let [old (python-context-if-built environment)]
-                    (when (and @retired old (not (contains? @disposed-sessions old)))
-                      (dispose-python-context! old)
-                      (publish! (fn []
-                                  (reset! slot (make))
-                                  (reset! retired false)
-                                  true))))))))))
+                  (with-context-lifecycle! environment
+                    (fn []
+                      (let [old (python-context-if-built environment)]
+                        (when (and @retired old (not (contains? @disposed-sessions old)))
+                          (close-python-context! old false)
+                          (publish! (fn []
+                                      (reset! slot (make))
+                                      (reset! retired false)
+                                      true))))))))))))
 
 (defn- current-worker-grant
   [sid owner]
@@ -1752,7 +1770,12 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
               (when-not (python-context-disposed? old) (dispose-python-context! old)))
             (let [replacement (python-sandbox-factory)]
               @replacement
-              (reset! python-sandbox replacement)
+              (with-context-lifecycle! environment
+                 (fn []
+                   (when-let [error (retired-context-error environment)]
+                     (close-python-context! (:python-context @replacement) false)
+                     (throw (ex-info (:message error) error)))
+                   (reset! python-sandbox replacement)))
               (when-not (process-jail/worker-grant-current! session-id grant)
                 (recur)))))))))
 
@@ -1822,22 +1845,26 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
     (when-not (= answer ::over-budget) answer)))
 
 (defn retire-python-context!
-  "Stop the session worker and remove its host and extension bindings. The worker
-   key stays retired until disposal so a late call cannot start another worker or
-   use the parent runtime. Set `capture-hang?` to false for a planned stop."
+  "Stop the worker. Keep the shell Tasks that were running before its block."
   ([session]
    (retire-python-context! session "its interpreter or control plane stopped answering" true))
   ([session reason capture-hang?]
    (when-let [k (worker-of session)]
-     (task/sweep! (python-host/task-session session) :worker-death)
-     (if capture-hang?
-       (pyext/retire-worker! k reason)
-       (pyext/retire-worker! k reason false))
+     (let [admission (python-host/task-admission session)
+           prior-shells (python-host/prior-shells session)]
+       (task/close-admission! admission)
+       (try (if capture-hang? (pyext/retire-worker! k reason) (pyext/retire-worker! k reason false))
+            (finally (task/sweep! (python-host/task-session session) :worker-death prior-shells admission))))
      (close-extension-contexts! session))
-   (try (python-host/forget-session! session) (catch Throwable _ nil))
+   ;; Full disposal may still need the session that owns these Tasks.
+   (python-host/forget-session! session true)
    nil))
 
 (defonce ^:private block-calls (atom {}))
+
+(defn- interruptible-awaited-ids [session call]
+  (remove (or (python-host/prior-shells session) #{})
+          (task/awaited-ids (python-host/task-session session) call)))
 
 (defn pending-guest-replies
   "Snapshot the actual guest calls that Stop must unwind, not detached work."
@@ -1845,7 +1872,8 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   (when-let [k (worker-of session)]
     (when-let [call (get @block-calls session)]
       (let [sid (python-host/task-session session)
-            tasks (when stop-awaited? (into #{} (map #(vector sid %)) (task/awaited-ids sid call)))]
+            tasks (when stop-awaited?
+                     (into #{} (map #(vector sid %)) (interruptible-awaited-ids session call)))]
         (into (vec (pyext/pending-call-replies k call))
               (when (seq tasks) (pyext/pending-task-replies k tasks)))))))
 
@@ -1883,7 +1911,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
        (let [call (get @block-calls session)]
          (when (and call stop-awaited?)
            (let [sid (python-host/task-session session)]
-             (doseq [id (task/awaited-ids sid call)]
+             (doseq [id (interruptible-awaited-ids session call)]
                (task/cancel! sid id :turn :interrupt))))
          (if-let [k (worker-of session)]
            (when call (pyext/interrupt-call! k session call :interrupt))
@@ -2230,7 +2258,10 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                    undefined-name
                    "` did not come back when this sandbox restarted: "
                    lost-reason
-                   ". Re-create it, and what it depends on, before you use it. Original error: ")
+                   (if (and (str/includes? lost-reason "BashTask")
+                             (seq (task/running-shell-ids (python-host/task-session session))))
+                     ". If its process is still running, use `await bash(op=\"attach\", id=\"<alias>\")` with its original alias. Original error: "
+                     ". Re-create it, and what it depends on, before you use it. Original error: "))
               (and restore-report (not (contains? (:held restore-report) undefined-name)))
               (str "`"
                    undefined-name
@@ -2401,6 +2432,7 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
   (when (contains? @disposed-sessions session)
     (throw (ex-info (str "python session " session " was disposed")
                     {:type :vis/session-disposed :session session})))
+  (python-host/note-prior-shells! session)
   (begin-block-stdout! session)
   (let [parsed (parse-block session code)]
     (if-let [err (empty-block-error parsed)]

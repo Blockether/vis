@@ -1250,7 +1250,8 @@
                 (with-worker-lock k false
                   (fn []
                     (when (identical? state (get @workers k))
-                      (task/sweep! (python-host/task-session context) :worker-death)))))))
+                      (task/sweep! (python-host/task-session context) :worker-death
+                                    (python-host/prior-shells context) (python-host/task-admission context))))))))
   state)
 
 (defn- with-worker-start-lock [k f]

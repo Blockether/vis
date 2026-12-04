@@ -32,6 +32,27 @@
       #(let [result (#'python-exec/run-python-code (Object.) "pass" :env env)]
          {:result (select-keys result [:stdout :error]) :observed @observed}))))
 
+(defdescribe detached-sandbox-retirement-test
+  (it "retires the old context while a sandbox build holds the slot"
+      (let [building (promise)
+            finish (promise)
+            stopped (promise)
+            old "old-context"
+            environment {:python-context old
+                         :python-context-retired-atom (atom false)
+                         :python-sandbox (atom (delay (deliver building true) @finish))}
+            build (future (python-env/sandbox environment))]
+        (try
+          (expect (true? (deref building 5000 false)))
+          (with-redefs [python-env/retire-python-context! #(deliver stopped %)]
+            (let [retire (future (python-exec/retire-python-context-once!
+                                   old environment :environment-detached nil))]
+              (try
+                (expect (true? (deref retire 1000 ::blocked)))
+                (expect (= old (deref stopped 0 nil)))
+                (finally (deliver finish nil) @retire))))
+          (finally (deliver finish nil) @build)))))
+
 (defdescribe settled-block-state-test
   (it "uses the same context and saves partial state after receiving a guest error"
       (let [session "settled-guest-error"

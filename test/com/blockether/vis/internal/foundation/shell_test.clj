@@ -2210,12 +2210,13 @@
 (defn- py-ctx
   "A real sandbox session wired with the REAL built-in bindings, so `shell` here
    is the genuine tool (not a stub) resolving `env` at call time."
-  ^String [env]
-  (let [ctx (:python-context (tpc/new-context {} nil {:session-id (or (:session-id env) "")}))]
-    (ep/set-python-bindings! ctx
-                             (map (fn [[sym val]] {:sym sym :val val :task? (= 'bash sym)})
-                                  (extension/builtin-sandbox-bindings (constantly env))))
-    ctx))
+  (^String [env] (py-ctx env nil))
+  (^String [env opts]
+   (let [ctx (:python-context (tpc/new-context {} nil (assoc opts :session-id (or (:session-id env) ""))))]
+     (ep/set-python-bindings! ctx
+                              (map (fn [[sym val]] {:sym sym :val val :task? (= 'bash sym)})
+                                   (extension/builtin-sandbox-bindings (constantly env))))
+     ctx)))
 
 (defn- py
   "Eval one Python expression in session `c` and marshal the value back to Clojure."
@@ -2279,6 +2280,47 @@
                                   "args = inspect.signature(bash).bind(op='attach', id='attach-test')\n"
                                   "attached = await bash(*args.args, **args.kwargs)\n"
                                   "attached.id"))))))))
+
+(defdescribe shell-worker-replacement-test
+  (it "keeps an earlier shell on the same generation and stops the failed block's shell"
+      (let [sid (str (random-uuid))
+            slot (atom nil)
+            environment {:session-id sid :python-sandbox slot
+                         :python-context-retired-atom (atom false)
+                         :python-sandbox-factory
+                         #(delay (let [ctx (py-ctx {:session-id sid} {:worker? true})]
+                                    (ep/restore-session-defs! ctx sid)
+                                    {:python-context ctx}))}
+            run! #(python-exec/execute-code environment %1 :timeout-ms %2)
+            pid (fn [id] (get-in (#'shell/bg-entry sid id) [:proc :pid]))]
+        (reset! slot ((:python-sandbox-factory environment)))
+        (try
+          (let [started (run! "prior = await bash('sleep 60', wait=0, id='prior')" 10000)
+                prior-pid (pid "prior")
+                generation (:generation (#'shell/bg-entry sid "prior"))
+                old (ep/python-context environment)]
+            (expect (nil? (:error started)) (pr-str started))
+            (expect (some? prior-pid))
+            (let [failed (run! (str "failed = await bash('sleep 60', wait=0, id='failed')\n"
+                                    "while True: pass") 1000)
+                  failed-pid (pid "failed")
+                  fresh (ep/python-context environment)
+                  lost (ep/run-python-block fresh "print(prior.pid)")
+                  attached (ep/run-python-block fresh
+                             "sh = await bash(op='attach', id='prior')\nprint(sh.pid)")]
+              (expect (:timeout? failed) (pr-str failed))
+              (expect (not= old fresh))
+              (expect (some? failed-pid))
+              (expect (shell-pid-gone? failed-pid))
+              (expect (= (str prior-pid) (some-> (:stdout attached) str/trim)) (pr-str attached))
+              (expect (str/includes? (get-in lost [:error :message] "") "await bash(op=\"attach\", id=\"<alias>\")")
+                      (pr-str lost))
+              (expect (= generation (:generation (#'shell/bg-entry sid "prior"))))
+              (ep/dispose-sandbox! environment)
+              (expect (shell-pid-gone? prior-pid))))
+          (finally (ep/dispose-sandbox! environment)
+                   (resources/stop-all! sid)
+                   (ep/delete-session-defs! sid))))))
 
 (defdescribe shell-send-recovery-test
   (it "offers a runnable command when there is no shell to receive input"

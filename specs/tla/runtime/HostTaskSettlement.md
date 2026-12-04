@@ -14,6 +14,9 @@ Paths are relative to `src/com/blockether/vis/internal/`.
 | `StartGateway`, `PlanRepair` | `gateway/server.clj:2530–2542`; `gateway/state.clj:7342–7349,7369–7390,7412–7414`. Startup filters by dead process owner. A start receipt or a matching journal start permits repair when there is no staged end. |
 | `ReplayEnd`, `Ack` | `gateway/state.clj:7353–7367,7372–7382`. If the journal already has the matching end, recover that event and close the intent. Do not append again. |
 | `RepairActivity` | `gateway/state.clj:7392–7396,7415–7417`. Settle a running Activity owned by a dead process. |
+| `OpenBlock`, `StartShell`, `LateTask` | `python/env.clj` (`run-python-block`), `python/host.clj` (`own-tasks!`, `dispatch`), `task.clj` (`running-shell-ids`, `register!`). A block records the IDs of live shell Tasks before it calls Python. Each context has its own admission flag. Its callbacks cannot register new Tasks after retirement. |
+| `RetireShells`, `ReplaceShellWorker` | `loop/python_exec.clj` (`retire-python-context-once!`), `python/env.clj` (`retire-python-context!`, `renew-python-sandbox!`), `python/worker.clj` (`publish-worker!`), `task.clj` (`sweep!`). The sweep keeps live shell Tasks from before the block and releases the old context's waits. It does not sweep work from the new context. |
+| `AttachShell`, `StopShell`, `DisposeShells` | `foundation/shell.clj` (`shell-attach`, `stop-bg-generation!`), `python/env.clj` (`dispose-sandbox!`), `gateway/state.clj` (`teardown-session-async!`). A new handle uses the same shell generation. A stop still stops that generation. Session teardown stops all Tasks. |
 
 ## Scope and bounds
 
@@ -21,9 +24,11 @@ A Task belongs to one `SessionId`. A block that waits for it owns only that wait
 
 The model treats SQLite and the journal as intact. It can lose a receipt, not a stored row. A crash can land after the end intent and before the local row update. No extra process runs recovery at the same time. Recovery errors in `gateway/state.clj:7412–7417`, a deleted session, and a second crash during startup are out of scope. `GatewayJournal` owns durability once a publication reaches it. `WorkerLifecycle` owns the death notice. `HostCallRPC` owns transport cancellation. The model does not require the tool or its cancel callback to finish.
 
+The shell configuration runs a separate slice. It checks a single session with one earlier shell, one shell started during a failed block, and a shell in another session. It models retirement, a new worker, a new wait on the same shell generation, and full disposal. It does not model shell aliases that are used again after exit; see `ShellPtyHandles` for that check. `BlockExecution` and `SandboxPersistence` own the decision to retire or keep a worker.
+
 ## Results
 
-All four baseline configurations pass exhaustively. Without the start intent, the repair scan has no row for a journaled start. Without the journal fallback, the scan misses a start whose receipt was not stored. Both faults fail `InterruptedStartRepaired`.
+All five baseline configurations pass exhaustively. Without the start intent, the repair scan has no row for a journaled start. Without the journal fallback, the scan misses a start whose receipt was not stored. Both faults fail `InterruptedStartRepaired`.
 
 | Mutant | Failed property |
 |---|---|
@@ -37,6 +42,11 @@ All four baseline configurations pass exhaustively. Without the start intent, th
 | `OneRelease` | `OneRelease` |
 | `SessionScope` | `SessionScoped` |
 | `StableKey` | `StableRepairIdentity` |
+| `SweepPriorShell` | `PlannedRetireKeepsPriorShell` |
+| `KeepFailedShell` | `FailedInvocationShellStopped` |
+| `DisposeKeepsShell` | `DisposeStopsShells` |
+| `KeepOldWait` | `OldWorkerWaitsReleased` |
+| `LateTask` | `NoLateTask` |
 
 The cases below are in `faults/`.
 

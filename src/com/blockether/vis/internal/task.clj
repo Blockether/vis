@@ -39,6 +39,12 @@
 
 (def ^:dynamic ^:private *ticket* nil)
 
+(def ^:dynamic *admission*
+  "The admission flag of the Python context that makes the call."
+  nil)
+
+(defn- admitting? [] (or (not *admission*) @*admission*))
+
 (defn call-id [] (str (UUID/randomUUID)))
 
 (defn- key-for [session id] [(str session) :entries id])
@@ -214,6 +220,8 @@
         ticket (Object.)
         parent-path (when (and *ticket* (= sid (first *task*))) (apply key-for *task*))]
     (locking sessions
+      (when-not (admitting?)
+        (throw (ex-info "The Python context no longer admits Tasks." {})))
       (let [parent (when parent-path (get-in @sessions parent-path))]
         (when (and parent-path (not (identical? *ticket* (:ticket parent))))
           (throw (ex-info "The parent Task no longer belongs to this session." {})))
@@ -238,7 +246,7 @@
         (swap! sessions update sid assoc :sequence n
                :entries (assoc (get-in @sessions [sid :entries]) id
                                (merge {:row row :number n :signal (promise) :detachable? detachable? :listed? listed?
-                                       :ticket ticket :guest? guest? :guest-data guest-data
+                                       :ticket ticket :admission *admission* :guest? guest? :guest-data guest-data
                                        :public-name public-name :durability durability}
                                       extra)))
         (when (and parent-path (:manual? extra) (get-in @sessions (conj parent-path :cancel-on-request?)))
@@ -395,7 +403,7 @@
   (let [path (key-for session id)
         result (locking sessions
                  (when-let [{:keys [row interrupt manual? cancel-on-request? closing? interrupt-complete]}
-                            (get-in @sessions path)]
+                            (when (admitting?) (get-in @sessions path))]
                    (let [previous (:cancel-reason row)]
                      (cond
                        (not= :running (:state row)) {:requested false :reason "already_ended"}
@@ -466,7 +474,7 @@
   [session id {:keys [block token timeout-ms leave? hold park observation?]}]
   (let [path (key-for session id)
         signal (locking sessions
-                 (when-let [entry (get-in @sessions path)]
+                 (when-let [entry (when (or leave? (admitting?)) (get-in @sessions path))]
                    (when token
                      (if leave?
                        (do (when-let [release (get-in entry [:waiters token :release])] (release))
@@ -483,10 +491,11 @@
                                         (update-in [:detach-notices block] (fnil conj [])
                                                    {:task (:row entry) :reason reason})
                                         (assoc-in [:entries id :row :detached] true)
-                                        (assoc-in [:entries id :waiters token] {:block block :detached? true}))))
+                                        (assoc-in [:entries id :waiters token] {:block block :admission *admission* :detached? true}))))
                                (publish-row! session "task.updated" (get-in @sessions path)))
                            (swap! sessions assoc-in (conj path :waiters token)
-                                  {:block block :observation? observation? :release (when hold (hold))})))))
+                                  {:block block :admission *admission* :observation? observation?
+                                    :release (when hold (hold))})))))
                    (when-not (and (get-in @sessions (into path [:waiters token :detached?]))
                                   (zero? (long (:cancelling (get-in @sessions path) 0))))
                      (:signal (get-in @sessions path)))))]
@@ -497,7 +506,7 @@
               (park #(deref signal (long timeout-ms) nil))
               (deref signal (long timeout-ms) nil)))
           (locking sessions
-            (when-let [entry (get-in @sessions path)]
+            (when-let [entry (when (admitting?) (get-in @sessions path))]
               (or (:outcome entry)
                   (when (and (get-in entry [:waiters token :detached?])
                              (zero? (long (:cancelling entry 0))))
@@ -645,36 +654,73 @@
        (take receipt-cap)
        (into {} (map (juxt #(get-in % [:row :id]) identity)))))
 
+(defn- running? [entry]
+  (= :running (get-in entry [:row :state])))
+
+(defn- running-shell? [entry]
+  (and (running? entry) (= :bash (get-in entry [:row :kind])) (:manual? entry)
+       (get-in entry [:guest-data :generation])))
+
+(defn running-shell-ids
+  "The Tasks that own live shell generations at block admission."
+  [session]
+  (into #{} (keep (fn [[id entry]] (when (running-shell? entry) id)))
+        (get-in @sessions [(str session) :entries])))
+
+(defn close-admission! [admission]
+  (when admission (locking sessions (reset! admission false))))
+
+(defn- release-waiters!
+  [entry admission]
+  (reduce-kv (fn [entry token waiter]
+               (if (or (not admission) (identical? admission (:admission waiter)))
+                 (do (when-let [release (:release waiter)] (release))
+                     (update entry :waiters dissoc token))
+                 entry))
+             entry (:waiters entry)))
+
 (defn sweep!
-  "Remove the session's Tasks and request stop. A late outcome cannot recreate them."
-  [session reason]
-  (let [sid (str session)
-        entries (locking sessions
-                  (let [entries (sort-by :number (vals (get-in @sessions [sid :entries])))
-                        ended-at (System/currentTimeMillis)
-                        running? #(= :running (get-in % [:row :state]))
-                        ended (into [] (comp (filter running?)
-                                            (map #(stage-end!
-                                                    (update % :row assoc :state :cancelled :ended-at ended-at
-                                                            :cancel-reason reason :view-ids [])))) entries)]
-                    (if (= reason :session-close)
-                      (swap! sessions dissoc sid)
-                      (when (contains? @sessions sid)
-                        (swap! sessions update sid
-                               #(cond-> (dissoc % :entries :detach-notices)
-                                  ;; A Task that ended before keeps its receipt, like one that ends now.
-                                  (and (= reason :worker-death) (seq entries))
-                                  (update :swept-receipts keep-swept-receipts
-                                          (concat (remove running? entries) ended))))))
-                    (doseq [entry ended]
-                      (publish-row! sid "task.ended" entry))
-                    entries))]
-    (doseq [{:keys [interrupt signal waiters views row release-activity]} entries]
-      (doseq [{:keys [release]} (vals waiters)] (when release (release)))
-      (deliver signal true)
-      (close-views! views {:reason :interrupted})
-      (when release-activity (release-activity {:state :cancelled}))
-      (when (and interrupt (= :running (:state row)))
-        (cancellation/worker-future "vis-task-sweep"
-          (fn [] (interrupt :interrupt)))))
-    (mapv #(assoc (:row %) :cancel-reason reason) entries)))
+  "Remove the session's Tasks and request stop. A late outcome cannot recreate them.
+   Only a planned replacement supplies the shell IDs from before its block."
+  ([session reason] (sweep! session reason nil nil))
+  ([session reason prior-shells admission]
+   (let [sid (str session)
+         entries (locking sessions
+                   (let [_ (when admission (reset! admission false))
+                         held (get-in @sessions [sid :entries])
+                         ;; Session close drops the registry, so it must stop every entry.
+                         kept (when (= reason :worker-death)
+                                (into {} (keep (fn [[id entry]]
+                                                 (when (or (and admission
+                                                                (or (:admission entry) (running-shell? entry))
+                                                                (not (identical? admission (:admission entry))))
+                                                           (and (contains? prior-shells id) (running-shell? entry)))
+                                                   [id (release-waiters! entry admission)]))) held))
+                         entries (sort-by :number (vals (apply dissoc held (keys kept))))
+                         ended-at (System/currentTimeMillis)
+                         ended (into [] (comp (filter running?)
+                                              (map #(stage-end!
+                                                      (update % :row assoc :state :cancelled :ended-at ended-at
+                                                              :cancel-reason reason :view-ids [])))) entries)]
+                     (if (= reason :session-close)
+                       (swap! sessions dissoc sid)
+                       (when (contains? @sessions sid)
+                         (swap! sessions update sid
+                                #(cond-> (dissoc % :entries :detach-notices)
+                                   (seq kept) (assoc :entries kept)
+                                   ;; A Task that ended before keeps its receipt, like one that ends now.
+                                   (and (= reason :worker-death) (seq entries))
+                                   (update :swept-receipts keep-swept-receipts
+                                           (concat (remove running? entries) ended))))))
+                     (doseq [entry ended]
+                       (publish-row! sid "task.ended" entry))
+                     entries))]
+     (doseq [{:keys [interrupt signal waiters views row release-activity]} entries]
+       (doseq [{:keys [release]} (vals waiters)] (when release (release)))
+       (deliver signal true)
+       (close-views! views {:reason :interrupted})
+       (when release-activity (release-activity {:state :cancelled}))
+       (when (and interrupt (= :running (:state row)))
+         (cancellation/worker-future "vis-task-sweep"
+           (fn [] (interrupt :interrupt)))))
+     (mapv #(assoc (:row %) :cancel-reason reason) entries))))

@@ -19,6 +19,12 @@ HostTaskSettlement.adversarial.cfg pass
 HostTaskSettlement.cfg pass
 HostTaskSettlement.competing.cfg pass
 HostTaskSettlement.replacement.cfg pass
+HostTaskSettlement.shell.cfg pass
+mutants/HostTaskSettlement_SweepPriorShell.cfg fail PlannedRetireKeepsPriorShell
+mutants/HostTaskSettlement_KeepFailedShell.cfg fail FailedInvocationShellStopped
+mutants/HostTaskSettlement_DisposeKeepsShell.cfg fail DisposeStopsShells
+mutants/HostTaskSettlement_KeepOldWait.cfg fail OldWorkerWaitsReleased
+mutants/HostTaskSettlement_LateTask.cfg fail NoLateTask
 RuntimeActivation.adversarial.cfg pass
 RuntimeActivation.cfg pass
 RuntimeActivation.cache.cfg pass

@@ -205,6 +205,57 @@
           (finally (task/sweep! sid :session-close)))
         (expect (nil? (task/wire-state sid id))))))
 
+(defdescribe session-close-sweep-test
+  (it "stops a shell even if a caller supplies a keep set"
+      (let [sid (str (random-uuid))
+            admission (atom true)
+            stopped (promise)
+            {:keys [row]} (binding [task/*admission* admission]
+                            (task/start-manual! sid {:kind :bash :name "shell" :guest-data {:generation "one"}}
+                                                #(deliver stopped %)))]
+        (try
+          (task/sweep! sid :session-close #{(:id row)} admission)
+          (expect (= :interrupt (deref stopped 5000 nil)))
+          (expect (nil? (task/state sid (:id row))))
+          (finally (task/sweep! sid :session-close))))))
+
+(defdescribe planned-worker-sweep-test
+  (it "keeps prior shells, releases their waits and refuses late work from the old context"
+      (let [sid (str (random-uuid))
+            admission (atom true)
+            replacement (atom true)
+            stopped (promise)
+            freed (atom 0)
+            shell! (fn [id interrupt]
+                     (:row (task/start-manual! sid {:kind :bash :name id :guest-data {:generation id}} interrupt)))
+            [prior prior-ids failed]
+            (binding [task/*admission* admission]
+              [(shell! "prior" (fn [_]))
+               (task/running-shell-ids sid)
+               (shell! "failed" #(deliver stopped %))])
+            fresh (binding [task/*admission* replacement] (shell! "fresh" (fn [_])))
+            outside (shell! "outside" (fn [_]))]
+        (try
+          (binding [task/*admission* admission]
+            (task/await! sid (:id prior) {:block "old" :token "old" :hold #(fn [] (swap! freed inc))}))
+          (binding [task/*admission* replacement]
+            (task/await! sid (:id prior) {:block "new" :token "new" :hold #(fn [] (swap! freed inc))}))
+          (task/sweep! sid :worker-death prior-ids admission)
+          (expect (= 1 @freed))
+          (expect (= :running (:state (task/state sid (:id prior)))))
+          (expect (= :running (:state (task/state sid (:id fresh)))))
+          (expect (= :running (:state (task/state sid (:id outside)))))
+          (expect (= :cancelled (:state (task/wire-state sid (:id failed)))))
+          (expect (= :interrupt (deref stopped 1000 nil)))
+          (binding [task/*admission* admission]
+            (expect (try (shell! "late" (fn [_])) false (catch clojure.lang.ExceptionInfo _ true)))
+            (expect (nil? (task/await! sid (:id prior) {:block "old" :token "late"})))
+            (expect (false? (task/cancel! sid (:id prior) :agent))))
+          (task/sweep! sid :worker-death)
+          (expect (= 2 @freed))
+          (expect (= :cancelled (:state (task/wire-state sid (:id prior)))))
+          (finally (task/sweep! sid :session-close))))))
+
 (defdescribe task-events-test
   (it "publishes committed public snapshots in order and stops at settlement"
       (let [sid (random-uuid)

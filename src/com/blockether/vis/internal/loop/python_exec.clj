@@ -108,7 +108,7 @@
                (env/interrupt-guest! python-context false)
                (env/interrupt-guest! python-context)))))
 
-(defn retire-python-context-once!
+(defn- retire-python-context-under-lock!
   "Kill one abandoned environment's Python process at most once. Process teardown
    does not enter the interpreter, so it is safe even while the turn thread still
    owns the environment lock."
@@ -138,6 +138,20 @@
                     "Retired the Python process to discard block changes"
                     "Python execution did not stop; retired its session process"))))
     (boolean first-retirement?)))
+
+(defn retire-python-context-once!
+  "Stop the old context before another call can dispose or replace it."
+  [python-context environment reason error]
+  (let [retire! (fn []
+                  (let [first? (retire-python-context-under-lock! python-context environment reason error)]
+                    (when (= :environment-detached reason)
+                      (python-host/forget-session! python-context))
+                    first?))]
+    (env/with-context-lifecycle! environment
+      (fn []
+        (when (or (not (:python-sandbox environment))
+                  (= python-context (env/python-context-if-built environment)))
+          (retire!))))))
 
 (defn- retire-python-worker!
   [python-context exec-future environment reason error]
@@ -931,7 +945,10 @@
                          :unconfirmed-unwind
                          :discarded-invocation)]
             (retire-python-context-once! python-context environment reason nil))
-          (env/renew-python-sandbox! environment (partial cancellation/when-live! token))))
+          (env/renew-python-sandbox! environment (partial cancellation/when-live! token)))
+        (when-not (or discard? cancelled?)
+          ;; Keep this block's shells if the worker exits between blocks.
+          (python-host/note-prior-shells! python-context)))
       (when (:first-turn? save)
         (env/prune-turn-states!
           sid

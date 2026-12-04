@@ -259,4 +259,51 @@ DrainsNormalReceipt == \A o \in Owners :
 DrainsSweep == \A o \in Owners : s.task[o].cleanup ~> ~s.task[o].cleanup
 DrainsEnd == \A o \in Owners : (s.task[o].queued \in End) ~> (s.task[o].journal \in End)
 DrainsActivity == \A o \in Owners : (s.task[o].hold = "queued") ~> (s.task[o].hold = "none")
+
+\* A separate slice bounds shell ownership without multiplying the journal state space.
+\* One alias per shell, two original invocations, and one replacement worker.
+Shells == {"prior", "failed", "foreign"}
+LocalShells == Shells \ {"foreign"}
+ShellInit == s = [phase |-> "prior", live |-> {"foreign"},
+                  before |-> {}, stopped |-> {}, waits |-> {}, lateTask |-> FALSE,
+                  keptPrior |-> TRUE, stoppedFailed |-> TRUE]
+LateTask == /\ s.phase = "retired"
+            /\ s.phase = "failed"
+            /\ s' = [s EXCEPT !.lateTask = TRUE]
+OpenBlock == /\ s.phase = "prior"
+             /\ s' = [s EXCEPT !.phase = "failed", !.before = s.live \cap LocalShells]
+StartShell(shell) == /\ s.phase = shell /\ shell \notin (s.live \cup s.stopped)
+                     /\ s' = [s EXCEPT !.live = @ \cup {shell}]
+AwaitShell(shell) == /\ s.phase = "failed" /\ shell \in s.live \cap LocalShells
+                     /\ s' = [s EXCEPT !.waits = @ \cup {shell}]
+StopShell(shell) == /\ shell \in s.live \cap LocalShells
+                    /\ s' = [s EXCEPT !.live = @ \ {shell}, !.stopped = @ \cup {shell},
+                                       !.waits = @ \ {shell}]
+RetireShells == /\ s.phase = "failed"
+                /\ LET kept == s.live \cap s.before
+                       stopped == (s.live \cap LocalShells) \ kept
+                   IN s' = [s EXCEPT !.phase = "retired", !.live = @ \ stopped,
+                                    !.stopped = @ \cup stopped, !.waits = {},
+                                    !.keptPrior = s.live \cap s.before \subseteq kept,
+                                    !.stoppedFailed = (s.live \cap LocalShells) \ s.before \subseteq stopped]
+ReplaceShellWorker == /\ s.phase = "retired"
+                      /\ s' = [s EXCEPT !.phase = "replacement"]
+\* Re-attach starts a new wait; it does not transfer a wait from the old worker.
+AttachShell(shell) == /\ s.phase = "replacement" /\ shell \in s.live \cap LocalShells
+                     /\ s' = [s EXCEPT !.waits = @ \cup {shell}]
+DisposeShells == /\ s.phase # "disposed"
+                 /\ LET stopped == s.live \cap LocalShells
+                    IN s' = [s EXCEPT !.phase = "disposed", !.live = @ \ stopped,
+                                     !.stopped = @ \cup stopped, !.waits = {}]
+ShellNext == \/ LateTask \/ OpenBlock \/ RetireShells \/ ReplaceShellWorker \/ DisposeShells
+             \/ Idle \/ \E shell \in LocalShells : StartShell(shell) \/ AwaitShell(shell)
+                                          \/ StopShell(shell) \/ AttachShell(shell)
+ShellSpec == ShellInit /\ [][ShellNext]_vars
+PlannedRetireKeepsPriorShell == s.keptPrior
+FailedInvocationShellStopped == s.stoppedFailed
+DisposeStopsShells == s.phase = "disposed" => s.live \cap LocalShells = {}
+OldWorkerWaitsReleased == s.phase = "retired" => s.waits = {}
+ShellSessionScoped == "foreign" \in s.live
+NoLateTask == ~s.lateTask
+ShellNoResurrection == s.live \cap s.stopped = {}
 ====
