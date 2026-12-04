@@ -17,6 +17,8 @@ public final class Seatbelt {
   static final List<String> SYSTEM_READ_ROOTS = List.of("/usr", "/bin", "/sbin", "/System",
       "/Library", "/private/var/db/dyld", "/private/var/select", "/private/etc", "/opt/homebrew",
       "/usr/local", "/opt/local");
+  private static final List<String> WORKER_SYSTEM_READ_ROOTS = List.of("/usr/lib",
+      "/System/Library", "/private/var/db/dyld", "/private/etc");
   /** What a Keychain client process talks to and opens. */
   static final List<String> KEYCHAIN_SERVICES = List.of("com.apple.SecurityServer",
       "com.apple.ocspd", "com.apple.trustd.agent");
@@ -163,18 +165,29 @@ public final class Seatbelt {
     for (String root : readOnly) {
       ancestors(root, metadata);
     }
+    for (String file : policy.execFiles()) {
+      ancestors(file, metadata);
+    }
     // A lookup through a symbolic link reads the link itself, which a real-path grant omits.
     for (String link : resolved.links().keySet()) {
       metadata.add(link);
       ancestors(link, metadata);
     }
-    Set<String> metadataSubpaths = new LinkedHashSet<>(SYSTEM_READ_ROOTS);
+    List<String> systemRead = policy.execRoot() == null ? SYSTEM_READ_ROOTS : WORKER_SYSTEM_READ_ROOTS;
+    Set<String> metadataSubpaths = new LinkedHashSet<>(systemRead);
     metadataSubpaths.addAll(resolved.readWrite());
     metadataSubpaths.addAll(readOnly);
 
     StringBuilder out = new StringBuilder();
     out.append("(version 1)(import \"system.sb\")(deny default)");
-    out.append("(allow process-fork process-exec)(allow sysctl-read)");
+    out.append("(allow process-fork)(allow sysctl-read)");
+    if (policy.execRoot() == null) {
+      out.append("(allow process-exec)");
+    } else {
+      out.append("(deny process-exec*)(allow process-exec")
+          .append(subpaths(List.of(policy.execRoot())))
+          .append(literals(policy.execFiles())).append(')');
+    }
     // Each spawn enters its own sandbox, so this reaches the child's descendants only:
     // never the host, another session or a process that another spawn confined.
     out.append("(allow signal (target same-sandbox))");
@@ -198,16 +211,22 @@ public final class Seatbelt {
     }
     out.append("(allow file-read-metadata").append(literals(metadata))
         .append(subpaths(metadataSubpaths)).append(')');
-    out.append("(allow file-read*").append(subpaths(SYSTEM_READ_ROOTS))
+    out.append("(allow file-read*").append(subpaths(systemRead))
         .append("(literal \"/dev/null\")(literal \"/dev/zero\")(literal \"/dev/random\")")
         .append("(literal \"/dev/urandom\"))");
     if (!readOnly.isEmpty()) {
       out.append("(allow file-read*").append(subpaths(readOnly)).append(')');
     }
+    if (!policy.execFiles().isEmpty()) {
+      out.append("(allow file-read*").append(literals(policy.execFiles())).append(')');
+    }
     out.append("(allow file-read* file-write*")
         .append("(literal \"/dev/null\")(literal \"/dev/tty\")(literal \"/dev/stdout\")")
         .append("(literal \"/dev/stderr\")").append(subpaths(resolved.readWrite()))
         .append(literals(writeLeaves)).append(')');
+    if (!policy.execFiles().isEmpty()) {
+      out.append("(deny file-write*").append(literals(policy.execFiles())).append(')');
+    }
     if (!resolved.denyWrite().isEmpty()) {
       out.append("(deny file-write*").append(denyTargets(resolved.denyWrite())).append(')');
     }

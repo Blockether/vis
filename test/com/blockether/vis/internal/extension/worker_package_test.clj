@@ -361,3 +361,122 @@
       (when-not (fs/windows?) (check-lifecycle! "toy")))
   (it "updates, rolls back, removes, and recovers a stopped publication with the real interpreter"
       (when-not (fs/windows?) (check-lifecycle! runtime-id))))
+
+(defn- refusal
+  [f]
+  (try (f)
+       nil
+       (catch clojure.lang.ExceptionInfo error (select-keys (ex-data error) [:type :executable]))))
+
+(defn- copy-program!
+  [source destination]
+  (io/copy (io/file source) destination)
+  ;; An Apple platform signature is not valid on a copy outside the system volume.
+  (when (= "Mac OS X" (System/getProperty "os.name"))
+    (let [argv (into-array String ["/usr/bin/codesign" "--force" "--sign" "-" (str destination)])
+          process (.start (ProcessBuilder. ^"[Ljava.lang.String;" argv))]
+      (when-not (zero? (.waitFor process))
+        (throw (ex-info "Cannot sign the executable fixture." {})))))
+  (fs/set-posix-file-permissions destination "r-x------"))
+
+(defdescribe
+  declared-executables
+  (it
+    "grants only reviewed files and refuses missing approval or changed bytes"
+    (when-not (fs/windows?)
+      (let [root
+            (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-exec-install-"})))
+
+            bin
+            (doto (io/file root "bin") .mkdir)
+
+            probe
+            (io/file bin "echo")
+
+            undeclared
+            (io/file bin "other/echo")
+
+            manifest
+            (io/file root "source/vis-extension.json")
+
+            source
+            (.getParentFile manifest)
+
+            destination
+            (io/file root "extensions")
+
+            runtime-root
+            (io/file root "runtime")
+
+            pool
+            (worker/pool)
+
+            env
+            {:runtime-id "toy"}
+
+            contract
+            (-> (wire/parse-json
+                  (slurp "test/resources/fixtures/runtime/package-greeter/vis-extension.json"))
+                (assoc "implementations" {"toy" "greet.txt"}
+                       "executables" [{"name" "echo" "reason" "Check the input file."}]))
+
+            opts
+            {:source (str source) :directory destination :scope :project :runtime "toy" :trust true}
+
+            denied
+            {:type ::approval/executable-refused :executable "echo"}
+
+            register!
+            (fn [scope path]
+              (worker/register! pool
+                                {:scope scope
+                                 :package-root path
+                                 :environment env
+                                 :approved-install? true
+                                 :startup-timeout-ms 10000}))]
+
+        (try
+          (binding [packages/*registry* (atom {})]
+            (with-redefs [paths/extension-approvals-dir (constantly (str (io/file root "receipts")))
+                          approval/host-path (constantly (str bin))]
+
+              (toy/install-extension! runtime-root)
+              (packages/register! runtime-root)
+              (io/make-parents manifest)
+              (spit manifest (wire/json-str contract))
+              (spit (io/file source "greet.txt") "probe-executables")
+              (expect (= denied (refusal #(install/install! opts))))
+              (io/make-parents undeclared)
+              (doseq [file [probe undeclared]] (copy-program! "/bin/echo" file))
+              (let [installed (install/install! opts)
+                    path (get installed "path")
+                    receipt (install/approved-install "toy" installed)
+                    entry (register! :approved path)
+                    [row] (get receipt "executables")]
+
+                (expect (= [row] (get installed "executables")))
+                (expect (= (assoc (first (get contract "executables")) "path" (str probe))
+                           (dissoc row "sha256")))
+                (expect (re-matches #"[0-9a-f]{64}" (get row "sha256")))
+                (expect (= "approved:denied:denied:"
+                           (worker/invoke! entry env "greet" [(str undeclared)])))
+                (worker/stop-scope! pool :approved)
+                (Files/delete (.toPath probe))
+                (expect (= denied (refusal #(register! :missing path))))
+                (copy-program! "/bin/bash" probe)
+                (expect (= denied (refusal #(register! :changed path))))
+                (let [renewed (install/install! opts)
+                      renewed-entry (register! :renewed path)]
+
+                  (expect (not= (get installed "executables") (get renewed "executables")))
+                  (expect (= "denied:denied:denied:"
+                             (worker/invoke! renewed-entry env "greet" [(str undeclared)]))))
+                (worker/stop-scope! pool :renewed)
+                (approval/record! (dissoc receipt "executables") (get receipt "snapshot_digest"))
+                (expect (= denied (refusal #(register! :no-executable-approval path))))
+                ;; The pointer and a copy of the receipt are not installer approval.
+                (fs/delete-tree (paths/extension-approvals-dir))
+                (spit (io/file path "receipt-copy.json") (wire/json-str receipt))
+                (expect (= path (get (first (install/installed "toy" destination)) "path")))
+                (expect (= denied (refusal #(register! :no-receipt path)))))))
+          (finally (worker/close! pool) (fs/delete-tree root)))))))

@@ -1,5 +1,6 @@
 package com.blockether.vis.jail;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -7,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Compiles a {@link JailPolicy} to the argument list of the bubblewrap embedded
@@ -17,6 +19,13 @@ public final class Bubblewrap {
   /** Read-only code and configuration a toolchain needs to launch; {@code -try} tolerates a distro without one. */
   static final List<String> SYSTEM_READ_ROOTS = List.of("/usr", "/bin", "/sbin", "/lib", "/lib64",
       "/lib32", "/etc", "/opt", "/nix", "/run", "/var/lib");
+  private static final List<String> LIB_ROOTS = List.of("/lib", "/lib64", "/lib32",
+      "/usr/lib", "/usr/lib64", "/usr/lib32");
+  private static final Pattern MULTIARCH = Pattern.compile("[a-z0-9_]+-linux-(gnu|musl)[a-z0-9]*");
+  private static final Pattern LIBRARY =
+      Pattern.compile("(?:lib[^/]*\\.so|ld[^/]*\\.so)(?:\\.[a-zA-Z0-9_.-]+)?");
+  private static final List<String> LOADER_DATA = List.of("/etc/ld.so.cache", "/etc/localtime",
+      "/usr/share/zoneinfo", "/etc/ssl/certs", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group");
   private static final List<String> BIN_DIRS = List.of("/usr/bin", "/bin", "/usr/sbin", "/sbin",
       "/usr/local/bin", "/usr/local/sbin");
 
@@ -62,6 +71,28 @@ public final class Bubblewrap {
     return paths;
   }
 
+  /** Bind only loader files at their lookup paths. A library tree can contain host tools too. */
+  private static void addLibraries(Set<String> paths, Path directory, boolean includeMultiarch) {
+    if (!Files.isDirectory(directory)) return;
+    try (var files = Files.newDirectoryStream(directory)) {
+      for (Path file : files) {
+        String name = file.getFileName().toString();
+        if (LIBRARY.matcher(name).matches() && Files.isRegularFile(file)) {
+          paths.add(file.toString());
+          if (paths.size() > 8192) {
+            throw new JailException("Process denied: too many system library paths for a worker.",
+                Map.of("platform", "linux"));
+          }
+        } else if (includeMultiarch && MULTIARCH.matcher(name).matches()) {
+          addLibraries(paths, file, false);
+        }
+      }
+    } catch (IOException error) {
+      throw new JailException("Process denied: cannot read the system library directory: " + directory,
+          Map.of("platform", "linux"));
+    }
+  }
+
   public static List<String> compile(JailPolicy policy) {
     JailPolicy.Resolved resolved = policy.resolve();
     Set<String> writableDirs = new LinkedHashSet<>();
@@ -80,10 +111,21 @@ public final class Bubblewrap {
     List<String> args = new ArrayList<>(List.of("--die-with-parent", "--proc", "/proc", "--dev", "/dev"));
     // System roots at their literal spelling: on merged-usr distros /lib64 is a symlink and
     // the ELF interpreter path is hard-coded, so a canonicalised mount point breaks every exec.
-    Set<String> readOnly = new LinkedHashSet<>(SYSTEM_READ_ROOTS);
+    Set<String> readOnly = new LinkedHashSet<>(
+        policy.execRoot() == null ? SYSTEM_READ_ROOTS : LOADER_DATA);
+    if (policy.execRoot() != null) {
+      for (String root : LIB_ROOTS) addLibraries(readOnly, Path.of(root), true);
+    }
     readOnly.addAll(resolved.readOnly());
     for (String path : readOnly) {
       bind(args, "--ro-bind-try", path, path);
+    }
+    for (String path : policy.execFiles()) {
+      if (!path.equals(JailPolicy.realPath(path)) || !Files.isRegularFile(Path.of(path))) {
+        throw new JailException("Process denied: changed worker executable: " + path,
+            Map.of("platform", "linux", "path", path));
+      }
+      bind(args, "--ro-bind", path, path);
     }
     Set<String> shared = new LinkedHashSet<>(resolved.readWrite());
     shared.removeAll(policy.unixSocketDirs());

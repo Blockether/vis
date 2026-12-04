@@ -471,7 +471,7 @@
 
 (defn- prepare-install!
   [id descriptor ^Path snapshot ^Path stage existing? project entry receipt source revision
-   trusted?]
+   trusted? reviewed-executables]
   (let [{:keys [contract implementation]}
         source
 
@@ -511,6 +511,7 @@
 
       (when-not (= descriptor (packages/descriptor id))
         (fail! "The runtime package changed during install. Install again."))
+      (vreset! reviewed-executables (get review "executables"))
       (approval/record! review digest))))
 
 (defn- install-runtime-package!
@@ -562,6 +563,9 @@
         descriptor
         (runtime-package! id)
 
+        reviewed-executables
+        (volatile! nil)
+
         saved-config
         (volatile! nil)
 
@@ -611,26 +615,41 @@
             (fail! "An installed name and version cannot change its source or revision."))
           (when (and managed? (Files/exists owner no-follow) (nil? previous-owner))
             (fail! "An unmanaged ownership path exists. No files replaced."))
-          (package-transaction! id
-                                descriptor
-                                package-path
-                                next
-                                next-owner
-                                (not existing?)
-                                (when-not (and (= previous next)
-                                               (approval/receipt id descriptor snapshot))
-                                  #(prepare-install! id
-                                                     descriptor
-                                                     snapshot
-                                                     %
-                                                     existing?
-                                                     project
-                                                     entry
-                                                     receipt
-                                                     source
-                                                     revision
-                                                     trusted?))
-                                saved))))
+          (let [approved
+                (when (= previous next) (approval/receipt id descriptor snapshot))
+
+                renewed
+                (when approved
+                  (let [installed (:contract (implementation/select! (.toFile snapshot) id))]
+                    (when (seq (get installed "executables"))
+                      (approval/review-executables! approved installed))))]
+
+            (package-transaction! id
+                                  descriptor
+                                  package-path
+                                  next
+                                  next-owner
+                                  (not existing?)
+                                  (when-not approved
+                                    #(prepare-install! id
+                                                       descriptor
+                                                       snapshot
+                                                       %
+                                                       existing?
+                                                       project
+                                                       entry
+                                                       receipt
+                                                       source
+                                                       revision
+                                                       trusted?
+                                                       reviewed-executables))
+                                  (when (or saved renewed)
+                                    (fn []
+                                      (when saved (saved))
+                                      (when renewed
+                                        (approval/record! renewed (get approved "snapshot_digest"))
+                                        (vreset! reviewed-executables
+                                                 (get renewed "executables"))))))))))
     (cond-> {"name" name
              "version" version
              "repository" (some-> repository
@@ -641,7 +660,10 @@
              "mode" (if repository "github" "source")
              "next" "Start Vis or reload to load the extension."}
       plan
-      (assoc "saved_config" @saved-config))))
+      (assoc "saved_config" @saved-config)
+
+      (seq @reviewed-executables)
+      (assoc "executables" @reviewed-executables))))
 
 (defn- project!
   ^File [^File directory folder]
@@ -702,6 +724,8 @@
         (when (and release (not= (select-keys release ["name" "version"])
                                  (select-keys (:contract selected) ["name" "version"])))
           (fail! "The package contract does not match the reviewed release."))
+        (when (and legacy? (seq (get-in selected [:contract "executables"])))
+          (fail! "Declared executables require a package worker."))
         (if legacy?
           (python/install-package! (or repository (.getPath project))
                                             {:directory (.getPath destination) :trust true :save save

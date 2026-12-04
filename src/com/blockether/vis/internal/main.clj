@@ -2353,6 +2353,8 @@
                             "@" (get result "version")
                             " (" (get result "mode")
                             "). " (get result "next")))
+  (doseq [row (get result "executables")]
+    (commandline/stdout! (str "Approved host executable: " (wire/json-str row))))
   result)
 
 (registry/register-cmd! {:cmd/name "list"

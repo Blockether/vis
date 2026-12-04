@@ -503,7 +503,8 @@
 
 (defn register!
   "Bind a package before publishing it. Keep the existing worker if binding fails."
-  [pool {:keys [scope package-root runtime-id environment approved-install? state-dir state-scope startup-timeout-ms timeout-ms]
+  [pool {:keys [scope package-root runtime-id environment approved-install? executable-approval
+                     state-dir state-scope startup-timeout-ms timeout-ms]
          :or {startup-timeout-ms 5000}}]
   (let [root (.getCanonicalFile (io/file package-root))
         runtime-id (or runtime-id (:runtime-id environment))
@@ -515,7 +516,7 @@
         prepared (prepared-data root)
         home (services/extension-setting-home-root environment)
         key [scope name]
-        install [root contract descriptor implementation prepared home approved-install?]]
+        install [root contract descriptor implementation prepared home approved-install? executable-approval]]
     (when-not (and scope (string? implementation) (some #{"extension"} (get descriptor "roles")))
       (throw (ex-info "Choose a registered implementation for this package." {:runtime-id runtime-id})))
     (locking pool

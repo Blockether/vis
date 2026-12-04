@@ -388,7 +388,7 @@
    symlinks they resolve, and the configured rules themselves, so a pattern keeps closing
    files the session creates later (#263). A jail that binds paths gets each glob expanded
    from one shared walk, because it cannot compile a pattern (#396)."
-  [{:keys [roots-fn net-enabled? allow-read-write allow-read deny-write deny-read deny-exec
+  [{:keys [roots-fn net-enabled? allow-read-write allow-read deny-write deny-read deny-exec exec-files exec-root
            deny-read-rules deny-write-rules write-rules write-limited? proxy-port loopback-port
            keychain? unix-connect loopback-direct? loopback-deny-ports]
     :as policy}]
@@ -414,6 +414,8 @@
      :deny-write (vec (distinct (concat deny-write (:deny-write expanded) deny-write-rules closed)))
      :deny-read closed
      :deny-exec (vec deny-exec)
+     :exec-files (vec exec-files)
+     :exec-root exec-root
      :unix-connect (vec unix-connect)
      :network (cond proxy-port (cond-> {:proxy proxy-port}
                                  loopback-direct?

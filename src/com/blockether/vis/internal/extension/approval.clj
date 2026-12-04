@@ -2,14 +2,16 @@
   "Store installer approval outside the scanned extension trees."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.util :as util])
-  (:import [java.io DataOutputStream IOException InputStream OutputStream]
+  (:import [java.io DataOutputStream File IOException InputStream OutputStream]
            [java.nio.charset StandardCharsets]
            [java.nio.file CopyOption Files LinkOption OpenOption Path StandardCopyOption]
            [java.nio.file.attribute BasicFileAttributes FileAttribute]
-           [java.security DigestOutputStream MessageDigest]))
+           [java.security DigestOutputStream MessageDigest]
+           [java.util.regex Pattern]))
 
 (set! *warn-on-reflection* true)
 
@@ -18,6 +20,8 @@
 
 (def ^:private ^"[Ljava.nio.file.OpenOption;" open-no-follow
   (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))
+
+(def ^:private ^"[Ljava.nio.file.LinkOption;" follow (make-array LinkOption 0))
 
 (def ^:private attributes (make-array FileAttribute 0))
 
@@ -83,18 +87,97 @@
    "runtime_version" (get descriptor "version")
    "runtime_digest" (:digest descriptor)})
 
+(defn host-path
+  "The path used by the installer, not an extension or session environment."
+  []
+  (System/getenv "PATH"))
+
+(defn- refuse-executable!
+  [name message]
+  (throw (ex-info (str "Executable " name ": " message)
+                  {:type ::executable-refused :executable name :vis/user-error true})))
+
+(defn- executable-path
+  ^Path [^Path path]
+  (try (when (.isAbsolute path)
+         (let [real (.toRealPath path follow)]
+           (when (and (Files/isRegularFile real no-follow) (Files/isExecutable real)) real)))
+       (catch IOException _ nil)))
+
+(defn- executable-digest!
+  [name ^Path file]
+  (try
+    (let [^BasicFileAttributes before
+          (Files/readAttributes file BasicFileAttributes ^"[Ljava.nio.file.LinkOption;" no-follow)
+
+          digest
+          (util/sha256-digest)]
+
+      (when-not (and (.isRegularFile before) (<= (.size before) (* 256 1024 1024)))
+        (refuse-executable! name "Use a regular file of at most 256 MiB."))
+      (with-open [out (DataOutputStream. (DigestOutputStream. (OutputStream/nullOutputStream)
+                                                              digest))]
+        (hash-file! out file (.size before) (byte-array 65536)))
+      (let [^BasicFileAttributes after (Files/readAttributes file
+                                                             BasicFileAttributes
+                                                             ^"[Ljava.nio.file.LinkOption;"
+                                                             no-follow)]
+        (when-not (and (= (.fileKey before) (.fileKey after))
+                       (= (.lastModifiedTime before) (.lastModifiedTime after))
+                       (= file (executable-path file)))
+          (invalid!)))
+      (util/bytes->hex (.digest digest)))
+    (catch clojure.lang.ExceptionInfo error
+      (if (= ::invalid-snapshot (:type (ex-data error)))
+        (refuse-executable! name "The file changed during review. Install again with --trust.")
+        (throw error)))
+    (catch IOException _
+      (refuse-executable! name "Cannot read the file. Install again with --trust."))))
+
+(defn- resolve-executables!
+  [declaration]
+  (let [rows
+        (get declaration "executables")
+
+        directories
+        (str/split (or (host-path) "") (re-pattern (Pattern/quote File/pathSeparator)))
+
+        names
+        (map #(get % "name") rows)]
+
+    (when-let [duplicate (some (fn [[name n]]
+                                 (when (> n 1) name))
+                               (frequencies names))]
+      (refuse-executable! duplicate "Declare each name only once."))
+    (mapv (fn [{:strs [name] :as row}]
+            (let [path (or (some #(when-not (str/blank? %)
+                                    (executable-path (.toPath (io/file % name))))
+                                 directories)
+                           (refuse-executable! name "No executable file on the host PATH."))]
+              (assoc row
+                "path" (str path)
+                "sha256" (executable-digest! name path))))
+          rows)))
+
+(defn review-executables!
+  "Review executable rows again without changing the approved snapshot digest."
+  [approved declaration]
+  (assoc approved "executables" (resolve-executables! declaration)))
+
 (defn review!
   "Record the operator's explicit trust decision for the staged source."
   [id descriptor snapshot staged contract revision trust]
   (when-not (true? trust)
     (throw (ex-info "Review the source and pass --trust to install." {:vis/user-error true})))
-  (assoc (identity-data id descriptor snapshot)
-    "approved_by" (System/getProperty "user.name")
-    "trust" true
-    "bind_grants" "reviewed_code"
-    "grants" (vec (get contract "grants"))
-    "revision" revision
-    "reviewed_digest" (digest! staged)))
+  (cond-> (assoc (identity-data id descriptor snapshot)
+            "approved_by" (System/getProperty "user.name")
+            "trust" true
+            "bind_grants" "reviewed_code"
+            "grants" (vec (get contract "grants"))
+            "revision" revision
+            "reviewed_digest" (digest! staged))
+    (seq (get contract "executables"))
+    (review-executables! contract)))
 
 (defn- file-path
   ^Path [^Path directory identity]
@@ -233,3 +316,25 @@
   "Return hashes for an inactive snapshot. This is not an approval to load it."
   [id descriptor snapshot]
   (read-record id descriptor snapshot true))
+
+(defn executable-paths!
+  "Return a worker's verified executable paths. The declaration grants nothing."
+  [descriptor ^Path snapshot declaration]
+  (when-let [rows (seq (get declaration "executables"))]
+    (let [approved (receipt (get descriptor "id") descriptor snapshot)
+          by-name (into {} (map (juxt #(get % "name") identity)) (get approved "executables"))]
+
+      (into {}
+            (map (fn [{:strs [name reason]}]
+                   (let [{:strs [path sha256] :as row} (get by-name name)]
+                     (when-not (and (string? path) (= reason (get row "reason")))
+                       (refuse-executable! name
+                                           "No installer approval. Install again with --trust."))
+                     (let [file (.toPath (io/file path))]
+                       (when-not (and (= file (executable-path file))
+                                      (= sha256 (executable-digest! name file)))
+                         (refuse-executable!
+                           name
+                           "The approved file changed or is missing. Install again with --trust."))
+                       [name path]))))
+            rows))))

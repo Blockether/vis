@@ -25,10 +25,11 @@
    `:unix-connect` exact local sockets; `:unix-socket-dirs` real paths where a child may
    write, bind and dial local sockets; `:inbound` ports on every interface; `:keychain?`
    the credential store; `:owner` for [[end-confined-processes!]]. macOS/Linux only:
-   Windows uses [[windows-jail]] and private copies instead of host-path grants."
-  [{:keys [read-write read-only deny-read deny-write deny-exec unix-connect unix-socket-dirs network
+   Windows uses [[windows-jail]] and private copies instead of host-path grants.
+   `:exec-root` selects the worker profile. `:exec-files` names exact extra executables."
+  [{:keys [read-write read-only deny-read deny-write deny-exec exec-files exec-root unix-connect unix-socket-dirs network
            inbound keychain? owner] :as policy}]
-  (when-let [field (first (remove #{:read-write :read-only :deny-read :deny-write :deny-exec
+  (when-let [field (first (remove #{:read-write :read-only :deny-read :deny-write :deny-exec :exec-files :exec-root
                                    :unix-connect :unix-socket-dirs :network :inbound :keychain? :owner}
                                   (keys policy)))]
     (throw (ex-info (str "Unsupported jail policy field: " field) {:field field})))
@@ -42,7 +43,9 @@
                (egress network)
                (mapv int inbound)
                (boolean keychain?)
-               owner))
+               owner
+               (vec exec-files)
+               exec-root))
 
 (defn- socket-directory
   "The `:socket-dir` option `{:variable <name> :parent <dir>}` as the native jail value: a

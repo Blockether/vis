@@ -163,6 +163,24 @@
       "toy": "entry.ex#opaque/path"
     }
   },
+  "executable name is a path": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "executables": [{"name": "../probe", "reason": "Check the input file."}]
+  },
+  "executable is missing a reason": {
+    "contract_version": 2,
+    "name": "vis-fixture",
+    "version": "1.0.0",
+    "description": "Return a greeting.",
+    "tools": [],
+    "implementations": {"toy": "entry.ex"},
+    "executables": [{"name": "probe"}]
+  },
   "runtime-specific prompt map": {
     "contract_version": 2,
     "name": "vis-fixture",

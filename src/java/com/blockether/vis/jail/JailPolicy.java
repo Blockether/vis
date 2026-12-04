@@ -36,11 +36,13 @@ import java.util.regex.Pattern;
  * directories, {@code ?}, {@code [] } and {@code {}}). Seatbelt enforces a pattern as
  * written, so files that appear later are denied too; bubblewrap mounts paths and skips
  * what it cannot express, so a policy that must hold on Linux also names exact paths.
+ * Workers set {@code execRoot} to their runtime directory. They get private scratch
+ * instead of shared temp roots, and {@code execFiles} grants individual host programs.
  */
 public record JailPolicy(List<String> readWrite, List<String> readOnly, List<String> denyRead,
     List<String> denyWrite, List<String> denyExec, List<String> unixConnect,
     List<String> unixSocketDirs, Egress egress, List<Integer> inbound, boolean keychain,
-    String owner) {
+    String owner, List<String> execFiles, String execRoot) {
 
   /** What an owner may be: it becomes part of a Mach service name in the profile. */
   private static final Pattern OWNER = Pattern.compile("[A-Za-z0-9._-]{1,64}");
@@ -83,11 +85,24 @@ public record JailPolicy(List<String> readWrite, List<String> readOnly, List<Str
     denyRead = strings(denyRead);
     denyWrite = strings(denyWrite);
     denyExec = strings(denyExec);
+    execFiles = strings(execFiles);
+    if (!execFiles.isEmpty() && execRoot == null) {
+      throw new IllegalArgumentException("Host executables require a worker profile.");
+    }
     unixConnect = strings(unixConnect);
     unixSocketDirs = strings(unixSocketDirs);
     egress = egress == null ? Egress.OFF : egress;
     inbound = ports(inbound);
     owner = owner(owner);
+  }
+
+  /** A policy with the default executable scope. */
+  public JailPolicy(List<String> readWrite, List<String> readOnly, List<String> denyRead,
+      List<String> denyWrite, List<String> denyExec, List<String> unixConnect,
+      List<String> unixSocketDirs, Egress egress, List<Integer> inbound, boolean keychain,
+      String owner) {
+    this(readWrite, readOnly, denyRead, denyWrite, denyExec, unixConnect, unixSocketDirs,
+        egress, inbound, keychain, owner, List.of(), null);
   }
 
   /** A policy without socket directories. */
@@ -111,7 +126,7 @@ public record JailPolicy(List<String> readWrite, List<String> readOnly, List<Str
     List<String> dirs = new ArrayList<>(unixSocketDirs);
     dirs.add(dir);
     return new JailPolicy(readWrite, readOnly, denyRead, denyWrite, denyExec, unixConnect, dirs,
-        egress, inbound, keychain, owner);
+        egress, inbound, keychain, owner, execFiles, execRoot);
   }
 
   /** A blank owner is none; any other value must be 1 to 64 of {@code A-Z a-z 0-9 . _ -}. */
@@ -242,7 +257,7 @@ public record JailPolicy(List<String> readWrite, List<String> readOnly, List<Str
    */
   Resolved resolve() {
     List<String> rw = new ArrayList<>(readWrite);
-    rw.addAll(tempDirs());
+    if (execRoot == null) rw.addAll(tempDirs());
     List<String> granted = new ArrayList<>(rw);
     granted.addAll(readOnly);
     Set<String> writable = new LinkedHashSet<>();
@@ -255,7 +270,7 @@ public record JailPolicy(List<String> readWrite, List<String> readOnly, List<Str
         writable.add(real);
       }
     }
-    writable.addAll(realPaths(tempDirs()));
+    if (execRoot == null) writable.addAll(realPaths(tempDirs()));
     writable.addAll(unixSocketDirs);
     return new Resolved(List.copyOf(writable), List.copyOf(unresolvedWrite), realPaths(readOnly),
         denyPaths(denyRead), denyPaths(denyWrite), denyPaths(denyExec), links(granted));

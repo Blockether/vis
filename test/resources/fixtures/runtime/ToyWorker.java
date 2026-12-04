@@ -217,6 +217,23 @@ public class ToyWorker {
         }
     }
 
+    private static String probeProcess(String path, String argument) throws Exception {
+        if (path.isEmpty()) return "not mapped";
+        try {
+            var child = new ProcessBuilder(path, argument).start();
+            String result = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            return child.waitFor() == 0 ? result : "denied";
+        } catch (IOException denied) {
+            return "denied";
+        }
+    }
+
+    private static String probeExecutables(String undeclared) throws Exception {
+        var approved = field(System.getenv().getOrDefault("VIS_EXTENSION_EXECUTABLES", "{}"), "echo");
+        return probeProcess(approved, "approved") + ":" + probeProcess(undeclared, "undeclared")
+            + ":" + probeProcess("/bin/echo", "system") + ":" + System.getenv("PATH");
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("cli")) {
             for (int i = 1; i < args.length; i++) System.out.printf("[%s]", args[i]);
@@ -265,7 +282,9 @@ public class ToyWorker {
                             + "\",\"mode\":\"read\",\"reason\":\"Read the greeting.\"}]}";
                         break;
                     case "call":
-                        value = "\"" + Files.readString(extension.resolve("greet.txt")) + "\"";
+                        var greeting = Files.readString(extension.resolve("greet.txt"));
+                        value = "\"" + (greeting.equals("probe-executables")
+                            ? probeExecutables(field(line, "name")) : greeting) + "\"";
                         break;
                     case "bind_tools":
                         var added = field(line, "tool");

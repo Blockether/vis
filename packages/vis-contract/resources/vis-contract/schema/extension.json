@@ -50,6 +50,13 @@
       "uniqueItems": true,
       "items": {"$ref": "#/$defs/grant"}
     },
+    "executables": {
+      "description": "Host programs that the extension worker needs. Each name must be distinct.",
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/executable"}
+    },
     "skills": {
       "type": "array",
       "maxItems": 64,
@@ -89,6 +96,15 @@
   },
   "required": ["contract_version", "name", "description", "tools", "implementations"],
   "$defs": {
+    "executable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "reason"],
+      "properties": {
+        "name": {"type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?![\\s\\S])"},
+        "reason": {"type": "string", "maxLength": 512, "pattern": "\\S"}
+      }
+    },
     "callback": {
       "type": "object",
       "additionalProperties": false,
