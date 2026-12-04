@@ -110,7 +110,8 @@
             db (.getPath (io/file dir "sessions.db"))
             contexts (atom [])
             sid (atom nil)
-            package (io/file dir "runtimes" "babashka" babashka/version)
+            descriptor (json/read-json (slurp (runtime-fixture/source-file "babashka" "vis-runtime.json")))
+            package (io/file dir "runtimes" "babashka" (get descriptor "version"))
             policy jail/runtime-worker-policy]
 
         (binding [activation/*boot-view* (atom nil)
