@@ -1191,6 +1191,79 @@
   (some-> (or (:session-id extension/*current-environment*) (:session-id bound-session))
           str))
 
+(defn ^:no-doc resolve-extension-setting
+  "Read a setting for the current extension and session. The fallback can be an
+   external value that a Python storage callback read in the guest."
+  [root project-path label bound-session id default]
+  (let [spec
+        (toggles/target-toggle-spec root id)
+
+        ;; The door needs no value from external storage, so it calls no `read`.
+        rows
+        (fn [db target]
+          (binding [scoped/*read-external?* false]
+            (scoped/settings db target)))
+
+        ;; Only the extension that declares a secret setting reads its value.
+        hidden?
+        (and (:secret? spec)
+             (not= (str (:owner spec)) (str (or (extension/current-extension-id) label))))
+
+        ;; #399: a session or group value that the user set for this session.
+        user-choice?
+        (fn []
+          (let [env
+                extension/*current-environment*
+
+                db
+                (or (:db-info env) (:db-info bound-session))
+
+                session-id
+                (or (:session-id env) (:session-id bound-session))
+
+                target
+                (when (and db session-id)
+                  (try (scoped/target db "session" (str session-id))
+                       (catch clojure.lang.ExceptionInfo _ nil)))]
+
+            (when target
+              (some #(and (= id (:id %)) (contains? #{"group" "session"} (:source %)))
+                    (rows db target)))))
+
+        ;; #399: an extension of a nested project reads that project's own
+        ;; configuration, as a session at that project does. An invocation
+        ;; override or a value that the user set for the session still wins.
+        nested
+        (when (and spec
+                   (not (:read-fn spec))
+                   ;; A project file sets only the keys that allow the project scope.
+                   (contains? (set (:scopes spec)) "project")
+                   (not (str/blank? project-path))
+                   (not (contains? toggles/*invocation-overrides* id))
+                   (not (user-choice?)))
+          (let [raw
+                (binding [workspace/*workspace-root* (project-root-in root project-path)]
+                  (config/load-project-tiers-raw))
+
+                values
+                (toggles/with-current-ids (get raw "toggles"))]
+
+            (when (contains? values id) (toggles/wire-value root id (get values id)))))]
+
+    (cond (or (nil? spec) hidden?) default
+          ;; #477: `default` is the value that the extension read in its own storage.
+          ;; It gets the type of the setting, as in Settings. Else the default applies.
+          (:read-fn spec) (get toggles/*invocation-overrides*
+                               id
+                               (:value (toggles/spec-value spec default) (:default spec)))
+          nested (:value nested)
+          ;; #380: without a session snapshot, a project extension's setting
+          ;; resolves at project scope, as Settings shows it there, vis.yml included.
+          (and (not (contains? toggles/*overrides* id))
+               (not (identical? spec (toggles/toggle-spec id))))
+          (:value (first (filter #(= id (:id %)) (rows nil {:scope "project" :root root}))))
+          :else (toggles/value-of root id))))
+
 (defn- host-sync-doors
   "The synchronous `__vis_host_*` callables an extension context receives as `{name fn}`.
    The bootstrap and inert checker derive their members from these bindings.
@@ -1305,81 +1378,9 @@
                                           {:type :settings/invalid-declaration}))))
                       spec))
                   specs)))
-    (put!
-      g
-      "__vis_host_setting__"
-      (fn [id default]
-        (let [root
-              (setting-root)
-
-              spec
-              (toggles/target-toggle-spec root id)
-
-              ;; The door needs no value from external storage, so it calls no `read`.
-              rows
-              (fn [db target]
-                (binding [scoped/*read-external?* false]
-                  (scoped/settings db target)))
-
-              ;; Only the extension that declares a secret setting reads its value.
-              hidden?
-              (and (:secret? spec)
-                   (not= (str (:owner spec)) (str (or (extension/current-extension-id) label))))
-
-              ;; #399: a session or group value that the user set for this session.
-              user-choice?
-              (fn []
-                (let [env
-                      extension/*current-environment*
-
-                      db
-                      (or (:db-info env) (:db-info bound-session))
-
-                      session-id
-                      (or (:session-id env) (:session-id bound-session))
-
-                      target
-                      (when (and db session-id)
-                        (try (scoped/target db "session" (str session-id))
-                             (catch clojure.lang.ExceptionInfo _ nil)))]
-
-                  (when target
-                    (some #(and (= id (:id %)) (contains? #{"group" "session"} (:source %)))
-                          (rows db target)))))
-
-              ;; #399: an extension of a nested project reads that project's own
-              ;; configuration, as a session at that project does. An invocation
-              ;; override or a value that the user set for the session still wins.
-              nested
-              (when (and spec
-                         (not (:read-fn spec))
-                         ;; A project file sets only the keys that allow the project scope.
-                         (contains? (set (:scopes spec)) "project")
-                         (not (str/blank? project-path))
-                         (not (contains? toggles/*invocation-overrides* id))
-                         (not (user-choice?)))
-                (let [raw
-                      (binding [workspace/*workspace-root* (project-root-in root project-path)]
-                        (config/load-project-tiers-raw))
-
-                      values
-                      (toggles/with-current-ids (get raw "toggles"))]
-
-                  (when (contains? values id) (toggles/wire-value root id (get values id)))))]
-
-          (cond (or (nil? spec) hidden?) default
-                ;; #477: `default` is the value that the extension read in its own storage.
-                ;; It gets the type of the setting, as in Settings. Else the default applies.
-                (:read-fn spec) (get toggles/*invocation-overrides*
-                                     id
-                                     (:value (toggles/spec-value spec default) (:default spec)))
-                nested (:value nested)
-                ;; #380: without a session snapshot, a project extension's setting
-                ;; resolves at project scope, as Settings shows it there, vis.yml included.
-                (and (not (contains? toggles/*overrides* id))
-                     (not (identical? spec (toggles/toggle-spec id))))
-                (:value (first (filter #(= id (:id %)) (rows nil {:scope "project" :root root}))))
-                :else (toggles/value-of root id)))))
+    (put! g "__vis_host_setting__"
+          (fn [id default]
+            (resolve-extension-setting (setting-root) project-path label bound-session id default)))
     (put! g
           "__vis_host_setting_root__"
           (fn []

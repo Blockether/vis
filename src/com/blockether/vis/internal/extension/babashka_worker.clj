@@ -8,7 +8,6 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
-            [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.context.loop :as loop]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
@@ -738,8 +737,11 @@
     (case op
       "setting"
       (when-let [setting (some #(when (= payload (get % "id")) %) (get contract "settings"))]
-        (let [value (toggles/value-of (workspace/workspace-root environment) payload)]
-          (if (nil? value) (get setting "default") value)))
+        (extension/with-context {:ext (:spec entry)}
+          (python-extensions/resolve-extension-setting (workspace/cwd-root)
+                                                       (:ext/project-path (:spec entry))
+                                                       (get contract "name") environment
+                                                       payload (get setting "default"))))
 
       "env"
       (when (some #{payload} (get contract "env")) (config/extension-env-value payload))

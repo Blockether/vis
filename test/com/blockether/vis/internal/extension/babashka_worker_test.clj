@@ -2,8 +2,10 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.channel.events :as events]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.extension.babashka-worker :as worker]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
@@ -214,6 +216,29 @@
                      (:type (ex-data (error-of #(worker/invoke! entry {} "greet" ["slow"]))))))
           (expect (not (.isAlive process)))
           (expect (= "Ada" (worker/invoke! entry {} "greet" ["Ada"])))))
+    (it "resolves project and session values like the Python setting door"
+        (let [id "bb_project_setting_fixture"
+              root (.getCanonicalPath ^File *package*)
+              default "declared"
+              setting {"id" id "label" "Project setting" "type" "string"
+                       "default" default "scopes" ["project" "session"]}
+              env {:workspace/root root :config/toggles (atom {})}]
+          (set-tool! #(assoc % "settings" [setting])
+                     (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
+                          " (defn greet [_] (vis/setting :" id "))"))
+          (spit (io/file root "vis.yml") (str "toggles:\n  " id ": project\n"))
+          (toggles/set-project-toggles! root #{'vis-greeter}
+                                        [(assoc (wire/->engine setting) :type :string
+                                                :owner 'vis-greeter)])
+          (try (let [entry (register!)
+                     python (get (python-extensions/host-doors nil "vis-greeter" env)
+                                 "__vis_host_setting__")]
+                 (doseq [[overrides expected] [[{} "project"] [{id "session"} "session"]]]
+                   (reset! (:config/toggles env) overrides)
+                   (expect (= expected
+                              (extension/with-context {:env env} (python id default))))
+                   (expect (= expected (worker/invoke! entry env "greet" ["Ada"])))))
+               (finally (toggles/set-project-toggles! root #{} [])))))
     (it "reads only declared settings and env"
         (set-tool!
           #(-> %
