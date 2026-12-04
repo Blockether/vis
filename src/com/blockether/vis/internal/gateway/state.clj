@@ -1519,6 +1519,12 @@
          (:turns (persistance/db-list-pending-turns db)))
        (catch Throwable t (tel/log! :warn ["gateway: parked turns unreadable" (ex-message t)]) [])))
 
+(defn- resumable-session-park?
+  [db sid]
+  (try (some resumable-row?
+             (persistance/db-list-session-parked-turns db sid (complement journal/stamp-alive?)))
+       (catch Throwable t (tel/log! :warn ["gateway: parked turns unreadable" (ex-message t)]) nil)))
+
 (defn- hydrate-foreign-turn!
   "Mirror a turn running in a SIBLING process into this registry: at most one
    hydrate in flight per session, and none at all while this process is already
@@ -1526,8 +1532,7 @@
    hydrated: its journal is not an orphan, because a gateway start resumes that turn."
   [sid]
   (when (claim-hydrate! sid)
-    (try (when-not (some #(= (str sid) (str (:session-id %)))
-                         (remove journal/stamp-alive? (resumable-parked-rows (lp/db-info))))
+    (try (when-not (resumable-session-park? (lp/db-info) sid)
            ;; The tailer can mirror the turn after the claim: `journal/hydrate!` asks again under its lock.
            (journal/hydrate! sid #(some? (:current-turn (session-entry sid)))))
          (finally (update-existing-session! sid

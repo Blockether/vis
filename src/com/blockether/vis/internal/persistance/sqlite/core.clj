@@ -4608,6 +4608,29 @@
       (fn [tx]
         (execute! tx {:delete-from :gateway_pending_turn :where [:= :turn_id (->ref turn-id)]})))))
 
+(defn- row->pending-turn
+  [row]
+  {:turn-id (:turn_id row)
+   :session-id (:session_id row)
+   :kind (:kind row)
+   :position (:position row)
+   :payload (<-blob (:payload row))
+   :owner_pid (:owner_pid row)
+   :owner_started_at (:owner_started_at row)})
+
+(defn db-list-session-parked-turns
+  [db-info session-id keep-owner?]
+  (if (and (ds db-info) session-id)
+    (into []
+          (comp (filter #(keep-owner? (select-keys % [:owner_pid :owner_started_at])))
+                (map row->pending-turn))
+          (query! db-info
+                  {:select [:turn_id :session_id :kind :position :payload :owner_pid :owner_started_at]
+                   :from :gateway_pending_turn
+                   :where [:and [:= :session_id (->ref session-id)] [:= :kind "parked"]]
+                   :order-by [:position]}))
+    []))
+
 (defn db-list-pending-turns
   "Every pending gateway row: `{:turns [{:turn-id :session-id :kind :position
    :payload :owner_pid :owner_started_at}] :holds {session-id payload}}`, with
@@ -4615,14 +4638,7 @@
   [db-info]
   (if-not (ds db-info)
     {:turns [] :holds {}}
-    {:turns (mapv (fn [row]
-                    {:turn-id (:turn_id row)
-                     :session-id (:session_id row)
-                     :kind (:kind row)
-                     :position (:position row)
-                     :payload (<-blob (:payload row))
-                     :owner_pid (:owner_pid row)
-                     :owner_started_at (:owner_started_at row)})
+    {:turns (mapv row->pending-turn
                   (query! db-info
                           {:select [:*]
                            :from :gateway_pending_turn

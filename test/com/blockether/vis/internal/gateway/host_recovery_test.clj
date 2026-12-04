@@ -12,7 +12,10 @@
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.test-temp :as test-temp]
-            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
+            [com.blockether.vis.internal.storage-codec :as codec]
+            [clojure.string :as str]
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]
+            [next.jdbc :as jdbc])
   (:import [java.util.concurrent Future TimeUnit]))
 
 (set-ns-context!
@@ -133,3 +136,47 @@
               (expect (empty? (ps/db-task-intents db)))))
           (finally (swap! @#'state/registry dissoc sid)
                    (swap! @#'task/sessions dissoc sid))))))
+
+(defdescribe foreign-turn-hydration-test
+  (it "checks only this session's parked turns and decodes no payload for a live owner"
+      (let [db (lp/db-info)
+            sid (str (h/store-session! db {}))
+            other (str (h/store-session! db {}))
+            payload {:turn {:started_at (System/currentTimeMillis)}}
+            own-turn (random-uuid)
+            park! (fn [session turn-id owner payload]
+                    (ps/db-store-parked-turn! db session {:turn-id turn-id :payload payload} owner))
+            hydrated (atom [])
+            statements (atom [])
+            decoded (atom [])
+            decode codec/decode
+            execute! jdbc/execute!
+            hydrate! (fn [] (#'state/hydrate-foreign-turn! sid))]
+        (park! other (random-uuid) dead-owner (assoc payload :data (apply str (repeat 1000000 "x"))))
+        (ps/db-replace-session-queue! db other {:hold {:reason "unrelated hold"}})
+        (park! sid own-turn live-owner payload)
+        (try
+          (with-redefs [journal/hydrate! (fn [id _] (swap! hydrated conj id))
+                        journal/stamp-alive? #(= live-owner %)
+                        jdbc/execute! (fn [ds statement & opts]
+                                        (swap! statements conj statement)
+                                        (apply execute! ds statement opts))
+                        codec/decode (fn [bytes] (let [value (decode bytes)]
+                                                   (swap! decoded conj value)
+                                                   value))]
+            (hydrate!))
+          (expect (= [sid] @hydrated))
+          (expect (empty? @decoded))
+          (expect (= 1 (count @statements)))
+          (let [[sql & args] (first @statements)
+                plan (execute! (:datasource db) (into [(str "EXPLAIN QUERY PLAN " sql)] args))]
+            (expect (some #(str/includes? (:detail %) "idx_gateway_pending_turn_session") plan)))
+          (with-redefs [journal/hydrate! (fn [id _] (swap! hydrated conj id))
+                        journal/stamp-alive? (constantly false)]
+            (park! sid own-turn dead-owner payload)
+            (hydrate!)
+            (expect (= [sid] @hydrated))
+            (park! sid own-turn dead-owner (assoc payload :crashes 3))
+            (hydrate!)
+            (expect (= [sid sid] @hydrated)))
+          (finally (#'state/drop-session! sid))))))
