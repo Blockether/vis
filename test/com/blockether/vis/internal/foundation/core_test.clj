@@ -5,9 +5,8 @@
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.context.renderer :as renderer]
-            [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.sandbox.policy :as policy]
-            [com.blockether.vis.test-python-context :as tpc]
+            [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [lazytest.core :refer [defdescribe expect it]]))
 
@@ -34,56 +33,48 @@
   project-path-prompt-runtime-contract-test
   (it
     "renders and binds one registry, including removals as append-only prompt deltas"
-    (tpc/with-own
-      [python {}]
-      (let [snapshot
-            (policy/snapshot {"workspace" {"filesystem"
-                                           [{"id" "library" "path" "/projects/library"}
-                                            {"id" "cache" "path" "/projects/cache" "search" false}]}
-                              "jail" {"enabled" false}})
+    (let [snapshot
+          (policy/snapshot {"workspace" {"filesystem"
+                                         [{"id" "library" "path" "/projects/library"}
+                                          {"id" "cache" "path" "/projects/cache" "search" false}]}
+                            "jail" {"enabled" false}})
 
-            env
-            {:workspace/root "/projects/main" :security-policy snapshot}
+          env
+          {:workspace/root "/projects/main" :security-policy snapshot}
 
-            ctx
-            ((:ext/ctx-fn foundation/vis-extension) env)
+          ctx
+          ((:ext/ctx-fn foundation/vis-extension) env)
 
-            standing
-            (renderer/ctx-static-map {:ctx ctx})
+          standing
+          (renderer/ctx-static-map {:ctx ctx})
 
-            rendered
-            (renderer/render-ctx-static {:ctx ctx})
+          rendered
+          (renderer/render-ctx-static {:ctx ctx})
 
-            removed-ctx
-            ((:ext/ctx-fn foundation/vis-extension)
-              (assoc env :security-policy (policy/snapshot {"jail" {"enabled" true}})))
+          removed-ctx
+          ((:ext/ctx-fn foundation/vis-extension)
+            (assoc env :security-policy (policy/snapshot {"jail" {"enabled" true}})))
 
-            removed
-            (renderer/ctx-static-map {:ctx removed-ctx})
+          removed
+          (renderer/ctx-static-map {:ctx removed-ctx})
 
-            delta
-            (renderer/render-ctx-delta standing removed)]
+          delta
+          (renderer/render-ctx-delta standing removed)]
 
-        (expect (= "/projects/main" (get-in standing ["workspace" "root"])))
-        (expect (= ["library_path = /projects/library"]
-                   (filter #(str/starts-with? % "library_path = ")
-                           (get-in standing ["workspace" "filesystem_roots"]))))
-        (expect (not (contains? (get standing "workspace") "path_globals")))
-        (expect (str/includes? rendered "\"library_path = /projects/library\""))
-        (expect (= 1 (count (re-seq #"/projects/library\"" rendered))))
-        ;; The jail's automatic read-only grants stay in the one path list; the project leaves it.
-        (expect (str/includes? delta "session[\"workspace\"][\"filesystem_roots\"]"))
-        (expect (not (str/includes? delta "/projects/library")))
-        (python-env/bind-ctx! python standing)
-        (expect (= "/projects/main /projects/library\n"
-                   (:stdout (python-env/run-python-block
-                              python
-                              "print(project_root_path, library_path)"))))
-        (python-env/bind-ctx! python removed)
-        (expect (= "False\n"
-                   (:stdout (python-env/run-python-block
-                              python
-                              "print('library_path' in globals())"))))))))
+      (expect (= "/projects/main" (get-in standing ["workspace" "root"])))
+      (expect (= ["library_path = /projects/library"]
+                 (filter #(str/starts-with? % "library_path = ")
+                         (get-in standing ["workspace" "filesystem_roots"]))))
+      (expect (not (contains? (get standing "workspace") "path_globals")))
+      (expect (str/includes? rendered "\"library_path = /projects/library\""))
+      (expect (= 1 (count (re-seq #"/projects/library\"" rendered))))
+      ;; The jail's automatic read-only grants stay in the one path list; the project leaves it.
+      (expect (str/includes? delta "session[\"workspace\"][\"filesystem_roots\"]"))
+      (expect (not (str/includes? delta "/projects/library")))
+      (let [bindings #(workspace/path-bindings (get % "workspace") "/fallback" "/home")]
+        (expect (= {"project_root_path" "/projects/main" "library_path" "/projects/library"}
+                   (bindings standing)))
+        (expect (not (contains? (bindings removed) "library_path")))))))
 
 (defdescribe
   vis-foundation-aggregator-test

@@ -307,7 +307,7 @@
                (let [data (transcript/transcript s cid)
                      out (transcript/transcript->md data)]
 
-                 (expect (str/includes? out "````python\n"))
+                 (expect (re-find #"(?m)^`{4}[^`\n]*\npatch" out))
                  (expect (str/includes? out inner))
                  (expect (str/includes? out "\n````\n"))))
              (finally (persistance/db-dispose-connection! s))))))

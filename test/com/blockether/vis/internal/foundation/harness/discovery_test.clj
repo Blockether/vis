@@ -253,7 +253,7 @@
             dependency-skill
             (io/file root
                      "flows" ".venv"
-                     "lib" "python3.12"
+                     "lib" "fixture"
                      "site-packages" "typer"
                      ".agents" "skills"
                      "typer" "SKILL.md")

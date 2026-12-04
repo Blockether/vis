@@ -88,7 +88,7 @@
              (spit-rel root "src/b.clj" "(ns b)")
              (spit-rel root "README.md" "# Hello")
              (doseq [i (range 3)]
-               (spit-rel root (str "ios/DerivedData/gen" i ".py") "x = 1"))
+               (spit-rel root (str "ios/DerivedData/Gen" i ".java") "class Gen {}"))
              (spit-rel root "node_modules/skip.js" "skip")
              (let [listed ["src/a.clj" "src/b.clj" "README.md" "node_modules/skip.js" "gone.clj"]
                    scan (languages/scan root {:files listed})
@@ -96,7 +96,7 @@
 
                (expect (= "clojure" (:primary scan)))
                (expect (= 3 (:total-files scan)))
-               (expect (nil? (langs-by-name "python")))
+               (expect (nil? (langs-by-name "java")))
                (expect (nil? (langs-by-name "javascript")))
                (expect (false? (:truncated? scan))))
              (finally (when (.exists root)
