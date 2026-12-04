@@ -18,9 +18,11 @@ A part key is `owner | label`, so a part keeps its key when another part moves.
 The digest of the text tells if a part changed after its decision.
 """
 
+import base64
 import contextvars
 import hashlib
 import json
+import re
 import secrets
 import threading
 import time
@@ -34,6 +36,10 @@ from blockether import vis
 VERDICTS = ("keep", "cut", "rewrite", "move", "question")
 AUDIENCES = ("leader", "subagent")
 _PAGE = Path(__file__).with_name("prompt_audit.html")
+# The page wears the themes and the font of the Companion app.
+_COMPANION = Path(__file__).resolve().parents[2] / "apps" / "vis-companion"
+_THEMES = _COMPANION / "src" / "lib" / "themes.generated.css"
+_FONT = _COMPANION / "node_modules" / "@fontsource-variable" / "jetbrains-mono" / "files" / "jetbrains-mono-latin-wght-normal.woff2"
 
 
 @dataclass(frozen=True)
@@ -381,6 +387,20 @@ def _state_payload() -> dict:
     }
 
 
+def _page() -> str:
+    """The page with the Companion themes and font, when the checkout has them."""
+    css = _THEMES.read_text() if _THEMES.is_file() else ""
+    if _FONT.is_file():
+        font = base64.b64encode(_FONT.read_bytes()).decode()
+        css += (
+            "@font-face{font-family:'JetBrains Mono Variable';font-weight:100 800;"
+            f"src:url(data:font/woff2;base64,{font}) format('woff2')}}"
+        )
+    themes = re.findall(r"\[data-theme='([\w-]+)'\]", css)
+    script = f"<script>window.VIS_THEMES={json.dumps(themes)}</script>"
+    return _PAGE.read_text().replace("/*VIS-THEMES*/", css).replace("</head>", script + "</head>", 1)
+
+
 def _handler(server: _Server):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -406,7 +426,7 @@ def _handler(server: _Server):
                 return
             route = urlparse(self.path).path
             if route == "/":
-                self._ok(_PAGE.read_bytes(), "text/html; charset=utf-8")
+                self._ok(_page().encode(), "text/html; charset=utf-8")
             elif route == "/api/state":
                 try:
                     self._ok(json.dumps(server.call(_state_payload)).encode())
