@@ -634,6 +634,9 @@
                   sid
                   (:session-id env)
 
+                  process
+                  (promise)
+
                   await-first
                   task/await-first!]
 
@@ -642,16 +645,21 @@
                                                 (apply await-first args))]
                 (let [answer (cancellation/worker-future
                                "package-shell-cancel-test"
-                               #(run-block! (assoc env :cancel-token token)
-                                            (str "sh = await bash('sleep 40')\n" "print(sh.pid)\n"
-                                                 "try: wait(sh, timeout=30)\n"
-                                                 "finally: print('unwind')")))]
+                               (bound-fn
+                                 []
+                                 (run-block!
+                                   (assoc env :cancel-token token)
+                                   (str "sh = await bash('sleep 40')\n" "print(sh.pid)\n"
+                                        "try: wait(sh, timeout=30)\n" "finally: print('unwind')")
+                                   {:output-fn
+                                    (fn [event]
+                                      (when-let [pid (parse-long (get event "data" ""))]
+                                        (deliver process (.orElseThrow (ProcessHandle/of pid)))))})))]
                   (try (expect (true? (deref ready 5000 nil)))
+                       (expect (some? (deref process 5000 nil)))
                        (cancellation/cancel! token)
                        (let [out (deref answer 5000 nil)
-                             [pid] (str/split-lines (:stdout out))
-                             ^ProcessHandle process (.orElseThrow (ProcessHandle/of (parse-long
-                                                                                      pid)))]
+                             ^ProcessHandle process (deref process 5000 nil)]
 
                          (expect (:settled out) (pr-str out))
                          (expect (= :vis/interrupted (get-in out [:error :type])))
@@ -664,11 +672,12 @@
         (fn [_ run!]
           (run! "n5-package"
                 (fn [env]
+                  (expect (:settled (run-block! env "pass")))
                   (let [out
                         (run-block!
                           env
-                          "sh = await bash('sleep 2; printf ready', wait=4); print(sh.out.strip())"
-                          {:timeout-ms 900})]
+                          "sh = await bash('sleep 5; printf ready', wait=8); print(sh.out.strip())"
+                          {:timeout-ms 3500})]
                     (expect (= "ready\n" (:stdout out)) (pr-str out)))
                   (let [out
                         (run-block! env "sh = await bash('sleep 40'); print(sh.pid)")
