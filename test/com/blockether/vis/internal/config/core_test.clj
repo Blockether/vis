@@ -19,6 +19,23 @@
            (java.nio.file.attribute PosixFilePermissions)))
 
 (defdescribe
+  distribution-runtime-test
+  (it "uses the distribution runtime below explicit config and flags"
+      (let [flag (System/getProperty "vis.runtime")]
+        (try (System/clearProperty "vis.runtime")
+             (with-redefs [config/distribution-config (constantly {"runtime" "bundled-runtime"})]
+               (when-not (System/getenv "VIS_RUNTIME")
+                 (with-redefs [config/load-config-raw (constantly {})]
+                   (expect (= {:id "bundled-runtime" :source :default} (config/runtime-setting))))
+                 (with-redefs [config/load-config-raw (constantly {"runtime" "user-runtime"})]
+                   (expect (= {:id "user-runtime" :source :config} (config/runtime-setting)))))
+               (System/setProperty "vis.runtime" "flag-runtime")
+               (expect (= {:id "flag-runtime" :source :flag} (config/runtime-setting))))
+             (finally (if flag
+                        (System/setProperty "vis.runtime" flag)
+                        (System/clearProperty "vis.runtime")))))))
+
+(defdescribe
   loaded-config-cache-test
   ;; Perf pass 2026-11: one context render derived the provider metadata again
   ;; on each of its config loads.
