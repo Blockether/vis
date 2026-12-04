@@ -1,0 +1,27 @@
+import errno
+from pathlib import Path
+import socket
+import sys
+
+
+def greet(person, /, *, suffix="!", probe_port=None):
+    if person == "bad-result":
+        return 42
+    if probe_port is not None:
+        for path in (Path(__file__), Path(sys.prefix).parents[1] / "vis-runtime.json"):
+            try:
+                with path.open("ab"):
+                    raise AssertionError("The worker can write to a package file.")
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+                    raise
+        try:
+            with socket.create_connection(("127.0.0.1", probe_port), timeout=1):
+                raise AssertionError("The worker can connect to the host listener.")
+        except OSError:
+            pass
+    return f"Hello, {person}{suffix}"
+
+
+def hidden():
+    return "Not declared."

@@ -70,7 +70,8 @@
                 :else (throw (ex-info "The interpreter entry is not a directory or a regular file."
                                       {:path path}))))))))
 
-(defn- stage!
+(defn stage!
+  "Stage the real interpreter package in a fresh directory."
   [root]
   (jdk-tool! "jlink" "--add-modules" "java.base" "--output" (str (io/file root "jre")))
   (let [classes
@@ -93,7 +94,7 @@
       (io/make-parents target)
       (with-open [in (io/input-stream (io/resource path))]
         (io/copy in target))))
-  (doseq [name ["vis-runtime.json" "tool.txt" "core.txt" "capabilities.txt"]]
+  (doseq [name ["vis-runtime.json" "tool.txt" "core.txt" "capabilities.txt" "vis_extension_peer.py"]]
     (spit (io/file root name)
           (slurp (io/resource (str "vis-session-package/" name)) :encoding "UTF-8")
           :encoding
