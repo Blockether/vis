@@ -95,6 +95,10 @@
 
 (def ^:private ^String ext-ns-prefix "com.blockether.vis.internal.")
 
+(def ^:private path-separator-pattern
+  ;; `PYTHONPATH` splits on the platform separator; the matcher is built once.
+  (re-pattern (java.util.regex.Pattern/quote java.io.File/pathSeparator)))
+
 (defn- short-ext-ns
   "Render an extension namespace symbol with the `v/` prefix instead of
    the canonical `com.blockether.vis.internal.` package, so the table column
@@ -2489,13 +2493,8 @@
     ;; needs the same explicit sys.path setup a process launch would perform.
     ;; -m/-c start with cwd, while FILE starts with its own directory in runpy;
     ;; explicit entries follow, then configured and inferred project roots.
-    (let [separator
-          java.io.File/pathSeparator
-
-          explicit
-          (remove str/blank?
-            (str/split (or (get env "PYTHONPATH") "")
-                       (re-pattern (java.util.regex.Pattern/quote separator))))
+    (let [explicit
+          (remove str/blank? (str/split (or (get env "PYTHONPATH") "") path-separator-pattern))
 
           roots
           (distinct (concat (when-not (= :file mode) [cwd])
