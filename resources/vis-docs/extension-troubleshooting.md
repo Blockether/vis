@@ -97,9 +97,10 @@ annotations.
 
 ## Package skill missing
 
-A declared skill path must contain `SKILL.md` inside the selected package. Find its qualified
-name, for example with `apropos("vis-greeter/")`, and reload after each edit. [Bundled
-skills](extension-packages.md#bundled-skills) lists what fails the load. Vis does not overwrite another skill.
+A declared skill path must contain `SKILL.md` inside the selected package. After you fix the skill,
+[load the package edits](extension-packages.md#load-edits-to-a-local-package). Find the qualified name
+with `apropos("vis-greeter/")`. [Bundled skills](extension-packages.md#bundled-skills) lists what
+fails the load. Vis does not overwrite another skill.
 
 A [local skill](skills.md#where-vis-looks) with the same qualified name wins.
 

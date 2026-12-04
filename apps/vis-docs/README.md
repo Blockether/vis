@@ -452,7 +452,8 @@ See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing
 ## Installation and verification
 
 GitHub installs require Git on PATH, explicit `--trust`, and use the reviewed revision.
-Local projects are linked; Vis prepares dependencies on startup or reload.
+See [Installing and sharing extensions](https://vis.blockether.com/extension-packages.html) for
+local installs and how to load edits.
 
 ```sh
 vis-agent extension install ./examples/vis-greeter --project --trust

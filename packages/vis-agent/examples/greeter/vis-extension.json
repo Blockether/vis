@@ -2,7 +2,7 @@
   "contract_version": 1,
   "name": "vis-greeter",
   "version": "1.0.0",
-  "description": "Greeting tools and an optional greeting procedure.",
+  "description": "Typed greeting tools and an optional greeting procedure.",
   "category": "tools",
   "alias": "greet",
   "prompts": {

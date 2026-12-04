@@ -67,9 +67,12 @@ For example, a Python installation of `vis-greeter` version `1.0.0` creates:
     current -> 1.0.0
 ```
 
-A GitHub version holds copied source and an installation receipt. A local version links to your
-development checkout. The installer adds Git ignore rules for
-installed package directories and its private metadata. Loose `.py` extensions stay visible to Git.
+A GitHub version holds copied source and an installation receipt. For a local Python install, Vis
+links to your checkout. For a local Babashka install, Vis copies the Babashka files, the manifest,
+and the declared skills into a versioned directory.
+
+The installer adds Git ignore rules for installed package directories and its private metadata.
+Loose `.py` extensions stay visible to Git.
 Commit package declarations in `vis.yml`, not downloaded sources or installation receipts.
 
 **Review extensions before you add or open a project.** Entry files and their dependencies run with
@@ -274,9 +277,9 @@ The steps below use the default Python runtime.
      --trust
    ```
 
-   You can also pass `./greeter/vis-extension.json` or `./greeter/pyproject.toml`. Use `./` before a
-   relative path that can look like `owner/repository`. Vis treats a bare repository slug as a
-   GitHub source.
+   You can also pass `./greeter/vis-extension.json` or `./greeter/pyproject.toml`. For a local
+   relative path, start with `./`. To select GitHub without ambiguity, use the full HTTPS repository
+   URL.
 
 2. Run `vis-agent extension list` from your project directory. The list shows `vis-greeter` at
    version `1.0.0`.
@@ -401,8 +404,12 @@ To move to newer code, install its SHA, or edit `revision:` in your declaration 
 `vis-agent extension sync --trust`. Set a new version in `vis-extension.json` and `pyproject.toml`.
 Vis does not install a different commit for the same package name and version.
 
-For your own code, link a local checkout with
-`vis-agent extension install ./greeting --project --trust`. After `/reload`, your edits are live.
+### Load edits to a local package
+
+- **Python:** Run `/reload` to load edits from the linked checkout.
+- **Babashka:** Set a new version in `vis-extension.json` and match it in `pyproject.toml`. Run
+  `vis-agent extension install ./greeter --project --trust` with Babashka selected. Then run
+  `/reload`. An install of the same version reuses the existing copy.
 
 ### Check for updates and roll back
 
@@ -529,8 +536,9 @@ commands](#check-for-updates-and-roll-back).
 
 | Change | Action |
 | --- | --- |
-| Edit an entry, helper module, declared source root, or bundled skill | `/reload`, then call the tool on the next turn |
-| Change dependencies in an existing package environment | Update `uv.lock` on purpose if needed, then `/reload` |
+| Edit a local Python entry, helper module, declared source root, or bundled skill | `/reload`, then call the tool on the next turn |
+| Edit a local Babashka package | [Install a new version](#load-edits-to-a-local-package), then `/reload` |
+| Change dependencies in an existing Python package environment | Update `uv.lock` if needed, then `/reload` |
 | Change dependencies used from shared packages | Run [shared sync](extension-development.md#install-a-project-into-shared-packages), then `/reload` |
 | Change the dependencies of an editable project | Update its dependency declaration and lockfile, then `/reload` |
 | Change a managed GitHub version | Explicit `extension update` or `extension rollback`, then `/reload` |

@@ -10,7 +10,7 @@
 (defdescribe
   extension-test
   (it "accepts the dual-runtime example" (expect (document/valid? "extension" @greeter)))
-  (it "accepts the install guide example and matches its Python package identity"
+  (it "accepts the install guide example and matches its Python package metadata"
       (let [example
             (io/file "packages/vis-agent/examples/greeter")
 
@@ -24,10 +24,11 @@
             fields
             (into {}
                   (map #(subvec % 1))
-                  (re-seq #"(?m)^[ \t]*(name|version)[ \t]*=[ \t]*\"([^\"]+)\"" (or project "")))]
+                  (re-seq #"(?m)^[ \t]*(name|version|description)[ \t]*=[ \t]*\"([^\"]+)\""
+                          (or project "")))]
 
         (expect (document/valid? "extension" contract))
-        (expect (= (select-keys contract ["name" "version"]) fields))
+        (expect (= (select-keys contract ["name" "version" "description"]) fields))
         (doseq [[_ {entry "entry"}] (get contract "implementations")]
           (expect (.isFile (io/file example entry))))))
   (it "rejects invalid extension contracts"
