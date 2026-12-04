@@ -138,7 +138,7 @@
 
 (defn- cancel-block!
   [{:keys [active serial stop-reason] :as context}]
-  (if-let [{:keys [block sent worker-ready cancel-id]} @active]
+  (if-let [{:keys [block sent worker-ready cancel-id pending]} @active]
     (locking cancel-id
       (when-not @stop-reason
         (let [id (reset! cancel-id (swap! serial inc))
@@ -148,7 +148,8 @@
                             (send! context "cancel_request" {"id" id "op" "cancel" "call" block})
                             @@worker-ready))]
 
-          (try (wait-for! unwind cancel-ms)
+          ;; Give in-flight host calls time to reply before retiring the worker.
+          (try (wait-for! unwind (if (some #(not (.isDone ^Future %)) @pending) 1000 cancel-ms))
                (catch InterruptedException _ (.interrupt (Thread/currentThread)))
                (catch Exception _ nil)
                ;; Even a settled cancel can have changed globals. Retire the worker.

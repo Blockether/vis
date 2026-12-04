@@ -33,7 +33,7 @@
     (assoc entry :capability cap)))
 
 (defn- observe-first
-  [{:keys [session cancel-token closed?]} entries millis]
+  [{:keys [session cancel-token closed? poll-ms] :or {poll-ms 250}} entries millis]
   (let [ids
         (mapv :id entries)
 
@@ -47,10 +47,12 @@
                         deref))
         (fail! "RuntimeError" "The block was cancelled."))
       (let [left
-            (if (some? millis) (max 0 (- millis (quot (- (System/nanoTime) started) 1000000))) 250)
+            (if (some? millis)
+              (max 0 (- millis (quot (- (System/nanoTime) started) 1000000)))
+              poll-ms)
 
             result
-            (task/await-first! session ids (min 250 left) settings/*blocking-wall-park*)]
+            (task/await-first! session ids (min poll-ms left) settings/*blocking-wall-park*)]
 
         (if (and (empty? (:done result)) (seq (:pending result)) (pos? left)) (recur) result)))))
 

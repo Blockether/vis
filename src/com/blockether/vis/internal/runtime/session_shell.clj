@@ -56,17 +56,21 @@
     (fail! "Give one to 64 bash handles."))
   (doseq [handle handles]
     (capability! handle))
-  (settings/park-blocking-wall #(update (wait/wait-seconds tasks/*block*
-                                                           (mapv (fn [handle]
-                                                                   {"__vis_shell_task__" handle})
-                                                                 handles)
-                                                           timeout)
-                                        "finished"
-                                        (fn [finished]
-                                          (mapv (comp display-snapshot
-                                                      (fn [row]
-                                                        (get row "snapshot")))
-                                                finished)))))
+  (let [refs
+        (mapv (fn [handle]
+                {"__vis_shell_task__" handle})
+              handles)
+
+        context
+        (assoc tasks/*block* :poll-ms 25)]
+
+    (settings/park-blocking-wall #(update (wait/wait-seconds context refs timeout)
+                                          "finished"
+                                          (fn [finished]
+                                            (mapv (comp display-snapshot
+                                                        (fn [row]
+                                                          (get row "snapshot")))
+                                                  finished))))))
 
 (defn bindings
   "Bind shell start, handle operations and waits when the model shell is enabled."
