@@ -1950,14 +1950,14 @@
       (let [environment (get (pyx/host-doors nil "test" nil) "__vis_host_python_environment__")]
         (doseq [[python expected] [[nil "project"] [{"environment" "project"} "project"]
                                    [{"environment" "shared"} "shared"]]]
-          (with-redefs [config/load-config-raw (constantly (if python {"python" python} {}))]
+          (with-redefs [config/load-config-raw (constantly (if python {"runtime_settings" {"python" python}} {}))]
             (expect (= expected (environment)))))))
   ;; A benchmark container was changed by a failed install: py tools read this value to install nothing.
   (it "answers the project's python.dependency_sync through vis.python.dependency_sync"
       (let [sync (get (pyx/host-doors nil "test" nil) "__vis_host_python_dependency_sync__")]
         (doseq [[python expected] [[nil "auto"] [{"dependency_sync" "auto"} "auto"]
                                    [{"dependency_sync" "never"} "never"]]]
-          (with-redefs [config/load-config-raw (constantly (if python {"python" python} {}))]
+          (with-redefs [config/load-config-raw (constantly (if python {"runtime_settings" {"python" python}} {}))]
             (expect (= expected (sync)))))))
   ;; Regression, #479: an extension found Vis Python only through `PATH` and guessed directories.
   (it
@@ -6326,7 +6326,7 @@ ext.tool(pkg_add, tag='observation')
 
           ;; CLI source_paths are not extension import roots.
           (with-redefs [config/load-config-raw
-                        (constantly {"python" {"source_paths" [(str (io/file ext-dir "einmal"))]}})]
+                        (constantly {"runtime_settings" {"python" {"source_paths" [(str (io/file ext-dir "einmal"))]}}})]
             (expect (= {:loaded 0 :failed 1 :changed? true}
                        (select-keys (reload!) [:loaded :failed :changed?])))
             (expect (nil? (registered "einmal-fixture")))
@@ -6618,7 +6618,7 @@ ext.tool(pkg_add, tag='observation')
                               (str
                                 "[tool.uv.sources]\nvis-einmal-dependency-fixture = {index = 'fixture'}\n"
                                 "[[tool.uv.index]]\nname = 'fixture'\nurl = '"
-                                (get-in (config/load-config-raw) ["python" "index_url"])
+                                (get-in (config/load-config-raw) ["runtime_settings" "python" "index_url"])
                                 "'\nexplicit = true\n"))))
                         (let [p (.start
                                   (doto (ProcessBuilder.
@@ -6627,7 +6627,7 @@ ext.tool(pkg_add, tag='observation')
                                            (str (io/file ext-dir "einmal")) "--python"
                                            (com.blockether.vispython.Interpreter/pythonExecutable)
                                            "--default-index"
-                                           (get-in (config/load-config-raw) ["python" "index_url"])
+                                           (get-in (config/load-config-raw) ["runtime_settings" "python" "index_url"])
                                            "--no-cache" "--no-python-downloads"])
                                     (.redirectErrorStream true)))
                               output (slurp (.getInputStream p))]

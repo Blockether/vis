@@ -485,10 +485,9 @@
           "type": "string",
           "pattern": "^(?:/|~(?:/|$))"
         },
-        "python_name": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*_path$",
-          "description": "Explicit prebound Python Path name; defaults to the directory name in snake_case plus _path."
+        "runtime_settings": {
+          "$ref": "#/$defs/runtimeSettings",
+          "description": "Settings for this root, by runtime ID."
         },
         "description": {
           "type": "string",
@@ -695,7 +694,7 @@
         "pattern": "^[A-Za-z_*][A-Za-z0-9_.*]*$",
         "maxLength": 200
       },
-      "description": "Tool names as py3 binds them, such as memo.recall. * matches any characters."
+      "description": "Tool IDs, such as memo.recall. * matches any characters."
     },
     "tools": {
       "type": "object",
@@ -870,46 +869,15 @@
       },
       "additionalProperties": false
     },
-    "python": {
+    "runtimeSettings": {
       "type": "object",
-      "properties": {
-        "tls_strict": {
-          "type": "boolean",
-          "default": true,
-          "description": "Python worker TLS policy. False removes only VERIFY_X509_STRICT; certificate trust and hostname verification remain enabled. Applies to sandbox execution and trusted Python extensions at worker startup."
-        },
-        "index_url": {
-          "type": "string",
-          "pattern": "^https?://[^\\s/?#@]+(?:/[^\\s?#@]*)?$",
-          "description": "Primary index for Vis-managed pip installs and the default index for uv CLI and project preparation. Explicit uv index environment settings and --default-index take precedence. Credentials, query strings and fragments are not accepted; configure authentication outside committed YAML."
-        },
-        "environment": {
-          "type": "string",
-          "enum": [
-            "project",
-            "shared"
-          ],
-          "default": "project",
-          "description": "Environment for project Python: the uv projects of project extensions inside the project tree and the Python language tools. project uses each project's own environment, normally .venv. shared prepares extension projects like vis-agent python --shared uv sync, loads them from Vis shared packages and runs the Python language tools with vis-agent python --shared."
-        },
-        "dependency_sync": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "never"
-          ],
-          "default": "auto",
-          "description": "Dependency installation by the Python language tools. auto installs the dependencies of the project before its Python starts. never installs nothing: the tools use the environment as it is, for an environment that is prepared and must not change."
-        },
-        "source_paths": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": ".*\\S.*"
-          }
-        }
+      "description": "Settings by runtime ID. Each runtime owns the keys in its settings object.",
+      "propertyNames": {
+        "$ref": "runtime-package.json#/$defs/runtime_id"
       },
-      "additionalProperties": false
+      "additionalProperties": {
+        "type": "object"
+      }
     },
     "mcpAuth": {
       "type": "object",
@@ -1472,7 +1440,6 @@
       "properties": {
         "runtime": {
           "$ref": "runtime.json#/$defs/runtime_id",
-          "default": "python",
           "description": "Runtime for new sessions. Saved sessions keep their runtime."
         },
         "providers": {
@@ -1558,8 +1525,8 @@
         "extensions": {
           "$ref": "#/$defs/extensions"
         },
-        "python": {
-          "$ref": "#/$defs/python"
+        "runtime_settings": {
+          "$ref": "#/$defs/runtimeSettings"
         },
         "titling": {
           "$ref": "#/$defs/titling"

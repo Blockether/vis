@@ -2,7 +2,7 @@
 import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { setPythonCodeShown, setStepsSummarized } from '../lib/transcript-display';
+import { setCodeShown, setStepsSummarized } from '../lib/transcript-display';
 import type { TranscriptIteration } from '../lib/types';
 
 const { IterationTrace } = await import('./ChatContent');
@@ -93,7 +93,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   setStepsSummarized(true);
-  setPythonCodeShown(true);
+  setCodeShown(true);
 });
 
 describe('a trace backfilling the turns a reader is scrolling into', () => {

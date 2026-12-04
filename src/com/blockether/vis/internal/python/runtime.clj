@@ -22,7 +22,6 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis-python-runtime :as runtime]
-            [com.blockether.vis.contract.config :as contract-config]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.gateway.discovery :as discovery]
@@ -194,10 +193,11 @@
 
 (defn- configured-index-url
   []
-  (let [python (get (config/load-config-raw) "python")]
+  (let [python (get-in (config/load-config-raw) ["runtime_settings" "python"])]
     (when (contains? python "index_url")
       (let [index (get python "index_url")]
-        (when-not (contract-config/definition-valid? "python" {"index_url" index})
+        (when-not (and (string? index)
+                       (re-matches #"https?://[^\s/?#@]+(?:/[^\s?#@]*)?" index))
           (throw (ex-info
                    "python.index_url must be an HTTP(S) URL without credentials, query or fragment"
                    {:type ::invalid-index-url})))
@@ -2113,28 +2113,28 @@ else:
 
 (defn shared-environment?
   "True when merged config selects shared packages for project extensions.
-   `python.environment` is `project` (the default) or `shared`."
+   `runtime_settings.python.environment` is `project` (the default) or `shared`."
   []
-  (let [environment (get-in (config/load-config-raw) ["python" "environment"] "project")]
-    (when-not (contract-config/definition-valid? "python" {"environment" environment})
+  (let [environment (get-in (config/load-config-raw) ["runtime_settings" "python" "environment"] "project")]
+    (when-not (contains? #{"project" "shared"} environment)
       (throw (ex-info "python.environment must be project or shared"
                       {:type ::invalid-environment})))
     (= "shared" environment)))
 
 (defn dependency-sync
-  "Read merged `python.dependency_sync`: `auto` (the default) or `never`.
+  "Read merged `runtime_settings.python.dependency_sync`: `auto` (the default) or `never`.
    With `never`, a tool that starts project Python installs nothing."
   []
-  (let [sync (get-in (config/load-config-raw) ["python" "dependency_sync"] "auto")]
-    (when-not (contract-config/definition-valid? "python" {"dependency_sync" sync})
+  (let [sync (get-in (config/load-config-raw) ["runtime_settings" "python" "dependency_sync"] "auto")]
+    (when-not (contains? #{"auto" "never"} sync)
       (throw (ex-info "python.dependency_sync must be auto or never"
                       {:type ::invalid-dependency-sync})))
     sync))
 
 (defn tls-strict?
-  "Read merged `python.tls_strict` for every Vis Python process. Invalid YAML must not weaken TLS."
+  "Read merged `runtime_settings.python.tls_strict` for every Vis Python process. Invalid YAML must not weaken TLS."
   []
-  (let [strict (get-in (config/load-config-raw) ["python" "tls_strict"] true)]
+  (let [strict (get-in (config/load-config-raw) ["runtime_settings" "python" "tls_strict"] true)]
     (when-not (boolean? strict)
       (throw (ex-info "python.tls_strict must be a boolean" {:type ::invalid-tls-strict})))
     strict))

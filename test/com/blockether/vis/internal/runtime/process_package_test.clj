@@ -312,7 +312,7 @@
               settings
               (policy/snapshot {"workspace" {"filesystem" [{"id" "library"
                                                             "path" (str library)
-                                                            "python_name" "library_path"
+                                                            "runtime_settings" {"python" {"root_alias" "library_path"}}
                                                             "access" "read-only"}]}
                                 "jail" {"enabled" true
                                         "filesystem" {"allow" ["library"]}

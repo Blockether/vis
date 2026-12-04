@@ -25,6 +25,7 @@
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.config :as contract-config]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.config.legacy :as legacy]
             [com.blockether.vis.internal.config.mcp-json :as mcp-json]
             [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.provider.catalog :as catalog]
@@ -916,7 +917,7 @@
    facts. Their keys stay exact — a provider id or a model name is data, never a
    contract key to be adapted."
   #{"environment" "env" "headers" "llm_headers" "extra_body" "toggles" "pricing" "context_limits"
-    "vision_memory" "extensions"})
+    "vision_memory" "extensions" "runtime_settings"})
 
 (def ^:private keyword-valued-keys
   "Known scalar fields whose internal runtime representation is a keyword."
@@ -994,7 +995,7 @@
                  :deny-exec :allowed-domains :denied-domains :exclude-domains :allow-private :rules
                  :host :methods :allow :method :text :is-replace :include-gitignored-paths
                  :always-exclude :backend :theme-name :contributors-disabled :servers :transport
-                 :command :args :cwd :env :url :headers :python :source-paths :index-url :tls-strict
+                 :command :args :cwd :env :url :headers :runtime-settings
                  :titling :mode :provider :gateway :advertise :reasoning-level :reasoning-effort
                  :runtime})
          svar-wire->runtime))
@@ -1066,18 +1067,27 @@
                  (fn [[all var-name]]
                    (or (System/getenv var-name) all)))))
 
+(defn- map-config-strings
+  [f v]
+  (letfn [(walk [owner x]
+            (cond
+              (string? x) (f x)
+              (map? x) (into (empty x)
+                             (map (fn [[k val]]
+                                    [k (if (and (= k "runtime_settings")
+                                                (#{[] ["workspace" "filesystem" :entry]} owner))
+                                         val
+                                         (walk (conj owner k) val))]))
+                             x)
+              (sequential? x) (mapv #(walk (conj owner :entry) %) x)
+              :else x))]
+    (walk [] v)))
+
 (defn interpolate-env
-  "Replace every `${NAME}` inside every STRING of `v` with `(System/getenv NAME)`.
-   Map KEYS are left alone — the contract's key set is finite and snake_case, so
-   a `${}` key is a typo, not a feature. An unset var is left verbatim."
+  "Replace `${NAME}` in config values except in runtime-owned settings.
+   Map keys and references to unset variables stay unchanged."
   [v]
-  (cond (string? v) (interpolate-env-string v)
-        (map? v) (into (empty v)
-                       (map (fn [[k val]]
-                              [k (interpolate-env val)]))
-                       v)
-        (sequential? v) (mapv interpolate-env v)
-        :else v))
+  (map-config-strings interpolate-env-string v))
 
 (defn restore-env-refs
   "Inverse of `interpolate-env`, applied on the WRITE path: any string equal to a
@@ -1094,15 +1104,7 @@
   (let [by-value @env-ref-values]
     (if (empty? by-value)
       v
-      (letfn [(walk [x]
-                (cond (string? x) (get by-value x x)
-                      (map? x) (into (empty x)
-                                     (map (fn [[k val]]
-                                            [k (walk val)]))
-                                     x)
-                      (sequential? x) (mapv walk x)
-                      :else x))]
-        (walk v)))))
+      (map-config-strings #(get by-value % %) v))))
 
 (defn unresolved-env-refs
   "Env var names still spelled `${NAME}` anywhere in `v` AFTER interpolation —
@@ -1203,8 +1205,8 @@
   (atom #{}))
 
 (defn- warn-unresolved-env-refs!
-  [resolved]
-  (when-let [env-vars (not-empty (unresolved-env-refs resolved))]
+  [missing]
+  (when-let [env-vars (not-empty (vec (sort missing)))]
     (when-not (contains? @warned-env-gaps env-vars)
       (swap! warned-env-gaps conj env-vars)
       (tel/log! {:level :warn
@@ -1217,7 +1219,15 @@
 (defn- resolve-env-config
   "Interpolate a merged raw config and warn ONCE per missing-var set."
   [raw]
-  (doto (interpolate-env raw) warn-unresolved-env-refs!))
+  (let [missing (volatile! #{})
+        resolved (map-config-strings (fn [s]
+                                       (let [value (interpolate-env-string s)]
+                                         (when-let [refs (seq (env-refs value))]
+                                           (vswap! missing into refs))
+                                         value))
+                                     raw)]
+    (warn-unresolved-env-refs! @missing)
+    resolved))
 
 (defn- yaml-file-stamp
   "Path, nanosecond mtime, size and file key; absent files retain their path in the stamp.
@@ -1270,7 +1280,7 @@
    parses by absolute path, nanosecond mtime, size and file key, including nil results;
    validation and environment interpolation remain outside the cache.
 
-   NOTHING is rewritten on the way in: `jail:` is the ONE confinement block, so
+   No configuration keys are changed during parsing: `jail:` is the ONE confinement block, so
    a top-level `sandbox:` or `filesystem:` is not silently folded into it — the
    closed schema refuses the key by name instead of an operator believing a word
    Vis stopped reading."
@@ -1299,14 +1309,26 @@
 
         @(get-in cache [:entries path :value])))))
 
+(def ^:private distribution
+  (delay (-> (io/resource "META-INF/vis/distribution.json")
+             (slurp :encoding "UTF-8")
+             wire/parse-json)))
+
+(defn distribution-config "Return the defaults and options for this distribution." [] @distribution)
+
+(defn- migrate-stored-config
+  [config]
+  (legacy/migrate config (get (distribution-config) "legacy_runtime_settings")))
+
 (defn- read-yaml-config-map
   "Parse one YAML file and validate its original string-keyed JSON shape.
    Absent, malformed, and non-map documents return nil; invalid maps throw.
-   `prepare` changes the parsed map before validation; only a file that Vis
-   itself writes gets one."
+   Migrate stored settings at this boundary. `prepare` may also remove retired keys
+   from machine-owned files."
   ([path] (read-yaml-config-map path identity))
   ([path prepare]
    (when-let [normalized (some-> (parse-yaml-config-map path)
+                                 migrate-stored-config
                                  prepare)]
      (config-validation/assert-config! normalized path))))
 
@@ -1329,6 +1351,7 @@
                    :msg
                    "config file failed the contract; loading leniently so the session survives"})
                 (some-> (parse-yaml-config-map path)
+                        migrate-stored-config
                         prepare))
             (throw e))))))
 
@@ -1653,6 +1676,8 @@
   []
   (conj (mapv yaml-file-stamp (config-source-paths)) sources/*config-sources*))
 
+(declare ^:private migrate-machine-config-file!)
+
 (defn load-config-raw
   "Load raw config as the deep-merge of four YAML sources — later sources win,
    nested maps merge, scalar/vector values replace:
@@ -1668,7 +1693,9 @@
 
    Project tiers follow `workspace/cwd`, bound to the session's workspace, not
    the gateway launch directory. Unbound CLI/bootstrap callers use invocation cwd.
-   Memoized against source paths and their mtime+size (see `config-raw-cache`)."
+   Memoized against source paths and their mtime+size (see `config-raw-cache`).
+   Vis rewrites the machine store after migration. User files are normalized on
+   read and keep their original text until explicitly changed."
   []
   (let [stamp
         (config-source-stamp)
@@ -1678,11 +1705,12 @@
 
     (if (and cached (= (:stamp cached) stamp))
       (:value cached)
-      (let [value (deep-merge-config (load-global-yaml-config-raw)
+      (let [migrated? (migrate-machine-config-file!)
+            value (deep-merge-config (load-global-yaml-config-raw)
                                      (load-global-config-raw)
                                      (load-project-root-config-raw)
                                      (load-project-config-raw))]
-        (reset! config-raw-cache {:stamp stamp :value value})
+        (reset! config-raw-cache {:stamp (if migrated? (config-source-stamp) stamp) :value value})
         value))))
 
 (defn runtime-setting
@@ -1693,7 +1721,8 @@
     (let [raw (load-config-raw)]
       (if (contains? raw "runtime")
         {:id (contract-config/assert-runtime-id! (get raw "runtime")) :source :config}
-        {:id contract-config/default-runtime :source :default}))))
+        {:id (contract-config/assert-runtime-id! (get (distribution-config) "runtime"))
+         :source :default}))))
 
 (defn effective-runtime
   "Return the runtime ID for new work: --runtime, then merged config, then the default."
@@ -2056,6 +2085,49 @@
   ;; this process against other Vis processes.
   (Object.))
 
+(defn- with-machine-store-lock
+  [f]
+  (locking machine-store-monitor
+    (ensure-private-dir! (config-dir))
+    (let [^Path lock-path (.toPath (io/file (str (state-path) ".lock")))
+          lock (try
+                 (let [channel (FileChannel/open lock-path
+                                                  (into-array OpenOption
+                                                              [StandardOpenOption/CREATE
+                                                               StandardOpenOption/WRITE]))]
+                   (try [channel (.lock channel)]
+                        (catch Throwable t (.close channel) (throw t))))
+                 (catch Throwable t
+                   (tel/log! {:level :debug
+                              :id ::machine-store-lock-unavailable
+                              :data {:path (str lock-path) :error (ex-message t)}}
+                             "Writing the machine store without a file lock")
+                   nil))]
+      (if-let [[^FileChannel channel ^FileLock held] lock]
+        (with-open [_channel channel _held held] (f))
+        (f)))))
+
+(defn- pending-config-migration
+  [path]
+  (when-let [before (parse-yaml-config-map path)]
+    (let [after (migrate-stored-config before)]
+      (when (not= before after) after))))
+
+(defn- migrate-machine-config-file!
+  []
+  (when (and (sources/source-enabled? "global") (pending-config-migration (state-path)))
+    (try
+      (with-machine-store-lock
+        (fn []
+          (when-let [after (pending-config-migration (state-path))]
+            (when (config-validation/valid? (config-validation/without-retired-keys after))
+              (paths/spit-private! (state-path) (yamlstar/dump after))
+              (invalidate-config-cache!)
+              true))))
+      (catch java.io.IOException e
+        (tel/log! {:level :warn :id ::config-migration-write-failed :error e}
+                  "Cannot write migrated configuration")))))
+
 (defn update-machine-config!
   "Read-modify-write the machine store `~/.vis/state.yml` under a lock: apply `f`
    to the raw string-keyed map (an absent store arrives as `{}`) and persist the
@@ -2078,43 +2150,19 @@
    mount) degrades to the plain read-modify-write rather than to no write at all."
   ([f] (update-machine-config! f nil))
   ([f source]
-   (locking machine-store-monitor
-     (ensure-private-dir! (config-dir))
-     (let [^Path lock-path
-           (.toPath (io/file (str (state-path) ".lock")))
-
-           apply-update!
-           (fn []
-             (let [raw
-                   (or (read-machine-store) {})
-
-                   raw*
-                   (f raw)
-
-                   _
-                   (when raw* (assert-machine-change-allowed! raw raw*))]
-
-               ;; Compare the stored form: a writer may answer keyword-keyed entries
-               ;; that dump to the same YAML, and a write then rebuilt every reader.
-               (when (and raw* (not= (->yaml-safe raw) (->yaml-safe raw*)))
-                 (binding [*machine-access-overrides* (select-keys (->yaml-safe raw*)
-                                                                   ["workspace" "jail"])]
-                   (save-config! raw* source))
-                 raw*)))]
-
-       (try (with-open [^FileChannel channel (FileChannel/open lock-path
-                                                               (into-array
-                                                                 OpenOption
-                                                                 [StandardOpenOption/CREATE
-                                                                  StandardOpenOption/WRITE]))]
-              (let [^FileLock lock (.lock channel)]
-                (try (apply-update!) (finally (.release lock)))))
-            (catch Throwable t
-              (tel/log! {:level :debug
-                         :id ::machine-store-lock-unavailable
-                         :data {:path (str lock-path) :error (ex-message t)}}
-                        "Writing the machine store without a file lock")
-              (apply-update!)))))))
+   (with-machine-store-lock
+     (fn []
+       (let [raw (or (read-machine-store) {})
+             raw* (f raw)]
+         (when raw* (assert-machine-change-allowed! raw raw*))
+         ;; Compare the stored form: a writer may answer keyword-keyed entries
+         ;; that dump to the same YAML, and a write then rebuilt every reader.
+         (when (and raw* (or (not= (->yaml-safe raw) (->yaml-safe raw*))
+                             (pending-config-migration (state-path))))
+           (binding [*machine-access-overrides* (select-keys (->yaml-safe raw*)
+                                                             ["workspace" "jail"])]
+             (save-config! raw* source))
+           raw*))))))
 
 (defn- save-file-text
   [path]
@@ -2149,7 +2197,7 @@
       (let [keys (map (comp :value first) (:value node))]
         (when-not (= (count keys) (count (distinct keys)))
           (throw (ex-info "Duplicate YAML keys prevent saving extensions" {:path path})))))
-    (config-validation/assert-config! raw path)
+    (config-validation/assert-config! (migrate-stored-config raw) path)
     {:raw raw :node (first nodes)}))
 
 (defn prepare-extension-save
@@ -2357,7 +2405,7 @@
                     (dissoc "toggles")))]
 
             (config-validation/assert-config! after path)
-            (when (not= before after)
+            (when (or (not= before after) (pending-config-migration path))
               (if (empty? after)
                 (io/delete-file path true)
                 (do (ensure-private-dir! (str dir))

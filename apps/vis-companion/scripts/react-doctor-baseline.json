@@ -238,7 +238,7 @@
   "src/screens/SessionsScreen.tsx react-hooks-js/set-state-in-effect 23b94501637b2f559e7aae57451ef705c56b24df9de8fe1a17b188bd0cdb54c6": 1,
   "src/screens/SessionsScreen.tsx react-hooks-js/set-state-in-effect c81f6710c1c75d0c1b8fe17c62d0e89fbab20449ad5c6d9daa091303aaa081f8": 1,
   "src/screens/SettingsScreen.tsx react-doctor/no-giant-component d29fabeb7b0cadc5d6b88461c8a8d3d5c861eddd2fd402fcc75e92ccaeab2662": 1,
-  "src/screens/SettingsScreen.tsx react-doctor/no-high-complexity-react-function 929cfd19b817b79867e617c5889108a6928b2da9db8d00dc707ececde7207776": 1,
+  "src/screens/SettingsScreen.tsx react-doctor/no-high-complexity-react-function 22009c8f3bd2a4bf495e8a1eb70e599bead0cce19c29d91b8ce8ac6d7fd2239c": 1,
   "src/screens/SettingsScreen.tsx react-doctor/prefer-use-effect-event 626565b7c266c6a517949f7448973b312826fa415a6dbacecc6bf7779fa20f1b": 1,
   "src/screens/TranscriptExport.tsx react-doctor/no-array-index-as-key 85dd967f27904b53b21dfb2681eb2f979acb81c824084b2d95c681a32a4541a6": 1,
   "src/screens/sessions-screen-harness.tsx react-doctor/js-set-map-lookups 7c1ba5efe08c3e66c0a1a1127171a166f9257128da811ed0abeb34acd54f1202": 1,

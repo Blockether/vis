@@ -41,10 +41,6 @@
   "Greatest length of a machine name."
   (get-in @schema ["$defs" "machineName" "maxLength"]))
 
-(def default-runtime
-  "Runtime for new sessions without a selection."
-  (get-in @schema ["$defs" "config" "properties" "runtime" "default"]))
-
 (defn assert-runtime-id!
   "Return a valid runtime ID, or report a usage error. The gateway checks installation."
   [id]

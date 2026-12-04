@@ -911,7 +911,7 @@
 (def default-settings
   "Per-user terminal preferences stored by the standalone app."
   {:theme-name (keyword shared-theme/auto-theme-id)
-   :show-python-code true
+   :show-code true
    :summarize-steps true
    :zen-mode false
    :zen-left-image nil
@@ -923,7 +923,7 @@
     (normalize-settings (merge default-settings
                                (when (map? raw)
                                  {:theme-name (get raw "theme_name")
-                                  :show-python-code (get raw "show_python_code" true)
+                                  :show-code (get raw "show_code" true)
                                   :summarize-steps (get raw "summarize_steps" true)
                                   :zen-mode (boolean (get raw "zen_mode" false))
                                   :zen-left-image (get raw "zen_left_image")
@@ -931,7 +931,7 @@
 
 (defn- persist-settings!
   [settings]
-  (let [{:keys [theme-name show-python-code summarize-steps zen-mode zen-left-image
+  (let [{:keys [theme-name show-code summarize-steps zen-mode zen-left-image
                 zen-right-image]}
         (normalize-settings settings)
 
@@ -941,7 +941,7 @@
 
     (try (vis/update-machine-config! #(-> %
                                           (assoc "theme_name" (name theme-name)
-                                                 "show_python_code" show-python-code
+                                                 "show_code" show-code
                                                  "summarize_steps" (boolean summarize-steps)
                                                  "zen_mode" (boolean zen-mode))
                                           (picture "zen_left_image" zen-left-image)

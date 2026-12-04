@@ -501,14 +501,14 @@
         (let [root (write-project! (str "[tool.setuptools.packages.find]\n" "where = [\"src\"]\n")
                                    ["src" "vendor"])]
           (with-redefs [config/load-config-raw (fn []
-                                                 {"python" {"source_paths" ["vendor"]}})]
+                                                 {"runtime_settings" {"python" {"source_paths" ["vendor"]}}})]
             (expect (= [(.getCanonicalPath (java.io.File. root "vendor"))
                         (.getCanonicalPath (java.io.File. root "src"))]
                        (roots root))))))
     (it "drops a configured source path that is not a directory"
         (let [root (write-project! "[project]\nname = \"flat\"\n" [])]
           (with-redefs [config/load-config-raw (fn []
-                                                 {"python" {"source_paths" ["nope"]}})]
+                                                 {"runtime_settings" {"python" {"source_paths" ["nope"]}}})]
             (expect (empty? (roots root))))))))
 
 ;; Regression, issue #110: the `vis-agent python` Context wired only `.out`, so

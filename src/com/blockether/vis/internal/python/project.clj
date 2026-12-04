@@ -7,10 +7,10 @@
    / `tox.ini` -- never a regex over the file text. The Python side
    (`resources/vis-python/project_config.py`) returns RAW declared strings;
    everything host-shaped (`~` expansion, resolution against the project dir,
-   existence, canonicalisation, dedup, `python.source_paths` config) lives here.
+   existence, canonicalisation, dedup, `runtime_settings.python.source_paths` config) lives here.
 
    Inference is purely declarative: a project without such metadata gets
-   nothing inferred, and `python.source_paths` is how a user says it outright.
+   nothing inferred, and `runtime_settings.python.source_paths` is how a user says it outright.
    Every failure degrades to nothing rather than breaking the caller."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
@@ -102,17 +102,18 @@
                        (catch Throwable _ nil))))))
 
 (defn- configured-import-roots
-  "Import roots the user declared in merged config as `python.source_paths` --
+  "Import roots the user declared in merged config as `runtime_settings.python.source_paths` --
    the explicit escape hatch for a project whose layout Vis cannot infer (or
    does not infer the way the user wants):
 
-     python:
-       source_paths: [src, lib/vendor]
+     runtime_settings:
+       python:
+         source_paths: [src, lib/vendor]
 
    Relative entries resolve against `dir`, `~` expands, and any config failure
    degrades to nothing rather than breaking the caller."
   [^String dir]
-  (try (let [configured (get-in (config/load-config-raw) ["python" "source_paths"])]
+  (try (let [configured (get-in (config/load-config-raw) ["runtime_settings" "python" "source_paths"])]
          (existing-dirs dir
                         (cond (string? configured) [configured]
                               (sequential? configured) configured
@@ -121,7 +122,7 @@
 
 (defn import-roots
   "Import roots for `dir`, read through the already-built `ctx`: the ones
-   configured in `python.source_paths` first, then whatever the packaging
+   configured in `runtime_settings.python.source_paths` first, then whatever the packaging
    metadata declares. Canonical paths of directories that actually exist, in
    declaration order, so `vis-agent python -m pytest tests/` imports the project
    the same way an explicit `PYTHONPATH=src` invocation would."

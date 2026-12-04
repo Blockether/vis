@@ -337,7 +337,7 @@ different interpreter tree. A normal installation needs neither.
 
 ## TLS compatibility
 
-Set `python.tls_strict` in user or project YAML. The default is `true`. If you set it to `false`,
+Set `runtime_settings.python.tls_strict` in user or project YAML. The default is `true`. If you set it to `false`,
 Vis disables strict X.509 validation in the sandbox, trusted Python extensions, and
 `vis-agent python`. Certificate trust and hostname checks stay on. Before you change the setting,
 read [TLS validation](configuration.md#python-tls-validation) for the risks and reload steps.

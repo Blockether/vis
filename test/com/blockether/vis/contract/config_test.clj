@@ -1,11 +1,15 @@
 (ns com.blockether.vis.contract.config-test
-  (:require [com.blockether.vis.contract.config :as config]
+  (:require [clojure.java.io :as io]
+            [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.contract.config :as config]
             [com.blockether.vis.contract.document :as document]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defdescribe runtime-config-schema-test
   (it "accepts open runtime IDs with the same bounds as the package store"
-      (expect (= "python" config/default-runtime))
+      (expect (not (contains? (get-in (document/schema-document "config")
+                                      ["$defs" "config" "properties" "runtime"])
+                              "default")))
       (doseq [id ["a" "local-runtime" (apply str (repeat 40 "a"))]]
         (expect (document/valid? "config" {"runtime" id}))
         (expect (= id (config/assert-runtime-id! id))))
@@ -88,3 +92,15 @@
                      (expect (every? accepted (keys aliases)))
                      (expect (every? accepted (vals aliases)))
                      (expect (not-any? aliases (vals aliases)))))))
+
+(defdescribe opaque-runtime-settings-test
+  (it "accepts opaque settings at the two runtime-owned locations"
+      (let [fixture (wire/parse-json (slurp (io/resource "vis-contract/fixtures/runtime-config.json")))
+            root (get-in fixture ["workspace" "filesystem" 0])]
+        (expect (config/config-valid? fixture))
+        (expect (config/definition-valid? "workspaceEntry" root))
+        (doseq [value [{"not_an_id" {}} {"local-runtime" []} {"local-runtime" nil}]]
+          (expect (not (config/config-valid? (assoc fixture "runtime_settings" value))))
+          (expect (not (config/definition-valid? "workspaceEntry" (assoc root "runtime_settings" value)))))
+        (expect (not (config/config-valid? (assoc fixture "python" {}))))
+        (expect (not (config/definition-valid? "workspaceEntry" (assoc root "python_name" "x_path")))))))

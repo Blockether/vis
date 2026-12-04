@@ -1,0 +1,18 @@
+{
+  "runtime": "local-runtime",
+  "runtime_settings": {
+    "local-runtime": {"enable-cache": false, "paths": ["src", "vendor"], "options": {"id": 17}}
+  },
+  "workspace": {
+    "filesystem": [
+      {
+        "id": "library",
+        "path": "~/library",
+        "runtime_settings": {
+          "local-runtime": {"root_alias": "library", "other": null},
+          "other-runtime": {"slot": 17}
+        }
+      }
+    ]
+  }
+}

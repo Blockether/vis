@@ -123,7 +123,7 @@
           fp))))
 
 (def ^:private settings-fingerprint-keys
-  [:show-python-code :summarize-steps :zen-mode :preview/default-lines])
+  [:show-code :summarize-steps :zen-mode :preview/default-lines])
 
 ;; One-slot identity memo. `layout` threads the SAME `settings` object into
 ;; `height-key` for every message (~2x per bubble -> ~120 calls/tick), and each

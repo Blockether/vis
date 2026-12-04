@@ -81,18 +81,6 @@
                                   [{"transport" "websocket" "url" "wss://mcp.example.com"} false]]]
         (expect (= accepted? (config-validation/valid? {"mcp" {"servers" {"old" server}}}))))))
 
-(defdescribe workspace-python-name-test
-             (it "accepts explicit snake_case Path names and rejects invalid Python identifiers"
-                 (doseq [[alias accepted?] [["engine_path" true] ["library_v2_path" true]
-                                            ["engine" false] ["1engine_path" false]
-                                            ["engine-path" false] ["__internal_path" false]
-                                            ["Engine_path" false] [false false]]]
-                   (expect (= accepted?
-                              (config-validation/valid?
-                                {"workspace" {"filesystem" [{"id" "library"
-                                                             "path" "/projects/library"
-                                                             "python_name" alias}]}}))))))
-
 ;; User request 2026-10-31 (performance pass): each context render validated the
 ;; cached `~/.vis/state.yml` map again, about 50 ms per render in the native image.
 (defdescribe valid-verdict-reuse-test
@@ -206,7 +194,7 @@
    "db_spec" {"backend" "sqlite" "path" "/tmp/vis.db"}
    "grep" {"include_gitignored_paths" ["repositories/"] "always_exclude" ["target/"]}
    "toggles" {"reasoning_level" "deep"}
-   "python" {"source_paths" ["src" "lib/vendor"]}
+   "runtime_settings" {"local-runtime" {"source_paths" ["src" "lib/vendor"]}}
    "tui_settings" {"theme_name" "dark" "contributors_disabled" ["voice"]}
    "mcp" {"servers" {"local" {"transport" "stdio"
                               "command" "npx"

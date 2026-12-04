@@ -411,7 +411,8 @@ def check_resize(binary, home, gateway, mode=None):
             await_bottom(8, text=b"current")  # Paint completes after persistence.
             saved = json.loads(config_file.read_text())
             assert saved["theme_name"] == "vis-dark", saved
-            assert saved["show_python_code"] is False, saved
+            assert saved["show_code"] is False, saved
+            assert "show_python_code" not in saved, saved
             assert saved["unrelated"] == "preserved", saved
             # Close the picker, clear Settings' search, then close Settings.
             os.write(master, b"\x07\x07\x07theme-live-marker")

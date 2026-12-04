@@ -924,7 +924,7 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
     collisions = (names - old) & (set(g) | protected | builtin_names)
     if collisions:
         raise ValueError('Python name collision: ' + ', '.join(sorted(collisions))
-                         + '; choose a different workspace.filesystem python_name')
+                         + '; choose a different workspace root alias')
     for name in old - names:
         g.pop(name, None)
     g.update(paths)
@@ -954,7 +954,7 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
 
    `project_root_path` always points at the working workspace. Without one, it uses the
    bound session workspace (`workspace/cwd`), and only then the host working directory.
-   Each filesystem root's `python_name` binds its working `cwd`, sharing the prompt's
+   Each filesystem root's alias binds its working `cwd`, sharing the prompt's
    exact entries. Removed names disappear; new names cannot overwrite tools or user
    variables.
    All are host-owned: block-local shadows cannot replace later blocks' bindings.

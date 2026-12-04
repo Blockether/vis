@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IterationTrace } from './ChatContent';
 import runtimeBlock from '../../../../packages/vis-contract/resources/vis-contract/fixtures/runtime-block.json';
 import { renderOpenSteps } from './trace-harness';
-import { readPythonCodeShown, setPythonCodeShown } from '../lib/transcript-display';
+import { readCodeShown, setCodeShown } from '../lib/transcript-display';
 import { reduceRunningTurnEvent } from '../lib/running-turn';
 import type { SseEvent, TranscriptForm, TranscriptIteration } from '../lib/types';
 import type { ActivityProjection } from '../lib/activity';
@@ -37,7 +37,7 @@ const iterations = (forms: TranscriptForm[]): TranscriptIteration[] => [
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  setPythonCodeShown(true);
+  setCodeShown(true);
 });
 
 describe('execution grouping', () => {
@@ -249,7 +249,7 @@ describe('execution grouping', () => {
     expect(within(band as HTMLElement).getByText('57ms')).toBeVisible();
     fireEvent.click(view.getByRole('button', { name: 'Collapse code' }));
     expect(view.queryByText(/RESULT/)).toBeNull();
-    act(() => setPythonCodeShown(false));
+    act(() => setCodeShown(false));
     expect(view.queryByRole('button', { name: 'Expand result' })).toBeNull();
     expect(view.container.querySelector('[data-execution-code]')).toBeNull();
     expect(view.container.textContent).not.toContain('print(42)');
@@ -395,9 +395,9 @@ describe('device-local Python visibility', () => {
       fireEvent.click(view.getByRole('button', { name: 'Expand result' }));
       expect(view.container.textContent).toContain('secret_source()');
       expect(view.container.textContent).toContain('raw Python output');
-      act(() => setPythonCodeShown(false));
-      expect(readPythonCodeShown()).toBe(false);
-      expect(localStorage.getItem('vis.show_python_code')).toBe('hidden');
+      act(() => setCodeShown(false));
+      expect(readCodeShown()).toBe(false);
+      expect(localStorage.getItem('vis.show_code')).toBe('hidden');
       expect(view.container.textContent).not.toContain('secret_source()');
       expect(view.container.textContent).not.toContain('raw Python output');
       expect(view.container.querySelector('[data-execution-code]')).toBeNull();
@@ -410,7 +410,7 @@ describe('device-local Python visibility', () => {
       expect(restored.container.querySelector('[data-execution-code]')).toBeNull();
       expect(restored.container.querySelector('[data-code-result]')).toBeNull();
       expect(restored.container.textContent).toContain('retained stage');
-      act(() => setPythonCodeShown(true));
+      act(() => setCodeShown(true));
       fireEvent.click(restored.getByRole('button', { name: 'Expand code' }));
       fireEvent.click(restored.getByRole('button', { name: 'Expand result' }));
       expect(restored.container.textContent).toContain('secret_source()');
@@ -423,7 +423,7 @@ describe('device-local Python visibility', () => {
       [undefined, 'secret_source()'].map((source) => ({ state, source })),
     ),
   )('shows only Activity for $state Python with source $source', ({ state, source }) => {
-    setPythonCodeShown(false);
+    setCodeShown(false);
     const view = renderOpenSteps(
       <IterationTrace
         whole
@@ -452,7 +452,7 @@ describe('device-local Python visibility', () => {
   it.each([{ display_language: 'bash' }, { tag: 'user-bash' }])(
     'does not hide non-Python code or results: %j',
     (metadata) => {
-      setPythonCodeShown(false);
+      setCodeShown(false);
       const view = renderOpenSteps(
         <IterationTrace
           whole
@@ -467,4 +467,21 @@ describe('device-local Python visibility', () => {
       expect(view.container.textContent).toContain('bash output');
     },
   );
+});
+
+it('moves the old code setting and keeps a newer choice', () => {
+  try {
+    localStorage.removeItem('vis.show_code');
+    localStorage.setItem('vis.show_python_code', 'hidden');
+    expect(readCodeShown()).toBe(false);
+    expect(localStorage.getItem('vis.show_code')).toBe('hidden');
+    expect(localStorage.getItem('vis.show_python_code')).toBeNull();
+    setCodeShown(true);
+    localStorage.setItem('vis.show_python_code', 'hidden');
+    expect(readCodeShown()).toBe(true);
+    expect(localStorage.getItem('vis.show_python_code')).toBeNull();
+  } finally {
+    localStorage.removeItem('vis.show_python_code');
+    setCodeShown(true);
+  }
 });

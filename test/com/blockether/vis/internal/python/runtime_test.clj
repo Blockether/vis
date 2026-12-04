@@ -255,7 +255,7 @@
 
              (spit yml "python:\n  index_url: https://gateway.example.com/simple\n")
              (expect (= "https://gateway.example.com/simple"
-                        (get-in (config/load-config false) [:python :index-url])))
+                        (get-in (config/load-config false) [:runtime-settings "python" "index_url"])))
              (expect (= 0 (:exit (python-runtime/pip-install! ["pytest==8.4.0"]))))
              (expect (= [{} ["--index-url" "https://gateway.example.com/simple" "pytest==8.4.0"]]
                         (last @calls)))
@@ -278,8 +278,8 @@
                                 "https://gateway.example.com/simple?token=fixture"
                                 "https://gateway.example.com/simple#fragment"]]
                    (let [calls (atom 0)]
-                     (with-redefs [config/load-config-raw (constantly {"python" {"index_url"
-                                                                                 value}})
+                     (with-redefs [config/load-config-raw (constantly {"runtime_settings" {"python" {"index_url"
+                                                                                 value}}})
                                    runtime/pip-install! (fn [& _]
                                                           (swap! calls inc))]
 
@@ -1668,7 +1668,7 @@
       (doseq [[python expected] [[nil false] [{"environment" "project"} false]
                                  [{"environment" "shared"} true]
                                  [{"environment" "venv"} ::invalid]]]
-        (with-redefs [config/load-config-raw (constantly (if python {"python" python} {}))]
+        (with-redefs [config/load-config-raw (constantly (if python {"runtime_settings" {"python" python}} {}))]
           (expect (= expected
                      (try (python-runtime/shared-environment?)
                           (catch clojure.lang.ExceptionInfo e
@@ -1677,7 +1677,7 @@
   (it "reads python.dependency_sync and rejects unknown values"
       (doseq [[python expected] [[nil "auto"] [{"dependency_sync" "never"} "never"]
                                  [{"dependency_sync" "sometimes"} ::invalid]]]
-        (with-redefs [config/load-config-raw (constantly (if python {"python" python} {}))]
+        (with-redefs [config/load-config-raw (constantly (if python {"runtime_settings" {"python" python}} {}))]
           (expect (= expected
                      (try (python-runtime/dependency-sync)
                           (catch clojure.lang.ExceptionInfo e

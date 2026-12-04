@@ -6,6 +6,7 @@
    Enforcement and context both derive from this value."
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.compat.root-bindings :as root-bindings]
             [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.util :as util]
@@ -349,64 +350,6 @@
 
 (defn- sha256 [value] (str "sha256:" (util/sha256-hex (util/canonical-json (stable-value value)))))
 
-(defn- project-path-name
-  [entry resolved-path]
-  (or (get entry "python_name")
-      (let [path
-            (Paths/get resolved-path (make-array String 0))
-
-            stem
-            (or (some-> path
-                        .getFileName
-                        str
-                        not-empty)
-                (get entry "id"))
-
-            stem
-            (-> stem
-                (str/replace #"(.)([A-Z][a-z]+)" "$1_$2")
-                (str/replace #"([a-z0-9])([A-Z])" "$1_$2")
-                (str/replace #"[^A-Za-z0-9]+" "_")
-                (str/replace #"^_+|_+$" "")
-                str/lower-case)]
-
-        (when (str/blank? stem)
-          (throw (ex-info "Workspace project needs an explicit python_name"
-                          {:type :vis/invalid-config
-                           :problems
-                           [(str "workspace.filesystem entry "
-                                 (get entry "id")
-                                 ": set python_name to a snake_case name ending in _path")]})))
-        (str (when (re-find #"^[0-9]" stem) "project_") stem "_path"))))
-
-(defn- project-paths
-  "Snapshot registered project names without turning generic filesystem grants into projects."
-  [config base-dir home]
-  (reduce
-    (fn [bindings entry]
-      (if (and (false? (get entry "search")) (not (get entry "python_name")))
-        bindings
-        (let [path
-              (nearest-real-path (get entry "path") base-dir home)
-
-              alias
-              (project-path-name entry path)]
-
-          (when (or (= "project_root_path" alias)
-                    (and (contains? bindings alias) (not= path (get bindings alias))))
-            (throw
-              (ex-info
-                (str "Conflicting Python project path name: " alias)
-                {:type :vis/invalid-config
-                 :problems
-                 [(str
-                    "workspace.filesystem: "
-                    alias
-                    " is reserved or names more than one project; set a distinct python_name")]})))
-          (assoc bindings alias path))))
-    (sorted-map)
-    (config-validation/admitted-workspace-entries config)))
-
 (defn- java-installation-root
   "Recognize a real Java installation, never a launcher directory or manager root."
   [executable]
@@ -609,7 +552,9 @@
          {:jail-enabled (true? (get-in config ["jail" "enabled"]))
           :network network
           :process-jail jail
-          :project-paths (project-paths config base-dir home)}
+          :project-paths (root-bindings/project-paths
+                           (config-validation/admitted-workspace-entries config)
+                           #(nearest-real-path % base-dir home))}
 
          generation
          (sha256 policy)]

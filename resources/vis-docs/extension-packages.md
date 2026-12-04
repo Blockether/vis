@@ -582,7 +582,7 @@ fails, Vis reports the error instead of falling back to `~/.vis/python/packages`
 For a private environment, Vis runs the bundled upstream `uv sync` with `--python` set to the
 gateway's embedded interpreter and blocks Python downloads. uv manages the lock, default dependency
 groups, and removal of extra packages. It can update an existing lock.
-[`python.index_url`](configuration.md#python-package-index) sets the default index and has override
+[`runtime_settings.python.index_url`](configuration.md#python-package-index) sets the default index and has override
 rules.
 
 If uv selects no dependency beyond the bundled Vis SDK, the source-only package uses shared
@@ -693,7 +693,7 @@ source, and installs dependencies before it runs the entry.
 - `dependencies` takes standard requirements with version pins, extras, and environment markers.
   The bundled pip installs only wheels in `~/.vis/python/packages`, shared by `py3` and other
   extensions. It does not change the project's `.venv`.
-- Set the index with [`python.index_url` in `vis.yml`](configuration.md#python-package-index).
+- Set the index with [`runtime_settings.python.index_url` in `vis.yml`](configuration.md#python-package-index).
   Normal pip authentication and certificate settings apply. A missing wheel or failed install
   blocks the entry. Vis does not fall back to source builds.
 - `requires-python` checks the embedded interpreter. Vis does not download another Python.

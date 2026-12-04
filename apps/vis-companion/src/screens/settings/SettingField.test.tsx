@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '../../lib/gateway';
 import type { SettingValue, Toggle } from '../../lib/types';
 import { SettingField, SettingMachine } from './SettingField';
+import runtimeConfig from '../../../../../packages/vis-contract/resources/vis-contract/fixtures/runtime-config.json';
 
 afterEach(cleanup);
 
@@ -47,31 +48,30 @@ it('folds stored cards to one row each and opens a card that the person adds', (
   expect(screen.queryByRole('textbox', { name: 'Rule host 2' })).toBeNull();
 });
 
-it('removes a cleared optional workspace name instead of saving an empty string', () => {
+it('edits opaque root settings and removes the field when cleared', () => {
+  const { runtime_settings: runtimeSettings, ...root } = runtimeConfig.workspace.filesystem[0];
   const { onChange } = renderField(
     { id: 'workspaces', label: 'Workspace roots', type: 'array', editor: 'paths' },
-    [
-      {
-        id: 'docs',
-        path: '~/docs',
-        access: 'read-only',
-        python_name: 'docs_path',
-        description: 'Project notes',
-      },
-    ],
+    [{ ...root, runtime_settings: runtimeSettings, description: 'Project notes' }],
   );
-  fireEvent.change(screen.getByRole('textbox', { name: 'Python name 1' }), {
-    target: { value: '' },
-  });
+  const settings = screen.getByRole('textbox', { name: 'Runtime settings for root 1' });
+  expect(settings).toHaveValue(JSON.stringify(runtimeSettings));
+  fireEvent.change(settings, { target: { value: '{"another-runtime":{"custom":true}}' } });
   expect(onChange).toHaveBeenLastCalledWith([
-    { id: 'docs', path: '~/docs', access: 'read-only', description: 'Project notes' },
+    { ...root, runtime_settings: { 'another-runtime': { custom: true } }, description: 'Project notes' },
   ]);
+  fireEvent.change(settings, { target: { value: '{"another-runtime":[]}' } });
+  expect(settings).toHaveAttribute('aria-invalid', 'true');
+  expect(onChange).toHaveBeenCalledTimes(1);
+  fireEvent.change(settings, { target: { value: '{"Invalid ID":{}}' } });
+  expect(settings).toHaveAttribute('aria-invalid', 'true');
+  expect(onChange).toHaveBeenCalledTimes(1);
+  fireEvent.change(settings, { target: { value: '' } });
+  expect(onChange).toHaveBeenLastCalledWith([{ ...root, description: 'Project notes' }]);
   fireEvent.change(screen.getByRole('textbox', { name: 'Root description 1' }), {
     target: { value: '' },
   });
-  expect(onChange).toHaveBeenLastCalledWith([
-    { id: 'docs', path: '~/docs', access: 'read-only', python_name: 'docs_path' },
-  ]);
+  expect(onChange).toHaveBeenLastCalledWith([{ ...root, runtime_settings: runtimeSettings }]);
 });
 
 it('edits the allowed requests of one host rule and drops a cleared path', () => {
@@ -125,7 +125,7 @@ it('fills the root name from the folder until someone types another name', () =>
   expect(onChange).toHaveBeenLastCalledWith([{ ...docs, id: 'vis', path: '~/code/vis' }, named]);
   fireEvent.change(screen.getByRole('textbox', { name: 'Root path 2' }), { target: { value: '~/code/vis' } });
   expect(onChange).toHaveBeenLastCalledWith([docs, { ...named, path: '~/code/vis' }]);
-  expect(screen.getByRole('textbox', { name: 'Python name 1' })).toHaveAttribute('placeholder', 'docs_path');
+  expect(screen.getByRole('textbox', { name: 'Runtime settings for root 1' })).toHaveValue('');
 });
 
 it('adds a workspace root from a folder chosen on the machine', async () => {

@@ -9000,10 +9000,10 @@
 (defn- format-iteration-entry-entries
   [entry code-width iteration-number &
    [{:keys [show-header? session-id detail-expansions session-turn-id live-preview?
-            show-python-code? summarize-steps? digest-closed? band-counted? bubble-w]
+            show-code? summarize-steps? digest-closed? band-counted? bubble-w]
      :or {show-header? false
           live-preview? false
-          show-python-code? true
+          show-code? true
           summarize-steps? true
           digest-closed? false}}]]
   ;; Iteration / block header labels removed per user directive. The
@@ -9340,7 +9340,7 @@
                 (form/code-language form)
 
                 show-execution-details?
-                (or show-python-code? (not (form/code-block? form)))
+                (or show-code? (not (form/code-block? form)))
 
                 ;; Source that already carries ANSI (a colored pre-rendering) keeps its
                 ;; colors and Python gets `PythonHighlighter`'s; both fold SGR-aware
@@ -9487,7 +9487,7 @@
                   {:line (str result-marker
                               " "
                               (format-detail-summary-line
-                                (if show-python-code? "" (band-label "CODE"))
+                                (if show-code? "" (band-label "CODE"))
                                 d
                                 (max 1 (dec (long fill-w)))))
                    :meta {:kind :result-headline}})
@@ -10689,7 +10689,7 @@
                                      :detail-expansions detail-expansions}
                   k [::iter-entries (if live? :live :final) iter-num
                      (iteration-fingerprint entry) (long content-w) bubble-w
-                     (get settings :show-python-code true) summarize-steps? digest-closed?
+                     (get settings :show-code true) summarize-steps? digest-closed?
                      band-counted? session-id session-turn-id
                      ;; Tool-badge / op-row disclosures are keyed
                      ;; `iter<N>:t<frag>:op<M>` — scoped by the TURN
@@ -10703,7 +10703,7 @@
                      (turn-detail-expansions-key detail-scope-opts)]
                   inner-opts {:show-header? false
                               :bubble-w bubble-w
-                              :show-python-code? (get settings :show-python-code true)
+                              :show-code? (get settings :show-code true)
                               :summarize-steps? summarize-steps?
                               :digest-closed? digest-closed?
                               :band-counted? band-counted?
@@ -10733,7 +10733,7 @@
                      (render-iteration-entries visible-iterations
                                                vector
                                                false))]
-        (coalesce-bubble-blanks (if (not (get settings :show-python-code true))
+        (coalesce-bubble-blanks (if (not (get settings :show-code true))
                                   (render-adjacent-thinking-entries groups iter-entry-fn)
                                   (into [] cat (render-step-plans (mapv iter-plan groups)))))))))
 
@@ -10923,7 +10923,7 @@
          body
          (live-throttled-cached*
            [::progress-body (long bubble-w) (long content-w) (mapv iteration-fingerprint iterations)
-            (get settings :show-python-code true)
+            (get settings :show-code true)
             (get settings :summarize-steps true) session-id session-turn-id
             (turn-detail-expansions-key {:section :iteration
                                          :session-id session-id
@@ -11229,7 +11229,7 @@
    (format-answer-with-thinking-data answer trace bubble-w settings confidence cancelled? nil))
   ([answer trace bubble-w settings confidence cancelled? opts]
    (cached* [::fawt-data (System/identityHashCode answer) (System/identityHashCode trace)
-             (long bubble-w) (get settings :show-python-code true)
+             (long bubble-w) (get settings :show-code true)
              (get settings :summarize-steps true) confidence (boolean cancelled?)
              (:session-turn-id opts) (turn-detail-expansions-key opts)
              ;; tail-lines opt switches to the back-walking renderer;

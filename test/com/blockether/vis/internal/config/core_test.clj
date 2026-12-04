@@ -10,9 +10,11 @@
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.config.sources :as sources]
             [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.internal.paths :as paths]
             [lazytest.core :refer [defdescribe it expect]]
             [taoensso.telemere :as tel]
-            [taoensso.trove :as trove])
+            [taoensso.trove :as trove]
+            [yamlstar.core :as yamlstar])
   (:import (java.nio.file Files LinkOption)
            (java.nio.file.attribute PosixFilePermissions)))
 
@@ -2128,3 +2130,47 @@
              (expect (= (str home "/state.yml") (config/state-path)))
              (finally
                (if old (System/setProperty "vis.home" old) (System/clearProperty "vis.home")))))))
+
+(defdescribe runtime-settings-migration-test
+  (it "writes an old machine configuration in the new shape, without rewriting it again"
+      (let [dir (.toFile (Files/createTempDirectory
+                          "vis-runtime-config-" (make-array java.nio.file.attribute.FileAttribute 0)))
+            store (io/file dir "state.yml")]
+        (try
+          (spit store (slurp (io/resource "resources/fixtures/runtime/legacy-settings.yml")))
+          (with-redefs [config/config-dir (constantly (.getPath dir))]
+            (binding [sources/*config-sources* #{"global"}]
+              (let [raw (config/load-config-raw)
+                    migrated (slurp store)]
+                (expect (= raw (yamlstar/load migrated)))
+                (expect (= {"python" {"tls_strict" false
+                                      "index_url" "https://registry.example.org/new"}
+                            "local-runtime" {"external_option" [1 false]}}
+                           (get raw "runtime_settings")))
+                (expect (not (contains? raw "python")))
+                (expect (= [{"id" "notes" "path" "/example/notes"
+                             "runtime_settings" {"local-runtime" {"root_alias" "notes"}
+                                                 "python" {"root_alias" "notes_path"}}}
+                            {"id" "library" "path" "/example/library"
+                             "runtime_settings" {"python" {"root_alias" "library_path"}}}]
+                           (get-in raw ["workspace" "filesystem"])))
+                (with-redefs [paths/spit-private!
+                              (fn [& _] (throw (ex-info "Unexpected migration write" {})))]
+                  (config/invalidate-config-cache!)
+                  (expect (= raw (config/load-config-raw)))))))
+          (finally (config/invalidate-config-cache!)
+                   (doseq [file (reverse (file-seq dir))]
+                     (io/delete-file file true)))))))
+
+(defdescribe runtime-settings-opacity-test
+  (it "does not keywordize or resolve values inside runtime-owned settings"
+      (let [opaque {"local-runtime" {"id" "${HOME}" "provider" {"models" ["one"]}}}
+            config {"runtime_settings" opaque
+                    "providers" [{"id" "test" "extra_body" {"runtime_settings" "${HOME}"}}]
+                    "workspace" {"filesystem" [{"id" "notes" "path" "~/notes"
+                                                 "runtime_settings" opaque}]}}]
+        (with-redefs [config/load-config-raw (constantly config)]
+          (let [loaded (config/load-config false)]
+            (expect (= opaque (:runtime-settings loaded)))
+            (expect (= opaque (get-in loaded [:workspace :filesystem 0 :runtime-settings])))
+            (expect (= (System/getenv "HOME") (get-in loaded [:providers 0 :extra-body "runtime_settings"]))))))))

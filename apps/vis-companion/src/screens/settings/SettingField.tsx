@@ -8,6 +8,7 @@ import { FRAMED_ROOM, framedPosition, roomBelow, type MenuPosition } from '../..
 import type { GatewayClient } from '../../lib/gateway';
 import type { SettingValue, Toggle } from '../../lib/types';
 import configSchema from '../../../../../packages/vis-contract/resources/vis-contract/schema/config.json';
+import runtimePackageSchema from '../../../../../packages/vis-contract/resources/vis-contract/schema/runtime-package.json';
 
 type ObjectValue = { [key: string]: SettingValue | null };
 type FieldProps = {
@@ -69,10 +70,57 @@ function folderName(path: string): string {
   return path.replace(/\/+$/, '').split('/').pop()?.replace(/^~$/, 'home') ?? '';
 }
 
-/** The Python variable that the engine gives a root without `python_name`. */
-function defaultPythonName(path: string): string {
-  const base = folderName(path).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  return base ? `${/^[a-z]/.test(base) ? '' : 'root_'}${base}_path` : 'docs_path';
+const runtimeIdRules = runtimePackageSchema.$defs.runtime_id;
+const runtimeIdPattern = new RegExp(runtimeIdRules.pattern);
+const runtimeIdForbidden = new RegExp(runtimeIdRules.not.pattern);
+
+function parseRootRuntimeSettings(text: string): ObjectValue | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text.trim() || '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    if (Object.entries(parsed).every(([id, item]) =>
+      id.length <= runtimeIdRules.maxLength && runtimeIdPattern.test(id) && !runtimeIdForbidden.test(id)
+      && item && typeof item === 'object' && !Array.isArray(item))) {
+      return parsed as ObjectValue;
+    }
+  } catch {
+    return;
+  }
+}
+
+function RootRuntimeSettings({
+  value,
+  index,
+  onChange,
+}: {
+  value: SettingValue | null | undefined;
+  index: number;
+  onChange: (value: SettingValue) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState(false);
+  return (
+    <>
+      <Input
+        aria-label={`Runtime settings for root ${index + 1}`}
+        aria-invalid={error}
+        placeholder="{}"
+        value={draft ?? (value ? JSON.stringify(value) : '')}
+        onChange={(event) => {
+          const text = event.target.value;
+          setDraft(text);
+          const parsed = parseRootRuntimeSettings(text);
+          setError(parsed === undefined);
+          if (parsed) onChange(parsed);
+        }}
+        onBlur={() => {
+          setDraft(undefined);
+          setError(false);
+        }}
+      />
+      {error && <span role="alert">Enter a JSON object with one settings object per runtime ID.</span>}
+    </>
+  );
 }
 
 /** A list legend with its add action on the same trailing rail as each row's trash. */
@@ -383,7 +431,8 @@ function WorkspaceEditor({ setting, value, disabled, onChange }: FieldProps) {
     onChange(rows.map((row, i) => {
       if (i !== index) return row;
       const updated = { ...objectValue(row), [key]: next };
-      if ((key === 'python_name' || key === 'description') && next === '') delete updated[key];
+      if ((key === 'description' && next === '')
+        || (key === 'runtime_settings' && Object.keys(objectValue(next)).length === 0)) delete updated[key];
       return updated;
     }));
   // The name follows the folder until someone types a different one.
@@ -473,12 +522,11 @@ function WorkspaceEditor({ setting, value, disabled, onChange }: FieldProps) {
                 onChange={(event) => update(index, 'description', event.target.value)}
               />
             </CardField>
-            <CardField label="Python variable" hint="Optional. Leave it empty to use the name shown.">
-              <Input
-                aria-label={`Python name ${index + 1}`}
-                placeholder={defaultPythonName(path)}
-                value={String(row.python_name ?? '')}
-                onChange={(event) => update(index, 'python_name', event.target.value)}
+            <CardField label="Runtime settings" hint={workspaceProperties.runtime_settings.description}>
+              <RootRuntimeSettings
+                value={row.runtime_settings}
+                index={index}
+                onChange={(next) => update(index, 'runtime_settings', next)}
               />
             </CardField>
             <ToggleRow

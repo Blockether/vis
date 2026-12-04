@@ -38,13 +38,22 @@ function subscribe(changed: () => void): () => void {
  * One switch, kept on this device. Only the word that differs from `initial` is read back,
  * so a missing or unknown stored value keeps the switch where it starts.
  */
-function displaySwitch(key: string, words: { on: string; off: string }, initial: boolean) {
+function displaySwitch(key: string, words: { on: string; off: string }, initial: boolean, legacyKey?: string) {
   let fallback = initial;
   const read = (): boolean => {
     if (pinned) return initial;
     try {
       if (!storageWritable || !globalThis.localStorage) return fallback;
-      const stored = localStorage.getItem(key);
+      let stored = localStorage.getItem(key);
+      if (legacyKey) {
+        const previous = localStorage.getItem(legacyKey);
+        if (previous !== null) {
+          stored ??= previous;
+          fallback = initial ? stored !== words.off : stored === words.on;
+          localStorage.setItem(key, stored);
+          localStorage.removeItem(legacyKey);
+        }
+      }
       return initial ? stored !== words.off : stored === words.on;
     } catch {
       return fallback;
@@ -54,6 +63,7 @@ function displaySwitch(key: string, words: { on: string; off: string }, initial:
     fallback = on;
     try {
       globalThis.localStorage?.setItem(key, on ? words.on : words.off);
+      if (legacyKey) globalThis.localStorage?.removeItem(legacyKey);
     } catch {
       // Restricted storage: keep the choice for this page's lifetime.
       storageWritable = false;
@@ -64,11 +74,16 @@ function displaySwitch(key: string, words: { on: string; off: string }, initial:
   return { read, write, use: useSwitch };
 }
 
-const pythonCode = displaySwitch('vis.show_python_code', { on: 'shown', off: 'hidden' }, true);
+const codeDisplay = displaySwitch(
+  'vis.show_code',
+  { on: 'shown', off: 'hidden' },
+  true,
+  'vis.show_python_code',
+);
 
-export const readPythonCodeShown = pythonCode.read;
-export const setPythonCodeShown = pythonCode.write;
-export const usePythonCodeShown = pythonCode.use;
+export const readCodeShown = codeDisplay.read;
+export const setCodeShown = codeDisplay.write;
+export const useCodeShown = codeDisplay.use;
 
 /** Steps between two progress notes share one Activity unless the reader chose every step. */
 const stepsSummarized = displaySwitch(

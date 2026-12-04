@@ -5,10 +5,10 @@ import { GatewayClient } from '../lib/gateway';
 import { useBrand } from '../lib/brand';
 import { paintThemePref } from '../lib/theme';
 import {
-  setPythonCodeShown,
+  setCodeShown,
   setStepsSummarized,
   setZenMode,
-  usePythonCodeShown,
+  useCodeShown,
   useStepsSummarized,
   useZenMode,
 } from '../lib/transcript-display';
@@ -103,7 +103,7 @@ export function SettingsDialog({
   /** The session open behind this dialog: its machine locks the rows that session's own scopes decide. */
   contextSession?: { url: string; sid: string };
 }) {
-  const showPythonCode = usePythonCodeShown();
+  const showCode = useCodeShown();
   const local = useLocalEngine();
   const summarizeSteps = useStepsSummarized();
   const zen = useZenMode();
@@ -295,12 +295,12 @@ export function SettingsDialog({
     {
       label: 'Code mode',
       description:
-        'Show Python code and raw results before Activity. Turn off to show only Activity.',
+        'Show code and raw results before Activity. Turn off to show only Activity.',
       control: (
         <Switch
           label="Code mode"
-          isOn={showPythonCode}
-          onClick={() => setPythonCodeShown(!showPythonCode)}
+          isOn={showCode}
+          onClick={() => setCodeShown(!showCode)}
         />
       ),
     },

@@ -625,10 +625,10 @@
                                                    (reset! written (f {"vision_memory"
                                                                        {"working_eye" {}}})))]
           (#'state/persist-settings!
-           {:theme-name :vis-dark :show-python-code false :summarize-steps false})
+           {:theme-name :vis-dark :show-code false :summarize-steps false})
           (expect (= {"vision_memory" {"working_eye" {}}
                       "theme_name" "vis-dark"
-                      "show_python_code" false
+                      "show_code" false
                       "summarize_steps" false
                       "zen_mode" false}
                      @written)))))
@@ -639,7 +639,7 @@
                       vis/notify! (fn [message & options]
                                     (swap! notifications conj [message options]))]
 
-          (#'state/persist-settings! {:theme-name :vis-dark :show-python-code false})
+          (#'state/persist-settings! {:theme-name :vis-dark :show-code false})
           (expect (= [[:level :warn]] (mapv second @notifications))))))
   (it
     "commits the selected theme before a save warning wakes the render thread"

@@ -354,7 +354,7 @@
                      (.clear environment)
                      (.putAll environment inherited)
                      (with-redefs [config/load-config-raw
-                                   (constantly (if index {"python" {"index_url" index}} {}))]
+                                   (constantly (if index {"runtime_settings" {"python" {"index_url" index}}} {}))]
                        (expect (identical? builder (#'python-runtime/uv-index! builder)))
                        (expect (= expected (into {} environment))))))))
 
@@ -517,8 +517,8 @@
                      (doseq [index [nil "" " " 42 "--no-index"
                                     "https://user:fixture-password@gateway.example.com/simple"
                                     "https://gateway.example.com/simple?token=fixture"]]
-                       (with-redefs-fn {#'config/load-config-raw (constantly {"python" {"index_url"
-                                                                                        index}})
+                       (with-redefs-fn {#'config/load-config-raw (constantly {"runtime_settings" {"python" {"index_url"
+                                                                                        index}}})
                                         #'python-runtime/bundled-uv! (constantly uv)}
                          (fn []
                            (doseq [invoke [#(python-runtime/uv-command! ["sync"])
@@ -610,8 +610,8 @@
             (with-redefs-fn {#'python-runtime/bundled-uv! (constantly uv)
                              #'runtime/packages-dir (constantly packages)
                              #'config/load-config-raw
-                             (constantly {"python" {"index_url"
-                                                    "https://gateway.example.com/simple"}})
+                             (constantly {"runtime_settings" {"python" {"index_url"
+                                                    "https://gateway.example.com/simple"}}})
                              #'python-runtime/uv-index! (fn [^ProcessBuilder builder]
                                                           (doto (.environment builder)
                                                             (.remove "UV_DEFAULT_INDEX")

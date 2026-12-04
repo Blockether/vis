@@ -13,7 +13,7 @@
   [row]
   (let [[_ python-name cwd read description] (re-matches #"(?:([A-Za-z_][A-Za-z0-9_]*) = )?(.+?)( \(read\))?(?: — (.*))?" row)]
     (cond-> {"cwd" cwd}
-      python-name (assoc "python_name" python-name)
+      python-name (assoc "runtime_settings" {"python" {"root_alias" python-name}})
       read (assoc "mode" "read")
       description (assoc "description" description))))
 
@@ -184,7 +184,7 @@
       (let [entries
             [{"id" "runtime" "path" "/projects/vis-python-runtime"}
              {"id" "ui" "path" "/projects/MyUI"} {"id" "numeric" "path" "/projects/123-app"}
-             {"id" "engine" "path" "/projects/library" "python_name" "engine_path"}
+             {"id" "engine" "path" "/projects/library" "runtime_settings" {"python" {"root_alias" "engine_path"}}}
              {"id" "cache" "path" "/projects/cache" "search" false}
              {"id" "hidden" "path" "/projects/hidden"}]
 
@@ -205,7 +205,7 @@
               {"workspace"
                {"filesystem"
                 [{"id" "reference" "path" "/projects/reference" "access" "read-only"}
-                 {"id" "cache" "path" "/projects/cache" "search" false "python_name" "cache_path"}]}
+                 {"id" "cache" "path" "/projects/cache" "search" false "runtime_settings" {"python" {"root_alias" "cache_path"}}}]}
                "jail" {"enabled" false}})]
         (expect (= {"reference_path" "/projects/reference" "cache_path" "/projects/cache"}
                    (:project-paths snapshot)))))
@@ -216,11 +216,13 @@
                                       {:base-dir "/projects/current" :home "/people/developer"})]
         (expect (= {"current_path" "/projects/current" "developer_path" "/people/developer"}
                    (:project-paths snapshot)))))
-  (it "refuses ambiguous or reserved names rather than silently overwriting one"
+  (it "refuses malformed, ambiguous or reserved names in the retained binding format"
       (doseq [entries
               [[{"id" "first" "path" "/projects/first/api"}
                 {"id" "second" "path" "/projects/second/api"}]
-               [{"id" "reserved" "path" "/projects/library" "python_name" "project_root_path"}]]]
+               [{"id" "reserved" "path" "/projects/library" "runtime_settings" {"python" {"root_alias" "project_root_path"}}}]
+               [{"id" "invalid" "path" "/projects/library"
+                 "runtime_settings" {"python" {"root_alias" "bad-name"}}}]]]
         (let [data (try (policy/snapshot {"workspace" {"filesystem" entries}})
                         nil
                         (catch clojure.lang.ExceptionInfo error (ex-data error)))]
@@ -235,7 +237,7 @@
 
             after
             (policy/snapshot
-              (assoc-in config ["workspace" "filesystem" 0 "python_name"] "engine_path"))]
+              (assoc-in config ["workspace" "filesystem" 0 "runtime_settings" "python" "root_alias"] "engine_path"))]
 
         (expect (not= (:generation before) (:generation after))))))
 

@@ -22,38 +22,50 @@
          (catch Throwable _ {}))
     {}))
 
+(defn- write-file!
+  [^java.io.File file prefs]
+  (let [parent (.getParentFile file)
+        temp (io/file parent (str ".config-" (random-uuid) ".json"))]
+    (.mkdirs parent)
+    (try
+      (spit temp (str (json/write-json-str prefs :indent-str "  ") "\n"))
+      (java.nio.file.Files/move (.toPath temp)
+                                (.toPath file)
+                                (into-array java.nio.file.CopyOption
+                                            [java.nio.file.StandardCopyOption/REPLACE_EXISTING
+                                             java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
+      (finally (java.nio.file.Files/deleteIfExists (.toPath temp))))
+    prefs))
+
+(defn- migrate-preferences
+  [prefs]
+  (let [old-key "show_python_code"]
+    (if (contains? prefs old-key)
+      (cond-> (dissoc prefs old-key)
+        (not (contains? prefs "show_code"))
+        (assoc "show_code" (get prefs old-key)))
+      prefs)))
+
 (defn load-raw
   "Read the app-local, string-keyed JSON configuration."
   []
-  (locking config-lock (read-file (config-file))))
+  (locking config-lock
+    (let [file (config-file)
+          before (read-file file)
+          prefs (migrate-preferences before)]
+      (when (not= before prefs)
+        (try (write-file! file prefs) (catch java.io.IOException _ nil)))
+      prefs)))
 
 (defn update!
   "Atomically replace app-local configuration with `(f current)`."
   [f]
   (locking config-lock
-    (let [^java.io.File file
-          (config-file)
-
-          next-value
-          (or (f (dissoc (read-file file) "toggles")) {})
-
-          ^java.io.File parent
-          (.getParentFile file)
-
-          ^java.io.File temp
-          (io/file parent (str ".config-" (random-uuid) ".json"))]
-
+    (let [file (config-file)
+          next-value (or (f (dissoc (migrate-preferences (read-file file)) "toggles")) {})]
       (when-not (map? next-value)
         (throw (ex-info "TUI configuration update must return a map" {:type :tui/invalid-config})))
-      (let [prefs (dissoc next-value "toggles")]
-        (.mkdirs parent)
-        (spit temp (str (json/write-json-str prefs :indent-str "  ") "\n"))
-        (java.nio.file.Files/move (.toPath temp)
-                                  (.toPath file)
-                                  (into-array java.nio.file.CopyOption
-                                              [java.nio.file.StandardCopyOption/REPLACE_EXISTING
-                                               java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
-        prefs))))
+      (write-file! file (dissoc next-value "toggles")))))
 
 (def no-provider-error-type
   "Gateway `error.type` for a router that resolved no usable provider."

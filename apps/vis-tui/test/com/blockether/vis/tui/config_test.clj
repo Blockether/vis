@@ -26,19 +26,22 @@
         (try (io/make-parents config-file)
              (spit config-file
                    (json/write-json-str {"theme_name" "tokyonight-night" "test_marker" marker
-                                         "toggles" {"verbosity" "high"}}))
+                                         "show_python_code" false "toggles" {"verbosity" "high"}}))
              (System/setProperty "user.home" (.getAbsolutePath home))
              (let [loaded (config/load-raw)]
                (expect (= "tokyonight-night" (get loaded "theme_name")))
                (expect (= marker (get loaded "test_marker")))
+               (expect (false? (get loaded "show_code")))
+               (expect (not (contains? loaded "show_python_code")))
+               (expect (= loaded (json/read-json (slurp config-file))))
                ;; Never let a broken path resolver write to the actual user's store.
                (when (= marker (get loaded "test_marker"))
                  (config/update! #(assoc %
                                     "theme_name" "vis-dark"
-                                    "show_python_code" false))
+                                    "show_code" false))
                  (let [saved (json/read-json (slurp config-file))]
                    (expect (= "vis-dark" (get saved "theme_name")))
-                   (expect (false? (get saved "show_python_code")))
+                   (expect (false? (get saved "show_code")))
                    (expect (not (contains? saved "toggles")))
                    (expect (= saved (config/load-raw))))))
              (finally (System/setProperty "user.home" original-home)

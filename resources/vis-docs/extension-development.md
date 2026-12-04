@@ -157,7 +157,7 @@ Preparation runs ordinary `uv sync`. Run `vis-agent python uv sync --help` for u
 embedded Python, so choose a compatible interpreter if you specify one.
 
 Configure uv in `pyproject.toml`, `uv.toml`, environment variables, or CLI options. Vis's
-[`python.index_url`](configuration.md#python-package-index) sets the default unless
+[`runtime_settings.python.index_url`](configuration.md#python-package-index) sets the default unless
 `UV_DEFAULT_INDEX` or `UV_INDEX_URL` is set. Keep index credentials in uv's credential
 configuration, not in a committed URL. If automatic preparation fails, Vis reports uv's exit status
 and strips credentials from its output.
@@ -181,7 +181,7 @@ those inputs.
 | --- | --- |
 | `uv sync --check` | When an extension changes. If the environment is ready, Vis skips sync |
 | After successful `vis-agent python uv sync` | Skips uv on the next start. Checks again when `pyproject.toml`, `uv.lock`, a local path source, or installed packages change |
-| With `python.environment: shared` | Skips uv on reload until the same inputs or the shared packages change |
+| With `runtime_settings.python.environment: shared` | Skips uv on reload until the same inputs or the shared packages change |
 
 The `Time` line in the reload result and the gateway's `reload-phases` log event show how long each
 part took.
@@ -315,7 +315,7 @@ Use these options to control shared sync:
 | `--dry-run` | Lists planned installs without changes |
 
 A private index can come from the uv project configuration, `UV_*` environment variables, or Vis's
-`python.index_url`. For example, check locally before you sync in a setup script:
+`runtime_settings.python.index_url`. For example, check locally before you sync in a setup script:
 
 ```bash
 vis-agent python --shared uv sync --project . --check --offline || vis-agent python --shared uv sync --project .
@@ -391,8 +391,9 @@ every project extension. To use the same packages for local extensions, set this
 `vis.yml`:
 
 ```yaml
-python:
-  environment: shared
+runtime_settings:
+  python:
+    environment: shared
 ```
 
 Vis prepares each local extension project like `vis-agent python --shared uv sync` and does not

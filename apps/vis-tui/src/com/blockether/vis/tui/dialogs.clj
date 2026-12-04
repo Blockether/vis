@@ -3794,11 +3794,11 @@
         :label "Theme"
         :description
         "Auto follows the color scheme of the terminal or the system. The other themes come from com.blockether.vis.tui.shared-theme and extension :ext/theme maps"}
-       {:key :show-python-code
+       {:key :show-code
         :type :toggle
         :label "Code mode"
         :description
-        "Show Python code and raw results before Activity. Turn off to show only Activity."}
+        "Show code and raw results before Activity. Turn off to show only Activity."}
        {:key :summarize-steps
         :type :toggle
         :label "Compact mode"
@@ -5248,7 +5248,7 @@
               field (settings-pick! screen
                                     (str "Workspace path · " (get entry "id"))
                                     [{:label "Name" :value "id"} {:label "Path" :value "path"}
-                                     {:label "Python name (optional)" :value "python_name"}
+                                     {:label "Runtime settings (optional)" :value "runtime_settings"}
                                      {:label "Access" :value "access"}
                                      {:label "Search this path" :value "search"}
                                      {:label "Remove this path" :value :remove}])]
@@ -5272,6 +5272,20 @@
                                                         (settings-enum-items
                                                           (settings-config-property "workspaceEntry"
                                                                                     field)))
+                                        (= field "runtime_settings")
+                                        (when-let [text (settings-text-editor! screen
+                                                                               "Root settings by runtime ID (JSON)"
+                                                                               (wire/json-str (or current {}))
+                                                                               {})]
+                                          (try
+                                            (let [parsed (wire/parse-json text)]
+                                              (if (document/valid-json? "config" "runtimeSettings" parsed)
+                                                parsed
+                                                (do (vis/notify! "Enter one JSON object per runtime ID." :level :warn)
+                                                    nil)))
+                                            (catch Exception _
+                                              (vis/notify! "Enter one JSON object per runtime ID." :level :warn)
+                                              nil)))
                                         :else (mini-read! screen
                                                           g
                                                           region
@@ -5281,7 +5295,7 @@
                         (if (nil? value)
                           (recur entries)
                           (recur (assoc entries
-                                   selected (if (and (= field "python_name") (str/blank? value))
+                                   selected (if (and (= field "runtime_settings") (empty? value))
                                               (dissoc entry field)
                                               (assoc entry field value))))))))))))
 

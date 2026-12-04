@@ -637,14 +637,14 @@ processes too. See [Deny specific files](jail.md#deny-specific-files).
 | `id` | Name in the allow list and the UI |
 | `path` | Absolute or `~`-relative directory |
 | `description` | Optional description for the model |
-| `python_name` | Optional Python variable for the path, such as `runtime_path` |
+| `runtime_settings` | Optional map of settings by runtime ID |
 | `access` | `read-write` or `read-only` |
 | `search` | Whether search indexes the directory |
 | `when`, `optional` | Mount only on some hosts or when the path exists |
 
-Vis gives each allowed, searchable root a Python `Path` named for its directory. For example,
-`vis-python-runtime` gets `vis_python_runtime_path`. `project_root_path` points to the current
-project.
+The embedded runtime gives each allowed, searchable root a `Path` named for its directory.
+Set `runtime_settings.python.root_alias` on a root to use another name, such as `reference_path`.
+`project_root_path` points to the current project.
 
 Vis always allows the Vis state directory. The state directory is `~/.vis` unless you set `VIS_HOME`.
 Vis does not grant access to `~/.vis` by default when `VIS_HOME` points elsewhere.
@@ -658,6 +658,9 @@ workspace:
     - id: reference
       path: ~/shared-reference
       access: read-only
+      runtime_settings:
+        python:
+          root_alias: reference_path
     - id: npm
       path: ~/.npm
       description: Node build cache
@@ -706,12 +709,13 @@ select another runtime. Vis reads these variables at startup.
 
 ## Python TLS validation
 
-Set `python.tls_strict` in `~/.vis/config.yml` or a project `vis.yml`. The normal merge order
+Set `runtime_settings.python.tls_strict` in `~/.vis/config.yml` or a project `vis.yml`. The normal merge order
 applies. Python uses strict TLS validation by default:
 
 ```yaml
-python:
-  tls_strict: true
+runtime_settings:
+  python:
+    tls_strict: true
 ```
 
 If a trusted corporate CA fails strict X.509 checks, ask your administrator for a correctly issued
@@ -719,8 +723,9 @@ CA first. For example, a CA can fail if its `Basic Constraints` extension is not
 have to use that CA, set the YAML boolean `false`, not the string `"false"`:
 
 ```yaml
-python:
-  tls_strict: false
+runtime_settings:
+  python:
+    tls_strict: false
 ```
 
 This clears only `ssl.VERIFY_X509_STRICT`, which covers several X.509 requirements. Python still
@@ -740,13 +745,14 @@ restart Vis. Existing connections keep their settings.
 
 ## Python package index
 
-Use `python.index_url` in `vis.yml` to set the primary index for the embedded runtime. Use a literal
+Use `runtime_settings.python.index_url` in `vis.yml` to set the primary index for the embedded runtime. Use a literal
 HTTP or HTTPS URL with no credentials, query string, or fragment. Keep authentication out of
 committed YAML. For example, use the gateway user's `.netrc`.
 
 ```yaml
-python:
-  index_url: https://gateway.example.com/simple
+runtime_settings:
+  python:
+    index_url: https://gateway.example.com/simple
 ```
 
 The setting applies to managed pip installs, `vis-agent python uv`, and automatic preparation of
@@ -795,8 +801,9 @@ pytest `pythonpath`. Without this metadata, Vis does not infer roots. To declare
 
 ```yaml
 # vis.yml
-python:
-  source_paths: [src, lib/vendor, ~/shared/py]
+runtime_settings:
+  python:
+    source_paths: [src, lib/vendor, ~/shared/py]
 ```
 
 `PYTHONPATH` comes first, then configured roots, then inferred roots, then packages from the
@@ -807,13 +814,14 @@ filesystem access or install dependencies.
 ## Python extension environment
 
 By default, each project extension with a uv project uses its own environment, usually `.venv`. If
-you install project dependencies with `vis-agent python --shared uv sync`, set `python.environment`
+you install project dependencies with `vis-agent python --shared uv sync`, set `runtime_settings.python.environment`
 to `shared` for those extensions:
 
 ```yaml
 # vis.yml
-python:
-  environment: shared
+runtime_settings:
+  python:
+    environment: shared
 ```
 
 With `shared` instead of the default `project`, extension workers import `~/.vis/python/packages`.
@@ -825,12 +833,13 @@ Run `/reload` after the change. Extensions read the setting with
 [Use shared packages for project extensions](extension-development.md#use-shared-packages-for-project-extensions).
 
 `py.repl_start` installs project dependencies before it starts the REPL. To keep a prepared
-environment unchanged, such as one in a container image, set `python.dependency_sync` to `never`:
+environment unchanged, such as one in a container image, set `runtime_settings.python.dependency_sync` to `never`:
 
 ```yaml
 # vis.yml
-python:
-  dependency_sync: never
+runtime_settings:
+  python:
+    dependency_sync: never
 ```
 
 With `never` instead of the default `auto`, Python language tools install nothing.

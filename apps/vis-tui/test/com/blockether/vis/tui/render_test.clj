@@ -1761,7 +1761,7 @@
               lines (format-iteration-entry entry
                                             (- width 8)
                                             1
-                                            {:session-id "goal-216" :show-python-code? false})
+                                            {:session-id "goal-216" :show-code? false})
               captured (cap/capture! {:cols width
                                       :rows 12
                                       :paint! (fn [{:keys [g]}]
@@ -6579,7 +6579,7 @@ h = 8"
                    1
                    {:session-id "s"
                     :session-turn-id "t"
-                    :show-python-code? false
+                    :show-code? false
                     :detail-expansions {:vis.channel-tui/expand-execution-details? true}})
                  (map :line)
                  (str/join "\n"))]
@@ -6639,7 +6639,7 @@ h = 8"
                    :content-w 76
                    :session-id "thinking-merge"
                    :session-turn-id "turn"
-                   :settings {:show-python-code false :summarize-steps false}}
+                   :settings {:show-code false :summarize-steps false}}
                   opts)))
 
         headers
@@ -6675,7 +6675,7 @@ h = 8"
           (let [entries (render* iterations
                                  {:content-w width
                                   :live? live?
-                                  :settings {:show-python-code shown? :summarize-steps false}
+                                  :settings {:show-code shown? :summarize-steps false}
                                   :detail-expansions {:vis.channel-tui/expand-all-details?
                                                       expanded?}})]
             (expect (= (if shown? 3 1) (count (headers entries))))
@@ -6815,7 +6815,7 @@ h = 8"
                 :content-w 76
                 :session-id "visibility"
                 :session-turn-id "turn"
-                :settings {:show-python-code shown?}
+                :settings {:show-code shown?}
                 :detail-expansions {:vis.channel-tui/expand-all-details? true}}))
 
             shown
@@ -6852,7 +6852,7 @@ h = 8"
 
             text-of
             (fn [shown?]
-              (str/join "\n" (format-iteration-entry entry 80 1 {:show-python-code? shown?})))]
+              (str/join "\n" (format-iteration-entry entry 80 1 {:show-code? shown?})))]
 
         (expect (str/includes? (text-of true) "ORPHAN_RESULT"))
         (expect (str/includes? (text-of true) "ORPHAN_DIAGNOSTIC"))
@@ -6861,7 +6861,7 @@ h = 8"
       (doseq [entry [{:error {:message "INDEPENDENT_ERROR"}}
                      (iteration/canonicalize {:forms [{:error {:message "INDEPENDENT_ERROR"}}]})]]
         (expect (str/includes?
-                  (str/join "\n" (format-iteration-entry entry 80 1 {:show-python-code? false}))
+                  (str/join "\n" (format-iteration-entry entry 80 1 {:show-code? false}))
                   "INDEPENDENT_ERROR"))))
   (it "keeps non-Python source and results visible"
       (let [entry
@@ -6871,7 +6871,7 @@ h = 8"
                                               :success? true}]})
 
             text
-            (str/join "\n" (format-iteration-entry entry 80 1 {:show-python-code? false}))]
+            (str/join "\n" (format-iteration-entry entry 80 1 {:show-code? false}))]
 
         (expect (str/includes? text "BASH_SOURCE"))
         (expect (str/includes? text "BASH_RESULT")))))
@@ -6886,7 +6886,7 @@ h = 8"
                            :content-w 76
                            :session-id "s"
                            :session-turn-id "t"
-                           :settings {:show-python-code true}}
+                           :settings {:show-code true}}
                           opts)
                    :detail-expansions open-digests
                    "s" "t")))
@@ -6933,7 +6933,7 @@ h = 8"
               (entries forms
                        {:content-w (- cols 4)
                         :live? live?
-                        :settings {:show-python-code show-code?}
+                        :settings {:show-code show-code?}
                         :iterations
                         (if separate? (mapv #(hash-map :forms [%]) forms) [{:forms forms}])})
 
@@ -6974,7 +6974,7 @@ h = 8"
                 painted
                 (entries forms
                          {:live? live?
-                          :settings {:show-python-code show-code? :summarize-steps false}
+                          :settings {:show-code show-code? :summarize-steps false}
                           :iterations
                           (if separate? (mapv #(hash-map :forms [%]) forms) [{:forms forms}])})
 
@@ -7043,7 +7043,7 @@ h = 8"
                 (assoc-in [2 :activity :rows 1 :state] "cancelled"))
 
             painted
-            (entries settled {:settings {:show-python-code false} :detail-expansions expanded})
+            (entries settled {:settings {:show-code false} :detail-expansions expanded})
 
             settled-header
             (first (bands painted))
@@ -7124,7 +7124,7 @@ h = 8"
                                                               trace
                                                               80
                                                               {:show-iterations true
-                                                               :show-python-code shown?}
+                                                               :show-code shown?}
                                                               nil
                                                               false
                                                               opts)))]
@@ -8623,7 +8623,7 @@ h = 8"
                 [false true]]
 
           (let [entries
-                (render* {:show-python-code shown?} live? {})
+                (render* {:show-code shown?} live? {})
 
                 text
                 (str/join "\n" (map :line entries))]

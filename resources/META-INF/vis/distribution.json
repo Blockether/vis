@@ -1,0 +1,7 @@
+{
+  "runtime": "python",
+  "legacy_runtime_settings": {
+    "group": "python",
+    "root_alias_key": "python_name"
+  }
+}

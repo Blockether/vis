@@ -2,7 +2,6 @@
   "Vis #185 and #383: nested config reaches sandbox, extension and CLI TLS handshakes."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
-            [com.blockether.vis.contract.config :as contract]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as pyx]
@@ -81,13 +80,10 @@
                   (pem "CERTIFICATE" (.getEncoded signed)))))))))
 
 (defdescribe
-  tls-config-contract-test
-  (it "tls config contract"
-      (doseq [value [true false]]
-        (expect (contract/definition-valid? "python" {"tls_strict" value})))
+  tls-config-value-test
+  (it "checks the runtime-owned TLS setting after configuration merge"
       (doseq [value [nil "false" 0 [] {}]]
-        (expect (not (contract/definition-valid? "python" {"tls_strict" value})))
-        (with-redefs [config/load-config-raw (constantly {"python" {"tls_strict" value}})]
+        (with-redefs [config/load-config-raw (constantly {"runtime_settings" {"python" {"tls_strict" value}}})]
           (expect (re-find #"python.tls_strict"
                            (try (python-runtime/tls-strict?)
                                 "no error"
@@ -95,15 +91,15 @@
       (doseq [[global project expected] [[{} {} true] [{"tls_strict" false} {} false]
                                          [{"tls_strict" false} {"tls_strict" true} true]
                                          [{"tls_strict" true} {"tls_strict" false} false]]]
-        (with-redefs [config/load-global-yaml-config-raw (constantly {"python" global})
+        (with-redefs [config/load-global-yaml-config-raw (constantly {"runtime_settings" {"python" global}})
                       config/load-global-config-raw (constantly nil)
-                      config/load-project-root-config-raw (constantly {"python" project})
+                      config/load-project-root-config-raw (constantly {"runtime_settings" {"python" project}})
                       config/load-project-config-raw (constantly nil)]
 
           (config/invalidate-config-cache!)
           (try (expect (= expected (python-runtime/tls-strict?)))
                (when (or (seq global) (seq project))
-                 (expect (= expected (get-in (config/load-config false) [:python :tls-strict]))))
+                 (expect (= expected (get-in (config/load-config false) [:runtime-settings "python" "tls_strict"]))))
                (finally (config/invalidate-config-cache!)))))))
 
 (defdescribe
@@ -125,9 +121,9 @@
           (pr-str (.getCanonicalPath directory))]
 
       (try (certificates! directory)
-           ;; tls-config-contract-test proves that an empty config is strict.
+           ;; tls-config-value-test proves that an empty config is strict.
            (doseq [strict [true false]]
-             (with-redefs [config/load-config-raw (constantly {"python" {"tls_strict" strict}})]
+             (with-redefs [config/load-config-raw (constantly {"runtime_settings" {"python" {"tls_strict" strict}}})]
                (let [made (env/create-python-context {}
                                                      (constantly [project])
                                                      {:worker? true
@@ -193,7 +189,7 @@
         (try (certificates! directory)
              (doseq [strict [false true nil]]
                (with-redefs [config/load-config-raw
-                             (constantly (if (nil? strict) {} {"python" {"tls_strict" strict}}))]
+                             (constantly (if (nil? strict) {} {"runtime_settings" {"python" {"tls_strict" strict}}}))]
                  (let [ctx (tpc/cli-context {:network? false
                                              :env {"VIS_PYTHON_TLS_STRICT" "false"}})]
                    (try (let [{:keys [stdout error]} (with-redefs

@@ -53,7 +53,7 @@ import {
 import {
   formCodeLanguage,
   isRuntimeCodeBlock,
-  usePythonCodeShown,
+  useCodeShown,
   useStepsSummarized,
   useZenMode,
 } from '../lib/transcript-display';
@@ -3644,7 +3644,7 @@ export const IterationTrace = memo(function IterationTrace({
 }) {
   // Each display switch changes every mounted trace. Deferred, the switch shows its new state
   // first, and the traces render in an interruptible background pass.
-  const preferredCode = usePythonCodeShown();
+  const preferredCode = useCodeShown();
   const showCode = useDeferredValue(codeOverride ?? preferredCode);
   const summarize = useDeferredValue(useStepsSummarized());
   const [liveViews, appViews] = useMemo(() => splitAppViews(sessionViews), [sessionViews]);

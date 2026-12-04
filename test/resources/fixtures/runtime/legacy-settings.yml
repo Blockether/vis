@@ -1,0 +1,22 @@
+python:
+  tls_strict: false
+  index_url: https://registry.example.org/simple
+runtime_settings:
+  python:
+    index_url: https://registry.example.org/new
+  local-runtime:
+    external_option: [1, false]
+workspace:
+  filesystem:
+    - id: notes
+      path: /example/notes
+      python_name: notes_path
+      runtime_settings:
+        local-runtime:
+          root_alias: notes
+    - id: library
+      path: /example/library
+      python_name: legacy_path
+      runtime_settings:
+        python:
+          root_alias: library_path
