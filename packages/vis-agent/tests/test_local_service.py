@@ -41,6 +41,7 @@ _FAKE_GATEWAY = textwrap.dedent(
         starts.write(f"{os.getpid()}\\n")
     (Path(option["--db"]).parent / "properties").write_text(json.dumps(properties))
     leases = set()
+    readiness = 0
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -61,7 +62,12 @@ _FAKE_GATEWAY = textwrap.dedent(
             return False
 
         def do_GET(self):
-            if self.path == "/healthz":
+            global readiness
+            if self.path == "/readyz":
+                readiness += 1
+                if readiness == 1:
+                    return self.answer({"error": {"type": "gateway-starting"}}, 503)
+            if self.path in ("/healthz", "/readyz"):
                 secret = self.headers.get("X-Vis-Gateway-Secret")
                 return self.answer({"status": "ok", "pid": os.getpid(),
                                     "secret_match": secret == token,
@@ -69,6 +75,8 @@ _FAKE_GATEWAY = textwrap.dedent(
             if not self.authorized():
                 return
             if self.path == "/v1/capabilities":
+                if readiness < 2:
+                    return self.answer({"error": {"type": "store-starting"}}, 503)
                 return self.answer({"protocol": {"protocol": PROTOCOL,
                                                  "min_client": 1}})
             return self.answer({"status": "ok"})

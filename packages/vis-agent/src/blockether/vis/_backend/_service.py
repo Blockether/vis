@@ -367,7 +367,7 @@ def _start(
     deadline = time.monotonic() + startup_timeout
     while True:
         # The launcher can start the engine as a child, so the gateway names its PID.
-        health = _probe(url, token)
+        health = _probe(url, token, ready=True)
         pid = None if health is None else health.get("pid")
         if type(pid) is int:
             record["pid"] = pid
@@ -386,10 +386,10 @@ def _start(
         time.sleep(0.1)
 
 
-def _probe(url: str, token: str) -> dict[str, object] | None:
-    """Return the health of the gateway at `url` when it holds `token`, else None."""
+def _probe(url: str, token: str, *, ready: bool = False) -> dict[str, object] | None:
+    """Check the gateway's identity and, at startup, wait for its store."""
     request = urllib.request.Request(
-        url + "/healthz",
+        url + ("/readyz" if ready else "/healthz"),
         headers={
             "X-Vis-Gateway-Secret": token,
             # A probe must not make the engine repair its own registry.

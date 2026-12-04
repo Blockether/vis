@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler
 from itertools import count
 from pathlib import Path
 
+import httpx
 import pytest
 from blockether.vis import Client, errors
 from local_http import LocalHTTPServer
@@ -210,7 +211,8 @@ def real_client(transport, command, work, *, on_process=None):
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     token = work / "gateway-token"
-    token.write_text("sdk-fixture-token")
+    secret = "sdk-fixture-token"
+    token.write_text(secret)
     token.chmod(0o600)
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(
@@ -234,22 +236,35 @@ def real_client(transport, command, work, *, on_process=None):
             start_new_session=True,
         )
         try:
+            url = f"http://127.0.0.1:{port}"
             deadline = time.monotonic() + 180
-            while True:
-                assert process.poll() is None, "fixture gateway exited before binding"
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                        break
-                except OSError:
+            # The gateway listens before the store is ready to serve requests.
+            with httpx.Client(
+                base_url=url,
+                headers={"Authorization": f"Bearer {secret}"},
+                timeout=1,
+                trust_env=False,
+            ) as probe:
+                while True:
+                    assert process.poll() is None, (
+                        "fixture gateway exited before it was ready"
+                    )
+                    try:
+                        reply = probe.get("/readyz")
+                    except httpx.TransportError:
+                        pass
+                    else:
+                        if reply.status_code != 503:
+                            reply.raise_for_status()
+                            break
                     assert time.monotonic() < deadline, (
                         "fixture gateway startup timed out"
                     )
                     time.sleep(0.1)
-            url = f"http://127.0.0.1:{port}"
             with pytest.raises(errors.GatewayError) as unauthorized:
                 Client.gateway(url, token="not-the-fixture-token").connect()
             assert unauthorized.value.status == 401
-            with Client.gateway(url, token="sdk-fixture-token", timeout=60) as client:
+            with Client.gateway(url, token=secret, timeout=60) as client:
                 if on_process is not None:
                     on_process(process)
                 yield client
