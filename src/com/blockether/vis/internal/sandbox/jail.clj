@@ -109,15 +109,38 @@
     :closure "is closed to writes in this session: nothing here can change it"
     :operations #{"file-write"}}])
 
+(defn- compile-rule
+  [rule]
+  (try (.getPathMatcher (FileSystems/getDefault) (str "glob:" rule))
+       (catch Throwable _ nil)))
+
+;; Keep only compiled patterns, not file decisions. A live policy change selects a new key.
+(def ^:private rule-matcher
+  (util/bounded-memoize (fn [_policy rule] (compile-rule rule))
+                        256 1048576 (fn [[policy rule] _]
+                                      (+ (util/string-chars policy) (count (str rule))))))
+
+(def ^:private no-path-parts (make-array String 0))
+
+(defn- matches-ancestor?
+  [^PathMatcher matcher ^Path path]
+  (loop [ancestor path]
+    (cond (nil? ancestor) false
+          (.matches matcher ancestor) true
+          :else (recur (.getParent ancestor)))))
+
+(defn- rule-covers-path?
+  [policy rule ^Path path]
+  (when-let [matcher (rule-matcher policy rule)]
+    (matches-ancestor? matcher path)))
+
 (defn rule-covers?
   "True when `path` is the file that `rule` names or lies beneath it. Every ancestor is tested
    too, so a rule naming a directory covers the whole subtree and `**/.env` covers each file it
    matches, without a second spelling."
   [rule ^String path]
-  (when-let [^PathMatcher matcher (try (.getPathMatcher (FileSystems/getDefault) (str "glob:" rule))
-                                       (catch Throwable _ nil))]
-    (boolean (paths/nearest-ancestor #(.matches matcher ^Path %)
-                                     (Paths/get path (make-array String 0))))))
+  (when-let [matcher (rule-matcher nil rule)]
+    (matches-ancestor? matcher (Paths/get path ^"[Ljava.lang.String;" no-path-parts))))
 
 ;; Live subagent file grants, by session id: {:owner env-token :jail value :stale? bool}. Only a
 ;; session with a live environment has an entry; a new environment reads its grant from the store.
@@ -201,13 +224,15 @@
   [env operation path]
   (when-let [canonical (workspace/normalize-root path)]
     (let [policy (live-jail (:session-id env) (:process-jail (:security-policy env)))
+          operation (str operation)
+          path (Paths/get ^String canonical ^"[Ljava.lang.String;" no-path-parts)
           write-rules (:write-rules policy)
           limited? (or (:write-limited? policy) (seq write-rules))]
 
       (or (some (fn [{:keys [rules paths setting closure operations]}]
-                  (when (contains? operations (str operation))
-                    (when-let [rule (first (filter #(rule-covers? % canonical)
-                                                   (or (get policy rules) (get policy paths))))]
+                  (when (contains? operations operation)
+                    (when-let [rule (some #(when (rule-covers-path? policy % path) %)
+                                         (or (get policy rules) (get policy paths)))]
                       (str "Blocked by " setting
                            ": " rule
                            " " closure
@@ -215,11 +240,11 @@
                            " the rule."))))
                 deny-rule-settings)
           ;; A subagent file grant: only its write rules stay writable.
-          (when (and (= "file-write" (str operation))
+          (when (and (= "file-write" operation)
                      limited?
-                     (not (some-> (:session/scratch env)
-                                  (rule-covers? canonical)))
-                     (not-any? #(rule-covers? % canonical) write-rules))
+                     (not (when-let [scratch (:session/scratch env)]
+                            (rule-covers-path? policy scratch path)))
+                     (not-any? #(rule-covers-path? policy % path) write-rules))
             (grant-refusal write-rules))))))
 
 ;; ── Processes that outlive their gateway ───────────────────────────────────

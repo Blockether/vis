@@ -14,7 +14,9 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.sandbox.jail :as pj]
             [com.blockether.vis.internal.sandbox.policy :as security-policy])
-  (:import (java.lang ProcessHandle)))
+  (:import (java.lang ProcessHandle)
+           (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
 
 (defn- spawn-options
   "The options that `pj/spawn!` gives the runtime for `policy`, as an unconfined host.
@@ -955,3 +957,78 @@
                (expect (= :entered (run)))
                (expect (= [latest-policy] @entries)))
              (finally (pj/release-grants! sid owner))))))
+
+(defdescribe filesystem-rule-cache-test
+  (it "compiles each reached rule once and stops at the first deny"
+      (let [prefix (str "/cache-" (random-uuid))
+            bad (str prefix "/[")
+            winner (str prefix "/private*")
+            later (str prefix "/**")
+            path (str prefix "/private-data/child")
+            policy {:deny-read-rules [bad winner later]}
+            env {:security-policy {:process-jail policy}}
+            compiled (atom [])
+            compile-rule @#'pj/compile-rule]
+        (with-redefs [pj/compile-rule (fn [rule]
+                                       (swap! compiled conj rule)
+                                       (compile-rule rule))]
+          (dotimes [_ 3]
+            (expect (str/includes? (pj/deny-refusal env "file-write" path) winner)))
+          (expect (= [bad winner] @compiled))
+          (let [changed (assoc policy :deny-write-rules [later])]
+            (expect (str/includes? (pj/deny-refusal {:security-policy {:process-jail changed}}
+                                                   "file-write" path)
+                                   winner)))
+          (expect (= [bad winner bad winner] @compiled)))))
+  (it "uses live policy and checks canonical paths on every call"
+      (let [tmp (Files/createTempDirectory "vis-deny-" (make-array FileAttribute 0))
+            root (str (.toRealPath tmp (make-array java.nio.file.LinkOption 0)))
+            inside (io/file root "inside")
+            outside (io/file root "outside")
+            secret (io/file outside "secret")
+            public (io/file inside "public")
+            alias (io/file inside "alias")
+            sid (str (random-uuid))
+            owner (Object.)
+            initial {:write-rules [(str inside)]}
+            env {:session-id sid :security-policy {:process-jail initial}}]
+        (try
+          (.mkdir inside)
+          (.mkdir outside)
+          (spit secret "private")
+          (spit public "public")
+          (Files/createSymbolicLink (.toPath alias) (.toPath public) (make-array FileAttribute 0))
+          (pj/own-grants! sid owner)
+          (expect (nil? (pj/deny-refusal env "file-write" alias)))
+          (Files/delete (.toPath alias))
+          (Files/createSymbolicLink (.toPath alias) (.toPath secret) (make-array FileAttribute 0))
+          (dotimes [_ 2]
+            (expect (nil? (pj/deny-refusal env "file-write" (str inside "/new"))))
+            (expect (str/starts-with? (pj/deny-refusal env "file-write" secret) "Subagent file grant:"))
+            (expect (str/starts-with? (pj/deny-refusal env "file-write" alias) "Subagent file grant:")))
+          (pj/grant-jail! sid {:deny-read-rules [(str outside)]
+                               :write-rules [(str inside) (str outside)]})
+          (dotimes [_ 2]
+            (doseq [operation ["file-read" "file-write"]]
+              (expect (str/starts-with? (pj/deny-refusal env operation alias)
+                                        "Blocked by jail.filesystem.deny_read:"))))
+          (expect (nil? (pj/deny-refusal (assoc env :session-id (str (random-uuid))) "file-read" alias)))
+          (finally
+            (pj/release-grants! sid owner)
+            (doseq [f [alias secret public inside outside (.toFile tmp)]]
+              (io/delete-file f true))))))
+  (it "evicts old compiled rules when the cache fills"
+      (let [prefix (str "/cache-" (random-uuid) "/")
+            target (str prefix "first")
+            compiled (atom 0)
+            compile-rule @#'pj/compile-rule]
+        (with-redefs [pj/compile-rule (fn [rule]
+                                       (when (= target rule) (swap! compiled inc))
+                                       (compile-rule rule))]
+          (dotimes [_ 2]
+            (expect (pj/rule-covers? target target)))
+          (expect (= 1 @compiled))
+          (dotimes [i 256]
+            (pj/rule-covers? (str prefix i) target))
+          (expect (pj/rule-covers? target target))
+          (expect (= 2 @compiled))))))
