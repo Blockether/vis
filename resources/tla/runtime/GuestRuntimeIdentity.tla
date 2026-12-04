@@ -1,8 +1,13 @@
 ---- MODULE GuestRuntimeIdentity ----
-GuestIds == {"python", "babashka"}
+GuestA == "guest-a"
+GuestB == "guest-b"
+GuestIds == {GuestA, GuestB}
 
-\* The number stands for an immutable artifact revision, not a worker ID.
+\* The revision stands for an immutable artifact revision, not a worker ID.
 GuestPin(runtime, revision) == <<runtime, revision>>
-GuestFormat(runtime) == IF runtime = "python" THEN "vis-python" ELSE "vis-babashka-edn"
-OtherGuest(runtime) == IF runtime = "python" THEN "babashka" ELSE "python"
+GuestFormat(runtime) == IF runtime = GuestA THEN "format-a" ELSE "format-b"
+OtherGuest(runtime) == IF runtime = GuestA THEN GuestB ELSE GuestA
+DefaultGuest == GuestA
+AuditsPolicyOverRpc(runtime) == runtime = GuestA
+CapturesGuestError(runtime) == runtime = GuestA
 ====

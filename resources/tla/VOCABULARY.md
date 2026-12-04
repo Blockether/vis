@@ -19,7 +19,7 @@ this file. Each model states, in its header, the assumptions that another model 
 | `OwnerRecord` | Jail owner record: host PID + start time. | `sandbox/jail.clj:236-264,318-334` |
 | `PolicyProfile` | Capability profile of a jail (live-path Unix, copy-in Windows). | `visjail.h` |
 | `ManagedLaunch` | Spawn through `sandbox/jail.clj:711-743` (shell, PTY, MCP stdio, worker). | `sandbox/jail.clj` |
-| `RuntimeId` | Guest runtime of a session (python, babashka, javascript, typescript); immutable per session. | - |
+| `RuntimeId` | An open string that identifies the guest runtime. It cannot change during a session. | - |
 | `FormatId`, `FormatVersion` | Persistence format of one runtime; a reader accepts only known pairs. | - |
 | `TurnSlot` | Persisted turn identity for a checkpoint. Not `TurnRunKey`. | `session/checkpoint.clj:234-244` |
 | `SnapshotRevision` | One immutable, committed artifact set. Not `WorkerGeneration`. | `python/env.clj:2517-2551,2619-2635` |
@@ -27,6 +27,11 @@ this file. Each model states, in its header, the assumptions that another model 
 | `SnapshotRef` | Host pointer to a revision: live, or one `TurnSlot`. | `session/checkpoint.clj:234-244,287-293` |
 | `SnapshotPin` | Durable GC claim on a revision (restore, fork copy, active reader). | - |
 | `SessionEpoch` | Durable deletion fence of a session; a publish after it fails. Not `GrantEpoch`. | `gateway/state.clj:11148-11156` and `session/checkpoint.clj:186-192,213-224` |
+
+`GuestRuntimeIdentity` defines two abstract runtime slots, `GuestA` and `GuestB`.
+`DefaultGuest` selects slot A when the request omits a runtime ID.
+`AuditsPolicyOverRpc` and `CapturesGuestError` describe the capabilities of slot A.
+Each runtime repository binds its real ID in its own `resources/tla/host/`.
 
 ## Rules for each model
 - Files: `<Name>.tla`, `<Name>.cfg` (small, exhaustive), optional `<Name>.adversarial.cfg`, `mutants/<Name>_<guard>.tla`,
@@ -39,6 +44,5 @@ this file. Each model states, in its header, the assumptions that another model 
   from `everystate.lock`. A line is `<config> pass` or `<config> fail <Property>`. Use `--only <text>` for one model.
 - Directories: `jail/` (host side of the jail), `runtime/` (host side of the guest runtimes), `server/` (gateway),
   `contract/` (wire contract of `packages/vis-contract/`). Each runtime repository has the models of its guest side
-  in `resources/tla/`: `~/vis-python-runtime/resources/tla/` and `~/vis-runtime-babashka/resources/tla/`. The jail
-  library has its models in `~/vis-jail/specs/tla/`. Each repository has the same runner.
+  in `resources/tla/`. The jail library has its models in `~/vis-jail/specs/tla/`. Each repository has the same runner.
 - Text in these files is Simplified English (ASD-STE100).

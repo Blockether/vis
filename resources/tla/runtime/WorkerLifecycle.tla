@@ -26,11 +26,11 @@ NoKey == "none"
 Artifacts == {1, 2}
 HandOffProfiles == {"handoff", "handoff-runtime", "handoff-protocol", "handoff-environment"}
 HandOff == profile \in HandOffProfiles
-SandboxProfile == profile \in {"core", "core-babashka"}
+SandboxProfile == profile \in {"core", "core-guest-b"}
 \* The session has a fixed pin. A new catalog does not change it.
-RuntimeId(g) == IF profile = "core-babashka" \/ (g = 2 /\ profile = "handoff-runtime")
-                THEN "babashka" ELSE "python"
-ArtifactGeneration(g) == IF profile \in {"handoff", "core-babashka"} THEN g ELSE 1
+RuntimeId(g) == IF profile = "core-guest-b" \/ (g = 2 /\ profile = "handoff-runtime")
+                THEN GuestB ELSE GuestA
+ArtifactGeneration(g) == IF profile \in {"handoff", "core-guest-b"} THEN g ELSE 1
 ArtifactPin(g) == GuestPin(RuntimeId(g), ArtifactGeneration(g))
 SessionPin == ArtifactPin(1)
 Protocol(g) == IF profile = "handoff-protocol" THEN g ELSE 1
@@ -373,7 +373,7 @@ Prune(d) == /\ d \in keptDirs
                             selection, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
 
 \* PROPOSAL: activation can change the next request, not the live worker or jail.
-Activate == /\ (HandOff \/ profile = "core-babashka") /\ selection = 1
+Activate == /\ (HandOff \/ profile = "core-guest-b") /\ selection = 1
             /\ selection' = 2
             /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, retired, poolOn,
                             keptDirs, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
@@ -449,7 +449,7 @@ Next == \/ Idle \/ RegisterPolicy \/ LiftRetirement \/ ForgetPolicy \/ ForgetRet
         \/ ProbeReply \/ ProbeFinish \/ Activate \/ Collect \/ DrainPool \/ SnapshotKeys
         \/ StopDeadline \/ ReturnStop
 
-TypeOK == /\ profile \in ({"core", "core-babashka", "shared", "pool", "shutdown", "same-dir"} \cup HandOffProfiles)
+TypeOK == /\ profile \in ({"core", "core-guest-b", "shared", "pool", "shutdown", "same-dir"} \cup HandOffProfiles)
           /\ procs \in [WorkerGeneration -> [stage : Stage, owner : Owners,
                          key : WorkerIdentity \cup {NoKey}, dir : Dirs, artifact : Artifacts,
                          spare : BOOLEAN, pin : BOOLEAN, open : BOOLEAN, tempOpen : BOOLEAN, callback : BOOLEAN,

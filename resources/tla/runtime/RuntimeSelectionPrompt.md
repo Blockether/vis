@@ -1,6 +1,6 @@
 # RuntimeSelectionPrompt
 
-The historical Python-only check and the modern check pass at the tested bounds.
+The historical default-guest check and the modern check pass at the tested bounds.
 The current gateway reads `runtime_id`. The modern model also checks PROPOSAL
 rules that the current code does not enforce. Its thirteen fault cases fail as
 expected.
@@ -8,7 +8,7 @@ expected.
 ## Historical compatibility check
 
 `LegacyCreate` models an old gateway that does not read `runtime_id`. A raw
-request for Babashka can succeed and still create a Python session. The failure
+request for slot B can succeed and still create a default-guest session. The failure
 of `ExplicitLegacyChoice` shows why a client cannot use a successful response as
 proof of support. This check does not send an HTTP request to a real gateway.
 
@@ -18,9 +18,9 @@ Clojure paths start at `src/com/blockether/vis/internal/`.
 
 - **Capability.** `gateway/server/views.clj:487-496` advertises
   `session_runtime_selection`. The SDK checks this field before it sends a
-  non-Python create (`packages/vis-agent/src/blockether/vis/_backend/_routes.py:1424-1431,1445-1450,1541-1548`).
+  create for a guest other than the default (`packages/vis-agent/src/blockether/vis/_backend/_routes.py:1424-1431,1445-1450,1541-1548`).
 - **Create and retry.** `gateway/server/sessions.clj:181-185,229-258` defaults an
-  omitted ID to Python. `gateway/state.clj:8364-8368,8388-8391` checks availability
+  omitted ID to the default guest. `gateway/state.clj:8364-8368,8388-8391` checks availability
   and passes the ID to the store. `session/runtime.clj:51-67` refuses unknown or
   unavailable IDs. For one key in the process cache, `gateway/state.clj:8460-8463,8476-8493`
   keeps the first successful result and removes the cache entry if create fails.
@@ -28,15 +28,15 @@ Clojure paths start at `src/com/blockether/vis/internal/`.
   update cannot change it (`gateway/server/sessions.clj:763-772`).
 - **Boot and binding.** `gateway/server.clj:2453-2460` activates the catalog at
   start. `runtime/activation.clj:17-52,93-98` keeps one boot view per process.
-  Python is built in; the optional installed guest is Babashka. The session
+  The default guest is built in. Slot B represents an optional installed guest. The session
   environment binds the adapter and saves the digest for an optional package
   (`loop/environment.clj:540-550,630-632,885-889`). `session/runtime.clj:69-97`
   uses that adapter for prompt text, the tool and readiness checks.
 - **Prompt and tool.** `context/prompt.clj:372-376,681-726` gets the default
   core text and the turn's runtime section from the adapter. `loop/transcript.clj:2270-2285`
-  returns one tool: `py3` for Python (`runtime/python_surface.clj:52-66`) or `bb`
-  for Babashka (`runtime/babashka.clj:332-345`). `loop/iteration.clj:884-901,1145-1157`
-  checks the non-Python guest before it builds the provider request and accepts
+  returns one tool for the bound guest (`runtime/python_surface.clj:52-66`;
+  `runtime/babashka.clj:332-345`). `loop/iteration.clj:884-901,1145-1157`
+  checks a guest other than the default before it builds the provider request and accepts
   only the session's tool in the reply. The block uses the pinned adapter
   (`runtime/execution.clj:24-38`; `runtime/python.clj:23-26`).
 - **Child prompt.** `loop/iteration.clj:2460-2477` can use the parent hand-off
@@ -47,7 +47,7 @@ Clojure paths start at `src/com/blockether/vis/internal/`.
   the binding. It does not substitute a newer digest. `runtime/artifact.clj:49-78,95-125`
   claims exact bytes and keeps the optional package of a saved session. The
   session pin remains after deletion. `RuntimeActivation` covers the store rules.
-- **Direct run.** `gateway/server/turns.clj:231-258` refuses non-Python sessions
+- **Direct run.** `gateway/server/turns.clj:231-258` refuses sessions for guests other than the default
   on `/run`. `loop.clj:436-460` holds the session lock and uses the block executor;
   it does not call a model provider.
 
@@ -59,23 +59,22 @@ Clojure paths start at `src/com/blockether/vis/internal/`.
   identity across the two requests.
 - **Check worker readiness at send.** `Send` requires a ready worker at the
   modeled send step, also if the worker was lost after assembly. In the code,
-  `loop/iteration.clj:884-901,975-976` checks and sends in separate steps. Python
-  does not have that pre-send guest check. The model's guarantee is stronger.
+  `loop/iteration.clj:884-901,975-976` checks and sends in separate steps. The
+  default guest has no pre-send check. The model gives a stronger guarantee.
 - **Worker replacement.** `ReadyWorker` can recover a lost worker inside the
-  turn. The code need not recover and continue that turn. For a failed non-Python
-  block, `runtime/execution.clj:40-68` can retire the environment. The next lock
-  acquisition can rebuild it (`loop/environment.clj:2567-2591`) with the saved
+  turn. The code need not recover and continue that turn. For a failed block
+  from another guest, `runtime/execution.clj:40-68` can retire the environment.
+  The next lock acquisition can rebuild it (`loop/environment.clj:2567-2591`) with the saved
   binding, or fail. `WorkerLifecycle` and `SessionTurnRuntime` cover their own
-  recovery and turn rules. The trusted Python extension host is out of scope.
+  recovery and turn rules. The trusted extension host is out of scope.
 
 `InheritPrefix` and `BuildPrompt` use separate slots to check that no inherited
 runtime section reaches the provider with a new one. These slots do not model
 the code's prefix choice. `Reopen` takes artifact availability as an input; it
-does not model loss of a durable pin during normal collection. The two Python
-refs in `Catalog` are model inputs, not saved Python package digests. The
+does not model loss of a durable pin during normal collection. The two slot A
+refs in `Catalog` are model inputs, not saved package digests. The
 selection, worker and manifest checks use the same `GuestRuntimeIdentity` pins.
-The model
-also omits other prompt text, lock wait, block results and public list, detail
+The model also omits other prompt text, lock wait, block results and public list, detail
 and snapshot routes. The create cache does not promise replay across a process
 restart or expiry. Session deletion is outside these bounds.
 
@@ -88,8 +87,8 @@ EveryState standalone check, one worker, deadlock check on. Times are one
 local sample. Depth counts the initial state. Failure counts are search prefixes.
 The historical check has one legacy gateway, one key and one turn. The small
 modern check has one gateway, one key and one turn. The adversarial check covers
-legacy and modern endpoints, up to two turns, Python at two digests and Babashka
-at one digest. A new boot catalog can omit Babashka and advance Python's digest.
+legacy and modern endpoints, up to two turns, slot A at two digests and slot B
+at one digest. A new boot catalog can omit slot B and advance the slot A digest.
 Worker loss and recovery can repeat without changing the saved session binding.
 One inherited prefix, one pre-create route change and one post-create reopen are
 in scope. The small modern check can change route between two modern gateways.
@@ -114,9 +113,9 @@ deadlock. These cases show the following traces:
   while recovery is still pending.
 - `CarryInheritedRuntime`: carry a parent section and write the child's own
   section, then send both.
-- `StaleProbe`: probe the initial gateway, change route, then admit a non-Python
-  create using the initial gateway's receipt.
-- `ReopenLatest`: save a Python v1 ref, select v2 and replace the gateway after
+- `StaleProbe`: probe the initial gateway, change route, then admit a create
+  for another guest using the initial gateway's receipt.
+- `ReopenLatest`: save a slot A v1 ref, select v2 and replace the gateway after
   v1 is unavailable, then wrongly reopen on v2 instead of reporting refusal.
 
 The cases below are in `faults/`.
@@ -131,7 +130,7 @@ The cases below are in `faults/`.
 | `DuplicateSection` | FAIL `OneRuntimeSection` | 891 / 3,249 | 6 | 8.59 |
 | `LatestRecovery` | FAIL `WorkerMatches` | 10,730 / 59,807 | 10 | 154.76 |
 | `BootFallback` | FAIL `WorkerMatches` | 213 / 594 | 4 | 4.08 |
-| `RunOtherRuntime` | FAIL `RunIsPythonOnly` | 142 / 366 | 4 | 2.36 |
+| `RunOtherRuntime` | FAIL `RunIsDefaultGuestOnly` | 142 / 366 | 4 | 2.36 |
 | `SendWithoutWorker` | FAIL `ProviderHasWorker` | 3,621 / 17,134 | 8 | 42.55 |
 | `CarryInheritedRuntime` | FAIL `NoInheritedRuntime` | 3,629 / 17,190 | 8 | 47.10 |
 | `StaleProbe` | FAIL `CapabilityFromReceiver` | 128 / 331 | 4 | 2.46 |

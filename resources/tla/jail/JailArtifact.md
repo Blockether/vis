@@ -114,7 +114,7 @@ The current spawn does not check policy receipts.
 
 Run `bin/check-tla --only JailArtifact` from Vis. No product test was run.
 
-### Current CPython store
+### Current runtime library store
 
 `JailArtifact.cfg` passes exhaustively (13,428 distinct states). It checks
 `BaselineTypeOK`, `OneProvisioner`, `NoJvmOverlap`, `ResolvedColdFileExists`,

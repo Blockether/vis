@@ -36,13 +36,13 @@ Line numbers below refer to `src/com/blockether/vis/internal/python/worker.clj`.
 
 1. **Keep the key through teardown (today).** `BeginKeyStop` acquires the key. Retirement records its mark and keeps the slot during diagnostics; `EndRetireDiagnostic` then removes the slot. Ordinary stop removes the slot at once. `CaptureStopTree` and `CloseStoppedPeer` run with the key held. `FinishKeyStop` represents the return of `stop-state!` and releases it. `ProcessExit` can run before or after that return; it does not release the key. An exit callback can run only after the key is free. A snapshot stop stays in `stopKeys` until its stop attempt returns, even if its process exits first. `SnapshotKeyGone` covers a key that another stop has already removed (`python/worker.clj:978–1014,1233–1242,1474–1485,1590–1600,1641–1654`).
 2. **Pin the selected artifact before spawn (PROPOSAL).** `CaptureSelection` reads the current selection and acquires its pin in the same store operation. After activation, `Collect` must still respect that pin while a start looks for a spare or waits to spawn. `StartDirect` transfers the pin to the new generation in one step. A spare already owns a process pin; the request keeps its own pin until publication or failure, so it can still take the fresh-start path if the wait times out. `NoDemandPin` removes only the collection guard for demand pins; `NoPins` removes only the guard for process pins. The model assumes an atomic store operation; it does not prove a specific installer or collector implements it.
-3. **Check spare compatibility (PROPOSAL).** At a spare claim, compare the runtime and artifact pin, the snapshot format, the protocol, the role, the environment and the process-wide `JailGeneration`. The `handoff` profile changes only the artifact revision. `handoff-runtime` switches from Python to Babashka and changes the format with it. The two other profiles change only protocol or environment. Role and canonical directory mismatch use the existing `NoSpareRole` and `NoSpareDir` checks. Jail generation is fixed during one gateway process, so it does not vary in these profiles. An old spare can still be spawning or closing its temporary namespace during activation. Prune can remove a pool entry, not revoke a spare already claimed by a compatible request. A mismatch falls back to fresh start; the stale pool entry can remain until prune.
+3. **Check spare compatibility (PROPOSAL).** At a spare claim, compare the runtime and artifact pin, the snapshot format, the protocol, the role, the environment and the process-wide `JailGeneration`. The `handoff` profile changes only the artifact revision. `handoff-runtime` switches from slot A to slot B and changes the format with it. The two other profiles change only protocol or environment. Role and canonical directory mismatch use the existing `NoSpareRole` and `NoSpareDir` checks. Jail generation is fixed during one gateway process, so it does not vary in these profiles. An old spare can still be spawning or closing its temporary namespace during activation. Prune can remove a pool entry, not revoke a spare already claimed by a compatible request. A mismatch falls back to fresh start; the stale pool entry can remain until prune.
 
-The `core-babashka` profile starts a sandbox worker with a Babashka pin. A new
+The `core-guest-b` profile starts a sandbox worker with a slot B pin. A new
 artifact can become active before start or replacement. The sandbox still uses
 the session pin. `SandboxUsesSessionPin` checks the installed worker. As in
 `core`, the jail policy is required and the sandbox does not claim a trusted
-spare. The spare comparison is a separate proposal, not a Babashka pool test.
+spare. The spare comparison is a separate proposal, not a pool test for slot B.
 
 ## Bounds and assumptions
 
@@ -58,7 +58,7 @@ spare. The spare comparison is a separate proposal, not a Babashka pool test.
 |---|---|---:|
 | `WorkerLifecycle.cfg` | PASS, exhaustive | 5,439,960 |
 | `WorkerLifecycle.adversarial.cfg` | PASS, exhaustive | 943,609 |
-| `WorkerLifecycle.babashka.cfg` | PASS, exhaustive | 10,180,843 |
+| `WorkerLifecycle.guest-b.cfg` | PASS, exhaustive | 10,180,843 |
 
 | Mutant | Expected invariant failure |
 |---|---|

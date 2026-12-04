@@ -7,7 +7,7 @@ EXTENDS Naturals, FiniteSets
 \* JailEgress owns how the provider uses an admitted network policy.
 VARIABLES b, s
 
-\* Current CPython acquisition. Two cold callers share a JVM. A third
+\* Current runtime library acquisition. Two cold callers share a JVM. A third
 \* caller has its own monitor and shares only the store's OS lock.
 Callers == {"a", "b", "external"}
 Jvm(w) == IF w = "external" THEN 2 ELSE 1

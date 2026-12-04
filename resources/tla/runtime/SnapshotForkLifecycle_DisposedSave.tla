@@ -3,7 +3,7 @@ VARIABLES phase, disposed, publishedDisposed
 vars == <<phase, disposed, publishedDisposed>>
 
 \* session/checkpoint.clj:226-249. The catalog lock covers capture through
-\* publication. The owner and terminal gate stay current. The Python disposal
+\* publication. The owner and terminal gate stay current. The context disposal
 \* lock covers CheckLive through Commit, but not Stage or Refuse
 \* (python/env.clj:1607-1608,2627-2630).
 Init == /\ phase = "admitted" /\ disposed = FALSE /\ publishedDisposed = FALSE

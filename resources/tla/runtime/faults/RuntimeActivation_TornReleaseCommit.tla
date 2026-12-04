@@ -33,7 +33,7 @@ BundleSurvivesInterrupt == b.pc = "stopped" => b.record \in BundleRecords
 ReaderSeesWholeSelection == b.read.selected # "none" => b.read \in BundleRecords
 OnlyCompleteBundleSelected == b.record.selected = "new" => b.staged = "complete"
 
-\* One aged Python cache tree that the sweeper may consider.
+\* One aged runtime cache tree that the sweeper may consider.
 CacheInit == /\ a = "unused"
              /\ b = [mode |-> "cache", reader |-> "idle", claimed |-> FALSE,
                        tree |-> TRUE, judged |-> FALSE]
@@ -42,21 +42,21 @@ ReaderHoldsStore == b.reader \in {"resolved", "claim-done"}
 \* covers resolution and the required claim, not the public return.
 \* A failed claim returns no path. After a successful claim, the sweeper
 \* cannot remove this tree, so the model can release the lock at return.
-ResolvePython(sharedLock) == /\ b.tree /\ b.reader = "idle" /\ sharedLock
+ResolveLibrary(sharedLock) == /\ b.tree /\ b.reader = "idle" /\ sharedLock
                              /\ b' = [b EXCEPT !.reader = "resolved"]
-ClaimPython(ok, required) == /\ b.reader = "resolved"
+ClaimLibrary(ok, required) == /\ b.reader = "resolved"
                              /\ b' = [b EXCEPT !.reader = IF (ok /\ b.tree) \/ ~required
                                                         THEN "claim-done" ELSE "refused",
                                                !.claimed = ok /\ b.tree]
-ReturnPython == /\ b.reader = "claim-done"
+ReturnLibrary == /\ b.reader = "claim-done"
                 /\ b' = [b EXCEPT !.reader = IF b.tree THEN "returned" ELSE "missing"]
 \* foundation/housekeeping.clj:372-411,695-717. Judgment holds the store
 \* lock through removal. A live process claim is not eligible.
-JudgePython(sharedLock) == /\ b.tree /\ ~b.judged /\ ~b.claimed /\ sharedLock
+JudgeLibrary(sharedLock) == /\ b.tree /\ ~b.judged /\ ~b.claimed /\ sharedLock
                            /\ b' = [b EXCEPT !.judged = TRUE]
-RemovePython == /\ b.tree /\ b.judged /\ b' = [b EXCEPT !.tree = FALSE]
-CacheNext == (ResolvePython(~b.judged) \/ (\E ok \in BOOLEAN : ClaimPython(ok, TRUE)) \/ ReturnPython
-             \/ JudgePython(~ReaderHoldsStore) \/ RemovePython \/ UNCHANGED b) /\ UNCHANGED a
+RemoveLibrary == /\ b.tree /\ b.judged /\ b' = [b EXCEPT !.tree = FALSE]
+CacheNext == (ResolveLibrary(~b.judged) \/ (\E ok \in BOOLEAN : ClaimLibrary(ok, TRUE)) \/ ReturnLibrary
+             \/ JudgeLibrary(~ReaderHoldsStore) \/ RemoveLibrary \/ UNCHANGED b) /\ UNCHANGED a
 CacheTypeOK == /\ b.mode = "cache"
                /\ b.reader \in {"idle", "resolved", "claim-done", "returned", "missing", "refused"}
                /\ {b.claimed, b.judged, b.tree} \subseteq BOOLEAN
@@ -69,19 +69,19 @@ CacheReturnExists == /\ b.reader # "missing"
 NoneRef == <<"none", "none">>
 Digests == RuntimeIds \X {"v1", "v2"}
 Refs == Digests \cup {NoneRef}
-Python1 == <<"python", "v1">>
+GuestARevision1 == <<"guest-a", "v1">>
 IntentSteps == {"idle", "downloaded", "checked", "published", "success", "failure"}
 HostSteps == {"off", "loading", "serving", "dead", "reaped"}
 NoIntent == [pc |-> "idle", target |-> NoneRef, valid |-> FALSE]
 ProposalInit ==
     /\ b = "unused"
-    /\ a = [store |-> {Python1}, verified |-> {Python1},
-             selected |-> [r \in RuntimeIds |-> IF r = "python" THEN Python1 ELSE NoneRef],
+    /\ a = [store |-> {GuestARevision1}, verified |-> {GuestARevision1},
+             selected |-> [r \in RuntimeIds |-> IF r = "guest-a" THEN GuestARevision1 ELSE NoneRef],
              backup |-> [r \in RuntimeIds |-> NoneRef],
              intents |-> [i \in Installers |-> NoIntent],
              host |-> [h \in Hosts |-> IF h = "old" THEN "serving" ELSE "off"],
-             pin |-> [h \in Hosts |-> IF h = "old" THEN Python1 ELSE NoneRef],
-             first |-> [h \in Hosts |-> IF h = "old" THEN Python1 ELSE NoneRef],
+             pin |-> [h \in Hosts |-> IF h = "old" THEN GuestARevision1 ELSE NoneRef],
+             first |-> [h \in Hosts |-> IF h = "old" THEN GuestARevision1 ELSE NoneRef],
              gc |-> NoneRef]
 ProposalTypeOK ==
     /\ a.store \subseteq Digests /\ a.verified \subseteq Digests
@@ -191,7 +191,7 @@ LiveClaim == \A h \in Hosts : a.host[h] \in {"loading", "serving"} => a.pin[h] #
 \* recovery. This slice checks what a release commit must hold atomically.
 Releases == {"old", "new"}
 BundleKinds == {"engine", "stamp", "sidecar", "launcher", "jail"}
-GuestKinds(g) == IF g = "old" THEN {"python"} ELSE {"python", "babashka"}
+GuestKinds(g) == IF g = "old" THEN {"guest-a"} ELSE {"guest-a", "guest-b"}
 ReleaseFiles(g) == (BundleKinds \cup GuestKinds(g)) \X {g}
 AllReleaseFiles == UNION {ReleaseFiles(g) : g \in Releases}
 NoRelease == [generation |-> "none", files |-> {}]
@@ -233,7 +233,7 @@ ClaimRelease(h, wholeCatalog) ==
     /\ h \notin a.used
     /\ a' = [a EXCEPT !.used = @ \cup {h},
                       !.pin[h] = IF wholeCatalog THEN m ELSE
-                                    [m EXCEPT !.files = @ \ {<<"babashka", m.generation>>}]]
+                                    [m EXCEPT !.files = @ \ {<<"guest-b", m.generation>>}]]
 ReleaseHostStops(h) == /\ a.pin[h] # NoRelease
                        /\ a' = [a EXCEPT !.pin[h] = NoRelease]
 ReleasePinned(f) == \E h \in ReleaseHosts : f \in a.pin[h].files

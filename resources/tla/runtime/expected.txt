@@ -31,7 +31,7 @@ RuntimeActivation.cache.cfg pass
 RuntimeSelectionPrompt.adversarial.cfg pass
 RuntimeSelectionPrompt.cfg pass
 SandboxGrantEpoch.adversarial.cfg pass
-SandboxGrantEpoch.babashka.cfg pass
+SandboxGrantEpoch.no-audit-rpc.cfg pass
 SandboxGrantEpoch.cfg pass
 SandboxPersistence.adversarial.cfg pass
 SandboxPersistence.cfg pass
@@ -44,7 +44,7 @@ SnapshotForkLifecycle.adversarial.cfg pass
 SnapshotForkLifecycle.cfg pass
 SnapshotForkLifecycle_PruneWait.cfg pass
 WorkerLifecycle.adversarial.cfg pass
-WorkerLifecycle.babashka.cfg pass
+WorkerLifecycle.guest-b.cfg pass
 WorkerLifecycle.cfg pass
 mutants/BlockExecution_ClearAnyTag.cfg fail NoOldClear
 mutants/BlockExecution_FutureOnly.cfg fail NoFalseUnwind
@@ -141,13 +141,13 @@ faults/RuntimeSelectionPrompt_NoIdempotency.cfg fail OneSessionRuntime
 faults/RuntimeSelectionPrompt_NoNegotiation.cfg fail SupportedSelection
 faults/RuntimeSelectionPrompt_ReopenLatest.cfg fail ReopenExactOrRefuse
 faults/RuntimeSelectionPrompt_RequestReadback.cfg fail ReplyMatchesSession
-faults/RuntimeSelectionPrompt_RunOtherRuntime.cfg fail RunIsPythonOnly
+faults/RuntimeSelectionPrompt_RunOtherRuntime.cfg fail RunIsDefaultGuestOnly
 faults/RuntimeSelectionPrompt_SendWithoutWorker.cfg fail ProviderHasWorker
 faults/RuntimeSelectionPrompt_StaleProbe.cfg fail CapabilityFromReceiver
 mutants/SandboxGrantEpoch_AckBySession.cfg fail OnlyCurrentGrantCanAck
 mutants/SandboxGrantEpoch_NoAdmissionCheck.cfg fail FreshEntryAfterAckAndAudit
 mutants/SandboxGrantEpoch_ReleaseBySession.cfg fail OnlyOwnerCanRelease
-mutants/SandboxGrantEpoch_StaleBabashkaAdmission.cfg fail CurrentGrantAtEntry
+mutants/SandboxGrantEpoch_StaleNoAuditRpcAdmission.cfg fail CurrentGrantAtEntry
 faults/SandboxPersistence_NoBudgetNotice.cfg fail NoSilentBudgetLoss
 faults/SandboxPersistence_NoRefusalReceipt.cfg fail RefusalNamesRetainedRevision
 faults/SandboxPersistence_UnpinnedRestore.cfg fail NoMixedRestore

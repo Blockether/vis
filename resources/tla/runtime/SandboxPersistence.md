@@ -17,7 +17,7 @@ Paths below are relative to `src/com/blockether/vis/internal/`.
 | `ReadSource`, `RestoreAndReport` | `session/checkpoint.clj:287-293`; `python/env.clj:2802-2823,2885-2918` materializes one revision under the snapshot lock and records restore failures. If the catalog selects no revision, it can read the legacy format instead. |
 | `StartIndependentRead`, `CommitRefs` | Materialize the old revision before the writer starts. The writer holds the same lock from capture through commit (`session/checkpoint.clj:213-249,287-293`). Guest replay can overlap that writer after the reader releases the lock (`python/env.clj:2891-2898`). An old pinned read is not a stale save. `NoOldName` checks the commit lineage for an ordinary restore; `NoMixedRestore` checks the pinned read. |
 | Discard and replacement | `loop/python_exec.clj` `execute-code` retires the context after a timeout, cancellation, or error without a completed guest reply. |
-| `GuestErrorCapture`, `PublishProposal` | `python/env.clj` `run-python-block` marks a completed guest error. `loop/python_exec.clj` `execute-code` requests a `partial` save. `session/checkpoint.clj` `publish!` checks the owner and selects verified state only while cancellation and disposal permit it. |
+| `GuestErrorCapture`, `PublishProposal` | `python/env.clj` marks a completed guest error. `loop/python_exec.clj` `execute-code` requests a `partial` save. `session/checkpoint.clj` `publish!` checks the owner and selects verified state only while cancellation and disposal permit it. |
 
 The legacy read uses the guest report's `:lost` entries to choose spill
 files. The current read restores spill files from the manifest before it
@@ -91,11 +91,9 @@ Run `bin/check-tla --only SandboxPersistence`.
 This contract uses the [shared persistence vocabulary](../VOCABULARY.md).
 
 Every production runtime must save named, source-defined helpers as files in its
-own language. Python saves Python source; Babashka saves Clojure source with the
-namespace and ordered definitions; JavaScript saves original JavaScript module
-source; TypeScript saves original TypeScript source and records compiler options
-and module resolution. A compiled artifact, VM image, or opaque blob is not a
-substitute for source. An explicitly selected ephemeral experiment can keep only
+own language. Save original module or namespace source, definition order, and
+any compiler options and module resolution needed for restore. A compiled
+artifact, VM image, or opaque blob is not a substitute for source. An explicitly selected ephemeral experiment can keep only
 live globals. It is not a production Runtime implementation and does not claim
 restart, checkpoint, or fork support.
 
@@ -105,7 +103,7 @@ restart, checkpoint, or fork support.
 | `SnapshotRevision` | Immutable identity of a `SnapshotManifest`, distinct from a process generation. A published empty inventory is a new revision and never falls back to older names. |
 | Binding inventory | Bounded list of names, kind (helper, import, variable), support or omission status, artifact references, dependencies, and import/module records. A complete inventory or tombstones suppress obsolete bindings. |
 | Source artifact | Managed relative path, language, encoding, byte length, digest, and source range where applicable. A committed helper must reference verified native source. Keep original source even when a compiler also emits code. |
-| Value artifact | Adapter-owned opaque data, with codec ID and version, byte length, and digest. No Python pickle, suffix, spill policy, or delta encoding appears in the shared contract. |
+| Value artifact | Adapter-owned opaque data, with codec ID and version, byte length, and digest. No adapter-specific serialization, suffix, spill policy, or delta encoding appears in the shared contract. |
 
 A compatible adapter restores supported helpers as callable and readable at their
 original source, marks them restored, and reports unsupported captures, aliases,
@@ -138,8 +136,8 @@ source text and secrets. Decode opaque data only in the selected runtime sandbox
    or explicitly says none. Distinguish save status from block status.
 3. Timeout, host failure, and unconfirmed unwind cannot publish. Cancellation
    that wins the publication lock prevents publication.
-   The Python adapter can keep state from a guest error after it receives the
-   completed guest reply. The worker stays live, and a verified save reports
+   An adapter with `CapturesGuestError` can keep state after it receives the
+   completed guest error reply. The worker stays live, and a verified save reports
    `partial` without changing the block error. Failure to save a settled block
    leaves its live state in the worker, not in the published revision. The strict
    profile does not save guest errors. Before the next permitted save, remove
@@ -175,12 +173,12 @@ handoff does not imply runtime state inheritance.
 
 ### Checks before adapter adoption
 
-Use the same conformance cases for Python, Babashka, JavaScript and TypeScript:
+Use the same conformance cases for each runtime:
 original helper source and cold restart; correct redefinition and empty/deleted
 state; partial restore and missing dependency; timeout followed by a successful
 save; runtime/format mismatch and byte/digest errors; receipt loss around commit;
 turn fork and fork of a fork; prune, pins, restart, and DELETE versus publication.
-Add boundary fault injection to Lazytest for the Python findings, using temp paths
+Add boundary fault injection to Lazytest for the host-side findings, using temp paths
 and promises at the actual file or checkpoint boundaries. None of the new fault
 injection, native-image, adapter, or multi-gateway tests were run in this task.
 
@@ -193,13 +191,14 @@ runs and new invocations in the same worker. They also vary expected ref,
 deletion, candidate validation, outcome, and restore fault. `StopBeforePublish`
 and `StopBeforeDelivery` cover the two sides of the host transaction.
 `RecoverWorker` and `NextInvocation` cover the next save after a discarded
-invocation. `GuestErrorCapture` accepts a completed Python guest reply only.
+invocation. `GuestErrorCapture` requires a completed guest reply and
+`CapturesGuestError`.
 `RaceOwner` can replace the worker generation after capture. `CancelAfterStage`
 checks cancellation between capture and the catalog write, as does
 `when-live!` in `loop/python_exec.clj`. `SettledErrorIsPartial` checks that the
 receipt names the new revision and reports `partial`. `PublishCancelledError`
 removes only the final cancellation check. `PublishUnsettledError` accepts a
-Python error without a completed guest reply. Both fail `OwnerAndTimeoutFence`.
+guest error without a completed reply. Both fail `OwnerAndTimeoutFence`.
 `ReplacePinned` and `CollectProposal` advance refs and collect while a reader is
 pinned. The model records known-name reasons separately from the whole-checkpoint
 error. A missing native source file cannot commit. Format and artifact faults
@@ -208,8 +207,8 @@ ordering are assumptions to discharge in the implementation. The model does not
 establish file-system durability, repeat retries, or fork-destination readiness;
 the latter is a gate on `SnapshotForkLifecycle`, not implied by the pass here.
 
-`SandboxPersistence.manifest.cfg` runs these cases for Python (`vis-python`,
-version 1) and Babashka (`vis-babashka-edn`, version 1). The artifact pin and
+`SandboxPersistence.manifest.cfg` runs these cases for slot A (`format-a`,
+version 1) and slot B (`format-b`, version 1). The artifact pin and
 snapshot revision are independent. `ReadProposal` refuses a different artifact
 pin even if the manifest format matches. It also checks the runtime, format
 and format version before it returns any saved names. The artifact check

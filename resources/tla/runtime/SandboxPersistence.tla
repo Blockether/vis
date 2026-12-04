@@ -243,7 +243,7 @@ InitProposal == /\ scenario \in Cases
 
 GuestError == scenario \in {"settledError", "unsettledError", "cancelledError", "staleError"}
 GuestReturned == scenario \in {"settledError", "cancelledError", "staleError"}
-GuestErrorCapture == GuestReturned /\ RuntimeId = "python"
+GuestErrorCapture == GuestReturned /\ CapturesGuestError(RuntimeId)
 DiscardOutcome == scenario \in {"timedOut", "cancelled", "error"}
                   \/ (GuestError /\ ~GuestErrorCapture)
 CanReuseAfterRecovery == DiscardOutcome \/ scenario = "cancelledError"
@@ -421,7 +421,7 @@ RestoreMatchesRuntime == p.phase \in {"restored", "done"} =>
                /\ m.RuntimeId = RuntimeId /\ m.FormatId = FormatId /\ m.FormatVersion = FormatVersion)
     /\ (p.reopenPin # p.sessionPin => p.restored = {} /\ p.reason = "artifact")
 OwnerAndTimeoutFence == ~p.badCommit
-SettledErrorIsPartial == (scenario = "settledError" /\ p.phase = "receipt" /\ RuntimeId = "python") =>
+SettledErrorIsPartial == (scenario = "settledError" /\ p.phase = "receipt" /\ CapturesGuestError(RuntimeId)) =>
                          p.liveRef = 2 /\ p.turnRef = 2 /\ p.receipt = Receipt("partial", 2)
 DeleteFence == p.deleted => p.liveRef = 0 /\ p.turnRef = 0
 RefsAreWhole == \A r \in {p.liveRef, p.turnRef} \ {0} :

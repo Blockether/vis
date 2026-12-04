@@ -30,8 +30,8 @@ InitFor(runtime) ==
     /\ entry = NoEntry
     /\ violations = [release |-> FALSE, ack |-> FALSE, failure |-> FALSE]
 
-Init == InitFor("python")
-InitBabashka == InitFor("babashka")
+Init == InitFor(GuestA)
+InitWithoutAuditRpc == InitFor(GuestB)
 
 Effective == IF g.live = None THEN env.saved ELSE g.live
 Busy == turn # "idle"
@@ -253,11 +253,11 @@ Acknowledge(matches) ==
 
 Ack == Acknowledge(block.captured = g.live)
 
-\* Capture the grant before entry in both runtimes. Only Python sends
-\* audit options over RPC (loop/python_exec.clj:885-915).
+\* Capture the grant before entry in both slots. If AuditsPolicyOverRpc holds,
+\* send audit options over RPC (loop/python_exec.clj:885-915).
 ReadAuditOptions ==
     /\ block.step = "auditOptions"
-    /\ block' = [block EXCEPT !.step = IF env.runtime = "python" THEN "auditPolicy" ELSE "enter",
+    /\ block' = [block EXCEPT !.step = IF AuditsPolicyOverRpc(env.runtime) THEN "auditPolicy" ELSE "enter",
                               !.options = g.live,
                               !.admitEpoch = g.live, !.admitOwner = g.owner]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
@@ -303,7 +303,7 @@ AuditReturns ==
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
 \* loop/python_exec.clj:920-927. This read is the point of admission.
-\* Target for runtime/execution.clj: also check Babashka at this point.
+\* Target for runtime/execution.clj: check the slot without audit RPC here too.
 CurrentGrant == block.admitOwner = env.cached /\ block.admitOwner = g.owner /\
                 block.admitEpoch = g.live /\ ~g.stale
 EnterIf(current) ==
@@ -372,7 +372,7 @@ FailedBuildKeepsGrantPending == ~violations.failure
 StableGrantAtEntry ==
     (entry.current # None /\ entry.current = entry.start) =>
         /\ entry.os = entry.current
-        /\ (env.runtime = "python" => entry.audit = entry.current)
+        /\ (AuditsPolicyOverRpc(env.runtime) => entry.audit = entry.current)
 
 CurrentGrantAtEntry == entry.grantCurrent /\ (entry.current # None => entry.os = entry.current)
 

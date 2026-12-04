@@ -4,5 +4,5 @@ EXTENDS SandboxPersistence
 MutantNext == /\ UNCHANGED <<scenario, LegacyVars>>
               /\ (CommonProposalNext \/ ReadProposal \/
                   PublishWith(Authority, ~p.cancelled /\ (EligibleOutcome \/
-                              (GuestError /\ RuntimeId = "python"))))
+                              (GuestError /\ CapturesGuestError(RuntimeId)))))
 ====

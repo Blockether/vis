@@ -1,8 +1,8 @@
 # SandboxGrantEpoch
 
-Python checks grant identity when it acknowledges a replacement and again
-after audit setup. The Babashka configuration checks the target shared
-admission rule. It does not require the Python audit RPC.
+The host checks grant identity when it acknowledges a replacement and again
+after audit setup for a runtime with `AuditsPolicyOverRpc`. The configuration
+without audit RPC checks the target shared admission rule.
 
 ## Code map and review changes
 
@@ -30,18 +30,18 @@ record. The final read rejects the old preparation and retries. The
 `FreshEntryAfterAckAndAudit`. A publication after admission does not change
 the fixed context of that invocation.
 
-For Babashka, `ReadAuditOptions` captures the owner and live epoch but does not
-send an audit RPC. The final gate requires the current owner and epoch and no
-pending refresh. `CurrentGrantAtEntry` checks these facts and the OS launch
-grant at entry. `StaleBabashkaAdmission` skips the final gate and lets a worker
+For a runtime without audit RPC, `ReadAuditOptions` captures the owner and live
+epoch but does not send an audit RPC. The final gate requires the current
+owner and epoch and no pending refresh. `CurrentGrantAtEntry` checks these facts and the OS launch
+grant at entry. `StaleNoAuditRpcAdmission` skips the final gate and lets a worker
 enter after a grant change.
 
 ## Bounds and results
 
 One session, two owner epochs, initial grant 0, and up to two changed grants.
-`ReleaseBySession` and the Babashka checks use one changed grant. The baseline
-and Babashka checks use two refresh attempts per invocation, two serial
-invocations, and one settings reload. Both blocks can run in one turn.
+`ReleaseBySession` and the cases without audit RPC use one changed grant.
+The baseline and the cases without audit RPC use two refresh attempts per
+invocation, two serial invocations, and one settings reload. Both blocks can run in one turn.
 Reload epochs and grant epochs are separate. The baseline uses weak fairness
 for in-flight block steps, not for submission, grants, reload or teardown.
 `BlockSettles` means return or failure under that assumption. It does not
@@ -52,14 +52,14 @@ effective grant only. It is not a latest-at-entry guarantee for every run.
 |---|---|---:|
 | `SandboxGrantEpoch.cfg` | PASS, exhaustive | 1,303,328 |
 | `SandboxGrantEpoch.adversarial.cfg` | PASS, exhaustive | 1,303,328 |
-| `SandboxGrantEpoch.babashka.cfg` | PASS, exhaustive | 65,403 |
+| `SandboxGrantEpoch.no-audit-rpc.cfg` | PASS, exhaustive | 65,403 |
 
 | Mutant | Expected invariant failure |
 |---|---|
 | `AckBySession` | `OnlyCurrentGrantCanAck` |
 | `NoAdmissionCheck` | `FreshEntryAfterAckAndAudit` |
 | `ReleaseBySession` | `OnlyOwnerCanRelease` |
-| `StaleBabashkaAdmission` | `CurrentGrantAtEntry` |
+| `StaleNoAuditRpcAdmission` | `CurrentGrantAtEntry` |
 
 `AckBySession` clears a newer pending grant. `ReleaseBySession` releases an
 entry held by the new owner. Run `bin/check-tla --only SandboxGrantEpoch`.

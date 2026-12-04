@@ -1,6 +1,6 @@
 # RuntimeActivation
 
-The current native bundle and Python cache checks pass. The proposal checks use a
+The current native bundle and runtime library cache checks pass. The proposal checks use a
 separate artifact-store protocol.
 
 ## Baseline and code map
@@ -15,13 +15,13 @@ Paths other than `bin/vis-agent` are relative to `src/com/blockether/vis/interna
   record (`:136-143`). `CaptureBundle` keeps both fields to check the complete
   record. The atomic rename gives the same selected ref to the launcher.
   An incomplete stage reports failure without changing the selected release.
-- `ResolvePython`, `ClaimPython`, `ReturnPython`: `python/runtime.clj:169-188`
+- `ResolveLibrary`, `ClaimLibrary`, `ReturnLibrary`: `python/runtime.clj:169-188`
   holds the runtime store lock during resolution or install and the required
   cache claim. The public function returns after it releases the lock.
   `paths.clj:465-509` defines the locks and fails a required claim if the shared
   file lock is unavailable. The claim stays active, so the modeled sweeper
   cannot remove this tree between lock release and return.
-- `JudgePython`, `RemovePython`: `foundation/housekeeping.clj:372-411,695-717`
+- `JudgeLibrary`, `RemoveLibrary`: `foundation/housekeeping.clj:372-411,695-717`
   holds the same store lock from the claim check through removal. The model
   starts with one old eligible directory and excludes the configured pin and
   newest version. It does not simulate path details or an actual process death.
@@ -57,8 +57,8 @@ trust keys, archive handling, or format migration. The separate release slice
 below checks a manifest with all these component types. The baseline does not cover bootstrap wrapper replacement or
 optional component removal. A proposal process has one modeled artifact claim;
 a real gateway must claim every artifact in its boot view that it can use.
-The trusted Python extension host is outside the guest selection. The owner
-must still specify whether guest Python may be uninstalled, the concurrent
+The trusted extension host is outside the guest selection. The owner
+must still specify whether the default guest may be uninstalled, the concurrent
 install conflict policy (last commit wins here), and the storage durability
 and cleanup policy.
 
@@ -70,9 +70,9 @@ repeated crashes or continued references. An idle state is permitted.
 ## PROPOSAL: release tuple and boot catalog
 
 `ReleaseInit` and `ReleaseNext` check the object that the release path must
-select as one unit. The manifest contains the engine, build stamp, Python
+select as one unit. The manifest contains the engine, build stamp, runtime library
 sidecar, launcher, jail and the full guest catalog. The older catalog contains
-Python; the newer one contains Python and Babashka. Each entry stands for one
+slot A; the newer one contains slots A and B. Each entry stands for one
 immutable ref with a release identity. A failed check or an interrupted updater
 drops only its staged intent. `CommitRelease` selects the complete manifest and
 retains the old one for rollback in the same step. `ClaimRelease` records that
@@ -81,7 +81,7 @@ not edit the captured view. `CollectFile` may remove a file only after all
 selected, rollback, staged and boot references are gone.
 
 The mutants check three boundaries: retain the old stamp in an otherwise new
-manifest; omit Babashka from a boot claim; collect a file referenced only by an
+manifest; omit slot B from a boot claim; collect a file referenced only by an
 old serving gateway. All three are proposal traces, not new source findings.
 The release check has no fairness. It assumes verified immutable publication
 and process-crash atomicity as in the artifact store, with one updater and two
@@ -114,7 +114,7 @@ reuse an identity after death. Rollback, uninstall and GC can repeat.
 | Inline release tuple proposal | PASS, exhaustive | 1,007 / 5,429 | 14 | 20.56 |
 
 Run `bin/check-tla --only RuntimeActivation` for the native and cache checks. For the small proposal,
-use the adversarial configuration with `RuntimeIds = {"python"}` and
+use the adversarial configuration with `RuntimeIds <- DefaultGuests` and
 `Installers = {i1}`. For the release tuple, use the baseline constants with
 `INIT ReleaseInit`, `NEXT ReleaseNext` and
 `INVARIANTS ReleaseTypeOK SelectedReleaseWhole BootCatalogWhole BootCatalogKept`.

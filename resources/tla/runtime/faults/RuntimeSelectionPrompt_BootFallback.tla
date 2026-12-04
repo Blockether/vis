@@ -4,45 +4,45 @@ CONSTANTS Gateways, TurnLimit
 VARIABLES b, s
 vars == <<b, s>>
 
-\* Historical check: a Python-only gateway did not read an extra runtime_id.
+\* Historical check: a gateway with only the default guest did not read an extra runtime_id.
 LegacyInit(req) ==
     /\ s = "unused"
     /\ b = [request |-> req, created |-> FALSE, retry |-> FALSE, turn |-> "idle",
              prompt |-> "none", tool |-> "none", run |-> "none"]
 BaselineInit == LegacyInit("omitted")
-RawLegacyInit == LegacyInit("babashka")
+RawLegacyInit == LegacyInit("guest-b")
 \* Current create and retry: gateway/server/sessions.clj:181-185,229-258 and gateway/state.clj:8444-8493.
 LegacyCreate == /\ ~b.created /\ b' = [b EXCEPT !.created = TRUE]
 LegacyRetry == /\ b.created /\ ~b.retry /\ b' = [b EXCEPT !.retry = TRUE]
-\* The legacy actions have one runtime. Current Python still uses py3:
+\* The legacy actions have one runtime and one tool:
 \* runtime/python_surface.clj:52-66; loop/transcript.clj:2270-2285.
 LegacyPrompt == /\ b.created /\ b.turn = "idle"
-                /\ b' = [b EXCEPT !.prompt = "python", !.turn = "prompt"]
+                /\ b' = [b EXCEPT !.prompt = "guest-a", !.turn = "prompt"]
 LegacyRequest == /\ b.turn = "prompt"
-                  /\ b' = [b EXCEPT !.tool = "py3", !.turn = "sent"]
+                  /\ b' = [b EXCEPT !.tool = "tool-a", !.turn = "sent"]
 LegacyFinish == /\ b.turn = "sent" /\ b' = [b EXCEPT !.turn = "done"]
-\* The current /run route is still Python only: gateway/server/turns.clj:231-258; loop.clj:436-460.
+\* The current /run route accepts only the default guest: gateway/server/turns.clj:231-258; loop.clj:436-460.
 LegacyRun == /\ b.created /\ b.turn \in {"idle", "done"}
-              /\ b' = [b EXCEPT !.run = "python"]
+              /\ b' = [b EXCEPT !.run = "guest-a"]
 BaselineNext == (LegacyCreate \/ LegacyRetry \/ LegacyPrompt \/ LegacyRequest \/ LegacyFinish
                 \/ LegacyRun \/ UNCHANGED b) /\ UNCHANGED s
-BaselineTypeOK == /\ b.request \in {"omitted", "babashka"}
+BaselineTypeOK == /\ b.request \in {"omitted", "guest-b"}
                   /\ {b.created, b.retry} \subseteq BOOLEAN
                   /\ b.turn \in {"idle", "prompt", "sent", "done"}
-                  /\ b.prompt \in {"none", "python"} /\ b.tool \in {"none", "py3"}
-                  /\ b.run \in {"none", "python"}
-PythonOnly == /\ (b.turn \in {"sent", "done"} => b.prompt = "python" /\ b.tool = "py3")
-              /\ (b.run # "none" => b.created /\ b.run = "python")
-ExplicitLegacyChoice == (b.created /\ b.request # "omitted") => b.request = "python"
+                  /\ b.prompt \in {"none", "guest-a"} /\ b.tool \in {"none", "tool-a"}
+                  /\ b.run \in {"none", "guest-a"}
+DefaultGuestOnly == /\ (b.turn \in {"sent", "done"} => b.prompt = "guest-a" /\ b.tool = "tool-a")
+              /\ (b.run # "none" => b.created /\ b.run = "guest-a")
+ExplicitLegacyChoice == (b.created /\ b.request # "omitted") => b.request = "guest-a"
 
 \* The modern check includes current code and PROPOSAL rules. Only optional
-\* packages such as Babashka have saved digests. The two Python refs are model inputs.
-Py1 == <<"python", "v1">>
-Py2 == <<"python", "v2">>
-Bb1 == <<"babashka", "v1">>
+\* packages have saved digests. The two slot A refs are model inputs.
+GuestARevision1 == <<"guest-a", "v1">>
+GuestARevision2 == <<"guest-a", "v2">>
+GuestBRevision1 == <<"guest-b", "v1">>
 NoneRef == <<"none", "none">>
-Refs == {NoneRef, Py1, Py2, Bb1}
-RuntimeIds == {"python", "babashka"}
+Refs == {NoneRef, GuestARevision1, GuestARevision2, GuestBRevision1}
+RuntimeIds == {"guest-a", "guest-b"}
 Requests == RuntimeIds \cup {"omitted", "unsupported"}
 TurnSteps == {"idle", "boot", "ready", "sent", "lost", "error"}
 ReplySteps == {"none", "accepted", "reused", "refused"}
@@ -73,21 +73,21 @@ ProposalTypeOK ==
     /\ s.reply \in ReplySteps /\ s.requestOK \in BOOLEAN
     /\ s.actual \in RuntimeIds \cup {"none", "unsupported"}
     /\ s.step \in TurnSteps /\ s.turns \in 0..TurnLimit /\ s.sections \in 0..2
-    /\ s.run \in {"none", "python", "refused", "wrong-session"}
+    /\ s.run \in {"none", "guest-a", "refused", "wrong-session"}
 
-Default(req) == IF req = "omitted" THEN "python" ELSE req
-Catalog(epoch, r) == CASE r = "python" -> IF epoch = "old" THEN Py1 ELSE Py2
-                       [] r = "babashka" /\ epoch = "old" -> Bb1
+Default(req) == IF req = "omitted" THEN "guest-a" ELSE req
+Catalog(epoch, r) == CASE r = "guest-a" -> IF epoch = "old" THEN GuestARevision1 ELSE GuestARevision2
+                       [] r = "guest-b" /\ epoch = "old" -> GuestBRevision1
                        [] OTHER -> NoneRef
 Advertised(req, sameRoute) ==
-    Default(req) = "python" \/ (s.probe = "runtime-id" /\ sameRoute)
+    Default(req) = "guest-a" \/ (s.probe = "runtime-id" /\ sameRoute)
 Negotiated(req) == Advertised(req, s.probedRoute = s.route)
-ServerSelection(req) == IF s.gateway = "legacy" THEN Py1 ELSE Catalog(s.boot, Default(req))
+ServerSelection(req) == IF s.gateway = "legacy" THEN GuestARevision1 ELSE Catalog(s.boot, Default(req))
 WireRuntime(r) == IF s.gateway = "legacy" THEN "none" ELSE r
 Probe == /\ s.probe = "none" \/ s.probedRoute # s.route
          /\ s' = [s EXCEPT !.probedRoute = s.route,
                            !.probe = IF s.gateway = "legacy" THEN "legacy" ELSE "runtime-id"]
-\* PROPOSAL: after the route changes, a receipt from the old gateway cannot permit a non-Python create.
+\* PROPOSAL: after the route changes, a receipt from the old gateway cannot permit a create for another guest.
 MoveCreateRoute(g) == /\ s.session = NoneRef /\ s.route = "initial"
                       /\ s' = [s EXCEPT !.route = "replacement", !.gateway = g]
 SelectNextCatalog == /\ s.gateway = "modern" /\ s.desired = "old"
@@ -102,7 +102,7 @@ Admission(req, gated) ==
     /\ s' = [s EXCEPT !.first = IF @ = NoneRef THEN d ELSE @,
                       !.session = d, !.actual = WireRuntime(d[1]), !.reply = "accepted",
                       !.requestOK = d[1] = Default(req),
-                      !.routeOK = Default(req) = "python" \/ s.probedRoute = s.route]
+                      !.routeOK = Default(req) = "guest-a" \/ s.probedRoute = s.route]
 Replay(req, reuse, boundReply) ==
     LET d == IF reuse THEN s.session ELSE ServerSelection(req) IN
     /\ Negotiated(req) /\ s.session # NoneRef /\ s.reopened = "none" /\ d # NoneRef
@@ -115,7 +115,7 @@ Deny(req) ==
 \* loop/iteration.clj:2460-2477 reuses a parent prefix only for the same runtime ID.
 \* The model keeps a separate parent ref and removes its runtime section. The
 \* code does not do that edit: it uses the compatible prefix or builds a new one.
-\* PROPOSAL: Send checks readiness at send. The code checks earlier for a non-Python guest.
+\* PROPOSAL: Send checks readiness at send. The code checks earlier for a guest other than the default.
 InheritPrefix(parentRef) ==
     /\ s.session # NoneRef /\ s.turns = 0 /\ s.inherited = NoneRef
     /\ parentRef # NoneRef
@@ -141,7 +141,7 @@ ReadyWorker(d) ==
 WorkerFails(fallback) ==
     /\ s.step \in {"boot", "lost"}
     /\ s' = [s EXCEPT !.step = IF fallback THEN (IF @ = "lost" THEN "sent" ELSE "ready") ELSE "error",
-                      !.worker = IF fallback THEN Py1 ELSE NoneRef]
+                      !.worker = IF fallback THEN GuestARevision1 ELSE NoneRef]
 BuildPrompt(d, oneSection, stripInherited) ==
     /\ s.step = "ready" /\ d # NoneRef /\ s.sections < 2
     /\ s' = [s EXCEPT !.prompt = d, !.sections = IF oneSection THEN 1 ELSE @ + 1,
@@ -158,12 +158,12 @@ CloseTurn == /\ s.step \in {"sent", "error"}
              /\ s' = [s EXCEPT !.step = "idle", !.prompt = NoneRef, !.tool = NoneRef,
                                !.worker = NoneRef, !.sections = 0, !.carried = NoneRef]
 
-\* gateway/server/turns.clj:247-258 rejects a non-Python session on /run.
+\* gateway/server/turns.clj:247-258 rejects a session with another guest on /run.
 \* loop.clj:436-460 holds the session lock while it runs the block.
-RunWithoutId(requirePython) ==
+RunWithoutId(requireDefaultGuest) ==
     /\ s.session # NoneRef /\ s.reopened # "refused" /\ s.step = "idle"
-    /\ s' = [s EXCEPT !.run = IF requirePython /\ s.session[1] # "python" THEN "refused"
-                              ELSE IF s.session[1] = "python" THEN "python" ELSE "wrong-session"]
+    /\ s' = [s EXCEPT !.run = IF requireDefaultGuest /\ s.session[1] # "guest-a" THEN "refused"
+                              ELSE IF s.session[1] = "guest-a" THEN "guest-a" ELSE "wrong-session"]
 BootProgress == (ReadyWorker(WorkerRef) \/ WorkerFails(TRUE)) /\ UNCHANGED b
 ProposalStep ==
     \/ Probe \/ SelectNextCatalog \/ (\E g \in Gateways : MoveCreateRoute(g))
@@ -184,7 +184,7 @@ OneRuntimeSection == /\ s.sections <= 1 /\ (s.step = "sent" => s.sections = 1)
 ProviderPromptMatches == s.step = "sent" => s.prompt = s.session
 ProviderToolMatches == s.step = "sent" => s.tool = s.session
 WorkerMatches == s.step \in {"ready", "sent"} => s.worker = s.session
-RunIsPythonOnly == s.run # "wrong-session"
+RunIsDefaultGuestOnly == s.run # "wrong-session"
 CapabilityFromReceiver == s.routeOK
 ProviderHasWorker == s.step = "sent" => s.worker # NoneRef
 NoInheritedRuntime == s.step = "sent" => s.carried = NoneRef

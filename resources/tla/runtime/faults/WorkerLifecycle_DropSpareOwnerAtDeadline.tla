@@ -27,7 +27,7 @@ Artifacts == {1, 2}
 HandOffProfiles == {"handoff", "handoff-runtime", "handoff-protocol", "handoff-environment"}
 HandOff == profile \in HandOffProfiles
 \* Selection ID and descriptor fields are distinct. A profile changes one field at a time.
-RuntimeId(g) == IF g = 2 /\ profile = "handoff-runtime" THEN "pilot" ELSE "python"
+RuntimeId(g) == IF g = 2 /\ profile = "handoff-runtime" THEN "guest-b" ELSE "guest-a"
 ArtifactGeneration(g) == IF profile = "handoff" THEN g ELSE 1
 Protocol(g) == IF profile = "handoff-protocol" THEN g ELSE 1
 Environment(g, dir) == <<dir, IF profile = "handoff-environment" THEN g ELSE 1>>
