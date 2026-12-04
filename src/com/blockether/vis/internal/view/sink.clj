@@ -27,9 +27,11 @@
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.materializer :as materializer]
             [taoensso.telemere :as tel])
-  (:import (java.io File)
-           (java.nio.file Files)
-           (java.util Locale)))
+  (:import (java.io File RandomAccessFile)
+           (java.nio.charset StandardCharsets)
+           (java.nio.file Files LinkOption NoSuchFileException OpenOption StandardOpenOption)
+           (java.nio.file.attribute BasicFileAttributes)
+           (java.util LinkedHashMap Locale)))
 
 (set! *warn-on-reflection* true)
 
@@ -273,30 +275,127 @@
   ^File [session-id]
   (io/file (views-dir) (scope-dir session-id) "apps.ndjson"))
 
+(def ^:private file-locks
+  (vec (repeatedly 64 #(Object.))))
+
+(defn- file-lock
+  "Serialize local updates to the same file without holding a lock for every path."
+  [file]
+  (nth file-locks (bit-and (hash file) (dec (count file-locks)))))
+
+(def ^:private ^"[Ljava.nio.file.LinkOption;" follow-links (make-array LinkOption 0))
+
+(defn- file-version
+  "File identity, length and modification time, or nil when the file is absent."
+  [^File file]
+  (try (let [^BasicFileAttributes attrs (Files/readAttributes (.toPath file)
+                                                              BasicFileAttributes
+                                                              follow-links)]
+         (when (.isRegularFile attrs)
+           [(.fileKey attrs) (.size attrs) (.lastModifiedTime attrs)]))
+       (catch NoSuchFileException _ nil)))
+
+(defn- file-cache
+  "Keep the last 128 paths, in access order."
+  ^LinkedHashMap []
+  (LinkedHashMap. 128 (float 0.75) true))
+
+(defn- cache-value!
+  [^LinkedHashMap cache file version value]
+  (locking cache
+    (.put cache file {:version version :value value})
+    (when (> (.size cache) 128)
+      (let [entries (.iterator (.keySet cache))]
+        (.next entries)
+        (.remove entries))))
+  value)
+
+(defn- cached-file
+  "Caller holds the file lock. Do not retain a snapshot if the file changed during the read."
+  [^LinkedHashMap cache file read-file]
+  (let [version (file-version file)
+        cached (locking cache (.get cache file))]
+    (if (and cached (= version (:version cached)))
+      (:value cached)
+      (let [value (read-file version)]
+        (if (or (nil? version) (= version (file-version file)))
+          (cache-value! cache file version value)
+          value)))))
+
+(defonce ^:private app-index-cache (file-cache))
+
+(def ^:private empty-app-index {:ids [] :rows {} :latest {} :appendable? true})
+
+(defn- include-app-row
+  "Keep first open order, the last row for each view, and the last row for each app key."
+  [index {:keys [view-id extension key] :as row}]
+  (cond-> index
+    (not (contains? (:rows index) view-id)) (update :ids conj view-id)
+    true (assoc-in [:rows view-id] row)
+    true (assoc-in [:latest [extension key]] row)))
+
+(defn- app-index-ends-in-newline?
+  [^File file size]
+  (or (zero? size)
+      (with-open [reader (RandomAccessFile. file "r")]
+        (.seek reader (dec (long size)))
+        (let [b (.read reader)]
+          (or (= b 10) (= b 13))))))
+
+(defn- read-app-index
+  [file session-id version]
+  (if-not version
+    empty-app-index
+    (with-open [reader (io/reader file)]
+      (reduce (fn [index line]
+                (if-let [row (try (wire/->engine (json/read-json line))
+                                  (catch Exception e
+                                    (tel/log! {:level :warn
+                                               :id ::app-index-line-unreadable
+                                               :data {:session-id (str session-id) :error (ex-message e)}
+                                               :msg "Vis skipped an unreadable line of an app list"})
+                                    nil))]
+                  (include-app-row index row)
+                  index))
+              (assoc empty-app-index :appendable? (app-index-ends-in-newline? file (second version)))
+              (line-seq reader)))))
+
+(def ^:private ^"[Ljava.nio.file.OpenOption;" append-options
+  (into-array OpenOption [StandardOpenOption/CREATE StandardOpenOption/APPEND]))
+
 (defn index-app!
-  "Add one app to the list of session `session-id`. `entry` holds `:view-id` and
-   `:created-at`, and `:key` and `:extension` when the app has them."
+  "Add one app to the list of session `session-id`. Keep the cached index current
+   when our line is the only change. Otherwise the next reader reads the file again."
   [session-id entry]
-  (append-line! (app-index-file session-id) entry))
+  (let [file (app-index-file session-id)
+        line (wire/json-str (materializer/redact-presentation entry))
+        bytes (.getBytes (str line "\n") StandardCharsets/UTF_8)
+        lock (file-lock file)]
+    (locking lock
+      (let [[file-key size :as before] (file-version file)
+            cached (locking app-index-cache (.get ^LinkedHashMap app-index-cache file))
+            index (if-not before
+                    empty-app-index
+                    (when (= before (:version cached)) (:value cached)))]
+        (io/make-parents file)
+        (Files/write (.toPath file) bytes append-options)
+        (when (:appendable? index)
+          (let [[next-key next-size :as after] (file-version file)]
+            (when (and next-size
+                       (or (nil? before) (= file-key next-key))
+                       (= (+ (or size 0) (alength bytes)) next-size))
+              (cache-value! app-index-cache file after
+                            (include-app-row index (wire/->engine (json/read-json line)))))))
+        file))))
 
 (defn app-index
-  "The apps that session `session-id` opened, oldest first. A line that does not
-   parse is logged and skipped."
+  "The session's app IDs in first-open order and its latest app index rows.
+   A nil session ID reads global apps. Skip unreadable lines."
   [session-id]
-  (let [file (app-index-file session-id)]
-    (if-not (.isFile file)
-      []
-      (with-open [reader (io/reader file)]
-        (into []
-              (keep (fn [line]
-                      (try (wire/->engine (json/read-json line))
-                           (catch Exception e
-                             (tel/log! {:level :warn
-                                        :id ::app-index-line-unreadable
-                                        :data {:session-id (str session-id) :error (ex-message e)}
-                                        :msg "Vis skipped an unreadable line of an app list"})
-                             nil))))
-              (line-seq reader))))))
+  (let [file (app-index-file session-id)
+        lock (file-lock file)]
+    (locking lock
+      (cached-file app-index-cache file #(read-app-index file session-id %)))))
 
 (def page-note-limit
   "How many HTML pages of one session keep a note for the model. A newer note

@@ -3240,12 +3240,7 @@
   "The hooks that the last owner of app `view-id` of session `sid` named, or nil.
    The list of the session keeps them, so a restart does not lose them."
   [sid view-id]
-  (some->> (sink/app-index sid)
-           (filter #(= (str view-id) (:view-id %)))
-           last
-           :hooks
-           (into {})
-           not-empty))
+  (not-empty (into {} (get-in (sink/app-index sid) [:rows (str view-id) :hooks]))))
 
 (defn- replayed-app
   "[[replay-app]] of `file`, the record of app `view-id` of session `sid`. A record
@@ -3327,8 +3322,8 @@
    apps that its extensions declare and did not open yet."
   [sid]
   (let [apps (into []
-                   (comp (map :view-id) (distinct) (keep #(recorded-app sid %)))
-                   (sink/app-index (str sid)))]
+                   (keep #(recorded-app sid %))
+                   (:ids (sink/app-index (str sid))))]
     (into apps (declared-pictures (str sid) apps))))
 
 (declare global-apps)
@@ -3349,8 +3344,8 @@
    global extensions declare and did not open yet."
   []
   (let [apps (into []
-                   (comp (map :view-id) (distinct) (keep #(recorded-app nil %)))
-                   (sink/app-index nil))]
+                   (keep #(recorded-app nil %))
+                   (:ids (sink/app-index nil)))]
     (into apps (declared-pictures nil apps))))
 
 (defn agent-notes
@@ -3384,9 +3379,7 @@
   [record]
   (when-let [k (app-key record)]
     (or (some #(when (= k (:app-key %)) %) (vals @pending))
-        (when-let [newest (->> (sink/app-index (:session-id record))
-                               (filter #(= k [(:session-id record) (:extension %) (:key %)]))
-                               last)]
+        (when-let [newest (get-in (sink/app-index (:session-id record)) [:latest (subvec k 1)])]
           (app-view (:session-id record) (:view-id newest))
           (live-entry (:view-id newest))))))
 
