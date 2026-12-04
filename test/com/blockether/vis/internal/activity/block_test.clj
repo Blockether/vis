@@ -67,6 +67,22 @@
         (expect (= "done" (:stdout result)))
         (expect (nil? (:error result)))
         (expect (= "succeeded" (get-in result [:activity :rows 0 :state])))))
+  (it "rejects a duplicate start before it can move the local row"
+      (let [activity (block/start! {})
+            ctx (:context activity)
+            inv (event/invocation ctx nil)
+            start (event/start-event ctx inv details)
+            terminal (event/terminal-event ctx inv (assoc details :outcome :succeeded :started-at-ms 0))]
+        (block/record! activity start)
+        (let [duplicate (block/record! activity start)
+              failure (try (.get ^java.util.concurrent.Future duplicate)
+                           (catch java.util.concurrent.ExecutionException error
+                             (:type (ex-data (.getCause error)))))]
+          (block/record! activity terminal)
+          (let [page (:activity (block/settle! activity {}))]
+            (expect (= :activity/duplicate-start failure))
+            (expect (= [(:invocation-id inv)] (mapv :id (:rows page))))
+            (expect (= {:running 0 :succeeded 1 :failed 0 :cancelled 0} (:counts page)))))))
   (it "leaves team calls and publications out and still passes their events on"
       (let [seen
             (atom [])

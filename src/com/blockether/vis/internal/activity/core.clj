@@ -14,6 +14,10 @@
    interaction, iteration, form, tool-call or view coordinate appears inside it."
   {:state :idle :rows [] :counts {:running 0 :succeeded 0 :failed 0 :cancelled 0}})
 
+(def empty-local-state
+  "Initial state of a local block. The collector accepts one start per invocation."
+  (assoc empty-state ::row-offsets {}))
+
 (defn- terminal-state
   [event]
   (cond (:succeeded event) :succeeded
@@ -67,9 +71,11 @@
 
 (defn- retain-start
   [state event]
-  (-> state
-      (update :rows conj (start-row event))
-      (update :counts update-counts nil :running)))
+  (cond-> (-> state
+              (update :rows conj (start-row event))
+              (update :counts update-counts nil :running))
+    (::row-offsets state)
+    (assoc-in [::row-offsets (:invocation-id event)] (count (:rows state)))))
 
 (defn- terminal-row
   [row event]
@@ -126,7 +132,9 @@
         (:invocation-id event)
 
         idx
-        (first (keep-indexed #(when (= id (:id %2)) %1) (:rows state)))
+        (if-let [offsets (::row-offsets state)]
+          (get offsets id)
+          (first (keep-indexed #(when (= id (:id %2)) %1) (:rows state))))
 
         outcome
         (terminal-state event)]
@@ -134,6 +142,22 @@
     (cond-> (update state :counts update-counts :running outcome)
       (some? idx)
       (assoc-in [:rows idx] (terminal-row (get (:rows state) idx) event)))))
+
+(defn- content-row
+  [row event]
+  (if (= :running (:state row))
+    (cond-> (assoc row :presentation (:presentation event))
+      (:handle-id event) (assoc :handle-id (:handle-id event)))
+    row))
+
+(defn- retain-content
+  [state event]
+  (let [id (:invocation-id event)]
+    (if-let [offsets (::row-offsets state)]
+      (if-some [idx (get offsets id)]
+        (update-in state [:rows idx] content-row event)
+        state)
+      (update state :rows #(mapv (fn [row] (if (= id (:id row)) (content-row row event) row)) %)))))
 
 (defn reduce-event
   "Apply one validated event. The same ordered input always yields the same state."
@@ -145,16 +169,7 @@
           (assoc :state :running))
 
       :content
-      (update state
-              :rows
-              (fn [rows]
-                (mapv (fn [row]
-                        (if (and (= (:id row) (:invocation-id event)) (= :running (:state row)))
-                          (cond-> (assoc row :presentation (:presentation event))
-                            (:handle-id event)
-                            (assoc :handle-id (:handle-id event)))
-                          row))
-                      rows)))
+      (retain-content state event)
 
       :terminal
       (let [next (settle state event)]
@@ -187,15 +202,17 @@
 (defn settle-running
   "Settle running invocations selected at the end of their block or Task."
   ([state outcome summary] (settle-running state outcome summary {}))
-  ([state outcome summary selection]
-   (let [selected? #(and (= :running (:state %)) (selected-invocation? selection (:id %)))
-         amount (count (filter selected? (:rows state)))]
-     (-> state
-         (update :rows #(mapv (fn [row]
-                                (cond-> row
-                                  (selected? row) (assoc :state outcome :summary summary)))
-                              %))
-         (settle-count outcome amount)))))
+  ([{:keys [rows] :as state} outcome summary selection]
+   (let [n (count rows)]
+     (loop [idx 0, amount 0, settled (transient rows)]
+       (if (= idx n)
+         (if (zero? amount)
+           state
+           (settle-count (assoc state :rows (persistent! settled)) outcome amount))
+         (let [row (nth rows idx)]
+           (if (and (= :running (:state row)) (selected-invocation? selection (:id row)))
+             (recur (inc idx) (inc amount) (assoc! settled idx (assoc row :state outcome :summary summary)))
+             (recur (inc idx) amount settled))))))))
 
 (defn detected?
   "True once at least one invocation was observed.
@@ -425,7 +442,9 @@
 (defn snapshot
   "Project every admitted row without shedding history. Transport pages live in storage."
   [state]
-  (assoc state :rows (projected-rows (:rows state))))
+  (-> state
+      (dissoc ::row-offsets)
+      (assoc :rows (projected-rows (:rows state)))))
 
 (defn- enum-name [value] (if (keyword? value) (name value) (str value)))
 

@@ -941,6 +941,40 @@
       (event/accept! collector end)
       (expect
         (try (event/accept! collector update) false (catch clojure.lang.ExceptionInfo _ true)))))
+  (it "updates only the indexed Activity row"
+      (let [ctx (event/context)
+            invocations (repeatedly 64 #(event/invocation ctx nil))
+            target (last invocations)
+            details {:operation :check :presenter :generic}
+            starts (mapv #(event/start-event ctx % details) (reverse invocations))
+            content (event/content-event ctx target details
+                                         {"headline" "Checking" "summary" "Working" "content" []})
+            terminal (event/terminal-event ctx target
+                                           (assoc details :outcome :succeeded :started-at-ms 0))
+            follow-up [content terminal content]
+            local-start (reduce activity/reduce-event activity/empty-local-state starts)
+            plain-start (activity/replay starts)
+            local (reduce activity/reduce-event local-start follow-up)
+            plain (reduce activity/reduce-event plain-start follow-up)
+            other-id (:invocation-id (first invocations))
+            selections [{:except #{other-id}} {:only #{other-id}}]
+            selected? activity/selected-invocation?
+            visits (atom 0)]
+        (with-redefs [clojure.core/mapv (fn [& _] (throw (ex-info "Unexpected row scan" {})))
+                      clojure.core/keep-indexed (fn [& _] (throw (ex-info "Unexpected row scan" {})))]
+          (expect (= (:rows local) (:rows (reduce activity/reduce-event local-start follow-up)))))
+        (expect (= (:rows plain) (:rows local)))
+        (expect (= (:counts plain) (:counts local)))
+        (expect (= (activity/snapshot plain) (activity/snapshot local)))
+        (expect (= (activity/presentation plain) (activity/presentation local)))
+        (doseq [selection selections]
+          (let [settle #(activity/settle-running % :cancelled "Stopped" selection)
+                settled (with-redefs [activity/selected-invocation? (fn [selection id]
+                                                                  (swap! visits inc)
+                                                                  (selected? selection id))]
+                          (settle local))]
+            (expect (= (activity/presentation (settle plain)) (activity/presentation settled)))))
+        (expect (= (* 2 (get-in local [:counts :running])) @visits))))
   (it
     "lets a terminal presentation replace live content for the same invocation"
     (doseq [outcome [:succeeded :failed :cancelled]]

@@ -73,7 +73,7 @@
      :dispatch! dispatch!
      :shutdown! shutdown!
      ;; Durable invocations are separate from the bounded page carried by the form.
-     :state (atom activity/empty-state)
+     :state (atom (if store activity/empty-state activity/empty-local-state))
      :error (atom nil)
      ;; The dispatcher owns these transitions. At block end only admitted Tasks
      ;; can add events. Their invocation IDs remain private to the dispatcher.
