@@ -400,7 +400,7 @@
     (str/upper-case (str/replace (str (get agent "status")) "_" " "))))
 
 (defn- end-reason
-  "The end that `FAILED` hides, for an agent without a result: `cancelled` or `out of budget`. A
+  "The end that `FAILED` hides, for an agent without a result: `out of budget`. A
    task that did not start names the tasks of its after that did not complete, from `agents`:
    `waiting for a2` or `a2 did not complete`."
   [agent agents]
@@ -416,9 +416,6 @@
             (if waiting? "waits for earlier tasks" "an earlier task did not complete")
             waiting? (str "waiting for " ids)
             :else (str ids " did not complete")))
-
-    "cancelled"
-    "cancelled"
 
     "budget_limited"
     "out of budget"

@@ -111,7 +111,6 @@ export function agentStatus(agent: Subagent): { text: string; ink: string } {
 
 // The end that `failed` hides, for an agent without a result.
 const END_REASON: Partial<Record<Subagent['status'], string>> = {
-  cancelled: 'cancelled',
   budget_limited: 'out of budget',
   waiting: 'waits for earlier tasks',
   blocked: 'an earlier task did not complete',

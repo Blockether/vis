@@ -14,7 +14,7 @@
   (:import [com.googlecode.lanterna.input KeyStroke KeyType MouseAction MouseActionType]
            [com.googlecode.lanterna.screen TerminalScreen]))
 
-(def ^:private ^:const box-width 62)
+(def ^:private ^:const box-width 72)
 
 (def ^:private ^:const min-cols
   "A narrower screen shows the chip only."
@@ -96,6 +96,13 @@
 
 (defn- stop-text [cancelling?] (if cancelling? "stopping…" "stop"))
 
+(defn- column-rules
+  "Columns of the rules after KIND, COMMAND and TIME in a row."
+  [{:keys [left right]}]
+  [(+ (long left) 7) (- (long right) 22) (- (long right) 12)])
+
+(defn- stop-x "First column of the stop action of a row." [geom] (+ 2 (long (peek (column-rules geom)))))
+
 (defn- stop-all-span
   "Columns of the centred `stop all (C-x b s)` row: [x a b], where a is the link."
   [{:keys [left inner]}]
@@ -144,7 +151,7 @@
           :else
           (if-let [i (some #(when (= y (row-y geom %)) %) (range first (+ (long first) (long n))))]
             (let [r (get-in held [i :row]) s (stop-text (state/background-task-cancelling? pending r))]
-              (if (and (>= x (- (long right) (count s))) (stoppable? i))
+              (if (and (<= (stop-x geom) x (+ (long (stop-x geom)) (count s))) (stoppable? i))
                 (keep (at st i) [[:cancel sid (get r "id")]])
                 (keep (at st i) [])))
             {:state st :do []})))
@@ -203,15 +210,23 @@
                     age (or (elapsed row (or ended-at now)) "")]]
         (p/set-colors! g (if ended-at t/dialog-hint t/dialog-fg) bg)
         (p/fill-rect! g (inc (long left)) y inner 1)
-        (let [text (p/ellipsize (label row) (- (long inner) 24))]
-          (if on? (p/styled g [p/BOLD] (p/put-str! g (+ (long left) 2) y text)) (p/put-str! g (+ (long left) 2) y text)))
+        ;; A table, as the team table: KIND │ COMMAND │ TIME │ stop.
+        (p/set-colors! g t/dialog-hint bg)
+        (p/put-str! g (+ (long left) 2) y (str/upper-case (str (get row "kind"))))
+        (p/set-colors! g t/dialog-border bg)
+        (doseq [x (column-rules geom)] (p/put-str! g x y "│"))
+        (p/set-colors! g (if ended-at t/dialog-hint t/dialog-fg) bg)
+        (let [text (p/ellipsize (label row) (max 1 (- (long right) (long left) 33)))]
+          (if on?
+            (p/styled g [p/BOLD] (p/put-str! g (+ (long left) 9) y text))
+            (p/put-str! g (+ (long left) 9) y text)))
         (p/set-colors! g t/dialog-hint bg)
         (p/put-str! g (- (long right) 20) y (p/pad-left age 7))
         (if (= stop "stop")
           (do (p/set-colors! g (if on? t/code-error-fg t/dialog-fg) bg)
-              (p/styled g [p/UNDERLINE p/BOLD] (p/put-str! g (- (long right) (count stop)) y stop)))
+              (p/styled g [p/UNDERLINE p/BOLD] (p/put-str! g (stop-x geom) y stop)))
           (do (p/set-colors! g t/dialog-hint bg)
-              (p/put-str! g (- (long right) (count stop)) y stop))))
+              (p/put-str! g (stop-x geom) y stop))))
       (p/set-colors! g t/dialog-border t/dialog-bg)
       (p/draw-separator! g left right (+ (long top) 3 (long n)))
       (when stop-all?

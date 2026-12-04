@@ -648,7 +648,9 @@
       (expect (str/includes? (nth lines 5) "All 120 tests pass"))
       (expect (str/includes? (nth lines 6) "FAILED"))
       ;; Without a result, the row text gives the end that `FAILED` hides.
-      (expect (re-find #"cancelled +CANCELLED" (nth lines 8)))
+      ;; CANCELLED says it already: the row text does not say it twice.
+      (expect (not (re-find #"cancelled +CANCELLED" (nth lines 8))))
+      (expect (str/includes? (nth lines 8) "CANCELLED"))
       (expect (str/ends-with? (nth lines 9) "30s") "A resumed task counts from the resume")
       (expect (re-find #"out of budget +FAILED +30s$" (nth lines 9)))
       (expect (every? #(re-matches #"[\x20-\x7e]*" %) lines) "Rows hold no icons or marks")))
@@ -1079,4 +1081,6 @@
   (it "shows a cancelled task as CANCELLED in the warning ink"
       (let [row (team/team-row 1 (agent-row 1 "cancelled" "finished_at" now-ms))]
         (expect (= "CANCELLED" (:status row)))
+        ;; User report 2026-12-04: the row said cancelled twice, in its update and its status.
+        (expect (str/blank? (:now row)))
         (expect (= theme/warning-fg (#'team/tone-ink (:tone row)))))))

@@ -6,7 +6,7 @@
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.googlecode.lanterna.input KeyStroke KeyType]))
 
-(defn- task [i] {"id" (str "t" i) "name" (str "t" i " bash") "label" (str "job " i)
+(defn- task [i] {"id" (str "t" i) "name" (str "t" i " bash") "label" (str "job " i) "kind" "bash"
                  "view_ids" ["v1"] "started_at" (* 1000 (long i)) "detached" true})
 
 (defn- dock [rows]
@@ -112,5 +112,6 @@
         (expect (str/includes? one "Background · 1"))
         (expect (str/includes? one "job 1"))
         (expect (not (str/includes? one "stop all")))
-        (expect (not (re-find #"\d+s\s+│" one)))
+        ;; A table, as the team table: each cell ends in a rule.
+        (expect (re-find #"BASH\s+│\s+job 1\s+│\s+\d+s\s+│\s+stop" one))
         (expect (str/includes? two "stop all")))))

@@ -8,7 +8,7 @@ import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { useCommands } from '../lib/commands';
 import { chordLabel, KEYMAP_VERBS } from '../lib/keymap';
 import { keepKeyboard } from '../lib/keyboard';
-import { Menu, MENU_WIDTH, MenuHeading, MenuItem, MenuNote } from './Menu';
+import { Menu, MENU_WIDTH, MenuHeading, MenuNote } from './Menu';
 import { Button, KeyCap, MetaButton } from './ui';
 
 // Align the panel with the right edge of the composer.
@@ -277,39 +277,13 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
             </MenuHeading>
             {output ? <TaskOutput client={client} sid={sid} task={output} ended={outputEnded} /> : (
               <>
-                {held.map(({ task, endedAt }) => {
-                  const ended = endedAt !== undefined;
-                  const isCurrent = !confirming && task.id === currentId;
-                  const cancelling = pending.has(task.id) || !!task.cancel_reason;
-                  const view = !ended && views.find((item) => task.view_ids.includes(item.id));
-                  return (
-                    <div key={task.id} className={ended ? '[&_.truncate]:text-dialog-hint' : undefined}>
-                      <MenuItem
-                        title={label(task)}
-                        isCurrent={isCurrent}
-                        onSelect={() => view ? openView(task) : setSelectedId(task.id)}
-                        action={
-                          <span className="flex shrink-0 items-center gap-2 font-mono text-meta text-dialog-hint">
-                            <span className="w-[9ch] truncate text-right tabular-nums">{elapsed(task.started_at, endedAt ?? clock)}</span>
-                            <span className="flex w-[10ch] justify-end">
-                              {ended
-                                ? <span className="pr-px">ended</span>
-                                : (
-                                  <Button variant="quiet" density="inline" className="px-0" aria-label={`Stop ${label(task)}`}
-                                    aria-keyshortcuts={isCurrent ? 'x' : undefined} disabled={cancelling} onClick={() => void cancel(task)}>
-                                    <span className={`underline underline-offset-2 ${isCurrent ? 'text-err-ink' : 'text-dialog-foreground'}`}>
-                                      {cancelling ? 'stopping…' : 'stop'}
-                                    </span>
-                                  </Button>
-                                )}
-                            </span>
-                          </span>
-                        }
-                      />
-                    </div>
-                  );
-                })}
-                {error && <MenuNote><span role="alert">{error}</span></MenuNote>}
+                {held.map(({ task, endedAt }) => (
+                  <BackgroundRow key={task.id} task={task} time={elapsed(task.started_at, endedAt ?? clock)} isEnded={endedAt !== undefined}
+                    isCurrent={!confirming && task.id === currentId} isCancelling={pending.has(task.id) || !!task.cancel_reason}
+                    onSelect={() => endedAt === undefined && hasView(task) ? openView(task) : setSelectedId(task.id)}
+                    onStop={() => void cancel(task)} />
+                ))}
+              {error && <MenuNote><span role="alert">{error}</span></MenuNote>}
                 <ListFooter showStopAll={showStopAll} confirming={confirming} canStopAll={canStopAll} scope={scope}
                   enter={enterAction(current, hasView)} onAsk={() => setConfirming(true)} onYes={stopAll} onNo={() => setConfirming(false)} />
               </>
@@ -318,6 +292,44 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
         </Menu>
       )}
     </>
+  );
+}
+
+// The rows of the list are a table, as the team table: KIND, COMMAND, TIME and the stop action,
+// with a hairline after each cell but the last.
+const ROW = 'grid grid-cols-[4ch_minmax(0,1fr)_8ch_9ch] items-baseline gap-x-3 border-b border-edge px-3 py-1.5 font-mono text-meta';
+const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1.5 after:-right-1.5 after:w-px after:bg-edge';
+
+type RowProps = {
+  task: BackgroundTask; time?: string; isEnded: boolean; isCurrent: boolean; isCancelling: boolean;
+  onSelect: () => void; onStop: () => void;
+};
+
+function BackgroundRow({ task, time, isEnded, isCurrent, isCancelling, onSelect, onStop }: RowProps) {
+  const name = label(task);
+  return (
+    <div aria-current={isCurrent || undefined} className={`${ROW} ${isCurrent ? 'bg-hover' : ''}`}>
+      <span className={`uppercase text-dialog-hint ${CELL_RULE}`}>{task.kind}</span>
+      <span className={`min-w-0 ${CELL_RULE}`}>
+        <button type="button" title={name} onClick={onSelect}
+          className={`block w-full truncate text-left text-ui font-bold focus-visible:outline-none ${isEnded ? 'text-dialog-hint' : 'text-white mouse:hover:text-accent-ink'}`}>
+          {name}
+        </button>
+      </span>
+      <span className={`whitespace-nowrap text-right tabular-nums text-dialog-hint ${CELL_RULE}`}>{time}</span>
+      <span className="flex justify-end">
+        {isEnded
+          ? <span className="text-dialog-hint">ended</span>
+          : (
+            <Button variant="quiet" density="inline" className="px-0" aria-label={`Stop ${name}`}
+              aria-keyshortcuts={isCurrent ? 'x' : undefined} disabled={isCancelling} onClick={onStop}>
+              <span className={`underline underline-offset-2 ${isCurrent ? 'text-err-ink' : 'text-dialog-foreground'}`}>
+                {isCancelling ? 'stopping…' : 'stop'}
+              </span>
+            </Button>
+          )}
+      </span>
+    </div>
   );
 }
 

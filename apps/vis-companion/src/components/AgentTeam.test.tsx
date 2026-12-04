@@ -289,7 +289,8 @@ describe('agent rows', () => {
     expect(agentUpdate({ ...child, status: 'queued', task: '  Check the links.\nReport the dead ones.' })).toBe('Check the links.');
     expect(agentUpdate({ ...child, status: 'completed', note: 'Old note', result: 'All pass' })).toBe('All pass');
     // Without a result, the update gives the end that `failed` hides.
-    expect(agentUpdate({ ...child, status: 'cancelled', note: 'Old note' })).toBe('cancelled');
+    // STATUS already says CANCELLED: the update does not say it again.
+    expect(agentUpdate({ ...child, status: 'cancelled', note: 'Old note' })).toBeUndefined();
     expect(agentUpdate({ ...child, status: 'budget_limited' })).toBe('out of budget');
     expect(agentUpdate({ ...child, status: 'budget_limited', result: 'Read 41 of 60 files' })).toBe('Read 41 of 60 files');
     expect(agentUpdate({ ...child, status: 'failed' })).toBeUndefined();
