@@ -1,0 +1,249 @@
+(ns com.blockether.vis.internal.runtime.packages-test
+  (:require [babashka.fs :as fs]
+            [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.runtime.packages :as packages]
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
+  (:import (java.lang ProcessHandle)
+           (java.nio.file Files OpenOption Path)
+           (java.nio.file.attribute FileAttribute)))
+
+(set! *warn-on-reflection* true)
+
+(def ^:dynamic ^:private *root* nil)
+
+(def ^:private ^String descriptor-name "vis-runtime.json")
+
+(def ^:private manifest
+  {"descriptor_version" 1
+   "id" "toy"
+   "version" "1.0.0"
+   "display_name" "Toy"
+   "language" "example"
+   "protocol_version" 1
+   "roles" ["extension"]
+   "commands" {"package" ["${runtime_dir}/run" "${package_dir}"]
+               "extension" ["run" "${control_socket}"]}
+   "extension" {"markers" ["entry.example"] "implementation_schema" "implementation.json"}})
+
+(def ^:private script
+  "#!/bin/sh
+IFS= read -r request || exit 5
+if IFS= read -r extra; then exit 6; fi
+case \"$2\" in
+  echo) printf '{\"ok\":true,\"request\":%s}\\n' \"$request\" ;;
+  refuse) printf '{\"ok\":false,\"error\":{\"code\":\"refused\",\"message\":\"Change the request.\"}}\\n'; exit 2 ;;
+  garbage) printf 'not JSON' ;;
+  extra) printf '{\"ok\":true} {\"extra\":true}' ;;
+  large) while :; do printf '%064d' 0; done ;;
+  stderr) i=0; while [ \"$i\" -lt 4096 ]; do printf '%064d' 0 >&2; i=$((i + 1)); done; printf '{\"ok\":true}' ;;
+  deadline) printf '%s\\n' \"$$\" > \"$1/pid\"; while :; do :; done ;;
+  policy)
+    if (printf forbidden > \"./protected\") 2>/dev/null; then exit 7; fi
+    if (printf forbidden > \"$1/../input/value\") 2>/dev/null; then exit 8; fi
+    IFS= read -r value < \"$1/../input/value\" || exit 9
+    printf '%s' \"$value\" > \"$1/output\" || exit 10
+    printf '{\"ok\":true}' ;;
+  *) exit 9 ;;
+esac
+")
+
+(set-ns-context! [(around-each [run]
+                               (let [root (fs/create-temp-dir {:prefix "vis-packages-test-"})]
+                                 (try (binding [*root* root]
+                                        (with-bindings {#'packages/*registry* (atom {})} (run)))
+                                      (finally (fs/delete-tree root)))))])
+
+(defn- write!
+  [^Path dir ^String name value]
+  (spit (.toFile (.resolve dir name)) value :encoding "UTF-8"))
+
+(defn- fixture!
+  ^Path [^String name value]
+  (let [^Path dir (fs/create-dirs (.resolve ^Path *root* name))]
+    (write! dir descriptor-name (wire/json-str value))
+    (write! dir "run" script)
+    (.setExecutable (.toFile (.resolve dir "run")) true)
+    dir))
+
+(defn- refusal [run] (try (run) nil (catch clojure.lang.ExceptionInfo e e)))
+
+(defn- user-error?
+  [run message]
+  (let [error (refusal run)]
+    (and (:vis/user-error (ex-data error)) (str/includes? (ex-message error) message))))
+
+(defdescribe
+  descriptor-tests
+  (it "reads a verified descriptor and uses the active platform override"
+      (let [token
+            (#'packages/platform-token)
+
+            dir
+            (fixture! "package"
+                      (assoc manifest
+                        "platforms" {token {"commands" {"package" ["run" "overridden"]}}}))
+
+            descriptor
+            (packages/read-descriptor! dir)]
+
+        (expect (= "toy" (get descriptor "id")))
+        (expect (= ["run" "overridden"] (get-in descriptor ["commands" "package"])))
+        (expect (= ["run" "${control_socket}"] (get-in descriptor ["commands" "extension"])))))
+  (it "refuses a missing descriptor and a link"
+      (expect (user-error? #(packages/read-descriptor! *root*) "regular file"))
+      (when-not (fs/windows?)
+        (let [dir
+              (fixture! "package" manifest)
+
+              target
+              (.resolve dir descriptor-name)]
+
+          (Files/createSymbolicLink (.resolve ^Path *root* descriptor-name)
+                                    target
+                                    (make-array FileAttribute 0))
+          (expect (user-error? #(packages/read-descriptor! *root*) "not a link")))))
+  (it "refuses too many bytes, invalid UTF-8, invalid JSON and an invalid descriptor"
+      (let [dir
+            (fixture! "package" manifest)
+
+            entry
+            (.resolve dir descriptor-name)]
+
+        (write! dir descriptor-name (str "{}" (str/join (repeat 65535 " "))))
+        (expect (user-error? #(packages/read-descriptor! dir) "64 KiB"))
+        (with-open [stream (Files/newOutputStream entry (make-array OpenOption 0))]
+          (.write stream (byte-array [123 34 120 34 58 34 -64 -128 34 125])))
+        (expect (user-error? #(packages/read-descriptor! dir) "UTF-8 JSON object"))
+        (doseq [text ["{\"missing\":" "{} {}" "{\"id\":\"toy\",\"id\":\"example\"}" "[]"]]
+          (write! dir descriptor-name text)
+          (expect (user-error? #(packages/read-descriptor! dir) "UTF-8 JSON object")))
+        (write! dir descriptor-name (wire/json-str (assoc manifest "id" "-invalid")))
+        (expect (user-error? #(packages/read-descriptor! dir) "Correct vis-runtime.json"))))
+  (it "refuses a command outside the package or reached through a link"
+      (let [other
+            (fixture! "other" manifest)
+
+            dir
+            (fixture! "package" (assoc-in manifest ["commands" "package"] ["../other/run"]))]
+
+        (expect (user-error? #(packages/read-descriptor! dir) "inside the runtime package"))
+        (when-not (fs/windows?)
+          (Files/createSymbolicLink (.resolve dir "link") other (make-array FileAttribute 0))
+          (write! dir
+                  descriptor-name
+                  (wire/json-str (assoc-in manifest ["commands" "package"] ["link/run"])))
+          (expect (user-error? #(packages/read-descriptor! dir) "without links")))))
+  (it
+    "expands the host placeholders in argv without reprocessing the supplied values"
+    (let [value
+          (assoc-in manifest
+            ["commands" "extension"]
+            ["${runtime_dir}/run" "--socket=${control_socket}" "${scratch_dir}" "${package_dir}"])
+
+          dir
+          (fixture! "package" value)
+
+          {:keys [runtime-dir] :as descriptor}
+          (packages/read-descriptor! dir)
+
+          values
+          {:control_socket "/socket with spaces" :scratch_dir "/scratch" :package_dir "${literal}"}]
+
+      (expect (= [(str (.resolve ^Path runtime-dir "run")) "--socket=/socket with spaces" "/scratch"
+                  "${literal}"]
+                 (packages/expand-command descriptor :extension values)))
+      (expect (user-error? #(packages/expand-command descriptor :extension {}) "Supply a value"))
+      (write! dir
+              descriptor-name
+              (wire/json-str (assoc-in manifest ["commands" "extension"] ["run" "${unknown}"])))
+      (expect (user-error? #(packages/read-descriptor! dir) "unknown command placeholder")))))
+
+(defdescribe registry-tests
+             (it "keeps one immutable binding per ID and permits the same descriptor again"
+                 (let [dir
+                       (fixture! "package" manifest)
+
+                       other
+                       (fixture! "other" (assoc manifest "version" "2.0.0"))
+
+                       descriptor
+                       (packages/register! dir)]
+
+                   (expect (= descriptor (packages/register! dir)))
+                   (expect (user-error? #(packages/register! other) "already registered"))
+                   (expect (= descriptor (packages/descriptor "toy")))
+                   (expect (= [descriptor] (packages/descriptors)))))
+             (it "discovers the newest release in the explicit store only"
+                 (let [^Path store (fs/create-dirs (.resolve ^Path *root* "store"))]
+                   (fixture! "elsewhere" (assoc manifest "id" "example"))
+                   (fixture! "store/toy/1.0.9" (assoc manifest "version" "1.0.9"))
+                   (fixture! "store/toy/1.0.10" (assoc manifest "version" "1.0.10"))
+                   (fs/create-dirs (.resolve store "toy/2.0.0"))
+                   (expect (= ["1.0.10"] (mapv #(get % "version") (packages/discover! store))))
+                   (expect (= "1.0.10" (get (packages/descriptor "toy") "version")))
+                   (expect (nil? (packages/descriptor "example")))))
+             (it "does not register a package under a different directory ID"
+                 (let [^Path store (fs/create-dirs (.resolve ^Path *root* "store"))]
+                   (fixture! "store/example/1.0.0" manifest)
+                   (expect (user-error? #(packages/discover! store) "Match the id and version"))
+                   (expect (empty? (packages/descriptors)))))
+             (it "refuses more than 64 IDs"
+                 (doseq [i (range 65)]
+                   (fs/create-dirs (.resolve ^Path *root* (str "example-" i))))
+                 (expect (user-error? #(packages/discover! *root*) "Remove extra entries"))))
+
+(defn- with-tool
+  [run]
+  (when-not (fs/windows?)
+    (let [dir
+          (fixture! "package" manifest)
+
+          ^Path output
+          (fs/create-dirs (.resolve ^Path *root* "output"))
+
+          options
+          {:write [output] :placeholders {:package_dir output}}]
+
+      (packages/register! dir)
+      (run output
+           (fn [operation request overrides]
+             (packages/tool! "toy" operation request (merge options overrides)))))))
+
+(defdescribe
+  tool-tests
+  (it "passes one JSON object over standard input and returns one reply"
+      (with-tool (fn [_ tool]
+                   (expect (= {"ok" true "request" {"name" "a\nb" "count" 1}}
+                              (tool :echo {:name "a\nb" :count 1} {}))))))
+  (it "returns the structured error even when the tool exits with a failure status"
+      (with-tool (fn [_ tool]
+                   (let [error (refusal #(tool :refuse {} {}))]
+                     (expect (= "Change the request." (ex-message error)))
+                     (expect (= "refused" (get-in (ex-data error) [:error "code"])))))))
+  (it "refuses garbage, a second JSON object and output over the bound"
+      (with-tool (fn [_ tool]
+                   (doseq [operation [:garbage :extra]]
+                     (expect (user-error? #(tool operation {} {}) "one UTF-8 JSON object")))
+                   (expect (user-error? #(tool :large {} {:max-output-bytes 64}) "output limit")))))
+  (it "drains standard error without blocking or treating it as the reply"
+      (with-tool (fn [_ tool]
+                   (expect (= {"ok" true} (tool :stderr {} {}))))))
+  (it "grants the output directory and protects read-only roots from writes"
+      (with-tool (fn [^Path output tool]
+                   (let [input (fs/create-dirs (.resolve ^Path *root* "input"))]
+                     (write! input "value" "allowed
+")
+                     (expect (= {"ok" true}
+                                (tool :policy {} {:read [input] :write [*root* output]})))
+                     (expect (= "allowed" (slurp (.toFile (.resolve output "output")))))))))
+  (it "kills and reaps a tool that reaches its deadline"
+      (with-tool (fn [^Path output tool]
+                   (expect (user-error? #(tool :deadline {} {:timeout-ms 1000}) "timed out"))
+                   (let [pid (parse-long (str/trim (slurp (.toFile (.resolve output "pid")))))]
+                     (expect (not (.isPresent (.filter (ProcessHandle/of pid)
+                                                       (reify
+                                                         java.util.function.Predicate
+                                                           (test [_ process]
+                                                             (.isAlive ^ProcessHandle
+                                                                       process))))))))))))
