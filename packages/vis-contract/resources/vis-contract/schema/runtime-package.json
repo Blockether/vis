@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/runtime-package.json",
+  "title": "Runtime package descriptor",
+  "description": "The vis-runtime.json file at the root of a runtime package.",
+  "type": "object",
+  "additionalProperties": false,
+  "maxProperties": 12,
+  "properties": {
+    "descriptor_version": {"const": 1},
+    "id": {"$ref": "#/$defs/runtime_id"},
+    "version": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
+    "display_name": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
+    "language": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
+    "protocol_version": {"const": 1},
+    "roles": {"type": "array", "maxItems": 2, "items": {"$ref": "#/$defs/role"}, "minItems": 1, "uniqueItems": true},
+    "commands": {"$ref": "#/$defs/commands"},
+    "platforms": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9]*-[a-z][a-z0-9]*$",
+        "not": {"pattern": "[\\r\\n\\u2028\\u2029]"}
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 1,
+        "properties": {"commands": {"$ref": "#/$defs/commands"}},
+        "required": ["commands"]
+      }
+    },
+    "sandbox": {"$ref": "#/$defs/sandbox"},
+    "extension": {"$ref": "#/$defs/extension"},
+    "session": {"$ref": "#/$defs/session"}
+  },
+  "required": [
+    "descriptor_version",
+    "id",
+    "version",
+    "display_name",
+    "language",
+    "protocol_version",
+    "roles",
+    "commands"
+  ],
+  "allOf": [
+    {
+      "if": {"properties": {"roles": {"contains": {"const": "session"}}}},
+      "then": {"required": ["session"], "properties": {"commands": {"required": ["session"]}}},
+      "else": {
+        "not": {"required": ["session"]},
+        "properties": {
+          "commands": {"not": {"required": ["session"]}},
+          "platforms": {"additionalProperties": {"properties": {"commands": {"not": {"required": ["session"]}}}}}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"roles": {"contains": {"const": "extension"}}}},
+      "then": {"required": ["extension"], "properties": {"commands": {"required": ["package", "extension"]}}},
+      "else": {
+        "not": {"required": ["extension"]},
+        "properties": {
+          "commands": {"not": {"anyOf": [{"required": ["package"]}, {"required": ["extension"]}]}},
+          "platforms": {
+            "additionalProperties": {
+              "properties": {"commands": {"not": {"anyOf": [{"required": ["package"]}, {"required": ["extension"]}]}}}
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "runtime_id": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[a-z][a-z0-9-]{0,39}$",
+      "not": {"pattern": "[\\r\\n\\u2028\\u2029]"}
+    },
+    "role": {"enum": ["session", "extension"]},
+    "relative_path": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!/|[A-Za-z]:|(?:[^/]*/)*\\.\\.(?:/|$))[^\\\\\\x00-\\x1f\\x7f]+$(?![\\s\\S])",
+      "description": "Use a path relative to the package root. Use forward slashes and no parent directory segments."
+    },
+    "argv": {
+      "description": "Start the command without a shell. The host can replace ${runtime_dir}, ${control_socket}, ${scratch_dir}, and ${package_dir}.",
+      "type": "array",
+      "maxItems": 64,
+      "items": {"type": "string", "maxLength": 1024},
+      "minItems": 1
+    },
+    "commands": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "package": {"$ref": "#/$defs/argv"},
+        "session": {"$ref": "#/$defs/argv"},
+        "extension": {"$ref": "#/$defs/argv"}
+      }
+    },
+    "network": {"enum": ["none", "proxy", "policy"]},
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "description": "These are requests. The host decides which requests to grant.",
+      "properties": {
+        "boot_read": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/relative_path"}, "uniqueItems": true},
+        "allocations": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {"enum": ["scratch", "state", "cache"]},
+          "uniqueItems": true
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 3,
+          "properties": {
+            "prepare": {"$ref": "#/$defs/network"},
+            "session": {"$ref": "#/$defs/network"},
+            "extension": {"$ref": "#/$defs/network"}
+          }
+        }
+      }
+    },
+    "extension": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {
+        "markers": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/relative_path"}, "uniqueItems": true},
+        "implementation_schema": {"$ref": "#/$defs/relative_path"}
+      },
+      "required": ["markers", "implementation_schema"]
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "tool": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 3,
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 32,
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "not": {"pattern": "[\\r\\n\\u2028\\u2029]"}
+            },
+            "source_parameter": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
+            "description": {"$ref": "#/$defs/relative_path"}
+          },
+          "required": ["name", "source_parameter", "description"]
+        },
+        "state": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "maxProperties": 2,
+              "properties": {
+                "format_id": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
+                "format_version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+              },
+              "required": ["format_id", "format_version"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "maxProperties": 1,
+              "properties": {"ephemeral": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 1024}},
+              "required": ["ephemeral"]
+            }
+          ]
+        },
+        "prompts": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 2,
+          "properties": {"core": {"$ref": "#/$defs/relative_path"}, "capabilities": {"$ref": "#/$defs/relative_path"}},
+          "required": ["core", "capabilities"]
+        }
+      },
+      "required": ["tool", "state", "prompts"]
+    }
+  }
+}

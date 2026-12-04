@@ -1,0 +1,526 @@
+{
+  "valid": {
+    "Extension role only": {
+      "value": {
+        "descriptor_version": 1,
+        "id": "example",
+        "version": "1.0.0",
+        "display_name": "Example",
+        "language": "example",
+        "protocol_version": 1,
+        "roles": ["extension"],
+        "commands": {
+          "package": ["${runtime_dir}/bin/example", "package-tool"],
+          "extension": ["${runtime_dir}/bin/example", "${control_socket}"]
+        },
+        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
+      }
+    },
+    "Session role only": {
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "Both roles with platform overrides": {
+      "value": {
+        "descriptor_version": 1,
+        "id": "example",
+        "version": "1.0.0",
+        "display_name": "Example",
+        "language": "example",
+        "protocol_version": 1,
+        "roles": ["session", "extension"],
+        "commands": {
+          "package": ["${runtime_dir}/bin/example", "package-tool"],
+          "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
+          "session": ["${runtime_dir}/bin/example", "${control_socket}"]
+        },
+        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"},
+        "platforms": {
+          "windows-x64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
+          "darwin-arm64": {"commands": {}}
+        },
+        "sandbox": {
+          "boot_read": [".", "support/boot"],
+          "allocations": ["scratch", "cache"],
+          "network": {"prepare": "proxy", "session": "none", "extension": "policy"}
+        },
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"format_id": "example/1", "format_version": 1},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    }
+  },
+  "invalid": {
+    "ID starts with an uppercase letter": {
+      "rule": "pattern",
+      "value": {
+        "descriptor_version": 1,
+        "id": "Toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The role list is empty": {
+      "rule": "minItems",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": [],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The same role occurs twice": {
+      "rule": "uniqueItems",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session", "session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The role is unknown": {
+      "rule": "enum",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["custom"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The extension role needs a package command": {
+      "rule": "required",
+      "value": {
+        "descriptor_version": 1,
+        "id": "example",
+        "version": "1.0.0",
+        "display_name": "Example",
+        "language": "example",
+        "protocol_version": 1,
+        "roles": ["extension"],
+        "commands": {"extension": ["${runtime_dir}/bin/example", "${control_socket}"]},
+        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
+      }
+    },
+    "The extension role needs an extension command": {
+      "rule": "required",
+      "value": {
+        "descriptor_version": 1,
+        "id": "example",
+        "version": "1.0.0",
+        "display_name": "Example",
+        "language": "example",
+        "protocol_version": 1,
+        "roles": ["extension"],
+        "commands": {"package": ["${runtime_dir}/bin/example", "package-tool"]},
+        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
+      }
+    },
+    "The session role needs a session command": {
+      "rule": "required",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "A command has no program": {
+      "rule": "minItems",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": []},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "A command is a string, not an argv array": {
+      "rule": "type",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": "bin/toy"},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "A session package cannot set a package command": {
+      "rule": "not",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"], "package": ["${runtime_dir}/bin/example", "package-tool"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "An extension package cannot set a session command": {
+      "rule": "not",
+      "value": {
+        "descriptor_version": 1,
+        "id": "example",
+        "version": "1.0.0",
+        "display_name": "Example",
+        "language": "example",
+        "protocol_version": 1,
+        "roles": ["extension"],
+        "commands": {
+          "package": ["${runtime_dir}/bin/example", "package-tool"],
+          "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
+          "session": ["${runtime_dir}/bin/example", "${control_socket}"]
+        },
+        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
+      }
+    },
+    "An override cannot add a command for an absent role": {
+      "rule": "not",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        },
+        "platforms": {"linux-x64": {"commands": {"extension": ["${runtime_dir}/bin/example", "${control_socket}"]}}}
+      }
+    },
+    "The platform key has no architecture": {
+      "rule": "pattern",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        },
+        "platforms": {"linux": {"commands": {}}}
+      }
+    },
+    "Boot read cannot use a parent directory": {
+      "rule": "pattern",
+      "value": {
+        "descriptor_version": 1,
+        "id": "example",
+        "version": "1.0.0",
+        "display_name": "Example",
+        "language": "example",
+        "protocol_version": 1,
+        "roles": ["session", "extension"],
+        "commands": {
+          "package": ["${runtime_dir}/bin/example", "package-tool"],
+          "extension": ["${runtime_dir}/bin/example", "${control_socket}"],
+          "session": ["${runtime_dir}/bin/example", "${control_socket}"]
+        },
+        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"},
+        "platforms": {
+          "windows-x64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
+          "darwin-arm64": {"commands": {}}
+        },
+        "sandbox": {
+          "boot_read": ["support/../etc"],
+          "allocations": ["scratch", "cache"],
+          "network": {"prepare": "proxy", "session": "none", "extension": "policy"}
+        },
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"format_id": "example/1", "format_version": 1},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The implementation schema path cannot be absolute": {
+      "rule": "pattern",
+      "value": {
+        "descriptor_version": 1,
+        "id": "example",
+        "version": "1.0.0",
+        "display_name": "Example",
+        "language": "example",
+        "protocol_version": 1,
+        "roles": ["extension"],
+        "commands": {
+          "package": ["${runtime_dir}/bin/example", "package-tool"],
+          "extension": ["${runtime_dir}/bin/example", "${control_socket}"]
+        },
+        "extension": {"markers": ["example/extension.ex"], "implementation_schema": "/tmp/schema.json"}
+      }
+    },
+    "The description path cannot start with a drive": {
+      "rule": "pattern",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "C:/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The prompt path cannot use backslash separators": {
+      "rule": "pattern",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "..\\core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The network request cannot name another phase": {
+      "rule": "additionalProperties",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        },
+        "sandbox": {"network": {"boot": "none"}}
+      }
+    },
+    "The network request cannot bypass policy": {
+      "rule": "enum",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        },
+        "sandbox": {"network": {"session": "direct"}}
+      }
+    },
+    "Allocations cannot name other directories": {
+      "rule": "enum",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        },
+        "sandbox": {"allocations": ["tmp"]}
+      }
+    },
+    "The session tool name cannot contain a hyphen": {
+      "rule": "pattern",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "toy-tool", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The state cannot be both persistent and ephemeral": {
+      "rule": "oneOf",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"format_id": "toy/1", "format_version": 1, "ephemeral": "No state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    },
+    "The session role needs a session section": {
+      "rule": "required",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]}
+      }
+    },
+    "The package must not declare host policy": {
+      "rule": "additionalProperties",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        },
+        "trust": true
+      }
+    },
+    "ID contains a line break": {
+      "rule": "not",
+      "value": {
+        "descriptor_version": 1,
+        "id": "toy\n",
+        "version": "1.0.0",
+        "display_name": "Toy",
+        "language": "toy",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "commands": {"session": ["bin/toy"]},
+        "session": {
+          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+        }
+      }
+    }
+  }
+}

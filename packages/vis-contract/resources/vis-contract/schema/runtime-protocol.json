@@ -1,0 +1,478 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/runtime-protocol.json",
+  "title": "Runtime protocol version 1",
+  "description": "Run each package tool operation with one JSON object on standard input and one JSON object on standard output. On the worker socket, send one UTF-8 JSON frame on each line. Each side assigns its own request IDs. Match a reply to its request ID before you validate its value.",
+  "oneOf": [
+    {"$ref": "#/$defs/request"},
+    {"$ref": "#/$defs/reply"},
+    {"$ref": "#/$defs/error"},
+    {"$ref": "#/$defs/event"}
+  ],
+  "$defs": {
+    "inspect_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "root": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
+        "declaration": {"anyOf": [{"$ref": "#/$defs/declaration"}, {"type": "null"}]},
+        "implementation": {"$ref": "#/$defs/implementation"}
+      },
+      "required": ["root", "declaration", "implementation"]
+    },
+    "inspect_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "properties": {
+        "ok": {"const": true},
+        "entry": {"$ref": "runtime-package.json#/$defs/relative_path"},
+        "declaration": {"$ref": "#/$defs/declaration"},
+        "problems": {"$ref": "#/$defs/problems"}
+      },
+      "required": ["ok", "entry", "problems"]
+    },
+    "files_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {
+        "root": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
+        "implementation": {"$ref": "#/$defs/implementation"}
+      },
+      "required": ["root", "implementation"]
+    },
+    "files_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {
+        "ok": {"const": true},
+        "paths": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {"$ref": "runtime-package.json#/$defs/relative_path"},
+          "uniqueItems": true
+        }
+      },
+      "required": ["ok", "paths"]
+    },
+    "prepare_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "properties": {
+        "snapshot": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
+        "out_dir": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
+        "cache_dir": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
+        "implementation": {"$ref": "#/$defs/implementation"}
+      },
+      "required": ["snapshot", "out_dir", "cache_dir", "implementation"]
+    },
+    "prepare_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "ok": {"const": true},
+        "prepared": {"$ref": "#/$defs/prepared"},
+        "artifacts": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {"$ref": "runtime-package.json#/$defs/relative_path"},
+          "uniqueItems": true
+        }
+      },
+      "required": ["ok", "prepared", "artifacts"]
+    },
+    "package_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {
+        "ok": {"const": false},
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 2,
+          "properties": {
+            "code": {"$ref": "#/$defs/name"},
+            "message": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096}
+          },
+          "required": ["code", "message"]
+        }
+      },
+      "required": ["ok", "error"]
+    },
+    "request": {
+      "oneOf": [
+        {"$ref": "#/$defs/hello_request"},
+        {"$ref": "#/$defs/cancel_request"},
+        {"$ref": "#/$defs/stop_request"},
+        {"$ref": "#/$defs/host_call_request"},
+        {"$ref": "#/$defs/bind_request"},
+        {"$ref": "#/$defs/call_request"},
+        {"$ref": "#/$defs/bind_tools_request"},
+        {"$ref": "#/$defs/bind_data_request"},
+        {"$ref": "#/$defs/eval_request"},
+        {"$ref": "#/$defs/check_source_request"},
+        {"$ref": "#/$defs/format_source_request"},
+        {"$ref": "#/$defs/capture_request"},
+        {"$ref": "#/$defs/restore_request"},
+        {"$ref": "#/$defs/prompt_sections_request"}
+      ]
+    },
+    "reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "value": {"$ref": "#/$defs/json_value"}},
+      "required": ["id", "value"]
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "error": {"$ref": "#/$defs/fault"}},
+      "required": ["id", "error"]
+    },
+    "event": {"$ref": "#/$defs/output_event"},
+    "hello_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 5,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "hello"},
+        "protocol_version": {"const": 1},
+        "role": {"$ref": "runtime-package.json#/$defs/role"},
+        "limits": {
+          "$ref": "#/$defs/json_object",
+          "description": "The host sets the limits for this worker or operation."
+        }
+      },
+      "required": ["id", "op", "protocol_version", "role", "limits"]
+    },
+    "cancel_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "cancel"}, "call": {"$ref": "#/$defs/call_id"}},
+      "required": ["id", "op", "call"]
+    },
+    "stop_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "stop"}},
+      "required": ["id", "op"]
+    },
+    "host_call_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 5,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "host_call"},
+        "call": {"$ref": "#/$defs/call_id"},
+        "service": {"$ref": "#/$defs/name"},
+        "payload": {"$ref": "#/$defs/json_value"}
+      },
+      "required": ["id", "op", "call", "service", "payload"]
+    },
+    "bind_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 6,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "bind"},
+        "package_dir": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
+        "declaration": {"$ref": "#/$defs/declaration"},
+        "implementation": {"$ref": "#/$defs/implementation"},
+        "prepared": {"$ref": "#/$defs/prepared"}
+      },
+      "required": ["id", "op", "package_dir", "declaration", "implementation", "prepared"]
+    },
+    "call_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 7,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "call"},
+        "call": {"$ref": "#/$defs/call_id"},
+        "target": {"$ref": "#/$defs/name"},
+        "kind": {"enum": ["tool", "callback"]},
+        "arguments": {"$ref": "#/$defs/json_object"},
+        "context": {"$ref": "#/$defs/json_object"}
+      },
+      "required": ["id", "op", "call", "target", "kind", "arguments", "context"]
+    },
+    "bind_tools_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "bind_tools"},
+        "add": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/tool_binding"}},
+        "remove": {"$ref": "#/$defs/names"}
+      },
+      "required": ["id", "op", "add", "remove"]
+    },
+    "bind_data_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "bind_data"},
+        "slots": {"$ref": "#/$defs/json_object"}
+      },
+      "required": ["id", "op", "slots"]
+    },
+    "eval_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 5,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "eval"},
+        "block": {"$ref": "#/$defs/name"},
+        "source": {"$ref": "#/$defs/source"},
+        "limits": {
+          "$ref": "#/$defs/json_object",
+          "description": "The host sets the limits for this worker or operation."
+        }
+      },
+      "required": ["id", "op", "block", "source", "limits"]
+    },
+    "check_source_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "check_source"},
+        "source": {"$ref": "#/$defs/source"}
+      },
+      "required": ["id", "op", "source"]
+    },
+    "format_source_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "format_source"},
+        "source": {"$ref": "#/$defs/source"}
+      },
+      "required": ["id", "op", "source"]
+    },
+    "capture_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "capture"}},
+      "required": ["id", "op"]
+    },
+    "restore_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "restore"},
+        "source": {"$ref": "#/$defs/source"},
+        "values": {"$ref": "#/$defs/checkpoint_values"}
+      },
+      "required": ["id", "op", "values"]
+    },
+    "prompt_sections_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "prompt_sections"},
+        "facts": {"$ref": "#/$defs/json_object"}
+      },
+      "required": ["id", "op", "facts"]
+    },
+    "hello_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {"protocol_version": {"const": 1}, "capabilities": {"$ref": "#/$defs/names"}},
+      "required": ["protocol_version", "capabilities"]
+    },
+    "bind_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {
+        "bound": {"$ref": "#/$defs/names"},
+        "grants": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/grant"}}
+      },
+      "required": ["bound"]
+    },
+    "eval_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "properties": {
+        "stdout": {"$ref": "#/$defs/source"},
+        "value": {"$ref": "#/$defs/json_value"},
+        "error": {"$ref": "#/$defs/fault"},
+        "settled": {"type": "boolean"}
+      },
+      "required": ["stdout", "settled"]
+    },
+    "output_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "properties": {
+        "event": {"const": "output"},
+        "block": {"$ref": "#/$defs/name"},
+        "stream": {"enum": ["stdout", "stderr"]},
+        "data": {"$ref": "#/$defs/source"}
+      },
+      "required": ["event", "block", "stream", "data"]
+    },
+    "check_source_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 1,
+      "properties": {"problems": {"$ref": "#/$defs/problems"}},
+      "required": ["problems"]
+    },
+    "format_source_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 1,
+      "properties": {"source": {"$ref": "#/$defs/source"}},
+      "required": ["source"]
+    },
+    "capture_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 4,
+      "properties": {
+        "source": {"$ref": "#/$defs/source"},
+        "values": {"$ref": "#/$defs/checkpoint_values"},
+        "inventory": {
+          "type": "object",
+          "maxProperties": 1024,
+          "propertyNames": {"type": "string", "maxLength": 256},
+          "additionalProperties": {"$ref": "#/$defs/name"}
+        },
+        "omissions": {
+          "type": "object",
+          "maxProperties": 1024,
+          "propertyNames": {"type": "string", "maxLength": 256},
+          "additionalProperties": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096}
+        }
+      },
+      "required": ["values", "inventory", "omissions"]
+    },
+    "prompt_sections_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "properties": {
+        "core": {"type": "string", "maxLength": 32768},
+        "capabilities": {"type": "string", "maxLength": 32768}
+      },
+      "required": ["core", "capabilities"]
+    },
+    "frame_id": {
+      "description": "A positive integer from the request counter of the sender.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "call_id": {
+      "description": "The ID that links a call to its cancellation or host requests.",
+      "anyOf": [{"$ref": "#/$defs/name"}, {"type": "integer", "minimum": 1, "maximum": 9007199254740991}]
+    },
+    "name": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 256},
+    "names": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/name"}, "uniqueItems": true},
+    "source": {"type": "string", "maxLength": 1048576},
+    "fault": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "code": {"$ref": "#/$defs/name"},
+        "message": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
+        "data": {"$ref": "#/$defs/json_value"}
+      },
+      "required": ["code", "message"]
+    },
+    "problems": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "anyOf": [{"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096}, {"$ref": "#/$defs/fault"}]
+      }
+    },
+    "grant": {
+      "$ref": "extension.json#/$defs/grant",
+      "maxProperties": 3,
+      "properties": {"path": {"maxLength": 4096}, "reason": {"maxLength": 4096}}
+    },
+    "tool_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "tool": {"$ref": "#/$defs/name"},
+        "contract": {"$ref": "#/$defs/json_object"},
+        "summary": {"type": "string", "maxLength": 4096}
+      },
+      "required": ["tool", "contract", "summary"]
+    },
+    "checkpoint_values": {
+      "type": "object",
+      "maxProperties": 1024,
+      "propertyNames": {"type": "string", "maxLength": 256},
+      "additionalProperties": {
+        "description": "The bytes of one value in standard base64. The host checks the encoding when it decodes the bytes.",
+        "contentEncoding": "base64",
+        "type": "string",
+        "maxLength": 16777216,
+        "pattern": "^[A-Za-z0-9+/]*={0,2}$(?![\\s\\S])"
+      }
+    },
+    "declaration": {
+      "$ref": "#/$defs/json_object",
+      "description": "The host validates this object against the shared declaration schema."
+    },
+    "implementation": {
+      "$ref": "#/$defs/json_object",
+      "description": "An opaque JSON object. The host checks its encoded byte size. The runtime package supplies its schema."
+    },
+    "prepared": {
+      "$ref": "#/$defs/json_object",
+      "x-vis-max-bytes": 65536,
+      "description": "An opaque JSON object. The host checks the 64 KiB limit on its UTF-8 JSON bytes and passes the object back at bind."
+    },
+    "json_object": {
+      "type": "object",
+      "maxProperties": 1024,
+      "propertyNames": {"type": "string", "maxLength": 256},
+      "additionalProperties": {"$ref": "#/$defs/json_value"}
+    },
+    "json_value": {
+      "anyOf": [
+        {"type": ["null", "boolean", "number"]},
+        {"$ref": "#/$defs/source"},
+        {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/json_value"}},
+        {"$ref": "#/$defs/json_object"}
+      ]
+    }
+  }
+}

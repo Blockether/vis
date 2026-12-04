@@ -1,0 +1,247 @@
+{
+  "valid": {
+    "Inspect a package without a declaration": {
+      "definition": "inspect_request",
+      "value": {
+        "root": "/work/example",
+        "declaration": null,
+        "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}}
+      }
+    },
+    "Report the entry and declaration": {
+      "definition": "inspect_reply",
+      "value": {"ok": true, "entry": "example/extension.ex", "declaration": {"name": "Example"}, "problems": []}
+    },
+    "Request package files": {
+      "definition": "files_request",
+      "value": {"root": "/work/example", "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}}}
+    },
+    "Report package files": {"definition": "files_reply", "value": {"ok": true, "paths": ["example/extension.ex", "example/lib"]}},
+    "Prepare a package snapshot": {
+      "definition": "prepare_request",
+      "value": {
+        "snapshot": "/snapshot/example",
+        "out_dir": "/out",
+        "cache_dir": "/cache",
+        "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}}
+      }
+    },
+    "Report prepared data and artifacts": {
+      "definition": "prepare_reply",
+      "value": {"ok": true, "prepared": {"index": {"echo": 0}}, "artifacts": ["state/index.bin"]}
+    },
+    "Report a package tool failure": {
+      "definition": "package_error",
+      "value": {"ok": false, "error": {"code": "invalid_package", "message": "The entry is missing."}}
+    },
+    "Open a worker connection": {
+      "definition": "hello_request",
+      "value": {"id": 1, "op": "hello", "protocol_version": 1, "role": "extension", "limits": {"deadline_ms": 5000}}
+    },
+    "Report worker capabilities": {
+      "definition": "hello_result",
+      "value": {"protocol_version": 1, "capabilities": ["check_source", "format_source"]}
+    },
+    "Cancel a call": {"definition": "cancel_request", "value": {"id": 2, "op": "cancel", "call": "call-5"}},
+    "Stop a worker": {"definition": "stop_request", "value": {"id": 3, "op": "stop"}},
+    "Request a host service": {
+      "definition": "host_call_request",
+      "value": {"id": 2, "op": "host_call", "call": "call-5", "service": "setting", "payload": {"name": "label"}}
+    },
+    "Bind an extension": {
+      "definition": "bind_request",
+      "value": {
+        "id": 4,
+        "op": "bind",
+        "package_dir": "/work/example",
+        "declaration": {"name": "Example"},
+        "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}},
+        "prepared": {"artifacts": ["cache/result"]}
+      }
+    },
+    "Report the bound tools and requested grants": {
+      "definition": "bind_result",
+      "value": {"bound": ["echo"], "grants": [{"path": "/work/input", "mode": "read", "reason": "Read the input."}]}
+    },
+    "Call a tool with one argument object": {
+      "definition": "call_request",
+      "value": {
+        "id": 5,
+        "op": "call",
+        "call": "call-5",
+        "target": "echo",
+        "kind": "tool",
+        "arguments": {"message": "Hello", "option": {"enabled": true}},
+        "context": {}
+      }
+    },
+    "Return a successful worker reply": {"definition": "reply", "value": {"id": 5, "value": ["Hello", null]}},
+    "Return a worker fault": {
+      "definition": "error",
+      "value": {
+        "id": 5,
+        "error": {"code": "not_bound", "message": "No tool matches the target.", "data": {"target": "echo"}}
+      }
+    },
+    "Bind a session tool": {
+      "definition": "bind_tools_request",
+      "value": {
+        "id": 6,
+        "op": "bind_tools",
+        "add": [{"tool": "echo", "contract": {"type": "object"}, "summary": "Return the message."}],
+        "remove": ["greet"]
+      }
+    },
+    "Bind a session data slot": {"definition": "bind_data_request", "value": {"id": 7, "op": "bind_data", "slots": {"name": "Example"}}},
+    "Evaluate a block": {
+      "definition": "eval_request",
+      "value": {"id": 8, "op": "eval", "block": "block-8", "source": "greet()", "limits": {"deadline_ms": 1000}}
+    },
+    "Report a settled block": {"definition": "eval_result", "value": {"stdout": "Hello\n", "value": 42, "settled": true}},
+    "Send an output event": {
+      "definition": "output_event",
+      "value": {"event": "output", "block": "block-8", "stream": "stdout", "data": "Hello\n"}
+    },
+    "Check block source": {"definition": "check_source_request", "value": {"id": 9, "op": "check_source", "source": "greet("}},
+    "Report a source problem": {"definition": "check_source_result", "value": {"problems": ["Close the call."]}},
+    "Format block source": {
+      "definition": "format_source_request",
+      "value": {"id": 10, "op": "format_source", "source": "greet( )"}
+    },
+    "Report the formatted source": {"definition": "format_source_result", "value": {"source": "greet()"}},
+    "Capture a checkpoint": {"definition": "capture_request", "value": {"id": 11, "op": "capture"}},
+    "Report a checkpoint": {
+      "definition": "capture_result",
+      "value": {
+        "source": "helper greet",
+        "values": {"count": "NzI="},
+        "inventory": {"count": "value", "greet": "helper", "stream": "value"},
+        "omissions": {"stream": "The stream is open."}
+      }
+    },
+    "Restore a checkpoint without source": {"definition": "restore_request", "value": {"id": 12, "op": "restore", "values": {"count": "NzI="}}},
+    "Request prompt sections": {
+      "definition": "prompt_sections_request",
+      "value": {"id": 13, "op": "prompt_sections", "facts": {"interactive": true}}
+    },
+    "Report prompt sections": {
+      "definition": "prompt_sections_result",
+      "value": {"core": "Use the block tool.", "capabilities": "Use greet to send a message."}
+    }
+  },
+  "invalid": {
+    "Inspect requires declaration or null": {
+      "definition": "inspect_request",
+      "rule": "required",
+      "value": {"root": "/work/example", "implementation": {"loader": {"mode": "toy", "entries": ["echo"]}}}
+    },
+    "Files cannot select a parent directory": {"definition": "files_reply", "rule": "pattern", "value": {"ok": true, "paths": ["dir//../outside"]}},
+    "Prepare artifacts cannot use an absolute path": {
+      "definition": "prepare_reply",
+      "rule": "pattern",
+      "value": {"ok": true, "prepared": {}, "artifacts": ["/out/file"]}
+    },
+    "Prepared data cannot be a list": {"definition": "prepare_reply", "rule": "type", "value": {"ok": true, "prepared": [], "artifacts": []}},
+    "Implementation data cannot be a string": {
+      "definition": "files_request",
+      "rule": "type",
+      "value": {"root": "/work/example", "implementation": "example"}
+    },
+    "A package tool failure cannot hold success fields": {
+      "definition": "package_error",
+      "rule": "additionalProperties",
+      "value": {"ok": false, "error": {"code": "failed", "message": "Failed."}, "paths": []}
+    },
+    "A worker request ID must be positive": {
+      "definition": "hello_request",
+      "rule": "minimum",
+      "value": {"id": 0, "op": "hello", "protocol_version": 1, "role": "extension", "limits": {"deadline_ms": 5000}}
+    },
+    "The worker cannot select another role": {
+      "definition": "hello_request",
+      "rule": "enum",
+      "value": {"id": 1, "op": "hello", "protocol_version": 1, "role": "custom", "limits": {"deadline_ms": 5000}}
+    },
+    "A worker request cannot include connection identity": {
+      "definition": "hello_request",
+      "rule": "additionalProperties",
+      "value": {
+        "id": 1,
+        "op": "hello",
+        "protocol_version": 1,
+        "role": "extension",
+        "limits": {"deadline_ms": 5000},
+        "connection": "worker"
+      }
+    },
+    "The arguments must be one object, not an array of objects": {
+      "definition": "call_request",
+      "rule": "type",
+      "value": {
+        "id": 5,
+        "op": "call",
+        "call": "call-5",
+        "target": "echo",
+        "kind": "tool",
+        "arguments": [{"message": "Hello"}],
+        "context": {}
+      }
+    },
+    "The arguments cannot be null": {
+      "definition": "call_request",
+      "rule": "type",
+      "value": {
+        "id": 5,
+        "op": "call",
+        "call": "call-5",
+        "target": "echo",
+        "kind": "tool",
+        "arguments": null,
+        "context": {}
+      }
+    },
+    "A call must name its target apart from the frame ID": {
+      "definition": "call_request",
+      "rule": "required",
+      "value": {
+        "id": 5,
+        "op": "call",
+        "call": "call-5",
+        "kind": "tool",
+        "arguments": {"message": "Hello", "option": {"enabled": true}},
+        "context": {}
+      }
+    },
+    "A call cannot use an unknown target kind": {
+      "definition": "call_request",
+      "rule": "enum",
+      "value": {
+        "id": 5,
+        "op": "call",
+        "call": "call-5",
+        "target": "echo",
+        "kind": "method",
+        "arguments": {"message": "Hello", "option": {"enabled": true}},
+        "context": {}
+      }
+    },
+    "A bound tool cannot use id in place of tool": {
+      "definition": "bind_tools_request",
+      "rule": "required",
+      "value": {"id": 6, "op": "bind_tools", "add": [{"id": "echo", "contract": {}, "summary": ""}], "remove": []}
+    },
+    "A reply cannot hold both an error and a value": {"rule": "oneOf", "value": {"id": 5, "value": 42, "error": {"code": "failed", "message": "Failed."}}},
+    "An event cannot include a request ID": {
+      "definition": "event",
+      "rule": "additionalProperties",
+      "value": {"id": 8, "event": "output", "block": "block-8", "stream": "stdout", "data": "Hello\n"}
+    },
+    "Checkpoint values must contain base64 text": {
+      "definition": "restore_request",
+      "rule": "pattern",
+      "value": {"id": 12, "op": "restore", "values": {"count": "@"}}
+    },
+    "The operation is unknown": {"rule": "oneOf", "value": {"id": 5, "op": "unknown"}},
+    "The event is unknown": {"rule": "oneOf", "value": {"event": "unknown"}}
+  }
+}

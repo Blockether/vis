@@ -1,0 +1,47 @@
+(ns com.blockether.vis.contract.runtime-protocol-test
+  (:require [charred.api :as json]
+            [clojure.java.io :as io]
+            [com.blockether.vis.contract.document :as document]
+            [lazytest.core :refer [defdescribe expect it]]))
+
+(defn- fixture
+  "Read the shared cases for a schema."
+  [schema-name]
+  (-> (str "vis-contract/fixtures/" schema-name ".json") io/resource slurp json/read-json))
+
+(defn- explain-case
+  [schema-name {:strs [definition value]}]
+  (if definition
+    (document/explain schema-name definition value)
+    (document/explain schema-name value)))
+
+(defdescribe
+  runtime-contract-fixtures-test
+  (it "accepts each valid descriptor, package tool payload and worker frame"
+      (doseq [schema-name ["runtime-package" "runtime-protocol"]]
+        (let [cases (get (fixture schema-name) "valid")]
+          (expect (seq cases))
+          (doseq [[label {:strs [value] :as test-case}] cases]
+            (expect (nil? (explain-case schema-name test-case)) label)
+            (when (or (contains? value "id") (contains? value "event"))
+              (expect (nil? (document/explain schema-name value)) label))))))
+  (it "rejects each invalid case for its named rule"
+      (doseq [schema-name ["runtime-package" "runtime-protocol"]]
+        (let [cases (get (fixture schema-name) "invalid")]
+          (expect (seq cases))
+          (doseq [[label {:strs [rule value] :as test-case}] cases]
+            (let [explanation (explain-case schema-name test-case)]
+              (expect (contains? (set (map :keyword (:errors explanation))) rule) label)
+              (expect (seq (document/explain-text explanation value)) label)))))))
+
+(defdescribe
+  runtime-contract-bounds-test
+  (it "limits the number and length of command arguments"
+      (let [long-argument (apply str (repeat 1024 "a"))]
+        (expect (document/valid? "runtime-package" "argv" (vec (repeat 64 long-argument))))
+        (expect (not (document/valid? "runtime-package" "argv" (vec (repeat 65 "a")))))
+        (expect (not (document/valid? "runtime-package" "argv" [(str long-argument "a")])))))
+  (it "limits open runtime IDs to 40 characters"
+      (let [long-id (apply str (repeat 40 "a"))]
+        (expect (document/valid? "runtime-package" "runtime_id" long-id))
+        (expect (not (document/valid? "runtime-package" "runtime_id" (str long-id "a")))))))
