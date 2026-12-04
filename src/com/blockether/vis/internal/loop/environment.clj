@@ -347,6 +347,21 @@
   [ext]
   (contains? ext :ext/source-scope))
 
+(defn- refresh-babashka-extensions!
+  [environment]
+  (when-let [stamp (:babashka/package-epoch environment)]
+    (let [epoch @babashka-packages/reload-epoch]
+      (when (not= epoch @stamp)
+        (extension/with-context {:env environment}
+          (let [packages (babashka-packages/session-extensions environment)
+                clients (client-extensions/extensions-for (:session-id environment))]
+            (swap! (:extensions environment)
+                   #(reduce with-extension (filterv (complement ::babashka-packages/package) %)
+                            (concat packages clients)))
+            (sync-active-extension-symbols! environment)))
+        (reset! stamp epoch))))
+  environment)
+
 (defn install-extension!
   "Register a validated extension into `environment` (per-env registration,
    distinct from the global-registry `register-extension!` defined earlier
@@ -919,6 +934,7 @@
                          ;; environment never stops the workers of the new one.
                          :babashka/scope (when-not (= runtime-id runtime/python-id)
                                            [session-id environment-id])
+                         :babashka/package-epoch (when-not (= runtime-id runtime/python-id) (atom nil))
                          :session/state-id session-state-id
                          :channel resolved-channel
                          ;; Immutable canonical security policy plus its live workspace overlay.
@@ -1080,8 +1096,7 @@
                                   (do (doseq [ext (or catalog (extension/registered-extensions))
                                               :when (not (python-extension-row? ext))]
                                         (install-extension! env ext))
-                                      (doseq [ext (babashka-packages/session-extensions env)]
-                                        (install-extension! env ext)))
+                                      (refresh-babashka-extensions! env))
                                   catalog
                                   (doseq [ext catalog] (install-extension! env ext))
                                   :else
@@ -2682,7 +2697,7 @@
          ;; Re-read :environment UNDER the lock: a `/reload` recycle by an earlier
          ;; queued turn or a router/extension reseat may have swapped it since we
          ;; captured `entry`, so the queued turn runs against the CURRENT context.
-         (f (:environment (or (get @cache k) entry)))
+         (f (refresh-babashka-extensions! (:environment (or (get @cache k) entry))))
          (finally
            ;; Housekeeping must NEVER strand the lock. A throw here used to skip
            ;; the `.unlock` below, pinning this session's entry as permanently

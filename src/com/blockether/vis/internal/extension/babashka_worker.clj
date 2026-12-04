@@ -961,7 +961,7 @@
 (defn register!
   "Load and check an installed package before publishing its registry spec.
 
-   :scope is the pool owner key. :package-root is the installed current directory.
+   :scope is the pool owner key. :package-root is the installed snapshot directory.
    :classpath overrides the prepared package-local paths from classpath.json. Either pass the
    session :environment (for its pinned binary) or an absolute :executable.
    The same immutable package and executable reuse one worker within the scope.
@@ -1039,18 +1039,20 @@
               (when current (stop-entry! current))
               entry)))))))
 
-(defn stop-scope!
-  "Stop and forget all workers owned by this scope. Call before session retirement or reload."
-  [pool scope]
+(defn prune-scope!
+  "Stop and forget the workers in `scope` whose package names are not in `keep-names`."
+  [pool scope keep-names]
   (locking pool
-    (doseq [[[owner _ :as key] entry]
-            @pool
-
-            :when (= owner scope)]
-
+    (doseq [[[owner name :as key] entry] @pool
+            :when (and (= owner scope) (not (contains? keep-names name)))]
       (swap! pool dissoc key)
       (stop-entry! entry)))
   nil)
+
+(defn stop-scope!
+  "Stop and forget all workers owned by this scope. Call before session retirement."
+  [pool scope]
+  (prune-scope! pool scope #{}))
 
 (defn close!
   "Stop all owned workers and refuse more registrations."

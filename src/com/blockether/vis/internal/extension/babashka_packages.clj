@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.babashka-worker :as worker]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.python.extensions :as python-extensions]
             [taoensso.telemere :as tel]))
 
 (defonce ^:private workers
@@ -13,33 +14,45 @@
   ;; again in the same process can register again.
   (atom (worker/pool)))
 
+(defonce reload-epoch (atom 0))
+
+(defonce ^:private _reload-listener
+  (python-extensions/add-reload-listener! ::reload (fn [_] (swap! reload-epoch inc))))
+
+(defn- installed-packages
+  []
+  ;; The project package replaces a global package with the same name.
+  (reduce (fn [packages {:keys [directory scope]}]
+            (reduce (fn [packages {:strs [name path]}]
+                      (assoc packages name {:package-root path :state-scope [scope directory]}))
+                    packages
+                    (install/installed "babashka" (io/file directory))))
+          (sorted-map)
+          (config/extension-package-scopes)))
+
 (defn session-extensions
-  "Register the installed Babashka packages of each package scope for `environment`.
-   Return their extension specs in scope order. Log and skip a package that does not load,
-   as a Python package that does not load is skipped."
+  "Resolve the installed snapshots for this session. Keep the last working package
+   if its replacement fails to load, and stop workers whose packages were removed."
   [{:keys [babashka/scope] :as environment}]
-  (into []
-        (mapcat
-          (fn [{:keys [directory] :as package-scope}]
-            (keep (fn [{:strs [name]}]
-                    (try (:spec (worker/register!
-                                  @workers
-                                  {:scope scope
-                                   :package-root
-                                   (io/file directory ".runtimes" "babashka" name "current")
-                                   :environment environment
-                                   ;; Sessions share the durable state of one installed package.
-                                   :state-scope [(:scope package-scope) directory]}))
-                         (catch Throwable t
-                           (tel/log! {:level :warn
-                                      :id ::package-failed
-                                      :data {:package name
-                                             :directory directory
-                                             :error (ex-message t)}
-                                      :msg (str "Babashka extension '" name "' did not load")})
-                           nil)))
-                  (install/installed "babashka" (io/file directory)))))
-        (config/extension-package-scopes)))
+  (let [pool @workers
+        packages (installed-packages)
+        specs (into []
+                    (keep (fn [[name opts]]
+                            (when-let [spec
+                                       (try (:spec (worker/register!
+                                                     pool
+                                                     (assoc opts :scope scope :environment environment)))
+                                            (catch Exception t
+                                              (tel/log! {:level :warn
+                                                         :id ::package-failed
+                                                         :data {:package name
+                                                                :path (:package-root opts)
+                                                                :error (ex-message t)}})
+                                              (:spec (get @pool [scope name]))))]
+                              (assoc spec ::package true))))
+                    packages)]
+    (worker/prune-scope! pool scope (set (keys packages)))
+    specs))
 
 (defn stop!
   "Stop the package workers that `environment` owns."
