@@ -926,11 +926,13 @@ function ActivityStep({
   // word beside a filled red mark, under a verb that already says "refused",
   // was the same fact spelled a third time.
   const outcome = !error ? (row.error_summary ?? '') : '';
+  // Only a file is a path the reader can open. Every other type (a Task, a shell
+  // handle, a subagent, a Council message) is an engine reference, not a place.
   const touched = row.resources.filter(
     (resource) =>
+      resource.type === 'file' &&
       resource.id !== summary &&
-      !(row.operation === 'patch' && resource.id === presentation?.summary) &&
-      !['bash-handle', 'council-group', 'council-thread', 'council-entry'].includes(resource.type),
+      !(row.operation === 'patch' && resource.id === presentation?.summary),
   );
   const object = countsVisibleFiles(summary, Math.min(touched.length, ACTIVITY_FILES_SHOWN))
     ? ''

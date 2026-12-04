@@ -18,7 +18,7 @@
   "src/components/ActivityPanel.tsx react-doctor/no-array-index-as-key 98ca168d770d8877363a1dc3a5f545211db5dabe5f0d27f76f6c2bd8615a3d1c": 1,
   "src/components/ActivityPanel.tsx react-doctor/no-array-index-as-key dca99bc28ef11c9d72caaa70356ae58b214263351a7c2c10bf2cc95ed6d5cb84": 11,
   "src/components/ActivityPanel.tsx react-doctor/no-high-complexity-react-function 4ebd70a7b3aa0db09f96bc9bdc788e1746286c8d4e054bd3d87a30dbc2d71443": 1,
-  "src/components/ActivityPanel.tsx react-doctor/no-high-complexity-react-function afe2864b43b8d4882dfec02be28f0804bf37944c94126a0c759b8727d42317bc": 1,
+  "src/components/ActivityPanel.tsx react-doctor/no-high-complexity-react-function a803279eca676f41d31d309858f3471a122077535b70795d3a6a7825b565ba0f": 1,
   "src/components/ActivityPanel.tsx react-hooks-js/set-state-in-effect 8b6082d1ea44bae7a386277dd6119376714baab9894e79aea7b863d76727f2fc": 1,
   "src/components/AgentDock.tsx react-hooks-js/purity d8171d118e19556010680eb7b3001365c6aed91869027eb5edd26dca0c6c2609": 1,
   "src/components/AppAttachment.tsx react-doctor/no-adjust-state-on-prop-change 39a4b00bb752915bc607788ded37b1cbbed863cbe933f1f740cc448e7473459c": 2,

@@ -139,10 +139,14 @@ it('does not render technical resource IDs as expandable files', () => {
   activity.rows[0].resources = [
     { type: 'council-thread', id: 'technical-thread-258' },
     { type: 'bash-handle', id: 'technical-bash' },
+    { type: 'task', id: 't18' },
+    { type: 'subagent', id: 'technical-child-session' },
   ];
   paintActivity({ activity });
   expect(document.body.textContent).not.toContain('technical-thread-258');
   expect(document.body.textContent).not.toContain('technical-bash');
+  expect(document.body.textContent).not.toContain('t18');
+  expect(document.body.textContent).not.toContain('technical-child-session');
   expect(screen.queryByRole('button', { name: /Published Council message/ })).toBeNull();
 });
 

@@ -681,7 +681,9 @@
                        {:summary "Review"
                         :presentation {:content []}
                         :resources [{:type "council-thread" :id "258"}
-                                    {:type "bash-handle" :id "opaque"}]}))))
+                                    {:type "bash-handle" :id "opaque"}
+                                    {:type "task" :id "t18"}
+                                    {:type "subagent" :id "child-session"}]}))))
   (it "opens the retained patch directly rather than a second diff disclosure"
       (let [entries (#'render/activity-detail-entries
                      {:node-id "activity"

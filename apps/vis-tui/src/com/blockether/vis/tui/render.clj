@@ -6915,11 +6915,10 @@
                (seq (presentation-sections row))
                (seq children)
                (some #(contains? #{"diff" "error"} (activity-evidence-kind %)) evidence)
+               ;; Only a file is a path to open; a Task, a shell handle, a subagent or a Council
+               ;; message is an engine reference.
                (and (empty? children)
-                    (some #(and (not (contains? #{"bash-handle" "council-group" "council-thread"
-                                                  "council-entry"}
-                                                (name (:type %))))
-                                (not= (str (:id %)) (str summary)))
+                    (some #(and (= "file" (name (:type %))) (not= (str (:id %)) (str summary)))
                           resources))
                (and (nil? presentation) (activity-row-detail row (activity-row-state row))))))
 
@@ -7934,11 +7933,7 @@
                                                                             (get-in row
                                                                                     [:presentation
                                                                                      :summary]))))
-                                                               (not (contains? #{"bash-handle"
-                                                                                 "council-group"
-                                                                                 "council-thread"
-                                                                                 "council-entry"}
-                                                                               (name (:type %)))))
+                                                               (= "file" (name (:type %))))
                                                          (:resources row))
 
                                                        presentation
