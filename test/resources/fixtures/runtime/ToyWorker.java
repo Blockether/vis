@@ -1,5 +1,6 @@
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.StandardProtocolFamily;
@@ -30,11 +31,26 @@ public class ToyWorker {
         out.flush();
     }
 
+    private static void testBoundary(Path root, Path scratch) throws Exception {
+        Files.writeString(scratch.resolve("scratch"), "ready");
+        try {
+            Files.writeString(root.resolve("unexpected"), "not allowed");
+            throw new IllegalStateException("Package is writable");
+        } catch (IOException expected) {
+            // Some file providers cannot query whether a directory can create a file.
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length == 3 && args[2].equals("echo")) {
+            testBoundary(Path.of(args[0]), Path.of(args[1]));
+            var in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+            System.out.println("{\"ok\":true,\"request\":" + in.readLine() + "}");
+            return;
+        }
         var root = Path.of(args[2]);
         var scratch = Path.of(args[1]);
-        Files.writeString(scratch.resolve("scratch"), "ready");
-        if (Files.isWritable(root)) throw new IllegalStateException("Package is writable");
+        testBoundary(root, scratch);
         var mismatch = Files.exists(root.resolve("mismatch"));
         try (var socket = SocketChannel.open(StandardProtocolFamily.UNIX)) {
             socket.connect(UnixDomainSocketAddress.of(args[0]));

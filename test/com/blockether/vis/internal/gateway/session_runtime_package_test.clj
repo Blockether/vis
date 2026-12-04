@@ -188,40 +188,38 @@
   user-runtime-package
   (it
     "starts and resumes sessions with a runtime installed in the package store"
-    (when-not (fs/windows?)
-      (with-runtime-package!
-        toy/descriptor
-        toy/install!
-        (fn [handler root create!]
-          (let [id
-                (get toy/descriptor "id")
+    (with-runtime-package!
+      toy/descriptor
+      toy/install!
+      (fn [handler root create!]
+        (let [id
+              (get toy/descriptor "id")
 
-                {:strs [name source_parameter]}
-                (get-in toy/descriptor ["session" "tool"])
+              {:strs [name source_parameter]}
+              (get-in toy/descriptor ["session" "tool"])
 
-                create-and-run!
-                #(run-session! handler (create! %) name source_parameter)]
+              create-and-run!
+              #(run-session! handler (create! %) name source_parameter)]
 
-            (spit (io/file root "vis.yml") "runtime: not-installed\n")
-            (create-and-run! {:runtime_id id})
-            (spit (io/file root "vis.yml") (str "runtime: " id "\n"))
-            (create-and-run! {})
-            (let [error (get (response! 400
-                                        "error_response"
-                                        (call handler
-                                              :post
-                                              "/v1/sessions"
-                                              {:runtime_id "not-installed" :root root}))
-                             "error")]
-              (expect (= ["unknown-runtime" "not-installed"] (mapv error ["type" "runtime_id"])))
-              (expect (str/includes? (get error "message") "GET /v1/runtimes")))
-            (let [error
-                  (get (response!
-                         400
-                         "error_response"
-                         (call handler :post "/v1/sessions" {:runtime_id "Not_Valid" :root root}))
-                       "error")]
-              (expect (str/includes? (get error "message") "Start with a letter.")))))))))
+          (spit (io/file root "vis.yml") "runtime: not-installed\n")
+          (create-and-run! {:runtime_id id})
+          (spit (io/file root "vis.yml") (str "runtime: " id "\n"))
+          (create-and-run! {})
+          (let [error
+                (get (response!
+                       400
+                       "error_response"
+                       (call handler :post "/v1/sessions" {:runtime_id "not-installed" :root root}))
+                     "error")]
+            (expect (= ["unknown-runtime" "not-installed"] (mapv error ["type" "runtime_id"])))
+            (expect (str/includes? (get error "message") "GET /v1/runtimes")))
+          (let [error (get
+                        (response!
+                          400
+                          "error_response"
+                          (call handler :post "/v1/sessions" {:runtime_id "Not_Valid" :root root}))
+                        "error")]
+            (expect (str/includes? (get error "message") "Start with a letter."))))))))
 
 (def ^:private echo-package (io/file "examples/runtime-echo"))
 
@@ -340,58 +338,58 @@
                                                                 "vis-runtime.json"))))))
   (it
     "runs the documented worker through gateway routes and checks the frames in the manual"
-    (when-not (fs/windows?)
-      (let [descriptor
-            (wire/parse-json (slurp (io/file echo-package "vis-runtime.json")))
+    {:skip (when (fs/windows?) "The documented worker uses a POSIX launcher.")}
+    (let [descriptor
+          (wire/parse-json (slurp (io/file echo-package "vis-runtime.json")))
 
-            frames
-            (atom [])
+          frames
+          (atom [])
 
-            sends
-            @#'process/send!
+          sends
+          @#'process/send!
 
-            reads
-            @#'process/read-frame!]
+          reads
+          @#'process/read-frame!]
 
-        (with-redefs-fn {#'process/send! (fn [context definition frame]
-                                           (sends context definition frame)
-                                           ;; Launch sends hello after the worker's input stream is open.
-                                           (swap! frames conj [(:in context) frame]))
-                         #'process/read-frame! (fn [in]
-                                                 (let [frame (reads in)]
-                                                   (swap! frames conj [in frame])
-                                                   frame))}
-          (fn []
-            (with-runtime-package!
-              descriptor
-              install-echo!
-              (fn [handler root create!]
-                (let [create-uri! #(str "/v1/sessions/" (get (create! %) "id"))]
-                  (run-echo-example! handler create-uri!)
-                  (spit (io/file root "vis.yml") "runtime: runtime-echo\n")
-                  (let [uri (create-uri! {})
-                        answer (response!
-                                 200
-                                 "session_block"
-                                 (call handler :post (str uri "/run") {:code "Hello, Vis!"}))]
+      (with-redefs-fn {#'process/send! (fn [context definition frame]
+                                         (sends context definition frame)
+                                         ;; Launch sends hello after the worker's input stream is open.
+                                         (swap! frames conj [(:in context) frame]))
+                       #'process/read-frame! (fn [in]
+                                               (let [frame (reads in)]
+                                                 (swap! frames conj [in frame])
+                                                 frame))}
+        (fn []
+          (with-runtime-package!
+            descriptor
+            install-echo!
+            (fn [handler root create!]
+              (let [create-uri! #(str "/v1/sessions/" (get (create! %) "id"))]
+                (run-echo-example! handler create-uri!)
+                (spit (io/file root "vis.yml") "runtime: runtime-echo\n")
+                (let [uri (create-uri! {})
+                      answer (response!
+                               200
+                               "session_block"
+                               (call handler :post (str uri "/run") {:code "Hello, Vis!"}))]
 
-                    (expect (= {"result" "Hello, Vis!" "is_error" false} answer)))
-                  (cancel-echo!))))))
-        (let [run
-              (worker-frames @frames "tool echo_text Hello, Vis!")
+                  (expect (= {"result" "Hello, Vis!" "is_error" false} answer)))
+                (cancel-echo!))))))
+      (let [run
+            (worker-frames @frames "tool echo_text Hello, Vis!")
 
-              cancelled
-              (worker-frames @frames "wait")
+            cancelled
+            (worker-frames @frames "wait")
 
-              evaluation
-              (drop-while #(not= "eval" (get % "op")) run)
+            evaluation
+            (drop-while #(not= "eval" (get % "op")) run)
 
-              stop
-              (last run)
+            stop
+            (last run)
 
-              cancel
-              (drop-while #(not= "eval" (get % "op")) cancelled)]
+            cancel
+            (drop-while #(not= "eval" (get % "op")) cancelled)]
 
-          (expect (= (documented-frames)
-                     [(vec (take 4 run)) (fixed-block-id (butlast evaluation) "block-1")
-                      (into [stop] (fixed-block-id cancel "block-2"))])))))))
+        (expect (= (documented-frames)
+                   [(vec (take 4 run)) (fixed-block-id (butlast evaluation) "block-1")
+                    (into [stop] (fixed-block-id cancel "block-2"))]))))))

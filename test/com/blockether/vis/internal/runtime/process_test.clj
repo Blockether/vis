@@ -21,13 +21,11 @@
 (def ^:dynamic ^:private *root* nil)
 
 (set-ns-context! [(around [run]
-                          (if (fs/windows?)
-                            (run)
-                            (let [dir (fs/create-temp-dir {:prefix "vis-session-package-"})]
-                              (try (toy/install! (fs/file dir))
-                                   (binding [*root* (fs/file dir)]
-                                     (run))
-                                   (finally (fs/delete-tree dir))))))
+                          (let [dir (fs/create-temp-dir {:prefix "vis-session-package-"})]
+                            (try (toy/install! (fs/file dir))
+                                 (binding [*root* (fs/file dir)]
+                                   (run))
+                                 (finally (fs/delete-tree dir)))))
                   (around-each [run]
                                (binding [activation/*boot-view*
                                          (atom nil)
@@ -67,219 +65,228 @@
                         (assoc options :timeout-ms (or (:timeout-ms options) 10000)))))
 
 (defdescribe network-request
-  (it "does not turn a host open-egress policy into a package worker grant"
-      (doseq [mode ["none" "proxy" "policy"]]
-        (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
-              base {:disabled? true :net-enabled? true :loopback-port 1234}
-              policy (#'process/launch-policy descriptor base "control" "control/socket" "scratch")
-              confinement (jail/runtime-policy policy)]
-          (expect (= :off (:network confinement)))
-          (expect (empty? (:inbound confinement))))))
-  (it "keeps a scoped proxy and grants direct loopback only in policy mode"
-      (doseq [mode ["none" "proxy" "policy"]]
-        (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
-              base {:net-enabled? true :proxy-port 2345 :proxy-token "example"
-                    :loopback-direct? true :loopback-deny-ports [2345] :ca-file "ca.pem"}
-              policy (#'process/launch-policy descriptor base "control" "control/socket" "scratch")]
-          (expect (= (case mode
-                       "none" :off
-                       "proxy" {:proxy 2345}
-                       "policy" {:proxy 2345 :loopback? true :loopback-deny [2345]})
-                     (:network (jail/runtime-policy policy))))
-          (expect (= (not= "none" mode) (boolean (some #{"ca.pem"} (:allow-read policy)))))))))
+             (it "does not turn a host open-egress policy into a package worker grant"
+                 (doseq [mode ["none" "proxy" "policy"]]
+                   (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
+                         base {:disabled? true :net-enabled? true :loopback-port 1234}
+                         policy (#'process/launch-policy descriptor base)
+                         confinement (jail/runtime-policy policy)]
+
+                     (expect (= :off (:network confinement)))
+                     (expect (empty? (:inbound confinement))))))
+             (it "keeps a scoped proxy and grants direct loopback only in policy mode"
+                 (doseq [mode ["none" "proxy" "policy"]]
+                   (let [descriptor {"sandbox" {"network" {"session" mode}} :runtime-dir "runtime"}
+                         base {:net-enabled? true
+                               :proxy-port 2345
+                               :proxy-token "example"
+                               :loopback-direct? true
+                               :loopback-deny-ports [2345]
+                               :ca-file "ca.pem"}
+                         policy (#'process/launch-policy descriptor base)]
+
+                     (expect (= (case mode
+                                  "none"
+                                  :off
+
+                                  "proxy"
+                                  {:proxy 2345}
+
+                                  "policy"
+                                  {:proxy 2345 :loopback? true :loopback-deny [2345]})
+                                (:network (jail/runtime-policy policy))))
+                     (expect (= (not= "none" mode)
+                                (boolean (some #{"ca.pem"} (:allow-read policy)))))))))
 
 (defdescribe
   session-worker
   (it "discovers both roles of a bundled package and registers its session adapter"
-      (when-not (fs/windows?)
-        (let [home (fs/create-temp-dir {:prefix "vis-boot-packages-"})
-              dir (fs/path home "runtimes" "toy" "1.0.0")]
-          (try
-            (fs/create-dirs dir)
-            (fs/copy-tree *root* dir {:replace-existing true})
-            (spit (fs/file dir "vis-runtime.json")
-                  (wire/json-str (-> toy/descriptor
-                                     (assoc "roles" ["session" "extension"])
-                                     (assoc-in ["commands" "package"] ["jre/bin/java"])
-                                     (assoc-in ["commands" "extension"] ["jre/bin/java"]))))
-            (with-redefs [paths/vis-home (constantly (str home))]
-              (#'activation/load-boot-catalog!)
-              (expect (= ["session" "extension"] (get (packages/descriptor "toy") "roles")))
-              (expect (= "toy" (:id (runtime/descriptor
-                                       (:adapter (activation/session-binding! "toy" nil)))))))
-            (finally (fs/delete-tree home))))))
+      (let [home
+            (fs/create-temp-dir {:prefix "vis-boot-packages-"})
+
+            dir
+            (fs/path home "runtimes" "toy" "1.0.0")]
+
+        (try (fs/create-dirs dir)
+             (fs/copy-tree *root* dir {:replace-existing true})
+             (spit (fs/file dir "vis-runtime.json")
+                   (wire/json-str (-> toy/descriptor
+                                      (assoc "roles" ["session" "extension"])
+                                      (assoc-in ["commands" "package"] ["jre/bin/java"])
+                                      (assoc-in ["commands" "extension"] ["jre/bin/java"])
+                                      (assoc-in ["platforms" "windows-x64" "commands" "package"]
+                                                ["ToyWorker.exe"])
+                                      (assoc-in ["platforms" "windows-x64" "commands" "extension"]
+                                                ["ToyWorker.exe"]))))
+             (with-redefs [paths/vis-home (constantly (str home))]
+               (#'activation/load-boot-catalog!)
+               (expect (= ["session" "extension"] (get (packages/descriptor "toy") "roles")))
+               (expect (= "toy"
+                          (:id (runtime/descriptor (:adapter (activation/session-binding! "toy"
+                                                                                          nil)))))))
+             (finally (fs/delete-tree home)))))
   (it "resolves a registered session package and uses its tool and prompt text"
-      (when-not (fs/windows?)
-        (with-worker (fn [adapter environment context]
-                       (expect (= "toy" (:id (runtime/descriptor adapter))))
-                       (expect (runtime/probe adapter environment))
-                       (expect (= "source" (:source-param (runtime/provider-tool adapter))))
-                       (expect (= "Use the Toy rules." (runtime/core-section adapter false)))
-                       (expect (= "Live capabilities"
-                                  (runtime/prompt-section adapter environment [])))
-                       (expect (= "formatted" (runtime/format-source adapter " format ")))
-                       (expect (.exists (io/file (str (:scratch-dir context)) "scratch")))
-                       (runtime/close! adapter environment)
-                       (expect (not (.isAlive ^Process (:process context))))))))
+      (with-worker (fn [adapter environment context]
+                     (expect (= "toy" (:id (runtime/descriptor adapter))))
+                     (expect (runtime/probe adapter environment))
+                     (expect (= "source" (:source-param (runtime/provider-tool adapter))))
+                     (expect (= "Use the Toy rules." (runtime/core-section adapter false)))
+                     (expect (= "Live capabilities"
+                                (runtime/prompt-section adapter environment [])))
+                     (expect (= "formatted" (runtime/format-source adapter " format ")))
+                     (expect (.exists (io/file (str (:scratch-dir context)) "scratch")))
+                     (runtime/close! adapter environment)
+                     (expect (not (.isAlive ^Process (:process context)))))))
   (it "refuses a worker with a different protocol version"
-      (when-not (fs/windows?)
-        (let [adapter
-              (adapter!)
+      (let [adapter
+            (adapter!)
 
-              marker
-              (io/file *root* "mismatch")]
+            marker
+            (io/file *root* "mismatch")]
 
-          (try (spit marker "")
-               (expect (= :runtime/protocol
-                          (try (runtime/start! adapter {})
-                               (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
-               (finally (fs/delete marker))))))
+        (try (spit marker "")
+             (expect (= :runtime/protocol
+                        (try (runtime/start! adapter {})
+                             (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+             (finally (fs/delete marker)))))
   (it "evaluates a block, streams output and binds a data slot"
-      (when-not (fs/windows?)
-        (with-worker
-          (fn [adapter environment context]
-            (let [seen
-                  (atom [])
+      (with-worker (fn [adapter environment context]
+                     (let [seen
+                           (atom [])
 
-                  answer
-                  (result adapter environment "hello" {:output-fn #(swap! seen conj %)})]
+                           answer
+                           (result adapter environment "hello" {:output-fn #(swap! seen conj %)})]
 
-              (expect (= {:stdout "hello" :value 42 :settled true}
-                         (select-keys answer [:stdout :value :settled])))
-              (expect (= [{"stream" "stdout" "data" "begin"}]
-                         (mapv #(dissoc % "event" "block") @seen))))
-            (runtime/bind-data! adapter context 'example "visible")
-            (expect (= "visible" (:value (result adapter environment "data"))))))))
+                       (expect (= {:stdout "hello" :value 42 :settled true}
+                                  (select-keys answer [:stdout :value :settled])))
+                       (expect (= [{"stream" "stdout" "data" "begin"}]
+                                  (mapv #(dissoc % "event" "block") @seen))))
+                     (runtime/bind-data! adapter context 'example "visible")
+                     (expect (= "visible" (:value (result adapter environment "data")))))))
   (it "calls only the bound host tool and passes its result back to the same block"
-      (when-not (fs/windows?)
-        (with-worker
-          (fn [adapter environment context]
-            (let [calls (atom [])]
-              (runtime/bind-tools! adapter
-                                   context
-                                   [{:id "greet"
-                                     :handler (fn [payload]
-                                                (swap! calls conj payload)
-                                                "hello tool")
-                                     :contract {}
-                                     :summary "Say hello."}]
-                                   [])
-              (expect (= "" (:value (result adapter environment "unbound"))))
-              (expect (= "" (:value (result adapter environment "wrong-call"))))
-              (expect (= "hello tool" (:value (result adapter environment "tool"))))
-              (expect (= [{"x" 7}] @calls))
-              (runtime/bind-tools! adapter context [] ["greet"])
-              (expect (= "" (:value (result adapter environment "unbound"))))
-              (expect (= 1 (count @calls))))))))
-  (it
-    "returns source diagnostics and restores opaque checkpoint bytes in a new worker"
-    (when-not (fs/windows?)
       (with-worker
         (fn [adapter environment context]
-          (expect (= "Use a valid form." (runtime/check-source adapter environment "invalid")))
-          (expect (nil? (runtime/check-source adapter environment "valid")))
-          (expect (= {"runtime_id" "toy" "format_id" "toy/1" "format_version" 1}
-                     (runtime/snapshot adapter)))
-          (expect (:settled (result adapter environment "set")))
-          (let [{:keys [source source-file values inventory omissions]}
-                (runtime/capture adapter context)
+          (let [calls (atom [])]
+            (runtime/bind-tools! adapter
+                                 context
+                                 [{:id "greet"
+                                   :handler (fn [payload]
+                                              (swap! calls conj payload)
+                                              "hello tool")
+                                   :contract {}
+                                   :summary "Say hello."}]
+                                 [])
+            (expect (= "" (:value (result adapter environment "unbound"))))
+            (expect (= "" (:value (result adapter environment "wrong-call"))))
+            (expect (= "hello tool" (:value (result adapter environment "tool"))))
+            (expect (= [{"x" 7}] @calls))
+            (runtime/bind-tools! adapter context [] ["greet"])
+            (expect (= "" (:value (result adapter environment "unbound"))))
+            (expect (= 1 (count @calls)))))))
+  (it
+    "returns source diagnostics and restores opaque checkpoint bytes in a new worker"
+    (with-worker
+      (fn [adapter environment context]
+        (expect (= "Use a valid form." (runtime/check-source adapter environment "invalid")))
+        (expect (nil? (runtime/check-source adapter environment "valid")))
+        (expect (= {"runtime_id" "toy" "format_id" "toy/1" "format_version" 1}
+                   (runtime/snapshot adapter)))
+        (expect (:settled (result adapter environment "set")))
+        (let [{:keys [source source-file values inventory omissions]}
+              (runtime/capture adapter context)
 
-                format
-                (runtime/snapshot adapter)
+              format
+              (runtime/snapshot adapter)
 
-                sid
-                (random-uuid)
+              sid
+              (random-uuid)
 
-                generation
-                "test-generation"
+              generation
+              "test-generation"
 
-                other
-                (environment! adapter)]
+              other
+              (environment! adapter)]
 
-            (expect (= [10 20 30] (vec (get values "saved"))))
-            (expect (= {"saved" "bytes"} inventory))
-            (try (let [owner
-                       (checkpoint/begin-snapshot! sid nil generation)
+          (expect (= [10 20 30] (vec (get values "saved"))))
+          (expect (= {"saved" "bytes"} inventory))
+          (try (let [owner
+                     (checkpoint/begin-snapshot! sid nil generation)
 
-                       save
-                       (checkpoint/publish!
-                         sid
-                         nil
-                         generation
-                         owner
-                         (fn [f]
-                           (f))
-                         true
-                         (constantly true)
-                         (fn [prior]
-                           (checkpoint/stage!
-                             sid
-                             prior
-                             format
-                             source-file
-                             1024
-                             (.getBytes ^String source "UTF-8")
-                             (fn [dir previous _]
-                               {"values" (update-vals values
-                                                      #(checkpoint/stage-blob! dir previous 1024 %))
-                                "inventory" inventory
-                                "omissions" omissions})))
-                         (fn []
-                           nil))]
+                     save
+                     (checkpoint/publish!
+                       sid
+                       nil
+                       generation
+                       owner
+                       (fn [f]
+                         (f))
+                       true
+                       (constantly true)
+                       (fn [prior]
+                         (checkpoint/stage!
+                           sid
+                           prior
+                           format
+                           source-file
+                           1024
+                           (.getBytes ^String source "UTF-8")
+                           (fn [dir previous _]
+                             {"values" (update-vals values
+                                                    #(checkpoint/stage-blob! dir previous 1024 %))
+                              "inventory" inventory
+                              "omissions" omissions})))
+                       (fn []
+                         nil))]
 
-                   (expect (= :committed (:status save))))
-                 (runtime/restore! adapter (runtime/context other) sid)
-                 (expect (= "ChQe" (:value (result adapter other "get"))))
-                 (finally (runtime/close! adapter other)
-                          (checkpoint/delete-tree! (checkpoint/snapshot-dir sid)))))))))
+                 (expect (= :committed (:status save))))
+               (runtime/restore! adapter (runtime/context other) sid)
+               (expect (= "ChQe" (:value (result adapter other "get"))))
+               (finally (runtime/close! adapter other)
+                        (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))))
   (it "kills and reaps a worker at the deadline"
-      (when-not (fs/windows?)
-        (with-worker (fn [adapter environment context]
-                       (let [answer (result adapter environment "hang" {:timeout-ms 300})]
-                         (expect (:timeout? answer))
-                         (expect (= "begin" (:stdout answer)))
-                         (expect (:error answer))
-                         (expect (not (.isAlive ^Process (:process context)))))))))
+      (with-worker (fn [adapter environment context]
+                     (let [answer (result adapter environment "hang" {:timeout-ms 300})]
+                       (expect (:timeout? answer))
+                       (expect (= "begin" (:stdout answer)))
+                       (expect (:error answer))
+                       (expect (not (.isAlive ^Process (:process context))))))))
   (it "cancels the active block and reaps the worker before it returns"
-      (when-not (fs/windows?)
-        (with-worker
-          (fn [adapter environment context]
-            (let [ready
-                  (promise)
+      (with-worker (fn [adapter environment context]
+                     (let [ready
+                           (promise)
 
-                  worker
-                  (cancellation/worker-future "test-cancel"
-                                              #(result adapter
-                                                       environment
-                                                       "hang"
-                                                       {:output-fn (fn [_]
-                                                                     (deliver ready true))}))]
+                           worker
+                           (cancellation/worker-future "test-cancel"
+                                                       #(result adapter
+                                                                environment
+                                                                "hang"
+                                                                {:output-fn (fn [_]
+                                                                              (deliver ready
+                                                                                       true))}))]
 
-              (expect (true? (deref ready 5000 nil)))
-              (runtime/cancel! adapter context false)
-              (expect (= :vis/interrupted (get-in (deref worker 5000 nil) [:error :type])))
-              (expect (not (.isAlive ^Process (:process context)))))))))
+                       (expect (true? (deref ready 5000 nil)))
+                       (runtime/cancel! adapter context false)
+                       (expect (= :vis/interrupted (get-in (deref worker 5000 nil) [:error :type])))
+                       (expect (not (.isAlive ^Process (:process context))))))))
   (it "refuses invalid or over-limit frames and reports worker failure"
-      (when-not (fs/windows?)
-        (doseq [source ["crash" "garbage" "wrong-block" "large"]]
-          (with-worker (fn [adapter environment context]
-                         (let [answer (result adapter environment source)]
-                           (expect (:error answer))
-                           (expect (not (:timeout? answer)))
-                           (expect (not (.isAlive ^Process (:process context))))))))))
+      (doseq [source ["crash" "garbage" "wrong-block" "large"]]
+        (with-worker (fn [adapter environment context]
+                       (let [answer (result adapter environment source)]
+                         (expect (:error answer))
+                         (expect (not (:timeout? answer)))
+                         (expect (not (.isAlive ^Process (:process context)))))))))
   (it "evaluates a real package block through the session environment and execution gate"
-      (when-not (fs/windows?)
-        (let [router (svar/make-router [{:id :lmstudio
-                                         :api-key "test"
-                                         :base-url "http://127.0.0.1:1234/v1"
-                                         :models [{:name "model"}]}])]
-          (packages/register! *root*)
-          (let [environment (loop-env/create-environment router {:db :memory :runtime-id "toy"})]
-            (try (let [answer (execution/run-block! environment "hello" {:timeout-ms 10000})]
-                   (expect (= "toy" (:runtime-id environment)))
-                   (expect (= "hello" (:stdout answer)))
-                   (expect (= 42 (:value answer)))
-                   (expect (nil? (:error answer))))
-                 (finally (loop-env/dispose-environment! environment)
-                          (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
-                                                                              environment))))))))))
+      (let [router (svar/make-router [{:id :lmstudio
+                                       :api-key "test"
+                                       :base-url "http://127.0.0.1:1234/v1"
+                                       :models [{:name "model"}]}])]
+        (packages/register! *root*)
+        (let [environment (loop-env/create-environment router {:db :memory :runtime-id "toy"})]
+          (try (let [answer (execution/run-block! environment "hello" {:timeout-ms 10000})]
+                 (expect (= "toy" (:runtime-id environment)))
+                 (expect (= "hello" (:stdout answer)))
+                 (expect (= 42 (:value answer)))
+                 (expect (nil? (:error answer))))
+               (finally (loop-env/dispose-environment! environment)
+                        (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
+                                                                            environment)))))))))

@@ -1,14 +1,12 @@
 (ns com.blockether.vis.internal.runtime.process
   "Confined session workers that speak the runtime protocol."
-  (:require [clojure.java.io :as io]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.runtime.packages :as packages]
-            [com.blockether.vis.internal.sandbox.jail :as jail]
-            [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
+            [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -23,8 +21,7 @@
            (java.nio ByteBuffer)
            (java.nio.channels Channels ServerSocketChannel SocketChannel)
            (java.nio.charset StandardCharsets)
-           (java.nio.file Files FileVisitResult LinkOption OpenOption Path SimpleFileVisitor)
-           (java.nio.file.attribute PosixFilePermissions)
+           (java.nio.file Files LinkOption OpenOption Path)
            (java.util Base64)
            (java.util.concurrent ExecutionException Future)))
 
@@ -39,10 +36,6 @@
 (def ^:private request-ms 5000)
 
 (def ^:private source-file "helpers.txt")
-
-(def ^:private user-only
-  (into-array [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString
-                                                       "rwx------"))]))
 
 (def ^:private no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
@@ -91,59 +84,43 @@
   [^Closeable channel]
   (when channel (try (.close channel) (catch IOException _ nil))))
 
-(defn- delete-private-tree!
-  [^Path dir]
-  ;; The worker can create a link in scratch. Do not follow it during cleanup.
-  (when (Files/exists dir no-follow)
-    (Files/walkFileTree
-      dir
-      (proxy [SimpleFileVisitor] []
-        (visitFile [^Path file _] (Files/deleteIfExists file) FileVisitResult/CONTINUE)
-        (postVisitDirectory [^Path directory error]
-          (when error (throw error))
-          (Files/deleteIfExists directory)
-          FileVisitResult/CONTINUE)))))
-
 (defn- finish!
-  [{:keys [^Process process socket socket-dir scratch-dir stop-reason stop-lock serial active
-           request-worker tools]
+  [{:keys [^Process process socket close! stop-reason stop-lock serial active request-worker tools]
     :as context} reason]
   (locking stop-lock
     (when (compare-and-set! stop-reason nil reason)
-      (try
-        (when (and socket (.isAlive process) (#{:cancelled :closed} reason))
-          ;; Give the worker a short chance to receive the control frame. It need not reply.
-          (let [block
-                @active
+      (try (when (and socket (.isAlive process) (#{:cancelled :closed} reason))
+             ;; Give the worker a short chance to receive the control frame. It need not reply.
+             (let [block
+                   @active
 
-                cancel?
-                (and (= reason :cancelled) block)
+                   cancel?
+                   (and (= reason :cancelled) block)
 
-                op
-                (if cancel? "cancel" "stop")
+                   op
+                   (if cancel? "cancel" "stop")
 
-                write
-                (cancellation/worker-future "runtime-stop"
-                                            #(send! context
-                                                    (str op "_request")
-                                                    (cond-> {"id" (swap! serial inc) "op" op}
-                                                      cancel?
-                                                      (assoc "call" block))))]
+                   write
+                   (cancellation/worker-future "runtime-stop"
+                                               #(send! context
+                                                       (str op "_request")
+                                                       (cond-> {"id" (swap! serial inc) "op" op}
+                                                         cancel?
+                                                         (assoc "call" block))))]
 
-            (try (wait-for! write 75)
-                 (catch Exception _ nil)
-                 (finally (.cancel ^Future write true)))))
-        (finally (close-channel! socket)
-                 (when-let [^Future worker @request-worker]
-                   (.cancel worker true))
-                 (try (when (.isAlive process) (.destroyForcibly process))
-                      (.join (.onExit process))
-                      (finally (reset! tools {})
-                               (close-channel! (.getOutputStream process))
-                               (close-channel! (.getInputStream process))
-                               (close-channel! (.getErrorStream process))
-                               (delete-private-tree! socket-dir)
-                               (delete-private-tree! scratch-dir))))))))
+               (try (wait-for! write 75)
+                    (catch Exception _ nil)
+                    (finally (.cancel ^Future write true)))))
+           (finally (close-channel! socket)
+                    (when-let [^Future worker @request-worker]
+                      (.cancel worker true))
+                    (try (when (.isAlive process) (.destroyForcibly process))
+                         (.join (.onExit process))
+                         (finally (reset! tools {})
+                                  (close-channel! (.getOutputStream process))
+                                  (close-channel! (.getInputStream process))
+                                  (close-channel! (.getErrorStream process))
+                                  (close!))))))))
 
 (defn- host-result
   [{:keys [stop-reason tools]} {:keys [block token]} {:strs [call service payload]}]
@@ -251,31 +228,29 @@
       text)))
 
 (defn- launch-policy
-  [descriptor base socket-dir socket scratch-dir]
-  (let [root
-        (str (:runtime-dir descriptor))
-
-        network
+  [descriptor base]
+  (let [network
         (get-in descriptor ["sandbox" "network" "session"])
 
         proxy-port
         (when (#{"proxy" "policy"} network) (:proxy-port base))]
 
-    (-> (cond-> (dissoc base :disabled? :net-enabled?)
-          (not (and proxy-port (= "policy" network)))
-          (dissoc :inbound-ports :loopback-port :loopback-direct? :loopback-deny-ports)
+    (cond-> (dissoc base :disabled? :net-enabled?)
+      (not (and proxy-port (= "policy" network)))
+      (dissoc :inbound-ports :loopback-port :loopback-direct? :loopback-deny-ports)
 
-          (not proxy-port)
-          (dissoc :proxy-port :worker-proxy-port :proxy-token :ca-file :java-proxy? :java-trust?
-                  :java-trust-store :java-trust-store-password)
+      (not proxy-port)
+      (dissoc :proxy-port
+        :worker-proxy-port
+        :proxy-token
+        :ca-file
+        :java-proxy?
+        :java-trust?
+        :java-trust-store
+        :java-trust-store-password)
 
-          proxy-port
-          (update :allow-read (fnil into [])
-                  (keep base [:ca-file :java-trust-store])))
-        (update :allow-read (fnil into []) [root (str socket-dir)])
-        (update :deny-write (fnil into []) [root (str socket-dir)])
-        (update :allow-read-write (fnil conj []) (str scratch-dir))
-        (assoc :unix-connect [(str socket)]))))
+      proxy-port
+      (update :allow-read (fnil into []) (keep base [:ca-file :java-trust-store])))))
 
 (defn- drain!
   [^InputStream stream]
@@ -298,40 +273,30 @@
 
 (defn- launch!
   [{:keys [runtime-dir] :as descriptor} environment]
-  ;; An inherited jail cannot apply the package's narrower policy.
-  (when (jail-native/jailed?)
-    (fail! :runtime/confinement "Cannot start the runtime worker inside an inherited jail."))
-  (let [socket-dir
-        (Files/createTempDirectory (.toPath (io/file "/tmp")) "vrc-" user-only)
+  (let [policy
+        (launch-policy descriptor
+                       (some-> (:jail-policy-fn environment)
+                               (apply [])))
 
-        scratch-dir
-        (volatile! nil)
+        {:keys [root control-socket scratch-dir close!] :as prepared}
+        (package-process/prepare! runtime-dir {:control? true :policy policy})
 
         resources
         (volatile! nil)]
 
     (try
       (with-open [listener (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
-        (let [socket-path (.resolve socket-dir "ctl")
-              scratch (vreset! scratch-dir (Files/createTempDirectory "vis-runtime-" user-only))
-              policy (launch-policy descriptor
-                                    (some-> (:jail-policy-fn environment)
-                                            (apply []))
-                                    socket-dir
-                                    socket-path
-                                    scratch)
-              argv (packages/expand-command
-                     descriptor
+        (let [argv (packages/expand-command
+                     (assoc descriptor :runtime-dir root)
                      :session
-                     {:control_socket socket-path :scratch_dir scratch :package_dir runtime-dir})
-              _ (.bind listener (UnixDomainSocketAddress/of socket-path))
+                     {:control_socket control-socket :scratch_dir scratch-dir :package_dir root})
+              _ (.bind listener (UnixDomainSocketAddress/of ^Path control-socket))
               deadline (+ (System/nanoTime) (* startup-ms 1000000))
-              ^Process process
-              (jail/spawn! argv scratch policy {:extra-environment {"TMPDIR" (str scratch)}})
+              ^Process process (package-process/spawn! prepared argv {:work? true})
               context (vreset! resources
                                {:process process
-                                :socket-dir socket-dir
-                                :scratch-dir scratch
+                                :close! close!
+                                :scratch-dir scratch-dir
                                 :serial (atom 0)
                                 :reverse-id (atom 0)
                                 :active (atom nil)
@@ -363,9 +328,7 @@
       (catch Throwable t
         (if-let [context @resources]
           (finish! context :failed)
-          (do (delete-private-tree! socket-dir)
-              (when-let [^Path scratch @scratch-dir]
-                (delete-private-tree! scratch))))
+          (close!))
         (throw t)))))
 
 (defn- tool-row

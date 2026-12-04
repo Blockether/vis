@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.runtime.toy-fixture
-  (:require [clojure.java.io :as io]
+  (:require [babashka.fs :as fs]
+            [clojure.java.io :as io]
             [com.blockether.vis.contract.wire :as wire])
   (:import (java.util.spi ToolProvider)))
 
@@ -15,6 +16,8 @@
    "roles" ["session"]
    "commands" {"session" ["jre/bin/java" "-cp" "${runtime_dir}" "ToyWorker" "${control_socket}"
                           "${scratch_dir}" "${runtime_dir}"]}
+   "platforms" {"windows-x64" {"commands" {"session" ["ToyWorker.exe" "${control_socket}"
+                                                      "${scratch_dir}" "${runtime_dir}"]}}}
    "sandbox" {"boot_read" ["."] "allocations" ["scratch"] "network" {"session" "none"}}
    "session" {"tool" {"name" "toy_block" "source_parameter" "source" "description" "tool.txt"}
               "state" {"format_id" "toy/1" "format_version" 1}
@@ -33,11 +36,17 @@
 (defn install!
   "Write the Toy session package to `dir`."
   [dir]
-  ;; Use this JVM's JDK. Copy only its base module into the package so no
-  ;; link or boot path outside the package needs a jail grant.
   (io/make-parents (io/file dir "vis-runtime.json"))
-  (jdk-tool! "jlink" ["--add-modules" "java.base" "--output" (str (io/file dir "jre"))])
-  (jdk-tool! "javac" ["-d" (str dir) "test/resources/fixtures/runtime/ToyWorker.java"])
+  (if (fs/windows?)
+    (let [built (System/getenv "VIS_TOY_WORKER_EXE")]
+      (when-not (and built (fs/regular-file? built))
+        (throw
+          (ex-info
+            "Build the Toy worker with scripts/build-toy-worker.ps1 and set VIS_TOY_WORKER_EXE."
+            {})))
+      (fs/copy built (io/file dir "ToyWorker.exe")))
+    (do (jdk-tool! "jlink" ["--add-modules" "java.base" "--output" (str (io/file dir "jre"))])
+        (jdk-tool! "javac" ["-d" (str dir) "test/resources/fixtures/runtime/ToyWorker.java"])))
   (doseq [[path text] {"vis-runtime.json" (wire/json-str descriptor)
                        "tool.txt" "Run one Toy block."
                        "core.txt" "Use the Toy rules."

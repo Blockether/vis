@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.sandbox.gateway :as sandbox]
+            [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
            (java.lang ProcessHandle)
@@ -110,19 +111,20 @@ esac
         (expect (= "toy" (get descriptor "id")))
         (expect (= ["run" "overridden"] (get-in descriptor ["commands" "package"])))
         (expect (= ["run" "${control_socket}"] (get-in descriptor ["commands" "extension"])))))
-  (it "refuses a missing descriptor and a link"
-      (expect (user-error? #(packages/read-descriptor! *root*) "regular file"))
-      (when-not (fs/windows?)
-        (let [dir
-              (fixture! "package" manifest)
+  (it "refuses a missing descriptor"
+      (expect (user-error? #(packages/read-descriptor! *root*) "regular file")))
+  (it "refuses a descriptor that is a link"
+      {:skip (when (fs/windows?) "Creation of Windows symbolic links requires extra privileges.")}
+      (let [dir
+            (fixture! "package" manifest)
 
-              target
-              (.resolve dir descriptor-name)]
+            target
+            (.resolve dir descriptor-name)]
 
-          (Files/createSymbolicLink (.resolve ^Path *root* descriptor-name)
-                                    target
-                                    (make-array FileAttribute 0))
-          (expect (user-error? #(packages/read-descriptor! *root*) "not a link")))))
+        (Files/createSymbolicLink (.resolve ^Path *root* descriptor-name)
+                                  target
+                                  (make-array FileAttribute 0))
+        (expect (user-error? #(packages/read-descriptor! *root*) "not a link"))))
   (it "refuses too many bytes, invalid UTF-8, invalid JSON and an invalid descriptor"
       (let [dir
             (fixture! "package" manifest)
@@ -140,20 +142,20 @@ esac
           (expect (user-error? #(packages/read-descriptor! dir) "UTF-8 JSON object")))
         (write! dir descriptor-name (wire/json-str (assoc manifest "id" "-invalid")))
         (expect (user-error? #(packages/read-descriptor! dir) "Correct vis-runtime.json"))))
-  (it "refuses a command outside the package or reached through a link"
+  (it "refuses a command outside the package"
+      (fixture! "other" manifest)
+      (let [dir (fixture! "package" (assoc-in manifest ["commands" "package"] ["../other/run"]))]
+        (expect (user-error? #(packages/read-descriptor! dir) "inside the runtime package"))))
+  (it "refuses a command reached through a link"
+      {:skip (when (fs/windows?) "Creation of Windows symbolic links requires extra privileges.")}
       (let [other
             (fixture! "other" manifest)
 
             dir
-            (fixture! "package" (assoc-in manifest ["commands" "package"] ["../other/run"]))]
+            (fixture! "package" (assoc-in manifest ["commands" "package"] ["link/run"]))]
 
-        (expect (user-error? #(packages/read-descriptor! dir) "inside the runtime package"))
-        (when-not (fs/windows?)
-          (Files/createSymbolicLink (.resolve dir "link") other (make-array FileAttribute 0))
-          (write! dir
-                  descriptor-name
-                  (wire/json-str (assoc-in manifest ["commands" "package"] ["link/run"])))
-          (expect (user-error? #(packages/read-descriptor! dir) "without links")))))
+        (Files/createSymbolicLink (.resolve dir "link") other (make-array FileAttribute 0))
+        (expect (user-error? #(packages/read-descriptor! dir) "without links"))))
   (it
     "expands the host placeholders in argv without reprocessing the supplied values"
     (let [value
@@ -215,50 +217,62 @@ esac
 
 (defn- with-tool
   [run]
-  (when-not (fs/windows?)
-    (let [dir
-          (fixture! "package" manifest)
+  (let [dir
+        (fixture! "package" manifest)
 
-          ^Path output
-          (fs/create-dirs (.resolve ^Path *root* "output"))
+        ^Path output
+        (fs/create-dirs (.resolve ^Path *root* "output"))
 
-          options
-          {:write [output] :placeholders {:package_dir output}}]
+        options
+        {:write [output] :placeholders {:package_dir output}}]
 
-      (packages/register! dir)
-      (run output
-           (fn [operation request overrides]
-             (packages/tool! "toy" operation request (merge options overrides)))))))
+    (packages/register! dir)
+    (run output
+         (fn [operation request overrides]
+           (packages/tool! "toy" operation request (merge options overrides))))))
 
 (defn- with-network-tool
   [f]
-  (with-tool
-    (fn [_ tool]
-      (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
-        (try (.createContext server "/"
-                             (reify HttpHandler
-                               (^void handle [_ ^HttpExchange exchange]
-                                 (with-open [response exchange]
-                                   (.sendResponseHeaders response 204 -1)))))
-             (.start server)
-             (f #(tool :connect {"port" (.getPort (.getAddress server))} %))
-             (finally (.stop server 0)))))))
+  (with-tool (fn [_ tool]
+               (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+                 (try (.createContext server
+                                      "/"
+                                      (reify
+                                        HttpHandler
+                                          (^void handle
+                                            [_ ^HttpExchange exchange]
+                                            (with-open [response exchange]
+                                              (.sendResponseHeaders response 204 -1)))))
+                      (.start server)
+                      (f #(tool :connect {"port" (.getPort (.getAddress server))} %))
+                      (finally (.stop server 0)))))))
 
 (def ^:private no-network {"ok" true "direct" false "proxy" false "ca" false})
 
-(defdescribe package-network
+(defdescribe
+  package-network
+  {:skip (when (fs/windows?) "The Windows jail does not grant network access.")}
   (it "grants proxy-only egress and revokes the token after exit"
       (with-network-tool
         (fn [connect]
-          (let [registered (atom [])
-                register! sandbox/register-session!]
-            (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true}})
+          (let [registered
+                (atom [])
+
+                register!
+                sandbox/register-session!]
+
+            (with-redefs [config/load-config-raw
+                          (constantly {"jail" {"enabled" true}})
+
                           sandbox/register-session!
                           (fn [token policy]
                             (register! token policy)
                             (swap! registered conj token)
                             token)]
-              (expect (= (assoc no-network "proxy" true "ca" true)
+
+              (expect (= (assoc no-network
+                           "proxy" true
+                           "ca" true)
                          (connect {:network :proxy :trusted? true})))
               (expect (= 1 (count @registered)))
               (expect (not-any? sandbox/registered? @registered))
@@ -272,22 +286,55 @@ esac
       (with-network-tool
         (fn [connect]
           (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true
-                                                                  "network" {"denied_domains" ["127.0.0.1"]}}})]
-            (expect (= (assoc no-network "ca" true)
-                       (connect {:network :proxy :trusted? true})))))))
+                                                                    "network" {"denied_domains"
+                                                                               ["127.0.0.1"]}}})]
+            (expect (= (assoc no-network "ca" true) (connect {:network :proxy :trusted? true})))))))
   (it "requires a live scope for policy mode and does not widen its policy"
-      (with-network-tool
-        (fn [connect]
-          (let [token (str (UUID/randomUUID))
-                opts {:network :policy :trusted? true :session-token token}]
-            (expect (user-error? #(connect opts) "needs a live session network policy"))
-            (sandbox/register-session! token (constantly {:deny-all? true}))
-            (try (expect (= (assoc no-network "ca" true) (connect opts)))
-                 (expect (sandbox/registered? token))
-                 (finally (sandbox/unregister-session! token))))))))
+      (with-network-tool (fn [connect]
+                           (let [token
+                                 (str (UUID/randomUUID))
+
+                                 opts
+                                 {:network :policy :trusted? true :session-token token}]
+
+                             (expect (user-error? #(connect opts)
+                                                  "needs a live session network policy"))
+                             (sandbox/register-session! token (constantly {:deny-all? true}))
+                             (try (expect (= (assoc no-network "ca" true) (connect opts)))
+                                  (expect (sandbox/registered? token))
+                                  (finally (sandbox/unregister-session! token))))))))
+
+(defdescribe
+  portable-tool-tests
+  (it "runs a package tool with read-only code and private writable scratch"
+      (let [dir
+            (fs/file *root* "portable")
+
+            value
+            (assoc manifest
+              "commands" {"package" ["jre/bin/java" "-cp" "${runtime_dir}" "ToyWorker"
+                                     "${runtime_dir}" "${scratch_dir}"]
+                          "extension" ["jre/bin/java" "${control_socket}"]}
+              "platforms" {"windows-x64" {"commands" {"package" ["ToyWorker.exe" "${runtime_dir}"
+                                                                 "${scratch_dir}"]
+                                                      "extension" ["ToyWorker.exe"
+                                                                   "${control_socket}"]}}})]
+
+        (toy/install! dir)
+        (write! (fs/path dir) descriptor-name (wire/json-str value))
+        (packages/register! dir)
+        (expect (= {"ok" true "request" {"value" 42}} (packages/tool! "toy" :echo {"value" 42} {})))
+        (expect (not (fs/exists? (fs/path dir "unexpected"))))
+        (expect (not (fs/exists? (fs/path dir "scratch"))))
+        (when (fs/windows?)
+          (expect (user-error? #(packages/tool! "toy" :echo {} {:network :open :trusted? true})
+                               "does not support network"))
+          (expect (user-error? #(packages/tool! "toy" :echo {} {:write [*root*]})
+                               "private copies instead of host path grants"))))))
 
 (defdescribe
   tool-tests
+  {:skip (when (fs/windows?) "These tools require a POSIX shell and host path grants.")}
   (it "passes one JSON object over standard input and returns one reply"
       (with-tool (fn [_ tool]
                    (expect (= {"ok" true "request" {"name" "a\nb" "count" 1}}
@@ -314,47 +361,77 @@ esac
                                 (tool :policy {} {:read [input] :write [*root* output]})))
                      (expect (= "allowed" (slurp (.toFile (.resolve output "output")))))))))
   (it "passes only approved environment requests to a trusted tool"
-      (when-not (fs/windows?)
-        (let [rows (mapv #(hash-map "name" %) ["EXAMPLE_MODE" "EXAMPLE_API_KEY" "NODE_OPTIONS" "BASH_ENV"])
-              dir (fixture! "package" (assoc-in manifest ["sandbox" "environment"] rows))
-              host {"EXAMPLE_MODE" "example" "EXAMPLE_OTHER" "other"
-                    "EXAMPLE_API_KEY" "not-a-real-secret" "NODE_OPTIONS" "not-a-real-option"
-                    "BASH_ENV" "/nonexistent"}
-              expected {"ok" true "requested" "" "other" "" "secret" "" "blocked" "" "startup" ""}]
-          (packages/register! dir)
-          (with-redefs-fn {#'packages/host-env host}
-            (fn []
-              (expect (= expected
-                         (packages/tool! "toy" :environment {} {:placeholders {:package_dir dir}})))
-              (expect (= (assoc expected "requested" "example")
-                         (packages/tool! "toy" :environment {}
-                                         {:placeholders {:package_dir dir} :trusted? true}))))))))
-  (it "grants read-only access to the resolved directory and refuses broad paths"
-      (when-not (fs/windows?)
-        (let [rows [{"name" "EXAMPLE_HOME" "read" true}]
-              dir (fixture! "package" (assoc-in manifest ["sandbox" "environment"] rows))
-              ^Path input (fs/create-dirs (.resolve ^Path *root* "input"))
-              link (.resolve ^Path *root* "link")
-              home (System/getProperty "user.home")
-              home-link (.resolve ^Path *root* "home-link")
-              state (fs/create-dirs (.resolve ^Path *root* "state"))
-              value (atom (str link))
-              options {:placeholders {:package_dir dir} :trusted? true}]
-          (write! input "value" "allowed\n")
-          (Files/createSymbolicLink link input (make-array FileAttribute 0))
-          (Files/createSymbolicLink home-link (fs/path home) (make-array FileAttribute 0))
-          (packages/register! dir)
-          (with-redefs-fn {#'packages/host-env (fn [_] @value)
-                           #'paths/vis-home (constantly (str state))}
-            (fn []
-              (expect (= {"ok" true "value" "allowed"}
-                         (packages/tool! "toy" :environment-read {} options)))
-              (doseq [location [nil "/" home (str home-link) (str (fs/parent home))
-                                (str state) (str *root*) "relative"
-                                (str (.resolve input "missing")) (str (.resolve input "value"))]]
-                (reset! value location)
-                (expect (= {"ok" true "value" nil}
-                           (packages/tool! "toy" :environment-read {} options)) location)))))))
+      (let [rows
+            (mapv #(hash-map "name" %) ["EXAMPLE_MODE" "EXAMPLE_API_KEY" "NODE_OPTIONS" "BASH_ENV"])
+
+            dir
+            (fixture! "package" (assoc-in manifest ["sandbox" "environment"] rows))
+
+            host
+            {"EXAMPLE_MODE" "example"
+             "EXAMPLE_OTHER" "other"
+             "EXAMPLE_API_KEY" "not-a-real-secret"
+             "NODE_OPTIONS" "not-a-real-option"
+             "BASH_ENV" "/nonexistent"}
+
+            expected
+            {"ok" true "requested" "" "other" "" "secret" "" "blocked" "" "startup" ""}]
+
+        (packages/register! dir)
+        (with-redefs-fn {#'packages/host-env host}
+          (fn []
+            (expect (= expected
+                       (packages/tool! "toy" :environment {} {:placeholders {:package_dir dir}})))
+            (expect (= (assoc expected "requested" "example")
+                       (packages/tool! "toy"
+                                       :environment
+                                       {}
+                                       {:placeholders {:package_dir dir} :trusted? true})))))))
+  (it
+    "grants read-only access to the resolved directory and refuses broad paths"
+    (let [rows
+          [{"name" "EXAMPLE_HOME" "read" true}]
+
+          dir
+          (fixture! "package" (assoc-in manifest ["sandbox" "environment"] rows))
+
+          ^Path input
+          (fs/create-dirs (.resolve ^Path *root* "input"))
+
+          link
+          (.resolve ^Path *root* "link")
+
+          home
+          (System/getProperty "user.home")
+
+          home-link
+          (.resolve ^Path *root* "home-link")
+
+          state
+          (fs/create-dirs (.resolve ^Path *root* "state"))
+
+          value
+          (atom (str link))
+
+          options
+          {:placeholders {:package_dir dir} :trusted? true}]
+
+      (write! input "value" "allowed\n")
+      (Files/createSymbolicLink link input (make-array FileAttribute 0))
+      (Files/createSymbolicLink home-link (fs/path home) (make-array FileAttribute 0))
+      (packages/register! dir)
+      (with-redefs-fn {#'packages/host-env (fn [_]
+                                             @value)
+                       #'paths/vis-home (constantly (str state))}
+        (fn []
+          (expect (= {"ok" true "value" "allowed"}
+                     (packages/tool! "toy" :environment-read {} options)))
+          (doseq [location [nil "/" home (str home-link) (str (fs/parent home)) (str state)
+                            (str *root*) "relative" (str (.resolve input "missing"))
+                            (str (.resolve input "value"))]]
+            (reset! value location)
+            (expect (= {"ok" true "value" nil} (packages/tool! "toy" :environment-read {} options))
+                    location))))))
   (it "kills and reaps a tool that reaches its deadline"
       (with-tool (fn [^Path output tool]
                    (expect (user-error? #(tool :deadline {} {:timeout-ms 1000}) "timed out"))

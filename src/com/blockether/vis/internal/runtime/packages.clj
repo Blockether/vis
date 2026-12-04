@@ -12,7 +12,7 @@
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.sandbox.gateway :as sandbox]
             [com.blockether.vis.internal.sandbox.jail :as jail]
-            [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
+            [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel])
   (:import (com.fasterxml.jackson.core JsonFactory
@@ -311,18 +311,12 @@
 (defn- close-pipe! [^Closeable stream] (try (.close stream) (catch IOException _ nil)))
 
 (defn- run-tool!
-  [argv dir policy environment ^bytes request timeout limit id operation]
+  [argv {:keys [policy] :as prepared} environment ^bytes request timeout limit id operation]
   (let [started
         (System/nanoTime)
 
         ^Process process
-        (try (jail/spawn! argv dir policy {:extra-environment environment})
-             (catch Exception e
-               (throw
-                 (ex-info
-                   "Could not start the confined package tool. Check the command and jail support."
-                   {:vis/user-error true}
-                   e))))
+        (package-process/spawn! prepared argv {:extra-environment environment})
 
         done
         (CompletableFuture.)
@@ -341,8 +335,11 @@
             (pipe! done #(read-output! stdout limit))
 
             err
-            (pipe! done #(read-diagnostics! stderr id operation
-                                            (keep policy [:proxy-token :java-trust-store-password])))
+            (pipe! done
+                   #(read-diagnostics! stderr
+                                       id
+                                       operation
+                                       (keep policy [:proxy-token :java-trust-store-password])))
 
             in
             (pipe! done #(with-open [stream stdin] (.write stream request)))
@@ -395,6 +392,7 @@
            (let [root (.toRealPath location follow-links)
                  home (resolved-path (path (System/getProperty "user.home")))
                  vis-home (resolved-path (path (paths/vis-home)))]
+
              (when (and (some? (.getParent root))
                         (Files/isDirectory root no-follow)
                         (not (.startsWith home root))
@@ -409,14 +407,18 @@
   [descriptor]
   (let [requests (reduce (fn [by-name {:strs [name read]}]
                            (update by-name name #(or % (true? read))))
-                         {} (get-in descriptor ["sandbox" "environment"]))]
+                         {}
+                         (get-in descriptor ["sandbox" "environment"]))]
     (reduce-kv (fn [grants name read?]
                  (let [value (when (jail/requestable-host-env-name? name) (host-env name))
                        directory (when (and read? (some? value)) (requested-read-directory value))]
+
                    (if (and (some? value) (or (not read?) directory))
                      (cond-> (assoc-in grants [:environment name] (or directory value))
-                       directory (update :read conj directory))
-                     (do (tel/log! {:level :debug :id ::environment-request-refused
+                       directory
+                       (update :read conj directory))
+                     (do (tel/log! {:level :debug
+                                    :id ::environment-request-refused
                                     :data {:runtime-id (get descriptor "id") :name name}})
                          (update grants :remove conj name)))))
                {:read [] :remove #{} :environment {}}
@@ -479,8 +481,8 @@
    :max-output-bytes (1048576). For trusted calls, :network is :none (default), :proxy
    (host install policy), :policy (requires a live :session-token), or :open (host tests only).
    Return the reply with string keys."
-  [id operation request {:keys [read write network session-token placeholders trusted? timeout-ms
-                                 max-output-bytes]}]
+  [id operation request
+   {:keys [read write network session-token placeholders trusted? timeout-ms max-output-bytes]}]
   (let [{:keys [runtime-dir] :as verified}
         (or (descriptor id) (refuse! (str "Register runtime " id " first.")))
 
@@ -498,35 +500,49 @@
     (when-not (and (string? operation) (re-matches #"[a-z][a-z0-9_-]*" operation))
       (refuse! "Use a package tool operation name, not a flag or command."))
     (when-not (map? request) (refuse! "Send one JSON object to the package tool."))
-    (when (jail-native/jailed?)
-      (refuse! "Cannot start the package tool inside an inherited jail."))
     (let [grants
           (when (true? trusted?) (requested-environment verified))
 
           read-only
-          (into (into [(str runtime-dir)] (:read grants)) (map grant-path) read)
+          (into (vec (:read grants)) (map grant-path) read)
 
           policy
-          {:allow-read read-only
-           :deny-write read-only
-           :allow-read-write (mapv grant-path write)}
-
-          argv
-          (conj (expand-command verified :package placeholders) operation)
+          {:allow-read read-only :deny-write read-only :allow-read-write (mapv grant-path write)}
 
           bytes
           (.getBytes (str (wire/json-str request) "\n") StandardCharsets/UTF_8)
 
           {:keys [stdout exit]}
-          (with-network-policy (if (true? trusted?) (or network :none) :none) session-token
+          (with-network-policy
+            (if (true? trusted?) (or network :none) :none)
+            session-token
             (fn [network-policy]
-              (let [proxy-vars (jail/proxy-env network-policy)]
-                (run-tool! argv runtime-dir
-                           (-> (merge policy (dissoc network-policy :allow-read))
-                               (update :allow-read into (:allow-read network-policy))
-                               (assoc :env-removals (remove proxy-vars (:remove grants))))
-                           (apply dissoc (:environment grants) (keys proxy-vars))
-                           bytes timeout limit id operation))))
+              (let [proxy-vars
+                    (jail/proxy-env network-policy)
+
+                    policy
+                    (-> (merge policy (dissoc network-policy :allow-read))
+                        (update :allow-read into (:allow-read network-policy))
+                        (assoc :env-removals (remove proxy-vars (:remove grants))))
+
+                    {:keys [root scratch-dir close!] :as prepared}
+                    (package-process/prepare! runtime-dir {:policy policy})]
+
+                (try (let [argv (conj (expand-command (assoc verified :runtime-dir root)
+                                                      :package
+                                                      (merge {:package_dir root
+                                                              :scratch_dir scratch-dir}
+                                                             placeholders))
+                                      operation)]
+                       (run-tool! argv
+                                  prepared
+                                  (apply dissoc (:environment grants) (keys proxy-vars))
+                                  bytes
+                                  timeout
+                                  limit
+                                  id
+                                  operation))
+                     (finally (close!))))))
 
           reply
           (read-object! stdout
