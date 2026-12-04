@@ -47,7 +47,12 @@ textarea:focus { outline:none }
 .bar { display:flex; height:8px; gap:1px }
 .legend { display:flex; gap:4px 18px; flex-wrap:wrap; margin-top:10px; font-size:11px; line-height:16px }
 .legend span { display:inline-flex; align-items:center; gap:6px } .legend i, .m i { width:8px; height:8px; flex:none } .legend b { font-weight:700 }
-.audit { display:flex; align-items:center; gap:12px; margin-top:14px } .audit .cap { flex:1 }
+main { padding-bottom:72px }
+.dock { position:fixed; left:0; right:0; bottom:0; z-index:2; background:var(--bg); border-top:1px solid var(--fg); padding-bottom:env(safe-area-inset-bottom) }
+.dockhead { display:flex; align-items:center; gap:12px; width:100%; min-height:44px; padding:0 16px; border:0; text-align:left } .dockhead .cap { flex:1; white-space:normal }
+.dockhead svg { flex:none; transition:transform .15s } .dock.open .dockhead svg { transform:rotate(180deg) } .dockhead:active:not(:disabled) { transform:none }
+.dockbody { display:none; padding:0 16px 16px } .dock.open .dockbody { display:block } .dockbody .decide { margin-top:0; max-width:none }
+.wide { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:36px; margin-top:8px; font-weight:700 }
 h2.band { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:36px; margin:0; padding:0 16px; background:var(--iteration-header-bg);
   border-top:1px solid var(--line2); border-bottom:1px solid var(--line2); font-size:11px; line-height:16px; font-weight:400 }
 .part { border-bottom:1px solid var(--line) }
@@ -93,11 +98,17 @@ h2.band { display:flex; justify-content:space-between; align-items:center; gap:1
     <div class="total"><span class="count"><b id="total"></b><span class="dim">tokens</span></span><span class="sp"></span><div class="seg" id="role"></div></div>
     <div id="bar" class="bar"></div>
     <div id="legend" class="legend"></div>
-    <div class="audit"><span id="sum" class="cap"></span><button class="icon primary" id="accept" title="Accept as audited" aria-label="Accept as audited"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></button></div>
   </section>
   <div id="openBox"><h2 class="band"><span>Requested changes</span><span class="cap num" id="openCount"></span></h2><div id="open"></div></div>
   <div id="parts"></div>
 </main>
+<footer class="dock" id="dock">
+  <button class="dockhead" id="dockToggle" aria-expanded="false" aria-controls="dockBody"><span id="sum" class="cap"></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg></button>
+  <div class="dockbody" id="dockBody">
+    <div class="decide"><textarea id="auditNote" rows="1" placeholder="Audit note" oninput="grow(this)"></textarea></div>
+    <button class="primary wide" id="accept"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Accept as audited</button>
+  </div>
+</footer>
 <script>
 const TOKEN = new URLSearchParams(location.search).get('t');
 const KINDS = ['vis','runtime','extension','project','session'];
@@ -231,8 +242,10 @@ async function resolveD(id) {
 $('refresh').onclick = load;
 document.addEventListener('click', e => { if (!e.target.closest('#runtime')) menu(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false); });
-$('accept').onclick = async () => { const why = prompt('Audit note', ''); if (why === null) return;
-  try { await api('/api/accept', { note: why }); await load(); } catch (e) { $('err').textContent = e.message; } };
+const dock = open => { $('dock').classList.toggle('open', open); $('dockToggle').setAttribute('aria-expanded', open); };
+$('dockToggle').onclick = () => dock(!$('dock').classList.contains('open'));
+$('accept').onclick = async () => {
+  try { await api('/api/accept', { note: $('auditNote').value.trim() }); $('auditNote').value = ''; dock(false); await load(); } catch (e) { $('err').textContent = e.message; } };
 load();
 </script>
 </body>
