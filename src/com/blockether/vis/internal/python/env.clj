@@ -31,7 +31,6 @@
             [com.blockether.parinferish.python :as python-repair]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.internal.docs.corpus :as doc-corpus]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.perf :as perf]
@@ -487,15 +486,6 @@
   [session dict-name m]
   (when-let [code (update-json-python dict-name m)]
     (exec! session code)))
-
-(defn- keywordize-facts
-  "The guest's JSON-keyed facts map with keyword keys, and its `:names` as strings."
-  [facts]
-  (let [m (into {}
-                (map (fn [[k v]]
-                       [(keyword (str/replace k "_" "-")) v]))
-                (or facts {}))]
-    (assoc m :names (mapv str (or (:names m) [])))))
 
 (def SYSTEM_VAR_NAMES
   "Host-owned globals refreshed with the standing context and hidden from user live vars."
@@ -1015,165 +1005,6 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
 ;; Discovery: apropos / doc
 ;; =============================================================================
 
-(def ^:private unharvested-shim-page
-  "What a door carries when the generated capability index never saw it — an
-   extension declares its own shims, and only this repository's are harvested. It
-   keeps the name searchable; `doc()` reads the live module instead of printing
-   this."
-  "sandbox shim capability")
-
-(defn- sandbox-corpus
-  "Merge what a SESSION can reach with the ordered document corpus. Live
-   contracts win name collisions; documents retain corpus order.
-
-   `facts` is what only the guest knows — its callable names, the registered
-   `__vis_docs__`/`__vis_calls__`/`__vis_sigs__`/`__vis_kinds__`/`__vis_keys__`/`__vis_results__`
-   tables and the gists of its own `def`s — gathered there and merged here, in
-   ONE call. Documents are read LIVE on the call that asks, so a skill edited
-   mid-session answers with what it says now."
-  [{:keys [names docs calls sigs kinds keys results def-docs def-calls]}]
-  (let [document-entries
-        (doc-corpus/entries)
-
-        documents
-        (into {} (map (juxt :name identity)) document-entries)
-
-        shims
-        (try (extension/sandbox-shims) (catch Throwable _ nil))
-
-        shim-names
-        (into #{}
-              (comp (mapcat #(concat (:shim/imports %) (:shim/globals %)))
-                    (filter string?)
-                    (remove str/blank?))
-              shims)
-
-        shim-pages
-        (reduce (fn [m shim]
-                  (let [page (str (:shim/docs shim))]
-                    (if (str/blank? page)
-                      m
-                      (reduce #(assoc %1 %2 page)
-                              m
-                              (filter string?
-                                      (concat (:shim/imports shim) (:shim/globals shim)))))))
-                {}
-                shims)
-
-        ordered-names
-        (distinct (concat names
-                          (sort (map str (clojure.core/keys docs)))
-                          (sort shim-names)
-                          (map :name document-entries)))]
-
-    (into
-      []
-      (map
-        (fn [nm]
-          (let [document
-                (get documents nm)
-
-                options-line
-                (or (not-empty (str (get keys nm))) (:params document))
-
-                registered
-                (str (get docs nm ""))
-
-                own
-                (if (seq registered) registered (str (:text document)))
-
-                page
-                (str (get shim-pages nm ""))
-
-                whole
-                (if (and (seq page) (not (str/includes? own page)))
-                  (str/join "\n\n" (remove str/blank? [own page]))
-                  own)
-
-                text
-                (cond (seq whole) whole
-                      ;; A door the generated apropos resources never saw
-                      ;; — an extension declares its own — keeps its NAME
-                      ;; searchable; `doc()` reads the live module.
-                      (contains? shim-names nm) unharvested-shim-page
-                      :else (str (get def-docs nm "")))
-
-                call
-                (or (not-empty (str (get calls nm)))
-                    (not-empty (str (:call document)))
-                    (when-let [sig (get sigs nm)]
-                      (str nm sig))
-                    (not-empty (str (get def-calls nm))))]
-
-            (cond-> {:name nm
-                     :text text
-                     :kind (or (get kinds nm)
-                               (:kind document)
-                               (when (contains? shim-names nm) "module")
-                               (if (and (str/blank? (str (get docs nm ""))) (nil? document))
-                                 "local"
-                                 "tool"))}
-              (seq (str call))
-              (assoc :call call)
-
-              (seq options-line)
-              (assoc :params options-line)
-
-              (seq (str (get results nm)))
-              (assoc :result (str (get results nm)))))))
-      ordered-names)))
-
-(defn- apropos-visible
-  "What `apropos` may answer from a corpus: the session's own `def`s — those are
-   what `defs()` lists — and underscore-private names are left out."
-  [es]
-  (into [] (remove #(or (= "local" (str (:kind %))) (str/starts-with? (str (:name %)) "_"))) es))
-
-(defn- apropos-rows
-  "The rows `apropos(pattern)` prints: the visible corpus filtered by the pattern."
-  [facts pattern]
-  (mapv (fn [hit]
-          {"name" (:name hit)
-           "kind" (str (:kind hit "tool"))
-           "body" (doc-corpus/body-text (:text hit))})
-        (doc-corpus/search (apropos-visible (sandbox-corpus facts)) (str pattern))))
-
-(defn- doc-text
-  "Resolve the host corpus first. Use the supplied live prose only as a fallback."
-  [facts target live]
-  (let [es (sandbox-corpus facts)]
-    (if (str/blank? (str target))
-      (doc-corpus/index-text es)
-      (let [wanted (doc-corpus/normalize-name target)
-            listed (or (first (filter #(= (str target) (:name %)) es))
-                       (first (filter #(= wanted (doc-corpus/normalize-name (:name %))) es)))
-            ;; The resolver can supply an unlisted handle or the body of a prompt.
-            hit (or (when (or (nil? listed) (= "prompt" (str (:kind listed))))
-                      (doc-corpus/resolve-entry (or (:name listed) target)))
-                    listed)]
-
-        (if hit
-          (let [page (doc-corpus/entry-text hit
-                                            (when (contains? (set (:names facts)) (str (:name hit)))
-                                              "callable"))]
-            (cond
-              (and (= "local" (str (:kind hit))) (str/blank? (str (:text hit))))
-              (str
-                page
-                "This session defined it and it carries no docstring, so there is "
-                "nothing to print. `defs(\""
-                (:name hit)
-                "\")` returns its source; a "
-                "docstring's first line becomes its `defs()` gist and the whole of it "
-                "becomes this page. Session-local helpers are listed by `defs()`, not `apropos`.")
-              (and (= "module" (str (:kind hit)))
-                   (contains? #{"" unharvested-shim-page} (str (:text hit))))
-              (if (str/blank? (str live)) page (str live))
-              :else page))
-          (if (str/blank? (str live))
-            (doc-corpus/miss-text (apropos-visible es) target)
-            (str live)))))))
-
 (def ^:private introspection-doc
   "The pages of the two discovery verbs and the three runtime verbs beside them.
    They are installed by the ENGINE rather than the extension registry, so this
@@ -1239,14 +1070,10 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
     session
     {"__vis_apropos__" (discovery-tool 'apropos
                                        (fn [facts pattern]
-                                         (guest-discovery/apropos-reply
-                                           (apropos-rows (keywordize-facts facts) pattern))))
+                                         (guest-discovery/apropos facts pattern true)))
      "__vis_doc__" (discovery-tool 'doc
                                    (fn [facts target live]
-                                     (let [{:strs [doc signature]} live
-                                            text (when (seq doc)
-                                                   (if signature (str target signature "\n\n" doc) doc))]
-                                        (doc-text (keywordize-facts facts) target text))))}
+                                     (guest-discovery/doc facts target live true)))}
     (partial py-install-sync-tool!))
   (exec! session "import vis_introspection\nvis_introspection.install(globals())")
   (doseq [[sym text] introspection-doc]

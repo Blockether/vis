@@ -220,7 +220,7 @@
                   (expect (= {:stdout "bound data\n" :settled true}
                              (select-keys answer [:stdout :settled :error]))))
                 (let [answer (run! "print('bash' in globals(), 'attach' in globals())")]
-                  (expect (= {:stdout "False False\n" :settled true}
+                  (expect (= {:stdout "False True\n" :settled true}
                              (select-keys answer [:stdout :settled :error]))))
                 (finally (loop-env/dispose-environment! environment)
                          (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
@@ -468,3 +468,92 @@
             (expect (str/includes? (:stdout answer) "start"))
             (expect (not (.isAlive ^Process (:process context))))
             (expect (= "5\n" (:stdout (run-block! environment "print(number)")))))))))
+
+(defdescribe file-service-parity
+  (it
+    "matches compiled file, attachment and discovery results under workspace policy"
+    (when-not (fs/windows?)
+      (let [work
+            (fs/file (fs/create-temp-dir {:prefix "vis-service-workspace-"}))
+
+            outside
+            (fs/file (fs/create-temp-file {:prefix "vis-service-outside-"}))
+
+            router
+            (svar/make-router [{:id :lmstudio
+                                :api-key "test"
+                                :base-url "http://127.0.0.1:1234/v1"
+                                :models [{:name "fixture"}]}])
+
+            code
+            (str/join "\n"
+                      ["print(ls('.', limit=1))" "print(show('fixture.txt', 1, 2))"
+                       "print(edit('fixture.txt', 'old', 'changed'))"
+                       "page = grep(query='marker', paths=['fixture.txt'], limit=1, context=0)"
+                       "print(page, page.next_offset, page.is_capped, sep='\\n')"
+                       "print(next(page), [str(p) for p in page.pages(2)], page.all(1), sep='\\n')"
+                       "del page" "image = attach('fixture.png', audience='user')"
+                       "print(show_attachment(image)['filename'])"
+                       "print(get_attachment(image)['media_type'], len(read_attachment(image)))"
+                       "print([row['filename'] for row in list_attachments('fixture.png')])"
+                       "del image" "print(doc('show'))" "print(apropos('^show$'))"
+                       "def a_helper(): return 42" "print(defs('a_helper'))" "try:"
+                       (str "    edit(" (pr-str (str outside)) ", 'outside', 'changed')")
+                       "except PermissionError:" "    print('write refused')"])]
+
+        (try
+          (spit outside "outside")
+          (spit (io/file work "vis.yml") "jail:\n  enabled: true\n")
+          (with-open [out (io/output-stream (io/file work "fixture.png"))]
+            (.write
+              out
+              (.decode
+                (java.util.Base64/getDecoder)
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0ioAAAAASUVORK5CYII=")))
+          (binding [activation/*boot-view*
+                    (atom nil)
+
+                    runtime/*adapters*
+                    (atom {})
+
+                    workspace/*workspace-root*
+                    (str work)]
+
+            (let [run!
+                  (fn [id]
+                    (spit (io/file work "fixture.txt") "old marker\nsecond marker\nthird marker\n")
+                    (let [environment (loop-env/create-environment router
+                                                                   {:db :memory :runtime-id id})]
+                      (try (let [events (atom [])
+                                 outcome (run-block! environment code {:tool-event-fn #(swap! events conj %)})]
+                             (assoc outcome :listing-view (into [] (keep (fn [event]
+                                                                          (when (= :ls (:operation event))
+                                                                            (:presentation event)))) @events)))
+                           (finally (loop-env/dispose-environment! environment)
+                                    (checkpoint/delete-tree! (checkpoint/snapshot-dir
+                                                               (:session-id environment)))))))
+
+                  compiled
+                  (run! "python")
+
+                  packaged
+                  (run! "n5-package")
+
+                  images
+                  #(mapv (fn [a]
+                           (select-keys a [:filename :media-type :kind :size :audience :base64]))
+                         %)]
+
+              (expect (nil? (:error compiled)) (pr-str (select-keys compiled [:error :stdout])))
+              (expect (nil? (:error packaged)) (pr-str (select-keys packaged [:error :stdout])))
+              (expect (str/includes? (:stdout packaged) "write refused"))
+              (expect (= "outside" (slurp outside)))
+              (expect (= (:stdout compiled) (:stdout packaged)))
+              (expect (seq (:listing-view packaged)))
+              (expect (= (:listing-view compiled) (:listing-view packaged)))
+              (expect (= ["fixture.png"] (mapv :filename (:attachments packaged))))
+              (expect (= ["fixture.png"] (mapv :filename (:reinspect-attachments packaged))))
+              (expect (= (images (:attachments compiled)) (images (:attachments packaged))))
+              (expect (= (images (:reinspect-attachments compiled))
+                         (images (:reinspect-attachments packaged))))))
+          (finally (fs/delete-tree work) (fs/delete outside)))))))

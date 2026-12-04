@@ -39,6 +39,7 @@
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
+            [com.blockether.vis.internal.runtime.session-services :as session-services]
             [com.blockether.vis.internal.runtime.python :as python-runtime]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
@@ -1024,9 +1025,14 @@
                             context (runtime/start! guest-adapter
                                       {:environment environment
                                        :bindings (merge env-bindings custom)
-                                       :package-bindings #(extension/builtin-package-tool-bindings
-                                                            (fn [] (or (:env @(:extension-sync base))
-                                                                       base)))})]
+                                       :package-bindings
+                                       (fn [capabilities]
+                                         (let [env! (fn [] (or (:env @(:extension-sync base)) base))
+                                               tools (extension/builtin-package-tool-bindings env!)]
+                                           (if (contains? capabilities "session_services")
+                                             (session-services/bindings env! tools
+                                                                        (:language (runtime/descriptor guest-adapter)))
+                                             tools)))})]
                         (try
                           (runtime/restore! guest-adapter context session-id)
                           (doseq [[sym val] custom :when (and (some? val) (not (fn? val)))]

@@ -8,6 +8,8 @@
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.foundation.mpl-capture :as capture]
+            [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -518,10 +520,24 @@
         context
         (or admitted (runtime/context environment))
 
-        result
-        #(hash-map :duration-ms (quot (- (System/nanoTime) start) 1000000) :lru {})]
+        attachments
+        (atom [])
 
-    (binding [extension/*tool-event-sink* tool-event-fn]
+        reinspections
+        (atom [])
+
+        result
+        (fn []
+          (let [artifacts (capture/drain attachments)
+                shown (capture/drain-reinspections reinspections)]
+            (cond-> {:duration-ms (quot (- (System/nanoTime) start) 1000000) :lru {}}
+              artifacts (assoc :attachments artifacts)
+              shown (assoc :reinspect-attachments shown))))]
+
+    (binding [extension/*tool-event-sink* tool-event-fn
+              capture/*attachment-sink* attachments
+              capture/*attachment-reinspection-sink* reinspections
+              capture/*attachment-reader* (attach/session-reader environment)]
       (try
         (bind-context! context environment)
         (let [{replacement "source" problems "problems"} (when (contains? (:capabilities context)
@@ -640,7 +656,7 @@
                           (assoc :declared-only? true))]
             (try (bind-tools! context
                               (if package-bindings
-                                (package-bindings)
+                                (package-bindings (:capabilities context))
                                 (map (fn [[sym val]]
                                        {:sym sym :val val})
                                      bindings))

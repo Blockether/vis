@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [com.blockether.vis.internal.foundation.shim-file :as shim-file]
+            [com.blockether.vis.internal.runtime.guest-discovery :as guest-discovery]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [defdescribe expect it]])
@@ -376,8 +377,8 @@ def __vis_harvest__(modules, names):
         (expect (str/includes? description (first (str/split (get-in pages ["show" :text]) #"(?<=\.) " 2))))
         (expect (str/includes? description (first (str/split (get-in pages ["edit" :text]) #"(?<=\.) " 2))))))
   (it "reads listing help and searches attachments without live shim facts"
-      (let [page (#'ep/doc-text {} "ls" nil)
-            rows (#'ep/apropos-rows {} "^attach$")]
+      (let [page (guest-discovery/doc {} "ls" nil true)
+            rows (get (guest-discovery/apropos {} "^attach$" true) "value")]
         (expect (str/includes? page "ls(paths='.', depth=1"))
         (expect (str/includes? page "Do not set limit or offset"))
         (expect (str/includes? page "Raw result: One tree page"))
