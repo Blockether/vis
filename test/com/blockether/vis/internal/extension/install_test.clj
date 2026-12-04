@@ -108,7 +108,7 @@
                                        [(.getAbsolutePath outside) "must be relative"]]]
                   (spit (io/file source "babashka/bb.edn") (pr-str {:paths ["src" path]}))
                   (expect (str/includes? (message #(install/install! (request source target)))
-                                         (str "Babashka classpath path " (pr-str path) " " reason))))
+                                         (str "Babashka classpath path " (wire/json-str path) " " reason))))
                 (expect (empty? (install/installed "babashka" target)))))))))
   (it "installs Greeter without Python and keeps the old pointer until preparation succeeds"
       (with-test-directory

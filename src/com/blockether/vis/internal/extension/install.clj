@@ -333,7 +333,7 @@
 (defn- classpath-source!
   ^Path [^Path root ^Path base ^String entry]
   (let [path (.toPath (io/file entry))
-        error (str "Babashka classpath path " (pr-str entry))]
+        error (str "Babashka classpath path " (wire/json-str entry))]
     (when (or (.getRoot path) (str/includes? entry File/pathSeparator))
       (fail! (str error " must be relative to babashka/ and inside the package root.")))
     (let [source (reduce (fn [^Path parent ^Path part]
