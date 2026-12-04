@@ -1714,13 +1714,6 @@
         (reset! config-raw-cache {:stamp (if migrated? (config-source-stamp) stamp) :value value})
         value))))
 
-(def ^:private distribution
-  (delay (-> (io/resource "META-INF/vis/distribution.json")
-             (slurp :encoding "UTF-8")
-             wire/parse-json)))
-
-(defn distribution-config "Return the defaults and options for this distribution." [] @distribution)
-
 (defn runtime-setting
   "Return the runtime selected for new sessions and its source."
   []
