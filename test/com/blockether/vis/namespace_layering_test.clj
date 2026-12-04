@@ -136,7 +136,7 @@
     [base
      [util error import paths content format system-trust jfr activity config.sources config.toggles perf
       native-libs sounds janitor bus state-file zstd runtime.artifact runtime.guest-descriptor
-      runtime.guest-render runtime.guest-ui speech.transcode]]
+      runtime.guest-render runtime.maintenance speech.transcode]]
     ;; The session store, the attachment blobs it persists and the store of shell run logs.
     [persistance
      [persistance storage-codec attachment.core attachment.storage attachment.image-convert attachment.compactor
@@ -152,6 +152,7 @@
       gateway.runtime gateway.discovery gateway.diagnostics foundation.harness.discovery
       foundation.housekeeping foundation.mpl-capture runtime.python-surface runtime.guest-docs
       runtime.guest-access runtime.guest-file runtime.guest-discovery runtime.guest-display
+       runtime.guest-ui runtime.checkpoint-bundle runtime.state-transfer runtime.worker-lifecycle
       runtime.guest-pages runtime.guest-wait runtime.execution runtime.block-execution
       runtime.packages runtime.process runtime.session-tasks]]
     ;; Built-in extensions and the dispatcher that exposes their handlers.
