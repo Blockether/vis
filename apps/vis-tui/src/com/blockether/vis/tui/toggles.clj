@@ -15,16 +15,7 @@
    adding a new toggle from an extension shows up in the user's UI
    without any TUI patch.
 
-   Persistence is opt-in: `register-toggle!` accepts `:persist? true`
-   and on `set!` the wrapper writes `{:toggles {id value}}` into the
-   machine store `~/.vis/state.yml` via `vis.config/save-config!`.
-   Hand-authored `vis.yml` / `config.yml` may ALSO declare a `toggles:`
-   block. Ids are plain snake_case strings there (`verbosity: low`),
-   identical to the registered id. `coerce-config-value` maps YAML strings
-   onto each toggle's type, so a config-declared toggle behaves exactly like
-   a UI flip. Hydration happens at process start (call
-   `hydrate-from-config!` once after `config/load-config-raw`) and again on
-   `/reload`, so editing the YAML applies without a restart.
+   This registry keeps values only in memory. The gateway owns runtime settings.
 
    Contract:
      - Toggle ids are non-blank snake_case strings (`reasoning_level`,
@@ -99,7 +90,7 @@
    `:type` and `:choices` ride on the normalized spec so the dialog
    row can pick its rendering strategy (toggle vs. cycle) without
    re-deriving anything."
-  [{:keys [id label default description owner since persist? group type choices visible-fn channels
+  [{:keys [id label default description owner since group type choices visible-fn channels
            settings? experimental?]}]
   (let [t (or type :boolean)]
     (cond-> {:id id
@@ -112,9 +103,8 @@
                         :enum
                         (->str-choice default))
              :owner (or owner :vis)
-             :persist? (boolean persist?)
              :experimental? (boolean experimental?)
-             ;; `:settings? false` keeps a toggle registered/persisted but OUT
+             ;; `:settings? false` keeps a toggle registered but OUT
              ;; of every channel's Settings dialog (it has its own control,
              ;; e.g. reasoning-effort on Ctrl+R). Default true = shown.
              :settings? (not (false? settings?))}
@@ -338,52 +328,6 @@
       (when (not= old new) (notify! {:id id :old old :new new}))
       new)))
 
-(defn snapshot
-  "Return a map `{id value}` of EVERY persistable toggle's effective
-   value, intended for serialisation. Skips toggles whose
-   `:persist?` is false. Boolean toggles are coerced to boolean;
-   enum toggles surface their raw choice value. Orphans from a
-   previously-installed extension are dropped. Keys are SORTED so the
-   serialised block is stable and diff-friendly, never a hash jumble."
-  []
-  (let [reg
-        @registry
-
-        s
-        @state]
-
-    (reduce-kv (fn [acc id spec]
-                 (if (:persist? spec)
-                   (let [v
-                         (if (contains? s id) (get s id) (:default spec))
-
-                         v
-                         (case (:type spec)
-                           :boolean
-                           (boolean v)
-
-                           :enum
-                           v
-
-                           (boolean v))]
-
-                     (assoc acc id v))
-                   acc))
-               (sorted-map)
-               reg)))
-
-(defn has-orphan-keys?
-  "True when a persisted, string-keyed `toggles` map carries ids that are no
-   longer registered — the signature of stale cruft from an earlier build
-   (for example, `enabled` from an old keyword ID). Callers write a fresh
-   `snapshot` to state.yml."
-  [persisted]
-  (and (map? persisted)
-       (let [reg @registry]
-         (boolean (some (fn [[id _]]
-                          (not (contains? reg id)))
-                        persisted)))))
-
 (defn coerce-config-value
   "Coerce a raw config value (from hand-written `vis.yml`, where YAML has no
    keyword literal, or from the machine `state.yml` round-trip) onto the
@@ -447,19 +391,6 @@
             (choices-of id)))
 
     nil))
-
-(defn hydrate-from-config!
-  "Bulk-apply values from the string-keyed YAML `toggles` map. Only persisted toggles
-   load: a gateway session owns `reasoning_level`, so a stale machine copy never wins."
-  [config-map]
-  (let [persisted (get config-map "toggles")]
-    (when (map? persisted)
-      (let [reg @registry]
-        (doseq [[id v] persisted
-                :when (and (string? id) (:persist? (get reg id)))]
-
-          (try (set-value! id (coerce-config-value id v))
-               (catch clojure.lang.ExceptionInfo _ nil)))))))
 
 ;; Listener ops
 
@@ -526,8 +457,7 @@
                        :settings? false
                        :default "balanced"
                        :owner :vis
-                       :group :provider
-                       :persist? false})
+                       :group :provider})
     ;; Verbosity is a WIRE knob (`text.verbosity` on the OpenAI Responses
     ;; endpoint), not a vendor's: OpenAI Codex and GitHub Copilot's GPT tier
     ;; both accept it, so it is registered once HERE rather than by one
@@ -543,8 +473,7 @@
                        :settings? false
                        :default "low"
                        :owner :vis
-                       :group :provider
-                       :persist? true})
+                       :group :provider})
     ;; A session routes to ONE model, and a coding plan's model often has no
     ;; vision. Rather than dropping the pixels and telling the agent to open a
     ;; screenshot with PIL (which yields size and mode, never meaning), one cheap
@@ -558,8 +487,7 @@
        :type :boolean
        :default true
        :owner :vis
-       :group :provider
-       :persist? true})
+       :group :provider})
     ;; No provider wire carries audio, so a voice memo is stored, played for the
     ;; human and merely NAMED to the model. The speech engine this build already
     ;; carries turns it into its own words locally - no quota, no bytes on anybody
@@ -573,8 +501,7 @@
                        :type :boolean
                        :default true
                        :owner :vis
-                       :group :voice
-                       :persist? true})
+                       :group :voice})
     ;; The transcription model is ~640 MB of weights, and the first recording of
     ;; the day used to pay the whole read while a human watched "transcribing"
     ;; (#275). ON loads it once in the background after the gateway serves, so
@@ -589,8 +516,7 @@
        :type :boolean
        :default false
        :owner :vis
-       :group :voice
-       :persist? true})
+       :group :voice})
     ;; Automatic fallback is a COST decision the human owns: a rescue on another
     ;; provider answers in a model they did not pick and starts that provider's
     ;; prompt cache from cold (~4x input spend for the rest of the session,
@@ -604,8 +530,7 @@
        :type :boolean
        :default true
        :owner :vis
-       :group :provider
-       :persist? true})
+       :group :provider})
     ;; A refusal is the safety classifier of a model that declines THIS request with
     ;; HTTP 200. The credential, the provider and the wire are healthy, and the same
     ;; request on the same model gets the same refusal. ON asks the provider to serve the
@@ -618,13 +543,11 @@
                        :type :boolean
                        :default true
                        :owner :vis
-                       :group :provider
-                       :persist? true})
+                       :group :provider})
     (register-toggle! {:id "subagents"
                        :label "Subagents"
                        :description "Let an agent start helper agents. Off stops all of them."
                        :default true
                        :owner :vis
-                       :group :council
-                       :persist? true})
+                       :group :council})
     true))

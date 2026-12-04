@@ -72,7 +72,6 @@
                    #'screen/persist-tabs!
                    #'screen/release-workspace-sessions! #'screen/start-deferred-gateway-slash-load!
                    #'client/gateway-reconcile-running-turns! #'client/reload-config!
-                   #'client/toggles-hydrate-from-config! #'client/save-toggles!
                    #'client/watch-notifications! #'client/unwatch-notifications!
                    #'client/add-channel-event-listener! #'client/remove-channel-event-listener!
                    #'client/gateway-release-session! #'timg/images-protocol]

@@ -11858,21 +11858,6 @@
      ;; a full router read probes every provider and held the first frame ~0.4-0.8 s.
      (let [c (vis/load-config {:probe :changed})]
        (state/dispatch [:set-config c]))
-     ;; Hydrate toggles before first paint, persist later changes, and wake render on
-     ;; each update.
-     (try (vis/toggles-hydrate-from-config! (or (vis/load-config-raw) {}))
-          ;; `state/init!` (above) already projected registry DEFAULTS into
-          ;; `:settings`, and hydration mutates the toggles AFTER that and
-          ;; BEFORE the auto-persist listener below exists — so no resync
-          ;; fires for the hydrated values. Refresh the cached projection
-          ;; ONCE here, otherwise the footer keeps showing the default (e.g.
-          ;; reasoning `balanced`) while the real toggle holds the persisted
-          ;; value, and the first Ctrl+X r cycle appears to "do nothing"
-          ;; (it advances the toggle, but only up to the already-shown value).
-          (state/dispatch [:resync-toggle-settings])
-          (catch Throwable t
-            (tel/log! {:level :warn :id ::toggles-hydrate-failed :data {:error (ex-message t)}}
-                      "Toggle hydration from config failed; defaults stand.")))
      (mark-startup! :config)
      (let [terminal
            (create-terminal! opts)
@@ -11959,12 +11944,6 @@
        (vreset! toggle-listener-dispose
                 (vis/toggle-add-listener!
                   (fn [event]
-                    (try (vis/save-toggles! (vis/toggles-snapshot))
-                         (catch Throwable t
-                           (tel/log! {:level :warn
-                                      :id ::toggle-persist-failed
-                                      :data {:error (ex-message t)}}
-                                     "Toggle persistence failed; in-memory value still applies.")))
                     ;; Carry the flipped toggle's id: render-neutral ids (the
                     ;; provider request knobs) must NOT bust the height caches,
                     ;; or every reasoning-effort cycle re-lays out the transcript.

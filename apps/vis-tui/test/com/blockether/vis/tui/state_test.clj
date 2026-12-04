@@ -741,43 +741,31 @@
         (finally (reset! state/app-db saved-db)
                  (theme/set-system-color-scheme! :light)
                  (theme/apply-theme! saved-theme)))))
-  (it "keeps balanced when the config holds a machine reasoning level"
-      ;; The gateway keeps `reasoning_level` for each session, so a saved machine
-      ;; value never reaches the `:settings` projection or the footer.
-      (vis/toggles-hydrate-from-config! {"toggles" {"reasoning_level" :deep}})
-      (try (with-redefs [vis/load-config-raw (fn []
-                                               {})]
-             (state/init!)
-             (expect (= "balanced" (get-in @state/app-db [:settings :reasoning-level]))))
-           (finally (vis/toggle-reset-to-default! "reasoning_level"))))
-  (it "resync repairs the projection when hydration runs AFTER init! (production order)"
-      ;; Regression: `screen/run-chat!` calls `state/init!` FIRST — projecting
-      ;; registry DEFAULTS into `:settings` — and only THEN hydrates the toggles
-      ;; from config, followed by a `:resync-toggle-settings` dispatch. Without
-      ;; that resync the footer keeps showing the default (`low`) while the
-      ;; real toggle holds the persisted value.
-      (try (with-redefs [vis/load-config-raw (fn []
-                                               {})]
-             (state/init!)                     ;; projects default :low
-             (vis/toggles-hydrate-from-config! ;; toggle -> persisted :high
-               {"toggles" {"verbosity" :high}})
-             (expect (= "low" ;; stale projection, pre-resync
-                        (get-in @state/app-db [:settings :verbosity])))
-             (state/dispatch [:resync-toggle-settings]) ;; the fix
-             (expect (= "high" (get-in @state/app-db [:settings :verbosity]))))
-           (finally (vis/toggle-reset-to-default! "verbosity"))))
-  (it "drops invalid persisted enum values back to registered defaults"
-      ;; `hydrate-from-config!` routes through `set-value!` which
-      ;; validates against `:choices`. Invalid entries are silently
-      ;; skipped — the registered default stands.
-      (vis/toggles-hydrate-from-config! {"toggles" {"reasoning_level" :turbo "verbosity" :loud}})
-      (try (with-redefs [vis/load-config-raw (fn []
-                                               {})]
-             (state/init!)
-             (expect (= "balanced" (get-in @state/app-db [:settings :reasoning-level])))
-             (expect (= "low" (get-in @state/app-db [:settings :verbosity]))))
-           (finally (vis/toggle-reset-to-default! "reasoning_level")
-                    (vis/toggle-reset-to-default! "verbosity")))))
+  (it "does not hydrate old runtime toggle values from client preferences"
+      (let [saved-db @state/app-db]
+        (try (with-redefs [theme/apply-theme! (constantly nil)
+                           vis/load-config-raw
+                           (constantly {"theme_name" "vis-dark"
+                                        "toggles" {"reasoning_level" "deep" "verbosity" "high"}})]
+               (state/init!)
+               (expect (= :vis-dark (get-in @state/app-db [:settings :theme-name])))
+               (expect (= "balanced" (get-in @state/app-db [:settings :reasoning-level])))
+               (expect (= "low" (get-in @state/app-db [:settings :verbosity]))))
+             (finally (reset! state/app-db saved-db)))))
+  (it "resyncs a runtime toggle change without writing client preferences"
+      (let [saved-db @state/app-db
+            before (vis/toggle-value "verbosity")
+            writes (atom 0)]
+        (try (with-redefs [theme/apply-theme! (constantly nil)
+                           vis/load-config-raw (constantly {})
+                           vis/update-machine-config! (fn [_] (swap! writes inc))]
+               (state/init!)
+               (vis/toggle-set-value! "verbosity" "high")
+               (state/dispatch [:resync-toggle-settings "verbosity"])
+               (expect (= "high" (get-in @state/app-db [:settings :verbosity])))
+               (expect (zero? @writes)))
+             (finally (vis/toggle-set-value! "verbosity" before)
+                      (reset! state/app-db saved-db))))))
 
 (defdescribe
   reasoning-picker-test

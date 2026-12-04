@@ -3278,8 +3278,6 @@
 
 (defn update-machine-config! [f] (config/update! f))
 
-(defn save-toggles! [snapshot] (config/save-toggles! snapshot))
-
 (defn load-config
   "The router fleet and both tags. `opts` passes to [[router]]."
   ([] (load-config nil))
@@ -3494,10 +3492,6 @@
 (def toggle-cycle-value! toggles/cycle-value!)
 
 (def toggle-reset-to-default! toggles/reset-to-default!)
-
-(def toggles-snapshot toggles/snapshot)
-
-(def toggles-hydrate-from-config! toggles/hydrate-from-config!)
 
 (def toggle-add-listener! toggles/add-listener!)
 

@@ -35,7 +35,7 @@
           (config-file)
 
           next-value
-          (or (f (read-file file)) {})
+          (or (f (dissoc (read-file file) "toggles")) {})
 
           ^java.io.File parent
           (.getParentFile file)
@@ -45,17 +45,15 @@
 
       (when-not (map? next-value)
         (throw (ex-info "TUI configuration update must return a map" {:type :tui/invalid-config})))
-      (.mkdirs parent)
-      (spit temp (str (json/write-json-str next-value :indent-str "  ") "
-"))
-      (java.nio.file.Files/move (.toPath temp)
-                                (.toPath file)
-                                (into-array java.nio.file.CopyOption
-                                            [java.nio.file.StandardCopyOption/REPLACE_EXISTING
-                                             java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
-      next-value)))
-
-(defn save-toggles! [snapshot] (update! #(assoc % "toggles" snapshot)))
+      (let [prefs (dissoc next-value "toggles")]
+        (.mkdirs parent)
+        (spit temp (str (json/write-json-str prefs :indent-str "  ") "\n"))
+        (java.nio.file.Files/move (.toPath temp)
+                                  (.toPath file)
+                                  (into-array java.nio.file.CopyOption
+                                              [java.nio.file.StandardCopyOption/REPLACE_EXISTING
+                                               java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
+        prefs))))
 
 (def no-provider-error-type
   "Gateway `error.type` for a router that resolved no usable provider."

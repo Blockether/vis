@@ -1251,13 +1251,9 @@
                                    {})
            #'vis/reload-config! (fn []
                                   nil)
-           #'vis/toggles-hydrate-from-config! (fn [_]
-                                                nil)
            #'vis/toggle-add-listener! (fn [_]
                                         (fn []
                                           nil))
-           #'vis/save-toggles! (fn [_]
-                                 nil)
            #'vis/watch-notifications! (fn [_ _]
                                         nil)
            #'vis/unwatch-notifications! (fn [_]

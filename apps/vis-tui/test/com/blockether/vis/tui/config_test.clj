@@ -25,7 +25,8 @@
 
         (try (io/make-parents config-file)
              (spit config-file
-                   (json/write-json-str {"theme_name" "tokyonight-night" "test_marker" marker}))
+                   (json/write-json-str {"theme_name" "tokyonight-night" "test_marker" marker
+                                         "toggles" {"verbosity" "high"}}))
              (System/setProperty "user.home" (.getAbsolutePath home))
              (let [loaded (config/load-raw)]
                (expect (= "tokyonight-night" (get loaded "theme_name")))
@@ -35,11 +36,10 @@
                  (config/update! #(assoc %
                                     "theme_name" "vis-dark"
                                     "show_python_code" false))
-                 (config/save-toggles! {"reasoning_level" "deep"})
                  (let [saved (json/read-json (slurp config-file))]
                    (expect (= "vis-dark" (get saved "theme_name")))
                    (expect (false? (get saved "show_python_code")))
-                   (expect (= {"reasoning_level" "deep"} (get saved "toggles")))
+                   (expect (not (contains? saved "toggles")))
                    (expect (= saved (config/load-raw))))))
              (finally (System/setProperty "user.home" original-home)
                       (doseq [file (reverse (file-seq home))]
