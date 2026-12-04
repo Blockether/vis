@@ -350,6 +350,9 @@
             run-owner
             @#'pj/run-owner
 
+            previous-owner
+            @run-owner
+
             policy
             {:roots-fn (constantly [(.getPath root)]) :net-enabled? false}
 
@@ -362,8 +365,8 @@
               (str (.pid parent) "-" (.toEpochMilli (.get (.startInstant (.info parent))))))
 
             own-run
-            (let [self (ProcessHandle/current)]
-              (str (.pid self) "-" (.toEpochMilli (.get (.startInstant (.info self))))))
+            ;; Use a distinct stamp so the sweep cannot end another test's worker.
+            (str (.pid (ProcessHandle/current)) "-" (System/nanoTime))
 
             pids
             (atom [])]
@@ -380,7 +383,8 @@
             (expect (alive? old) "the sleeper outlived the shell that started it")
             ;; A one-shot prompt confines without a gateway run.
             (reset! run-owner nil)
-            (swap! pids conj (detached-sleeper root policy))
+            (swap! pids conj (with-redefs-fn {#'pj/process-owner (constantly own-run)}
+                               #(detached-sleeper root policy)))
             (expect (.exists (io/file owners own-run)) "the first confined spawn records its owner")
             (expect (= 1 (pj/start-owner-run!)))
             (expect (ends? old) "the next start ends the process of the ended run")

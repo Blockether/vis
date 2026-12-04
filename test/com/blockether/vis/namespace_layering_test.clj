@@ -152,7 +152,7 @@
       gateway.runtime gateway.discovery gateway.diagnostics foundation.harness.discovery
       foundation.housekeeping foundation.mpl-capture runtime.python-surface runtime.guest-docs
       runtime.guest-access runtime.guest-file runtime.guest-discovery runtime.guest-display
-       runtime.guest-ui runtime.checkpoint-bundle runtime.state-transfer runtime.worker-lifecycle
+      runtime.guest-ui runtime.checkpoint-bundle runtime.state-transfer runtime.worker-lifecycle
       runtime.guest-pages runtime.guest-wait runtime.execution runtime.block-execution
       runtime.packages runtime.process runtime.session-tasks]]
     ;; Built-in extensions and the dispatcher that exposes their handlers.
@@ -160,7 +160,7 @@
      [foundation python.extensions python.test-runner extension.worker extension.worker-transport
       extension.package-catalog extension.install extension.services
       runtime.babashka runtime.guest runtime.activation runtime.session-shell
-      runtime.session-services]]
+      runtime.session-services runtime.session-live]]
     ;; The agent loop.
     [loop [loop runtime.python]]
     ;; The gateway daemon, including the wiring that fills upward slots.
