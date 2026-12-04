@@ -202,7 +202,7 @@
             (io/file protected "secret.txt")
 
             outside
-            (io/file (System/getProperty "user.home") (str ".visjail-denied-" (System/nanoTime)))
+            (io/file (System/getProperty "user.dir") (str ".visjail-denied-" (System/nanoTime)))
 
             policy
             {:roots-fn (constantly [(.getPath root)])
@@ -230,6 +230,46 @@
                (expect (not (zero? (:exit denied-read)))))
              (finally (when (.exists outside) (io/delete-file outside true))
                       (doseq [file (reverse (file-seq root))]
+                        (io/delete-file file true))))))))
+
+(defdescribe
+  readonly-synthetic-parent
+  (it
+    "refuses a write outside a granted directory and reports failure"
+    (when (and (= "Linux" (System/getProperty "os.name")) (sandbox-applicable?))
+      (let [parent
+            (.toFile (Files/createTempDirectory (.toPath (io/file (System/getProperty "user.dir")))
+                                                "visjail-parent-"
+                                                (make-array FileAttribute 0)))
+
+            work
+            (doto (io/file parent "work") (.mkdirs))
+
+            outside
+            (io/file parent "outside.txt")
+
+            hidden
+            (doto (io/file work "hidden") (.mkdirs))
+
+            secret
+            (io/file hidden "secret.txt")
+
+            policy
+            {:roots-fn (constantly [(.getPath work)])
+             :deny-read [(.getPath hidden) (.getPath secret)]
+             :net-enabled? false}]
+
+        (try (spit outside "original")
+             (spit secret "hidden")
+             (let [allowed (run-process ["/bin/sh" "-c" "printf allowed > inside.txt"] work policy)]
+               (expect (= 0 (:exit allowed)) (pr-str allowed))
+               (expect (= "allowed" (slurp (io/file work "inside.txt")))))
+             (doseq [target ["../outside.txt" "hidden/outside.txt"]]
+               (let [denied
+                     (run-process ["/bin/sh" "-c" (str "printf changed > " target)] work policy)]
+                 (expect (not (zero? (:exit denied))) (pr-str denied))))
+             (expect (= "original" (slurp outside)))
+             (finally (doseq [file (reverse (file-seq parent))]
                         (io/delete-file file true))))))))
 
 (defdescribe exact-file-grant-allows-creation

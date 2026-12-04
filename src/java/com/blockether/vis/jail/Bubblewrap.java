@@ -150,10 +150,12 @@ public final class Bubblewrap {
     for (String path : bindable(resolved.denyWrite())) {
       bind(args, "--ro-bind-try", path, path);
     }
+    List<String> maskedDirs = new ArrayList<>();
     for (String path : bindable(resolved.denyRead())) {
       if (JailPolicy.isDirectory(path)) {
         args.add("--tmpfs");
         args.add(path);
+        maskedDirs.add(path);
       } else {
         bind(args, "--ro-bind-try", "/dev/null", path);
       }
@@ -180,6 +182,15 @@ public final class Bubblewrap {
     if (unshareNetwork(policy)) {
       args.add("--unshare-net");
     }
+    // A later mount can need a path inside a masked directory. Lock these
+    // directories only after all the mounts are in place.
+    for (String path : maskedDirs) {
+      args.add("--remount-ro");
+      args.add(path);
+    }
+    // Keep explicit writable mounts, but refuse writes to synthetic parents.
+    args.add("--remount-ro");
+    args.add("/");
     args.add("--");
     return args;
   }

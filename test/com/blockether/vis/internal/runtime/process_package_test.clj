@@ -547,7 +547,9 @@
                               :models [{:name "fixture"}]}])]
 
       (try (spit outside "original")
-           (spit (io/file work "vis.yml") "jail:\n  enabled: true\n")
+           (spit (io/file work "vis.yml")
+                 (str "jail:\n  enabled: true\n  filesystem:\n    deny_write:\n      - "
+                      (pr-str (str outside)) "\n"))
            (binding [activation/*boot-view*
                      (atom nil)
 
@@ -555,7 +557,11 @@
                      (atom {compiled-id compiled-runtime/adapter})
 
                      workspace/*workspace-root*
-                     (str work)]
+                     (str work)
+
+                     ;; These tests use one worker unless they request rollover.
+                     lifecycle/*rss-limit-bytes*
+                     0]
 
              (f outside
                 (fn [id body]
@@ -647,6 +653,24 @@
                 (let [logs (str/replace probe "'snapshot'" "'logs'")]
                   (expect (:error (run-block! env logs))
                           "the old generation must not read the new log"))))))))
+  (it
+    "attaches to the same live shell after worker rollover"
+    (with-shell-workspace
+      (fn [_ run!]
+        (run! "n5-package"
+              (fn [env]
+                (let [old (runtime/context env)
+                      start (binding [lifecycle/*rss-limit-bytes* 1]
+                              (run-block! env
+                                "sh = await bash('sleep 40', id='same'); print(sh._generation)"))]
+                  (expect (nil? (:error start)) (pr-str start))
+                  (expect (not (.isAlive ^Process (:process old))))
+                  (let [attached (run-block! env
+                                   (str "sh = await bash(op='attach', id='same')\n"
+                                        "print(sh._generation)\nprint(sh.cancel())"))]
+                    (expect (nil? (:error attached)) (pr-str attached))
+                    (expect (= (str (:stdout start) "True\n") (:stdout attached))
+                            (pr-str attached)))))))))
   (it
     "starts both commands before gather finishes waiting for either command"
     (with-shell-workspace
