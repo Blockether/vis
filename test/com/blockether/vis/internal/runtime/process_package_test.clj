@@ -195,15 +195,18 @@
 
 (defdescribe worker-rollover
   (it "restores state in a new interpreter after RSS rollover"
-      (with-session
-        (fn [environment]
-          (let [old (runtime/context environment)]
-            (binding [lifecycle/*rss-limit-bytes* 1]
-              (expect (:settled (run-block! environment "saved_number = 42"))))
-            (expect (nil? (runtime/context-if-built environment)))
-            (expect (not (.isAlive ^Process (:process old))))
-            (expect (= "42" (str/trim (:stdout (run-block! environment "print(saved_number)")))))
-            (expect (not= (:worker-pid old) (:worker-pid (runtime/context environment)))))))))
+      ;; Windows has no resident memory sampler yet. The generic process test
+      ;; checks rollover with a supplied sample on that platform.
+      (when-not (fs/windows?)
+        (with-session
+          (fn [environment]
+            (let [old (runtime/context environment)]
+              (binding [lifecycle/*rss-limit-bytes* 1]
+                (expect (:settled (run-block! environment "saved_number = 42"))))
+              (expect (nil? (runtime/context-if-built environment)))
+              (expect (not (.isAlive ^Process (:process old))))
+              (expect (= "42" (str/trim (:stdout (run-block! environment "print(saved_number)")))))
+              (expect (not= (:worker-pid old) (:worker-pid (runtime/context environment))))))))))
 
 (defn- live-state
   [environment]
@@ -421,8 +424,11 @@
         (let [sid
               (:session-id environment)
 
+              context
+              (runtime/context environment)
+
               max-size
-              (dec (* 12 1024 1024))
+              (dec (* (if (contains? (:capabilities context) "chunked_session") 16 12) 1024 1024))
 
               answer
               (run-block! environment
