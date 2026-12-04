@@ -608,8 +608,11 @@
             nil))
 
 (defn- prompt-sections!
-  [context facts]
-  (request-default! context "prompt_sections" {"facts" facts} "prompt_sections_result"))
+  [{:keys [lock tools] :as context}]
+  (locking lock
+    (let [ids (keys @tools)
+          facts (if (<= (count ids) 1024) {"bound_tools" (vec (sort ids))} {})]
+      (request-default! context "prompt_sections" {"facts" facts} "prompt_sections_result"))))
 
 (defn- alive? [{:keys [stop-reason ^Process process]}] (and (not @stop-reason) (.isAlive process)))
 
@@ -711,7 +714,7 @@
         (prompt-section [_ environment _]
           (or (when-let [context (runtime/context-if-built environment)]
                 (when (and (alive? context) (contains? (:capabilities context) "prompt_sections"))
-                  (try (get (prompt-sections! context {}) "capabilities") (catch Exception _ nil))))
+                  (try (get (prompt-sections! context) "capabilities") (catch Exception _ nil))))
               capabilities))
         (provider-tool [_]
           {:name name

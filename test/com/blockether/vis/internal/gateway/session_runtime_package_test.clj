@@ -117,6 +117,7 @@
         (expect (= [tool-name] (mapv :name (:tools (first @requests)))))
         (expect (= [source-parameter] (get-in (first @requests) [:tools 0 :schema :required])))
         (expect (str/includes? (pr-str (:messages (first @requests))) "Use the Toy rules."))
+        (expect (str/includes? (pr-str (:messages (first @requests))) "Live capabilities"))
         (let [transcript (response! 200 "transcript" (call handler :get (str uri "/transcript")))
               events (state/events-since sid 0)
               started (some #(when (= "block.started" (get % "type")) %) events)
