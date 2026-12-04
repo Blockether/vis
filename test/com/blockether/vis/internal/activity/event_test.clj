@@ -29,6 +29,41 @@
                    (expect (event/visible-event? (assoc start :phase :terminal))))))
 
 (defdescribe
+  shell-activity-event-test
+  (it "shows command control characters as text in start and terminal events"
+      (doseq [[command shown aside]
+              [["echo \"\bvis\b\"" "echo \"\\x08vis\\x08\"" nil]
+               ["echo \"\btoken=fixture\"" "echo \"\\x08token=[REDACTED]\"" nil]
+               ["cd \"dir\b\" && pwd" "pwd" "dir\\x08"]]]
+        (let [ctx
+              (event/context)
+
+              invocation
+              (event/invocation ctx nil)
+
+              details
+              {:operation :bash
+               :presenter :bash
+               :activity (presenter/for-tool :bash)
+               :label command
+               :args [command]
+               :started-at-ms (System/currentTimeMillis)
+               :outcome :succeeded
+               :result {"command" command "status" "exited" "exit" 0}}
+
+              start
+              (event/start-event ctx invocation details)
+
+              terminal
+              (event/terminal-event ctx invocation details)]
+
+          (doseq [row [start terminal]]
+            (expect (nil? (event/event-error row)))
+            (expect (= shown (get-in row [:presentation "headline"])))
+            (expect (= aside (get-in row [:presentation "aside"])))
+            (expect (= [shown] (get-in row [:presentation "content" 0 "command"]))))))))
+
+(defdescribe
   compact-activity-paths-test
   (let [home
         (System/getProperty "user.home")

@@ -151,7 +151,25 @@
   "The most output lines that one terminal block keeps. It keeps the end of the output."
   200)
 
-(def ^:private terminal-line-chars "The longest output line that a terminal block keeps." 4096)
+(def ^:private terminal-text-chars
+  "The most characters in one command stage or output line in a terminal block."
+  4096)
+
+(defn- control-escape
+  "Show a control character as a hexadecimal escape."
+  [^String text]
+  (let [code (int (.charAt text 0))]
+    (format (if (< code 256) "\\x%02x" "\\u%04x") code)))
+
+(defn- display-shell-text
+  "Remove secrets before control escapes can change where a word starts."
+  [text control-pattern]
+  (str/replace (util/redact-secret-text text) control-pattern control-escape))
+
+(defn- display-command
+  "Show command control characters as text. Keep tabs and newlines."
+  [text]
+  (display-shell-text text #"[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]"))
 
 (def ^:private terminal-escape-re
   "ANSI and VT escape sequences: CSI, OSC and two-character escapes."
@@ -175,7 +193,7 @@
          (mapv (fn [line]
                  (-> (or (last (str/split line #"\r")) "")
                      (str/replace #"[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]" "")
-                     (clip-code-points terminal-line-chars))))
+                     (clip-code-points terminal-text-chars))))
          (reverse)
          (drop-while str/blank?)
          (reverse)
@@ -316,10 +334,11 @@
         (shell-directory workspace-root cwd)
 
         cwd
-        (when cwd (if (> (count cwd) 64) (str "…" (subs cwd (- (count cwd) 63))) cwd))]
+        (when cwd
+          (let [text (display-shell-text cwd #"[\u0000-\u001f\u007f\u2028\u2029]")]
+            (if (> (count text) 64) (str "…" (subs text (- (count text) 63))) text)))]
 
-    (not-empty (summary-line
-                 [cwd state]))))
+    (not-empty (summary-line [cwd state]))))
 
 (def ^:private plumbing-stage-re
   "A later stage that only shapes the output for the reader: a pager, a cut or an echo of the
@@ -463,11 +482,16 @@
         aside
         (shell-aside workspace-root cwd state)]
 
-    (cond-> {"headline"
-             (if (seq stages) (session-preview headline shell-command-chars) "Shell command")
+    (cond-> {"headline" (if (seq stages)
+                          (session-preview (display-command headline) shell-command-chars)
+                          "Shell command")
              "summary" ""
              "content"
-             (cond (seq stages) [(cond-> {"type" "terminal" "command" stages "lines" lines}
+             (cond (seq stages) [(cond-> {"type" "terminal"
+                                          "command" (mapv #(clip-code-points (display-command %)
+                                                                             terminal-text-chars)
+                                                          stages)
+                                          "lines" lines}
                                    (pos? omitted)
                                    (assoc "omitted_lines" omitted)
 
