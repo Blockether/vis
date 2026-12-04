@@ -45,6 +45,13 @@
                  (map second (re-seq #"@ext\.method[^\n]*\n\s*def\s+(\w+)" text))
                  (map second (re-seq #"ext\.tool\(\s*(\w+)" text))))))
 
+(defn- door-handle?
+  "True when `name` names a handle of a door, such as `linear.search`. The
+   extension that owns the door names the handle, so a file alone cannot resolve
+   it; the engine reports an unknown one as `:kind :door` at load."
+  [^String name]
+  (str/includes? name "."))
+
 (defn- documents
   "Every file a reader copies a hook declaration from: the examples and the manual."
   []
@@ -67,5 +74,5 @@
         (expect (seq hooks) "no hook declaration was found, so nothing was checked")
         (doseq [[file {:keys [names ops]}] hooks
                 name names]
-          (expect (contains? ops name)
+          (expect (or (contains? ops name) (door-handle? name))
                   (str file ": the hook names `" name "`, which is no operation"))))))
