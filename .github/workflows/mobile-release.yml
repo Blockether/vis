@@ -164,9 +164,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Stage the display pack
-        run: npm run stage:display-pack
-
       - name: Have credentials?
         id: creds
         env:
@@ -344,9 +341,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Stage the display pack
-        run: npm run stage:display-pack
 
       - name: Have credentials?
         id: creds

@@ -54,15 +54,9 @@ Keep `--require-token` enabled when a tunnel exposes a loopback gateway.
 
 ## Develop
 
-Install Python 3 to stage the display pack. The stage command uses `display-pack.lock`
-to get and check the pack. Vite and Storybook get a missing pack and reject a changed pack.
-Vitest rejects a missing or changed pack.
-If the pin changes, remove `packages/vis-display/target/pack` and run the stage command again.
-
 ```sh
 cd apps/vis-companion
 npm install
-npm run stage:display-pack
 npm run dev        # web at http://localhost:5273
 npm run build      # type-check + production bundle into dist/ (React Compiler on)
 npm run lint       # React Compiler static analysis over every src file (no eslint)

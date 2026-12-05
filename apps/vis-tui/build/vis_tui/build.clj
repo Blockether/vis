@@ -98,17 +98,8 @@
       (throw (ex-info (str "vis-tui compile found " (count warnings) " reflection warnings")
                       {:warnings (vec warnings)})))))
 
-(defn- verify-display-pack!
-  []
-  (let [{:keys [exit]}
-        (b/process {:command-args ["../../bin/stage-display-pack" "--verify"
-                                  "../../packages/vis-display/target/pack"]})]
-    (when-not (zero? exit)
-      (throw (ex-info "The staged display pack does not match the pin." {:exit exit})))))
-
 (defn- prepare!
   []
-  (verify-display-pack!)
   (b/delete {:path class-dir})
   (b/copy-dir {:src-dirs (concat source-dirs resource-dirs class-dirs) :target-dir class-dir})
   (let [version-file (io/file class-dir "vis-tui" "VERSION")]
@@ -121,7 +112,6 @@
 (defn check
   "Compile every namespace and fail on a reflection warning. CI runs it."
   [_]
-  (verify-display-pack!)
   (let [dir "target/check-classes"]
     (b/delete {:path dir})
     (compile-refusing-reflection! (b/create-basis {:project "deps.edn"}) dir)

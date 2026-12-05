@@ -799,10 +799,6 @@
    copy all resources. Shared by `uber` and
    `native`; returns the `:native`-alias basis."
   []
-  (let [{:keys [exit]}
-        (b/process {:command-args ["bin/stage-display-pack" "--verify" "packages/vis-display/target/pack"]})]
-    (when-not (zero? exit)
-      (throw (ex-info "The staged display pack does not match the pin." {:exit exit}))))
   (b/delete {:path native-class-dir})
   (let [basis
         (b/create-basis {:project (root-deps-edn) :aliases [:native]})
@@ -815,8 +811,6 @@
     (println "AOT compiling every ns across" (count srcs) "source roots…")
     ;; copy source resources, including the one closed Vis manifest
     (b/copy-dir {:src-dirs srcs :target-dir native-class-dir})
-    ;; The native classpath omits directories from transitive local dependencies.
-    (b/copy-dir {:src-dirs ["packages/vis-display/target/pack/public"] :target-dir native-class-dir})
     ;; TLA+ models are not product files.
     (b/delete {:path (str native-class-dir "/tla")})
     ;; sweep agent-session state (.omc/) that lands INSIDE source trees when

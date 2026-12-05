@@ -3,5 +3,4 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 clojure -X:deps prep
-bin/stage-display-pack --verify packages/vis-display/target/pack
 exec clojure -T:build jail-prebuild "$@"

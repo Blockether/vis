@@ -566,7 +566,7 @@ interface LineCodeProps {
   line: AppDiffLine;
   words?: readonly DiffSpan[];
   match?: DiffSearchMatch;
-  /** The language label of the file. An empty label draws the code in one color. */
+  /** The Prism language of the file; '' draws the code in one colour. */
   language: string;
 }
 

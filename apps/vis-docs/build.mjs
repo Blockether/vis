@@ -7,10 +7,7 @@ import { JSDOM } from 'jsdom';
 import sharp from 'sharp';
 import { origin, metadataHead, sitemap } from './web/discovery.js';
 import { buildPythonApi } from './python-api.mjs';
-import { stageDisplayPack } from '../../scripts/display-pack.mjs';
 import { manualRedirects } from './manual-redirects.mjs';
-
-stageDisplayPack({ verify: true });
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const stage = new URL('../../target/docs-runtime-packages/', import.meta.url);

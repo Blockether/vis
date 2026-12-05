@@ -10,9 +10,8 @@ There is no Vis gateway, Python web server or browser database credential.
 ## Manual renderer and generated API reference
 
 `build.mjs` invokes the engine's documentation renderer, using its dependency pins and
-canonical Markdown resources. The [documentation stylesheet](../../resources/vis-docs/assets/theme.css)
-and font are copied byte-for-byte. The site build checks the staged display pack against
-`display-pack.lock`. The same pack script colors code in the manual and in Extension Center READMEs.
+canonical Markdown resources. The [documentation stylesheet](../../resources/vis-docs/assets/theme.css),
+font and highlighter are copied byte-for-byte.
 The build uses Git and GitHub to stage the packages in `runtimes.lock` on a cache miss.
 The renderer checks their manual pages and puts them in **Runtime manuals**.
 Static pages use external CSS and scripts. The Content Security Policy blocks inline execution.
@@ -106,7 +105,7 @@ From the repository root, prepare the dependencies in an activated Python enviro
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install "$(bin/sdk-source)[docs]"
-bin/prepare-jvm
+clojure -X:deps prep
 ```
 
 The build uses `python3` from `PATH`; set `PYTHON` to choose another interpreter with

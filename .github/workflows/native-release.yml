@@ -389,7 +389,6 @@ jobs:
         working-directory: apps/vis-companion
         run: |
           npm ci
-          npm run stage:display-pack
           npm run build:web
       - name: Stage the web app
         run: bin/stage-web-release apps/vis-companion/dist-web vis-web.tar.gz

@@ -1,7 +1,4 @@
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
-import { displayPack } from '../../../scripts/display-pack.mjs';
-import { source } from '../src/lib/syntax.fixture.mjs';
 import { chromium } from 'playwright';
 import { build } from 'vite';
 import { beforeAll, expect, it } from 'vitest';
@@ -68,18 +65,36 @@ it.runIf(process.env.CI)('loads the production session bundle on a cold mobile l
       }
     })()`);
     expect(await importSession()).toEqual({ loaded: true });
-    const pack = chunksWith('/target/pack/web/index.mjs');
-    expect(pack).toHaveLength(1);
-    const { languages } = JSON.parse(readFileSync(new URL('registry.json', displayPack), 'utf8'));
-    const labels = languages.flatMap(({ id, web }) => web ? [id, ...web.nativeAliases] : []);
-    expect(labels.length).toBeGreaterThan(0);
-    // The pack's lexer must initialize inside the real mobile session bundle.
-    const results = await page.evaluate(({ labels, source }) => labels.map((id) => {
-      const grammar = window.Prism.languages[id];
-      return Object.hasOwn(window.Prism.languages, id) &&
-        (!Object.keys(grammar).length || window.Prism.tokenize(source, grammar).some((part) => typeof part !== 'string'));
-    }), { labels, source });
-    expect(results).toEqual(labels.map(() => true));
+    const highlighted = await page.evaluate(() => {
+      const examples = {
+        bash: 'echo "$HOME"',
+        clojure: '(def answer 42)',
+        css: 'body { color: red; }',
+        diff: '+added',
+        java: 'class Example {}',
+        javascript: 'const answer = 42;',
+        json: '{"answer": 42}',
+        markdown: '**answer**',
+        python: 'def answer(): return 42',
+        rust: 'fn main() {}',
+        typescript: 'const answer: number = 42;',
+        jsx: '<Answer value={42} />',
+        tsx: '<Answer value={42 as number} />',
+        yaml: 'answer: 42',
+      };
+      return Object.entries(examples).map(([language, code]) => ({
+        language,
+        highlighted: window.Prism.highlight(
+          code,
+          window.Prism.languages[language],
+          language,
+        ).includes('class="token '),
+      }));
+    });
+    expect(highlighted).toHaveLength(14);
+    for (const { language, highlighted: hasTokens } of highlighted) {
+      expect(hasTokens, language).toBe(true);
+    }
     // #282 follow-up: the session bundle must load where the runtime has no Intl.Segmenter.
     await page.addInitScript(() => {
       Object.defineProperty(Intl, 'Segmenter', { value: undefined });

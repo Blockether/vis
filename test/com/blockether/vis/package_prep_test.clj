@@ -2,17 +2,13 @@
 ;; tools.deps skips the compile when the `:ensure` marker exists, so a marker that does not
 ;; change with the sources keeps stale classes on the classpath.
 (ns com.blockether.vis.package-prep-test
-  (:require [charred.api :as json]
-            [clojure.edn :as edn]
+  (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.java.shell :as shell]
             [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it]])
-  (:import (com.blockether.vis.display DisplayPack)
-           (java.io File)
+  (:import (java.io File)
            (java.nio.charset StandardCharsets)
            (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)
            (java.security MessageDigest)))
 
 (defn- relative-path
@@ -44,77 +40,19 @@
        (filter #(.isDirectory (io/file ^File % "src/java")))
        (sort-by #(.getName ^File %))))
 
-(defdescribe prep-marker-test
-             (it "names each prep marker after the Java sources, so a changed source compiles again"
-                 (expect (seq (java-packages)))
-                 (doseq [^File dir (java-packages)]
-                   (let [deps-file (io/file dir "deps.edn")
-                         expected (str "target/prepared/" (source-digest dir))
-                         ensure (-> deps-file
-                                    slurp
-                                    edn/read-string
-                                    :deps/prep-lib
-                                    :ensure)]
+(defdescribe
+  prep-marker-test
+  (it "names each prep marker after the Java sources, so a changed source compiles again"
+      (expect (seq (java-packages)))
+      (doseq [^File dir (java-packages)]
+        (let [deps-file
+              (io/file dir "deps.edn")
 
-                     (expect (= expected ensure)
-                             (str "Set :ensure in " deps-file " to \"" expected "\""))))))
+              expected
+              (str "target/prepared/" (source-digest dir))
 
-(defn- sha256
-  [^bytes content]
-  (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") content))))
+              ensure
+              (-> deps-file slurp edn/read-string :deps/prep-lib :ensure)]
 
-(defn- file-sha256 [^File file] (sha256 (Files/readAllBytes (.toPath file))))
-
-(defdescribe display-pack-test
-             (it "names the display pack prep marker after the lock file"
-                 (let [marker
-                       (subs (file-sha256 (io/file "display-pack.lock")) 0 16)
-
-                       ensure
-                       (-> "packages/vis-display/deps.edn"
-                           slurp
-                           edn/read-string
-                           :deps/prep-lib
-                           :ensure)]
-
-                   (expect (= (str "target/prepared/" marker) ensure))))
-             (it "includes the registry on the JVM classpath"
-                 (let [registry
-                       (io/resource "META-INF/vis-display-pack/registry.json")
-
-                       staged
-                       (io/file "packages/vis-display/target/pack/registry.json")]
-
-                   (expect (= (slurp staged) (slurp registry)))
-                   (expect (= (file-sha256 staged) (DisplayPack/registrySha256)))))
-             (it "includes the public highlighter on the JVM classpath"
-                 (let [manifest
-                       (json/read-json (slurp "packages/vis-display/target/pack/pack.json"))
-
-                       resource
-                       (io/resource "prism.min.js")]
-
-                   (expect (some? resource))
-                   (with-open [^java.io.InputStream in (io/input-stream resource)]
-                     (expect (= (get-in manifest ["sha256" "public/prism.min.js"])
-                                (sha256 (.readAllBytes in)))))))
-             (it "rejects a change to an already staged file"
-                 (let [source
-                       (io/file "packages/vis-display/target/pack")
-
-                       dir
-                       (.toFile (Files/createTempDirectory "vis-display-pack-test"
-                                                           (make-array FileAttribute 0)))]
-
-                   (try (doseq [^File file (filter #(.isFile ^File %) (file-seq source))]
-                          (let [dest (io/file dir (relative-path source file))]
-                            (io/make-parents dest)
-                            (io/copy file dest)))
-                        (let [stage! #(shell/sh "bin/stage-display-pack" "--verify" (.getPath dir))]
-                          (expect (zero? (:exit (stage!))))
-                          (spit (io/file dir "display-pack.jar") "Changed file")
-                          (let [{:keys [exit err]} (stage!)]
-                            (expect (= 1 exit))
-                            (expect (str/includes? err "Wrong file digest"))))
-                        (finally (doseq [file (reverse (file-seq dir))]
-                                   (io/delete-file file true)))))))
+          (expect (= expected ensure)
+                  (str "Set :ensure in " deps-file " to \"" expected "\""))))))

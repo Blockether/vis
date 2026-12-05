@@ -7,7 +7,6 @@ import { JSDOM } from 'jsdom';
 import { security } from './headers.js';
 import { createTestHarness } from 'wrangler';
 import sharp from 'sharp';
-import { displayPack } from '../../scripts/display-pack.mjs';
 import { manualRedirects } from './manual-redirects.mjs';
 
 const htmlFiles = readdirSync('dist').filter((file) => file.endsWith('.html'));
@@ -80,9 +79,11 @@ test('the canonical renderer builds documentation, with one exact CSS and no inl
       readFileSync('../../resources/vis-docs/assets/theme.css'),
     ),
   ).toBe(true);
-  const manifest = JSON.parse(readFileSync(new URL('pack.json', displayPack), 'utf8'));
-  expect(createHash('sha256').update(readFileSync('dist/assets/prism.min.js')).digest('hex'))
-    .toBe(manifest.sha256['public/prism.min.js']);
+  expect(
+    readFileSync('dist/assets/prism.min.js').equals(
+      readFileSync('../../resources/vis-transcript/prism.min.js'),
+    ),
+  ).toBe(true);
   expect(readFileSync('dist/assets/docs.js', 'utf8')).toContain('Prism.highlightAll()');
   for (const name of ['select.js', 'select-init.js', 'search.js', 'search-init.js']) {
     expect(readFileSync('dist/assets/' + name)).toEqual(

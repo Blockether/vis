@@ -10,8 +10,6 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 - `sandbox/` is host policy, `python/` host execution.
   The runtime repository also owns its host shims and SDK.
 - `runtimes.lock` pins the bundled runtime packages. Runtime code lives in its own repository (for example, `~/vis-python-runtime`).
-- `display-pack.lock` pins the syntax colors of the JVM clients. Grammars live in their own repository
-  (`~/vis-display-pack`), never in Vis.
 - A `vis.ui` builder has one path `vis.ui.<domain>[.<part>]`, one lowercase word per part, no alias
   (`test_ui_names.py`).
 - Gateway output -> `wire/->wire` and `wire/json-str`. A bad encoding can break event replay.

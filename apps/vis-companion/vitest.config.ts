@@ -5,11 +5,9 @@ import { defineConfig } from 'vitest/config';
 
 import pkg from './package.json' with { type: 'json' };
 import { companionBuildInfo } from './scripts/build-info.ts';
-import { stageDisplayPack } from '../../scripts/display-pack.mjs';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const buildInfo = companionBuildInfo();
-stageDisplayPack({ verify: true });
 
 // Deliberately NOT an extension of `vite.config.ts`: the app config exists to
 // build a browser bundle (React Compiler, Tailwind, the dev gateway proxy), and

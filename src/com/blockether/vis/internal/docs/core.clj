@@ -399,7 +399,7 @@
                        :else {:revision revision :bodies {mode body}})))
         body))))
 
-(def ^:private prism-js (delay (slurp (io/resource "prism.min.js"))))
+(def ^:private prism-js (delay (slurp (io/resource "vis-transcript/prism.min.js"))))
 
 (def ^:private docs-js
   "The page behaviour of both modes. Live pages inline it, so an upgraded gateway
@@ -551,7 +551,7 @@
    "vis-docs/assets/select-init.js" "assets/select-init.js"
    "vis-docs/assets/search.js" "assets/search.js"
    "vis-docs/assets/search-init.js" "assets/search-init.js"
-   "prism.min.js" "assets/prism.min.js"})
+   "vis-transcript/prism.min.js" "assets/prism.min.js"})
 
 (defn- copy-assets!
   [out-dir]
