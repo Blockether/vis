@@ -3747,9 +3747,10 @@ __import__('vis_sdk').load()
            (throw (ex-info (str "No Extension in " (.getName f))
                            {:type ::no-registration :file path})))
          (let [reply (:bind-reply initialized)
-               spec (-> (registration->spec ctx (declaration/with-bind-grants! reg reply false {:omit-unapproved? true}))
-                        (declaration/with-bind-prompt (extension/prompt-key (get reg "prompt_audience"))
-                                                      "python" (get reply "prompt")))
+               spec (cond-> (-> (registration->spec ctx (declaration/with-bind-grants! reg reply false {:omit-unapproved? true}))
+                                (declaration/with-bind-prompt (extension/prompt-key (get reg "prompt_audience"))
+                                                              "python" (get reply "prompt")))
+                      descriptor (assoc :ext/declared-prompt? true))
                _ (when descriptor
                    (implementation/check-callback-coverage!
                      descriptor (.getParentFile (.getCanonicalFile f)) (relative-install-pointer? f)

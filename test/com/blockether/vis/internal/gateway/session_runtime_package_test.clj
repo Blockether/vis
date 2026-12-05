@@ -245,7 +245,8 @@
         (fn [handler _ create!]
           (let [sid (get (create! {:runtime_id (get toy/descriptor "id")}) "id")
                 uri (str "/v1/sessions/" sid "/run")]
-            (expect (= 200 (:status (call handler :post uri {:code "set"}))))
+            (let [answer (response! 200 "session_block" (call handler :post uri {:code "set"}))]
+              (expect (false? (get answer "is_error"))))
             (let [k (environment/cache-key sid)
                   {:keys [environment policy-epoch]} (get @environment/cache k)
                   ^Process process (:process (runtime/context-if-built environment))]

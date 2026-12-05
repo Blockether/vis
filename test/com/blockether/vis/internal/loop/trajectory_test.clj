@@ -5,6 +5,7 @@
             [com.blockether.vis.internal.gateway.discovery :as discovery]
             [com.blockether.vis.internal.loop.trajectory :as trajectory]
             [com.blockether.vis.internal.provider.credential-command :as cred]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [lazytest.core :refer [defdescribe expect it]])
   (:import (java.io File)
            (java.nio.file Files LinkOption Path)
@@ -59,7 +60,9 @@
 
 (def ^:private opts {:prompt "What is 1 + 1?" :started-at-ms 500 :profile {:name "cli"}})
 
-(def ^:private document (trajectory/build result opts))
+(def ^:private document
+  (with-redefs [runtime/session-provider-tool (constantly {:name "py3"})]
+    (trajectory/build result opts)))
 
 (defn- temp-dir
   ^Path []
@@ -135,6 +138,9 @@
       (expect (= "anthropic-coding-plan" (get-in document [:agent :extra :provider])))
       (expect (= {"is_valid" true "invalid_reasons" [] "notes" ["fixture"]}
                  (get-in document [:extra :eval]))))
+  (it "does not export an unnamed tool when no adapter is installed"
+      (with-redefs [runtime/session-provider-tool (constantly nil)]
+        (expect (empty? (get-in (trajectory/build result opts) [:agent :tool-definitions])))))
   (it "adds the session usage and the saved goal of a persisted run"
       (let [usage
             {"turns" 1 "cache_read_share_percent" 75}

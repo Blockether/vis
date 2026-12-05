@@ -1061,12 +1061,15 @@
                     (expect (= id (deref @receipt 1000 ::timeout)))
                     (expect (not (bus/open? id))))
                   (doseq [close! [:cancel :shutdown]]
+                    ;; Cancellation replaces the worker. Do not count its startup as call latency.
+                    (when (= close! :shutdown)
+                      (expect (string? (invoke! env "return"))))
                     (reset! receipt (promise))
                     (let [token (cancellation/cancellation-token)
                           job (future (try (invoke! (assoc env :cancel-token token) "wait")
                                            (catch Exception _ ::ended)))]
                       (try (let [id (deref @receipt 5000 ::timeout)]
-                             (expect (string? id))
+                             (expect (string? id) (str "No receipt before " (name close!)))
                              (expect (bus/open? id))
                              (if (= close! :cancel)
                                (cancellation/cancel! token :person)

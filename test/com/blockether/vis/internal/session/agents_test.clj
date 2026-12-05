@@ -2348,6 +2348,7 @@
                         :turns {"child-turn" {:status "running" :cancel-token child-token}}}})]
 
       (with-redefs-fn {#'lp/db-info (constantly db)
+                       #'loop-router/get-router #(throw (ex-info "No provider router." {}))
                        #'gateway/registry registry
                        #'gateway/start-cancel-terminal-backstop!
                        (fn [sid & _]
@@ -2384,6 +2385,7 @@
                                    :turns {"child-turn" {:status "running" :cancel-token child-token}}}})]
         (when reason (cancellation/cancel! token reason))
         (with-redefs-fn {#'lp/db-info (constantly db)
+                         #'loop-router/get-router #(throw (ex-info "No provider router." {}))
                          #'gateway/registry registry
                          #'gateway/archive-terminal-turn! (fn [& _])
                          #'gateway/start-cancel-terminal-backstop! (fn [& _])}

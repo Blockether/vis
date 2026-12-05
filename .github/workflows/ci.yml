@@ -166,7 +166,7 @@ jobs:
           bin/prepare-jvm
           clojure -M -e "(require '[com.blockether.vis.internal.speech.sherpa :as sherpa] '[com.blockether.vis.internal.python.runtime :as python-runtime]) (prn (sherpa/ensure-native!)) (prn (python-runtime/ensure-library!)) (let [r (python-runtime/pip-install! [\"jsonschema>=4.23,<5\" \"pydantic==2.14.1\" \"referencing>=0.28.4\"])] (println (:out r)) (System/exit (int (:exit r))))"
       - name: Stage bundled runtime test fixtures
-        if: runner.os == 'macOS' || matrix.part == 'other'
+        if: runner.os == 'macOS' || matrix.part == 'core' || matrix.part == 'other'
         run: bin/stage-runtime-packages --fixtures target/runtime-fixtures
       - uses: astral-sh/setup-uv@v7
         with:

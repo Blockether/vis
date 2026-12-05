@@ -656,10 +656,11 @@
 (defn- tool-definitions
   "The tools that the provider sees, in the function calling schema of OpenAI."
   []
-  (mapv (fn [tool]
-          {:type "function"
-           :function
-           {:name (:name tool) :description (:description tool) :parameters (:schema tool)}})
+  (into []
+        (keep (fn [{:keys [name description schema]}]
+                (when name
+                  {:type "function"
+                   :function {:name name :description description :parameters schema}})))
         (transcript/model-facing-tools)))
 
 (defn build

@@ -4714,7 +4714,7 @@
   "Cancel each active child of leader `sid`. `source` names the end of the leader turn."
   [db sid source]
   (try (when-let [ids (seq (agents/active-child-ids db sid))]
-         (cancel-children! {:db-info db :router (loop-router/get-router)} (str sid) (vec ids) source))
+         (cancel-children! {:db-info db} (str sid) (vec ids) source))
        (catch Exception e
          (tel/log! {:level :warn
                     :id ::team-stop-failed

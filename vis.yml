@@ -18,6 +18,7 @@ workspace:
     - id: npm
       path: ~/.npm
       description: Node cache of the Companion build.
+      optional: true
       search: false
 
 # ── Feature toggles ──────────────────────────────────────────────────────────

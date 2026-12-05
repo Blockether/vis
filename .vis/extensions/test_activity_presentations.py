@@ -25,7 +25,8 @@ def test_every_bundled_tool_declares_a_bounded_natural_language_activity(
     monkeypatch, filename
 ):
     module = _load_extension(monkeypatch, filename)
-    exported = module.ext.to_declaration()["symbols"][0]["methods"]
+    (group,) = module.ext.to_declaration()["groups"]
+    exported = group["methods"]
     assert exported
     if filename == "gh":
         samples = {
@@ -59,10 +60,10 @@ def test_every_bundled_tool_declares_a_bounded_natural_language_activity(
             "put": module._upload_activity, "get": module._download_activity,
         }
     )
-    assert {entry["name"] for entry in exported} == set(samples)
+    assert {entry["id"] for entry in exported} == set(samples)
     for entry in exported:
         declaration = entry["activity"]
-        render = renderers[entry["name"]]
+        render = renderers[entry["id"]]
         assert re.fullmatch(r"[A-Z][A-Za-z ]+", declaration["label"])
         # These bundled tools perform network IO or verification, so show live progress.
         assert entry["activity"]["show_start"] is True
@@ -75,7 +76,7 @@ def test_every_bundled_tool_declares_a_bounded_natural_language_activity(
             )
         presentation = render(
             phase="success",
-            result=samples[entry["name"]],
+            result=samples[entry["id"]],
             args=(),
             kwargs={},
             error=None,
@@ -83,7 +84,7 @@ def test_every_bundled_tool_declares_a_bounded_natural_language_activity(
         assert isinstance(presentation, activity.ActivityPresentation)
         assert presentation.headline == declaration["label"]
         assert contracts.validate("activity", presentation.to_wire(), definition="presentation")
-        if entry["name"] == "run":
+        if entry["id"] == "run":
             assert "Timed out" in presentation.summary
             assert any(
                 "excerpt" in getattr(block, "text", "")

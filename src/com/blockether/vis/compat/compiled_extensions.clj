@@ -31,8 +31,9 @@
              :legacy-loose-files #'legacy-files/loose-files
              :legacy-glob-files #'legacy-files/glob-files
             :catalog-prompt? (fn [ext]
-                               (some #{(-> #'extensions/legacy-entry meta :ns ns-name)}
-                                     (extension/ext-source-nses ext)))
+                               (and (not (:ext/declared-prompt? ext))
+                                     (some #{(-> #'extensions/legacy-entry meta :ns ns-name)}
+                                           (extension/ext-source-nses ext))))
             :prepare-project #'extensions/prepare-project!
             :project-ready? #'extensions/project-ready?
             :drives-owned-view? #'extensions/drives-owned-view?
