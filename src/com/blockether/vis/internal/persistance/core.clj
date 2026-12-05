@@ -671,6 +671,12 @@
   [db-spec]
   (when (some? db-spec) (check-spec! db-spec) ((:open @sqlite) db-spec)))
 
+(defn known-project-roots
+  "List saved roots for local projects, including archived projects. Do not initialize a store."
+  [db-spec]
+  (check-spec! db-spec)
+  ((:known-project-roots @sqlite) db-spec))
+
 (defn db-dispose-connection! [store] (when store ((:close @sqlite) store)))
 
 ;; Error translation

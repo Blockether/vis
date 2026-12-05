@@ -1,7 +1,9 @@
 (ns com.blockether.vis.internal.main-test
   (:require [babashka.fs :as fs]
             [charred.api :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.commandline :as commandline]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.decisions.assets :as decisions-assets]
@@ -627,22 +629,92 @@
                       extension-install/sync! (fn [id options]
                                                 (swap! calls conj [id options])
                                                 [])]
+
           (with-out-str (commandline/dispatch! (#'main/root-command)
                                                ["vis-agent" "extension" "sync" "--trust" "--project"
                                                 "--refresh" "--prune" "--dry-run"])))
-        (expect (= [["toy-extension" {:trust true :project true :global nil
-                                       :refresh true :prune true :dry-run true
-                                       :review-artifact! @#'main/print-artifact-review}]] @calls))))
+        (expect (= [["toy-extension"
+                     {:trust true
+                      :project true
+                      :global nil
+                      :refresh true
+                      :prune true
+                      :dry-run true
+                      :review-artifact! @#'main/print-artifact-review}]]
+                   @calls))))
+  (it
+    "prints the dry-run inventory for saved projects without opening a writable store"
+    (let [work
+          (.getCanonicalFile (test-temp/temp-dir "vis-legacy-inventory"))
+
+          path
+          (str (io/file work "projects #1.sqlite"))
+
+          db-spec
+          {:backend :sqlite :path path}
+
+          project-root
+          (str (io/file work "archived"))
+
+          db
+          (ps/db-create-connection! db-spec)]
+
+      (try (let [project (ps/db-create-project! db {:name "Archived" :workspace-root project-root})]
+             (ps/db-update-project! db (:id project) {:archived? true}))
+           (finally (ps/db-dispose-connection! db)))
+      (expect (= [project-root] (ps/known-project-roots db-spec)))
+      (with-redefs [config/resolve-db-spec
+                    (constantly db-spec)
+
+                    commandline/stdout! println
+                    commandline/stderr! (fn [text] (throw (AssertionError. text)))
+
+                    config/effective-runtime
+                    (constantly "toy-extension")
+
+                    runtime-packages/discover-installed!
+                    (constantly nil)
+
+                    extension-install/check-runtime!
+                    (constantly nil)
+
+                    ps/db-create-connection!
+                    (fn [& _]
+                      (throw (AssertionError. "No writable store")))
+
+                    extension-install/sync!
+                    (constantly [])]
+
+        (let [printed (with-out-str (expect (= :ok
+                                               (:status (commandline/dispatch! (#'main/root-command)
+                                                                               ["vis-agent"
+                                                                                "extension" "sync"
+                                                                                "--dry-run"])))))]
+          (expect (str/includes? printed
+                                 "Legacy extension inventory. A candidate is not an approval."))
+          (expect (str/includes? printed (wire/json-str project-root)))
+          (expect (str/includes? printed "Restore the project directory"))
+          (expect (nil? (ps/known-project-roots {:path (str (io/file work "missing.sqlite"))})))
+          (expect (not (.exists (io/file work "missing.sqlite"))))))))
   (it "does not report a partially failed sync as success"
-      (with-redefs [config/effective-runtime (constantly "toy-extension")
-                    runtime-packages/discover-installed! (constantly nil)
-                    extension-install/check-runtime! (constantly nil)
-                    extension-install/sync! (constantly [{"scope" "project"
-                                                        "name" "fixture"
-                                                        "status" "failed"
-                                                        "error" "Fixture failure"}])]
+      (with-redefs [config/effective-runtime
+                    (constantly "toy-extension")
+
+                    runtime-packages/discover-installed!
+                    (constantly nil)
+
+                    extension-install/check-runtime!
+                    (constantly nil)
+
+                    extension-install/sync!
+                    (constantly [{"scope" "project"
+                                  "name" "fixture"
+                                  "status" "failed"
+                                  "error" "Fixture failure"}])]
+
         (expect (try (with-out-str (commandline/dispatch! (#'main/root-command)
-                                                          ["vis-agent" "extension" "sync" "--trust"]))
+                                                          ["vis-agent" "extension" "sync"
+                                                           "--trust"]))
                      false
                      (catch clojure.lang.ExceptionInfo error
                        (= {:vis/user-error true :failed 1} (ex-data error))))))))

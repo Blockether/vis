@@ -83,6 +83,28 @@
                     name))))
         (.listFiles (io/file directory))))
 
+(defn inventory-links
+  "List old current paths, including paths the receipt reader will not accept."
+  [directory]
+  (into []
+        (keep (fn [^File child]
+                (let [name
+                      (.getName child)
+
+                      current
+                      (.toPath (io/file child "current"))]
+
+                  (when (and (not (.startsWith name "."))
+                             (.isDirectory child)
+                             (or (Files/isSymbolicLink current)
+                                 (Files/isDirectory current no-follow)))
+                    {:name name
+                     :path (str current)
+                     :receipt-link? (boolean (and (re-matches @name-pattern name)
+                                                  (Files/isDirectory (.toPath child) no-follow)
+                                                  (Files/isSymbolicLink current)))}))))
+        (sort-by #(.getName ^File %) (.listFiles (io/file directory)))))
+
 (defn link
   "Read one relative version link and its exact source identity. Do not infer a Git revision."
   [directory name]
@@ -102,8 +124,8 @@
 
           (when (and (= version (.getFileName version))
                      (re-matches #"[0-9][0-9A-Za-z.+!-]*" (str version)))
-            (let [snapshot (.toRealPath target follow)]
-              (when (Files/isDirectory snapshot no-follow)
+            (let [^Path snapshot (try (.toRealPath target follow) (catch IOException _ nil))]
+              (when (and snapshot (Files/isDirectory snapshot no-follow))
                 (cond (Files/isSymbolicLink target) {:version (str version)
                                                      :snapshot snapshot
                                                      :source (str snapshot)

@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.gateway.extension-startup-test
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.compat.legacy-entry-files :as legacy-files]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -22,6 +23,7 @@
             [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.runtime-fixture :as fixture]
+            [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import [java.io File]
            [java.nio.file Files LinkOption]
@@ -406,7 +408,10 @@
                "label = ext.setting(" (pr-str setting)
                ")\n" "@ext.tool\n"
                "def read_saved():\n"
-               "    return {'state': vis.state.get('count'), 'setting': label.get()}\n"))
+               "    return {'state': vis.state.get('count'), 'setting': label.get()}\n"
+               "@ext.slash(" (pr-str (str "show-" name)) ")\n"
+               "def show_saved(ctx):\n"
+               "    return vis.slash.ok('Saved data')\n"))
     (spit (io/file project "vis-extension.json")
           (wire/json-str {"contract_version" 2
                           "name" name
@@ -419,6 +424,7 @@
                                        "type" "string"
                                        "default" "Default"
                                        "scopes" ["global"]}]
+                          "slash_commands" [{"name" (str "show-" name) "handler" "show_saved"}]
                           "tools" [{"id" "read_saved"
                                     "doc" "Read saved data."
                                     "parameters" []
@@ -458,8 +464,11 @@
            (with-redefs [config/global-extensions-dir (constantly (io/file root "extensions"))
                          paths/extension-approvals-dir (constantly (str (io/file home "approvals")))
                          config/state-path (constantly (str (io/file home "state.yml")))
-                         maintenance/invoke-if-installed! (fn [_ id]
-                                                            (= id @#'worker-test/runtime-id))
+                         maintenance/invoke-if-installed! (fn [service value]
+                                                             (case service
+                                                               :legacy-runtime? (= value @#'worker-test/runtime-id)
+                                                               :legacy-loose-files (legacy-files/loose-files value)
+                                                               :legacy-glob-files (legacy-files/glob-files value)))
                          maintenance/invoke! (fn [service & args]
                                                (when (= service :legacy-entry)
                                                  (apply pyx/legacy-entry args)))]
@@ -546,8 +555,9 @@
                 (expect (= ["would-migrate" "would-migrate"]
                            (mapv #(get % "status") (install/sync! id {:dry-run true}))))
                 (expect (empty? @fetches))
-                (expect (= ["migrated" "migrated"]
-                           (mapv #(get % "status") (install/sync! id {:trust true}))))
+                (let [results (install/sync! id {:trust true})]
+                  (expect (= ["migrated" "migrated"] (mapv #(get % "status") results))
+                          (pr-str results)))
                 (let [installed
                       (install/installed id store)
 
@@ -570,6 +580,8 @@
                       (expect (empty? @legacy))
                       (expect (nil? @legacy-code))
                       (expect (= {"state" 12 "setting" "User choice"} (:result (tool env))))
+                      (expect (= ["show-first-fixture" "show-second-fixture"]
+                                 (mapv #(get-in % [:ext/slash-commands 0 :slash/name]) specs)))
                       (catalog/close!)))
                   (expect (= ["current" "current"]
                              (mapv #(get % "status") (install/sync! id {:trust true}))))
@@ -607,3 +619,98 @@
                   (expect (nil? (legacy-store/migration store name)))
                   (expect (= [entry]
                              (mapv #(.getCanonicalFile ^File %) (#'pyx/scan [store]))))))))))))
+
+
+(defdescribe
+  legacy-inventory-test
+  (it
+    "reads scoped entries and exact local receipts without staging or running code"
+    (when-not (.startsWith (System/getProperty "os.name") "Windows")
+      (with-old-store
+        (fn [^File root _]
+          (let [id
+                @#'worker-test/runtime-id
+
+                cwd
+                (io/file root "current-project")
+
+                known
+                (io/file root "known-project")
+
+                cwd-dir
+                (io/file cwd ".vis" "extensions")
+
+                known-root
+                (io/file known ".vis")
+
+                known-dir
+                (io/file known-root "extensions")
+
+                shared
+                (old-source! root id "same-id" old-revision)
+
+                missing
+                (old-source! known-root id "same-id" old-revision)
+
+                source
+                (io/file cwd "source" "extension.py")
+
+                loose
+                (io/file cwd-dir "loose.py")
+
+                alias
+                (io/file cwd-dir "alias.py")
+
+                forbidden
+                (fn [& _]
+                  (throw (AssertionError. "Inventory must only read metadata.")))]
+
+            (.mkdirs cwd-dir)
+            (.mkdirs (.getParentFile source))
+            (spit loose "raise AssertionError('Do not run this file')")
+            (spit source "raise AssertionError('Do not run this file')")
+            (spit (io/file cwd-dir "test_unused.py") "raise AssertionError()")
+            (spit (io/file cwd-dir ".hidden.py") "raise AssertionError()")
+            (Files/createSymbolicLink (.toPath alias) (.toPath loose) no-attributes)
+            (Files/createSymbolicLink (.toPath (io/file known-dir "linked-store"))
+                                      (.toPath (io/file known-dir "same-id"))
+                                      no-attributes)
+            (Files/delete (.toPath (io/file ^File (:project missing) "receipt.json")))
+            (spit (io/file cwd "vis.yml") "extensions:\n  declared:\n    source: 'other/*.py'\n")
+            (spit
+              (io/file cwd ".vis" "config.yml")
+              "extensions:\n  declared:\n    source: '../source/extensio?.py'\n  bad-glob:\n    source: '../**/extension.py'\n")
+            (binding [workspace/*workspace-root* (str cwd)]
+              (with-redefs-fn {#'config/config-dir (constantly (str (io/file root "home")))
+                               #'install/checkout! forbidden
+                               #'install/catalog-releases! forbidden
+                               #'install/install-runtime-package! forbidden
+                               legacy-loader forbidden}
+                (fn []
+                  (let [inventory (install/legacy-inventory id [(str known) (str cwd)] {})
+                        [global-scope current-scope known-scope] inventory
+                        [[candidate] current-rows [linked blocked]] (map :rows inventory)]
+
+                    (expect (= [nil (str cwd) (str known)] (mapv :project-root inventory)))
+                    (expect (= "global" (:scope global-scope)))
+                    (expect (= "project" (:scope current-scope) (:scope known-scope)))
+                    (expect (= "same-id" (:name candidate) (:name blocked)))
+                    (expect (= "candidate" (:status candidate)))
+                    (expect (str/includes? (:remedy candidate)
+                                           "vis extension sync --trust --global"))
+                    (expect (= "blocked" (:status linked) (:status blocked)))
+                    (expect (str/includes? (:error linked) "not a legacy version link"))
+                    (expect (str/includes? (:error blocked) "link or receipt is not valid"))
+                    (expect (= [["loose file" "symbolic link"] ["loose file" "loose"]
+                                ["configured glob" "blocked"] ["configured glob" "loose"]]
+                               (mapv (juxt :kind :status) current-rows)))
+                    (expect (= (str source) (:path (last current-rows))))
+                    (expect (not (.exists (io/file root "extensions" ".runtimes"))))
+                    (expect (= [(str cwd)]
+                               (mapv :project-root
+                                     (install/legacy-inventory id [(str known)] {:project true}))))
+                    (Files/delete (.toPath (io/file ^File (:project shared) "vis-extension.json")))
+                    (let [row (first (:rows (first
+                                              (install/legacy-inventory id [] {:global true}))))]
+                      (expect (= "blocked" (:status row)))
+                      (expect (str/includes? (:error row) "vis-extension.json")))))))))))))

@@ -1091,24 +1091,81 @@
         (fail! "The legacy sync record and active link disagree."))
       true)))
 
+(defn- migration-repository!
+  [{:keys [receipt]}]
+  (when receipt
+    (let [{:strs [repository_url subdirectory revision]}
+          receipt
+
+          [repository folder]
+          (repository-source! repository_url subdirectory)]
+
+      (when-not (and (= repository repository_url)
+                     (= folder subdirectory)
+                     (string? revision)
+                     (re-matches sha-pattern revision))
+        (fail! "The legacy receipt does not identify an exact Git commit."))
+      [repository folder revision])))
+
+(defn- migration-source!
+  [id destination name {:keys [version snapshot]} project]
+  (let [{:keys [contract entry] :as selected}
+        (implementation/select! project id)
+
+        entry-path
+        (.resolve ^Path snapshot (.relativize (.toPath ^File project) (.toPath ^File entry)))
+
+        legacy-entry
+        (maintenance/invoke! :legacy-entry destination name)]
+
+    (when-not (and legacy-entry (= (.toFile entry-path) (.getCanonicalFile ^File legacy-entry)))
+      (fail! "The package implementation does not match the legacy entry."))
+    (when-not (and (re-matches release-pattern version)
+                   (= name (get contract "name"))
+                   (= version (get contract "version")))
+      (fail! "The legacy name or version does not match the declaration."))
+    (when (seq (get contract "executables"))
+      (fail! "Review executables with an explicit package install before switching."))
+    [selected entry-path]))
+
+(defn- migration-link!
+  [destination name spec records]
+  (let [link (or (legacy-store/link destination name)
+                 (fail! "The legacy active link or receipt is not valid."))]
+    (when-not (and records (same-legacy-source? link spec))
+      (fail! "The legacy receipt does not match the configured source or pin."))
+    {:link link :managed? (legacy-managed? link (get records name))}))
+
+(defn- preview-migration!
+  [id ^File destination name {:keys [version snapshot] :as link}]
+  (migration-repository! link)
+  (migration-source! id destination name link (.toFile ^Path snapshot))
+  (let [runtimes
+        (io/file destination ".runtimes")
+
+        store
+        (io/file runtimes id)
+
+        parent
+        (io/file store name)]
+
+    (when (some (fn [^File directory]
+                  (let [path (.toPath directory)]
+                    (and (Files/exists path no-follow) (not (Files/isDirectory path no-follow)))))
+                [runtimes store parent])
+      (fail! "The package store has an invalid directory. Review it before migration."))
+    (when (some #(Files/exists (.toPath (io/file parent %)) no-follow)
+                ["current" ".sync-current" version])
+      (fail!
+        "A package install already uses this name or version. Remove the conflict before migration."))))
+
 (defn- migrate-source!
   [id ^File destination scope name link managed? review-artifact!]
-  (let [{:keys [receipt source version snapshot]}
+  (let [{:keys [receipt source snapshot]}
         link
 
-        {:strs [repository_url subdirectory revision]}
-        receipt
-
-        [repository folder]
-        (when receipt (repository-source! repository_url subdirectory))
-
-        _
-        (when (and receipt
-                   (not (and (= repository repository_url)
-                             (= folder subdirectory)
-                             (string? revision)
-                             (re-matches sha-pattern revision))))
-          (fail! "The legacy receipt does not identify an exact Git commit."))
+        [repository folder revision]
+        (migration-repository! link)
 
         temporary
         (when receipt (Files/createTempDirectory "vis-migrate-" attributes))]
@@ -1121,30 +1178,12 @@
                 (project! checkout folder))
               (io/file source))
 
-            selected
-            (implementation/select! project id)
-
-            contract
-            (:contract selected)
+            [selected entry-path]
+            (migration-source! id destination name link project)
 
             root
-            (when (= scope "project") (workspace/cwd-root))
+            (when (= scope "project") (workspace/cwd-root))]
 
-            entry-path
-            (.resolve ^Path snapshot
-                      (.relativize (.toPath ^File project) (.toPath ^File (:entry selected))))
-
-            legacy-entry
-            (maintenance/invoke! :legacy-entry destination name)]
-
-        (when-not (and legacy-entry (= (.toFile entry-path) (.getCanonicalFile ^File legacy-entry)))
-          (fail! "The package implementation does not match the legacy entry."))
-        (when-not (and (re-matches release-pattern version)
-                       (= name (get contract "name"))
-                       (= version (get contract "version")))
-          (fail! "The legacy name or version does not match the declaration."))
-        (when (seq (get contract "executables"))
-          (fail! "Review executables with an explicit package install before switching."))
         (package-store/prepare-directory! destination)
         (paths/with-claim-lock destination
                                (fn []
@@ -1171,18 +1210,12 @@
 (defn- migrate-package!
   [id destination scope name spec records {:keys [dry-run review-artifact!]}]
   (let [row {"scope" scope "name" name}]
-    (try (let [link (or (legacy-store/link destination name)
-                        (fail! "The legacy active link or receipt is not valid."))
-               _ (when-not (and records (same-legacy-source? link spec))
-                   (fail! "The legacy receipt does not match the configured source or pin."))
-               managed? (legacy-managed? link (get records name))]
-
+    (try (let [{:keys [link managed?]} (migration-link! destination name spec records)]
            (assoc row
              "version" (:version link)
-             "status"
-             (if dry-run
-               "would-migrate"
-               (migrate-source! id destination scope name link managed? review-artifact!))))
+             "status" (if dry-run
+                        (do (preview-migration! id destination name link) "would-migrate")
+                        (migrate-source! id destination scope name link managed? review-artifact!))))
          (catch Exception e
            (assoc row
              "status" "legacy"
@@ -1190,6 +1223,140 @@
                           (if (:vis/user-error (ex-data e))
                             (ex-message e)
                             "Could not verify the package. Review the source and receipt.")))))))
+
+(def ^:private port-remedy
+  "Port the source with a vis-extension.json and install it, or remove the old entry.")
+
+(defn- glob-inventory
+  [{:keys [name source error]}]
+  (let [row {:kind "configured glob" :name name :path source :remedy port-remedy}]
+    (try (if error
+           [(assoc row
+              :status "blocked"
+              :error error)]
+           (if-let [files (seq (maintenance/invoke-if-installed! :legacy-glob-files source))]
+             (mapv #(assoc row
+                      :status "loose"
+                      :path (str %)
+                      :pattern source)
+                   files)
+             [(assoc row
+                :status "blocked"
+                :error "The glob has no extension entries."
+                :remedy "Correct the glob in the configuration, or remove it.")]))
+         (catch Exception e
+           [(assoc row
+              :status "blocked"
+              :error (ex-message e)
+              :remedy "Correct the glob in the configuration, or remove it.")]))))
+
+(defn- link-inventory
+  [id destination scope packages records {:keys [name path receipt-link?]}]
+  (let [row {:kind "legacy link" :name name :path path}]
+    (cond
+      (not receipt-link?) (assoc row
+                            :status "blocked"
+                            :error "This current path is not a legacy version link."
+                            :remedy port-remedy)
+      (legacy-store/migration destination name) (assoc row
+                                                  :status "migrated"
+                                                  :remedy
+                                                  "Remove the old link if you no longer need it.")
+      (not (maintenance/invoke-if-installed! :legacy-runtime? id))
+      (assoc row
+        :status "blocked"
+        :error "The selected runtime cannot migrate this link."
+        :remedy
+        "Select the runtime of the old source and run vis extension sync --dry-run again, or remove the old entry.")
+      :else (let [{:strs [status error version]} (migrate-package! id
+                                                                   destination
+                                                                   scope
+                                                                   name
+                                                                   (get packages name)
+                                                                   records
+                                                                   {:dry-run true})]
+              (if (= status "would-migrate")
+                (assoc row
+                  :status "candidate"
+                  :version version
+                  :remedy (str "Review the source, then run vis extension sync --trust --"
+                               scope
+                               (when (= scope "project") " from this project")
+                               "."))
+                (assoc row
+                  :status "blocked"
+                  :error error
+                  :remedy port-remedy))))))
+
+(defn- inventory-scope
+  [id scope root]
+  (let [default-directory
+        (if root (io/file root ".vis" "extensions") (config/global-extensions-dir))
+
+        {:keys [directory entries packages config-error]}
+        (try (first (config/extension-package-scopes scope))
+             (catch Exception e {:directory (str default-directory) :config-error (ex-message e)}))]
+
+    (when directory
+      (let [destination
+            (.getCanonicalFile (io/file directory))
+
+            links
+            (legacy-store/inventory-links destination)
+
+            records
+            (when (and (seq links) (not config-error)) (legacy-store/records destination))]
+
+        {:scope scope
+         :project-root root
+         :directory (str destination)
+         :rows (into
+                 []
+                 cat
+                 [(when config-error
+                    [{:kind "configuration"
+                      :status "blocked"
+                      :error config-error
+                      :remedy "Correct the extension configuration and run the preview again."}])
+                  (map (fn [^File file]
+                         {:kind "loose file"
+                          :path (str file)
+                          :status (if (Files/isSymbolicLink (.toPath file)) "symbolic link" "loose")
+                          :remedy port-remedy})
+                       (maintenance/invoke-if-installed! :legacy-loose-files destination))
+                  (mapcat glob-inventory entries)
+                  (map #(link-inventory id destination scope packages records %) links)])}))))
+
+(defn legacy-inventory
+  "List old extension sources and migration candidates. Read metadata only; do not bind or install.
+   With no scope flag, include the current directory and each known project root."
+  [id known-roots {:keys [project global]}]
+  (when (and project global) (fail! "Choose --project or --global, not both."))
+  (let [current
+        (workspace/cwd-root)
+
+        roots
+        (cond global []
+              project [current]
+              :else (into (sorted-set)
+                          (map #(.getCanonicalPath (io/file %)))
+                          (cons current known-roots)))]
+
+    (into []
+          (keep identity)
+          (cons (when-not project (inventory-scope id "global" nil))
+                (for [root roots]
+                  (if (.isDirectory (io/file root))
+                    (binding [workspace/*workspace-root* root]
+                      (inventory-scope id "project" root))
+                    {:scope "project"
+                     :project-root root
+                     :rows
+                     [{:kind "project directory"
+                       :status "blocked"
+                       :error "The directory does not exist."
+                       :remedy
+                       "Restore the project directory, or remove the project from Vis."}]}))))))
 
 (defn sync!
   "Migrate exact legacy receipts, then reconcile one runtime from the shared YAML declarations."

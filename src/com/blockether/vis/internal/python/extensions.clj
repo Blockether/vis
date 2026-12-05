@@ -40,6 +40,7 @@
             [clojure.java.io :as io]
             [com.blockether.vis-python-runtime :as runtime]
             [clojure.string :as str]
+            [com.blockether.vis.compat.legacy-entry-files :as legacy-files]
             [com.blockether.vis.internal.context.agents :as agents]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.format :as fmt]
@@ -2561,61 +2562,8 @@
   []
   [(config/global-extensions-dir) (io/file (workspace/cwd) ".vis" "extensions")])
 
-(defn ^:no-doc test-file?
-  "A `test_*.py` / `*_test.py` module — a Python test, never an extension entry."
-  [^File f]
-  (let [n (.getName f)]
-    (and (str/ends-with? n ".py") (or (str/starts-with? n "test_") (str/ends-with? n "_test.py")))))
-
-(defn ^:no-doc expand-entry-glob
-  "Expand one glob `pattern` segment by segment (#399), in name order. A hidden name
-   matches only a segment that starts with `.`, and `**` is refused. Returns the
-   existing files and directories that match."
-  [pattern]
-  (let [file
-        (io/file (paths/expand-home pattern))
-
-        matcher-of
-        (fn [segment]
-          (when (str/includes? segment "**")
-            (throw (ex-info
-                     (str "Extension glob `" pattern "` uses `**`; name each directory level")
-                     {:pattern pattern})))
-          (.getPathMatcher (java.nio.file.FileSystems/getDefault) (str "glob:" segment)))]
-
-    (reduce (fn [found segment]
-              (if-not (re-find #"[*?\[]" segment)
-                (filterv #(.exists ^File %) (map #(io/file ^File % ^String segment) found))
-                (let [^java.nio.file.PathMatcher matcher
-                      (matcher-of segment)
-
-                      hidden?
-                      (str/starts-with? segment ".")]
-
-                  (vec (for [^File dir
-                             found
-
-                             :when (.isDirectory dir)
-                             ^File child
-                             (sort-by #(.getName ^File %) (.listFiles dir))
-
-                             :let [n
-                                   (.getName child)]
-                             :when (and (or hidden? (not (str/starts-with? n ".")))
-                                        (.matches matcher (.toPath (io/file n))))]
-
-                         child)))))
-            [(if (.isAbsolute file) (io/file "/") (io/file "."))]
-            (remove str/blank? (str/split (.getPath file) #"/")))))
-
-(defn- glob-entry-file
-  "The extension entry of one glob match: a non-test `.py` file, the `extension.py`
-   of a package directory, or the `current/extension.py` of an installed package."
-  ^File [^File f]
-  (cond (.isFile f) (when (and (str/ends-with? (.getName f) ".py") (not (test-file? f))) f)
-        (.isDirectory f) (some #(when (.isFile ^File %) %)
-                               [(io/file f "extension.py") (io/file f "current" "extension.py")])
-        :else nil))
+(def ^:no-doc test-file? legacy-files/test-file?)
+(def ^:no-doc expand-entry-glob legacy-files/expand-entry-glob)
 
 (defn- scope-glob-entries
   "Expand the glob entries of one catalog (#399) into `{:files :failures}`. Explicit
@@ -2642,7 +2590,7 @@
     (reduce (fn [acc {:keys [name source error]}]
               (if error
                 (update acc :failures conj (failure name source error))
-                (try (update acc :files into (keep glob-entry-file) (expand-entry-glob source))
+                (try (update acc :files into (legacy-files/glob-files source))
                      (catch Throwable t
                        (update acc
                                :failures
@@ -2670,12 +2618,11 @@
                      ^File child (sort-by #(.getName ^File %) (.listFiles d))
                      :when (not (str/starts-with? (.getName child) "."))
                      ^File f (cond (and (.isFile child)
-                                        (str/ends-with? (.getName child) ".py")
-                                        (not (test-file? child)))
+                                        (legacy-files/loose-entry? child))
                                    [child]
                                    (.isDirectory child)
-                                   (let [ep (io/file child "current" "extension.py")]
-                                     (when (.isFile ep) [ep]))
+                                   (when-let [entry (legacy-files/managed-entry d (.getName child))]
+                                     [entry])
                                    :else nil)]
 
                  f)]
@@ -3701,7 +3648,7 @@ __import__('vis_sdk').load()
 (defn legacy-entry
   "The entry that this compatibility loader serves for a managed link."
   [directory name]
-  (glob-entry-file (io/file directory name "current")))
+  (legacy-files/glob-entry-file (io/file directory name "current")))
 
 (defn- package-descriptor
   [^File snap ^File entry metadata]

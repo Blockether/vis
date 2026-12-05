@@ -1604,60 +1604,69 @@
 
    A glob `source` (#399) is not a package: it goes to the scope's `:entries` as
    `{:name :source}`, sorted by name, and the loader expands it at each load. A glob
-   entry with other keys gets an `:error`."
-  []
-  (letfn
-    [(read-tier [paths]
-       (some (fn [path]
-               (when-let [raw (read-yaml-config-map path)]
-                 (into {}
-                       (map (fn [[name spec]]
-                              (let [source (get spec "source")
-                                    file (io/file source)]
+   entry with other keys gets an `:error`. With `tier`, read only that scope."
+  ([] (extension-package-scopes nil))
+  ([tier]
+   (letfn
+     [(read-tier [paths]
+        (some (fn [path]
+                (when-let [raw (read-yaml-config-map path)]
+                  (into {}
+                        (map (fn [[name spec]]
+                               (let [source (get spec "source")
+                                     file (io/file source)]
 
-                                [name
-                                 (if (or (str/includes? source "://")
-                                         (str/starts-with? source "~")
-                                         (.isAbsolute file))
-                                   spec
-                                   (assoc spec
-                                     "source" (.getCanonicalPath (io/file (.getParentFile (io/file
-                                                                                            path))
-                                                                          source))))])))
-                       (get raw "extensions"))))
-             paths))
-     (split [declared]
-       (let [glob? #(extension-glob-source? (get (val %) "source"))]
-         {:packages (into {} (remove glob?) declared)
-          :entries (into []
-                         (comp (filter glob?)
-                               (map (fn [[name spec]]
-                                      (cond-> {:name name :source (get spec "source")}
-                                        (not= #{"source"} (set (keys spec)))
-                                        (assoc :error
-                                          (str
-                                            "Extension entry `"
-                                            name
-                                            "` has a glob source, so it takes no other keys"))))))
-                         (sort-by key declared))}))]
-    (let [global
-          (merge (read-tier (global-config-yaml-paths)) (read-tier [(state-path)]))
+                                 [name
+                                  (if (or (str/includes? source "://")
+                                          (str/starts-with? source "~")
+                                          (.isAbsolute file))
+                                    spec
+                                    (assoc spec
+                                      "source" (.getCanonicalPath (io/file (.getParentFile (io/file
+                                                                                             path))
+                                                                           source))))])))
+                        (get raw "extensions"))))
+              paths))
+      (split [declared]
+        (let [glob? #(extension-glob-source? (get (val %) "source"))]
+          {:packages (into {} (remove glob?) declared)
+           :entries (into []
+                          (comp (filter glob?)
+                                (map (fn [[name spec]]
+                                       (cond-> {:name name :source (get spec "source")}
+                                         (not= #{"source"} (set (keys spec)))
+                                         (assoc :error
+                                           (str
+                                             "Extension entry `"
+                                             name
+                                             "` has a glob source, so it takes no other keys"))))))
+                          (sort-by key declared))}))]
+     (let [same?
+           (= (.getCanonicalPath (io/file (workspace/cwd) ".vis"))
+              (.getCanonicalPath (io/file (config-dir))))
 
-          same?
-          (= (.getCanonicalPath (io/file (workspace/cwd) ".vis"))
-             (.getCanonicalPath (io/file (config-dir))))
+           global?
+           (and (not= tier "project") (sources/source-enabled? "global"))
 
-          project
-          (merge (read-tier (project-root-yaml-paths))
-                 (when-not same? (read-tier (project-config-yaml-paths))))]
+           project?
+           (and (not= tier "global") (not same?) (sources/source-enabled? "project"))
 
-      (filterv #(sources/source-enabled? (:scope %))
-        (cond-> [(merge {:scope "global" :directory (str (global-extensions-dir))}
-                        (split (if same? (merge global project) global)))]
-          (not same?)
-          (conj (merge {:scope "project"
-                        :directory (str (io/file (workspace/cwd) ".vis" "extensions"))}
-                       (split project))))))))
+           project
+           (when (or project? (and global? same?))
+             (merge (read-tier (project-root-yaml-paths))
+                    (when-not same? (read-tier (project-config-yaml-paths)))))]
+
+       (cond-> []
+         global?
+         (conj (merge {:scope "global" :directory (str (global-extensions-dir))}
+                      (split (merge (read-tier (global-config-yaml-paths))
+                                    (read-tier [(state-path)])
+                                    (when same? project)))))
+
+         project?
+         (conj (merge {:scope "project"
+                       :directory (str (io/file (workspace/cwd) ".vis" "extensions"))}
+                      (split project))))))))
 
 (defn- config-source-paths
   "Every YAML path that can contribute to `load-config-raw`, existing or not."
@@ -1703,6 +1712,17 @@
 
 (declare ^:private migrate-machine-config-file!)
 
+(def ^:dynamic *read-only-config*
+  "When true, read migrated values without changing the machine store."
+  false)
+
+(defn- read-config-tiers
+  []
+  (deep-merge-config (load-global-yaml-config-raw)
+                     (load-global-config-raw)
+                     (load-project-root-config-raw)
+                     (load-project-config-raw)))
+
 (defn load-config-raw
   "Load raw config as the deep-merge of four YAML sources — later sources win,
    nested maps merge, scalar/vector values replace:
@@ -1722,21 +1742,16 @@
    Vis rewrites the machine store after migration. User files are normalized on
    read and keep their original text until explicitly changed."
   []
-  (let [stamp
-        (config-source-stamp)
-
-        cached
-        @config-raw-cache]
-
-    (if (and cached (= (:stamp cached) stamp))
-      (:value cached)
-      (let [migrated? (migrate-machine-config-file!)
-            value (deep-merge-config (load-global-yaml-config-raw)
-                                     (load-global-config-raw)
-                                     (load-project-root-config-raw)
-                                     (load-project-config-raw))]
-        (reset! config-raw-cache {:stamp (if migrated? (config-source-stamp) stamp) :value value})
-        value))))
+  (if *read-only-config*
+    (read-config-tiers)
+    (let [stamp (config-source-stamp)
+          cached @config-raw-cache]
+      (if (and cached (= (:stamp cached) stamp))
+        (:value cached)
+        (let [migrated? (migrate-machine-config-file!)
+              value (read-config-tiers)]
+          (reset! config-raw-cache {:stamp (if migrated? (config-source-stamp) stamp) :value value})
+          value)))))
 
 (defn runtime-setting
   "Return the runtime selected for new sessions and its source."

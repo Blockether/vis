@@ -2,6 +2,7 @@
   "Maintenance bridge for compiled extensions. N5s removes this bridge."
   (:require [com.blockether.vis.compat.guest-names :as guest-names]
             [com.blockether.vis.compat.legacy-display :as legacy-display]
+            [com.blockether.vis.compat.legacy-entry-files :as legacy-files]
             [com.blockether.vis.internal.channel.form :as form]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -27,6 +28,8 @@
             :loaded #'extensions/loaded-python-extensions
             :load-failures #'extensions/load-failures
             :legacy-entry #'extensions/legacy-entry
+             :legacy-loose-files #'legacy-files/loose-files
+             :legacy-glob-files #'legacy-files/glob-files
             :catalog-prompt? (fn [ext]
                                (some #{(-> #'extensions/legacy-entry meta :ns ns-name)}
                                      (extension/ext-source-nses ext)))

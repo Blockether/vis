@@ -2234,6 +2234,41 @@
       (commandline/stdout! (str "No packages installed for " runtime ".")))
     rows))
 
+(defn- print-legacy-inventory!
+  [id {:keys [global project] :as opts}]
+  (let
+    [roots
+     (when-not (or global project)
+       (try
+         (persistance/known-project-roots (config/resolve-db-spec))
+         (catch Exception _
+           (commandline/stderr!
+             "Cannot read saved project roots. Check the Vis database and run the preview again.")
+           nil)))
+
+     inventory
+     (extension-install/legacy-inventory id roots opts)]
+
+    (commandline/stdout! "Legacy extension inventory. A candidate is not an approval.")
+    (doseq [{:keys [scope project-root directory rows]} inventory]
+      (commandline/stdout! (str scope
+                                (when-let [path (or project-root directory)]
+                                  (str "  " (wire/json-str path)))))
+      (if (empty? rows)
+        (commandline/stdout! "  No old entries.")
+        (doseq [{:keys [kind name path pattern status version error remedy]} rows]
+          (commandline/stdout! (str "  "
+                                    kind
+                                    "  "
+                                    status
+                                    (when name (str "  " (wire/json-str name)))
+                                    (when path (str "  " (wire/json-str path)))
+                                    (when pattern (str "  from " (wire/json-str pattern)))
+                                    (when version (str "  " version))
+                                    (when error (str "  " (wire/json-str error)))
+                                    "  "
+                                    remedy)))))))
+
 ;;; ── Top-level binary built-ins (registry/register-cmd! direct) ─────────
 ;;
 ;; These are the binary's own parent commands. They live at the top of the command
@@ -2442,7 +2477,7 @@
    :cmd/doc
    "Reconcile global and project YAML packages; reuse pinned sources and ready environments."
    :cmd/usage
-   "vis-agent extension sync --trust [--project | --global] [--refresh] [--prune] [--dry-run]"
+   "vis-agent extension sync (--trust | --dry-run) [--project | --global] [--refresh] [--prune]"
    :cmd/args
    [{:name "trust"
      :kind :flag
@@ -2462,14 +2497,12 @@
     {:name "dry-run"
      :kind :flag
      :type :boolean
-     :doc "Show source actions without network, writes or dependency preparation."}]
+     :doc
+      "List old entries in known projects and show package actions without fetching or preparing packages."}]
    :cmd/run-fn
    (fn [{:strs [trust project global refresh prune dry-run]} _]
      (let [started
            (System/nanoTime)
-
-           id
-           (package-catalog/selected-runtime!)
 
            opts
            {:trust trust
@@ -2481,7 +2514,9 @@
             :review-artifact! print-artifact-review}
 
            results
-           (extension-install/sync! id opts)
+           (binding [config/*read-only-config* (boolean dry-run)]
+             (when dry-run (print-legacy-inventory! (config/effective-runtime) opts))
+             (extension-install/sync! (package-catalog/selected-runtime!) opts))
 
            failed
            (count (filter #(= "failed" (get % "status")) results))]
@@ -2497,7 +2532,8 @@
                                    (when-let [error (get result "error")]
                                      (str " — " error)))))
        (commandline/stdout!
-         (str "Synced " (count (remove #(contains? #{"pruned" "would-prune" "legacy"} (get % "status"))
+         (str (if dry-run "Checked " "Synced ")
+               (count (remove #(contains? #{"pruned" "would-prune" "legacy"} (get % "status"))
                                  results))
               " package(s) in " (quot (- (System/nanoTime) started) 1000000)
               " ms; " failed

@@ -52,7 +52,7 @@
            (java.io File)
            (java.nio.file Files FileSystems LinkOption Paths)
            (java.nio.file.attribute FileAttribute PosixFilePermissions)
-           (java.sql SQLException)
+           (java.sql Connection SQLException)
            (java.util.concurrent.atomic AtomicLong)
            (javax.sql DataSource)
            (org.sqlite SQLiteConfig
@@ -2988,6 +2988,26 @@
 
                                     [[:= :p.archived_at nil]]))
                      :order-by [[:p.position :asc] [:p.created_at :asc]]})))))
+
+(defn known-project-roots
+  "Read saved project roots without opening the writable store or running schema changes."
+  [db-spec]
+  (when-let [path (if (map? db-spec) (:path db-spec) (when (string? db-spec) db-spec))]
+    (let [file (.getCanonicalFile (File. (str path File/separator DB_FILENAME)))]
+      (when (.isFile file)
+        (ensure-native-temp-dir!)
+        (let [config (doto (SQLiteConfig.) (.setReadOnly true) (.setBusyTimeout 1000))
+              datasource (doto (SQLiteDataSource. config)
+                           (.setUrl
+                             (str "jdbc:sqlite:" (.toASCIIString (.toURI file)) "?mode=ro")))]
+
+          (with-open [^Connection connection (.getConnection datasource)]
+            (mapv :workspace_root
+                  (query! {:datasource connection}
+                          {:select-distinct [:workspace_root]
+                           :from :project
+                           :where [:and [:= :owner_id "local"] [:not= :workspace_root nil]]
+                           :order-by [:workspace_root]}))))))))
 
 (defn db-get-project-by-root
   "Return the `project` bound to canonical workspace `root` for `owner-id`
@@ -9457,6 +9477,7 @@
   "The SQLite backend the persistence facade loads on its first store operation."
   {:open db-open!
    :close db-close!
+   :known-project-roots known-project-roots
    :stale? db-store-stale?
    :error-message db-error->user-message
    :implementation (persistance/store-implementation)})
