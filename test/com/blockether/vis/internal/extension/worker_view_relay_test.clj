@@ -6,7 +6,6 @@
             [com.blockether.vis.internal.channel.events :as events]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.install :as install]
-            [com.blockether.vis.internal.extension.loose-catalog :as loose]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.paths :as paths]
@@ -182,7 +181,6 @@
 
           (try
             (binding [packages/*registry* (atom {})
-                      loose/*enabled* true
                       workspace/*workspace-root* (str root)]
 
               (let [runtime-id (get (packages/register! runtime) "id")

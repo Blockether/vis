@@ -101,10 +101,10 @@
                                      :extension)
                             ids))))
 
-(defn loose-enabled?
-  "Return true when this runtime uses loose discovery in the parity run."
+(defn loose-runtime?
+  "True when the runtime package owns loose sources, even if its worker is unavailable."
   [id]
-  (loose/enabled? id))
+  (loose/supported? (runtime-packages/descriptor id)))
 
 (defn loose-inputs
   "Hash the selected loose sources under the session workspace."

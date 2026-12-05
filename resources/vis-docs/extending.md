@@ -1,9 +1,9 @@
 # Extending Vis
 
 A Python extension is a plugin that adds custom tools, slash commands, or integrations to Vis.
-Start with one file and one tool. If the file needs dependencies,
-[declare them in a PEP 723 block](extension-packages.md#standalone-scripts). For reusable code or a
-release others can install, use an [extension package](extension-packages.md).
+Start with one file and one tool. Vis loads loose files without `vis-extension.json` when the
+runtime supports discovery. To install dependencies or share a release, use an
+[extension package](extension-packages.md).
 
 ## When to use
 
@@ -44,8 +44,9 @@ Create a tool that greets someone without sending a message. You need Vis and a 
 uses the Python standard library and the bundled SDK, so you need no pip install, uv, manifest, or
 separate virtual environment.
 
-**Review an extension before you load it.** Extension files and dependencies run with your
-permissions outside the model's jail. Review those files before opening a checkout you do not know.
+**Review an extension before you load it.** Vis runs discovered files in a jail with read-only
+access to the directory that holds the file. To allow more access, [review the extension's
+requests](extension-packages.md#approve-access-for-a-loose-extension).
 
 ### 1. Create the entry file
 

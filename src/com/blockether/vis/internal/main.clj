@@ -2351,8 +2351,8 @@
                     "vis-agent doctor --purge --days 30"]
      :cmd/run-fn cli-doctor!} speech-cli/command decisions-cli/command
     {:cmd/name "extension"
-     :cmd/doc "Inspect or run an extension-contributed CLI command."
-     :cmd/usage "vis-agent extension <list|install|sync|versions|update|rollback|...> [args...]"
+     :cmd/doc "Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest."
+     :cmd/usage "vis-agent extension <list|install|sync|requests|approve|versions|update|rollback|...> [args...]"
      :cmd/subcommands #(registry/registered-under ["extension"])} gateway-cli/command
     gateway-cli/web-command mcp-cli/command]]
   (registry/register-cmd! spec))
@@ -2477,7 +2477,7 @@
   {:cmd/name "requests"
    :cmd/parent ["extension"]
    :cmd/internal? true
-   :cmd/doc "List pending access requests from loose extensions."
+   :cmd/doc "List pending access requests from loose extensions. Review the source and requests before approval."
    :cmd/usage "vis-agent extension requests [NAME] [--direct-network HOST:PORT] [--source FILE]"
    :cmd/args [{:name "name" :kind :positional :type :string :doc "Loose extension name."}
               {:name "direct-network" :kind :flag :type :string :doc "Add a request for direct network."}
@@ -2512,7 +2512,7 @@
   {:cmd/name "approve"
    :cmd/parent ["extension"]
    :cmd/internal? true
-   :cmd/doc "Approve the exact access requests in a loose extension review."
+   :cmd/doc "Approve the exact access requests in a loose extension review. Run /reload to start a new worker."
    :cmd/usage "vis-agent extension approve ID --trust [--direct-network]"
    :cmd/args
    [{:name "id" :kind :positional :type :string :required true :doc "ID from extension requests."}
@@ -2766,6 +2766,7 @@
   "Initialize the closed Clojure manifest, then project-local Python extensions."
   []
   (initialize-clojure-extensions!)
+  (runtime-activation/activate-boot-catalog!)
   (python-extensions/load-python-extensions!)
   nil)
 
@@ -3226,6 +3227,7 @@
   [measure? args]
   (timed-startup! measure? "initialize-manifest" #(initialize-clojure-extensions!))
   (when-not (or (deferred-python-dispatch? args) (built-in-provider-dispatch? args))
+    (runtime-activation/activate-boot-catalog!)
     (timed-startup! measure? "load-python-extensions" #(python-extensions/load-python-extensions!)))
   nil)
 

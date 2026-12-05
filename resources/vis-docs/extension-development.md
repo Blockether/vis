@@ -4,6 +4,10 @@ If uv already manages your Python project, a small extension file lets Vis call 
 the code in your checkout and use `/reload` after you edit it. You do not have to reinstall the
 extension.
 
+The editable entry below uses the legacy loader. Runtime discovery does not prepare a uv project
+from a loose file. For a runtime that supports discovery, use an
+[extension package](extension-packages.md#package-manifest) to prepare dependencies.
+
 ## When to use
 
 - **Your team already has a Python library whose functions Vis must call.** [Declare the

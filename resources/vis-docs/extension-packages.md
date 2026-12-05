@@ -5,7 +5,7 @@ checkout, pin a release for your team, or install a tool for every project.
 
 ## When to use
 
-- **An extension needs third-party dependencies or more than one file.** [Choose a
+- **An extension needs third-party dependencies.** [Choose a
   layout](#choose-a-layout) and describe the package in a [manifest](#package-manifest).
 - **You want an extension in every project.** Install it globally. [Where extensions
   load](#where-extensions-load) explains how project copies and global copies combine.
@@ -37,7 +37,7 @@ Use one dependency mode per entrypoint.
 | Situation | Layout | Dependency preparation |
 | --- | --- | --- |
 | Small local tool that uses the standard library | `.vis/extensions/greeting_tools.py` | None. Vis supplies the SDK |
-| Local script with third-party wheels or source roots | [PEP 723 entry file](#standalone-scripts) | Vis installs wheels at load and reload |
+| Local tool with helper files | Entry and helpers in the same directory | The worker can read helper files. Discovery does not install dependencies |
 | Package to install or share, with or without skills | [A package descriptor and runtime entry files](#package-manifest) | Python at load and reload. For other runtimes, see [Runtime manuals](write-runtime.md#find-runtime-manuals) |
 | Existing uv project with an editable implementation | Entry file that declares [`tool.vis.project`](extension-development.md) | Vis prepares the project when you add or reload it |
 
@@ -48,9 +48,12 @@ Use one dependency mode per entrypoint.
 | `~/.vis/extensions/` | Every project |
 | `<project>/.vis/extensions/` | That project |
 
-A project extension overrides a global extension with the same registered name in that project
-only. Vis loads top-level `.py` files except tests (`test_*.py` and `*_test.py`). For Python
-packages, the `current` link in `<name>/` selects which `extension.py` Vis loads from
+A runtime that supports discovery loads loose files without `vis-extension.json`. The runtime
+selects the file names. Vis skips hidden files in these two directories. A project loose file
+replaces a global loose file with the same name. An approved package takes precedence over a loose
+file with the same name.
+
+For Python packages, the `current` link in `<name>/` selects which `extension.py` Vis loads from
 `.vis/extensions/<name>/<version>/`.
 
 ```text
@@ -71,11 +74,29 @@ for the files the runtime installs.
 The installer adds Git ignore rules for installed packages and private metadata, but not for loose
 `.py` files. Commit the declarations in `vis.yml`, not the downloaded source or receipts.
 
-**Review extensions before you add or open a project.** Entry files and their dependencies run with
-your permissions, outside the model's jail. Adding a project or opening a session authorizes Vis to
-install and load its configured extensions. Check `vis.yml` and local overrides before you open
-unfamiliar code. Installation and sync require `--trust` on the CLI. Validation does not review
-code for security.
+**Review extensions before you add or open a project.** Adding a project or opening a session can
+load its configured extensions. Check `vis.yml` and local overrides before you open unfamiliar
+code. Package installation and sync require `--trust` on the CLI. Validation does not review code
+for security.
+
+## Approve access for a loose extension
+
+A discovered extension runs in a jail. It can read the directory that holds its entry file, but
+cannot write to that directory. Extra environment names, executables, write paths, and network
+access require approval. An extension can request access when it loads or when you use it.
+
+1. Run `vis-agent extension requests NAME` to list pending reviews for the extension. Omit `NAME`
+   to list all pending reviews.
+2. Review the source and each requested permission. If you trust both, run
+   `vis-agent extension approve ID --trust` with the review ID from the list.
+3. Run `/reload` in the session. Vis applies the approval when it starts the next worker. A change
+   to the entry file, runtime, or request set requires a new review.
+
+An approved proxy request allows only the listed host and port. Direct network access allows
+connections to all hosts. To request direct network access for a loaded extension, run
+`vis-agent extension requests NAME --direct-network HOST:PORT`. Add `--source FILE` if the name
+matches several files. Review the request and add `--direct-network` to the approval command only
+if you accept access to all hosts.
 
 ## Declare packages in configuration
 
@@ -208,13 +229,9 @@ At each load and `/reload`, Vis expands each pattern relative to its YAML file. 
 with `.`, as in `.vis`. A glob declaration takes only `source`, and its key, such as
 `repositories`, appears only in errors.
 
-- A `.py` match loads as a single-file extension, unless it is a test file.
-- A directory match loads `extension.py` or `current/extension.py`.
-
-Vis loads matches in place, so `extension sync` ignores them. The load report and
-`vis-agent doctor` show rejected patterns and files that fail, without blocking other matches. If a
-match uses a registered name that Vis already loaded, Vis rejects the match and names both files in
-the error.
+The runtime selects which files match and which entry file to use for a directory. `extension sync`
+ignores these entries. Later matches replace earlier loose files with the same registered name.
+One failed file does not prevent other files from loading.
 
 [`context.project_root()`](extension-api.md#project-root) returns the nearest ancestor of the entry
 file with a `.vis` directory. Here, that is `repositories/<name>`, whether the session opens the
@@ -626,6 +643,10 @@ Settings hide the switch for `skills/browser` and ignore its saved value. The sk
 other skill keeps its switch. Older Vis versions without `settings` support reject the table form.
 
 ## Standalone scripts
+
+These instructions apply to the legacy loader. Runtime discovery does not install PEP 723
+dependencies or add external source roots. Use a [package](#package-manifest) if your extension
+needs either.
 
 Keep a thin entry file in `.vis/extensions/` and the implementation in a separate source tree. Put
 import roots and dependencies in a [PEP 723 metadata block](https://peps.python.org/pep-0723/)

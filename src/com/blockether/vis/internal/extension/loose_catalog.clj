@@ -14,15 +14,10 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:dynamic *enabled* "Override the loose discovery parity gate in tests." nil)
-
-(defn enabled?
-  "Use the new loose catalog only when the runtime opts in and the parity gate is on."
-  [runtime-id]
-  (and (if (nil? *enabled*) (= "1" (System/getenv "VIS_DISCOVER_LOOSE_EXTENSIONS")) *enabled*)
-       (when-let [descriptor (packages/descriptor runtime-id)]
-         (and (contains? descriptor "discovery")
-              (not (packages/operation-unavailable? descriptor :extension))))))
+(defn supported?
+  "True when the descriptor gives loose sources to the runtime worker."
+  [descriptor]
+  (contains? descriptor "discovery"))
 
 (defn- name-matches?
   [^String pattern ^String name]
@@ -132,7 +127,10 @@
 (defn scan
   "Read the bounded loose source inputs for the selected runtime packages."
   [tier ids]
-  (when-let [descriptors (seq (eduction (filter enabled?) (map packages/descriptor) ids))]
+  (when-let [descriptors (seq (eduction (map packages/descriptor)
+                                       (filter supported?)
+                                       (remove #(packages/operation-unavailable? % :extension))
+                                       ids))]
     (let [root (workspace/cwd-root)
           scopes (config/extension-package-scopes tier)]
 

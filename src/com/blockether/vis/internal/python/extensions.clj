@@ -2565,6 +2565,10 @@
 (def ^:no-doc test-file? legacy-files/test-file?)
 (def ^:no-doc expand-entry-glob legacy-files/expand-entry-glob)
 
+(defn- legacy-loose-scope?
+  [scope]
+  (or (:unmanaged? scope) (not (package-catalog/loose-runtime? "python"))))
+
 (defn- scope-glob-entries
   "Expand the glob entries of one catalog (#399) into `{:files :failures}`. Explicit
    `:entries` win; a default catalog reads them from YAML. A failed entry or a broken
@@ -2579,13 +2583,14 @@
            :error error})
 
         specs
-        (if (contains? scope :entries)
-          entries
-          (when (or global project)
-            (try (:entries (some #(when (= (if global "global" "project") (:scope %)) %)
-                                 (config/extension-package-scopes)))
-                 (catch Throwable t
-                   [{:name "extensions" :source "vis.yml" :error (or (ex-message t) (str t))}]))))]
+        (when (legacy-loose-scope? scope)
+          (if (contains? scope :entries)
+            entries
+            (when (or global project)
+              (try (:entries (some #(when (= (if global "global" "project") (:scope %)) %)
+                                   (config/extension-package-scopes)))
+                   (catch Throwable t
+                     [{:name "extensions" :source "vis.yml" :error (or (ex-message t) (str t))}])))))]
 
     (reduce (fn [acc {:keys [name source error]}]
               (if error
@@ -2611,13 +2616,15 @@
    the test runner, not loaded. `entries` (glob matches, #399) come after
    the dirs. Deduped on canonical path."
   ([dirs] (scan dirs nil))
-  ([dirs entries]
+  ([dirs entries] (scan dirs entries true))
+  ([dirs entries include-loose?]
    (let [moved (into #{} (mapcat legacy-store/moved-roots) dirs)
          files (for [^File d (map io/file dirs)
                      :when (.isDirectory d)
                      ^File child (sort-by #(.getName ^File %) (.listFiles d))
                      :when (not (str/starts-with? (.getName child) "."))
-                     ^File f (cond (and (.isFile child)
+                     ^File f (cond (and include-loose?
+                                        (.isFile child)
                                         (legacy-files/loose-entry? child))
                                    [child]
                                    (.isDirectory child)
@@ -3556,7 +3563,8 @@ __import__('vis_sdk').load()
    and the first extension load then starts the worker itself."
   []
   (future (try (let [scope {:dirs [(config/global-extensions-dir)] :global true}]
-                 (when (seq (scan (:dirs scope) (:files (scope-glob-entries scope))))
+                 (when (seq (scan (:dirs scope) (:files (scope-glob-entries scope))
+                                  (legacy-loose-scope? scope)))
                    (pyext/prestart-worker! pyext/shared-key
                                            (str spare-warmup-python @package-python))))
                (catch Throwable t
@@ -3924,7 +3932,7 @@ __import__('vis_sdk').load()
          (into (vec preparation-failures) (:failures globbed))
 
          files
-         (vec (scan dirs (:files globbed)))
+         (vec (scan dirs (:files globbed) (legacy-loose-scope? scope)))
 
          blocked
          (into {} (map (juxt :file identity)) preparation-failures)
@@ -4437,7 +4445,8 @@ __import__('vis_sdk').load()
                         "status" "failed"
                         "error" (str "Could not prepare extension packages: "
                                      (or (ex-message error) (str error)))})
-                     (or (seq (scan (:dirs scope))) [(io/file directory)]))))
+                     (or (seq (scan (:dirs scope) nil (legacy-loose-scope? scope)))
+                          [(io/file directory)]))))
 
         failed
         (filter #(= "failed" (get % "status")) results)]
@@ -4698,7 +4707,7 @@ __import__('vis_sdk').load()
                          (.getCanonicalPath ^File project-dir)))
               (conj {:dirs [project-dir] :project true :project-root root}))))
 
-        scopes (mapv (partial merge opts) scopes)
+        scopes (mapv #(assoc (merge % opts) :unmanaged? explicit?) scopes)
 
         ready (when-not force? (locking scope-flights (mapv #(ready-scope % explicit?) scopes)))
 

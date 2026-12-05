@@ -344,7 +344,7 @@
 (defn legacy-catalog?
   "Return true when this session can load the existing compiled catalog."
   [id]
-  (and (not (package-catalog/loose-enabled? id))
+  (and (not (package-catalog/loose-runtime? id))
        (boolean (maintenance/invoke-if-installed! :legacy-runtime? id))))
 
 (defn- legacy-extension-row?

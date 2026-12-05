@@ -7,7 +7,6 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.loose-access :as access]
-            [com.blockether.vis.internal.extension.loose-catalog :as loose]
             [com.blockether.vis.internal.extension.loose-source :as source]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
@@ -32,11 +31,12 @@
                                      (toy/install-extension! runtime)
                                      (binding [*root* root
                                                packages/*registry* (atom {})
-                                               loose/*enabled* true
                                                workspace/*workspace-root* (str root)]
 
                                        (packages/register! runtime)
-                                       (with-redefs [paths/extension-approvals-dir
+                                       (with-redefs [paths/vis-home
+                                                     (constantly (str (io/file root "vis-home")))
+                                                     paths/extension-approvals-dir
                                                      (constantly (str (io/file root "catalog-approvals")))]
                                          (run))))
                                    (finally (catalog/close!) (fs/delete-tree root))))))])
@@ -86,6 +86,13 @@
         (expect (= "A discovered declaration must select its own source file."
                    (try (source/validate! "toy" "greet.toy" contract)
                         (catch clojure.lang.ExceptionInfo t (ex-message t)))))))
+  (it "loads a loose project file without a manifest or an opt-in"
+      (when *root*
+        (write! ".vis/extensions/greet.toy" "greeting:hello")
+        (let [env {:runtime-id "toy" :extension/package-scope :default :workspace/root (str *root*)}
+              [spec] (catalog/session-extensions env)]
+          (expect (= :discovered (:ext/origin spec)))
+          (expect (= "hello" (result spec env))))))
   (it "uses descriptor patterns and scope order, and reports a bad file without hiding the others"
       (when *root*
         (write! "global/first.toy" "greeting:global")

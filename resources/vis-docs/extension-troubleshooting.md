@@ -73,6 +73,7 @@ it imports, rename the entry. For example, rename `demo.py` to `demo_tools.py` i
 | Symptom | Check and next action |
 | --- | --- |
 | Circular import or partially initialized module | Rename the entry file so it does not share the imported package's name |
+| A discovered loose file cannot import a dependency | Put helper files beside the entry. To install third-party dependencies, use an [extension package](extension-packages.md#package-manifest) |
 | Missing package | Check the build backend, dependency mode, and `package.__file__`. Vis uses the environment uv selects for the project extension |
 | Missing or stale uv environment | Read the uv error. Fix the dependency or lockfile. Opening the project or running `/reload` prepares it |
 | Automatic package preparation fails | Check the uv phase and error. Vis bundles uv. Reinstall the runtime if the executable is missing |

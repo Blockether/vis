@@ -481,6 +481,25 @@
                   (#'install/delete-tree! (.toPath root))))))
 
 (defdescribe
+  legacy-loose-scan
+  (it "does not prepare loose files or globs in the compiled loader when a runtime owns them"
+      (with-old-store
+        (fn [root _]
+          (let [directory (config/global-extensions-dir)
+                loose (io/file directory "loose.py")
+                extra (io/file root "extra" "from_glob.py")
+                scope {:dirs [directory] :global true :entries [{:source (str (io/file root "extra" "*.py"))}]}]
+            (doseq [file [loose extra]]
+              (io/make-parents file)
+              (spit file ""))
+            (with-redefs-fn {#'packages/descriptor (constantly {"discovery" {"include" ["*.py"]}})
+                             #'pyx/extension-plan (fn [_] (throw (ex-info "Unplanned fixture." {})))}
+              (fn []
+                (expect (empty? (:files (#'pyx/prepare-scope-scan! scope))))
+                (expect (= [loose extra] (:files (#'pyx/prepare-scope-scan!
+                                                  (assoc scope :unmanaged? true))))))))))))
+
+(defdescribe
   legacy-receipt-cutover
   (it
     "migrates two exact receipts once and keeps state, settings, approval and one tool"
