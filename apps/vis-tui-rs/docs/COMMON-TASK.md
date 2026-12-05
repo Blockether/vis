@@ -1,0 +1,13 @@
+You are one slice of the Rust rewrite of the Vis TUI. Lead session fc8245e6-f132-457b-8f2e-344fcb9714f6.
+
+Facts:
+- Reference program: `apps/vis-tui/` in the Vis monorepo (Clojure 1.12, Lanterna fork com.blockether/lanterna 3.1.5-vis.65, about 105k lines in 98 files under src/com/blockether/vis/tui/, 72k test lines). It is a gateway consumer over HTTP+SSE; it renders with packages/vis-presentation (Java lexers) and packages/vis-contract (schemas and engine-written fixtures in packages/vis-contract/resources/vis-contract/{schema,fixtures}).
+- Test tools already in apps/vis-tui/test/com/blockether/vis/tui/: terminals.clj (DefaultVirtualTerminal + grid readers), capture.clj (cap/capture!, cap/shot! PNG), raster.clj (Lanterna cell -> {:ch :fg :bg :bold ...}), shell_gallery_test.clj, docs_screenshots_test.clj, live_view_fixture.clj.
+- New project: `apps/vis-tui-rs/` (Cargo workspace, edition 2024, rustc 1.100.1). Read its AGENTS.md, docs/PLAN.md and docs/GRID.md first. Shared dependency versions are fixed in its root Cargo.toml [workspace.dependencies]; add a new one there only when you need it.
+- Integration branch `tuirs/main` in the ~/vis repository. NEVER touch the ~/vis working tree: other sessions have uncommitted work there. Make your own worktree: `cd ~/vis && git worktree add -b tuirs/<SLICE> /private/tmp/tuirs-<SLICE> tuirs/main`, and work only there. Clojure in a worktree may need `clojure -X:deps prep` (packages/vis-presentation is Java) before `cd apps/vis-tui && clojure -M:test --namespace ...`.
+- Commit on your branch only (human identity is configured; summary `type(tui-rs): ...` under 72 characters; trailer `Vis-Session: fc8245e6-f132-457b-8f2e-344fcb9714f6`). Do not push, do not merge: the lead merges.
+- Do not change the behavior of apps/vis-tui. A golden exporter or dump script goes under apps/vis-tui/test/com/blockether/vis/tui/golden/<slice>.clj (only your own file).
+- Parity means cell-identical output: same character, foreground, background and style for the same input, size and theme. Goldens come from running the Clojure code, never from hand writing. Never edit a golden to make Rust pass.
+- Tracked prose in Simplified English. Rust: `cargo fmt`, `cargo clippy --all-targets -- -D warnings` clean, no `unsafe`.
+- Another session (bf5a18d7, attach-v2) is redesigning the session event wire (~/handoff/attach-v2/SPEC.md). Keep event ingestion behind one module.
+- Final answer: what you built (paths, crate API), commands that prove it with their real output numbers (tests passed, goldens matched/total), the commit SHA on your branch, and the open gaps. No claims without a command result.

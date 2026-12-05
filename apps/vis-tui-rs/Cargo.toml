@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.100"
+
+# One version of each shared dependency. A slice adds a new entry here only in its own branch;
+# the lead merges the entries.
+[workspace.dependencies]
+ratatui = "0.30.2"
+crossterm = { version = "0.29.0", features = ["event-stream", "bracketed-paste"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "fs", "process", "signal"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream", "http2"] }
+eventsource-stream = "0.2.3"
+futures = "0.3.34"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+unicode-width = "0.2.3"
+unicode-segmentation = "1.13.3"
+ratatui-image = "12.0.0"
+arboard = "3.7.0"
+anyhow = "1.0.105"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+portable-pty = "0.9.0"
+vt100 = "0.18.1"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+ab_glyph = "0.2.32"
+similar = "3.2.1"
+time = "0.3.55"
+
+vis-tui-grid = { path = "crates/vis-tui-grid" }
+vis-tui-theme = { path = "crates/vis-tui-theme" }
+vis-tui-wire = { path = "crates/vis-tui-wire" }
+vis-tui-text = { path = "crates/vis-tui-text" }
+vis-tui-syntax = { path = "crates/vis-tui-syntax" }
+vis-tui-mermaid = { path = "crates/vis-tui-mermaid" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
