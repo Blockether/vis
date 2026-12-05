@@ -32,12 +32,17 @@ that earlier examples set.
 
 ## Operations
 
-Use the Python function for local work. Use its gateway counterpart when the gateway must run
-the same operation, such as when a client has the summary JSON but no job folders. Python
-functions return typed results. Gateway methods take JSON data, not job paths, and return a
-`dict`. For a client in another language, use the [OpenAPI document](index.md#build-in-any-language).
+Run these operations in your script. To score, diagnose, or compare results, give the SDK
+summary data. You do not need the job folders or a gateway. The SDK returns typed results.
 
-| Task | Function | Gateway method |
+The `POST /v1/evals/*` routes are deprecated. Existing HTTP calls still work. Replace each
+route call with the SDK function in the same row.
+
+The five pure SDK functions use the data that you pass to them. They do not need a gateway
+or network access. For the leaderboard, `read_leaderboard` sends a request to Harbor Hub
+from your script.
+
+| Task | SDK function | Deprecated gateway method |
 |---|---|---|
 | Write a task | `write_task(dataset, name, instruction, checks)` | None |
 | Run the tasks | `run_tasks(path, model)` | None |

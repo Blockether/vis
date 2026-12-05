@@ -1,4 +1,4 @@
-{:total 7445
+{:total 7443
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -558,7 +558,7 @@
   "resources/vis-docs/council.md" 8
   "resources/vis-docs/decision-models.md" 29
   "resources/vis-docs/distributions.md" 9
-  "resources/vis-docs/evals-api.md" 22
+  "resources/vis-docs/evals-api.md" 20
   "resources/vis-docs/evals.md" 30
   "resources/vis-docs/extending.md" 9
   "resources/vis-docs/extension-api.md" 50
