@@ -6199,38 +6199,24 @@
               {:state "failed" :error (ex-message e)})))
         (first (get envelope "args"))))
 
+(defn live-envelope!
+  "Run a wire view envelope with its host-owned context. The caller picks the channels."
+  [envelope owner]
+  (when-not (map? envelope) (invalid-live-view! "a live envelope must be a JSON object"))
+  (let [hooks (declared-hooks envelope)]
+    (when (and hooks (nil? owner)) (invalid-live-view! "only extension code names app hooks"))
+    (binding [*live-owner* (cond-> owner
+                             hooks
+                             (assoc :hooks hooks))]
+      (if (= "_task_await_batch" (get envelope "op"))
+        (watch-await-batch! envelope live-dispatch)
+        (live-dispatch (dissoc envelope "channel_id" "channel_ids" "hooks"))))))
+
 (defn live-json!
-  "The strings-only seam a Python extension crosses for a live view: one JSON
-   envelope in, one JSON answer out.
-
-   Channel routing is host-side — a `channel_id`/`channel_ids` key is dropped
-   rather than minting keywords from guest data — so an extension always reaches
-   the channels the host picked, exactly as [[request-json!]] does.
-
-   Only a `state` with `timeout_ms` blocks: it waits for a change or close,
-   without periodic guest callbacks or publishing a view event.
-
-   `owner` is the [[*live-owner*]] of the extension door that crosses. The `hooks` of
-   an open envelope stay with that owner, see [[declared-hooks]]."
+  "Read a live view envelope and write its answer as JSON. See [[live-envelope!]]."
   ([envelope-json] (live-json! envelope-json nil))
   ([envelope-json owner]
-   (let [envelope
-         (json/read-json (str envelope-json) :key-fn identity)
-
-         _
-         (when-not (map? envelope) (invalid-live-view! "a live envelope must be a JSON object"))
-
-         hooks
-         (declared-hooks envelope)]
-
-     (when (and hooks (nil? owner)) (invalid-live-view! "only extension code names app hooks"))
-     (binding [*live-owner* (cond-> owner
-                              hooks
-                              (assoc :hooks hooks))]
-       (wire/json-str
-         (if (= "_task_await_batch" (get envelope "op"))
-           (watch-await-batch! envelope live-dispatch)
-           (live-dispatch (dissoc envelope "channel_id" "channel_ids" "hooks"))))))))
+   (wire/json-str (live-envelope! (json/read-json (str envelope-json) :key-fn identity) owner))))
 
 (defn- sandbox-watch!
   [opts]

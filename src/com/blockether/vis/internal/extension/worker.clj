@@ -236,7 +236,7 @@
   (extension/with-context {:env environment :ext (:spec entry)}
     (services/dispatch! op (if (= "notify" op) (wire/->wire payload) payload)
                         {:entry entry :environment environment :call call :dir dir :secrets secrets
-                         :invoke (partial invoke-callback! entry)
+                         :invoke (partial invoke-callback! (assoc entry :callback-process (:view-owner entry)))
                          :printer contributions/*provider-printer*
                          :shell-tool-refusal "Use the shell service to start a shell."})))
 
@@ -326,7 +326,7 @@
            (future-cancel send)))))
 
 (defn- invoke-worker!
-  [{:keys [^ReentrantLock calls timeout-ms worker] :as entry} environment request dir secrets]
+  [{:keys [^ReentrantLock calls timeout-ms worker callback-process] :as entry} environment request dir secrets]
   (when (>= (long *call-depth*) 16)
     (throw (ex-info "The runtime extension call depth limit was reached." {})))
   (let [context
@@ -353,7 +353,14 @@
             :else (.lockInterruptibly calls)))
     (try (let [token (:cancel-token environment)]
            (when (cancellation/cancelled? token) (throw (InterruptedException.)))
-           (let [process (or active (ensure-worker! entry))
+           (let [process (cond callback-process
+                                (if (and (identical? callback-process @worker)
+                                         (.isAlive ^Process (:process callback-process)))
+                                  callback-process
+                                  (throw (ex-info "The extension view owner is no longer active." {})))
+
+                                active active
+                                :else (ensure-worker! entry))
                  call (atom true)
                  stop! (fn []
                          (reset! call false)

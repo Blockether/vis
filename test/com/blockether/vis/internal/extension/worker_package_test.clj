@@ -50,6 +50,39 @@
           (spit (io/file root "vis-runtime.json") (wire/json-str (assoc manifest "id" runtime-id)))
           (packages/discover! store)))))
 
+(defn with-sdk-view-package
+  "Run `f` with a pool and a function that starts the installed SDK test package."
+  [environment f]
+  (when-not (fs/windows?)
+    (let [root
+          (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-extension-view-"})))
+
+          pool
+          (worker/pool)]
+
+      (try (binding [packages/*registry* (atom {})]
+             (with-redefs [paths/extension-approvals-dir (constantly (str (io/file root
+                                                                                   "receipts")))]
+               (stage-runtime! (io/file root "runtimes"))
+               (let [source (.getParentFile (runtime-fixture/source-file
+                                              runtime-id
+                                              "test/fixtures/sdk-view/vis-extension.json"))
+                     row (install/install! {:source (str source)
+                                            :directory (io/file root "extensions")
+                                            :scope :project
+                                            :runtime runtime-id
+                                            :trust true})
+                     start! #(worker/register! pool
+                                               {:scope :sdk-view
+                                                :package-root (get row "path")
+                                                :environment environment
+                                                :runtime-id runtime-id
+                                                :state-dir (io/file root "state")
+                                                :approved-install? true})]
+
+                 (f pool start!))))
+           (finally (worker/close! pool) (fs/delete-tree root))))))
+
 (defn- stage-extension!
   [root]
   (fs/create-dirs root)

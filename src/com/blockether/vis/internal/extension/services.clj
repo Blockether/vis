@@ -1163,33 +1163,37 @@
         (some-> (:session-id environment)
                 str)]
 
-    (when (and on_event
-               (not (and (= "open" op)
-                         (some #(= on_event (get % "id")) (get contract "app_actions")))))
-      (throw (ex-info "Use an app action ID declared by this extension." {})))
-    (when (and hooks (not= (get hooks "reload") (declaration/callback-id "apps" (get view "key"))))
-      (throw (ex-info "The reload hook must be the app's declared open callback." {})))
-    (when (and (= "open" op) (contains? view "session_id") (not= sid (get view "session_id")))
-      (throw (ex-info "An extension can open views only in its own session." {})))
     (when (or @closed? (not (identical? process @worker)))
       (throw (ex-info "The extension view owner is no longer active." {})))
+    (if (= "open" op)
+      (do (when (and on_event
+                     (not (some #(= on_event (get % "id")) (get contract "app_actions"))))
+            (throw (ex-info "Use an app action ID declared by this extension." {})))
+          (when (and hooks
+                     (not (and (= (get hooks "reload") (declaration/callback-id "apps" (get view "key")))
+                               (some #(= (get % "key") (get view "key")) (get contract "apps")))))
+            (throw (ex-info "The reload hook must be the app's declared open callback." {})))
+          (when (and (contains? view "session_id") (not= sid (get view "session_id")))
+            (throw (ex-info "An extension can open views only in its own session." {}))))
+      (let [id (get payload "view_id")]
+        (when-not (and (nil? on_event) (string? id)
+                       (or (view/owned-live-in? sid owner id)
+                           (and sid (view/owned-live-in? nil owner id))))
+          (throw (ex-info "The extension does not own this view in the calling session." {})))))
     (try
-      (wire/parse-json (view/live-json!
-                         (wire/json-str (dissoc payload "on_event"))
-                         {:extension owner
-                          :context process
-                          :listener-factory
-                          (when on_event
-                            (fn [view-id]
-                              (fn [event event-sid]
-                                (when (or @closed? (not (identical? process @worker)))
-                                  (throw (ex-info "The extension view owner is no longer active." {})))
-                                (invoke (-> environment
-                                            (dissoc :cancel-token)
-                                            (assoc :session-id event-sid))
-                                        (declaration/callback-id "app_actions" on_event)
-                                        {"event" (wire/->wire (assoc event
-                                                                :view-id view-id))}))))}))
+      (view/live-envelope!
+        (dissoc payload "on_event")
+        {:extension owner
+         :context process
+         :listener-factory
+         (when on_event
+           (fn [view-id]
+             (fn [event event-sid]
+               (invoke (-> environment
+                           (dissoc :cancel-token)
+                           (assoc :session-id event-sid))
+                       (declaration/callback-id "app_actions" on_event)
+                       {"event" (wire/->wire (assoc event :view-id view-id))}))))})
       (finally
         (when (or @closed? (not (identical? process @worker)))
           (view/close-owned-by! process))))))

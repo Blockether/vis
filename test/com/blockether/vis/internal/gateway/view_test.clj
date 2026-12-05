@@ -17,6 +17,9 @@
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.activity.core :as activity]
+            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.worker :as worker]
+            [com.blockether.vis.internal.extension.worker-package-test :as worker-package]
             [com.blockether.vis.internal.gateway.server.instance :as instance]
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.fixture-answers :as fixture]
@@ -3127,3 +3130,70 @@
                                       {:path-params {:view-id view-id}
                                        :body (body-stream {"action" "activate" "node_id" "go"})}))))
                  (finally (hi/close-live! view-id))))))))
+
+(defdescribe
+  package-app-actions-test
+  (it
+    "validates a submit and reconnects the app to a new package worker"
+    (gw-hi/install!)
+    (let [store (db/db-create-connection! :memory)]
+      (try
+        (recorded
+          (fn []
+            (let [session-id (h/store-session! store {:title "Review form"})
+                  sid (str session-id)
+                  env {:db-info store :session-id session-id :extensions (atom [])}
+                  entry (atom nil)
+                  reload (fn [{:keys [extension] :as app}]
+                           (extension/run-app-hook env extension app))
+                  status #(worker/invoke-object! @entry env "status" {})]
+
+              (with-redefs [hi/connector (atom reload)
+                            hi/disconnect-listener (atom nil)]
+
+                (worker-package/with-sdk-view-package
+                  env
+                  (fn [pool start!]
+                    (reset! entry (start!))
+                    (reset! (:extensions env) [(:spec @entry)])
+                    (expect (reload (first (extension/session-apps env))))
+                    (let [id (get (status) "view_id")
+                          process (:process @(:worker @entry))
+                          submit (fn [note confirm]
+                                   (view-action-response sid
+                                                         id
+                                                         {:action "submit"
+                                                          :node_id "send"
+                                                          :values {"note" note
+                                                                   "confirm" confirm}}))]
+
+                      (try
+                        (let [refused (json-body (submit "first" "different"))]
+                          (expect (false? (get refused "is_accepted")))
+                          (expect (= {"note" "The notes must match."} (get refused "errors")))
+                          (expect (nil? (get (status) "last"))))
+                        (let [accepted (json-body (submit "first" "first"))
+                              receipt (get-in accepted ["submission" "id"])]
+
+                          (expect (true? (get accepted "is_accepted")))
+                          (expect (string? receipt))
+                          (expect (await-true #(some (fn [send]
+                                                       (and (= receipt (:id send))
+                                                            (= "answered" (:status send))))
+                                                     (:submissions (gw-hi/live-view-of sid id)))))
+                          (expect (= "first" (get (status) "last"))))
+                        (worker/stop-scope! pool :sdk-view)
+                        (expect (not (.isAlive ^Process process)))
+                        (expect (true? (:is-stale (gw-hi/live-view-of sid id))))
+                        (reset! entry (start!))
+                        (reset! (:extensions env) [(:spec @entry)])
+                        (expect (true? (get (json-body
+                                              (view-action-response sid id {:action "connect"}))
+                                            "is_accepted")))
+                        (expect (= {"last" "first" "view_id" id} (status)))
+                        (expect (= {"note" "The notes must match."}
+                                   (get (json-body (submit "second" "different")) "errors")))
+                        (expect (true? (get (json-body (submit "second" "second")) "is_accepted")))
+                        (expect (await-true #(= "second" (get (status) "last"))))
+                        (finally (hi/close-live! id))))))))))
+        (finally (db/db-dispose-connection! store))))))

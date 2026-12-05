@@ -1,4 +1,4 @@
-{:total 1044
+{:total 1043
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/python/declaration.clj"
@@ -135,5 +135,5 @@
   "src/com/blockether/vis/internal/session/titling.clj" 1
   "src/com/blockether/vis/internal/system_trust.clj" 1
   "src/com/blockether/vis/internal/task.clj" 4
-  "src/com/blockether/vis/internal/view/core.clj" 12
+  "src/com/blockether/vis/internal/view/core.clj" 11
   "src/com/blockether/vis/internal/workspace/core.clj" 9}}
