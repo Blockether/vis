@@ -201,7 +201,7 @@
     "session": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 3,
+      "maxProperties": 4,
       "properties": {
         "tool": {
           "type": "object",
@@ -247,6 +247,7 @@
             }
           ]
         },
+        "presentation": {"$ref": "#/$defs/session_presentation"},
         "prompts": {
           "type": "object",
           "additionalProperties": false,
@@ -259,6 +260,46 @@
         }
       },
       "required": ["tool", "state", "prompts"]
+    },
+    "session_presentation": {
+      "description": "Runtime text for the session snapshot and for host capabilities. The host shows each guide only when its capability is available.",
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 3,
+      "properties": {
+        "context_intro": {
+          "description": "One line before the read-only JSON snapshot of session data.",
+          "$ref": "common.json#/$defs/non_blank_string",
+          "maxLength": 512,
+          "not": {"pattern": "[\\r\\n\\u000B\\u000C\\u0085\\u2028\\u2029]"}
+        },
+        "fold_call": {
+          "description": "A call that folds a scope and prints the result. Use {scope} once. The host replaces it with the scope as a JSON string literal.",
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "\\{scope\\}",
+          "not": {"pattern": "[\\r\\n\\u000B\\u000C\\u0085\\u2028\\u2029]|\\{scope\\}.*\\{scope\\}"}
+        },
+        "guides": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 8,
+          "properties": {
+            "council_lead": {"description": "How to lead child sessions.", "$ref": "#/$defs/session_guide"},
+            "council_child": {"description": "How to work in a child session.", "$ref": "#/$defs/session_guide"},
+            "parent_history_hint": {"description": "The first line of the parent conversation excerpt.", "$ref": "#/$defs/session_guide"},
+            "shell": {"description": "How to use shell tasks.", "$ref": "#/$defs/session_guide"},
+            "council_messages": {"description": "How to read and send Council messages.", "$ref": "#/$defs/session_guide"},
+            "council_reply": {"description": "How to answer a pending Council request.", "$ref": "#/$defs/session_guide"},
+            "history": {"description": "How to read session history.", "$ref": "#/$defs/session_guide"},
+            "mcp": {"description": "How to discover and call MCP tools.", "$ref": "#/$defs/session_guide"}
+          }
+        }
+      }
+    },
+    "session_guide": {
+      "$ref": "common.json#/$defs/non_blank_string",
+      "maxLength": 4096
     }
   }
 }

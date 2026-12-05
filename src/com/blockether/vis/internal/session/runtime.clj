@@ -29,6 +29,9 @@
   (prompt-section [adapter environment active-extensions] "Runtime capability text for this turn.")
   (provider-tool [adapter] "Provider tool schema, including the block source argument."))
 
+(defprotocol SessionPresentation
+  (presentation [adapter] "Optional model-facing presentation from the pinned runtime."))
+
 (defprotocol DirectBlockExecution
   (prepare-direct-environment [adapter environment request]
     "Add a lazy guest for a compatibility adapter that owns its own block lifecycle.")
@@ -112,6 +115,13 @@
 
 (defn babashka-session? [environment]
   (= "babashka" (:runtime-id environment)))
+
+(defn session-presentation
+  "Return presentation data without starting the guest."
+  [environment]
+  (let [guest (adapter environment)]
+    (when (satisfies? SessionPresentation guest)
+      (presentation guest))))
 
 (defn session-descriptor
   [environment]

@@ -28,6 +28,20 @@
         "session": {
           "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
+          "presentation": {
+            "context_intro": "Read-only session snapshot:",
+            "fold_call": "show(fold({scope}, gist))",
+            "guides": {
+              "shell": "Use the command tool to run a process.",
+              "council_messages": "Use the message tool to send a reply.",
+              "council_reply": "Send a reply before this turn ends.",
+              "council_lead": "Start a child for work that can run in parallel.",
+              "council_child": "Work only on the task that your parent gave you.",
+              "parent_history_hint": "Read the parent session for more details.",
+              "history": "Use the history tool to find a turn.",
+              "mcp": "Find the server name in the session data."
+            }
+          },
           "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }

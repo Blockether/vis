@@ -849,7 +849,7 @@
                  (= descriptor (packages/descriptor id version (:digest descriptor))))
     (fail! :runtime/package "Register a runtime package with the session role first."))
   (packages/require-operation! descriptor :session)
-  (let [{:strs [tool state prompts]}
+  (let [{:strs [tool state prompts presentation]}
         session
 
         {:strs [name source_parameter description]}
@@ -942,6 +942,8 @@
                     :properties {source_parameter {:type "string"}}
                     :required [source_parameter]
                     :additionalProperties false}})
+      runtime/SessionPresentation
+        (presentation [_] presentation)
       runtime/StagedCheckpoint
         (stage-checkpoint! [_ context sid previous legacy!]
           (if (chunked? context) (stage-state! context sid previous format) (legacy!)))

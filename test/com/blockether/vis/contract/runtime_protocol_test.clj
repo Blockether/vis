@@ -57,6 +57,20 @@
             (expect (= "x-vis-max-bytes" (-> (explain (str text "a")) :errors first :keyword)))
             (expect (= "maxLength" (-> (explain (apply str (repeat (inc limit) "a")))
                                         :errors first :keyword)))))))
+  (it "bounds the snapshot line, fold template and guide text"
+      (let [valid? #(document/valid? "runtime-package" "session_presentation" %)]
+        (expect (valid? {"context_intro" (apply str (repeat 512 "a"))
+                         "fold_call" "run({scope})"}))
+        (doseq [presentation [{"context_intro" (apply str (repeat 513 "a"))}
+                              {"context_intro" "First line.\nSecond line."}
+                              {"context_intro" "First line.\u2028Second line."}
+                              {"fold_call" "run()"}
+                              {"fold_call" "run({scope}, {scope})"}
+                              {"fold_call" "run({scope},\u2028{scope})"}
+                              {"fold_call" (str (apply str (repeat 1024 "a")) "{scope}")}
+                              {"guides" {"unknown" "Not a host capability."}}
+                              {"guides" {"shell" (apply str (repeat 4097 "a"))}}]]
+          (expect (not (valid? presentation)) (pr-str (keys presentation))))))
   (it "limits the number and length of command arguments"
       (let [long-argument (apply str (repeat 1024 "a"))]
         (expect (document/valid? "runtime-package" "argv" (vec (repeat 64 long-argument))))
