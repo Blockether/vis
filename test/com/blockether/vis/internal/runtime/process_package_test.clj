@@ -1052,7 +1052,9 @@
             (expect (= "unknown_state_artifact"
                        (try (runtime/context environment)
                             nil
-                            (catch clojure.lang.ExceptionInfo e (:worker-code (ex-data e))))))
+                            (catch clojure.lang.ExceptionInfo e
+                              (expect (= :runtime-state-migration (:type (ex-data e))))
+                              (:worker-code (ex-data (ex-cause e)))))))
             (expect (= catalog (checkpoint/read-catalog sid)))
             (expect (= "keep this old artifact" (slurp extra)))
             (expect (string? (:source (checkpoint/read-state sid
