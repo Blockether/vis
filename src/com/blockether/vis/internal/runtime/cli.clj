@@ -42,6 +42,22 @@
                                        {:vis/user-error true})))]
     (packages/cli! descriptor args config/original-stdout config/original-stderr)))
 
+(defn- package-selector?
+  [{:strs [switches value_options package_selectors]} args]
+  (when (seq package_selectors)
+    (loop [[arg & more] args]
+      (when arg
+        (let [[flag inline] (str/split arg #"=" 2)]
+          (cond (some #{arg} switches) (recur more)
+                (some #{flag} value_options) (recur (if inline more (next more)))
+                :else (some #{arg} package_selectors)))))))
+
+(defn- installed-cli
+  [id]
+  (discover!)
+  (let [descriptor (packages/descriptor id)]
+    (when (get descriptor "cli") descriptor)))
+
 (defn- run-runtime!
   [[id & args]]
   (cond (nil? id)
@@ -83,7 +99,9 @@
           (into (vec prefix) args)]
 
       (if-let [entry (get legacy "dispatch")]
-        ((legacy-entry! entry) args)
+        (if-let [descriptor (when (package-selector? legacy args) (installed-cli id))]
+          (packages/cli! descriptor args config/original-stdout config/original-stderr)
+          ((legacy-entry! entry) args))
         (run-package! id args)))))
 
 (defn command-specs

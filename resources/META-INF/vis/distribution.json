@@ -13,6 +13,7 @@
       "legacy": {
         "dispatch": "dispatch!",
         "early_exit": "early-exit",
+        "package_selectors": ["-V", "--version"],
         "switches": [
           "--shared",
           "--no-network",

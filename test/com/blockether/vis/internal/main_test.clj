@@ -3,6 +3,7 @@
             [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.compat.standalone-cli :as standalone-cli]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.commandline :as commandline]
             [com.blockether.vis.internal.config.core :as config]
@@ -27,6 +28,7 @@
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
+            [com.blockether.vis.internal.runtime.cli :as runtime-cli]
             [com.blockether.vis.internal.runtime.packages :as runtime-packages]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.extension.registry :as registry]
@@ -1827,6 +1829,58 @@
                    (butlast err))
                 err)
         (expect (not-any? #(re-find #"java\.|clojure\.lang" %) err) err))))
+
+(defdescribe
+  runtime-alias-selector-test
+  (it
+    "routes only the selected invocation forms to a package CLI"
+    (let [calls
+          (atom [])
+
+          descriptor
+          (atom {"cli" {"operation" "cli"}})
+
+          distribution
+          {"id" "toy"
+           "legacy" {"dispatch" "test"
+                     "switches" ["--shared"]
+                     "value_options" ["--env"]
+                     "package_selectors" ["--version"]}}]
+
+      (with-redefs [runtime-cli/alias
+                    (fn [_]
+                      distribution)
+
+                    paths/vis-home
+                    (constantly "")
+
+                    runtime-packages/discover!
+                    (constantly nil)
+
+                    runtime-packages/descriptor
+                    (fn [_]
+                      @descriptor)
+
+                    runtime-packages/cli!
+                    (fn [d args _out _err]
+                      (expect (= @descriptor d))
+                      (swap! calls conj [:package args])
+                      17)
+
+                    standalone-cli/entries
+                    {"test" (fn [args]
+                              (swap! calls conj [:legacy args])
+                              23)}]
+
+        (doseq [[expected route args]
+                [[17 :package ["--shared" "--env" "--version" "--env=K=V" "--version" "ignored"]]
+                 [23 :legacy ["--env" "--version"]] [23 :legacy ["--" "--version"]]
+                 [23 :legacy ["-c" "--version"]] [23 :legacy []]]]
+          (expect (= expected (runtime-cli/run! (cons "example" args))))
+          (expect (= [route args] (peek @calls))))
+        (reset! descriptor {"id" "toy"})
+        (expect (= 23 (runtime-cli/run! ["example" "--version"])))
+        (expect (= [:legacy ["--version"]] (peek @calls)))))))
 
 (defdescribe
   runtime-command-test

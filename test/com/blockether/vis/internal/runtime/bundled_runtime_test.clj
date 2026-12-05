@@ -2,12 +2,16 @@
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
+            [com.blockether.vis.compat.standalone-cli :as standalone-cli]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.runtime.cli :as cli]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.runtime-fixture :as fixture]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [lazytest.core :refer [defdescribe expect it]])
+  (:import [java.io ByteArrayOutputStream PrintStream]))
 
 (set! *warn-on-reflection* true)
 
@@ -61,6 +65,37 @@
     (try (runtime/eval-block! adapter environment "print(6 * 7)" {:timeout-ms 10000})
          (finally (runtime/close! adapter environment)))))
 
+(defn- check-cli-aliases!
+  [root id]
+  (doseq [[command alias]
+          (get (config/distribution-config) "runtime_cli_aliases")
+
+          :when (= id (get alias "id"))
+          selector
+          (get-in alias ["legacy" "package_selectors"])]
+
+    (let [out
+          (ByteArrayOutputStream.)
+
+          err
+          (ByteArrayOutputStream.)]
+
+      (with-redefs [paths/vis-home
+                    (constantly (str (io/file root "home")))
+
+                    standalone-cli/entries
+                    {}
+
+                    config/original-stdout
+                    (PrintStream. out)
+
+                    config/original-stderr
+                    (PrintStream. err)]
+
+        (expect (= 0 (cli/run! [command selector])))
+        (expect (pos? (.size out)))
+        (expect (zero? (.size err)))))))
+
 (defn- check-installed!
   [root id archive]
   (with-bindings {#'packages/*registry* (atom {})}
@@ -70,7 +105,8 @@
         (expect (= (fs/real-path (io/file store id version)) (:runtime-dir descriptor)))
         (expect (some #{"session"} (get descriptor "roles")))
         (expect (= {:stdout "42\n" :settled true}
-                   (select-keys (run-block! descriptor) [:stdout :settled :error])))))))
+                   (select-keys (run-block! descriptor) [:stdout :settled :error]))))
+      (check-cli-aliases! root id))))
 
 (defdescribe bundled-runtime-test
              (when-not (fs/windows?)
