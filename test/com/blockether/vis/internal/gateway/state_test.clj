@@ -10096,10 +10096,14 @@
                      (#'state/archive-terminal-turn! sid "live" {:status "completed"})
                      (expect (util/poll (util/deadline-ms 5)
                                         20
-                                        #(when (= :interrupted
-                                                  (:status (persistance/db-read-session-turn store
-                                                                                             sid
-                                                                                             tid)))
+                                        ;; The restore marks the turn, then drops its pending row.
+                                        #(when (and (= :interrupted
+                                                       (:status (persistance/db-read-session-turn
+                                                                  store
+                                                                  sid
+                                                                  tid)))
+                                                    (empty? (:turns (persistance/db-list-pending-turns
+                                                                      store))))
                                            (reduced true))))))
                  (expect (empty? @launched))
                  (expect (empty? (:turns (persistance/db-list-pending-turns store))))
