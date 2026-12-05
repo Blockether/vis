@@ -17,8 +17,12 @@
         }
       }
     },
-    "Extension role only": {
+    "Extension role only, with manual pages": {
       "value": {
+        "docs": {"pages": [
+          {"slug": "setup", "title": "Set up the runtime", "blurb": "Start a session.", "path": "docs/setup.md", "label": "Setup", "aliases": ["old-setup"]},
+          {"slug": "tools", "title": "Runtime tools", "blurb": "Run a tool.", "path": "reference/tools.md"}
+        ]},
         "descriptor_version": 1,
         "id": "example",
         "version": "1.0.0",
@@ -120,6 +124,26 @@
       "definition": "cli_grants",
       "rule": "enum",
       "value": {"cwd": "/var"}
+    },
+    "Manual path cannot leave the package": {
+      "definition": "doc_page",
+      "rule": "pattern",
+      "value": {"slug": "setup", "title": "Setup", "blurb": "Start a session.", "path": "docs/../setup.md"}
+    },
+    "Manual navigation is inline": {
+      "definition": "docs",
+      "rule": "type",
+      "value": "docs/site.json"
+    },
+    "Manual has at least one page": {
+      "definition": "docs",
+      "rule": "minItems",
+      "value": {"pages": []}
+    },
+    "Manual alias is a flat handle": {
+      "definition": "doc_page",
+      "rule": "pattern",
+      "value": {"slug": "setup", "title": "Setup", "blurb": "Start a session.", "path": "docs/setup.md", "aliases": ["runtime.toy.setup"]}
     },
     "A platform both overrides and disables its package tool": {
       "definition": "platform",

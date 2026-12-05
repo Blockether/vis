@@ -17,6 +17,9 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.docs.markdown :as md]
+            [com.blockether.vis.internal.docs.runtime-pages :as runtime-pages]
+            [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [com.blockether.vis.internal.util :as util]
@@ -199,7 +202,7 @@
    a rendering of the corpus — the docs site — keys that rendering on this, so
    `/reload` reaches the site as well as `doc`."
   []
-  @invalidation)
+  [@invalidation (filterv #(contains? % "docs") (packages/descriptors))])
 
 (defonce ^:private cached-records
   ;; `{:revision <r> :records [...]}`: the read TAGGED with the revision it belongs to.
@@ -237,7 +240,7 @@
   (swap! cache
          (fn [cur]
            (let [current (revision)]
-             (if (and (= started-at current) (or (nil? cur) (<= (:revision cur) started-at)))
+             (if (= started-at current)
                value
                cur))))
   nil)
@@ -374,6 +377,11 @@
                      :data {:source id :name (:name entry) :explain {:valid false :value entry}}})
           false)))
 
+(defn runtime-handle?
+  "The handle prefix reserved for installed manual pages."
+  [target]
+  (boolean (re-matches #"runtime\.[a-z][a-z0-9-]{0,39}\.[a-z][a-z0-9-]{0,62}" (normalize-name target))))
+
 (defn- whole-entries
   "The whole corpus, read from its plain ordered sources and deduplicated by name
    (first wins). Every entry travels WHOLE, in the one shape `:vis.doc/record`
@@ -383,7 +391,7 @@
   (into []
         (comp (mapcat (fn [[id entries-fn]]
                         (into []
-                              (filter #(usable-entry? id %))
+                              (filter #(and (not (runtime-handle? (:name %))) (usable-entry? id %)))
                               (try (entries-fn) (catch Throwable _ nil)))))
               (dedupe-by-name))
         @sources))
@@ -424,18 +432,49 @@
   [line]
   (some? (re-find #"^\s*(?:```|~~~)" line)))
 
+(defn- core-pages [entries]
+  (filterv #(= "doc" (:kind %)) entries))
+
+(defn- core-anchors [records]
+  (into {}
+        (map (fn [{:keys [name text]}]
+               (let [[_ toc] (md/anchors+toc (md/md->html text))]
+                 [name {:handle name :anchors (into #{} (map :id) toc)}])))
+        records))
+
+(defn- runtime-snapshot [[generation descriptors] records]
+  (runtime-pages/snapshot descriptors (delay (core-anchors records)) generation))
+
+(defn- page-record [{:keys [slug md]}]
+  {:name slug :kind "doc" :text md})
+
 (defn entries
-  "The corpus that `apropos` and `doc` read, in source order and deduplicated by
-   name (first wins)."
+  "The complete corpus in source order. Installed pages follow the core entries."
   []
-  (whole-entries))
+  (let [revision (revision)
+        entries (whole-entries)]
+    (into entries (map page-record) (:pages (runtime-snapshot revision (core-pages entries))))))
+
+(defn page-snapshot
+  "Return the records, runtime navigation, and aliases from a single registry snapshot."
+  [revision]
+  (let [records (core-pages (whole-entries))]
+    (assoc (runtime-snapshot revision records) :core records)))
 
 (defn pages
-  "Every documentation PAGE, in manifest order and whole — the
-   `doc` kind of the corpus. The docs site renders from THIS: one read, one
-   validation, one order, and no second reader of the same resources."
+  "Every documentation page, in order."
   []
-  (filterv #(= "doc" (:kind %)) (whole-entries)))
+  (let [{:keys [core pages]} (page-snapshot (revision))]
+    (into core (map page-record) pages)))
+
+(defn runtime-alias-entry
+  "Return the canonical page record for a unique flat alias. Ask after exact names."
+  [target]
+  (let [revision (revision)]
+    (when (seq (second revision))
+      (let [{:keys [aliases pages]} (runtime-snapshot revision (core-pages (manifest-records)))]
+        (when-let [slug (get aliases (normalize-name target))]
+          (some #(when (= slug (:slug %)) (page-record %)) pages))))))
 
 ;; Search — one regular expression over names and outlines
 

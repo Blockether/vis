@@ -344,6 +344,11 @@
 
 (def ^:dynamic ^:private *registry* (atom {}))
 
+(defn with-isolated-registry
+  "Call f with an empty registry. Do not change the process registry."
+  [f]
+  (binding [*registry* (atom {})] (f)))
+
 (defn- add-descriptor
   [registry {:strs [id version] :as verified}]
   (if-let [existing (get-in registry [id version])]

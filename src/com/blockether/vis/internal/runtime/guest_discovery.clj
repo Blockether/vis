@@ -83,66 +83,67 @@
                 shims)
 
         ordered-names
-        (distinct (concat names
-                          (sort (map str (clojure.core/keys docs)))
-                          (sort shim-names)
+        (distinct (concat (remove doc-corpus/runtime-handle?
+                                  (concat names (sort (map str (clojure.core/keys docs))) (sort shim-names)))
                           (map :name document-entries)))]
 
     (into
       []
       (map
         (fn [nm]
-          (let [document
-                (get documents nm)
+          (if (doc-corpus/runtime-handle? nm)
+            (get documents nm)
+            (let [document
+                  (get documents nm)
 
-                options-line
-                (or (not-empty (str (get keys nm))) (:params document))
+                  options-line
+                  (or (not-empty (str (get keys nm))) (:params document))
 
-                registered
-                (str (get docs nm ""))
+                  registered
+                  (str (get docs nm ""))
 
-                own
-                (if (seq registered) registered (str (:text document)))
+                  own
+                  (if (seq registered) registered (str (:text document)))
 
-                page
-                (str (get shim-pages nm ""))
+                  page
+                  (str (get shim-pages nm ""))
 
-                whole
-                (if (and (seq page) (not (str/includes? own page)))
-                  (str/join "\n\n" (remove str/blank? [own page]))
-                  own)
+                  whole
+                  (if (and (seq page) (not (str/includes? own page)))
+                    (str/join "\n\n" (remove str/blank? [own page]))
+                    own)
 
-                text
-                (cond (seq whole) whole
-                      ;; A door the generated apropos resources never saw
-                      ;; — an extension declares its own — keeps its NAME
-                      ;; searchable; `doc()` reads the live module.
-                      (contains? shim-names nm) unharvested-shim-page
-                      :else (str (get def-docs nm "")))
+                  text
+                  (cond (seq whole) whole
+                        ;; A door the generated apropos resources never saw
+                        ;; — an extension declares its own — keeps its NAME
+                        ;; searchable; `doc()` reads the live module.
+                        (contains? shim-names nm) unharvested-shim-page
+                        :else (str (get def-docs nm "")))
 
-                call
-                (or (not-empty (str (get calls nm)))
-                    (not-empty (str (:call document)))
-                    (when-let [sig (get sigs nm)]
-                      (str nm sig))
-                    (not-empty (str (get def-calls nm))))]
+                  call
+                  (or (not-empty (str (get calls nm)))
+                      (not-empty (str (:call document)))
+                      (when-let [sig (get sigs nm)]
+                        (str nm sig))
+                      (not-empty (str (get def-calls nm))))]
 
-            (cond-> {:name nm
-                     :text text
-                     :kind (or (get kinds nm)
-                               (:kind document)
-                               (when (contains? shim-names nm) "module")
-                               (if (and (str/blank? (str (get docs nm ""))) (nil? document))
-                                 "local"
-                                 "tool"))}
-              (seq (str call))
-              (assoc :call call)
+              (cond-> {:name nm
+                       :text text
+                       :kind (or (get kinds nm)
+                                 (:kind document)
+                                 (when (contains? shim-names nm) "module")
+                                 (if (and (str/blank? (str (get docs nm ""))) (nil? document))
+                                   "local"
+                                   "tool"))}
+                (seq (str call))
+                (assoc :call call)
 
-              (seq options-line)
-              (assoc :params options-line)
+                (seq options-line)
+                (assoc :params options-line)
 
-              (seq (str (get results nm)))
-              (assoc :result (str (get results nm)))))))
+                (seq (str (get results nm)))
+                (assoc :result (str (get results nm))))))))
       ordered-names)))
 
 (defn- apropos-visible
@@ -170,13 +171,17 @@
             listed (or (first (filter #(= (str target) (:name %)) es))
                        (first (filter #(= wanted (doc-corpus/normalize-name (:name %))) es)))
             ;; The resolver can supply an unlisted handle or the body of a prompt.
-            hit (or (when (or (nil? listed) (= "prompt" (str (:kind listed))))
+            hit (or (when (and (not (doc-corpus/runtime-handle? target))
+                                 (or (nil? listed) (= "prompt" (str (:kind listed)))))
                       (doc-corpus/resolve-entry (or (:name listed) target)))
-                    listed)]
+                    listed
+                    (when-not (doc-corpus/runtime-handle? target)
+                      (doc-corpus/runtime-alias-entry target)))]
 
         (if hit
           (let [page (doc-corpus/entry-text hit
-                                            (when (contains? (set (:names facts)) (str (:name hit)))
+                                            (when (and (not (doc-corpus/runtime-handle? (:name hit)))
+                                                        (contains? (set (:names facts)) (str (:name hit))))
                                               "callable"))]
             (cond
               (and (= "local" (str (:kind hit))) (str/blank? (str (:text hit))))

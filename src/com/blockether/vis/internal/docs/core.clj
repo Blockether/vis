@@ -69,81 +69,17 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.openapi :as openapi]
             [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.internal.docs.corpus :as doc-corpus])
-  (:import [org.commonmark.parser Parser]
-           [org.commonmark.renderer.html HtmlRenderer]
-           [org.commonmark.ext.gfm.tables TablesExtension]
-           [org.commonmark.ext.gfm.strikethrough StrikethroughExtension]))
+            [com.blockether.vis.internal.docs.corpus :as doc-corpus]
+            [com.blockether.vis.internal.docs.markdown :as md]
+            [com.blockether.vis.internal.docs.runtime-pages :as runtime-pages]))
 
 (set! *warn-on-reflection* true)
-
-;; commonmark markdown -> HTML
-
-(def ^:private extensions [(TablesExtension/create) (StrikethroughExtension/create)])
-
-(def ^:private ^Parser md-parser
-  (-> (Parser/builder)
-      (.extensions extensions)
-      (.build)))
-
-(def ^:private ^HtmlRenderer md-renderer
-  (-> (HtmlRenderer/builder)
-      (.extensions extensions)
-      (.build)))
-
-(defn md->html
-  ^String [^String md]
-  (.render ^HtmlRenderer md-renderer (.parse ^Parser md-parser md)))
 
 (defn- first-h1
   [^String md]
   (some->> (str/split-lines md)
            (some (fn [l]
                    (when (str/starts-with? l "# ") (str/trim (subs l 2)))))))
-
-(defn- strip-tags
-  ^String [^String s]
-  (-> s
-      (str/replace #"<[^>]+>" "")
-      (str/replace "&amp;" "&")
-      (str/replace "&lt;" "<")
-      (str/replace "&gt;" ">")
-      str/trim))
-
-(defn- slugify
-  [^String s]
-  (-> (strip-tags s)
-      str/lower-case
-      (str/replace #"[^a-z0-9]+" "-")
-      (str/replace #"^-+|-+$" "")))
-
-(defn- anchors+toc
-  "Inject id= on h2/h3 and return [html-with-ids toc] where toc is
-   [{:level 2|3 :id :text} …] — the right-rail 'on this page' index."
-  [^String html]
-  (let [toc
-        (atom [])
-
-        html'
-        (str/replace html
-                     #"<h([23])>(.*?)</h[23]>"
-                     (fn [[_ lvl inner]]
-                       (let [id (slugify inner)]
-                         (swap! toc conj {:level (parse-long lvl) :id id :text (strip-tags inner)})
-                         (str "<h"
-                              lvl
-                              " id=\""
-                              id
-                              "\">"
-                              "<a class=\"anchor\" href=\"#"
-                              id
-                              "\">"
-                              inner
-                              "</a></h"
-                              lvl
-                              ">"))))]
-
-    [html' @toc]))
 
  ;; explicit documentation records
 
@@ -181,13 +117,21 @@
                       {:type ::malformed-site :resource site-resource})))
     parsed))
 
+(declare ^:private moved-pages)
+
 (defn- collect*
-  []
+  [revision]
   (let [{:keys [site nav]}
         (site-file)
 
+        {records :core runtime :pages aliases :aliases}
+        (doc-corpus/page-snapshot revision)
+
+        aliases
+        (apply dissoc aliases (keys moved-pages))
+
         by-name
-        (into {} (map (juxt :name identity)) (doc-corpus/pages))
+        (into {} (map (juxt :name identity)) records)
 
         pages
         (into
@@ -210,7 +154,7 @@
                   (str (:text record))
 
                   [html toc]
-                  (anchors+toc (md->html md))]
+                  (md/anchors+toc (md/md->html md))]
 
               {:slug page
                :title (or title (first-h1 md) page)
@@ -226,7 +170,8 @@
     (when-let [unreachable (seq (remove (set (map :slug pages)) (keys by-name)))]
       (throw (ex-info "A documentation page the site never navigates to"
                       {:type ::unnavigated-page :pages (vec unreachable)})))
-    {:site site :pages pages}))
+    (cond-> {:site site :pages (into pages runtime)}
+      (seq aliases) (assoc :aliases aliases))))
 
 (defonce ^:private rendered
   ;; `{:revision <corpus revision> :site <collect*>}`. A distribution's documents cannot
@@ -236,34 +181,20 @@
   ;; is not current, so it is never served.
   (atom nil))
 
-(defn collect
-  "The whole site: every documentation record the corpus read, rendered to HTML
-   with anchors and a table of contents, pages in manifest order within their
-   sections. Rendered once per corpus revision: a page edited and re-read by
-   `/reload` shows on the next request instead of at the next restart."
-  []
-  (let [started-at (doc-corpus/revision)
-        cached @rendered]
-    (if (and cached (= started-at (:revision cached)))
+(defn- collect-at
+  [revision]
+  (let [cached @rendered]
+    (if (and (not runtime-pages/*strict?*) (= revision (:revision cached)))
       (:site cached)
-      (let [site
-            (collect*)
-
-            ;; A `/reload` that landed while this render ran already dropped the read the
-            ;; pages came from: serve this request, and let the tag keep the entry from
-            ;; being served under the new revision. A `swap!`, so a render that started
-            ;; later cannot be overwritten by one that started earlier.
-            entry
-            {:revision started-at :site site}]
-
-        (swap! rendered
-               (fn [cur]
-                 (let [current (doc-corpus/revision)]
-                   (if (and (= started-at current)
-                            (or (nil? cur) (<= (:revision cur) started-at)))
-                     entry
-                     cur))))
+      (let [site (collect* revision)]
+        (when-not runtime-pages/*strict?*
+          (swap! rendered #(if (= revision (doc-corpus/revision)) {:revision revision :site site} %)))
         site))))
+
+(defn collect
+  "Render the manual from one corpus revision."
+  []
+  (collect-at (doc-corpus/revision)))
 
 ;; theme (VIS palette) — enterprise docs layout
 
@@ -391,7 +322,7 @@
   ^String [^String html]
   (-> html
       (str/replace #"><" "> <")
-      strip-tags
+      md/strip-tags
       (str/replace #"\s+" " ")
       str/trim))
 
@@ -407,7 +338,7 @@
         marks
         (loop [acc []]
           (if-some [hit (re-find matcher)]
-            (recur (conj acc {:at (.start matcher) :id (hit 1) :heading (strip-tags (hit 2))}))
+            (recur (conj acc {:at (.start matcher) :id (hit 1) :heading (md/strip-tags (hit 2))}))
             acc))
 
         starts
@@ -450,33 +381,22 @@
   ;; the new revision's cache.
   (atom nil))
 
+(defn- site-search-json [site mode]
+  (json/write-json-str {"pages" (search-entries site mode)}))
+
 (defn- search-json
-  "The whole manual as one JSON document per serving `mode` — only the result hrefs
-   differ. Kept per corpus revision: the corpus cannot change under a running process, so
-   each mode is rendered once until `/reload` re-reads it."
+  "Cache the search index for one mode and corpus revision."
   [mode]
-  (let [revision
-        (doc-corpus/revision)
-
-        cached
-        @search-json-memo]
-
-    (if (and cached (= revision (:revision cached)) (contains? (:bodies cached) mode))
+  (let [revision (doc-corpus/revision)
+        cached @search-json-memo]
+    (if (and (= revision (:revision cached)) (contains? (:bodies cached) mode))
       (get-in cached [:bodies mode])
-      (let [body
-            (json/write-json-str {"pages" (search-entries (collect) mode)})]
-
+      (let [body (site-search-json (collect-at revision) mode)]
         (swap! search-json-memo
                (fn [cur]
-                 (cond (nil? cur) {:revision revision :bodies {mode body}}
-                       (and (= revision (:revision cur)) (= revision (doc-corpus/revision)))
-                       (assoc-in cur [:bodies mode] body)
-                       ;; An OLDER revision sits there and this build is the current one:
-                       ;; it replaces it. A newer revision is cached, so this one cannot
-                       ;; be served and lands nowhere.
-                       (and (>= revision (:revision cur)) (= revision (doc-corpus/revision)))
-                       {:revision revision :bodies {mode body}}
-                       :else cur)))
+                 (cond (not= revision (doc-corpus/revision)) cur
+                       (= revision (:revision cur)) (assoc-in cur [:bodies mode] body)
+                       :else {:revision revision :bodies {mode body}})))
         body))))
 
 (def ^:private prism-js (delay (slurp (io/resource "prism.min.js"))))
@@ -488,7 +408,7 @@
 
 (defn page-html
   "Full HTML document for one page. `mode` ∈ #{:static :live}."
-  [{:keys [site] :as site-data} {:keys [slug title blurb html toc] :as _page} mode]
+  [{:keys [site] :as site-data} {:keys [slug title blurb html toc runtime?]} mode]
   (let [home? (= slug "index")]
     (str
       "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
@@ -503,7 +423,7 @@
       (esc (:title site))
       "</title>"
       "<meta name=\"description\" content=\""
-      (esc blurb)
+      (cond-> (esc blurb) runtime? (str/replace "\"" "&quot;"))
       "\">"
       "<link rel=\"preload\" href=\""
       (asset mode "fonts/jetbrains-mono.woff2")
@@ -576,7 +496,7 @@
       (asset mode "blockether.png")
       "\" alt=\"Blockether\"></a>"
       "<span class=\"spacer\"></span>"
-      (when-let [r (:repo site)]
+      (when-let [r (when-not runtime? (:repo site))]
         (str "<a href=\"" (esc r) "\">Edit on GitHub ↗</a>"))
       "</div>"
       "</article></main>"
@@ -646,23 +566,36 @@
         (with-open [in (io/input-stream u)]
           (io/copy in f))))))
 
+(defn with-pinned
+  "Call f with only the verified packages in the flat directory from the stage command.
+   Fail if any of their manual pages are invalid. A nil directory selects no packages."
+  [directory f]
+  (runtime-pages/with-pinned directory f))
+
+(defn- write-site!
+  [out-dir {:keys [pages aliases] :as site-data}]
+  (when (empty? pages) (throw (ex-info "No manual pages found." {})))
+  (io/make-parents (io/file out-dir "x"))
+  (copy-assets! out-dir)
+  (spit (io/file out-dir "assets" "search.json") (site-search-json site-data :static))
+  ;; The public site has no gateway, so it publishes the gateway contract itself.
+  (spit (io/file out-dir "openapi.json") (wire/json-str (openapi/published-document)))
+  (doseq [{:keys [slug] :as page} pages]
+    (spit (io/file out-dir (str slug ".html")) (page-html site-data page :static)))
+  (let [home (or (first (filter #(= "index" (:slug %)) pages)) (first pages))]
+    (spit (io/file out-dir "index.html") (page-html site-data home :static)))
+  (cond-> {:out out-dir :pages (mapv :slug pages)}
+    (seq aliases) (assoc :aliases aliases)))
+
 (defn build-site!
-  "Render the docs and shared assets to a static bundle. :public? adds same-origin
-   Extension Center navigation; the catalog is not a document or part of live docs."
+  "Render a static bundle. Use with-pinned to include approved runtime packages
+   in a public build. The result gives aliases to the server for redirects."
   ([out-dir] (build-site! out-dir {}))
   ([out-dir {:keys [public?]}]
-   (let [{:keys [pages] :as site-data} (assoc (collect) :public? public?)]
-     (when (empty? pages) (throw (ex-info "no vis-docs pages found on classpath" {})))
-     (io/make-parents (io/file out-dir "x"))
-     (copy-assets! out-dir)
-     (spit (io/file out-dir "assets" "search.json") (search-json :static))
-     ;; The public site has no gateway, so it publishes the gateway contract itself.
-     (spit (io/file out-dir "openapi.json") (wire/json-str (openapi/published-document)))
-     (doseq [{:keys [slug] :as page} pages]
-       (spit (io/file out-dir (str slug ".html")) (page-html site-data page :static)))
-     (let [home (or (first (filter #(= "index" (:slug %)) pages)) (first pages))]
-       (spit (io/file out-dir "index.html") (page-html site-data home :static)))
-     {:out out-dir :pages (mapv :slug pages)})))
+   (let [build #(write-site! out-dir (assoc (collect) :public? public?))]
+     (if (and public? (not runtime-pages/*strict?*))
+       (with-pinned nil build)
+       (build)))))
 
 ;; live serving — Ring handler for the gateway `:gateway.slot/http-routes` slot.
 
@@ -715,32 +648,25 @@
   "Ring handler for the docs site. Returns nil for paths it does not own (so the
    gateway can fall through). Owns `/docs`, `/docs/<slug>`, `/docs/assets/**`."
   [{:keys [uri] :or {uri ""}}]
-  (let [{:keys [pages] :as site-data}
-        (collect)
+  (let [path (-> uri (str/replace #"^/docs/?" "") (str/replace #"/$" ""))
+        target (str/replace path #"\.(?:md|html)$" "")]
+    (cond
+      (= path "assets/search.json")
+      {:status 200
+       :headers {"content-type" "application/json; charset=utf-8" "cache-control" "no-store"}
+       :body (search-json :live)}
 
-        path
-        (-> uri
-            (str/replace #"^/docs/?" "")
-            (str/replace #"/$" ""))
+      (str/starts-with? path "assets/")
+      (asset-response (subs path (count "assets/")))
 
-        moved
-        (moved-pages (str/replace path #"\.(?:md|html)$" ""))]
-
-    (cond (= path "assets/search.json") {:status 200
-                                         :headers {"content-type" "application/json; charset=utf-8"
-                                                   "cache-control" "no-store"}
-                                         :body (search-json :live)}
-          (str/starts-with? path "assets/") (asset-response (subs path (count "assets/")))
-          moved {:status 301 :headers {"location" moved} :body ""}
-          (or (= path "") (= path "index"))
-          (ok-html (page-html site-data
-                              (or (first (filter #(= "index" (:slug %)) pages)) (first pages))
-                              :live))
-          :else (or (when-let [page (first (filter #(= path (:slug %)) pages))]
-                      (ok-html (page-html site-data page :live)))
-                    ;; Tolerate literal `<slug>.md` deep links (old bookmarks, raw
-                    ;; markdown cross-links) — permanent-redirect to the slug route.
-                    (when (str/ends-with? path ".md")
-                      (let [slug (str/replace path #"\.md$" "")]
-                        (when (some #(= slug (:slug %)) pages)
-                          {:status 301 :headers {"location" (str "/docs/" slug)} :body ""})))))))
+      :else
+      (let [{:keys [pages aliases] :as site-data} (collect)
+            by-slug (into {} (map (juxt :slug identity)) pages)
+            alias (get aliases target)
+            redirect (or (moved-pages target)
+                         (when (and (str/ends-with? path ".md") (contains? by-slug target)) (href :live target))
+                         (when alias (href :live alias)))
+            page (get by-slug (if (= "" path) "index" path))]
+        (cond
+          redirect {:status 301 :headers {"location" redirect} :body ""}
+          page (ok-html (page-html site-data page :live)))))))

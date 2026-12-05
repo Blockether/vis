@@ -293,11 +293,11 @@ Whole skill body."}
 (defdescribe
   revision-test
   "`revision` is the freshness token the docs site keys its one render on."
-  (it "moves only when the corpus is told that its sources changed"
+  (it "changes on reload and stays stable between reads"
       (let [before (dc/revision)]
         (expect (= before (dc/revision)))
         (dc/forget-records!)
-        (expect (= (inc before) (dc/revision))))))
+        (expect (not= before (dc/revision))))))
 
 (defdescribe index-text-test
              "`doc()` is CURATED: a hand-ordered short list that names where the rest is."
