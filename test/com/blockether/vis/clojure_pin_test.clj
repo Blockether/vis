@@ -10,7 +10,6 @@
    ever appears on somebody else's machine."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defn- clojure-pin
@@ -24,9 +23,7 @@
   (into ["deps.edn"]
         (sort (into []
                     (comp (filter #(= "deps.edn" (.getName ^java.io.File %)))
-                          (map #(.getPath ^java.io.File %))
-                          ;; Scenario fixtures under e2e are throwaway projects, not modules.
-                          (remove #(str/includes? % "/e2e/")))
+                          (map #(.getPath ^java.io.File %)))
                     (mapcat #(file-seq (io/file %)) ["extensions" "packages"])))))
 
 (defdescribe clojure-pin-test

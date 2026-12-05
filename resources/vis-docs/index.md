@@ -54,10 +54,8 @@ Then run the same tasks again.
 
 [![Build tools for your project, run real tasks, measure the results, and inspect the failures. Then improve the tools and the checks, and run the same tasks again.](assets/diagrams/improvement-loop.svg)](assets/diagrams/improvement-loop.svg)
 
-Vis has a part for each step of the loop:
+Use these Vis features as you improve and run your tools:
 
-- **Measure.** [Evaluations](evals.md) run the same tasks before and after a change, score the
-  results, and [compare the two runs](evals.md#compare-two-runs).
 - **Build.** [Extensions](extending.md) turn work that you repeat into tested Python tools.
 - **Watch.** A [live view](live-views.md) shows a long operation, such as a CI run or a build, in
   one place while the agent waits. It shows progress, tables, logs, and controls. You build forms

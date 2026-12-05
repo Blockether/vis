@@ -69,4 +69,3 @@ Run each project's tools from its own directory.
 - TUI reflection -> `clojure -T:build check` in `apps/vis-tui`; the TUI native build also fails on it.
 - Coverage -> `bin/check-coverage engine|sdk`; the CI minimum needs the full suite.
 - Companion Android Gradle -> stock JDK 21.
-- `harbor run --path e2e` -> paid model calls; only for editing tools and workflows.

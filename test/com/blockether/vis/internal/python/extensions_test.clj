@@ -11596,10 +11596,9 @@ ext.tool(fsdoor_probe, tag='mutation')
     "deduplicates and bounds discovery without truncating callable metadata or results"
     (with-fresh-loaded
       {"schema_probe.py"
-       (slurp
-         "e2e/extension-schema-discovery/environment/workspace/.vis/extensions/schema_probe.py")}
+       (slurp "test/resources/extensions/schema_probe.py")}
       (fn [result {:keys [ext-dir]}]
-        ;; The eval harness makes .vis/calls next to .vis/extensions; the mock records there.
+        ;; The mock writes its calls to .vis/calls.
         (.mkdirs (io/file (.getParentFile ^java.io.File ext-dir) "calls"))
         (expect (= 1 (:loaded result)) (pr-str (pyx/load-failures)))
         (let [ext
@@ -11971,7 +11970,7 @@ def catalog_probe(names: list[str], signature: str):
   [f]
   (with-loaded
     {"watchdog_probe.py"
-     (slurp "e2e/extension-watchdog/environment/workspace/.vis/extensions/watchdog_probe.py")}
+     (slurp "test/resources/extensions/watchdog_probe.py")}
     (fn [loaded _]
       (expect (zero? (:failed loaded)) (pr-str (pyx/load-failures)))
       (let [sandbox-root

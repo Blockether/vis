@@ -41,7 +41,6 @@
     [com.blockether.vis.internal.gateway.server.transport.sse :as sse]
     [com.blockether.vis.internal.gateway.server.council :as council-api]
     [com.blockether.vis.internal.gateway.server.automations :as automations-api]
-    [com.blockether.vis.internal.gateway.server.evals :as evals-api]
     [com.blockether.vis.internal.automation.core :as automation]
     [com.blockether.vis.internal.automation.runner :as automation-runner]
     [com.blockether.vis.internal.loop :as lp]
@@ -1970,7 +1969,7 @@
 (def ^:private route-handlers
   "Every handler map the built-in router binds. Each operation in
    [[gateway-contract/route-table]] belongs to exactly one of them."
-  [server-handlers council-api/handlers automations-api/handlers evals-api/handlers
+  [server-handlers council-api/handlers automations-api/handlers
    decisions-api/handlers devices-api/handlers fs-api/handlers mcp-api/handlers
    projects-api/handlers providers-api/handlers proxy-api/handlers sessions-api/handlers
    sdk-api/handlers sdk-fs-api/handlers settings-api/handlers speech-api/handlers voice-api/handlers tasks-api/handlers transcripts-api/handlers

@@ -36,7 +36,7 @@ export const SESSION_EXPORT_FORMATS: readonly {
     id: 'atif',
     extension: 'json',
     title: 'ATIF (.json)',
-    hint: 'A trajectory that Vis and Harbor read',
+    hint: 'A trajectory that Vis can import',
     mediaType: 'application/json',
     noun: 'ATIF file',
   },

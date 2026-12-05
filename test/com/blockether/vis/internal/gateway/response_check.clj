@@ -107,7 +107,6 @@
    [:post "/v1/automations/:automation-id/run"] "needs a saved automation and an engine run"
    [:post "/v1/devices"] "needs the push relay and a paired device"
    [:post "/v1/devices/actions/test"] "needs the push relay and a paired device"
-   [:post "/v1/evals/leaderboard"] "needs eval results from model runs"
    [:post "/v1/extensions/reload"] "needs a loaded extension set and an engine reload"
    [:post "/v1/mcp/servers"] "needs a running MCP server process"
    [:post "/v1/mcp/servers/:name/actions/kill"] "needs a running MCP server process"

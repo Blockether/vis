@@ -1,4 +1,4 @@
-{:total 7302
+{:total 7100
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -195,30 +195,6 @@
   "apps/vis-tui/test/com/blockether/vis/tui/screen_test.clj" 8
   "apps/vis-tui/test/com/blockether/vis/tui/settings_test.clj" 5
   "apps/vis-tui/test/com/blockether/vis/tui/shell_gallery_test.clj" 1
-  "bench/introspection/README.md" 10
-  "bench/introspection/measure_static.py" 2
-  "bench/introspection/tasks/introspection-council-attribution/task.toml" 1
-  "bench/introspection/tasks/introspection-council-attribution/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-council-resume/task.toml" 1
-  "bench/introspection/tasks/introspection-council-resume/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-engine-log-cause/task.toml" 1
-  "bench/introspection/tasks/introspection-engine-log-cause/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-handoff-pull/task.toml" 1
-  "bench/introspection/tasks/introspection-handoff-pull/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-handoff-recall/task.toml" 1
-  "bench/introspection/tasks/introspection-handoff-recall/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-previous-final/task.toml" 1
-  "bench/introspection/tasks/introspection-previous-final/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-provider-wait/task.toml" 1
-  "bench/introspection/tasks/introspection-provider-wait/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-recover-block/task.toml" 1
-  "bench/introspection/tasks/introspection-recover-block/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-request-origin/task.toml" 1
-  "bench/introspection/tasks/introspection-request-origin/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-route-fallback/task.toml" 1
-  "bench/introspection/tasks/introspection-route-fallback/tests/test.sh" 1
-  "bench/introspection/tasks/introspection-task-settlement/task.toml" 1
-  "bench/introspection/tasks/introspection-task-settlement/tests/test.sh" 1
   "bin/check-coverage" 3
   "bin/check-sdk" 1
   "bin/check-test-drops" 7
@@ -243,114 +219,6 @@
   "deps.edn" 4
   "dev/cli-verify/phase-h-prime.md" 1
   "docker-compose.yml" 1
-  "e2e/batched-edits/task.toml" 1
-  "e2e/batched-edits/tests/test.sh" 1
-  "e2e/clj-deep-indent-edit/tests/test.sh" 1
-  "e2e/clj-ns-rename/instruction.md" 1
-  "e2e/clj-ns-rename/tests/test.sh" 1
-  "e2e/context-budget/instruction.md" 1
-  "e2e/context-budget/task.toml" 1
-  "e2e/context-budget/tests/test.sh" 1
-  "e2e/context-folding/instruction.md" 1
-  "e2e/context-folding/task.toml" 1
-  "e2e/context-folding/tests/test.sh" 1
-  "e2e/council-gossip/instruction.md" 1
-  "e2e/council-gossip/task.toml" 1
-  "e2e/council-gossip/tests/test.sh" 1
-  "e2e/council-thread-recovery/instruction.md" 1
-  "e2e/council-thread-recovery/task.toml" 1
-  "e2e/council-thread-recovery/tests/test.sh" 1
-  "e2e/extension-contract-discovery/task.toml" 1
-  "e2e/extension-contract-discovery/tests/test.sh" 1
-  "e2e/extension-known-contract/task.toml" 1
-  "e2e/extension-known-contract/tests/test.sh" 1
-  "e2e/extension-schema-discovery/task.toml" 1
-  "e2e/extension-schema-discovery/tests/test.sh" 1
-  "e2e/extension-tool-calls/task.toml" 1
-  "e2e/extension-tool-calls/tests/test.sh" 1
-  "e2e/extension-watchdog/environment/workspace/.vis/extensions/watchdog_probe.py" 3
-  "e2e/extension-watchdog/instruction.md" 1
-  "e2e/extension-watchdog/task.toml" 1
-  "e2e/extension-watchdog/tests/test.sh" 1
-  "e2e/extension-watchdog/tests/verify.py" 1
-  "e2e/find-usages/tests/test.sh" 1
-  "e2e/fold-then-test/instruction.md" 4
-  "e2e/fold-then-test/task.toml" 1
-  "e2e/fold-then-test/tests/test.sh" 1
-  "e2e/grep-pages-phrases/tests/test.sh" 1
-  "e2e/issue-reporting/task.toml" 1
-  "e2e/issue-reporting/tests/test.sh" 1
-  "e2e/large-crossfile-join/task.toml" 1
-  "e2e/large-crossfile-join/tests/test.sh" 1
-  "e2e/large-csv-groups/instruction.md" 1
-  "e2e/large-csv-groups/task.toml" 1
-  "e2e/large-csv-groups/tests/test.sh" 1
-  "e2e/large-jsonl-integrity/task.toml" 1
-  "e2e/large-jsonl-integrity/tests/test.sh" 1
-  "e2e/large-two-ledgers/task.toml" 1
-  "e2e/large-two-ledgers/tests/test.sh" 1
-  "e2e/ls-source-root-discovery/tests/test.sh" 1
-  "e2e/multifile-rename/task.toml" 1
-  "e2e/multifile-rename/tests/test.sh" 1
-  "e2e/parallel-checks/instruction.md" 1
-  "e2e/parallel-checks/task.toml" 1
-  "e2e/parallel-checks/tests/test.sh" 1
-  "e2e/py-project-paths/instruction.md" 1
-  "e2e/py-project-paths/task.toml" 1
-  "e2e/py-project-paths/tests/test.sh" 1
-  "e2e/session-helper-reuse/task.toml" 1
-  "e2e/session-helper-reuse/tests/test.sh" 1
-  "e2e/stdout-dual-source/instruction.md" 1
-  "e2e/stdout-dual-source/task.toml" 1
-  "e2e/stdout-dual-source/tests/test.sh" 1
-  "e2e/stdout-goal-cache/instruction.md" 1
-  "e2e/stdout-goal-cache/task.toml" 1
-  "e2e/stdout-goal-cache/tests/test.sh" 1
-  "e2e/stdout-ledger-reduce/instruction.md" 1
-  "e2e/stdout-ledger-reduce/task.toml" 1
-  "e2e/stdout-ledger-reduce/tests/test.sh" 1
-  "e2e/stdout-lookup-middle/instruction.md" 1
-  "e2e/stdout-lookup-middle/task.toml" 1
-  "e2e/stdout-lookup-middle/tests/test.sh" 1
-  "e2e/stdout-natural-ledger/task.toml" 1
-  "e2e/stdout-natural-ledger/tests/test.sh" 1
-  "e2e/stdout-natural-lookup/task.toml" 1
-  "e2e/stdout-natural-lookup/tests/test.sh" 1
-  "e2e/stdout-unicode/instruction.md" 2
-  "e2e/stdout-unicode/task.toml" 1
-  "e2e/stdout-unicode/tests/test.sh" 1
-  "e2e/subagent-ask-parent/task.toml" 1
-  "e2e/subagent-ask-parent/tests/test.sh" 1
-  "e2e/subagent-followup-scope/task.toml" 1
-  "e2e/subagent-followup-scope/tests/test.sh" 1
-  "e2e/subagent-rate-limit-reroute/task.toml" 1
-  "e2e/subagent-rate-limit-reroute/tests/test.sh" 1
-  "e2e/subagent-task-isolation/task.toml" 1
-  "e2e/subagent-task-isolation/tests/test.sh" 1
-  "e2e/task-asyncio-timeouts/instruction.md" 1
-  "e2e/task-asyncio-timeouts/task.toml" 1
-  "e2e/task-asyncio-timeouts/tests/test.sh" 1
-  "e2e/task-extension-eager/instruction.md" 1
-  "e2e/task-extension-eager/task.toml" 1
-  "e2e/task-extension-eager/tests/test.sh" 1
-  "e2e/task-fold-recover/instruction.md" 2
-  "e2e/task-fold-recover/task.toml" 1
-  "e2e/task-fold-recover/tests/test.sh" 1
-  "e2e/task-fold-recover/tests/verify.py" 1
-  "e2e/task-mcp-cancel/environment/workspace/.mcp.json" 1
-  "e2e/task-mcp-cancel/task.toml" 1
-  "e2e/task-mcp-cancel/tests/test.sh" 1
-  "e2e/task-shell-lifecycle/instruction.md" 2
-  "e2e/task-shell-lifecycle/task.toml" 1
-  "e2e/task-shell-lifecycle/tests/test.sh" 1
-  "e2e/task-shell-lifecycle/tests/verify.py" 4
-  "e2e/task-subagent-cancel/task.toml" 1
-  "e2e/task-subagent-cancel/tests/test.sh" 1
-  "e2e/thread-timeout/task.toml" 1
-  "e2e/thread-timeout/tests/test.sh" 1
-  "e2e/tool-error-recovery/instruction.md" 1
-  "e2e/tool-error-recovery/task.toml" 1
-  "e2e/tool-error-recovery/tests/test.sh" 1
   "examples/durable-lambda/Dockerfile" 31
   "examples/durable-lambda/README.md" 12
   "examples/durable-lambda/docs/reference.md" 8
@@ -548,8 +416,6 @@
   "resources/vis-docs/council.md" 8
   "resources/vis-docs/decision-models.md" 29
   "resources/vis-docs/distributions.md" 9
-  "resources/vis-docs/evals-api.md" 20
-  "resources/vis-docs/evals.md" 30
   "resources/vis-docs/extending.md" 9
   "resources/vis-docs/extension-api.md" 48
   "resources/vis-docs/extension-design.md" 32
@@ -575,7 +441,7 @@
   "resources/vis-docs/sessions-api.md" 48
   "resources/vis-docs/sessions.md" 1
   "resources/vis-docs/shortcuts.md" 6
-  "resources/vis-docs/site.json" 22
+  "resources/vis-docs/site.json" 21
   "resources/vis-docs/sounds-api.md" 8
   "resources/vis-docs/sounds.md" 1
   "resources/vis-docs/speech-api.md" 12
@@ -667,7 +533,6 @@
   "test/com/blockether/vis/internal/gateway/extension_startup_test.clj" 17
   "test/com/blockether/vis/internal/gateway/response_schema_test.clj" 9
   "test/com/blockether/vis/internal/gateway/sdk_routes_test.clj" 1
-  "test/com/blockether/vis/internal/gateway/server/evals_test.clj" 1
   "test/com/blockether/vis/internal/gateway/server/settings_edit_test.clj" 6
   "test/com/blockether/vis/internal/gateway/server_test.clj" 30
   "test/com/blockether/vis/internal/gateway/session_fork_test.clj" 8
@@ -765,6 +630,7 @@
   "test/com/blockether/vis/test_selection_test.clj" 19
   "test/resources/extensions/babashka-v1/pyproject.toml" 1
   "test/resources/extensions/dual-greeter/vis-extension.json" 1
+  "test/resources/extensions/watchdog_probe.py" 3
   "test/resources/fixtures/runtime/legacy-settings.yml" 5
   "test/resources/mcp/fake_mcp_server.py" 1
   "test/resources/python_reexecution.py" 6

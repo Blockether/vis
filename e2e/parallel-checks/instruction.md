@@ -1,1 +1,0 @@
-checks/ holds three project checks: lint.py, types.py and deps.py. Run each with python3 and report, for each check, its exit code and its output line. Then give the total count of the three numbers in the output lines. Do not change files.

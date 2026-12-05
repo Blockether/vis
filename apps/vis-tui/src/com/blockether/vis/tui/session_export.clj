@@ -18,7 +18,7 @@
     :label "ATIF (.json)"
     :ext "json"
     :key \a
-    :description "A trajectory that Vis and Harbor read"}
+    :description "A trajectory that Vis can import"}
    {:id :snapshot
     :label "Snapshot"
     :ext "vissnap"

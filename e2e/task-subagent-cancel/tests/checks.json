@@ -1,9 +1,0 @@
-{
-  "want_answer": [
-    "subagent-task-ok"
-  ],
-  "verify": "verify.py",
-  "forbid_tools": [
-    "bash"
-  ]
-}
