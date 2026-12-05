@@ -115,6 +115,9 @@
           (slurp (io/resource (str "vis-session-package/" name)) :encoding "UTF-8")
           :encoding
           "UTF-8"))
+  (when-let [dependencies (io/resource "vis-session-package/vis_extension_dependencies.py")]
+    (with-open [in (io/input-stream dependencies)]
+      (io/copy in (io/file root "vis_extension_dependencies.py"))))
   (doseq [path (str/split-lines (slurp (io/resource "vis-session-package/sdk-files.txt")))]
     (let [target (io/file root path)]
       (io/make-parents target)
