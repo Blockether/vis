@@ -10,7 +10,7 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
-            [com.blockether.vis.internal.python.project :as pyproj]))
+            [com.blockether.vis.compat.standalone-project :as pyproj]))
 
 (def ^:private path-separator-pattern
   (re-pattern (java.util.regex.Pattern/quote java.io.File/pathSeparator)))

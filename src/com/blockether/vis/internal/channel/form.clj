@@ -16,7 +16,6 @@
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.config.toggles :as toggles]
-            [com.blockether.vis.internal.python.format :as pyfmt]
             [com.blockether.vis.internal.util :as util]))
 
 (def ^:private display-fields
@@ -439,13 +438,24 @@
                   (catch Throwable _ nil))]
     (when body {:op op :body body :collapsible? true})))
 
+(defonce ^:private legacy-source-formatter (atom nil))
+
+(defn install-legacy-source-formatter!
+  "Set the formatter for old rows that have no block language."
+  [format-source]
+  (reset! legacy-source-formatter format-source))
+
 (defn with-display
   "Format old source rows that did not have a language. New rows carry their own display fields."
   [{:keys [block-kind display-code display-language code] :as form}]
-  (cond-> form
-    (and (nil? block-kind) (str/blank? display-language)
-         (str/blank? display-code) (not (str/blank? code)))
-    (assoc :display-code (pyfmt/beautify-python code))))
+  (if-let [format-source @legacy-source-formatter]
+    (cond-> form
+      (and (nil? block-kind)
+           (str/blank? display-language)
+           (str/blank? display-code)
+           (not (str/blank? code)))
+      (assoc :display-code (format-source code)))
+    form))
 
 (defn ->display
   "Project canonical display fields from a source map, dropping nils."

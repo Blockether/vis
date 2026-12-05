@@ -1,21 +1,7 @@
-(ns com.blockether.vis.internal.python.test-runner
-  "Runs an extension author's Python tests (`test_*.py` / `*_test.py`) through
-   real `pytest`, each in its own TRUSTED Python worker session
-   (same trust level as the extension it covers). Tests import the extension's
-   own package through the SAME `sys.path` sugar the loader gives `extension.py`,
-   so an author ships real Python tests next to the code and runs them with the
-   project's own tooling. The pytest collector emits structured records, and
-   the test host refuses session live views so a test cannot publish artifacts.
-
-   Split out of `python-extensions` (which owns loading/registration) so the
-   runner is a single, testable responsibility. It depends on that namespace's
-   trusted-context builder; the reverse `/test` wiring is resolved lazily there
-   to avoid a require cycle.
-
-   The source of truth for the outcome is the collector's PER-TEST record list
-   (nodeid, outcome, message). Counts and pass/fail are DERIVED from those
-   records on the host side — never a separate tally that could drift, and
-   never scraped from stdout."
+(ns com.blockether.vis.compat.extension-tests
+  "Run tests for a compiled extension with pytest in an isolated trusted worker.
+   Use the same import roots as the extension loader. Test results come from the
+   collection of per-test records. The test host does not publish live views."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -23,7 +9,7 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as pyx]
             [com.blockether.vis.internal.python.worker :as pyext]
-            [com.blockether.vis.internal.python.runtime :as python-runtime])
+            [com.blockether.vis.internal.python.runtime :as runtime])
   (:import [java.io File]))
 
 (set! *warn-on-reflection* true)
@@ -57,7 +43,7 @@
   (try (pyext/exec! test-worker-key session "import pytest")
        nil
        (catch Throwable _
-         (let [{:keys [exit out]} (python-runtime/pip-install! ["pytest"])]
+         (let [{:keys [exit out]} (runtime/pip-install! ["pytest"])]
            (if (zero? (long (or exit 1)))
              (try (pyext/exec! test-worker-key
                                session
@@ -314,7 +300,7 @@
                          (finally (pyext/stop-worker! test-worker-key)
                                   (pyext/forget-policy! test-worker-key))))))))
 
-(defn test-python-extensions!
+(defn run-extension-tests!
   "Discover and run every Python test (`test_*.py` / `*_test.py`) across the
    extension dirs (default: `~/.vis/extensions` and `<cwd>/.vis/extensions`),
    each in its own TRUSTED session driving real `pytest`, which the sandbox
@@ -331,7 +317,7 @@
    `:sys-path` adds extra import roots (the project's own declared `src` layout)
    below each test's own dirs, so a test that imports the package under test
    resolves it the way the project's packaging metadata says it should."
-  ([] (test-python-extensions! nil))
+  ([] (run-extension-tests! nil))
   ([{:keys [dirs sys-path]}]
    (let [dirs
          (or dirs (pyx/default-extension-dirs))
@@ -375,7 +361,7 @@
        first))
 
 (defn ^:no-doc render-test-report
-  "Render a `test-python-extensions!` result into a human-readable report: a
+  "Render a `run-extension-tests!` result into a human-readable report: a
    one-line summary (`✓/✗ N file(s): P passed, F failed, …`), then per FILE a
    `✓/✗ <file>` line, then per TEST a `✓/✗/s <nodeid>` line (failures carry the
    first line of the assertion detail). Pure — the renderer for `/test`."
@@ -433,7 +419,7 @@
   "Run every Python extension test and return `{:result <map> :report <string>}`
    for the `/test` slash command."
   [opts]
-  (let [result (test-python-extensions! opts)]
+  (let [result (run-extension-tests! opts)]
     {:result result :report (render-test-report result)}))
 
 (defn ^:no-doc test-slash

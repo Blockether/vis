@@ -13,7 +13,7 @@
             [com.blockether.vis.internal.runtime.process :as process]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
-            [com.blockether.vis.internal.runtime.python-surface :as python-surface]
+            [com.blockether.vis.direct-surface :as direct-surface]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [defdescribe expect it]]))
@@ -592,7 +592,7 @@
              (it "calls no removed sandbox tool in its examples"
                  ;; f82c39273 removed `run` but the gather example kept `gather(run(x), run(y))`,
                  ;; so a model that copied it got NameError: name 'run' is not defined.
-                 (let [text (python-surface/core-section true)]
+                 (let [text (direct-surface/core-section true)]
                    (doseq [removed ["run(" "shell(" "cat(" "patch("]]
                      (expect (not (re-find (re-pattern (str "(?<![\\w.])" (java.util.regex.Pattern/quote removed)))
                                            text))

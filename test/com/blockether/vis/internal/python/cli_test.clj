@@ -9,8 +9,8 @@
   (:require [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.compat.standalone-cli]
-            [com.blockether.vis.internal.python.project]
-            [com.blockether.vis.internal.python.test-runner]
+            [com.blockether.vis.compat.standalone-project]
+            [com.blockether.vis.compat.extension-tests]
             [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
 
@@ -54,7 +54,7 @@
 (def ^:private ensure-pytest!
   "Install the real `pytest` for the sandbox once, so a `-m pytest` case runs on a
    machine that has never had it."
-  #'com.blockether.vis.internal.python.test-runner/ensure-pytest!)
+  #'com.blockether.vis.compat.extension-tests/ensure-pytest!)
 
 (defn- scratch-dir!
   "A throwaway directory INSIDE the process's working directory, which is exactly
@@ -405,7 +405,7 @@
              (expect (re-find #"1 passed" out) out))
            (finally (env/dispose-python-context! ctx) (delete-tree! dir))))))
 
-(def ^:private python-project-import-roots com.blockether.vis.internal.python.project/import-roots)
+(def ^:private python-project-import-roots com.blockether.vis.compat.standalone-project/import-roots)
 
 (defn- write-project!
   "Materialise a throwaway project: `pyproject.toml` plus the `dirs` that its

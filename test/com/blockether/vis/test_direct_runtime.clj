@@ -7,9 +7,9 @@
             [com.blockether.vis.test-direct-execution :as exec]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as extensions]
-            [com.blockether.vis.internal.python.format :as fmt]
+            [com.blockether.vis.compat.legacy-display :as fmt]
             [com.blockether.vis.internal.python.runtime :as package]
-            [com.blockether.vis.internal.runtime.python-surface :as surface]
+            [com.blockether.vis.direct-surface :as surface]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.workspace.core :as workspace]))
@@ -90,7 +90,7 @@
       (cancel! [_ context stop-awaited?] (env/interrupt-guest! context stop-awaited?))
       (check-source [_ environment source]
         (exec/literal-code-block-error (env/python-context environment) source))
-      (format-source [_ source] (fmt/beautify-python source))
+      (format-source [_ source] (fmt/format-source source))
       (snapshot [_] env/snapshot-format)
       (capture [_ context] (checkpoint/capture-snapshot context nil))
       (restore! [_ context sid] (checkpoint/restore-session-defs! context sid))

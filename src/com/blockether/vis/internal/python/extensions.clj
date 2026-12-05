@@ -2660,7 +2660,7 @@
        links `current` to a version directory; inactive versions are never scanned.
        The package's own modules import via `load-file!`, never as separate entries.
    Test modules (`test_*.py` / `*_test.py`) are skipped — they are run by
-   `test-python-extensions!`, not loaded. `entries` (glob matches, #399) come after
+   the test runner, not loaded. `entries` (glob matches, #399) come after
    the dirs. Deduped on canonical path."
   ([dirs] (scan dirs nil))
   ([dirs entries]
@@ -5268,9 +5268,7 @@ __import__('vis_sdk').load()
 (defonce ^:private test-slash-fn (atom nil))
 
 (defn install-test-slash!
-  "Install the `/test` slash handler. It lives in `python.test-runner`, which
-   requires this namespace for its trusted-context builder, so the process
-   wiring installs it."
+  "Set the `/test` slash handler from the process wiring."
   [f]
   (reset! test-slash-fn f)
   nil)

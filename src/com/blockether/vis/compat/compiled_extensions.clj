@@ -1,9 +1,13 @@
 (ns com.blockether.vis.compat.compiled-extensions
   "Maintenance bridge for compiled extensions. N5s removes this bridge."
-  (:require [com.blockether.vis.internal.python.env :as env]
+  (:require [com.blockether.vis.compat.guest-names :as guest-names]
+            [com.blockether.vis.compat.legacy-display :as legacy-display]
+            [com.blockether.vis.internal.channel.form :as form]
+            [com.blockether.vis.internal.foundation.mcp.core :as mcp]
+            [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as extensions]
             [com.blockether.vis.internal.python.host :as host]
-            [com.blockether.vis.internal.python.test-runner :as test-runner]
+            [com.blockether.vis.compat.extension-tests :as test-runner]
             [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.loop.environment :as environment]))
@@ -11,6 +15,8 @@
 (defn install-maintenance!
   "Bind maintenance services for the compiled extension catalog."
   []
+  (form/install-legacy-source-formatter! #'legacy-display/format-source)
+  (mcp/install-reserved-server-names! guest-names/words)
   (maintenance/install! {:evals #'extensions/evals-call
                          :load-catalog #'extensions/ensure-python-extensions-loaded!
                          :loaded #'extensions/loaded-python-extensions

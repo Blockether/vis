@@ -1,17 +1,7 @@
-(ns com.blockether.vis.internal.python.project
-  "What a Python project DECLARES about its own layout: import roots (the `src`
-   layout every packaging backend spells differently) and pytest's `testpaths`.
-
-   The metadata is parsed by PYTHON'S OWN parsers inside a Python session --
-   `tomllib` for `pyproject.toml`, `configparser` for `setup.cfg` / `pytest.ini`
-   / `tox.ini` -- never a regex over the file text. The Python side
-   (`resources/vis-python/project_config.py`) returns RAW declared strings;
-   everything host-shaped (`~` expansion, resolution against the project dir,
-   existence, canonicalisation, dedup, `runtime_settings.python.source_paths` config) lives here.
-
-   Inference is purely declarative: a project without such metadata gets
-   nothing inferred, and `runtime_settings.python.source_paths` is how a user says it outright.
-   Every failure degrades to nothing rather than breaking the caller."
+(ns com.blockether.vis.compat.standalone-project
+  "Find the import roots for the standalone interpreter. The guest reads project
+   metadata. The host resolves and checks the paths. No metadata means no inferred
+   roots; configuration can add roots."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -24,8 +14,7 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private project-config-src
-  "Python source of the packaging-metadata reader, embedded in the native image
-   by build.clj's `-H:IncludeResources=vis-python/.*`."
+  "Source of the project metadata reader. The native image includes this resource."
   (delay (some-> (io/resource "vis-python/project_config.py")
                  slurp)))
 
@@ -102,16 +91,8 @@
                        (catch Throwable _ nil))))))
 
 (defn- configured-import-roots
-  "Import roots the user declared in merged config as `runtime_settings.python.source_paths` --
-   the explicit escape hatch for a project whose layout Vis cannot infer (or
-   does not infer the way the user wants):
-
-     runtime_settings:
-       python:
-         source_paths: [src, lib/vendor]
-
-   Relative entries resolve against `dir`, `~` expands, and any config failure
-   degrades to nothing rather than breaking the caller."
+  "Read the configured source paths. Resolve relative paths against `dir` and
+   expand `~`. Return an empty vector if configuration cannot be read."
   [^String dir]
   (try (let [configured (get-in (config/load-config-raw) ["runtime_settings" "python" "source_paths"])]
          (existing-dirs dir
@@ -121,11 +102,8 @@
        (catch Throwable _ [])))
 
 (defn import-roots
-  "Import roots for `dir`, read through the already-built `ctx`: the ones
-   configured in `runtime_settings.python.source_paths` first, then whatever the packaging
-   metadata declares. Canonical paths of directories that actually exist, in
-   declaration order, so `vis-agent python -m pytest tests/` imports the project
-   the same way an explicit `PYTHONPATH=src` invocation would."
+  "Return the configured roots first, then the roots declared by the project in
+   `dir`. Resolve them to distinct canonical paths of existing directories."
   [^String session ^String dir]
   (vec (distinct (concat (configured-import-roots dir)
                          (existing-dirs dir (:import-roots (declared-config session dir)))))))

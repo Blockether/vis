@@ -1,11 +1,8 @@
-(ns com.blockether.vis.internal.foundation.mcp.python-names
-  "The names that Python has before a session starts. An MCP server does not take
-   one as its sandbox name: a block that says `import time` must get the module.")
+(ns com.blockether.vis.compat.guest-names
+  "The names that the legacy guest reserves before a session starts.")
 
 (def words
-  "Each keyword, builtin and standard library module of Python that is a lower-case
-   identifier. A server name has no other form. `mcp.core-test` compares this set
-   with the Python of the sandbox."
+  "The keywords, built-ins and standard library modules that can be server names."
   #{"abc" "abs" "aiter" "all" "and" "anext" "annotationlib" "antigravity" "any" "argparse" "array"
     "as" "ascii" "assert" "ast" "async" "asyncio" "atexit" "await" "base64" "bdb" "bin" "binascii"
     "bisect" "bool" "break" "breakpoint" "builtins" "bytearray" "bytes" "bz2" "calendar" "callable"

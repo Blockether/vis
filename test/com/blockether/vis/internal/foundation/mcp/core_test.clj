@@ -1200,7 +1200,7 @@
   [& servers]
   {"env" {"mcp" {"servers" (into {}
                                  (map (fn [server]
-                                        [server {"python_name" (#'mcp/python-name server)}]))
+                                        [server {"python_name" (#'mcp/guest-name server)}]))
                                  servers)}}})
 
 (defn- bind-servers!
@@ -1726,14 +1726,21 @@
 
 (defdescribe
   mcp-python-name-test
+  (it "uses the reservations that the guest supplies"
+      (with-redefs-fn {#'mcp/reserved-server-names (atom #{})}
+        (fn []
+          (expect (= "time" (#'mcp/guest-name "time")))
+          (mcp/install-reserved-server-names! ["time"])
+          (expect (= "mcp_time" (#'mcp/guest-name "time")))
+          (expect (= "mcp_mcp_time" (#'mcp/guest-name "mcp-time"))))))
   (it "gives a server its lower-case snake name, and leaves a taken name to its owner"
-      (expect (= "figma_dev" (#'mcp/python-name "figma-dev")))
-      (expect (= "mcp_time" (#'mcp/python-name "time")))
-      (expect (= "mcp_mcp" (#'mcp/python-name "mcp")))
-      (expect (= "mcp_1password" (#'mcp/python-name "1password")))
+      (expect (= "figma_dev" (#'mcp/guest-name "figma-dev")))
+      (expect (= "mcp_time" (#'mcp/guest-name "time")))
+      (expect (= "mcp_mcp" (#'mcp/guest-name "mcp")))
+      (expect (= "mcp_1password" (#'mcp/guest-name "1password")))
       ;; Two servers never get one name: `mcp_time` is the server `time`.
-      (expect (= "mcp_mcp_time" (#'mcp/python-name "mcp-time")))
-      (expect (= "mcp_server_time" (#'mcp/python-name "mcp-server-time"))))
+      (expect (= "mcp_mcp_time" (#'mcp/guest-name "mcp-time")))
+      (expect (= "mcp_server_time" (#'mcp/guest-name "mcp-server-time"))))
   (it
     "gives no server a name that Python or a new sandbox has"
     (tpc/with-own
@@ -1749,7 +1756,7 @@
              "print(' '.join(sorted(n for n in names if re.fullmatch('[a-z][a-z0-9_]*', n))))\n"))]
         (expect (nil? (:error result)))
         (expect (= []
-                   (filterv #(= % (#'mcp/python-name %))
+                   (filterv #(= % (#'mcp/guest-name %))
                      (str/split (str/trim (:stdout result)) #" "))))))))
 
 (defdescribe

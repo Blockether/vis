@@ -1,20 +1,25 @@
-(ns com.blockether.vis.internal.runtime.python-surface
-  "The bundled Python runtime's provider-facing contract."
+(ns com.blockether.vis.direct-surface
+  "Prompt and tool data for the direct guest test adapter."
   (:require [clojure.string :as str]
             [com.blockether.vis-python-runtime :as python]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.python.env :as env-python]))
 
 (def descriptor
-  {:id "python" :display-name "Python" :language "python"
-   :version python/version :guest-protocol 1 :tool-name "py3"
-   :persistence "persistent" :available true})
+  {:id "python"
+   :display-name "Python"
+   :language "python"
+   :version python/version
+   :guest-protocol 1
+   :tool-name "py3"
+   :persistence "persistent"
+   :available true})
 
-(defn core-section [_interactive?]
+(defn core-section
+  [_interactive?]
   (str
     "`py3`, your only tool, runs Python in a sandbox. Names and variables stay across blocks and turns.\n"
-    "\n## Calls\n"
-    "- Parallel calls: `a, b = gather(show(p), grep(spec))`.\n"
+    "\n## Calls\n" "- Parallel calls: `a, b = gather(show(p), grep(spec))`.\n"
     "- Read -> `show(path)` or `show(path, 40, 80)`, 1-based and inclusive. Change -> `edit(path, old, new)` or `edit(path, [(old, new), ...])`; it "
     "writes only when each `old` occurs once. New file -> `Path.write_text`.\n"
     "- Find -> `grep({\"query\": [...], \"paths\": [...]})` or `ls(path)`. Next page -> "
@@ -71,8 +76,9 @@
                        (or active-extensions [])))]
 
     (str "This is Vis Python, not project Python. Imports do not install packages. Use bound tools."
-           (when (seq shim-globals)
-             (str "\nPrebound globals (do not import): `" (str/join "`, `" shim-globals) "`."))
-           (when (seq shim-imports)
-             (str " Vis modules to import: `" (str/join "`, `" shim-imports) "`."))
-           "\n" (get env-python/PROCESS_SURFACE (if shell? "ban" "off")))))
+         (when (seq shim-globals)
+           (str "\nPrebound globals (do not import): `" (str/join "`, `" shim-globals) "`."))
+         (when (seq shim-imports)
+           (str " Vis modules to import: `" (str/join "`, `" shim-imports) "`."))
+         "\n"
+         (get env-python/PROCESS_SURFACE (if shell? "ban" "off")))))

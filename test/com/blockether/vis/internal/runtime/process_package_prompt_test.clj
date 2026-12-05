@@ -19,6 +19,15 @@
 
 (defn- content-of [owner rows] (mapv #(get % "content") (filter #(= owner (get % "owner")) rows)))
 
+(defdescribe no-runtime-metadata-test
+             (it "does not supply metadata for an unregistered runtime"
+                 (binding [runtime/*adapters* (atom {})]
+                   (let [environment {:runtime-id "unregistered"}]
+                     (expect (nil? (runtime/session-descriptor environment)))
+                     (expect (nil? (runtime/session-provider-tool environment)))
+                     (expect (nil? (runtime/session-core-section environment true)))
+                     (expect (nil? (runtime/session-prompt-section environment [])))))))
+
 (defdescribe
   package-session-prompt
   (it

@@ -150,14 +150,14 @@
      [extension provider workspace session channel sandbox attachment external-opener context python
       inference speech decisions docs council automation view gateway.client gateway.resources
       gateway.runtime gateway.discovery gateway.diagnostics foundation.harness.discovery
-      foundation.housekeeping foundation.mpl-capture runtime.python-surface runtime.guest-docs
+      foundation.housekeeping foundation.mpl-capture runtime.guest-docs
       runtime.guest-access runtime.guest-file runtime.guest-discovery runtime.guest-display
       runtime.guest-ui runtime.checkpoint-bundle runtime.state-transfer runtime.worker-lifecycle
       runtime.guest-pages runtime.guest-wait runtime.execution runtime.block-execution runtime.eval-park
       runtime.packages runtime.process runtime.session-tasks]]
     ;; Built-in extensions and the dispatcher that exposes their handlers.
     [extensions
-     [foundation python.extensions python.test-runner extension.worker extension.worker-transport
+     [foundation python.extensions extension.worker extension.worker-transport
       extension.package-catalog extension.install extension.services
       runtime.guest runtime.activation runtime.session-shell
       runtime.session-services runtime.session-live]]

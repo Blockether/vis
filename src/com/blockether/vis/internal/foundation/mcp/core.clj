@@ -28,7 +28,7 @@
 
    A block does not type that verb: the sandbox binds it under a private name, and
    has no `mcp` name. The sandbox binds each server as a name
-   (`mcp.py` in the runtime dependency), the `python-name` of the server:
+   (`mcp.py` in the runtime dependency), the `guest-name` of the server:
    `await linear.save_issue(title=...)`. `inspect.signature` gives the parameters
    of a tool or a prompt. `doc` prints the page of a server, a tool
    or a prompt, `apropos` finds them, and the resources of the servers are rows of
@@ -57,7 +57,6 @@
             [com.blockether.vis.internal.foundation.mcp.client :as mcp]
             [com.blockether.vis.internal.foundation.mcp.elicitation :as elicitation]
             [com.blockether.vis.internal.foundation.mcp.oauth :as mcp-oauth]
-            [com.blockether.vis.internal.foundation.mcp.python-names :as python-names]
             [com.blockether.vis.internal.foundation.mcp.sampling :as sampling]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
@@ -1607,13 +1606,20 @@
        (str parent "." id)
        (str parent "[" (python-string (str name)) "]")))))
 
+(defonce ^:private reserved-server-names (atom #{}))
+
+(defn install-reserved-server-names!
+  "Set the names that boot wiring reserves for the guest."
+  [names]
+  (reset! reserved-server-names (set names)))
+
 (defn- sandbox-names
   "The sandbox names that Vis has: those that the engine binds itself, then for
    each registered extension its alias, its symbols, its shim globals and its shim
    modules."
   []
   (let [snake (comp extension/sym->py-name name)]
-    (into engine-names
+    (into (into engine-names @reserved-server-names)
           (mapcat (fn [ext]
                     (let [alias (some-> (extension/ext-alias-symbol ext)
                                         snake)
@@ -1644,22 +1650,21 @@
         (re-matches #"mcp_(.+)" id)]
 
     (when (and (re-matches #"[a-z][a-z0-9_]*" id)
-               (not (python-names/words id))
                (not (taken id))
                (or (nil? inner) (bare-name inner taken)))
       id)))
 
-(defn- python-name
+(defn- guest-name
   "What a block types for `server`, always an identifier: its `bare-name`, else
    its `snake` name after `mcp_`. No two servers get one name."
-  ([server] (python-name server (sandbox-names)))
+  ([server] (guest-name server (sandbox-names)))
   ([server taken] (or (bare-name server taken) (str "mcp_" (snake server)))))
 
 (defn- handle
   "The `doc` handle of `server`, or of its tool or its prompt that `names` gives:
    what a block types, with an identifier for each name."
   [taken server & names]
-  (str/join "." (cons (python-name server taken) (map identifier names))))
+  (str/join "." (cons (guest-name server taken) (map identifier names))))
 
 (defn- arguments-form
   "The arguments of a call as a block writes them: each name of `required` with a
@@ -1682,7 +1687,7 @@
   (when-let [nm (not-empty (str (get t "name")))]
     (let [schema (get t "inputSchema")
           call (str "await "
-                    (child-form (python-name server taken) nm #{"prompts"})
+                    (child-form (guest-name server taken) nm #{"prompts"})
                     (arguments-form (get schema "required") (seq (get schema "properties"))))
           ;; The server's own words open the row, after the call form, so
           ;; `apropos` finds the tool by what it does.
@@ -1704,7 +1709,7 @@
    (when-let [nm (not-empty (str (get prompt "name")))]
      (let [arguments (get prompt "arguments")
            call (str "await "
-                     (child-form (str (python-name server taken) ".prompts") nm)
+                     (child-form (str (guest-name server taken) ".prompts") nm)
                      (arguments-form (keep #(when (get % "required") (get % "name")) arguments)
                                      (seq arguments)))
            description (some #(not-empty (str/trim (str (get prompt %)))) ["description" "title"])]
@@ -1791,7 +1796,7 @@
    `prompts` and `skills` that the caller has. `resources?` says that it gives
    resources. `taken` is the names that the sandbox has."
   [taken server status tools prompts skills resources?]
-  (let [mine (python-name server taken)]
+  (let [mine (guest-name server taken)]
     {:name (handle taken server)
      :kind "module"
      :call (str "await " mine ".<tool>(**arguments)")
@@ -1930,7 +1935,7 @@
                      :server server
                      :tool (when (string? tool) tool)
                      :hint (str "`doc("
-                                (python-name server)
+                                (guest-name server)
                                 ")` prints the tools of the server"
                                 (when-not (needs-auth? (:session-id env) server)
                                   ", and `session[\"env\"][\"mcp\"]` has its status")
@@ -2041,7 +2046,7 @@
                  "resultType")))
     (err :mcp/call (str "MCP server '" server "' has no " (mcp-methods method) ".")
          :server server
-         :hint (str "`doc(" (python-name server) ")` prints what this server has."))))
+         :hint (str "`doc(" (guest-name server) ")` prints what this server has."))))
 
 (defn- open-app!
   "Host the MCP App of `tool` after the agent called it with `args` and got
@@ -2222,7 +2227,7 @@
                  (err :mcp/call (str "MCP server '" server "' exposes no tool '" tool "'.")
                       :server server
                       :tools (mapv #(get % "name") rows)
-                      :hint (let [mine (python-name server)]
+                      :hint (let [mine (guest-name server)]
                               (str "`doc("
                                    mine
                                    ")` lists the tools, and `doc("
@@ -2329,7 +2334,7 @@
    when that is necessary, so `doc` has a page before the first call. A prompt
    that needs no argument comes with its messages. A name that the server does
    not have gives the page of the server. Nil for a handle of no visible server:
-   a bare name is the `python-name` of its server, so `doc(\"time\")` is the
+   a bare name is the `guest-name` of its server, so `doc(\"time\")` is the
    module of Python."
   [target]
   (when-let [[typed rest bare?] (handle-parts target)]
@@ -2337,7 +2342,7 @@
           visible (visible-servers sid)
           taken (when (seq visible) (sandbox-names))
           server (if bare?
-                   (some #(when (= typed (python-name % taken)) %) (keys visible))
+                   (some #(when (= typed (guest-name % taken)) %) (keys visible))
                    (canonical-name typed))
           spec (get visible server)
           down (fn [note]
@@ -2442,7 +2447,7 @@
               (when-some [listed (some-> (:tools conn) deref)]
                 {:rows (filterv apps/model-visible? listed) :revision listed}))))
         (throw (ex-info (str "MCP discovery required for server '" server
-                             "'. Call doc(" (python-string (python-name server)) ") first.")
+                             "'. Call doc(" (python-string (guest-name server)) ") first.")
                         {:type :mcp/discovery-required})))))
 
 (defn- catalog-parameters
@@ -2542,7 +2547,7 @@
         (when (seq visible) (sandbox-names))
 
         server
-        (some #(when (= typed (python-name % taken)) %) (keys visible))
+        (some #(when (= typed (guest-name % taken)) %) (keys visible))
 
         prompt
         (some->> rest
@@ -2574,7 +2579,7 @@
         project
         (keep canonical-name (keys (get-in (config/load-project-tiers-raw) ["mcp" "servers"])))]
 
-    (map #(python-name % taken)
+    (map #(guest-name % taken)
          (distinct (concat (keys (visible-servers (:session-id extension/*current-environment*)))
                            project
                            (mapcat keys (vals @session-specs)))))))
@@ -2601,7 +2606,7 @@
                         prompt (get arguments "arguments")
                         :else arguments)]
         {:name (str/join "."
-                         (cons (python-name server)
+                         (cons (guest-name server)
                                (cond prompt ["prompts" (identifier prompt)]
                                      (and (not exact?) (= "prompts/list" tool)) ["prompts"]
                                      tool-name [(identifier tool-name)])))
@@ -2757,7 +2762,7 @@
       :inject-env? true
       :on-error-fn extension/tool-failure-on-error})])
 
-(defn- server-alias [server taken] {"python_name" (python-name server taken)})
+(defn- server-alias [server taken] {"python_name" (guest-name server taken)})
 
 (defn- contribute
   "`:ext/ctx-fn` - proactively reconcile the daemon-wide MCP pool, then surface

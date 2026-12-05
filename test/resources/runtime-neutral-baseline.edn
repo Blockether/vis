@@ -1,19 +1,14 @@
-{:total 1018
+{:total 988
  :runtime-files
- ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
-  "src/com/blockether/vis/internal/python/declaration.clj"
+ ["src/com/blockether/vis/internal/python/declaration.clj"
   "src/com/blockether/vis/internal/python/env.clj"
   "src/com/blockether/vis/internal/python/extensions.clj"
-  "src/com/blockether/vis/internal/python/format.clj"
   "src/com/blockether/vis/internal/python/host.clj"
-  "src/com/blockether/vis/internal/python/project.clj"
   "src/com/blockether/vis/internal/python/readiness.clj"
   "src/com/blockether/vis/internal/python/runtime.clj"
   "src/com/blockether/vis/internal/python/sdk_payload.clj"
-  "src/com/blockether/vis/internal/python/test_runner.clj"
   "src/com/blockether/vis/internal/python/worker.clj"
-  "src/com/blockether/vis/internal/python/worker_peer.clj"
-  "src/com/blockether/vis/internal/runtime/python_surface.clj"]
+  "src/com/blockether/vis/internal/python/worker_peer.clj"]
  :files
  {"packages/vis-contract/resources/vis-contract/fixtures/activity-copy.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/activity-execution.json" 12
@@ -49,7 +44,6 @@
   "src/com/blockether/vis/internal/activity/presenter.clj" 2
   "src/com/blockether/vis/internal/attachment/vision_describe.clj" 1
   "src/com/blockether/vis/internal/bus.clj" 3
-  "src/com/blockether/vis/internal/channel/form.clj" 2
   "src/com/blockether/vis/internal/channel/render.clj" 3
   "src/com/blockether/vis/internal/config/runtime_settings.clj" 6
   "src/com/blockether/vis/internal/config/toggles.clj" 1
@@ -83,7 +77,7 @@
   "src/com/blockether/vis/internal/foundation/harness/core.clj" 1
   "src/com/blockether/vis/internal/foundation/housekeeping.clj" 51
   "src/com/blockether/vis/internal/foundation/introspection.clj" 19
-  "src/com/blockether/vis/internal/foundation/mcp/core.clj" 39
+  "src/com/blockether/vis/internal/foundation/mcp/core.clj" 19
   "src/com/blockether/vis/internal/foundation/mcp/serve.clj" 2
   "src/com/blockether/vis/internal/foundation/mpl_capture.clj" 5
   "src/com/blockether/vis/internal/foundation/pty.clj" 1
@@ -129,7 +123,7 @@
   "src/com/blockether/vis/internal/sandbox/tls_mitm.clj" 1
   "src/com/blockether/vis/internal/session/agents.clj" 4
   "src/com/blockether/vis/internal/session/goals.clj" 1
-  "src/com/blockether/vis/internal/session/runtime.clj" 14
+  "src/com/blockether/vis/internal/session/runtime.clj" 6
   "src/com/blockether/vis/internal/session/snapshot.clj" 1
   "src/com/blockether/vis/internal/session/titling.clj" 1
   "src/com/blockether/vis/internal/system_trust.clj" 1

@@ -3,10 +3,12 @@
   (:require [com.blockether.vis.contract.config :as contract-config]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.internal.runtime.packages :as packages]
-            [com.blockether.vis.internal.runtime.python-surface :as python]))
+            [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.runtime.packages :as packages]))
 
-(def python-id (:id python/descriptor))
+(def python-id
+  "The runtime ID for state saved before the gateway stored runtime IDs."
+  (get-in (config/distribution-config) ["legacy_runtime_settings" "group"]))
 
 (defprotocol SessionRuntime
   (descriptor [adapter] "Public description of the installed runtime.")
@@ -90,7 +92,9 @@
 (defn adapter
   "Return the adapter pinned by the environment, or the default in a bare test environment."
   [environment]
-  (or (:runtime/adapter environment) (get @*adapters* (or (:runtime-id environment) python-id))))
+  (or (:runtime/adapter environment)
+      (get @*adapters*
+           (or (:runtime-id environment) (get (config/distribution-config) "runtime")))))
 
 (defn direct-block? [environment]
   (satisfies? DirectBlockExecution (adapter environment)))
@@ -109,17 +113,25 @@
 (defn babashka-session? [environment]
   (= "babashka" (:runtime-id environment)))
 
-(defn session-descriptor [environment]
-  (if-let [runtime (adapter environment)] (descriptor runtime) python/descriptor))
+(defn session-descriptor
+  [environment]
+  (some-> (adapter environment)
+          descriptor))
 
-(defn session-provider-tool [environment]
-  (if-let [runtime (adapter environment)] (provider-tool runtime) (python/provider-tool)))
+(defn session-provider-tool
+  [environment]
+  (some-> (adapter environment)
+          provider-tool))
 
-(defn session-core-section [environment interactive?]
-  (if-let [runtime (adapter environment)] (core-section runtime interactive?) (python/core-section interactive?)))
+(defn session-core-section
+  [environment interactive?]
+  (when-let [runtime (adapter environment)]
+    (core-section runtime interactive?)))
 
-(defn session-prompt-section [environment extensions]
-  (if-let [runtime (adapter environment)] (prompt-section runtime environment extensions) (python/sandbox-section extensions)))
+(defn session-prompt-section
+  [environment extensions]
+  (when-let [runtime (adapter environment)]
+    (prompt-section runtime environment extensions)))
 
 (defn context-if-built [environment]
   (some-> (:runtime/guest environment) deref))

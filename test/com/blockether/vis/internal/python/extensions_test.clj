@@ -61,7 +61,7 @@
     [com.blockether.vis.internal.context.loop :as ctx-loop]
     [com.blockether.vis.internal.loop.router :as loop-router]
     [com.blockether.vis.internal.extension.registry :as registry]
-    [com.blockether.vis.internal.python.test-runner :as runner]
+    [com.blockether.vis.compat.extension-tests :as runner]
     [com.blockether.vis.internal.config.sources :as sources]
     [com.blockether.vis.internal.workspace.core :as workspace]
     [com.blockether.vis.contract.gateway :as gateway-contract]
