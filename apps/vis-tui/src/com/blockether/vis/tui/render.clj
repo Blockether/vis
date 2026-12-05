@@ -21,7 +21,7 @@
             [com.blockether.vis.tui.terminal-image :as timg]
             [com.blockether.vis.tui.theme :as t]
             [com.blockether.vis.tui.provider-error :as perr])
-  (:import [com.blockether.vis.python PythonHighlighter]
+  (:import [com.blockether.vis.display DisplayPack DisplayPack$Context]
            [com.googlecode.lanterna InlineSpans TerminalPosition TerminalSize Symbols UnicodeWidth]
            [com.googlecode.lanterna.graphics TextGraphics]
            [com.googlecode.lanterna.gui2 Direction ScrollBar]
@@ -8976,14 +8976,15 @@
 
 (defn- colored-code-lines
   "The rows of `code-text` with their colors, or nil for a language without colors. Source
-   that already carries ANSI keeps its colors and Python gets `PythonHighlighter`'s."
-  [^String code-text code-language]
+   that already has ANSI keeps its colors."
+  [^String code-text ^String code-language]
   (:lines (with-cache step-text-cache
                       step-text-cache-gen
                       [::colored code-text code-language]
                       {:lines (cond (str/includes? code-text "\u001b[") (str/split-lines code-text)
-                                    (= "python" (some-> code-language str/lower-case))
-                                    (str/split-lines (PythonHighlighter/highlight code-text)))})))
+                                    (DisplayPack/supports DisplayPack$Context/EXECUTION code-language)
+                                    (str/split-lines
+                                      (DisplayPack/highlight DisplayPack$Context/EXECUTION code-language code-text)))})))
 
 (defn- folded-code-rows
   "The display rows of each line of `code-text` at `width` columns. A colored row folds
@@ -9342,9 +9343,8 @@
                 show-execution-details?
                 (or show-code? (not (form/code-block? form)))
 
-                ;; Source that already carries ANSI (a colored pre-rendering) keeps its
-                ;; colors and Python gets `PythonHighlighter`'s; both fold SGR-aware
-                ;; below. Any other language folds plain.
+                ;; Use the existing colors or the colors from a provider. The fold
+                ;; below keeps these colors. Source without colors folds as plain text.
                 colored-lines
                 (when-not digest-closed? (colored-code-lines code-text code-language))
 

@@ -1,4 +1,4 @@
-{:total 7442
+{:total 7391
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -16,7 +16,6 @@
   "apps/vis-docs/python-api.test.js"
   "examples/factory/pyproject.toml"
   "packages/vis-presentation/src/java/com/blockether/vis/python/PythonFormatter.java"
-  "packages/vis-presentation/src/java/com/blockether/vis/python/PythonHighlighter.java"
   "packages/vis-review/pyproject.toml"
   "resources/vis-docs/python-sandbox.md"
   "resources/vis-docs/python-sdk.md"
@@ -83,7 +82,6 @@
   "test/com/blockether/vis/python/fixtures/format/strings.in.py"
   "test/com/blockether/vis/python/fixtures/format/strings.out.py"
   "test/com/blockether/vis/python/formatter_test.clj"
-  "test/com/blockether/vis/python/highlighter_test.clj"
   "test/com/blockether/vis/test_python_context.clj"
   "test/resources/extensions/babashka-v1/pyproject.toml"
   "test/resources/python_reexecution.py"]
@@ -112,7 +110,7 @@
   ".vis/extensions/fixtures/run-mid.json" 2
   ".vis/extensions/fixtures/view.json" 2
   "AGENTS.md" 3
-  "Dockerfile" 22
+  "Dockerfile" 23
   "README.md" 3
   "SECURITY.md" 1
   "apps/vis-companion-relay/README.md" 1
@@ -183,17 +181,17 @@
   "apps/vis-tui/src/com/blockether/vis/tui/config.clj" 1
   "apps/vis-tui/src/com/blockether/vis/tui/form.clj" 4
   "apps/vis-tui/src/com/blockether/vis/tui/input.clj" 1
-  "apps/vis-tui/src/com/blockether/vis/tui/markdown_layout.clj" 13
+  "apps/vis-tui/src/com/blockether/vis/tui/markdown_layout.clj" 2
   "apps/vis-tui/src/com/blockether/vis/tui/paths.clj" 2
   "apps/vis-tui/src/com/blockether/vis/tui/presentation.clj" 3
   "apps/vis-tui/src/com/blockether/vis/tui/progress.clj" 1
-  "apps/vis-tui/src/com/blockether/vis/tui/render.clj" 15
+  "apps/vis-tui/src/com/blockether/vis/tui/render.clj" 7
   "apps/vis-tui/src/com/blockether/vis/tui/screen.clj" 4
   "apps/vis-tui/src/com/blockether/vis/tui/state.clj" 1
   "apps/vis-tui/test/com/blockether/vis/tui/cancelled_gallery_test.clj" 1
   "apps/vis-tui/test/com/blockether/vis/tui/chat_test.clj" 3
   "apps/vis-tui/test/com/blockether/vis/tui/client_test.clj" 3
-  "apps/vis-tui/test/com/blockether/vis/tui/code_block_test.clj" 6
+  "apps/vis-tui/test/com/blockether/vis/tui/code_block_test.clj" 4
   "apps/vis-tui/test/com/blockether/vis/tui/config_test.clj" 2
   "apps/vis-tui/test/com/blockether/vis/tui/dialogs_test.clj" 1
   "apps/vis-tui/test/com/blockether/vis/tui/live_view_test.clj" 2
@@ -240,6 +238,7 @@
   "bin/sdk-source" 5
   "bin/sdk-version" 2
   "bin/sign-macos-release" 3
+  "bin/stage-display-pack" 1
   "bin/stage-release-bundle" 26
   "bin/stage-runtime-packages" 1
   "bin/verify-linux-abi" 2
@@ -391,10 +390,7 @@
   "examples/factory/workflows/AGENTS.md" 1
   "packages/vis-contract/README.md" 3
   "packages/vis-presentation/NOTICE" 6
-  "packages/vis-presentation/deps.edn" 2
-  "packages/vis-presentation/src/java/com/blockether/vis/clojure/ClojureHighlighter.java" 1
   "packages/vis-presentation/src/java/com/blockether/vis/python/PythonFormatter.java" 11
-  "packages/vis-presentation/src/java/com/blockether/vis/python/PythonHighlighter.java" 7
   "packages/vis-review/README.md" 8
   "packages/vis-review/docs/review.md" 5
   "packages/vis-review/extension.py" 2
@@ -763,7 +759,6 @@
   "test/com/blockether/vis/python/fixtures/format/comments.in.py" 1
   "test/com/blockether/vis/python/fixtures/format/comments.out.py" 1
   "test/com/blockether/vis/python/formatter_test.clj" 17
-  "test/com/blockether/vis/python/highlighter_test.clj" 22
   "test/com/blockether/vis/release_abi_test.clj" 10
   "test/com/blockether/vis/release_bundle_test.clj" 140
   "test/com/blockether/vis/runtime_neutral_test.clj" 14

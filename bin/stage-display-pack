@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Stage the display pack at OUTPUT. Reuse an output only if all its files match.
+
+VIS_DISPLAY_PACK_CACHE sets the cache (default: target/display-pack-cache).
+VIS_DISPLAY_PACK_LOCAL_CHECKOUT=COMMIT=/path/to/checkout uses that checkout's
+build at dist/ instead of the cache. Use the commit from display-pack.lock.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def pin():
+    url, commit, version, digest = (ROOT / "display-pack.lock").read_text().split()
+    require(re.fullmatch(r"[0-9a-f]{40}", commit), "Expected a full commit in display-pack.lock")
+    require(re.fullmatch(r"[0-9a-f]{64}", digest), "Expected a SHA-256 in display-pack.lock")
+    return url, commit, version, digest
+
+
+def verify(directory, version, digest):
+    require(directory.is_dir() and not directory.is_symlink(), f"Not a pack directory: {directory}")
+    manifest = directory / "pack.json"
+    require(manifest.is_file() and not manifest.is_symlink() and sha256(manifest) == digest,
+            f"Wrong manifest digest: {manifest}")
+    data = json.loads(manifest.read_text())
+    require(data["format"] == 1 and data["version"] == version, f"Wrong pack version or format: {manifest}")
+    files = {}
+    for path in directory.rglob("*"):
+        require(not path.is_symlink(), f"Unexpected link in pack: {path}")
+        if not path.is_dir() and path != manifest:
+            require(path.is_file(), f"Not a regular pack file: {path}")
+            files[path.relative_to(directory).as_posix()] = path
+    expected = data["sha256"]
+    require(files.keys() == expected.keys(), f"Wrong set of pack files: {directory}")
+    for name, path in files.items():
+        require(sha256(path) == expected[name], f"Wrong file digest: {path}")
+
+
+def install(source, destination, version, digest):
+    if not (destination.exists() or destination.is_symlink()):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".stage-", dir=destination.parent) as tmp:
+            copied = Path(tmp) / "pack"
+            shutil.copytree(source, copied, symlinks=True)
+            verify(copied, version, digest)
+            try:
+                copied.rename(destination)
+            except OSError:
+                # Another build can stage the same pack at the same time.
+                if not destination.is_dir():
+                    raise
+    verify(destination, version, digest)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def stage(output):
+    url, commit, version, digest = pin()
+    local = os.environ.get("VIS_DISPLAY_PACK_LOCAL_CHECKOUT")
+    if local:
+        local_pin, sep, path = local.partition("=")
+        require(sep and path and local_pin == commit,
+                "Set VIS_DISPLAY_PACK_LOCAL_CHECKOUT to the pinned COMMIT=/path/to/checkout")
+        source = Path(path) / "dist"
+    elif output.exists() or output.is_symlink():
+        verify(output, version, digest)
+        return
+    else:
+        cache = Path(os.environ.get("VIS_DISPLAY_PACK_CACHE", ROOT / "target/display-pack-cache"))
+        source = cache / commit
+        cache.mkdir(parents=True, exist_ok=True)
+        if not (source.exists() or source.is_symlink()):
+            with tempfile.TemporaryDirectory(prefix=".fetch-", dir=cache) as tmp:
+                git("-C", tmp, "init", "-q")
+                git("-C", tmp, "fetch", "-q", "--depth=1", "--", url, commit)
+                git("-C", tmp, "checkout", "-q", "--detach", "FETCH_HEAD")
+                require(git("-C", tmp, "rev-parse", "HEAD") == commit, "Fetched the wrong commit")
+                dist = Path(tmp) / "dist"
+                verify(dist, version, digest)
+                install(dist, source, version, digest)
+    verify(source, version, digest)
+    install(source, output, version, digest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--verify", action="store_true", help="Check the output without fetching files.")
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.verify:
+            _, _, version, digest = pin()
+            verify(args.output, version, digest)
+        else:
+            stage(args.output)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f"stage-display-pack: {error}")
+
+
+if __name__ == "__main__":
+    main()

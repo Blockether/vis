@@ -142,8 +142,7 @@
 (defn- strip-ansi [s] (str/replace (str s) #"\u001b\[[0-9;]*m" ""))
 
 ;; --- Python fences -----------------------------------------------------------
-;; A Python fence is colored by `PythonHighlighter` (plain Java, see
-;; packages/vis-presentation); the text itself never changes.
+;; The display pack colors the fence without changing its text.
 
 (defdescribe tui-python-code-block-test
              (it "folds a wide Python row to the budget and keeps its color on every row"
@@ -163,8 +162,7 @@
 
 ;; --- Clojure fences ----------------------------------------------------------
 ;; Regression for the report that REPL code and values in the TUI lost their color:
-;; a Clojure fence is colored by `ClojureHighlighter` (plain Java, see
-;; packages/vis-presentation); the text itself never changes.
+;; the display pack colors the fence without changing its text.
 
 (defdescribe tui-clojure-code-block-test
              (it "colors a Clojure fence, folds a wide row and keeps its color on every row"

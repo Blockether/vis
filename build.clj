@@ -799,6 +799,10 @@
    copy all resources. Shared by `uber` and
    `native`; returns the `:native`-alias basis."
   []
+  (let [{:keys [exit]}
+        (b/process {:command-args ["bin/stage-display-pack" "--verify" "packages/vis-display/target/pack"]})]
+    (when-not (zero? exit)
+      (throw (ex-info "The staged display pack does not match the pin." {:exit exit}))))
   (b/delete {:path native-class-dir})
   (let [basis
         (b/create-basis {:project (root-deps-edn) :aliases [:native]})

@@ -38,8 +38,7 @@
             [com.blockether.vis.tui.markers :as m]
             [com.blockether.vis.tui.primitives :as p]
             [com.blockether.vis.tui.presentation :as ir])
-  (:import [com.blockether.vis.clojure ClojureHighlighter]
-           [com.blockether.vis.python PythonHighlighter]
+  (:import [com.blockether.vis.display DisplayPack DisplayPack$Context]
            [com.blockether.vis.render BoundedCache]
            [com.googlecode.lanterna.terminal.image TerminalImage]
            [com.googlecode.lanterna ParagraphLayout ParagraphLayout$Prepared ParagraphLayout$Line
@@ -616,43 +615,18 @@
     (or (.get ^BoundedCache folded-code-cache key)
         (.put ^BoundedCache folded-code-cache key (compute-folded-code-lines content budget)))))
 
-(defn- highlight-source
-  "`content` colored for the fence language `lang` (`:python` or `:clojure`)."
-  ^String [lang ^String content]
-  (case lang
-    :python
-    (PythonHighlighter/highlight content)
-
-    :clojure
-    (ClojureHighlighter/highlight content)))
-
-(defn- highlighted-code-lines
-  "Rows of `content` colored for `lang` (see `highlight-source`), then folded and
-   cached like `folded-code-lines`."
-  [lang ^String content ^long budget]
-  (let [key [content budget lang]]
-    (or (.get ^BoundedCache folded-code-cache key)
-        (.put ^BoundedCache folded-code-cache
-              key
-              (compute-folded-code-lines (highlight-source lang content) budget)))))
-
-(def ^:private highlighted-langs
-  "Fence `:lang` values, lower-cased, that get color from a highlighter."
-  {"python" :python
-   "py" :python
-   "python3" :python
-   "clojure" :clojure
-   "clj" :clojure
-   "cljs" :clojure
-   "cljc" :clojure
-   "edn" :clojure})
-
 (defn color-source
   "Apply syntax colors to source in a supported fence language. Preserve each line."
   ^String [^String text language]
-  (if-let [lang (highlighted-langs (some-> language name str/lower-case))]
-    (highlight-source lang text)
-    text))
+  (DisplayPack/highlight DisplayPack$Context/FENCE (some-> language name) text))
+
+(defn- highlighted-code-lines
+  "Color and fold the source rows. Cache the rows at the requested width."
+  [lang ^String content ^long budget]
+  (let [key [content budget lang]]
+    (or (.get ^BoundedCache folded-code-cache key)
+        (.put ^BoundedCache folded-code-cache key
+              (compute-folded-code-lines (color-source content lang) budget)))))
 
 (def ^:private ^com.blockether.vis.render.BoundedCache mermaid-cache
   "Bounded access-order cache for rendered mermaid diagrams. A diagram costs a
@@ -772,23 +746,16 @@
         ansi?
         (and (not fold?) (not diff?) (str/includes? content "\u001b["))
 
-        ;; A Python or Clojure fence without color of its own gets its
-        ;; highlighter's and then folds like source a producer already colored.
-        highlighted
-        (when (and (not fold?) (not ansi?))
-          (highlighted-langs (some-> lang
-                                     str/lower-case)))
-
         ansi-lines
         (cond ansi? (folded-code-lines content budget)
-              highlighted (highlighted-code-lines highlighted content budget))
+              (and (not fold?) (DisplayPack/supports DisplayPack$Context/FENCE lang))
+              (highlighted-code-lines lang content budget))
 
         ;; A `diff` fence (patch / write / format evidence) is colored by
         ;; wrapping each row in ANSI SGR: the `md-code` paint branch runs the row
         ;; through `ansi/paint-line!`, which translates the codes to Lanterna fg
-        ;; (32→green add, 91→red del, 36→cyan hunk, 90→dim file header) — the SAME
-        ;; mechanism that carries zprint syntax color on Clojure fences, so no
-        ;; painter change is needed. Context rows stay base fg.
+        ;; (32→green add, 91→red del, 36→cyan hunk, 90→dim file header).
+        ;; Context rows keep the default foreground color.
         ;; `ir/diff-line-kind` is the SHARED diff-line classifier, so a
         ;; diff fence colours consistently wherever it is rendered.
         kind->sgr

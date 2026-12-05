@@ -115,6 +115,9 @@
   ],
   "resources": [
     {
+      "glob": "META-INF/vis-display-pack/*"
+    },
+    {
       "glob": "META-INF/services/javax.sound.sampled.spi.MixerProvider"
     },
     {
