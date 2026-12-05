@@ -358,7 +358,7 @@ export async function inspectRepository(source, env, guard) {
     }
   }
   const contract = extensionContract(await textFile('vis-extension.json'));
-  const { python, babashka } = contract.implementations;
+  const { python } = contract.implementations;
   const { description, category } = contract;
   assert(description.length <= 240, 'Description must contain 1–240 characters.');
   assert(['tools', 'providers', 'workflows'].includes(category), 'category must be tools, providers or workflows.');
@@ -388,7 +388,6 @@ export async function inspectRepository(source, env, guard) {
     if (!directories.has(directory)) directories.set(directory, await contents(prefix + directory));
     assert(regular(directories.get(directory), name), `Expected a regular file at ${path}.`);
   }
-  if (babashka) await checkEntry('babashka/bb.edn');
   for (const locator of Object.values(contract.implementations))
     await checkEntry(locator.split('#', 1)[0]);
   const skills = (contract.skills ?? []).map(skillPath);

@@ -12,7 +12,7 @@
 
 (defdescribe
   extension-test
-  (it "accepts the dual-runtime example" (expect (document/valid? "extension" @greeter)))
+  (it "accepts the Greeter example" (expect (document/valid? "extension" @greeter)))
   (it "accepts fixture-only and Python-only version 2 descriptors"
       (let [fixture
             (json/read-json (slurp (io/resource "vis-contract/fixtures/extension-v2.json")))
@@ -20,6 +20,7 @@
             python-only
             (assoc fixture "implementations" {"python" "extension.py"})]
 
+        (expect (= {"fixture" "sample/entry.alpha#fixture.core"} (get fixture "implementations")))
         (expect (document/valid? "extension" fixture))
         (expect (document/valid? "extension" python-only))
         (expect (document/valid? "extension"
@@ -72,7 +73,7 @@
         (expect (try (python/registration (assoc-in fixture ["hooks" 0 "handler"] {"invalid" true}) nil)
                      false
                      (catch clojure.lang.ExceptionInfo e (:vis/user-error (ex-data e)))))))
-  (it "reads the authored declaration of the dual-runtime example"
+  (it "reads the authored declaration of the Greeter example"
       (expect (= @greeter
                  (implementation/read-source!
                    (.getCanonicalFile (io/file "apps/vis-docs/examples/vis-greeter"))))))

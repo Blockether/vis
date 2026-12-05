@@ -136,8 +136,7 @@ in assets, source control, screenshots or client configuration.
 1. Put `vis-extension.json` in the project folder. Use the
    [extension schema](https://vis.blockether.com/schema/extension.json).
    For Python, include `pyproject.toml` and `extension.py`.
-   For Babashka in version 2, include `babashka/bb.edn` and `babashka/extension.bb`.
-   Version 2 can declare either runtime or both. Version 1 requires both.
+   Give each implementation a runtime ID and an entry locator in `implementations`.
    See the [Greeter example](examples/vis-greeter). Keep the project in a public GitHub repository.
    Set a canonical version such as `1.2.0` or `2.0.0rc1`, commit it, and publish a GitHub
    Release with the matching tag `vVERSION` or `PACKAGE-NAME/vVERSION`. A tag alone
@@ -148,7 +147,7 @@ in assets, source control, screenshots or client configuration.
    release is selected. Register each repository/folder pair only once.
 3. Complete the anti-spam check and choose **Review repository**. The Worker verifies
    the published release, resolves its tag to a full commit SHA, requires the tag to
-   match `project.version`. It validates the contract, checks both runtime entries,
+   match `project.version`. It validates the contract, checks each declared entry,
    and checks the Python manifest, source directories, and skill directories.
 4. Review the displayed release, checks, dependencies, manifest and source at that commit.
    Complete the second anti-spam check and choose **Submit for review**. The Worker

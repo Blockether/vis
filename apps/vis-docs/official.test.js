@@ -168,7 +168,7 @@ test('the Center accepts the shared v2 fixture and rejects its invalid variants'
   const valid = readFileSync(fixtures + 'extension-v2.json', 'utf8');
   const descriptor = extensionContract(valid);
   expect(descriptor.executables).toEqual([{ name: 'probe', reason: 'Check the input file.' }]);
-  expect(descriptor.implementations).toEqual(JSON.parse(valid).implementations);
+  expect(descriptor.implementations).toEqual({ fixture: 'sample/entry.alpha#fixture.core' });
   expect(descriptor.tools[0].parameters[0]).toMatchObject({ required: true });
   expect(descriptor.groups[0].methods[0].parameters[1]).toMatchObject({ required: false });
   const wrongKind = JSON.parse(valid);

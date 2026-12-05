@@ -22,8 +22,7 @@
     }
   ],
   "implementations": {
-    "python": "extension.py",
-    "babashka": "babashka/extension.bb#vis-greeter.core"
+    "python": "extension.py"
   },
   "prompt": "Use the greeting tool to return a greeting."
 }

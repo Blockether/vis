@@ -9,7 +9,7 @@ description: >-
   that Clojure from Maven Central on each run, and parallel jobs got HTTP 429.
 inputs:
   bb:
-    description: Babashka version to install too. Empty installs no Babashka.
+    description: Version of the `bb` script runner to install. Leave empty to skip it.
     required: false
     default: ''
 runs:

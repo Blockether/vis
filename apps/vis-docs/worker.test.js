@@ -447,13 +447,12 @@ test.each([
     [{ name: 'pyproject.toml', type: 'file' }, { name: 'extension.py', type: 'file' }],
     'vis-extension.json',
   ],
-  ['missing Babashka config', 'plugins/greeting/babashka', [], 'babashka/bb.edn'],
-  ['missing Babashka script', 'plugins/greeting/babashka', [{ name: 'bb.edn', type: 'file' }], 'babashka/extension.bb'],
+  ['missing declared entry', 'plugins/greeting/sample', [], 'sample/entry.alpha'],
   [
-    'Babashka entrypoint symlink',
-    'plugins/greeting/babashka',
-    [{ name: 'bb.edn', type: 'symlink' }],
-    'babashka/bb.edn',
+    'declared entry as a symlink',
+    'plugins/greeting/sample',
+    [{ name: 'entry.alpha', type: 'symlink' }],
+    'sample/entry.alpha',
   ],
   ['project is not a directory', 'plugins/greeting', { type: 'file' }, 'directory'],
   ['missing source directory', 'plugins/greeting/src', null, 'not found'],
@@ -471,6 +470,7 @@ test.each([
       fixture.controls.contract.skills = value;
     } else {
       fixture.controls.contents.set(kind, value);
+      if (kind.endsWith('/sample')) fixture.controls.contract.implementations = { alpha: 'sample/entry.alpha' };
       if (kind.endsWith('/src')) addPythonOptions('source_paths = ["src"]');
       if (kind.includes('/skills/')) fixture.controls.contract.skills = ['skills/greeting'];
     }
@@ -512,6 +512,7 @@ test('review replays the shipped publication fixtures at the pinned release', as
   const single = JSON.parse(readFileSync(
     '../../packages/vis-contract/resources/vis-contract/fixtures/extension-v2.json', 'utf8',
   ));
+  fixture.controls.contents.set(project + '/sample', [{ name: 'entry.alpha', type: 'file' }]);
   for (const contract of [fixture.controls.contract, single]) {
     fixture.controls.contract = contract;
     fixture.controls.requests = [];
@@ -581,7 +582,8 @@ test('Center rejects malformed JSON at the pinned release', async () => {
 test.each([
   ['no runtime declaration', (c) => { c.tools = []; c.implementations = {}; }, '/implementations'],
   ['a tool handler', (c) => (c.tools[0].handler = 'greet'), '/tools/0'],
-  ['wrong entry path', (c) => (c.implementations = { alpha: '/outside' }), '/implementations/alpha'],
+  ['absolute entry path', (c) => (c.implementations = { alpha: '/outside' }), '/implementations/alpha'],
+  ['parent traversal in an entry path', (c) => (c.implementations = { alpha: 'sample/../outside' }), '/implementations/alpha'],
   ['invalid runtime ID', (c) => (c.implementations = { 'Alpha Beta': 'entry' }), '/implementations'],
   ['wrong package name', (c) => (c.name = 'other'), 'name must match'],
   ['wrong package version', (c) => (c.version = '1.0.1'), 'version must match'],
@@ -611,7 +613,7 @@ test('SDK source and skill directories are checked again at the reviewed commit 
   expect(preview.skills).toEqual(['skills/greeting']);
   fixture.controls.requests = [];
   expect((await post('/api/submissions', { revision: preview.revision })).status).toBe(202);
-  for (const folder of ['src', 'skills/greeting', 'vis-extension.json', 'babashka'])
+  for (const folder of ['src', 'skills/greeting', 'vis-extension.json'])
     expect(fixture.controls.requests).toContain(
       'https://api.github.com/repos/example/extensions/contents/plugins/greeting/' +
         folder +

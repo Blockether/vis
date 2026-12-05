@@ -1,4 +1,4 @@
-{:total 782
+{:total 781
  :runtime-files
  ["src/com/blockether/vis/internal/python/declaration.clj"
   "src/com/blockether/vis/internal/python/env.clj"
@@ -19,7 +19,6 @@
   "packages/vis-contract/resources/vis-contract/fixtures/extension-definitions.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/extension-invalid.json" 4
   "packages/vis-contract/resources/vis-contract/fixtures/extension-v2-invalid.json" 1
-  "packages/vis-contract/resources/vis-contract/fixtures/extension-v2.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/file-verbs.json" 6
   "packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json" 19
   "packages/vis-contract/resources/vis-contract/fixtures/live-primitives.json" 1

@@ -187,8 +187,6 @@ export async function runtimeFixture({
                     content: Buffer.from(text).toString('base64'),
                   });
                 }
-                if (path.endsWith('/babashka') || path === 'babashka')
-                  return json([{ name: 'bb.edn', type: 'file' }, { name: 'extension.bb', type: 'file' }]);
                 if (path.endsWith('pyproject.toml')) {
                   const manifest =
                     controls.manifests.get(url.searchParams.get('ref')) || controls.manifest;
@@ -215,7 +213,6 @@ export async function runtimeFixture({
                         { name: 'pyproject.toml', type: 'file' },
                         { name: 'extension.py', type: 'file' },
                         { name: 'vis-extension.json', type: 'file' },
-                        { name: 'babashka', type: 'dir' },
                         { name: 'README.md', type: 'file' },
                       ],
                 );

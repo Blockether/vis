@@ -1,4 +1,4 @@
-{:total 7383
+{:total 7336
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -7,9 +7,6 @@
   ".github/actions/test-native-python-sdk/action.yml"
   ".github/workflows/python-packages.yml"
   ".github/workflows/python-publish.yml"
-  "apps/vis-docs/BABASHKA.md"
-  "apps/vis-docs/examples/vis-greeter/babashka/bb.edn"
-  "apps/vis-docs/examples/vis-greeter/babashka/extension.bb"
   "apps/vis-docs/examples/vis-greeter/pyproject.toml"
   "apps/vis-docs/python-api-navigation.test.js"
   "apps/vis-docs/python-api.mjs"
@@ -92,7 +89,6 @@
   ".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo" 3
   ".clj-kondo/imports/babashka/fs/config.edn" 3
   ".github/actions/require-draft-release/action.yml" 1
-  ".github/actions/setup-clojure/action.yml" 2
   ".github/actions/test-native-python-sdk/action.yml" 7
   ".github/workflows/beta-native.yml" 6
   ".github/workflows/ci.yml" 22
@@ -147,16 +143,15 @@
   "apps/vis-companion/src/screens/SessionScreen.tsx" 1
   "apps/vis-companion/src/screens/SessionsScreen.interrupted.test.tsx" 1
   "apps/vis-companion/src/screens/settings/MachineSettings.stories.tsx" 1
-  "apps/vis-docs/BABASHKA.md" 10
-  "apps/vis-docs/README.md" 25
+  "apps/vis-docs/README.md" 21
   "apps/vis-docs/build.mjs" 34
   "apps/vis-docs/deploy.mjs" 4
   "apps/vis-docs/deploy.test.js" 4
   "apps/vis-docs/discovery.test.js" 3
-  "apps/vis-docs/examples/vis-greeter/README.md" 7
+  "apps/vis-docs/examples/vis-greeter/README.md" 1
   "apps/vis-docs/examples/vis-greeter/pyproject.toml" 1
-  "apps/vis-docs/examples/vis-greeter/vis-extension.json" 3
-  "apps/vis-docs/github.js" 22
+  "apps/vis-docs/examples/vis-greeter/vis-extension.json" 1
+  "apps/vis-docs/github.js" 18
   "apps/vis-docs/official.test.js" 2
   "apps/vis-docs/pdoc/build.py" 2
   "apps/vis-docs/pdoc/module.html.jinja2" 8
@@ -166,13 +161,13 @@
   "apps/vis-docs/releases.test.js" 2
   "apps/vis-docs/site.test.js" 7
   "apps/vis-docs/tags.test.js" 20
-  "apps/vis-docs/test-support.js" 7
+  "apps/vis-docs/test-support.js" 3
   "apps/vis-docs/web/app.test.js" 19
   "apps/vis-docs/web/catalog.fixture.json" 6
   "apps/vis-docs/web/discovery.js" 4
   "apps/vis-docs/web/readme.test.js" 1
   "apps/vis-docs/web/render.js" 12
-  "apps/vis-docs/worker.test.js" 53
+  "apps/vis-docs/worker.test.js" 39
   "apps/vis-tui/src/com/blockether/vis/tui/agent_team.clj" 1
   "apps/vis-tui/src/com/blockether/vis/tui/cancellation.clj" 1
   "apps/vis-tui/src/com/blockether/vis/tui/chat.clj" 4
@@ -396,7 +391,7 @@
   "packages/vis-review/pyproject.toml" 2
   "packages/vis-review/src/vis_review/__main__.py" 1
   "packages/vis-review/src/vis_review/program.py" 5
-  "resources/META-INF/native-image/com.blockether/vis/native-image.properties" 5
+  "resources/META-INF/native-image/com.blockether/vis/native-image.properties" 4
   "resources/META-INF/native-image/com.blockether/vis/resource-config.json" 2
   "resources/META-INF/vis/apropos/docs.json" 4
   "resources/META-INF/vis/distribution.json" 27
