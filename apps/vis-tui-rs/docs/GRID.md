@@ -6,8 +6,8 @@ One JSON file per captured screen or component paint, under `golden/<slice>/<id>
 {
   "format": "vis-tui-grid/1",
   "id": "activity-shell/row-3",
-  "cols": 100,
-  "rows": 12,
+  "cols": 6,
+  "rows": 1,
   "theme": "dark",
   "source": {"renderer": "com.blockether.vis.tui.render/...", "input": "vis-contract/fixtures/activity-shell.json#3"},
   "styles": [{"fg": "#c9d1d9", "bg": "#0d1117"}, {"fg": "#58a6ff", "bg": "#0d1117", "bold": true}],
@@ -21,8 +21,28 @@ One JSON file per captured screen or component paint, under `golden/<slice>/<id>
 - A style has `fg` and `bg` as `"#rrggbb"`, `"default"` or `"ansi:N"` (N = 0..255), and the flags
   `bold`, `italic`, `underline`, `reverse`, `dim`, `strike`, `blink`. A missing flag is false. A REVERSE cell
   keeps `reverse: true` and its colors are not swapped.
+- An optional `palette` maps theme roles to concrete colors. Use it to look up
+  roles when you paint the same input in Rust.
 - `source.input` names the input file (a `packages/vis-contract` fixture, or a file under
   `golden/<slice>/inputs/`) and the part of it, so the Rust test reads the same input.
 - The Clojure exporter makes the file. The Rust side compares a `ratatui::buffer::Buffer` to it with
   `vis_tui_grid::assert_grid`. A failure prints a text diff and writes a side-by-side PNG to
   `target/grid-diff/<id>.png`.
+
+
+## Export and compare
+
+From `apps/vis-tui-rs`, run `bin/export-goldens`. It finds the exporters on
+the Clojure test path and prints the count from each one. An exporter has a
+public `export!` function. It takes an output directory and returns a count.
+
+In a Rust test, paint the same input into a buffer and call
+`vis_tui_grid::assert_grid(&buffer, path)`. A failed comparison marks the
+changed columns in the text output. The PNG has the reference, Rust output,
+and a mask from left to right. Red cells differ. Set `VIS_TUI_GRID_PNG=1` to
+write the PNG after a match too. Use `CARGO_TARGET_DIR` to set the output
+directory instead of `target`.
+
+The PNG uses Noto Sans Mono for review. A character absent from that font
+uses the replacement glyph. The cell comparison still uses the original
+character, colors and flags. The PNG does not test terminal font shaping.

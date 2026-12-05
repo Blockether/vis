@@ -1,0 +1,12 @@
+{
+  "cols": 80,
+  "keys": ["esc"],
+  "question": "Permanently delete Draft one alpha? This cannot be undone.",
+  "region":
+  {
+    "anchor_row": 2,
+    "width": 40
+  },
+  "rows": 30,
+  "title": "Delete session"
+}

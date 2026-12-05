@@ -1,0 +1,21 @@
+{
+  "cols": 80,
+  "keys": ["enter"],
+  "node":
+  {
+    "is_multiple": true,
+    "label": "Choices",
+    "options": [
+      {
+        "label": "Alpha",
+        "value": "alpha"
+      },
+      {
+        "label": "Alpha",
+        "value": "beta"
+      }],
+    "type": "select",
+    "value": ["beta"]
+  },
+  "rows": 30
+}
