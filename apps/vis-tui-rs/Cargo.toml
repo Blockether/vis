@@ -40,6 +40,7 @@ vis-tui-grid = { path = "crates/vis-tui-grid" }
 vis-tui-theme = { path = "crates/vis-tui-theme" }
 vis-tui-wire = { path = "crates/vis-tui-wire" }
 vis-tui-text = { path = "crates/vis-tui-text" }
+vis-tui-width = { path = "crates/vis-tui-width" }
 vis-tui-syntax = { path = "crates/vis-tui-syntax" }
 vis-tui-mermaid = { path = "crates/vis-tui-mermaid" }
 
