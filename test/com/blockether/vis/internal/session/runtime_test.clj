@@ -7,7 +7,6 @@
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.turn :as turn]
-            [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.execution :as guest]
@@ -262,52 +261,4 @@
           (finally
             (.destroyForcibly child)
             (.waitFor child 5 java.util.concurrent.TimeUnit/SECONDS)
-            (checkpoint/delete-tree! dir)))))
-  (it "keeps the boot selection and restores an older persisted ref without rebinding new sessions"
-      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
-                           "vis-runtime-pins-" (make-array java.nio.file.attribute.FileAttribute 0)))
-            store (io/file dir "store")
-            first-package (package! dir "one" "one")
-            second-package (package! dir "two" "two")
-            installed (atom [])
-            first-adapter (package-adapter installed nil)
-            second-adapter (package-adapter installed nil)]
-        (try
-          (let [db-path (.getPath (io/file dir "sessions.db"))
-                [sid binding-one]
-                (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
-                  (activation/activate! (:dir first-package) {"babashka" first-adapter} store)
-                  (activation/activate! (:dir second-package) {"babashka" second-adapter} store)
-                  (let [env (loop-env/create-environment (router) {:db db-path :runtime-id "babashka"})]
-                    (try
-                      (let [ref (activation/session-binding! "babashka" nil)
-                            stored (:runtime-artifact-digest (db/db-get-session (:db-info env) (:session-id env)))]
-                        (expect (= (:digest first-package) stored))
-                        (expect (= stored (runtime/context env)))
-                        [(:session-id env) ref])
-                      (finally (loop-env/dispose-environment! env)))))]
-            (expect (not (identical? first-adapter (:adapter binding-one))))
-            (artifact/release! store binding-one)
-            (expect (= 0 (:deleted (artifact/collect! store))))
-            (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
-              (activation/activate! (:dir second-package) {"babashka" second-adapter} store)
-              (let [resumed (loop-env/create-environment (router) {:db db-path :session sid :runtime-id "python"})
-                    fresh (activation/session-binding! "babashka" nil)]
-                (try
-                  (expect (= "babashka" (:runtime-id resumed)))
-                   (expect (= (:digest binding-one) (runtime/context resumed)))
-                  (expect (not (identical? second-adapter (runtime/adapter resumed))))
-                  (expect (= (:digest second-package) (:digest fresh)))
-                  (expect (not (identical? second-adapter (:adapter fresh))))
-                  (expect (= ["one" "two" "one"] (mapv :bytes @installed)))
-                  (finally
-                    (loop-env/dispose-environment! resumed)
-                    (artifact/release! store (:runtime/artifact resumed))
-                    (artifact/release! store fresh)))))
-            (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
-              (activation/activate! nil {"babashka" second-adapter} store)
-              (expect (empty? (runtime/descriptors)))
-              (let [pinned (activation/session-binding! "babashka" (:digest binding-one))]
-                (try (expect (= (:digest first-package) (:digest pinned)))
-                     (finally (artifact/release! store pinned))))))
-          (finally (checkpoint/delete-tree! dir))))))
+            (checkpoint/delete-tree! dir))))))

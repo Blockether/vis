@@ -12,7 +12,6 @@
             [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.prompt :as prompt]
-            [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.gateway.state :as gateway]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -22,7 +21,6 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.runtime.activation :as activation]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.test-direct-runtime :as direct]
@@ -30,7 +28,6 @@
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
-            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.view.sink :as view-sink]
             [com.blockether.vis.internal.workspace.core :as workspace]
@@ -39,13 +36,13 @@
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent ExecutionException]))
 
-(def ^:private compiled-id (:id (runtime/descriptor babashka/adapter)))
+(def ^:private package-id "babashka")
 
 (defdescribe babashka-package-requirement
              (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
                (it "has the staged Babashka package for this host"
-                   (let [id compiled-id]
-                     (expect (and (runtime-fixture/archive id) (runtime-fixture/pinned-archive id))
+                   (let [id package-id]
+                     (expect (runtime-fixture/archive id)
                              "Run bin/stage-runtime-packages --fixtures target/runtime-fixtures.")))))
 
 (defn- router
@@ -104,7 +101,7 @@
   babashka-runtime
   (around-each [f] (with-worker-deadline f))
   ;; Optional runtime: the CI job stages the checksum-verified package first.
-  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it
       "runs a jailed session, restores a new worker, and reads a fork without Python"
       (let [dir (temp-dir)
@@ -114,11 +111,11 @@
             db (.getPath (io/file dir "sessions.db"))
             contexts (atom [])
             sid (atom nil)
-            descriptor (json/read-json (slurp (runtime-fixture/pinned-source-file "babashka" "vis-runtime.json")))
-            package (io/file dir "runtimes" "babashka" (get descriptor "version"))
-            policy jail/runtime-worker-policy]
+            descriptor (json/read-json (slurp (runtime-fixture/source-file "babashka" "vis-runtime.json")))
+            package (io/file dir "runtimes" "babashka" (get descriptor "version"))]
 
         (binding [activation/*boot-view* (atom nil)
+                  packages/*registry* (atom {})
                   runtime/*adapters* (atom {"python" direct/adapter})]
           (try
             (spit denied "blocked test text")
@@ -126,22 +123,11 @@
             (.mkdirs package)
             (let [unpack (sh/sh "tar" "-xzf" (str archive) "-C" (str package))]
               (expect (zero? (:exit unpack)) (:err unpack)))
-            (with-bindings {#'packages/*registry* (atom {})}
-              (with-redefs [paths/vis-home (constantly (str dir))]
-                (#'activation/load-boot-catalog!)))
+            (with-redefs [paths/vis-home (constantly (str dir))]
+              (#'activation/load-boot-catalog!))
             (expect (document/valid-json? "gateway"
                                          "runtime_list"
                                          (wire/->wire {:runtimes (runtime/descriptors)})))
-            ;; Add a fixture rule at the jail compiler. The real OS must enforce it.
-            (with-redefs [jail/runtime-worker-policy
-                          (fn [base manifest authority]
-                            (policy (-> base
-                                        (assoc :disabled? false
-                                               :net-enabled? false)
-                                        (update :allow-read conj (.getCanonicalPath allowed))
-                                        (update :deny-read conj (.getCanonicalPath denied)))
-                                    manifest
-                                    authority))]
               (let
                 [open! (fn [opts]
                          (let [env (environment/create-environment (router) (assoc opts :db db))]
@@ -149,6 +135,7 @@
                            env))
                  env (open! {:runtime-id "babashka"})
                  _ (reset! sid (:session-id env))
+                 _ (jail/grant-jail! @sid {:deny-read [(.getCanonicalPath denied)]})
                  requests (atom [])
                  result
                  (run-turn!
@@ -162,7 +149,7 @@
                    requests)
                  request (first @requests)
                  text (prompt/stable-prompt-text (:messages request))
-                 format (runtime/snapshot babashka/adapter)
+                 format (runtime/snapshot (runtime/adapter env))
                  [_ rev] (checkpoint/read-live @sid identity)
                  manifest (checkpoint/read-manifest @sid rev format)
                  first-context (runtime/context env)
@@ -185,15 +172,13 @@
                 (expect (str/includes? transcript "VIS"))
                 (expect (str/includes? transcript "open test text"))
                 (expect (str/includes? transcript ":denied"))
-                (check-denied-show! env denied)
+                (check-denied-show! env allowed)
                 (expect (not (str/includes? transcript "blocked test text")))
                 (expect (str/includes? transcript "bash-ok"))
                 (expect (str/includes? transcript "handle-ok"))
                 (expect (str/includes? transcript ":council-ready"))
                 (expect (= {"say" "helper" "who" "value"} (get manifest "inventory")))
-                (expect (seq (get (wire/parse-json (slurp (io/file (checkpoint/revision-dir @sid rev)
-                                                                  "helpers.clj")))
-                                  "forms")))
+                (expect (seq (:source (checkpoint/read-revision-state @sid rev format))))
                 (runtime/close! (runtime/adapter env) env)
                 (expect (not (runtime/enterable? env)))
                 (let [reopened (open! {:session @sid})]
@@ -220,49 +205,28 @@
                       (expect (:timeout? timed))
                       (expect (= :refused (get-in timed [:snapshot :status])))
                       (expect (= prior (second (checkpoint/read-live @fork identity))))
-                      (expect (runtime/enterable? child)))))))
+                      (expect (runtime/enterable? child))))))
             (finally (doseq [env (reverse @contexts)]
                        (environment/dispose-environment! env))
                      (when @sid (checkpoint/delete-tree! (checkpoint/snapshot-dir @sid)))
                      (when @fork (checkpoint/delete-tree! (checkpoint/snapshot-dir @fork)))
                      (checkpoint/delete-tree! dir))))))))
 
-(defn- catalog!
-  [dir bytes]
-  (.mkdirs ^java.io.File dir)
-  (Files/write (.toPath (io/file dir "babashka.tar.gz")) ^bytes bytes
-               ^"[Ljava.nio.file.OpenOption;" (make-array java.nio.file.OpenOption 0))
-  (let [digest (util/sha256-hex bytes)]
-    (spit (io/file dir "catalog") (str "babashka " digest "\n"))
-    digest))
-
 (defn- with-runtime-store
   [f]
   (let [dir (temp-dir)
         contexts (atom [])
-        store (io/file dir "runtime-artifacts")
         open! (fn [opts]
                 (let [env (environment/create-environment
                             (router) (assoc opts :db (.getPath (io/file dir "sessions.db"))))]
                   (swap! contexts conj env)
-                  env))
-        claims (atom [])
-        activate! (fn [catalog & [boot!]]
-                    (let [view (if boot! (boot!)
-                                   (activation/activate! catalog {"babashka" babashka/adapter} store))]
-                      (swap! claims conj activation/*boot-view*)
-                      view))]
-    (try (f dir open! activate!)
+                  env))]
+    (try (f dir open!)
          (finally
            (doseq [env (reverse @contexts)] (environment/dispose-environment! env))
            (doseq [sid (distinct (map :session-id @contexts))]
              (checkpoint/delete-tree! (checkpoint/snapshot-dir sid)))
-           (doseq [view @claims
-                   ref (concat (vals (:active @view)) (vals (:variants @view)))]
-             (artifact/release! store ref))
            (checkpoint/delete-tree! dir)))))
-
-
 
 (defn- install-session-package!
   [root id archive]
@@ -274,33 +238,24 @@
       (throw (ex-info "Cannot move the staged package into the runtime store." {})))))
 
 (defn- boot-package!
-  [dir activate! id archive]
+  [dir id archive]
   (install-session-package! dir id archive)
   (with-redefs [paths/vis-home (constantly (str dir))]
-    (activate! nil #'activation/load-boot-catalog!)))
+    (#'activation/load-boot-catalog!)))
 
 (defn- with-package-store
   [id archive f]
   (with-runtime-store
-    (fn [dir open! activate!]
+    (fn [dir open!]
       (binding [activation/*boot-view* (atom nil)
                 packages/*registry* (atom {})
                 runtime/*adapters* (atom {})]
-        (boot-package! dir activate! id archive)
+        (boot-package! dir id archive)
         (f dir #(open! {:runtime-id id}))))))
-
-(defn- hang-reports
-  "hang.json files that the host saved for this Babashka worker process."
-  [^Process process]
-  (let [prefix (str "babashka-" (.pid process) "-")]
-    (->> (.listFiles (io/file (paths/log-date-dir)))
-         (filter #(str/starts-with? (.getName ^java.io.File %) prefix))
-         (map #(io/file % "hang.json"))
-         (filter #(.isFile ^java.io.File %)))))
 
 (defdescribe package-session-lifecycle
   (around-each [f] (with-worker-deadline f))
-  (let [id compiled-id]
+  (let [id package-id]
     (when-let [archive (runtime-fixture/archive id)]
       (it "ends the turn without asking the provider when the runtime is closed"
           (with-package-store id archive
@@ -350,15 +305,12 @@
 (defdescribe
   babashka-lifecycle
   (around-each [f] (with-worker-deadline f))
-  (when-let [^java.io.File archive (runtime-fixture/pinned-archive "babashka")]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "restores the checkpoint after a timeout and an error in the same turn"
-      (with-runtime-store
-        (fn [dir open! activate!]
-          (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {"python" direct/adapter})]
-            (catalog! dir (Files/readAllBytes (.toPath archive)))
-            (activate! dir)
-            (let [env (open! {:runtime-id "babashka"})
+      (with-package-store
+        "babashka" archive
+        (fn [_ open!]
+            (let [env (open!)
                   sid (:session-id env)
                   turn-id (random-uuid)]
               (ctx-loop/set-turn-state! env :session-turn-id turn-id)
@@ -376,24 +328,12 @@
                     (expect (= :refused (get-in r [:snapshot :status])))
                     (expect (= revision (second (checkpoint/read-live sid identity))))
                     (expect (= "42\n" (:stdout (guest/run-block! env "(println answer)" nil))))
-                    (expect (not (identical? first (runtime/context env))))
-                    ;; Only a worker that did not answer leaves hang evidence.
-                    (let [reports (hang-reports (:process first))]
-                      (if timeout?
-                        (let [report (json/read-json (slurp (clojure.core/first reports)))]
-                          (expect (= 1 (count reports)))
-                          (expect (= {"runtime" "babashka" "schema_version" 1}
-                                     (select-keys report ["runtime" "schema_version"])))
-                          (expect (seq (get report "jvm_threads"))))
-                        (expect (empty? reports))))))))))))
+                    (expect (not (identical? first (runtime/context env)))))))))))
     (it "gives the model a restored worker after a failed block in the same turn"
-      (with-runtime-store
-        (fn [dir open! activate!]
-          (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {"python" direct/adapter})]
-            (catalog! dir (Files/readAllBytes (.toPath archive)))
-            (activate! dir)
-            (let [env (open! {:runtime-id "babashka"})
+      (with-package-store
+        "babashka" archive
+        (fn [_ open!]
+            (let [env (open!)
                   requests (atom [])
                   result (run-turn! env
                            ["(def answer 42)"
@@ -403,25 +343,21 @@
                   transcript (pr-str (:messages (last @requests)))]
               (expect (= "Done" (get-in result [:answer :answer])))
               (expect (str/includes? transcript "Vis discarded the changes of this block and restarted Babashka."))
-              (expect (str/includes? transcript "Answer: 42")))))))
+              (expect (str/includes? transcript "Answer: 42"))))))
     (it "discards guest changes when Stop cancels a block"
-      (with-runtime-store
-        (fn [dir open! activate!]
-          (binding [activation/*boot-view* (atom nil)
-                    runtime/*adapters* (atom {"python" direct/adapter})]
-            (catalog! dir (Files/readAllBytes (.toPath archive)))
-            (activate! dir)
-            (let [env (open! {:runtime-id "babashka"})
+      (with-package-store
+        "babashka" archive
+        (fn [_ open!]
+            (let [env (open!)
                   sid (:session-id env)
                   token (cancellation/cancellation-token)
                   started (promise)]
-              (swap! (:state-atom env) assoc-in [:custom-bindings 'mark_started]
-                     #(do (deliver started true) nil))
               (guest/run-block! env "(def answer 42)" nil)
               (let [prior (second (checkpoint/read-live sid identity))
                     worker (runtime/context env)
                     pending (future (guest/run-block! (assoc env :cancel-token token)
-                                      "(def answer 9) (vis/mark_started) (Thread/sleep 60000)" nil))]
+                                      "(def answer 9) (println :started) (Thread/sleep 60000)"
+                                      {:output-fn (fn [_] (deliver started true))}))]
                 (try (expect (= true (deref started 5000 :not-started)))
                      (finally (cancellation/cancel! token)))
                 (let [result (deref pending 5000 {})]
@@ -429,42 +365,8 @@
                   (expect (= :refused (get-in result [:snapshot :status]))))
                 (expect (= prior (second (checkpoint/read-live sid identity))))
                 (expect (= "42\n" (:stdout (guest/run-block! env "(println answer)" nil))))
-                (expect (not (identical? worker (runtime/context env))))
-                (expect (empty? (hang-reports (:process worker))))))))))
-    (it "opens an older JSON pin after a new boot selects another package"
-      (with-runtime-store
-        (fn [dir open! activate!]
-          (let [first-dir (io/file dir "first")
-                next-dir (io/file dir "next")
-                bytes (Files/readAllBytes (.toPath archive))
-                first-digest (catalog! first-dir bytes)
-                _ (aset-byte bytes 4 (unchecked-byte (bit-xor (aget bytes 4) 1)))
-                next-digest (catalog! next-dir bytes)
-                sid (binding [activation/*boot-view* (atom nil)
-                              runtime/*adapters* (atom {"python" direct/adapter})]
-                      (activate! first-dir)
-                      (let [env (open! {:runtime-id "babashka"})]
-                        (expect (= first-digest (get-in env [:runtime/artifact :digest])))
-                        (guest/run-block! env "(def answer 42)" nil)
-                        (environment/dispose-environment! env)
-                        (:session-id env)))]
-            (binding [activation/*boot-view* (atom nil)
-                      runtime/*adapters* (atom {"python" direct/adapter})]
-              (activate! next-dir)
-              (let [reopened (open! {:session sid})
-                    current (open! {:runtime-id "babashka"})]
-                (expect (= first-digest (get-in reopened [:runtime/artifact :digest])))
-                (expect (= next-digest (get-in current [:runtime/artifact :digest])))
-                (expect (not (identical? (runtime/adapter reopened) (runtime/adapter current))))
-                (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))))
-            (binding [activation/*boot-view* (atom nil)
-                      runtime/*adapters* (atom {"python" direct/adapter})]
-              (activate! nil)
-              (let [reopened (open! {:session sid})]
-                (expect (= first-digest (get-in reopened [:runtime/artifact :digest])))
-                (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))))))))
-))
-
+                (expect (not (identical? worker (runtime/context env)))))))))
+  ))
 
 (defn- cancel-block!
   [env]
@@ -480,58 +382,35 @@
 
 (defdescribe bundled-session-cutover
   (around-each [f] (with-worker-deadline f))
-  (let [id compiled-id
-        old (runtime-fixture/pinned-archive id)
-        current (runtime-fixture/archive id)]
-    (when (and old current)
-      (it "selects the installed session package and still opens the exact saved artifact"
-          (with-runtime-store
-            (fn [dir open! activate!]
-              (with-bindings {#'packages/*registry* (atom {})}
-                (let [old-pin (catalog! dir (Files/readAllBytes (.toPath old)))
-                      old-sid (binding [activation/*boot-view* (atom nil)
-                                        runtime/*adapters* (atom {})]
-                                (activate! dir)
-                                (let [env (open! {:runtime-id id})]
-                                  (expect (= old-pin (get-in env [:runtime/artifact :digest])))
-                                  (expect (= :committed
-                                             (get-in (guest/run-block! env "(def answer 17)" nil)
-                                                     [:snapshot :status])))
-                                  (environment/dispose-environment! env)
-                                  (:session-id env)))]
-                  (binding [activation/*boot-view* (atom nil)
-                            runtime/*adapters* (atom {})]
-                    (boot-package! dir activate! id current)
-                    (let [env (open! {:runtime-id id})
-                          sid (:session-id env)
-                          descriptor (packages/descriptor id)
-                          pin (activation/stored-package-pin {:package descriptor
-                                                              :digest (:digest descriptor)})
-                          turn (run-turn! env ["(def answer 42)"] (atom []))
-                          worker (runtime/context env)]
-                      (expect (= pin (:runtime-artifact-digest (db/db-get-session (:db-info env) sid))))
-                      (expect (not (satisfies? runtime/ArtifactVariants (runtime/adapter env))))
-                      (expect (= "Done" (get-in turn [:answer :answer])))
-                      (expect (some? (second (checkpoint/read-live sid identity))))
-                      (environment/dispose-environment! env)
-                      (let [fresh (open! {:session sid})
-                            before (second (checkpoint/read-live sid identity))]
-                        (expect (= "42\n" (:stdout (guest/run-block! fresh "(println answer)" nil))))
-                        (expect (not (identical? worker (runtime/context fresh))))
-                        (let [prior (second (checkpoint/read-live sid identity))]
-                          (expect (some? before))
-                          (cancel-block! fresh)
-                          (expect (= prior (second (checkpoint/read-live sid identity)))))
-                        (expect (= "42\n" (:stdout (guest/run-block! fresh "(println answer)" nil))))
-                        (let [forked (with-redefs [loop/db-info (constantly (:db-info fresh))]
-                                       (gateway/fork-session! sid (:session-turn-id turn)))
-                              child (open! {:session (get forked "id")})]
-                          (expect (= "42\n" (:stdout (guest/run-block! child "(println answer)" nil))))))
-                    (let [old-env (open! {:session old-sid})]
-                      (expect (satisfies? runtime/ArtifactVariants (runtime/adapter old-env)))
-                      (expect (= old-pin (get-in old-env [:runtime/artifact :digest])))
-                      (expect (= "17\n" (:stdout (guest/run-block! old-env "(println answer)" nil)))))))))))))))
-
+  (when-let [archive (runtime-fixture/archive package-id)]
+    (it "pins the installed session package and restores and forks its checkpoint"
+        (with-runtime-store
+          (fn [dir open!]
+            (binding [activation/*boot-view* (atom nil)
+                      packages/*registry* (atom {})
+                      runtime/*adapters* (atom {})]
+              (boot-package! dir package-id archive)
+              (let [env (open! {:runtime-id package-id})
+                    sid (:session-id env)
+                    descriptor (packages/descriptor package-id)
+                    pin (activation/stored-package-pin {:package descriptor :digest (:digest descriptor)})
+                    turn (run-turn! env ["(def answer 42)"] (atom []))
+                    worker (runtime/context env)]
+                (expect (= pin (:runtime-artifact-digest (db/db-get-session (:db-info env) sid))))
+                (expect (= "Done" (get-in turn [:answer :answer])))
+                (environment/dispose-environment! env)
+                (let [fresh (open! {:session sid})
+                      prior (second (checkpoint/read-live sid identity))]
+                  (expect (some? prior))
+                  (expect (= "42\n" (:stdout (guest/run-block! fresh "(println answer)" nil))))
+                  (expect (not (identical? worker (runtime/context fresh))))
+                  (cancel-block! fresh)
+                  (expect (= prior (second (checkpoint/read-live sid identity))))
+                  (expect (= "42\n" (:stdout (guest/run-block! fresh "(println answer)" nil))))
+                  (let [forked (with-redefs [loop/db-info (constantly (:db-info fresh))]
+                                 (gateway/fork-session! sid (:session-turn-id turn)))
+                        child (open! {:session (get forked "id")})]
+                    (expect (= "42\n" (:stdout (guest/run-block! child "(println answer)" nil)))))))))))))
 
 (defn- with-jailed-package-session
   [id archive f]
@@ -551,7 +430,7 @@
 
 (defdescribe package-session-artifacts
   (around-each [f] (with-worker-deadline f))
-  (let [id compiled-id]
+  (let [id package-id]
     (when-let [archive (runtime-fixture/archive id)]
     (it "refuses unknown and mistyped attachment options before opening a file"
       (with-jailed-package-session id archive

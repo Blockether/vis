@@ -861,7 +861,7 @@
         format
         (if-let [reason (get state "ephemeral")]
           {:reason reason}
-          (assoc state "runtime_id" id))
+          (assoc (select-keys state ["format_id" "format_version"]) "runtime_id" id))
 
         {:strs [core capabilities]}
         prompts]

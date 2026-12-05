@@ -753,17 +753,19 @@
                  (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))]
 
       (try
-        (reset! activation/*boot-view* {:store store})
-        (spit archive "old executable bytes")
-        (let [ref (artifact/claim! store "toy" digest archive)]
-          (artifact/pin! store ref)
-          (artifact/release! store ref)
-          (expect (= target (:package (activation/reviewed-migration-binding! "toy" digest pin))))
-          (expect (= :runtime-package-unavailable (failure (apply str (repeat 64 "0")) pin)))
-          (expect (= :runtime-package-unavailable (failure digest (str "0.1.0/" (:digest target)))))
-          (expect (= "old executable bytes" (slurp (:archive ref))))
-          (spit (:archive ref) "tampered")
-          (expect (= :runtime-package-unavailable (failure digest pin))))
+        (with-redefs [artifact/root (constantly store)]
+          (spit archive "old executable bytes")
+          (let [ref (artifact/claim! store "toy" digest archive)
+                bind! #(activation/reviewed-migration-binding! "toy" % pin)]
+            (artifact/pin! store ref)
+            (artifact/release! store ref)
+            (expect (= target (:package (bind! digest))))
+            (expect (= target (:package (bind! (apply str (repeat 64 "0"))))))
+            (expect (= :runtime-package-unavailable (failure "invalid" pin)))
+            (expect (= :runtime-package-unavailable (failure digest (str "0.1.0/" (:digest target)))))
+            (expect (= "old executable bytes" (slurp (:archive ref))))
+            (spit (:archive ref) "tampered")
+            (expect (= :runtime-package-unavailable (failure digest pin)))))
         (finally (fs/delete-tree store)))))
   (it "uses the verified manifest basename when formats already match"
       (with-worker

@@ -29,12 +29,14 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]
             [reitit.ring :as ring]
             [ring.core.protocols :as body]
             [ring.middleware.params :as params])
   (:import [java.io ByteArrayInputStream ByteArrayOutputStream]
-           [java.nio.charset StandardCharsets]))
+           [java.nio.charset StandardCharsets]
+           [java.util.zip ZipInputStream]))
 
 (set! *warn-on-reflection* true)
 
@@ -361,11 +363,12 @@
     (.toByteArray output)))
 
 (defn- expect-package-unavailable!
-  [response digest]
-  (let [error (get (response! 409 "error_response" response) "error")]
-    (expect (= "runtime-package-unavailable" (get error "type")))
-    (expect (= "toy" (get error "runtime_id")))
-    (expect (str/includes? (get error "message") digest))))
+  ([response digest] (expect-package-unavailable! response "toy" digest))
+  ([response id digest]
+   (let [error (get (response! 409 "error_response" response) "error")]
+     (expect (= "runtime-package-unavailable" (get error "type")))
+     (expect (= id (get error "runtime_id")))
+     (expect (str/includes? (get error "message") digest)))))
 
 (defn- stage-old-checkpoint!
   [sid]
@@ -480,6 +483,104 @@
                 (expect (= original (slurp (io/file dir "manifest.json"))))
                 (expect (= "bWlncmF0ZWQ=" (slurp (io/file dir "helpers.old"))))))
             (expect (= 2 (count @calls)))))))))
+
+(def ^:private released-archive-pin
+  "03c7dce53470bf8f819020784b50193ad81f558b4fa459a141a7dcf4e56926ee")
+
+(defn- install-recorded-checkpoint!
+  [sid]
+  (let [root (checkpoint/snapshot-dir sid)
+        fixture (runtime-fixture/source-file "babashka" "test/fixtures/legacy-snapshot/checkpoint.zip")]
+    (with-open [zip (ZipInputStream. (io/input-stream fixture))]
+      (loop []
+        (when-let [entry (.getNextEntry zip)]
+          (let [target (io/file root (.getName entry))]
+            (io/make-parents target)
+            (with-open [out (io/output-stream target)]
+              (.transferTo zip out)))
+          (recur))))
+    (get (checkpoint/read-catalog sid) "live")))
+
+(defn- save-fixture-turn!
+  [handler uri sid]
+  (with-redefs [svar/ask-code! (constantly {:stop-reason :end :content "Done"})]
+    (let [turn (response! 202 "turn" (call handler :post (str uri "/turns") {:request "Save a turn."}))]
+      (expect (= "turn.completed" (get (await-terminal! sid (get turn "turn_id")) "type"))))))
+
+(defn- with-recorded-session!
+  [archive pin run]
+  (let [id "babashka"
+        descriptor (wire/parse-json (slurp (runtime-fixture/source-file id "vis-runtime.json")))]
+    (with-runtime-package!
+      descriptor
+      (fn [directory]
+        (runtime-fixture/unpack! archive directory)
+        ;; The previous package can convert this checkpoint, but does not declare its source pin.
+        (let [file (io/file directory "vis-runtime.json")]
+          (when-not (get-in descriptor ["session" "state" "migrates_from"])
+            (spit file (wire/json-str (assoc-in descriptor ["session" "state" "migrates_from"]
+                                               [released-archive-pin]))))))
+      (fn [handler _ create!]
+        (let [db (loop/db-info)
+              sid (get (create! {:runtime_id id}) "id")
+              uri (str "/v1/sessions/" sid)
+              current (:runtime-artifact-digest (persistence/db-get-session db sid))]
+          (save-fixture-turn! handler uri sid)
+          (expect (= 204 (:status (call handler :post (str uri "/release")))))
+          (expect (nil? (loop/live-env-for sid)))
+          (let [revision (install-recorded-checkpoint! sid)]
+            (expect (persistence/db-compare-session-runtime-pin! db sid current pin))
+            (run handler uri sid current revision)))))))
+
+(defn- expect-recorded-values!
+  [handler uri]
+  (let [source "(println (greet \"vis\") (count large) (= nested {:items [(list 1 2) #{:a :b}]}))"
+        result (response! 200 "session_block" (call handler :post (str uri "/run") {:code source}))]
+    (expect (= "VIS 800000 true" (str/trim (get result "result"))))))
+
+(defdescribe
+  declared-session-pin-migration
+  (when-let [archive (runtime-fixture/archive "babashka")]
+    (it "opens an old pin with the installed converter but without the old archive"
+        (with-recorded-session!
+          archive released-archive-pin
+          (fn [handler uri sid current revision]
+            (let [missing (str/join (repeat 64 "a"))]
+              (with-redefs [config/distribution-config
+                            (constantly {"runtime_migrations" {"babashka" {released-archive-pin (str "0.0.0/" missing)}}})]
+                (expect-package-unavailable! (call handler :post (str uri "/run") {:code "nested"}) "babashka" missing)))
+            (let [old (io/file (artifact/root) (str "babashka." released-archive-pin) "package.tar.gz")]
+              (io/make-parents old)
+              (spit old "Changed archive")
+              (expect-package-unavailable! (call handler :post (str uri "/run") {:code "nested"}) "babashka" released-archive-pin)
+              (io/delete-file old))
+            (expect-recorded-values! handler uri)
+            (expect (= current (:runtime-artifact-digest (persistence/db-get-session (loop/db-info) sid))))
+            (expect (= [revision] (get (checkpoint/read-catalog sid) "migration_backups"))))))
+    (it "migrates the parent before forking an old pin that no worker opened"
+        (with-recorded-session!
+          archive released-archive-pin
+          (fn [handler uri sid current _]
+            (let [{:keys [status body]} (call handler :post (str uri "/forks") {})
+                  child (get-in body ["session" "id"])
+                  pin #(:runtime-artifact-digest (persistence/db-get-session (loop/db-info) %))]
+              (expect (= 200 status) (pr-str body))
+              (try
+                (expect (= current (pin sid) (pin child)))
+                (expect-recorded-values! handler (str "/v1/sessions/" child))
+                (finally (when child (loop/close! child))))))))
+    (it "refuses unlisted archive pins on open, fork and import"
+        (let [pin "34acec8599ee91d48fd2a3415dd44f0b46a11922627348e7656e85a0b54d5c78"]
+          (with-recorded-session!
+            archive pin
+            (fn [handler uri sid _ revision]
+              (doseq [result [(call handler :post (str uri "/run") {:code "nested"})
+                              (call handler :post (str uri "/turns") {:request "Continue"})
+                              (call handler :post (str uri "/forks") {})
+                              (call handler :post "/v1/sessions/actions/import" (snapshot-bytes! handler uri))]]
+                (expect-package-unavailable! result "babashka" pin))
+              (expect (= pin (:runtime-artifact-digest (persistence/db-get-session (loop/db-info) sid))))
+              (expect (= revision (get (checkpoint/read-catalog sid) "live")))))))))
 
 (defdescribe
   session-release-pins

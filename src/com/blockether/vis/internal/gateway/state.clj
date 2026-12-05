@@ -9816,7 +9816,7 @@
   "Fork `sid` into a NEW INDEPENDENT session holding a deep copy of every turn
    from the start THROUGH `through-turn-id` — nil means the session's last turn,
    which is the plain \"fork this session\" the TUI's `y` runs. The source is left
-   untouched; the fork gets its own soul (so it opens as its own row/tab), inherits
+   unchanged unless its runtime needs a reviewed migration. The fork gets its own soul, inherits
    its session group or, without a group, its project, and so stays in the source's
    Council group (#350). It gets its own trunk workspace at the source's root,
    because a session_state owns its workspace 1:1.
@@ -9847,7 +9847,12 @@
     (when-not (contains? ids through)
       (throw (ex-info "That turn does not belong to this session"
                       {:type :session/unknown-turn :turn-id through-turn-id})))
-    (let [root (or (:root (resolve-workspace db sid)) (workspace/trunk-root))
+    (let [{:keys [runtime-id runtime-artifact-digest]} (persistance/db-get-session db sid)
+          ;; Restore outside the fork transaction. The new pin and converted
+          ;; checkpoint must be visible to the transaction together.
+          _ (when (runtime-activation/check-session-pin! runtime-id runtime-artifact-digest)
+              (loop-env/with-turn-lock sid session-runtime/context))
+          root (or (:root (resolve-workspace db sid)) (workspace/trunk-root))
           staged (volatile! [])
           forked
           (try
@@ -9938,7 +9943,7 @@
                 (fn [sessions]
                   (mapv (fn [{:keys [soul] :as entry}]
                           (let [id (get soul :runtime_id session-runtime/python-id)
-                                binding (runtime-activation/session-binding! id (:runtime_artifact_digest soul))]
+                                binding (runtime-activation/open-session-binding! id (:runtime_artifact_digest soul))]
                             (if-let [digest (runtime-activation/pin-session! binding)]
                               (assoc-in entry [:soul :runtime_artifact_digest] digest)
                               entry)))

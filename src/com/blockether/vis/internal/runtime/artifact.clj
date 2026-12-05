@@ -35,6 +35,13 @@
     (throw (ex-info "Invalid runtime artifact ref" {:runtime-id id})))
   (io/file store (str id "." digest)))
 
+(defn verify-if-present!
+  "Verify an old archive if it exists. Migration does not load it."
+  [store id digest]
+  (let [archive (io/file (artifact-dir store id digest) "package.tar.gz")]
+    (when-not (Files/notExists (.toPath archive) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+      (verify! archive id digest))))
+
 (defn- directory?
   [^File dir]
   (Files/isDirectory (.toPath dir) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])))

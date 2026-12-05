@@ -256,6 +256,13 @@
 
 (def ^:private package-byte-limit (* 8 1024 1024 1024))
 
+(defn migration-sources
+  "Return the old archive digests accepted by an available session package."
+  [descriptor]
+  (when (and (some #{"session"} (get descriptor "roles"))
+             (not (operation-unavailable? descriptor :session)))
+    (get-in descriptor ["session" "state" "migrates_from"])))
+
 (defn- package-entries!
   [^Path root]
   (let [paths

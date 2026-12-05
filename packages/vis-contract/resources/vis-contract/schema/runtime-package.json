@@ -224,10 +224,17 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "maxProperties": 2,
+              "maxProperties": 3,
               "properties": {
                 "format_id": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
-                "format_version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+                "format_version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                "migrates_from": {
+                  "description": "Old runtime archive digests that this package can migrate.",
+                  "type": "array",
+                  "maxItems": 64,
+                  "uniqueItems": true,
+                  "items": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64}
+                }
               },
               "required": ["format_id", "format_version"]
             },

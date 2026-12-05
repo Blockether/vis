@@ -59,7 +59,11 @@
         },
         "session": {
           "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
-          "state": {"format_id": "example/1", "format_version": 1},
+          "state": {
+            "format_id": "example/1",
+            "format_version": 1,
+            "migrates_from": ["ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+          },
           "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }

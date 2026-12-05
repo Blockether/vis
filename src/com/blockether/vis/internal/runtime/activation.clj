@@ -137,11 +137,8 @@
       (pinned-package! id old-version old-digest)
       (do (when-not (and (string? old-pin) (re-matches #"[0-9a-f]{64}" old-pin))
             (packages/unavailable! id old-pin))
-          (let [store (or (:store @*boot-view*) (artifact/root))
-                ref (try (artifact/claim! store id old-pin nil)
-                         (catch Exception _ (packages/unavailable! id old-pin)))]
-
-            (artifact/release! store ref))))
+          (try (artifact/verify-if-present! (or (:store @*boot-view*) (artifact/root)) id old-pin)
+               (catch Exception _ (packages/unavailable! id old-pin)))))
     (let [target (pinned-package! id version digest)]
       (when-not (get-in target ["session" "state" "format_id"])
         (throw (ex-info "The approved runtime cannot save migrated session state."
@@ -150,15 +147,19 @@
 
 (defn- migration-target
   [id pin]
-  (when pin (get-in (config/distribution-config) ["runtime_migrations" id pin])))
+  (when pin
+    (or (get-in (config/distribution-config) ["runtime_migrations" id pin])
+        (get-in @*boot-view* [:migrations id pin]))))
 
 (defn check-session-pin!
-  "Check that a stored pin or its reviewed migration target resolves before accepting new work."
+  "Check a stored pin before accepting new work. Return a binding only for a reviewed migration."
   [id pin]
   (if-let [target (migration-target id pin)]
     (reviewed-migration-binding! id pin target)
-    (when-let [[version digest] (package-pin pin)]
-      (pinned-package! id version digest))))
+    (when pin
+      (if-let [[version digest] (package-pin pin)]
+        (do (pinned-package! id version digest) nil)
+        (packages/unavailable! id pin)))))
 
 (defn session-binding!
   "Resolve the exact saved runtime pin, or select a binding for a new session.
@@ -182,7 +183,9 @@
   [id pin]
   (if-let [target (migration-target id pin)]
     (reviewed-migration-binding! id pin target)
-    (session-binding! id pin)))
+    (if (or (nil? pin) (package-pin pin))
+      (session-binding! id pin)
+      (packages/unavailable! id pin))))
 
 (defn stored-package-pin
   "Return the form of a package binding that the session store records."
@@ -194,6 +197,14 @@
   [{:keys [digest package] :as ref}]
   (cond package (do (packages/pin! package) (stored-package-pin ref))
         digest (do (artifact/pin! (:store @*boot-view*) ref) digest)))
+
+(defn- declared-migrations
+  [descriptors]
+  (into {}
+        (keep (fn [{:strs [id version] :keys [digest] :as descriptor}]
+                (when-let [pins (seq (packages/migration-sources descriptor))]
+                  [id (zipmap pins (repeat (str version "/" digest)))])))
+        descriptors))
 
 (defn- load-boot-catalog!
   []
@@ -212,6 +223,7 @@
               (when-let [adapter (legacy/package-adapter descriptor)]
                 (runtime/register! adapter))))
           (reset! *boot-view* {:store (artifact/root)
+                               :migrations (declared-migrations descriptors)
                                :compiled {(:id (runtime/descriptor legacy/adapter)) legacy/adapter}
                                :variants {}})))))
 
