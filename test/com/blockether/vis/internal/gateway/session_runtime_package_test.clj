@@ -25,6 +25,7 @@
             [com.blockether.vis.internal.runtime.process-package-test :as real]
             [com.blockether.vis.internal.runtime.state-transfer :as state-transfer]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -239,23 +240,27 @@
 
 (defdescribe reload-runtime-package
   (it "closes an idle stale worker and restores its state on the next block"
-      (with-runtime-package!
-        toy/descriptor
-        toy/install!
-        (fn [handler _ create!]
-          (let [sid (get (create! {:runtime_id (get toy/descriptor "id")}) "id")
-                uri (str "/v1/sessions/" sid "/run")]
-            (let [answer (response! 200 "session_block" (call handler :post uri {:code "set"}))]
-              (expect (false? (get answer "is_error"))))
-            (let [k (environment/cache-key sid)
-                  {:keys [environment policy-epoch]} (get @environment/cache k)
-                  ^Process process (:process (runtime/context-if-built environment))]
-              (expect (.isAlive process))
-              (.set ^java.util.concurrent.atomic.AtomicLong policy-epoch -1)
-              (environment/dispose-reloaded-sandbox! k)
-              (expect (not (.isAlive process)))
-              (expect (= "restored:ChQe"
-                         (get-in (call handler :post uri {:code "get"}) [:body "result"])))))))))
+      ;; Keep other worker retirement paths out of this reload check.
+      (binding [lifecycle/*rss-limit-bytes* 0]
+        (with-redefs [environment/reap-idle-envs! (constantly 0)]
+          (with-runtime-package!
+            toy/descriptor
+            toy/install!
+            (fn [handler _ create!]
+              (let [sid (get (create! {:runtime_id (get toy/descriptor "id")}) "id")
+                    uri (str "/v1/sessions/" sid "/run")]
+                (let [answer (response! 200 "session_block" (call handler :post uri {:code "set"}))]
+                  (expect (false? (get answer "is_error"))))
+                (let [k (environment/cache-key sid)
+                      {:keys [environment policy-epoch]} (get @environment/cache k)
+                      ^Process process (:process (runtime/context-if-built environment))]
+                  (expect (some? process) "The worker must still be live before the reload.")
+                  (expect (.isAlive process))
+                  (.set ^java.util.concurrent.atomic.AtomicLong policy-epoch -1)
+                  (environment/dispose-reloaded-sandbox! k)
+                  (expect (not (.isAlive process)))
+                  (expect (= "restored:ChQe"
+                             (get-in (call handler :post uri {:code "get"}) [:body "result"])))))))))))
 
 (defdescribe
   user-runtime-package
