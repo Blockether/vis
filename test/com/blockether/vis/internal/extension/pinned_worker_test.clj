@@ -1085,7 +1085,7 @@
           (expect (str/includes?
                     (ex-message (error-of
                                   #(worker/invoke! entry {:session-id "other"} "greet" ["poll"])))
-                    "does not own"))
+                    "do not own that subscription"))
           (expect (str/includes? (ex-message (error-of #(invoke "reserved"))) "only Vis publishes"))
           (expect (true? (invoke "close")))
           (expect (not (bus/open? handle)))
