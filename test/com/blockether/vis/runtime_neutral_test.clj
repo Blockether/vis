@@ -31,6 +31,10 @@
 
 (def ^:private runtime-word #"(?i)babashka|bb\.edn|python|pyproject")
 
+(def ^:private recorded-paths
+  "Answers recorded from a running gateway. They quote runtime manuals and tool catalogs as data."
+  #{"packages/vis-contract/resources/vis-contract/fixtures/sdk-exchanges.json"})
+
 (def ^:private repository-exempt-paths
   #{"runtimes.lock" baseline-file repository-baseline-file history-file})
 
@@ -93,7 +97,7 @@
         (shell/sh "git" "ls-files" "-z" "--cached" "--others" "--exclude-standard")]
     (when-not (zero? (long exit))
       (throw (ex-info "Cannot list the tracked files." {:exit exit :error err})))
-    (remove empty? (distinct (str/split out #"\u0000")))))
+    (remove #(or (empty? %) (recorded-paths %)) (distinct (str/split out #"\u0000")))))
 
 (defn- scan
   "The runtime names and word counts in the gateway and contract."
