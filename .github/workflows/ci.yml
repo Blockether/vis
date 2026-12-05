@@ -60,6 +60,9 @@ jobs:
           rm -rf "$RUNNER_TEMP/vis-ci-home"
           mkdir -p "$RUNNER_TEMP/vis-ci-home"
           echo "HOME=$RUNNER_TEMP/vis-ci-home" >> "$GITHUB_ENV"
+          # The runtime build runs cargo. Keep the runner's Rust toolchains.
+          echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
           # The classpath resolver and execution JVM must use the same home.
           echo "JAVA_TOOL_OPTIONS=-Duser.home=$RUNNER_TEMP/vis-ci-home" >> "$GITHUB_ENV"
           # Keep Clojure dependencies outside the isolated home: where the cache
@@ -269,6 +272,9 @@ jobs:
           rm -rf "$RUNNER_TEMP/vis-ci-home"
           mkdir -p "$RUNNER_TEMP/vis-ci-home"
           echo "HOME=$RUNNER_TEMP/vis-ci-home" >> "$GITHUB_ENV"
+          # The runtime build runs cargo. Keep the runner's Rust toolchains.
+          echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
           # The classpath resolver and execution JVM must use the same home.
           echo "JAVA_TOOL_OPTIONS=-Duser.home=$RUNNER_TEMP/vis-ci-home" >> "$GITHUB_ENV"
           # Keep Clojure dependencies outside the isolated home: where the cache

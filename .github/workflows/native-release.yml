@@ -428,6 +428,9 @@ jobs:
           rm -rf "$RUNNER_TEMP/vis-native-home"
           mkdir -p "$RUNNER_TEMP/vis-native-home"
           echo "HOME=$RUNNER_TEMP/vis-native-home" >> "$GITHUB_ENV"
+          # The runtime build runs cargo. Keep the runner's Rust toolchains.
+          echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
           echo "JAVA_TOOL_OPTIONS=-Duser.home=$RUNNER_TEMP/vis-native-home" >> "$GITHUB_ENV"
           # Keep the speech models across runs: each release would download them again.
           mkdir -p "$RUNNER_TOOL_CACHE/vis-speech-models"
