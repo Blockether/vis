@@ -7,7 +7,6 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.extension-ids :as declaration]
             [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.internal.bus :as bus]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.extension.contributions :as contributions]
@@ -97,9 +96,7 @@
   (locking active
     (when-let [job (first (reset-vals! active services/closed))]
       (when-not (= job services/closed) (future-cancel job))))
-  (locking subscriptions
-    (doseq [[id {:keys [owner]}] (first (reset-vals! subscriptions {}))]
-      (bus/unsubscribe! owner id)))
+  (services/end-subscriptions! subscriptions (constantly true))
   (services/end-inputs! inputs (constantly true)))
 
 (def ^:private ^:dynamic *exchange-thread*
@@ -310,7 +307,9 @@
                      (when (and @binding (not= @binding reply))
                        (throw (ex-info "The runtime binding changed after restart." {})))
                      (vreset! binding reply)
-                     (reset! worker (assoc process :call-owned-input? (some #{"call_owned_input"} capabilities))))
+                     (reset! worker (assoc process
+                                      :call-owned-bus? (some #{"call_owned_bus"} capabilities)
+                                      :call-owned-input? (some #{"call_owned_input"} capabilities))))
                    (catch Throwable t (stop-process! process) (throw t)))))))))
 
 (defn- cancel-worker!
@@ -371,7 +370,8 @@
                                                         (finally (stop!))))
                  service (partial run-service
                                   (assoc (merge entry
-                                                (select-keys process [:subscriptions :inputs :active :call-owned-input?]))
+                                                (select-keys process [:subscriptions :inputs :active
+                                                                       :call-owned-bus? :call-owned-input?]))
                                     :view-owner process :worker-scratch (str (:dir process)))
                                   environment
                                   call
@@ -394,8 +394,11 @@
                       (stop!))
                     (if (cancellation/cancelled? token) (throw (InterruptedException.)) (throw t)))
                   (finally (reset! call false)
-                           (try (services/end-inputs! (:inputs process) #(identical? call (:call %)))
-                                (finally (when dispose! (dispose!))))))))
+                           (try (let [owned? #(identical? call (:call %))]
+                                       (when (:call-owned-bus? process)
+                                         (services/end-subscriptions! (:subscriptions process) owned?))
+                                       (services/end-inputs! (:inputs process) owned?))
+                                 (finally (when dispose! (dispose!))))))))
          (finally (when-not active (.unlock calls))))))
 
 (defn- invoke-tool!

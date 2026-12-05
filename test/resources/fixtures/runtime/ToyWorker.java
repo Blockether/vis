@@ -338,7 +338,8 @@ public class ToyWorker {
                             + ",\"capabilities\":[\"check_source\",\"format_source\",\"prompt_sections\",\"migrate_state\""
                             + (System.getProperty("os.name").startsWith("Windows") ? "" : ",\"chunked_session\"")
                             + (evalPark ? ",\"eval_park\"" : "")
-                            + (sessionServices ? ",\"session_services\"" : "") + "]}";
+                            + (sessionServices ? ",\"session_services\"" : "")
+                            + (field(line, "role").equals("extension") ? ",\"call_owned_bus\"" : "") + "]}";
                         break;
                     case "bind":
                         extension = Path.of(field(line, "package_dir"));
@@ -347,6 +348,15 @@ public class ToyWorker {
                         break;
                     case "call":
                         var greeting = Files.readString(extension.resolve("greet.txt"));
+                        if (greeting.equals("bus-receipt")) {
+                            send(out, "{\"id\":" + (++reverseID) + ",\"op\":\"host_call\",\"call\":\""
+                                + field(line, "call") + "\",\"service\":\"bus-subscribe\",\"payload\":"
+                                + "{\"op\":\"open\",\"pattern\":\"test.bus\",\"scope\":\"global\"}}");
+                            var reply = in.readLine();
+                            if (field(line, "name").equals("wait")) Thread.sleep(60_000);
+                            value = "\"" + field(reply, "id") + "\"";
+                            break;
+                        }
                         value = "\"" + (greeting.equals("probe-executables")
                             ? probeExecutables(field(line, "name")) : greeting) + "\"";
                         break;

@@ -1050,23 +1050,34 @@
 
       (throw (ex-info "Unknown speech operation." {})))))
 
+(defn end-subscriptions!
+  "Close and forget the bus subscriptions that match `owned?`."
+  [subscriptions owned?]
+  (doseq [{:keys [owner id]} (locking subscriptions
+                                (let [streams (filterv owned? (vals @subscriptions))]
+                                  (swap! subscriptions #(apply dissoc % (map :id streams)))
+                                  streams))]
+    (bus/unsubscribe! owner id)))
+
 (defn- bus-stream!
-  [owner session {:keys [subscriptions active]} {:strs [op pattern scope id wait_ms]}]
+  [owner session {:keys [subscriptions active call-owned-bus?]} call {:strs [op pattern scope id wait_ms]}]
   (case op
     "open"
     (locking subscriptions
-      (when (= closed @active) (throw (InterruptedException.)))
+      (when (or (= closed @active) (and call-owned-bus? (not @call)))
+        (throw (InterruptedException.)))
       (when (>= (count @subscriptions) 64)
         (throw (ex-info "Close a subscription before opening another." {})))
-      (let [stream (open-bus-stream! {:owner owner :session session :scope scope}
-                                                      pattern)]
-        (swap! subscriptions assoc (:id stream) (assoc stream :session session))
+      (let [stream (open-bus-stream! {:owner owner :session session :scope scope} pattern)]
+        (swap! subscriptions assoc (:id stream) (cond-> (assoc stream :session session)
+                                                 call-owned-bus? (assoc :call call)))
         {:id (:id stream)}))
 
     ("poll" "close")
     (let [stream (get @subscriptions id)]
-      (when-not (and stream (= session (:session stream)))
-        (throw (ex-info "This worker does not own that subscription in this session." {})))
+      (when-not (and stream (= session (:session stream))
+                     (or (nil? (:call stream)) (identical? call (:call stream))))
+        (throw (ex-info "This worker and call do not own that subscription in this session." {})))
       (if (= "poll" op)
         {:signal (poll-bus-stream! stream (or wait_ms 0))}
         (do (swap! subscriptions dissoc id) {:is-closed (bus/unsubscribe! owner id)})))))
@@ -1370,7 +1381,7 @@
                                      (get payload "scope"))}
 
       "bus-subscribe"
-      (bus-stream! (get contract "name") (:session-id environment) entry payload)
+      (bus-stream! (get contract "name") (:session-id environment) entry call payload)
 
       "input-cancel"
       (input-service! entry (:session-id environment) call payload)

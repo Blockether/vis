@@ -2,6 +2,7 @@
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.bus :as bus]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -1024,3 +1025,53 @@
                    (task/sweep! sid :session-close)
                    (sqlite/db-close! store)
                    (fs/delete-tree root)))))))
+
+
+(defdescribe call-owned-bus-worker
+  (it "closes an open bus receipt on return, cancellation and pool shutdown"
+      (when-not (fs/windows?)
+        (let [root (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-ext-bus-"})))
+              runtime-root (io/file root "runtime")
+              source (io/file root "source")
+              env {:runtime-id "toy"}
+              pool (worker/pool)
+              receipt (atom (promise))
+              subscribe! bus/subscribe!]
+          (try
+            (binding [packages/*registry* (atom {})]
+              (with-redefs [paths/extension-approvals-dir (constantly (str (io/file root "receipts")))
+                            bus/subscribe! (fn [caller pattern receive]
+                                             (let [id (subscribe! caller pattern receive)]
+                                               (when (= "test.bus" pattern) (deliver @receipt id))
+                                               id))]
+                (toy/install-extension! runtime-root)
+                (packages/register! runtime-root)
+                (io/make-parents (io/file source "greet.txt"))
+                (spit (io/file source "greet.txt") "bus-receipt")
+                (spit (io/file source "vis-extension.json")
+                      (wire/json-str (assoc (wire/parse-json
+                                              (slurp "test/resources/fixtures/runtime/package-greeter/vis-extension.json"))
+                                      "implementations" {"toy" "greet.txt"})))
+                (let [installed (install! root "toy" source "1.0.0")
+                      entry (worker/register! pool {:scope :bus-test :package-root (get installed "path")
+                                                    :environment env :approved-install? true})
+                      invoke! #(worker/invoke! entry %1 "greet" [%2])]
+                  (let [id (invoke! env "return")]
+                    (expect (string? id))
+                    (expect (= id (deref @receipt 1000 ::timeout)))
+                    (expect (not (bus/open? id))))
+                  (doseq [close! [:cancel :shutdown]]
+                    (reset! receipt (promise))
+                    (let [token (cancellation/cancellation-token)
+                          job (future (try (invoke! (assoc env :cancel-token token) "wait")
+                                           (catch Exception _ ::ended)))]
+                      (try (let [id (deref @receipt 5000 ::timeout)]
+                             (expect (string? id))
+                             (expect (bus/open? id))
+                             (if (= close! :cancel)
+                               (cancellation/cancel! token :person)
+                               (worker/close! pool))
+                             (expect (= ::ended (deref job 5000 ::timeout)))
+                             (expect (not (bus/open? id))))
+                           (finally (future-cancel job))))))))
+            (finally (worker/close! pool) (fs/delete-tree root)))))))
