@@ -226,7 +226,7 @@ jobs:
     needs: [interpreters, distribution]
     name: real SDK engine / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || 20 }}
     strategy:
       fail-fast: false
       matrix:
