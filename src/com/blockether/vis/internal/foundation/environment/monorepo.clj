@@ -52,8 +52,8 @@
 (defn- shape-label
   "Heuristic label for the multi-package shape.
 
-   - polylith - `extensions/` AND `packages/` AND `bb.edn|deps.edn`
-     at root; or any `polylith` directory.
+   - polylith - `extensions/` and `packages/` at root.
+   - polylith-extensions-only - `extensions/` at root and at least two Clojure manifests below root.
    - submodules - `.gitmodules` at root.
    - workspace - multiple manifests of one kind in distinct subdirs."
   [^File root manifests-by-kind]

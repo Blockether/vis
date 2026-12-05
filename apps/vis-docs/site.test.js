@@ -1,13 +1,78 @@
 import { expect, test } from 'vitest';
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { JSDOM } from 'jsdom';
 import { security } from './headers.js';
 import { createTestHarness } from 'wrangler';
 import sharp from 'sharp';
 import { displayPack } from '../../scripts/display-pack.mjs';
+import { manualRedirects } from './manual-redirects.mjs';
 
 const htmlFiles = readdirSync('dist').filter((file) => file.endsWith('.html'));
+const stage = '../../target/docs-runtime-packages';
+const runtimePages = readdirSync(stage).flatMap((dir) => {
+  const manifest = JSON.parse(readFileSync(`${stage}/${dir}/vis-runtime.json`, 'utf8'));
+  return (manifest.docs?.pages ?? []).map((page) => ({
+    ...page,
+    handle: `runtime.${manifest.id}.${page.slug}`,
+  }));
+});
+
+test('the staged packages supply the public runtime manuals', () => {
+  expect(runtimePages.length).toBeGreaterThanOrEqual(3);
+  const source = JSON.parse(readFileSync('../../target/docs-source.json', 'utf8'));
+  const home = new JSDOM(readFileSync('dist/index.html', 'utf8'));
+  try {
+    const nav = home.window.document.querySelector('.nav');
+    const section = [...nav.querySelectorAll('.nav-sec')].find(
+      (heading) => heading.textContent === 'Runtime manuals',
+    );
+    expect(section).toBeDefined();
+    for (const { handle, title, blurb, label } of runtimePages) {
+      const page = source.pages.find(({ slug }) => slug === handle);
+      expect(page).toMatchObject({ title, blurb, section: 'Runtime manuals' });
+      expect(htmlFiles).toContain(`${handle}.html`);
+      expect(readFileSync(`dist/${handle}.md`, 'utf8')).toBe(page.md);
+      expect(nav.querySelector(`.nav-grp a[href="${handle}.html"]`).textContent).toBe(label ?? title);
+    }
+  } finally {
+    home.window.close();
+  }
+});
+
+test('static assets redirect old manual aliases to dotted pages without a fragment', async ({ onTestFailed }) => {
+  const slug = runtimePages[0].handle;
+  const root = mkdtempSync(join(tmpdir(), 'vis-docs-redirect-'));
+  const site = createTestHarness({
+    workers: [{
+      config: {
+        name: 'runtime-manual-redirect',
+        compatibility_date: '2026-02-01',
+        assets: { directory: root, html_handling: 'none' },
+      },
+    }],
+  });
+  onTestFailed(() => site.debug());
+  try {
+    for (const ext of ['html', 'md']) copyFileSync(`dist/${slug}.${ext}`, join(root, `${slug}.${ext}`));
+    // The current pins declare no aliases. Use one old slug with the real asset router.
+    writeFileSync(join(root, '_redirects'), manualRedirects({ 'old-manual': slug }));
+    await site.listen();
+    for (const [suffix, target] of [['', 'html'], ['.html', 'html'], ['.md', 'md']]) {
+      const response = await site.fetch(`/old-manual${suffix}`, { redirect: 'manual' });
+      await response.arrayBuffer();
+      expect(response.status).toBe(301);
+      const location = new URL(response.headers.get('location'), 'https://gateway.example.com');
+      expect(location.pathname).toBe(`/${slug}.${target}`);
+      expect(location.hash).toBe('');
+    }
+  } finally {
+    await site.close();
+    rmSync(root, { force: true, recursive: true });
+  }
+});
 test('the canonical renderer builds documentation, with one exact CSS and no inline executables', () => {
   expect(htmlFiles.length).toBeGreaterThan(10);
   expect(
@@ -374,6 +439,7 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
       '/llms.txt',
       '/llms-full.txt',
       '/extending.md',
+      ...runtimePages.flatMap(({ handle }) => [`/${handle}.html`, `/${handle}.md`]),
       '/oauth/mcp-client.json',
       '/openapi.json',
       '/schema/runtime.json',

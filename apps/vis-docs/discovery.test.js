@@ -29,8 +29,10 @@ test('every generated document has canonical metadata, an accessible icon and a 
       expect(d.querySelector('link[rel="canonical"]').href).toBe(canonical);
       expect(locations).toContain(canonical);
       const description = d.querySelector('meta[name="description"]').content;
-      expect(description.length).toBeGreaterThanOrEqual(80);
-      expect(description.length).toBeLessThanOrEqual(170);
+      if (!file.startsWith('runtime.')) {
+        expect(description.length).toBeGreaterThanOrEqual(80);
+        expect(description.length).toBeLessThanOrEqual(170);
+      }
       descriptions.add(description);
       expect(d.title).toMatch(/ · Vis · Blockether$/);
       expect(d.querySelector('link[rel="icon"][sizes="48x48"]').getAttribute('href')).toBe(

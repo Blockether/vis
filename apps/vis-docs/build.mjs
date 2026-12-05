@@ -8,8 +8,21 @@ import sharp from 'sharp';
 import { origin, metadataHead, sitemap } from './web/discovery.js';
 import { buildPythonApi } from './python-api.mjs';
 import { stageDisplayPack } from '../../scripts/display-pack.mjs';
+import { manualRedirects } from './manual-redirects.mjs';
 
 stageDisplayPack({ verify: true });
+
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+const stage = new URL('../../target/docs-runtime-packages/', import.meta.url);
+const stagedPackages = fileURLToPath(stage);
+// The renderer's page list is a build input. Do not publish it.
+const sourceFile = fileURLToPath(new URL('../../target/docs-source.json', import.meta.url));
+await rm(stage, { recursive: true, force: true });
+try {
+  execFileSync('bin/stage-runtime-packages', [stagedPackages], { cwd: repoRoot, stdio: 'inherit' });
+} catch (cause) {
+  throw new Error('Could not stage the pinned runtime packages for the public manual.', { cause });
+}
 
 const dist = new URL('./dist/', import.meta.url);
 await rm(dist, { recursive: true, force: true });
@@ -19,12 +32,16 @@ execFileSync(
   [
     '-M',
     '-e',
-    `(require '[com.blockether.vis.internal.docs.core :as docs] '[charred.api :as json]) (docs/build-site! ${JSON.stringify(fileURLToPath(dist))} {:public? true}) (spit ${JSON.stringify(fileURLToPath(new URL('source.json', dist)))} (json/write-json-str (docs/collect)))`,
+    `(require '[com.blockether.vis.internal.docs.core :as docs] '[charred.api :as json])
+     (docs/with-pinned ${JSON.stringify(stagedPackages)}
+       (fn []
+         (docs/build-site! ${JSON.stringify(fileURLToPath(dist))} {:public? true})
+         (spit ${JSON.stringify(sourceFile)}
+           (json/write-json-str (docs/collect)))))`,
   ],
-  { cwd: fileURLToPath(new URL('../../', import.meta.url)), stdio: 'inherit' },
+  { cwd: repoRoot, stdio: 'inherit' },
 );
-const { site, pages } = JSON.parse(await readFile(new URL('source.json', dist), 'utf8'));
-await rm(new URL('source.json', dist));
+const { site, pages, aliases } = JSON.parse(await readFile(sourceFile, 'utf8'));
 for (const page of pages) {
   const file = new URL(page.slug + '.html', dist);
   const dom = new JSDOM(await readFile(file, 'utf8'));
@@ -207,7 +224,8 @@ await writeFile(
     '/python-configuration /configuration-api.html 301\n/python-configuration.html /configuration-api.html 301\n' +
     '/python-configuration.md /configuration-api.md 301\n' +
     '/http-configuration /configuration-api.html 301\n/http-configuration.html /configuration-api.html 301\n' +
-    '/http-configuration.md /configuration-api.md 301\n',
+    '/http-configuration.md /configuration-api.md 301\n' +
+    manualRedirects(aliases),
 );
 // A mismatch must fail the build, not silently introduce another theme.
 const source = await readFile(

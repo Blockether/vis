@@ -13,6 +13,8 @@ There is no Vis gateway, Python web server or browser database credential.
 canonical Markdown resources. The [documentation stylesheet](../../resources/vis-docs/assets/theme.css)
 and font are copied byte-for-byte. The site build checks the staged display pack against
 `display-pack.lock`. The same pack script colors code in the manual and in Extension Center READMEs.
+The build uses Git and GitHub to stage the packages in `runtimes.lock` on a cache miss.
+The renderer checks their manual pages and puts them in **Runtime manuals**.
 Static pages use external CSS and scripts. The Content Security Policy blocks inline execution.
 The theme owns button typography and states alongside documentation shortcuts and store links.
 `web/style.css` adds catalog-specific layout, not another page theme or button system.

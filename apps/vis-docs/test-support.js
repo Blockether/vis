@@ -71,7 +71,7 @@ export async function runtimeFixture({
                 const path = new URL(request.url).pathname;
                 if (
                   (path !== '/' &&
-                    !/^\/(?:[a-z0-9-]+\.(?:html|md|txt|xml|png|ico|webmanifest)|assets\/[a-zA-Z0-9_./-]+)$/.test(
+                    !/^\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:html|md|txt|xml|png|ico|webmanifest)|assets\/[a-zA-Z0-9_./-]+)$/.test(
                       path,
                     )) ||
                   path.includes('..')

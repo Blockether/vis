@@ -169,6 +169,10 @@ jobs:
           cache-dependency-path: deps.edn
       - run: python -m pip install "$(bin/sdk-source)[docs]"
         working-directory: .
+      - uses: actions/cache/restore@v6
+        with:
+          path: target/runtime-cache
+          key: runtime-packages-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtimes.lock', '.graalvm-version', 'bin/stage-runtime-packages') }}
       - run: npm ci
       - run: npm run lint
       - run: npm test
