@@ -128,17 +128,16 @@
       (get-in m ["env" "host" "clock"])
       (update-in ["env" "host"] dissoc "clock"))))
 
-(def ^:private bb-session-context-header
-  "Read-only snapshot of `vis/session`:\n```json\n")
 
 (defn session-context-text?
-  "True when `s` is a rendered session context block."
+  "True for the standing session snapshot, regardless of its introduction."
   [s]
   (and (string? s)
        (or (when-let [header (maintenance/invoke-if-installed! :context-header)]
-              (str/starts-with? s header))
-           (str/starts-with? s bb-session-context-header)
-           (str/starts-with? s "```clojure\n;; Snapshot of `vis/session`. It is read-only.\n"))))
+             (str/starts-with? s header))
+           (boolean (re-matches #"(?s)[^\r\n]+\n```json\n\{.*\}\n```" s))
+           ;; Older snapshots put the introduction inside a code fence.
+           (boolean (re-matches #"(?s)```[a-z][a-z0-9_-]*\n[^\r\n]+\n\{.*\}\n```" s)))))
 
 (defn- session-literal
   "The standing `session` literal with one line for each top-level key.
@@ -154,21 +153,21 @@
 
 (defn render-ctx-map
   "Render the standing session snapshot for the provider."
-  ([m] (render-ctx-map m false))
-  ([m json?]
+  ([m] (render-ctx-map m nil))
+  ([m context-intro]
    (when (seq m)
-     (if-let [header (when-not json? (maintenance/invoke-if-installed! :context-header))]
+     (if-let [header (when-not context-intro (maintenance/invoke-if-installed! :context-header))]
        (str header
             "# Changes arrive as later `session[...] = …` / `del session[...]` lines.\n"
             "session = " (session-literal m)
             "\n" "```")
-       (str bb-session-context-header (wire/json-str m) "\n```")))))
+       (str (or context-intro "Read-only session snapshot:") "\n```json\n" (wire/json-str m) "\n```")))))
 
 (defn render-ctx-static
   "Render the standing session snapshot embedded once in the system prompt."
   [{:keys [ctx warnings]}]
   (render-ctx-map (project-ctx-static (eng/session-view ctx warnings))
-                  (get ctx "engine_babashka_prompt?")))
+                  (get ctx "engine_context_intro")))
 
 (defn ctx-static-map
   "The standing ctx as a MAP (`project-ctx-static`) — the data behind

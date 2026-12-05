@@ -2865,10 +2865,10 @@
      ;; process; once it exits the children reparent to init and leak.
      (try (binding [resources/*stop-reason* :session-close] (resources/shutdown!))
           (catch Throwable _ nil))
-     ;; Babashka package workers live only in this process, like the resources above.
+     ;; Extension package workers live only in this process, like the resources above.
      (try (package-catalog/close!)
           (catch Throwable t
-            (tel/log! :warn ["gateway: Babashka extension shutdown failed" (ex-message t)])))
+            (tel/log! :warn ["gateway: extension package shutdown failed" (ex-message t)])))
      (try (discovery/deregister-self! db) (catch Throwable _ nil))
      (reset! instance/server-state nil)
      (reset! live-app nil)

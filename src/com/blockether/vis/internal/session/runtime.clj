@@ -4,6 +4,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.runtime.packages :as packages]))
 
 (def python-id
@@ -122,15 +123,35 @@
 (defn python-session? [environment]
   (if-let [id (:runtime-id environment)] (= python-id id) true))
 
-(defn babashka-session? [environment]
-  (= "babashka" (:runtime-id environment)))
-
 (defn session-presentation
   "Return presentation data without starting the guest."
   [environment]
   (let [guest (adapter environment)]
     (when (satisfies? SessionPresentation guest)
       (presentation guest))))
+
+(defn legacy-session-presentation?
+  "True when the session uses the legacy prompt and host binding dialect."
+  [environment]
+  (boolean (maintenance/invoke-if-installed! :legacy-runtime? (session-runtime-id environment))))
+
+(defn session-guide
+  "Return a runtime guide or the fallback for its prompt dialect."
+  [environment guide legacy generic]
+  (or (get-in (session-presentation environment) ["guides" guide])
+      (if (legacy-session-presentation? environment) legacy generic)))
+
+(defn session-context-intro
+  "Return the introduction for a JSON snapshot, or nil for the legacy binding format."
+  [environment]
+  (or (get (session-presentation environment) "context_intro")
+      (when-not (legacy-session-presentation? environment) "Read-only session snapshot:")))
+
+(defn session-fold-template
+  "Return the fold example, or nil for the legacy binding format."
+  [environment]
+  (or (get (session-presentation environment) "fold_call")
+      (when-not (legacy-session-presentation? environment) "fold_session call with scope {scope}")))
 
 (defn session-descriptor
   [environment]

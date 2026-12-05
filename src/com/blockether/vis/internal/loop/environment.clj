@@ -2024,14 +2024,12 @@
       (package-catalog/run-global-app! app)
       (extension/run-app-hook nil extension app))
     (when-let [environment (:environment (get @cache (cache-key session-id)))]
-      (if (runtime/babashka-session? environment)
-        ;; A worker can lose its view while the session's turn lock is held.
-        ;; Refresh and connect under that lock in `connect-app!` instead.
-        nil
-        (when-let [context (maintenance/legacy-context-if-built environment)]
-          (when-not (or (maintenance/legacy-context-disposed? context)
-                        (runtime/session-retired-error environment))
-            (extension/run-app-hook environment extension app)))))))
+      ;; A worker can lose its view while the session's turn lock is held.
+      ;; Refresh and connect under that lock in `connect-app!` instead.
+      (when-let [context (maintenance/legacy-context-if-built environment)]
+        (when-not (or (maintenance/legacy-context-disposed? context)
+                      (runtime/session-retired-error environment))
+          (extension/run-app-hook environment extension app))))))
 
 (defn- reconnect-app-soon!
   "[[reconnect-app!]] on another thread: the caller retires the owner of the app and

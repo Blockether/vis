@@ -3077,23 +3077,18 @@
          shell-logs-symbol shell-type-symbol shell-snapshot-symbol]))
 
 (defn prompt
-  "Show the common bash call while the bash layer is on."
+  "Show shell guidance only when shell tasks are available."
   [env]
   (when (shell-enabled? env)
-    (if (runtime/babashka-session? env)
-      (str "## Bash\n"
-           "`(def sh (vis/bash cmd))` starts a command and returns its handle at once. "
-           "`(vis/result sh 60000)` gives the exit code and output if the process finishes in 60 seconds. "
-           "Use `(vis/wait sh 60000)` for a bounded wait that can return a running state. "
-           "Read the current state with `(vis/snapshot sh)` or the last 50 log lines with "
-           "`(vis/logs sh {:lines 50})`. Send input with `(vis/send sh {:text \"y\" :is_enter true})`. "
-           "Use Clojure for file and data work. Stop each process that you no longer need with `(vis/cancel sh)`.")
+    (runtime/session-guide env "shell"
       (str "## Bash\n"
            "`sh = await bash(cmd, wait=60)` waits up to 60 seconds and gives the handle; without `wait` it "
            "returns at once. A process that still runs has `sh.exit` None: read `sh.logs(-50)`, wait again "
            "with `wait(sh, timeout=60)`, or stop it with `sh.cancel()`. Print `sh.exit` and the part of "
            "`sh.out` that you need. See `doc('bash')`. Use Python for file and data work. "
-           "When the task is done, stop each process that you started and do not need with `sh.cancel()`."))))
+           "When the task is done, stop each process that you started and do not need with `sh.cancel()`.")
+      (str "## Bash\n"
+           "Use a bounded wait, read the output you need, and stop each process that you no longer need."))))
 
 (defn shell-attach-command
   "`vis-agent extension bash attach <id>` — the human-side passthrough: join a live

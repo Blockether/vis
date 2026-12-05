@@ -2843,12 +2843,9 @@
      :ext/engine {:ext.engine/alias 'mcp :ext.engine/symbols mcp-symbols}
      :ext/ctx-fn contribute
      :ext/prompt-fn (fn [env]
-                      (if (runtime/babashka-session? env)
-                        (str "Use `(get-in vis/session [\"env\" \"mcp\" \"servers\"])` to find the server name. "
-                             "Bind its tools with `(vis/mcp! 'server)`, then read a tool with "
-                             "`(vis/doc 'server/tool)` and call it with `(server/tool {:key value})`. "
-                             "Do not repeat a call that can already have changed data.")
-                        mcp-prompt))
+                      (runtime/session-guide env "mcp"
+                        mcp-prompt
+                        "Use the session's tools to find the server and read the tool contract before a call. Do not repeat a call that can already have changed data."))
      :ext/sandbox-shims
      [{:shim/name "mcp" :shim/source "vis-host-python/mcp.py" :shim/globals ["__vis_mcp_names__"]}]
      :ext/kind "foundation"}))

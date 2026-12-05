@@ -1988,16 +1988,7 @@
 
 (defn prompt [env]
   (when (introspection-enabled? env)
-    (if (runtime/babashka-session? env)
-      (str "## Session introspection\n"
-           "- Read another session only when its answer changes yours. You already have this session's conversation.\n"
-           "- Find a session with `(vis/list_sessions {:search \"words\"})`. Find one fact with "
-           "`(vis/read_session id {:search \"words\"})`. Give every known word. Add `:view \"blocks\"` for code "
-           "and output or `:turn N` for one turn. Search once.\n"
-           "- For data not in the conversation, use `:view \"usage\"` (rows overlap; do not sum) or "
-           "`:view \"diagnosis\"`. For delivery, retry or provider wait, use `:view \"events\"`.\n"
-           "- For a fact missing from a fold gist, give its `tN/iK` and read with "
-           "`{:view \"blocks\" :turn N :iteration K}`. A read does not undo a fold.\n"
-           "- A row can omit `request_snippet` and `reply_snippet`. Pass an ID of the form "
-           "`vis_session_id#<uuid>` to `vis/read_session` or `vis/get_session` unchanged.\n")
-      INTROSPECTION_PROMPT)))
+    (runtime/session-guide env
+                           "history"
+                           INTROSPECTION_PROMPT
+                           "## Session introspection\nRead another session only when its answer changes yours.")))

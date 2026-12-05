@@ -242,9 +242,8 @@
         (str/starts-with? class-name "jdk.internal.reflect."))))
 
 (defn normalize-trace
-  "Convert a Throwable's stack into the preformatted, babashka-style
-   single-string `::op.error/trace`. First line is
-   `<ClassName>: <message>` (matches babashka error-handler header);
+  "Convert a Throwable's stack into one `::op.error/trace` string.
+   The first line is `<ClassName>: <message>`;
    subsequent lines are filtered frames (one per line, `class/method
    - file:line`).
 

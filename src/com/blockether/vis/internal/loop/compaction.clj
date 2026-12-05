@@ -26,12 +26,12 @@
    threshold. The caller sends this block in the system prefix of the request
    that the fold already rewrites. Returns the new snapshot, or nil otherwise."
   ([standing-ctx-atom session-rebase-atom cur]
-   (rebase-session-context! standing-ctx-atom session-rebase-atom cur false))
-  ([standing-ctx-atom session-rebase-atom cur babashka?]
+   (rebase-session-context! standing-ctx-atom session-rebase-atom cur nil))
+  ([standing-ctx-atom session-rebase-atom cur context-intro]
    (when (and cur
               (true? (:pending? (some-> session-rebase-atom deref))))
      (reset! session-rebase-atom {:reclaimed-tokens 0 :pending? false})
-     (reset! standing-ctx-atom {:block (ctx-renderer/render-ctx-map cur babashka?)
+     (reset! standing-ctx-atom {:block (ctx-renderer/render-ctx-map cur context-intro)
                                 :baseline cur
                                 :block-map cur}))))
 
@@ -398,7 +398,7 @@
                                " is not a completed step. "
                                (if suggested
                                  (str "The last completed step is " (wire/json-str suggested) ": use "
-                                       (ctx-engine/fold-call (runtime/babashka-session? extension/*current-environment*)
+                                       (ctx-engine/fold-call (runtime/session-fold-template extension/*current-environment*)
                                                              suggested)
                                        ". ")
                                  "No step of this turn is complete yet. ")

@@ -175,7 +175,7 @@
 (defn- harness-prompt
   "The always-on harness surface: the skill listing, or nothing to say."
   [env]
-  (if (runtime/babashka-session? env) "" (or (skills-prompt env) "")))
+  (if (runtime/legacy-session-presentation? env) (or (skills-prompt env) "") ""))
 
 (def vis-extension
   (extension/extension

@@ -938,11 +938,9 @@
 
 (defn fold-call
   "The model-facing call that folds a scope and prints the receipt."
-  [babashka? scope]
+  [template scope]
   (let [literal (json/write-json-str scope :escape-slash false :escape-unicode false)]
-    (if babashka?
-      (str "(println (vis/fold_session " literal " gist))")
-      (str "print(fold_session(" literal ", gist))"))))
+    (str/replace (or template "print(fold_session({scope}, gist))") "{scope}" literal)))
 
 (defn over-budget-hint
   "Stateful compaction guidance for `session_utilization`.
@@ -957,8 +955,8 @@
    last folded turn, so it does not replace their gists. Pure."
   ([util current-turn since-turn] (over-budget-hint util current-turn since-turn nil))
   ([util current-turn since-turn summaries]
-   (over-budget-hint util current-turn since-turn summaries false))
-  ([util current-turn since-turn summaries babashka?]
+   (over-budget-hint util current-turn since-turn summaries nil))
+  ([util current-turn since-turn summaries fold-template]
    (let [req
          (long (or (get util "last_request_tokens") 0))
 
@@ -1006,13 +1004,13 @@
          (when urgent? "Fold before you answer, also when the answer needs no other tool call. ")
          (when chat-key
            (str
-             "Plain chat turns fold too: " (fold-call babashka? chat-key) " folds "
+             "Plain chat turns fold too: " (fold-call fold-template chat-key) " folds "
              (if (pos? folded) "the turns after your last fold" "every earlier turn")
              ", user messages included. "
              (when (pos? folded)
                "Your earlier gists stay; a fold that covers an earlier fold replaces its gist. ")))
          (if required? "Fold settled search/tool sweeps and superseded reads NOW with one broad " "Use one broad ")
-         (fold-call babashka? "-tN/iK")
+         (fold-call fold-template "-tN/iK")
          " through the last completed scope"
          (when (and urgent? (not required?)) " before another large tool call")
          ", as the first call of your next block; copy tN/iK from the # tN/iK line of your last tool result; the other calls of that block can follow it"
@@ -1035,7 +1033,7 @@
                            (get ctx "session_turn")
                            (get ctx "engine_overbudget_hint_turn")
                            (get ctx "session_summaries")
-                           (get ctx "engine_babashka_prompt?"))
+                           (get ctx "engine_fold_call_template"))
 
          util
          (cond-> (select-keys measured ["auto_compress_above" "model_input_limit"])

@@ -9563,7 +9563,7 @@
               (when (seq models) (first (remove #{pair} (filter (set allowed) models))))
 
               handoff
-              (agents/handoff checkpoint (:model pair))]
+              (agents/handoff checkpoint (:model pair) env)]
 
           (when-not (and (council/enabled?)
                          (= (get-in (ctx-loop/read-turn-state env) [:council :activation-id])

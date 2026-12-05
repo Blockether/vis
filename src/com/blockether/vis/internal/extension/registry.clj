@@ -254,7 +254,7 @@
 (defonce ^:private package-providers (atom {}))
 
 (defn set-package-providers!
-  "Replace the providers of one installed Babashka package scope."
+  "Replace the providers of one installed extension package scope."
   [root extensions]
   (swap! package-providers assoc
     root

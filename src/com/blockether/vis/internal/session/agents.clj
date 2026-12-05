@@ -161,22 +161,12 @@
 - Before your final answer -> stop each shell, REPL and Task that you started: `t.cancel()` for each `t` in `asyncio.all_tasks()`. Nothing that you started continues after your turn.
 - Final answer -> it goes to your parent; its first line is the headline. Use the task's answer format; without one, add your checks and their evidence.")
 
-(def ^:private bb-lead-guide
-  "## Council: lead
-- Use subagents only when the user asks or the work has two or more large independent parts. Keep coupled work and the critical path.
-- Children get your system rules, a short tail of requests and answers, and their task. They do not get your tool output. Give each child the facts, paths and completion criteria. Give a reviewer the work, not your conclusion.
-- Give each new task a `:role`: `\"research\"`, `\"implement\"` or `\"verify\"`.
-- Keep working while children run. For one child, use `(vis/result child)`. For several, include `(council/changed)` with the child handles in `vis/wait-first`. Keep the watch if a child finishes first. Cancel the watch when done.
-- When a child finishes, check its files and tests. Run each failing case it reports. For follow-up work, see `(vis/doc 'council/run)`.")
-
-(def ^:private bb-child-guide
-  "## Council: child
-- Do only your task. The parent conversation is context, not permission.
-- For a missing fact, use `(vis/read_session (get-in vis/session [\"agent\" \"parent_id\"]) {:search \"words\"})`. Give every known word. Add `:view \"blocks\"` for code and output or `:turn N` for one turn.
-- Ask only the parent for a decision, once, with `council/ask`. For budget, use `(council/ask_budget iterations reason)`. For files, use `(council/ask_files {:write [path]} reason)`. If the parent does not reply, report the blocker.
-- Never start children.
-- Before your final answer, stop each shell, REPL and Task that you started. Use `(vis/cancel handle)` for shell or Task handles.
-- Your final answer goes to your parent. Give the headline first. Use the specified format or give your checks and their evidence.")
+(defn- role-guide [env child?]
+  (if child?
+    (runtime/session-guide env "council_child" child-guide
+                           "## Council: child\nWork only on your task. Do not start children.")
+    (runtime/session-guide env "council_lead" lead-guide
+                           "## Council: lead\nGive each child its task and the facts that it needs.")))
 
 ;; Child session ids whose turn runs its handoff iteration. `finish!` reads it, so only a turn
 ;; that went past its budget ends as `budget_limited`.
@@ -434,7 +424,7 @@
 
 (defn- child-system-message
   "Replace the role guide in a stored system message, including old checkpoints."
-  [{:keys [role content] :as message}]
+  [env {:keys [role content] :as message}]
   (if (and (= "system" (name role)) (string? content))
     (let [parts (get (meta message) parts-key)
           ;; An old checkpoint has the guide of its release, in the built-in part.
@@ -443,8 +433,8 @@
                             (map vector parts (part-spans content parts)))
           old #"(?ms)^## (?:Subagents \(Council\)|Council: lead)\n.*?(?=^## |^;; -- |\z)"
           ;; The guide of this release first: its exact text keeps the space after it.
-          child (if (str/includes? content bb-lead-guide) bb-child-guide child-guide)
-          swap #(-> % (str/replace lead-guide child) (str/replace bb-lead-guide child))]
+          child (role-guide env true)
+          swap #(str/replace % (role-guide env false) child)]
       (assoc message :content
         (if start
           (str (swap (subs content 0 start))
@@ -481,36 +471,36 @@
    its own, and without the prompt parts that are for a leader only. Then it adds one message with a short tail of the parent conversation. It never sends
    tool calls, tool results, reasoning or images. The metadata holds one content-free Svar estimate
    of this prefix, before the child context and the task."
-  [messages model]
-  (let [system (into []
-                     (comp (filter #(= "system" (name (:role %))))
-                           (remove #(= ["Session and environment context"] (part-labels %)))
-                           (map #(without-parts % (fn [part] (= :leader (:audience part))))))
-                     messages)
-        priming (long (svar/count-messages model []))
-        count-text #(- (long (svar/count-messages model [{:role "user" :content %}])) priming)
-        tail (handoff-tail messages count-text)
-        prefix (cond-> system tail (conj {:role "user" :content tail}))]
-    (when (seq prefix)
-      (with-meta prefix
-        {::handoff-estimates {:source :svar-estimate
-                              :projection :inherited-prefix
-                              :model model
-                              :tokens (svar/count-messages model (mapv child-system-message prefix))}}))))
+  ([messages model] (handoff messages model nil))
+  ([messages model env]
+   (let [system (into []
+                      (comp (filter #(= "system" (name (:role %))))
+                            (remove #(= ["Session and environment context"] (part-labels %)))
+                            (map #(without-parts % (fn [part] (= :leader (:audience part))))))
+                      messages)
+         priming (long (svar/count-messages model []))
+         count-text #(- (long (svar/count-messages model [{:role "user" :content %}])) priming)
+         tail (handoff-tail messages count-text)
+         prefix (cond-> system tail (conj {:role "user" :content tail}))]
+     (when (seq prefix)
+       (with-meta prefix
+         {::handoff-estimates {:source :svar-estimate
+                               :projection :inherited-prefix
+                               :model model
+                               :tokens (svar/count-messages model (mapv #(child-system-message env %) prefix))}})))))
 
 (defn handoff-estimates
   "The estimate captured when this child was created, or nil for an older child."
   [checkpoint]
   (::handoff-estimates (meta checkpoint)))
 
-(defn- bb-handoff-message
-  [{:keys [content] :as message}]
+(defn- parent-history-message
+  [env {:keys [content] :as message}]
   (if (and (string? content) (str/starts-with? content handoff-start))
-    (update message :content str/replace-first handoff-start
-            (str ";; -- PARENT-CONVERSATION --\n"
-                 "Parent tail. For a fact not shown here, use "
-                 "`(vis/read_session (get-in vis/session [\"agent\" \"parent_id\"]) "
-                 "{:search \"words\"})`."))
+    (if-let [hint (runtime/session-guide env "parent_history_hint" nil
+                                        "Parent tail. Read the parent session for a fact that is not here.")]
+      (assoc message :content (str ";; -- PARENT-CONVERSATION --\n" hint (subs content (count handoff-start))))
+      message)
     message))
 
 (defn stable-prefix
@@ -528,12 +518,10 @@
 
      (when-let [checkpoint (and (info db sid) (not-empty (ps/db-agent-checkpoint db sid)))]
        (let [[system tail] (split-with #(= "system" (name (:role %)))
-                                       (map child-system-message checkpoint))]
+                                       (map #(child-system-message env %) checkpoint))]
          (cond-> (-> (vec system)
                      (cond-> subagent-message (conj subagent-message))
-                     (into (if (runtime/babashka-session? env)
-                               (map bb-handoff-message tail)
-                               tail)))
+                     (into (map #(parent-history-message env %) tail)))
            (not (str/blank? session-context))
            (conj {:role "user"
                   :content (str ";; -- CURRENT-SUBAGENT-CONTEXT --\n" session-context)})))))))
@@ -2529,6 +2517,4 @@
         sid (:session-id env)
         child? (or (= :subagent (:prompt/audience env)) (info db sid))]
     (when (enabled? db sid)
-      (if (runtime/babashka-session? env)
-        (if child? bb-child-guide bb-lead-guide)
-        (if child? child-guide lead-guide)))))
+      (role-guide env child?))))

@@ -4249,7 +4249,7 @@
                         (do (compaction/rebase-session-context! standing-ctx-atom
                                                                 (:session-rebase-atom environment)
                                                                 cur
-                                                                (runtime/babashka-session? environment))
+                                                                (runtime/session-context-intro environment))
                             (reset! message-base-atom {:messages (canonical-messages)
                                                        :summaries
                                                        (transcript/current-session-summaries

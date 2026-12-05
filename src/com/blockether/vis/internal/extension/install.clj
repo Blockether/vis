@@ -132,8 +132,9 @@
                   (.directory directory)
                   (.redirectError ProcessBuilder$Redirect/DISCARD))
         env (.environment builder)]
+    ;; This command runs Git, not a package tool. Apply Git's own overrides below.
     (doseq [key (vec (keys env))
-            :when (or (str/starts-with? key "GIT_") (str/starts-with? key "BABASHKA_"))]
+            :when (str/starts-with? key "GIT_")]
       (.remove env key))
     (when *child-path* (.put env "PATH" *child-path*))
     (.putAll env environment)

@@ -307,7 +307,7 @@
                       (or (seq scopes) toggle-contract/default-scopes)))))
 
 (defn set-package-toggles!
-  "Replace the settings of one installed Babashka package scope."
+  "Replace the settings of one installed extension package scope."
   [root extensions]
   (let [specs (into {}
                     (comp (mapcat :ext/toggles)

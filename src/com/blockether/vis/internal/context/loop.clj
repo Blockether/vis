@@ -211,14 +211,13 @@
                  nil))]
 
       (cond-> (assoc (env-digest/deep-merge ctx (dissoc ext-ctx "session_env"))
+                "engine_context_intro" (runtime/session-context-intro env)
+                "engine_fold_call_template" (runtime/session-fold-template env)
                 "session_extension_context"
                 (into (sorted-map)
                       (filter (fn [[key _]]
                                 (and (string? key) (not (re-find #"^(engine|session)_" key)))))
                       ext-ctx))
-        (runtime/babashka-session? env)
-        (assoc "engine_babashka_prompt?" true)
-
         (seq env-block)
         (assoc "session_env" env-block)
 

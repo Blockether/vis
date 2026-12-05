@@ -174,13 +174,15 @@
         (expect (str/ends-with? (second lines) "repository-11 (read)\"]},"))
         (expect (= " \"routing\": {\"model\": \"example-model\"}" (nth lines 2)))
         (expect (= "}" (last lines)))))
-  (it "shows the session snapshot as JSON and recognizes restored snapshots"
+  (it "recognizes package and restored session snapshots"
       (let [snapshot {"workspace" {"root" "/tmp/work"} "turn" nil}
-            block (cr/render-ctx-map snapshot true)
+            block (cr/render-ctx-map snapshot "Example context:")
             [_ data] (re-find #"(?s)```json\n(.*)\n```" block)]
+        (expect (str/starts-with? block "Example context:\n```json\n"))
         (expect (= snapshot (wire/parse-json data)))
         (expect (cr/session-context-text? block))
-        (expect (cr/session-context-text? "```clojure\n;; Snapshot of `vis/session`. It is read-only.\n{}\n```"))))
+        (expect (cr/session-context-text? "```clojure\n;; Snapshot of `vis/session`. It is read-only.\n{}\n```"))
+        (expect (not (cr/session-context-text? "Example:\n```json\n[1,2]\n```")))))
   (it "renders a nested delta value on one line"
       (let [delta (cr/render-ctx-delta (array-map "env" (array-map "os" "linux"))
                                        (array-map "env"
