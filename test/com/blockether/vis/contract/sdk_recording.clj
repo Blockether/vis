@@ -63,7 +63,7 @@
 
 (defn- body
   [^bytes bytes media]
-  (when (and bytes (<= 1 (alength bytes) 131072))
+  (when (and bytes (<= 1 (alength bytes) 4194304))
     (cond (str/includes? media "application/json") {"json" (wire/parse-json (utf8 bytes))}
           (str/starts-with? media "text/event-stream") (when-let [events (seq (sse-events
                                                                                 (utf8 bytes)))]
@@ -73,7 +73,10 @@
 
 (defn- request-headers
   [operation]
-  (into #{"content-type" "accept" "x-vis-client-id" "x-vis-protocol" "x-vis-min-gateway-protocol"}
+  (into (cond-> #{"content-type" "accept" "x-vis-client-id" "x-vis-protocol"
+                  "x-vis-min-gateway-protocol"}
+          (= :websocket (:response operation))
+          (into #{"upgrade" "connection" "origin" "sec-websocket-protocol"}))
         (keep (fn [param]
                 (when (= "header" (get param "in")) (str/lower-case (get param "name")))))
         (get operation "parameters")))
@@ -161,7 +164,7 @@
             result
             (:body response)]
 
-        (if-not (and status (<= 200 status 499))
+        (if-not (and status (or (= 101 status) (<= 200 status 499)))
           response
           (let [headers
                 (selected-headers (:headers request) (request-headers op))
@@ -225,21 +228,24 @@
 
       (f))))
 
-(def ^:private private-routes
-  #{"GET /v1/settings" "GET /v1/sessions/:sid/prompt" "GET /v1/sessions/:sid/snapshot"
-    "POST /v1/sessions/actions/import"})
-
 (def ^:private neutral-scenario-routes
   #{"GET /v1/runtimes" "GET /v1/sessions/:sid/slashes" "POST /v1/sessions"
-    "POST /v1/sessions/:sid/forks"})
+    "POST /v1/sessions/:sid/forks" "GET /v1/sessions/:sid/prompt" "GET /v1/sessions/:sid/snapshot"
+    "POST /v1/sessions/actions/import" "GET /v1/settings"})
+
+(def ^:private temp-path-pattern
+  #"/(?:private/)?(?:tmp|var/folders/[^/]+/[^/]+/T)(?:/vis-[\w.-]+|/?$)")
+
+(def ^:private encoded-temp-path-pattern
+  #"(?i)%2F(?:private%2F)?(?:tmp|var%2Ffolders%2F[^%]+%2F[^%]+%2FT)(?:%2Fvis-[\w.-]+|(?:%2F)?(?:$|(?=&)))")
 
 (defn- portable-paths
   [record]
   (walk/postwalk #(if (string? %)
-                    (str/replace
-                      %
-                      #"/(?:private/)?(?:tmp|var/folders/[^/]+/[^/]+/T)(?:/vis-[\w.-]+|/?$)"
-                      "/fixture/work")
+                    (-> %
+                        (str/replace temp-path-pattern "/fixture/work")
+                        (str/replace encoded-temp-path-pattern "%2Ffixture%2Fwork")
+                        (str/replace #"([?&]|^)ticket=[^&]+" "$1ticket=redacted"))
                     %)
                  record))
 
@@ -268,14 +274,63 @@
          (cond (contains? response-data "json")
                (and response-ref (not (schema-errors response-ref (get response-data "json"))))
                (>= (long status) 400) false
-               (#{204 304} status) (nil? response-data)
+               (#{101 204 304} status) (nil? response-data)
                :else (some? response-data)))))
+
+(defn- redacted-exchange
+  [route request response]
+  (let [result
+        (portable-paths {"request" request "response" response})
+
+        replace-field
+        (fn [m side field]
+          (let [path [side "body" "json" field]]
+            (if (get-in m path) (assoc-in m path "[redacted]") m)))]
+
+    (case route
+      "POST /v1/hooks/:automation-id"
+      (update-in result
+                 ["request" "headers"]
+                 (fn [headers]
+                   (reduce (fn [m header]
+                             (if (contains? m header) (assoc m header "[redacted]") m))
+                           headers
+                           ["x-webhook-token" "x-gitlab-token" "authorization" "x-hub-signature-256"
+                            "webhook-signature" "x-webhook-signature-v2"])))
+
+      "POST /v1/automations/:automation-id/secrets"
+      (replace-field result "response" "secret")
+
+      "POST /v1/sessions/:sid/voice/live"
+      (replace-field result "response" "ticket")
+
+      "POST /v1/web/launches"
+      (replace-field result "response" "code")
+
+      "POST /v1/web/launches/redeem"
+      (-> result
+          (replace-field "request" "code")
+          (replace-field "response" "token"))
+
+      "GET /v1/sessions/:sid/voice/live/:vid/media"
+      (update-in result
+                 ["request" "headers"]
+                 (fn [headers]
+                   (if-let [protocol (get headers "sec-websocket-protocol")]
+                     (assoc headers
+                       "sec-websocket-protocol"
+                       (str/replace protocol #"vis-ticket\.[^, ]+" "vis-ticket.[redacted]"))
+                     headers)))
+
+      result)))
 
 (def ^:private sources
   '[com.blockether.vis.internal.gateway.sdk-routes-test
     com.blockether.vis.internal.gateway.live-answers-test
     com.blockether.vis.internal.gateway.response-schema-test
-    com.blockether.vis.internal.gateway.voice-session-test])
+    com.blockether.vis.internal.gateway.voice-session-test
+    com.blockether.vis.internal.gateway.client-extensions-test
+    com.blockether.vis.internal.gateway.server-test])
 
 (defn- recorded-tests
   []
@@ -284,19 +339,23 @@
   (let [suite
         (find/find-suite sources)
 
-        exclude-live-process
+        select-tests
         (fn [ns-suite]
           (update ns-suite
                   :children
-                  #(into []
-                         (remove (fn [item]
-                                   (= "sdk-shell-deadline"
-                                      (some-> (:var item)
-                                              symbol
-                                              name))))
-                         %)))]
+                  #(filterv (fn [item]
+                              (let [v (some-> (:var item)
+                                              symbol)]
+                                (case (namespace v)
+                                  "com.blockether.vis.internal.gateway.server-test"
+                                  (contains? '#{session-task-routes-test
+                                                council-gateway-roundtrip-test}
+                                             (symbol (name v)))
 
-    (tests/filter-and-run (update suite :children #(mapv exclude-live-process %))
+                                  (not= "sdk-shell-deadline" (name v)))))
+                     %)))]
+
+    (tests/filter-and-run (update suite :children #(mapv select-tests %))
                           {:hooks ['com.blockether.vis.test-builtins/builtins]})))
 
 (defn regenerate!
@@ -318,11 +377,10 @@
          (network/install!)
          (let [report
                (capture (fn [route op request response]
-                          (when (and (not (private-routes route))
-                                     (or @dedicated? (not (neutral-scenario-routes route)))
+                          (when (and (or @dedicated? (not (neutral-scenario-routes route)))
                                      (keep-exchange? op request response))
                             (let [sample
-                                  (portable-paths {"request" request "response" response})
+                                  (redacted-exchange route request response)
 
                                   key
                                   [(get response "status")
@@ -347,9 +405,11 @@
              (throw (ex-info "Gateway tests failed; no recording written."
                              {:tests (mapv :doc failures)})))
            (spit path
-                 (str (json/write-json-str {"version" 1 "exchanges" refs}
-                                           :indent-str "  "
-                                           :escape-slash false)
+                 (str (str/replace (json/write-json-str {"version" 1 "exchanges" refs}
+                                                        :indent-str "  "
+                                                        :escape-slash false)
+                                   #"(?m)[ \t]+$"
+                                   "")
                       "\n"))
            {:routes (count refs) :exchanges (reduce + (map count (vals refs)))})
          (finally (if home (System/setProperty "vis.home" home) (System/clearProperty "vis.home"))

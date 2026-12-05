@@ -1,7 +1,6 @@
 (ns com.blockether.vis.contract.sdk-conformance-test
   "Check the gateway exchanges that SDK tests replay."
-  (:require [clojure.edn :as edn]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.set :as set]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
@@ -17,10 +16,6 @@
 (def ^:private suite (delay (read-fixture "sdk-exchanges")))
 
 (def ^:private gateway-answers (delay (get (read-fixture "gateway-answers") "answers")))
-
-(def ^:private baseline
-  (delay (edn/read-string (slurp (io/resource
-                                   "com/blockether/vis/contract/sdk-recording-gaps.edn")))))
 
 (defn- operation
   [route]
@@ -90,11 +85,14 @@
 
 (defn- assert-exchange!
   [route {:strs [request response]}]
-  (let [[method]
+  (let [[_ template]
         (str/split route #" " 2)
 
+        uri
+        (get request "path")
+
         [{path :path}]
-        (gateway/match-route (get request "path"))
+        (gateway/match-route uri)
 
         {:keys [request-schema] :as op}
         (operation route)
@@ -108,8 +106,11 @@
         res
         (get response "body")]
 
-    (expect (= route (str method " " path)) route)
-    (expect (and (integer? status) (<= 200 status 499)) route)
+    (expect (if-let [prefix (and (nil? path) (second (re-matches #"(.+/)\*[^/]+" template)))]
+              (and (str/starts-with? uri prefix) (< (count prefix) (count uri)))
+              (= template path))
+            route)
+    (expect (and (integer? status) (or (= 101 status) (<= 200 status 499))) route)
     (expect (every? map? (map #(get % "headers") [request response])) route)
     (assert-body! req route)
     (assert-body! res route)
@@ -130,6 +131,7 @@
     (cond (contains? res "json") (assert-schema! (response-ref op status) (get res "json") route)
           (contains? res "events") (doseq [event (get res "events")]
                                      (assert-event! event route))
+          (= 101 status) (do (expect (= :websocket (:response op)) route) (expect (nil? res) route))
           (#{204 304} status) (do (expect (nil? res) route)
                                   (when-let [ref (get-in op ["statuses" (str status) "schema"])]
                                     (assert-schema! ref nil route)))
@@ -184,7 +186,9 @@
   [exchanges]
   (let [successes (into #{}
                         (keep (fn [[route rows]]
-                                (when (some #(<= 200 (get-in % ["response" "status"]) 299) rows)
+                                (when (some #(let [status (get-in % ["response" "status"])]
+                                               (or (= 101 status) (<= 200 status 299)))
+                                            rows)
                                   route)))
                         exchanges)]
     {:routes (set/difference (sdk-routes) successes)
@@ -201,12 +205,5 @@
                      (doseq [exchange cases]
                        (assert-exchange! route exchange)))))
              (it "checks that no SDK route or gateway answer type loses its fixture"
-                 (let [missing
-                       (gaps (get @suite "exchanges"))
-
-                       target
-                       (if (= "1" (System/getenv "VIS_SDK_STRICT_RECORDINGS"))
-                         {:routes #{} :types #{}}
-                         @baseline)]
-
-                   (expect (= target missing) (pr-str missing)))))
+                 (let [missing (gaps (get @suite "exchanges"))]
+                   (expect (= {:routes #{} :types #{}} missing) (pr-str missing)))))

@@ -41,9 +41,8 @@ Also add an unknown field to a copy of a JSON object or event. The SDK can keep
 or ignore that field, but must not reject the result. Do not put that field in
 the recording. The server tests check the original against the wire schema.
 
-The recordings do not cover all routes and response types yet. The Vis tests
-list the gaps and fail if coverage decreases. Set `VIS_SDK_STRICT_RECORDINGS=1`
-to require full coverage. To record again, run
+The Vis tests require a successful recording for each SDK HTTP route and a
+fixture for each declared response type. To record again, run
 `clojure -X:test com.blockether.vis.contract.sdk-recording/regenerate!` from the
 Vis root and check the new data before you commit it.
 
