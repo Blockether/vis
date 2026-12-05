@@ -1,7 +1,8 @@
 (ns com.blockether.vis.internal.paths
   "Cross-platform path helpers. A LEAF namespace (no project deps) so any
    layer — core, extensions, tests — can normalize without a require cycle."
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
             [taoensso.telemere :as tel])
   (:import [java.io File IOException]
@@ -755,3 +756,24 @@
                           instant)]
 
        (str (ensure-log-date-dir! instant) "/" role "-" stamp "-pid" (process-id) ".log")))))
+
+(defn entry-project-path
+  "The project of one extension entry inside `root` (#399): the nearest ancestor
+   directory that holds a `.vis` directory, relative to `root`. Returns \"\" for
+   `root` itself and nil for an entry outside `root`."
+  [entry root]
+  (when root
+    (let [^java.nio.file.Path root
+          (.toPath (.getCanonicalFile (io/file root)))
+
+          ^java.nio.file.Path entry
+          (.toPath (.getCanonicalFile (io/file entry)))]
+
+      (when (and (.startsWith entry root) (not= entry root))
+        (let [project (nearest-ancestor (fn [^java.nio.file.Path dir]
+                                          (or (= dir root)
+                                              (.isDirectory (io/file (.toFile dir) ".vis"))))
+                                        (.getParent entry))]
+          (if (or (nil? project) (= project root))
+            ""
+            (str (.relativize root ^java.nio.file.Path project))))))))

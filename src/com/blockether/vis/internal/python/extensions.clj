@@ -50,6 +50,7 @@
             [com.blockether.vis.internal.extension.result :as result-schema]
             [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.implementation :as implementation]
+            [com.blockether.vis.internal.extension.legacy-store :as legacy-store]
             [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.extension.provider-callbacks :as provider-callbacks]
@@ -639,26 +640,7 @@
         (throw (ex-info (str "vis." verb " failed") {:error :session-read-failed})))
       (wire/->wire (:result (extension/stamp-public-result-op envelope))))))
 
-(defn ^:no-doc entry-project-path
-  "The project of one extension entry inside `root` (#399): the nearest ancestor
-   directory that holds a `.vis` directory, relative to `root`. Returns \"\" for
-   `root` itself and nil for an entry outside `root`."
-  [entry root]
-  (when root
-    (let [^java.nio.file.Path root
-          (.toPath (.getCanonicalFile (io/file root)))
-
-          ^java.nio.file.Path entry
-          (.toPath (.getCanonicalFile (io/file entry)))]
-
-      (when (and (.startsWith entry root) (not= entry root))
-        (let [project (paths/nearest-ancestor (fn [^java.nio.file.Path dir]
-                                                (or (= dir root)
-                                                    (.isDirectory (io/file (.toFile dir) ".vis"))))
-                                              (.getParent entry))]
-          (if (or (nil? project) (= project root))
-            ""
-            (str (.relativize root ^java.nio.file.Path project))))))))
+(def ^:no-doc entry-project-path paths/entry-project-path)
 
 (declare loaded)
 
@@ -2682,7 +2664,8 @@
    the dirs. Deduped on canonical path."
   ([dirs] (scan dirs nil))
   ([dirs entries]
-   (let [files (for [^File d (map io/file dirs)
+   (let [moved (into #{} (mapcat legacy-store/moved-roots) dirs)
+         files (for [^File d (map io/file dirs)
                      :when (.isDirectory d)
                      ^File child (sort-by #(.getName ^File %) (.listFiles d))
                      :when (not (str/starts-with? (.getName child) "."))
@@ -2699,7 +2682,9 @@
      (->> (concat files entries)
           (reduce (fn [[seen acc] ^File f]
                     (let [p (.getCanonicalPath f)]
-                      (if (seen p) [seen acc] [(conj seen p) (conj acc f)])))
+                      (if (or (seen p) (moved (.getParent (io/file p))))
+                        [seen acc]
+                        [(conj seen p) (conj acc f)])))
                   [#{} []])
           second))))
 
@@ -2945,22 +2930,25 @@
                  global (filter #(= "global" (:scope %))))]
     (into []
           (mapcat (fn [{:keys [scope directory packages]}]
-                    (prepare-package-results!
-                      scope dry-run
-                      (with-holder-note
-                        {:sync-lock (io/file directory ".sync-lock")}
-                        #(package-operation "sync"
-                                            {:configured packages
-                                             :directory directory
-                                             :trust (boolean trust)
-                                             :refresh (boolean refresh)
-                                             :prune (boolean prune)
-                                             :dry_run (boolean dry-run)
-                                             :frozen (boolean frozen)
-                                             :source_cache (str (paths/vis-home) "/package-sources")
-                                             :vis_version (package-version)})))))
-          (filter #(or prune (seq (:packages %)) (.isFile (io/file (:directory %) ".sync.json")))
-                  scopes))))
+                    (let [moved? #(legacy-store/migration directory %)
+                          packages (into {} (remove (comp moved? key)) packages)
+                          records (legacy-store/records directory)]
+                      (when (or prune (seq packages) (nil? records) (some (complement moved?) (keys records)))
+                        (prepare-package-results!
+                          scope dry-run
+                          (with-holder-note
+                            {:sync-lock (io/file directory ".sync-lock")}
+                            #(package-operation "sync"
+                                                {:configured packages
+                                                 :directory directory
+                                                 :trust (boolean trust)
+                                                 :refresh (boolean refresh)
+                                                 :prune (boolean prune)
+                                                 :dry_run (boolean dry-run)
+                                                 :frozen (boolean frozen)
+                                                 :source_cache (str (paths/vis-home) "/package-sources")
+                                                 :vis_version (package-version)})))))))
+          scopes)))
 
 (defn prune-package-snapshots!
   "Remove old snapshots of each package in the extension folder `directory`, as
@@ -3713,6 +3701,11 @@ __import__('vis_sdk').load()
         (let [target (Files/readSymbolicLink (.toPath parent))]
           (and (= target (.getFileName target))
                (re-matches #"[0-9][0-9A-Za-z.+!-]*" (str target))))))))
+
+(defn legacy-entry
+  "The entry that this compatibility loader serves for a managed link."
+  [directory name]
+  (glob-entry-file (io/file directory name "current")))
 
 (defn- package-descriptor
   [^File snap ^File entry metadata]

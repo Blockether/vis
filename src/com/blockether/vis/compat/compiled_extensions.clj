@@ -5,7 +5,8 @@
             [com.blockether.vis.internal.python.host :as host]
             [com.blockether.vis.internal.python.test-runner :as test-runner]
             [com.blockether.vis.internal.runtime.guest :as guest]
-            [com.blockether.vis.internal.runtime.maintenance :as maintenance]))
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
+            [com.blockether.vis.internal.loop.environment :as environment]))
 
 (defn install-maintenance!
   "Bind maintenance services for the compiled extension catalog."
@@ -14,6 +15,8 @@
                          :load-catalog #'extensions/ensure-python-extensions-loaded!
                          :loaded #'extensions/loaded-python-extensions
                          :load-failures #'extensions/load-failures
+                         :legacy-entry #'extensions/legacy-entry
+                         :legacy-runtime? #'environment/legacy-catalog?
                          :reload #'extensions/reload-python-extensions!}))
 
 (defn install!

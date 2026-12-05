@@ -5,6 +5,12 @@
 
 (defn install! "Bind the host maintenance services." [services] (reset! handlers services) nil)
 
+(defn invoke-if-installed!
+  "Run an optional maintenance operation, or return nil if it is absent."
+  [service & args]
+  (when-let [f (get @handlers service)]
+    (apply f args)))
+
 (defn invoke!
   "Run a host maintenance service with its arguments."
   [service & args]

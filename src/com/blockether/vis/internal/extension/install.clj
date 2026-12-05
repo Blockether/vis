@@ -5,14 +5,18 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.extension-ids :as ids]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.extension.artifact :as artifact]
             [com.blockether.vis.internal.extension.implementation :as implementation]
+            [com.blockether.vis.internal.extension.legacy-store :as legacy-store]
             [com.blockether.vis.internal.extension.package-store :as package-store]
+            [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
   (:import [java.io File IOException InputStream]
@@ -372,6 +376,10 @@
       (spit (.toFile (.resolve snapshot "prepared.json")) payload :encoding "UTF-8")
       (when (or (seq artifacts) (seq dropped)) (assoc measure "dropped_files" dropped)))))
 
+(defn- install-scope
+  ^File [^Path package-path]
+  (-> package-path .getParent .getParent .getParent .toFile))
+
 (defn- recover-transaction!
   "Finish a stopped publication, or discard the new approval if the pointer did not move.
    The caller holds the store claim lock."
@@ -388,7 +396,7 @@
       (when (Files/exists journal no-follow)
         (when-not (and (Files/isRegularFile journal no-follow) (<= (Files/size journal) 4096))
           (fail! "The package transaction journal is invalid."))
-        (let [{:keys [previous next owner created runtime-version runtime-digest]}
+        (let [{:keys [previous next owner created migration runtime-version runtime-digest]}
               (json/read-json (slurp (.toFile journal) :encoding "UTF-8") :key-fn keyword)
 
               descriptor
@@ -409,7 +417,17 @@
           (when-not (every? #(or (nil? %) (and (string? %) (re-matches release-pattern %)))
                             [previous next owner])
             (fail! "The package transaction contains an invalid version."))
-          (cond (= current next)
+          (when (and migration (or previous (not created) (nil? next)))
+            (fail! "The package migration journal is invalid."))
+          (cond (and migration (= current next)
+                     (not (legacy-store/migration (install-scope package-path)
+                                                  (str (.getFileName package-path)))))
+                (do (point! stage current-link nil)
+                    (point! stage owner-link nil)
+                    (let [snapshot (.resolve package-path ^String next)]
+                      (Files/deleteIfExists (approval/receipt-path id descriptor snapshot))
+                      (delete-tree! snapshot)))
+                (= current next)
                 (do (when (not= owner
                                 (some-> (pointer-version owner-link)
                                         str))
@@ -430,7 +448,7 @@
       (delete-tree! stage))))
 
 (defn- package-transaction!
-  [id descriptor ^Path package-path next next-owner created? prepare! save!]
+  [id descriptor ^Path package-path next next-owner created? prepare! save! migration?]
   (let [current
         (.resolve package-path "current")
 
@@ -467,6 +485,7 @@
                                  "owner" (some-> next-owner
                                                  str)
                                  "created" created?
+                                 "migration" (boolean migration?)
                                  "runtime-version" (get descriptor "version")
                                  "runtime-digest" (:digest descriptor)})
                  :encoding
@@ -491,9 +510,35 @@
            (throw t)))
     (delete-tree! stage)))
 
+(defn- check-legacy-files!
+  [^Path staged ^Path old]
+  (with-open [files (Files/walk staged (make-array java.nio.file.FileVisitOption 0))]
+    (doseq [^Path file (iterator-seq (.iterator files))
+            :let [relative (.relativize staged file)]
+            :when (and (Files/isRegularFile file no-follow) (not= "receipt.json" (str relative)))]
+      (let [source (.resolve old relative)]
+        (when-not (and (Files/isRegularFile source no-follow)
+                       (= source (.toRealPath source (make-array LinkOption 0)))
+                       (= (Files/size file) (Files/size source))
+                       (= (Files/isExecutable file) (Files/isExecutable source))
+                       (= -1 (Files/mismatch file source)))
+          (fail! "The installed files differ from the exact source. No legacy files changed."))))))
+
+(defn- check-legacy-bind!
+  [id snapshot contract]
+  (let [pool (worker/pool)]
+    (try (let [entry (worker/register! pool {:scope [::migration]
+                                            :package-root snapshot
+                                            :runtime-id id
+                                            :approved-install? true})
+               bound (set (get @(:binding entry) "bound"))]
+           (when-not (every? bound (ids/callbacks contract))
+             (fail! "The package worker did not bind every declared callback.")))
+         (finally (worker/close! pool)))))
+
 (defn- prepare-install!
   [id descriptor ^Path snapshot ^Path stage existing? project entry receipt
-   {:keys [contract implementation]} revision trusted? review-artifact! reviewed-details]
+   {:keys [contract implementation]} revision trusted? review-artifact! reviewed-details legacy]
   (let [request
         {"implementation" implementation}
 
@@ -511,8 +556,16 @@
       [staged
        (stage-package! id stage project entry receipt contract request)
 
+       _ (when legacy
+           (when-not (Files/isRegularFile (.resolve ^Path staged
+                                                    (.relativize (.toPath ^File project) (.toPath ^File entry)))
+                                           no-follow)
+             (fail! "The package tool omitted the legacy entry."))
+           (check-legacy-files! staged (:snapshot legacy)))
+
        review
-       (approval/review! id descriptor snapshot staged contract revision trusted?)
+       (cond-> (approval/review! id descriptor snapshot staged contract revision trusted?)
+         legacy (assoc "legacy_migration" true))
 
        frozen
        (when existing? (approval/frozen-preparation id descriptor snapshot))
@@ -539,6 +592,7 @@
          artifact
          (assoc "prepared_artifact" artifact))]
 
+      (when legacy (check-legacy-bind! id (.toFile snapshot) contract))
       (when-not (= descriptor (packages/descriptor id))
         (fail! "The runtime package changed during install. Install again."))
       (when (and artifact review-artifact!) (review-artifact! artifact))
@@ -547,7 +601,7 @@
 
 (defn- install-runtime-package!
   [id ^File destination {:keys [contract entry] :as source} ^File project repository folder revision
-   {:keys [plan managed expected trusted? review-artifact!]}]
+   {:keys [plan managed expected trusted? review-artifact! legacy]}]
   (let [{:strs [name version]}
         contract
 
@@ -629,6 +683,8 @@
               next-owner
               (if (or managed? (and previous (= previous previous-owner))) next previous-owner)]
 
+          (when (and legacy (or previous previous-owner existing?))
+            (fail! "A package install already uses this name or version. Remove the conflict before migration."))
           (when (and (Files/exists current no-follow) (not previous-receipt))
             (fail! "An unmanaged current path exists. No files replaced."))
           (when (and previous-receipt
@@ -676,14 +732,20 @@
                                    revision
                                    trusted?
                                    review-artifact!
-                                   reviewed-details))
-              (when (or saved renewed)
+                                   reviewed-details
+                                   legacy))
+              (when (or saved renewed legacy)
                 (fn []
                   (when saved (saved))
                   (when renewed
                     (approval/record! renewed (get approved "snapshot_digest"))
                     (vreset! reviewed-details
-                             (select-keys renewed ["executables" "prepared_artifact"]))))))))))
+                             (select-keys renewed ["executables" "prepared_artifact"])))
+                  (when legacy
+                    (when-not (= (:link legacy) (legacy-store/link destination name))
+                      (fail! "The legacy link or receipt changed. Run sync again."))
+                    (legacy-store/mark! destination name id (:project-path legacy)))))
+              (some? legacy))))))
     (cond-> (merge @reviewed-details
                    {"name" name
                     "version" version
@@ -813,8 +875,12 @@
 
 (defn approved-install
   "Return a valid installer receipt for this installed package, or nil."
-  [id {:strs [path]}]
-  (approval/receipt id (packages/descriptor id) (.toPath (io/file path))))
+  [id {:strs [path name]}]
+  (let [snapshot (.toPath (io/file path))
+        receipt (approval/receipt id (packages/descriptor id) snapshot)]
+    (when (or (not (get receipt "legacy_migration"))
+              (= id (get (legacy-store/migration (install-scope (.getParent snapshot)) name) "runtime_id")))
+      receipt)))
 
 (defn- active-package
   [id ^File destination source subdirectory]
@@ -901,7 +967,7 @@
             (when-let [installed (installed-package container)]
               (when (or (nil? prune-version)
                         (and (get installed "managed") (= prune-version (get installed "version"))))
-                (package-transaction! id (packages/descriptor id) package-path nil nil false nil nil)
+                (package-transaction! id (packages/descriptor id) package-path nil nil false nil nil nil)
                 (assoc installed "next" "The active link was removed. Its source is unchanged.")))))))))
 
 (defn remove!
@@ -974,8 +1040,159 @@
               :when (and (re-matches @name-pattern (.getName container)) (Files/isDirectory path no-follow))]
         (recover-transaction! id path)))))
 
+(defn- same-legacy-source?
+  [{:keys [receipt source version]} spec]
+  (or (nil? spec)
+      (let [{declared :source folder :subdirectory pin :revision release :version}
+            (update-keys spec keyword)]
+        (if receipt
+          (let [[repository folder] (repository-source! declared folder)]
+            (and (= repository (get receipt "repository_url"))
+                 (= folder (get receipt "subdirectory"))
+                 (or (nil? pin) (= pin (get receipt "revision")))
+                 (or (nil? release) (= "latest" release) (= release version))))
+          (and (nil? pin)
+               (nil? release)
+               (let [local (.getCanonicalFile (io/file (paths/expand-home declared)))
+                     directory (if (.isFile local) (.getParentFile local) local)]
+
+                 (= source (.getPath (project! directory (folder! folder))))))))))
+
+(defn- legacy-managed?
+  [link record]
+  (when record
+    (let [{:strs [target result] old-spec "spec"}
+          record
+
+          {:strs [mode version revision subdirectory repository]}
+          result
+
+          {:keys [source receipt snapshot]}
+          link]
+
+      (when-not (and (map? old-spec)
+                     (same-legacy-source? link old-spec)
+                     (= (:version link) version)
+                     (string? target)
+                     (if receipt
+                       (let [recorded (io/file target)]
+                         (and (= mode "github")
+                              (.isAbsolute recorded)
+                              (= version (.getName recorded))
+                              (= (get receipt "name")
+                                 (some-> recorded
+                                         .getParentFile
+                                         .getName))
+                              (= revision (get receipt "revision"))
+                              (= subdirectory (get receipt "subdirectory"))
+                              (= (str "https://github.com/" repository)
+                                 (get receipt "repository_url"))))
+                       (and (= mode "source") (= target source) (= (str snapshot) source))))
+        (fail! "The legacy sync record and active link disagree."))
+      true)))
+
+(defn- migrate-source!
+  [id ^File destination scope name link managed? review-artifact!]
+  (let [{:keys [receipt source version snapshot]}
+        link
+
+        {:strs [repository_url subdirectory revision]}
+        receipt
+
+        [repository folder]
+        (when receipt (repository-source! repository_url subdirectory))
+
+        _
+        (when (and receipt
+                   (not (and (= repository repository_url)
+                             (= folder subdirectory)
+                             (string? revision)
+                             (re-matches sha-pattern revision))))
+          (fail! "The legacy receipt does not identify an exact Git commit."))
+
+        temporary
+        (when receipt (Files/createTempDirectory "vis-migrate-" attributes))]
+
+    (try
+      (let [project
+            (if receipt
+              (let [checkout (.getCanonicalFile (.toFile ^Path temporary))]
+                (checkout! repository revision checkout)
+                (project! checkout folder))
+              (io/file source))
+
+            selected
+            (implementation/select! project id)
+
+            contract
+            (:contract selected)
+
+            root
+            (when (= scope "project") (workspace/cwd-root))
+
+            entry-path
+            (.resolve ^Path snapshot
+                      (.relativize (.toPath ^File project) (.toPath ^File (:entry selected))))
+
+            legacy-entry
+            (maintenance/invoke! :legacy-entry destination name)]
+
+        (when-not (and legacy-entry (= (.toFile entry-path) (.getCanonicalFile ^File legacy-entry)))
+          (fail! "The package implementation does not match the legacy entry."))
+        (when-not (and (re-matches release-pattern version)
+                       (= name (get contract "name"))
+                       (= version (get contract "version")))
+          (fail! "The legacy name or version does not match the declaration."))
+        (when (seq (get contract "executables"))
+          (fail! "Review executables with an explicit package install before switching."))
+        (package-store/prepare-directory! destination)
+        (paths/with-claim-lock destination
+                               (fn []
+                                 (if (legacy-store/migration destination name)
+                                   "current"
+                                   (do (install-runtime-package!
+                                         id
+                                         destination
+                                         selected
+                                         project
+                                         repository
+                                         folder
+                                         revision
+                                         {:managed managed?
+                                          :trusted? true
+                                          :review-artifact! review-artifact!
+                                          :legacy {:link link
+                                                   :snapshot snapshot
+                                                   :project-path
+                                                   (paths/entry-project-path entry-path root)}})
+                                       "migrated")))))
+      (finally (when temporary (delete-tree! temporary))))))
+
+(defn- migrate-package!
+  [id destination scope name spec records {:keys [dry-run review-artifact!]}]
+  (let [row {"scope" scope "name" name}]
+    (try (let [link (or (legacy-store/link destination name)
+                        (fail! "The legacy active link or receipt is not valid."))
+               _ (when-not (and records (same-legacy-source? link spec))
+                   (fail! "The legacy receipt does not match the configured source or pin."))
+               managed? (legacy-managed? link (get records name))]
+
+           (assoc row
+             "version" (:version link)
+             "status"
+             (if dry-run
+               "would-migrate"
+               (migrate-source! id destination scope name link managed? review-artifact!))))
+         (catch Exception e
+           (assoc row
+             "status" "legacy"
+             "error" (str "Kept the legacy extension. "
+                          (if (:vis/user-error (ex-data e))
+                            (ex-message e)
+                            "Could not verify the package. Review the source and receipt.")))))))
+
 (defn sync!
-  "Reconcile one runtime from the shared YAML declarations. Leave other pointers and old snapshots unchanged."
+  "Migrate exact legacy receipts, then reconcile one runtime from the shared YAML declarations."
   [id {:keys [trust project global prune dry-run] :as opts}]
   (implementation/check-runtime! id)
   (when (and project global) (fail! "Choose --project or --global, not both."))
@@ -986,10 +1203,16 @@
             (let [destination (.getCanonicalFile (io/file directory))
                   store (runtime-store destination id)
                   _ (when (and store (not dry-run)) (recover-store! id store))
-                  active (into {} (map (juxt #(get % "name") identity)) (installed id destination))]
+                  active (into {} (map (juxt #(get % "name") identity)) (installed id destination))
+                  legacy (when (maintenance/invoke-if-installed! :legacy-runtime? id)
+                           (into #{} (remove #(legacy-store/migration destination %))
+                                 (legacy-store/linked-names destination)))
+                  records (when (seq legacy) (legacy-store/records destination))]
               (concat
+                (map (fn [name] (migrate-package! id destination scope name (get packages name) records opts))
+                     (sort legacy))
                 (map (fn [[name spec]] (sync-package! id destination scope name spec (get active name) opts))
-                     (sort-by key packages))
+                     (remove #(contains? legacy (key %)) (sort-by key packages)))
                 (when prune
                   (for [[name row] (sort-by key active)
                         :when (and (get row "managed") (not (contains? packages name)))

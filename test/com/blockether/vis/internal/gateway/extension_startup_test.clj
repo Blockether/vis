@@ -1,5 +1,15 @@
 (ns com.blockether.vis.internal.gateway.extension-startup-test
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.config.toggles :as toggles]
+            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.legacy-store :as legacy-store]
+            [com.blockether.vis.internal.extension.package-catalog :as catalog]
+            [com.blockether.vis.internal.extension.services :as services]
+            [com.blockether.vis.internal.extension.worker-package-test :as worker-test]
+            [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.gateway.client :as client]
             [com.blockether.vis.internal.gateway.server :as server]
@@ -7,7 +17,15 @@
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.python.extensions :as pyx]
             [com.blockether.vis.internal.python.runtime :as runtime]
-            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
+            [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
+            [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.runtime-fixture :as fixture]
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
+  (:import [java.io File]
+           [java.nio.file Files LinkOption]
+           [java.nio.file.attribute FileAttribute]))
 
 (set-ns-context! [(around-each [run]
                                (with-redefs-fn {#'server/extension-startup (atom {:stage "idle"})
@@ -22,16 +40,18 @@
                                                 #'pyx/keep-spare-workers! (constantly nil)}
                                  run))])
 
+(def ^:private legacy-loader #'pyx/ensure-python-extensions-loaded!)
+
 (defdescribe startup-prepares-before-announcing-completion
-             (it "startup prepares before announcing completion"
-                 (let [stages (atom [])]
-                   (with-redefs [pyx/ensure-python-extensions-loaded! (fn [_]
-                                                                        (swap! stages conj
-                                                                          :prepared)
-                                                                        {:loaded 2 :failed 1})]
-                     (#'server/prepare-startup-extensions!)
-                     (expect (= [:prepared] @stages))
-                     (expect (= {:stage "ready"} @@#'server/extension-startup))))))
+  (it "startup prepares before announcing completion"
+      (let [stages (atom [])]
+        (with-redefs-fn {legacy-loader (fn [_]
+                                         (swap! stages conj :prepared)
+                                         {:loaded 2 :failed 1})}
+          (fn []
+            (#'server/prepare-startup-extensions!)
+            (expect (= [:prepared] @stages))
+            (expect (= {:stage "ready"} @@#'server/extension-startup)))))))
 
 (defdescribe startup-admits-only-the-global-catalog
              ;; Regression: the gateway admitted the directory it started in as a project, so
@@ -353,3 +373,237 @@
                 printed)
         (expect (str/includes? printed (str home "-other/x")) printed)
         (expect (not (str/includes? printed (str home "/"))) printed)))))
+
+
+(def ^:private no-attributes (make-array FileAttribute 0))
+
+(def ^:private old-revision (apply str (repeat 40 "a")))
+
+(defn- old-source!
+  [^File base id name revision]
+  (let [repository
+        (str "https://github.com/example/" name)
+
+        project
+        (io/file base "extensions" name "1.0.0")
+
+        entry
+        (io/file project "extension.py")
+
+        receipt
+        {"name" name
+         "version" "1.0.0"
+         "repository_url" repository
+         "subdirectory" ""
+         "revision" revision}
+
+        setting
+        (str (str/replace name "-" "_") "_label")]
+
+    (.mkdirs project)
+    (spit entry
+          (str "from blockether import vis\n" "ext = vis.Extension()\n"
+               "label = ext.setting(" (pr-str setting)
+               ")\n" "@ext.tool\n"
+               "def read_saved():\n"
+               "    return {'state': vis.state.get('count'), 'setting': label.get()}\n"))
+    (spit (io/file project "vis-extension.json")
+          (wire/json-str {"contract_version" 2
+                          "name" name
+                          "version" "1.0.0"
+                          "description" "Read saved data."
+                          "category" "tools"
+                          "implementations" {id (.getName entry)}
+                          "settings" [{"id" setting
+                                       "label" "Saved label"
+                                       "type" "string"
+                                       "default" "Default"
+                                       "scopes" ["global"]}]
+                          "tools" [{"id" "read_saved"
+                                    "doc" "Read saved data."
+                                    "parameters" []
+                                    "result" {"type" "object"}}]}))
+    (spit (io/file project "receipt.json") (wire/json-str receipt))
+    (Files/createSymbolicLink (.toPath (io/file (.getParentFile project) "current"))
+                              (.getFileName (.toPath project))
+                              no-attributes)
+    {:name name
+     :project project
+     :entry entry
+     :receipt receipt
+     :setting setting
+     :spec {"source" repository "revision" revision}
+     :record {"target" (.getPath project)
+              "spec" {"source" repository "revision" revision "subdirectory" "" "version" nil}
+              "result" {"name" name
+                        "mode" "github"
+                        "version" "1.0.0"
+                        "revision" revision
+                        "subdirectory" ""
+                        "repository" (str "example/" name)}}}))
+
+(defn- with-old-store
+  [f]
+  (let [root
+        (.toFile (.toRealPath (Files/createTempDirectory "vis-old-store-" no-attributes)
+                              (make-array LinkOption 0)))
+
+        home
+        (io/file root "home")
+
+        db
+        (db/db-create-connection! :memory)]
+
+    (try (binding [packages/*registry* (atom {})]
+           (with-redefs [config/global-extensions-dir (constantly (io/file root "extensions"))
+                         paths/extension-approvals-dir (constantly (str (io/file home "approvals")))
+                         config/state-path (constantly (str (io/file home "state.yml")))
+                         maintenance/invoke-if-installed! (fn [_ id]
+                                                            (= id @#'worker-test/runtime-id))
+                         maintenance/invoke! (fn [service & args]
+                                               (when (= service :legacy-entry)
+                                                 (apply pyx/legacy-entry args)))]
+
+             (f root db)))
+         (finally (catalog/close!)
+                  (registry/set-package-providers! nil [])
+                  (toggles/set-package-toggles! nil [])
+                  (db/db-dispose-connection! db)
+                  (#'install/delete-tree! (.toPath root))))))
+
+(defdescribe
+  legacy-receipt-cutover
+  (it
+    "migrates two exact receipts once and keeps state, settings, approval and one tool"
+    (when-not (.startsWith (System/getProperty "os.name") "Windows")
+      (with-old-store
+        (fn [root db]
+          (let [id
+                @#'worker-test/runtime-id
+
+                store
+                (config/global-extensions-dir)
+
+                rows
+                (mapv #(old-source! root id % old-revision) ["first-fixture" "second-fixture"])
+
+                config-rows
+                (into {} (map (juxt :name :spec)) rows)
+
+                records
+                (into {} (map (juxt :name :record)) rows)
+
+                sources
+                (into {} (map (juxt #(get-in % [:receipt "repository_url"]) :project)) rows)
+
+                receipts
+                (io/file store ".sync.json")
+
+                fetches
+                (atom [])
+
+                legacy
+                (atom nil)
+
+                legacy-code
+                (atom nil)
+
+                env
+                {:db-info db :runtime-id id :extension/package-scope ::migration-session}
+
+                start!
+                (fn []
+                  (#'server/prepare-startup-extensions!)
+                  (catalog/session-extensions env))]
+
+            (spit receipts (wire/json-str records))
+            (paths/spit-private! (config/state-path)
+                                 "toggles:\n  first_fixture_label: User choice\n")
+            (extension/with-context {:env env :ext {:ext/name "first-fixture"}}
+                                    (services/dispatch! "state-set" {"key" "count" "value" 12} {}))
+            (if-let [archive (fixture/archive id)]
+              (packages/register! (fixture/unpack! archive (io/file root "runtime")))
+              (#'worker-test/stage-runtime! (io/file root "runtimes")))
+            (with-redefs-fn
+              {#'install/checkout! (fn [repository revision ^File checkout]
+                                     (swap! fetches conj [repository revision])
+                                     (let [^File project (get sources repository)]
+                                       (doseq [f ["vis-extension.json" "extension.py"]]
+                                         (io/copy (io/file project f) (io/file checkout f)))))
+               #'install/catalog-releases! (fn [& _]
+                                             (throw (AssertionError.
+                                                      "Migration must not select a release.")))
+               #'config/extension-package-scopes
+               (constantly [{:scope "global" :directory (str store) :packages config-rows}])
+               #'pyx/package-operation (fn [& args]
+                                         (reset! legacy-code args)
+                                         [])
+               legacy-loader (fn [_]
+                               (reset! legacy (#'pyx/scan [store]))
+                               (pyx/sync-packages! {:global true :trust true :frozen true}))}
+              (fn []
+                (expect (= 2 (count (#'pyx/scan [store]))))
+                (expect (= ["would-migrate" "would-migrate"]
+                           (mapv #(get % "status") (install/sync! id {:dry-run true}))))
+                (expect (empty? @fetches))
+                (expect (= ["migrated" "migrated"]
+                           (mapv #(get % "status") (install/sync! id {:trust true}))))
+                (let [installed
+                      (install/installed id store)
+
+                      approvals
+                      (mapv #(install/approved-install id %) installed)]
+
+                  (expect (= [old-revision old-revision] (mapv #(get % "revision") approvals)))
+                  (expect (every? #(true? (get % "trust")) approvals))
+                  (expect (every? #(get % "managed") installed))
+                  (expect (= records (wire/parse-json (slurp receipts))))
+                  (dotimes [_ 2]
+                    (let [specs (start!)
+                          tool (get-in (first specs)
+                                       [:ext/engine :ext.engine/symbols 0 :ext.symbol/fn])]
+
+                      (expect (= ["first-fixture" "second-fixture"] (mapv :ext/name specs)))
+                      (expect (= [1 1]
+                                 (mapv #(count (get-in % [:ext/engine :ext.engine/symbols]))
+                                       specs)))
+                      (expect (empty? @legacy))
+                      (expect (nil? @legacy-code))
+                      (expect (= {"state" 12 "setting" "User choice"} (:result (tool env))))
+                      (catalog/close!)))
+                  (expect (= ["current" "current"]
+                             (mapv #(get % "status") (install/sync! id {:trust true}))))
+                  (expect (= 2 (count @fetches)))
+                  (expect (= approvals (mapv #(install/approved-install id %) installed)))
+                  (install/remove! id "first-fixture" store)
+                  (expect (empty? (#'pyx/scan [store])))))))))))
+  (it "keeps an unmappable pin in the legacy catalog with a clear notice"
+      (with-old-store
+        (fn [root _]
+          (let [id
+                @#'worker-test/runtime-id
+
+                store
+                (config/global-extensions-dir)
+
+                {:keys [name spec entry]}
+                (old-source! root id "unmappable" old-revision)
+
+                configured
+                (assoc spec "revision" (apply str (repeat 40 "b")))]
+
+            (with-redefs-fn
+              {#'packages/descriptor (constantly {"roles" ["extension"]})
+               #'install/checkout! (fn [& _]
+                                     (throw (AssertionError. "Do not fetch a different pin.")))
+               #'config/extension-package-scopes
+               (constantly [{:scope "global" :directory (str store) :packages {name configured}}])}
+              (fn []
+                (let [[result] (install/sync! id {:trust true})]
+                  (expect (= "legacy" (get result "status")))
+                  (expect (str/includes? (get result "error")
+                                         "does not match the configured source or pin"))
+                  (expect (empty? (install/installed id store)))
+                  (expect (nil? (legacy-store/migration store name)))
+                  (expect (= [entry]
+                             (mapv #(.getCanonicalFile ^File %) (#'pyx/scan [store]))))))))))))

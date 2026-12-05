@@ -575,7 +575,7 @@
 (defn register!
   "Bind a package before publishing it. Keep the existing worker if binding fails."
   [pool {:keys [scope package-root runtime-id environment approved-install? executable-approval
-                     state-dir state-scope startup-timeout-ms timeout-ms]
+                     state-dir state-scope project-path startup-timeout-ms timeout-ms]
          :or {startup-timeout-ms startup-ms}}]
   (let [root (.getCanonicalFile (io/file package-root))
         runtime-id (or runtime-id (:runtime-id environment))
@@ -592,7 +592,7 @@
         workspace-env (when workspace-mode
                         (select-keys environment [:workspace/root :workspace-atom :security-policy :session-id]))
         install [root contract descriptor implementation prepared home approved-install? executable-approval
-                 workspace-mode workspace-env]]
+                 workspace-mode workspace-env project-path]]
     (when-not (and scope (string? implementation) (some #{"extension"} (get descriptor "roles")))
       (throw (ex-info "Choose a registered implementation for this package." {:runtime-id runtime-id})))
     (locking pool
@@ -628,7 +628,9 @@
                                                          (get-in contract ["prompt" "audience"])))
                     entry (assoc entry :contract declared
                                  :spec (extension/build-extension
-                                         (registration/with-bind-prompt spec prompt-key runtime-id prompt)))]
+                                         (registration/with-bind-prompt
+                                            (cond-> spec (seq project-path) (assoc :ext/project-path project-path))
+                                            prompt-key runtime-id prompt)))]
                 (vreset! (:callback-spec entry) (:spec entry))
                 (swap! pool assoc key entry)
                 (when prior (stop-entry! prior))

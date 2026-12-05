@@ -2497,7 +2497,7 @@
                                    (when-let [error (get result "error")]
                                      (str " — " error)))))
        (commandline/stdout!
-         (str "Synced " (count (remove #(contains? #{"pruned" "would-prune"} (get % "status"))
+         (str "Synced " (count (remove #(contains? #{"pruned" "would-prune" "legacy"} (get % "status"))
                                  results))
               " package(s) in " (quot (- (System/nanoTime) started) 1000000)
               " ms; " failed

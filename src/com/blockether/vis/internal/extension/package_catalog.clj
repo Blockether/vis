@@ -4,8 +4,10 @@
    pool of package workers. Each session environment owns its workers in that pool."
   (:require [clojure.java.io :as io]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.legacy-store :as legacy-store]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.config.toggles :as toggles]
@@ -82,6 +84,7 @@
             (if-let [receipt (install/approved-install id row)]
               (assoc packages name {:package-root path :runtime-id id
                                     :state-scope [scope directory]
+                                     :project-path (get (legacy-store/migration directory name) "project_path")
                                     :approved-install? true
                                     :executable-approval (get receipt "executables")})
               (do (tel/log! {:level :warn :id ::approval-required
@@ -141,6 +144,9 @@
       (worker/prune-scope! @workers [::host root] (set (map first rows)))
       (registry/set-package-providers! root host-rows)
       (toggles/set-package-toggles! root host-rows)
+      ;; Package settings are not registered at the first gateway hydration.
+      (when (and (nil? root) (some (comp seq :ext/toggles) host-rows))
+        (scoped/hydrate! false))
       host-rows)))
 
 (defn automation-runtime
