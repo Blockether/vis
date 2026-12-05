@@ -666,6 +666,12 @@
                 (expect (= "begin unwind" (:stdout answer)))
                 (expect (= :vis/interrupted (get-in answer [:error :type]))))
               (expect (not (.isAlive ^Process (:process context)))))))))
+  (it "reports a worker deadline before the host deadline"
+      (with-worker (fn [adapter environment _]
+                     (let [answer (result adapter environment "worker-timeout")]
+                       (expect (:timeout? answer))
+                       (expect (= "partial" (:stdout answer)))
+                       (expect (= "The block exceeded its time limit." (get-in answer [:error :message])))))))
   (it "kills and reaps a worker at the deadline"
       (with-worker (fn [adapter environment context]
                      (let [answer (result adapter environment "hang" {:timeout-ms 300})]

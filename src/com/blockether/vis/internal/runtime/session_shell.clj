@@ -1,7 +1,6 @@
 (ns com.blockether.vis.internal.runtime.session-shell
   "Session shell services. Only the host resolves a process capability."
   (:require [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.shell :as shell]
@@ -64,13 +63,10 @@
         context
         (assoc tasks/*block* :poll-ms 25)]
 
-    (settings/park-blocking-wall #(update (wait/wait-seconds context refs timeout)
-                                          "finished"
-                                          (fn [finished]
-                                            (mapv (comp display-snapshot
-                                                        (fn [row]
-                                                          (get row "snapshot")))
-                                                  finished))))))
+    (update (wait/wait-seconds context refs timeout)
+            "finished"
+            (fn [finished]
+              (mapv (comp display-snapshot #(get % "snapshot")) finished)))))
 
 (defn bindings
   "Bind shell start, handle operations and waits when the model shell is enabled."

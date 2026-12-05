@@ -15,7 +15,6 @@
             [com.blockether.vis.internal.runtime.session-services :as session-services]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.guest :as sdk]
-            [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.guest-file-fixture :as fixture-file]
             [com.blockether.vis.internal.runtime.guest-file :as guest-file]
             [com.blockether.vis.test-direct-runtime :as direct]
@@ -403,8 +402,10 @@
                  (expect (= "parity-first\nparity-later\n"
                             (block! env (wait-first-code runtime-id) {:timeout-ms 3000})))
                  (when (= (runtime-fixture/pinned-id) runtime-id)
-                   (let [source (runtime-fixture/source-text "services/settled-task-deadline.txt")]
-                     (expect (true? (:timeout? (guest/run-block! env source {:timeout-ms 3000}))))))
+                   (let [source (runtime-fixture/source-text "services/settled-task-deadline.txt")
+                         result (guest/run-block! env source {:timeout-ms 3000})]
+                     (expect (true? (:timeout? result))
+                             (pr-str (select-keys result [:settled :error :duration-ms])))))
                  (finally (environment/dispose-environment! env)
                           (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env))))))))
       (finally (checkpoint/delete-tree! dir)))))
@@ -423,24 +424,6 @@
          "[invalid(p, size) for size in (0, -1, True, 1.5, '2')]] for p in (s, l, g)]))")
     (runtime-fixture/source-text "services/window-parity.txt")))
 
-(defn- window-hint [language tool cursor]
-  (let [{:strs [option_name option_assignment ls_continue grep_continue] :as spelling}
-        (get (if (= :python language)
-               (guest-docs/descriptor language)
-               (json/read-json (slurp (runtime-fixture/pinned-source "src/ui/descriptor.json"))))
-             "spelling")
-        max-pages (format option_name "max_pages")]
-    (case tool
-      :ls (str (format ls_continue (format option_assignment "offset" cursor))
-               ", a higher " max-pages ", or " (format option_assignment "limit" (get spelling "nil")) ".")
-      :grep (str (format grep_continue cursor) ", a higher " max-pages ", or a narrower search."))))
-
-(defn- map-window-hint [text tool cursor]
-  (let [from (window-hint :clojure tool cursor)
-        to (window-hint :python tool cursor)]
-    (expect (str/ends-with? text from))
-    (str (subs text 0 (- (count text) (count from))) to)))
-
 (defn- read-windows!
   [router dir runtime-id]
   (let [env (environment/create-environment router {:runtime-id runtime-id
@@ -455,8 +438,7 @@
   (let [dir (.toFile (Files/createTempDirectory "vis-package-windows-" (make-array FileAttribute 0)))
         router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
                                    :models [{:name "model"}]}])
-        handler sdk/handler
-        calls (atom {})]
+        handler sdk/handler]
     (try
       (spit (io/file dir "vis.yml") "jail:\n  enabled: true\n")
       (.mkdir (io/file dir "pages"))
@@ -466,23 +448,22 @@
       (binding [workspace/*workspace-root* (str dir)
                 runtime/*adapters* (atom {"python" direct/adapter (runtime-fixture/pinned-id) *adapter*})]
         (let [[python pinned]
-              (with-redefs [sdk/handler (fn [ctx tool]
-                                          (let [invoke (handler ctx tool)]
-                                            (if (= "__vis_page_call__" tool)
-                                              (fn [request]
-                                                (swap! calls update (:language ctx) (fnil conj [])
-                                                       request)
-                                                (invoke request))
-                                              invoke)))]
-                (mapv #(read-windows! router dir %) ["python" (runtime-fixture/pinned-id)]))]
-          (doseq [language [:python :clojure]]
-            (let [requests (get @calls language)]
-              (expect (= {"page_next" 4 "page_all" 24} (frequencies (map #(get % "door") requests))))
-              (expect (every? #(and (string? (get % "token")) (not (contains? % "replay"))) requests))))
-          (expect (= python (-> pinned
-                            (update-in [1 1] map-window-hint :ls 3)
-                                (update-in [2 0] map-window-hint :grep 10)
-                                (update-in [2 1] map-window-hint :grep 3))))
+              (mapv (fn [runtime-id]
+                      (let [calls (atom [])
+                            windows
+                            (with-redefs [sdk/handler (fn [ctx tool]
+                                                        (let [invoke (handler ctx tool)]
+                                                          (if (= "__vis_page_call__" tool)
+                                                            (fn [request]
+                                                              (swap! calls conj request)
+                                                              (invoke request))
+                                                            invoke)))]
+                              (read-windows! router dir runtime-id))]
+                        (expect (= {"page_next" 4 "page_all" 24} (frequencies (map #(get % "door") @calls))))
+                        (expect (every? #(and (string? (get % "token")) (not (contains? % "replay"))) @calls))
+                        windows))
+                    ["python" (runtime-fixture/pinned-id)])]
+          (expect (= python pinned))
           (expect (str/ends-with? (get-in python [0 1]) "… more lines remain; next starts at 5."))
           (expect (= (get-in python [0 0]) (get-in python [0 2])))
           (expect (= (get-in python [1 0]) (get-in python [1 2])))

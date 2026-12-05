@@ -397,6 +397,10 @@ public class ToyWorker {
                                 send(out, "{\"id\":" + id + ",\"value\":{\"stdout\":\"\",\"settled\":true,"
                                     + "\"error\":{\"code\":\"block-failed\",\"message\":\"Block failed\"}}}");
                                 continue;
+                            case "worker-timeout":
+                                send(out, "{\"id\":" + id + ",\"value\":{\"stdout\":\"partial\",\"settled\":false,"
+                                    + "\"error\":{\"code\":\"timeout\",\"message\":\"The block exceeded its time limit.\"}}}");
+                                return;
                             case "write-payload": stdout = "large-payload-".repeat(10_000) + "\\n"; break;
                             case "wrong-block":
                                 send(out, "{\"event\":\"output\",\"block\":\"other\",\"stream\":\"stdout\",\"data\":\"other\"}");

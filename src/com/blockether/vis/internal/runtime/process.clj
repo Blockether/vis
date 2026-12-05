@@ -642,6 +642,9 @@
       (and error (not @cancel-id))
       (assoc :error {:message (util/redact-secret-text (get error "message"))})
 
+      (and (not settled) (not @cancel-id) (= "timeout" (get error "code")))
+      (assoc :timeout? true)
+
       @cancel-id
       (assoc :error block-execution/interrupted-error)
 
