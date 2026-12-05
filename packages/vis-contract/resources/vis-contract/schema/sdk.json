@@ -3748,6 +3748,8 @@
       "Voice.language",
       "Voice.name",
       "Voice.transcript",
+      "access",
+      "access.request",
       "activity",
       "activity.Activity*",
       "activity.receipt*",
