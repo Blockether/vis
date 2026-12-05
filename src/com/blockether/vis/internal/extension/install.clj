@@ -612,8 +612,9 @@
                 renewed
                 (when approved
                   (let [installed (:contract (implementation/select! (.toFile snapshot) id))]
-                    (when (seq (get installed "executables"))
-                      (approval/review-executables! approved installed))))]
+                    (when (or (seq (get installed "executables"))
+                              (approval/workspace-request installed))
+                      (approval/review-grants! approved installed))))]
 
             (package-transaction! id
                                   descriptor

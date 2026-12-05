@@ -548,12 +548,16 @@
                  (zipmap git-files
                          (repeat "Git global configuration (automatic, process read-only).")))))
 
+         workspace-entries
+         (config-validation/admitted-workspace-entries config)
+
          policy
          {:jail-enabled (true? (get-in config ["jail" "enabled"]))
           :network network
           :process-jail jail
+          :workspace-roots (resolve-paths (map #(get % "path") workspace-entries) base-dir home)
           :project-paths (root-bindings/project-paths
-                           (config-validation/admitted-workspace-entries config)
+                           workspace-entries
                            #(nearest-real-path % base-dir home))}
 
          generation

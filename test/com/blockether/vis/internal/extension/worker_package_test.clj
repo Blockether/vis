@@ -11,6 +11,8 @@
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process-package-test :as fixture]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
+            [com.blockether.vis.internal.sandbox.jail :as jail]
+            [com.blockether.vis.internal.sandbox.policy :as security]
             [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File IOException]
@@ -140,6 +142,138 @@
                 (expect (not (.isAlive process)))
                 (expect (empty? @pool)))))
           (finally (worker/close! pool) (fs/delete-tree root)))))))
+
+(defdescribe
+  workspace-grant
+  (it
+    "admits workspace files only with a matching installer grant"
+    (when-not (fs/windows?)
+      (let [root
+            (.getCanonicalFile (fs/file (fs/create-temp-dir {:prefix "vis-extension-workspace-"})))
+
+            primary
+            (doto (io/file root "project") .mkdir)
+
+            other
+            (doto (io/file root "extra") .mkdir)
+
+            next-root
+            (doto (io/file root "next") .mkdir)
+
+            outside
+            (io/file root "outside.txt")
+
+            denied
+            (io/file primary "closed.txt")
+
+            workspace
+            (atom {:root (str primary)})
+
+            pool
+            (worker/pool)
+
+            session-id
+            (str (random-uuid))
+
+            owner
+            (Object.)
+
+            security-policy
+            (security/snapshot
+              {"workspace" {"filesystem" [{"id" "extra" "path" (str other) "access" "read-only"}]}
+               "jail" {"enabled" true "filesystem" {"allow" ["extra"] "deny_read" [(str denied)]}}}
+              {:base-dir (str primary)})
+
+            grant
+            {"path" "${workspace}" "mode" "read" "reason" "Read the project input."}
+
+            register!
+            (fn [scope path & [host?]]
+              (let [env
+                    {:runtime-id runtime-id
+                     :extension/package-scope (when-not host? scope)
+                     :session-id session-id
+                     :workspace-atom workspace
+                     :workspace/root (str primary)
+                     :security-policy security-policy}
+
+                    entry
+                    (worker/register!
+                      pool
+                      {:scope scope :package-root path :environment env :approved-install? true})]
+
+                (fn [op file]
+                  (worker/invoke! entry env "greet" [op {"suffix" file}]))))]
+
+        (try (jail/own-grants! session-id owner)
+             (let [file (io/file primary ".vis/managed.txt")]
+               (io/make-parents file)
+               (spit file "Managed data"))
+             (spit (io/file primary "input.txt") "Project data")
+             (spit (io/file next-root "input.txt") "Next project")
+             (spit (io/file other "input.txt") "Extra data")
+             (spit denied "Closed data")
+             (spit outside "Outside data")
+             (binding [packages/*registry* (atom {})]
+               (with-redefs [paths/extension-approvals-dir (constantly (str (io/file root
+                                                                                     "receipts")))]
+                 (stage-runtime! (io/file root "runtimes"))
+                 (let [source (stage-extension! (io/file root "source"))
+                       manifest (io/file source "vis-extension.json")
+                       contract (wire/parse-json (slurp manifest))
+                       install-version! (fn [version grants]
+                                          (spit manifest
+                                                (wire/json-str (assoc contract
+                                                                 "version" version
+                                                                 "grants" grants)))
+                                          (install! root runtime-id source version))
+                       installed (install-version! "1.0.0" [])
+                       no-grant (register! :none (get installed "path"))]
+
+                   (expect (= "Denied"
+                              (no-grant "workspace-read" (str (io/file primary "input.txt")))))
+                   (let [installed (install-version! "1.0.1" [grant])
+                         receipt (install/approved-install runtime-id installed)
+                         read-tool (register! :read (get installed "path"))]
+
+                     (expect (= grant (get receipt "workspace_grant")))
+                     (let [host-tool (register! :host (get installed "path") true)]
+                       (expect (= "Denied" (host-tool "workspace-read" (str (io/file primary "input.txt"))))))
+                     (expect (= "Project data" (read-tool "workspace-read" "input.txt")))
+                     (expect (= "Extra data"
+                                (read-tool "workspace-read" (str (io/file other "input.txt")))))
+                     (expect (= "Denied" (read-tool "workspace-read" (str outside))))
+                     (expect (= "Denied" (read-tool "workspace-read" (str denied))))
+                     (expect (= "Denied" (read-tool "workspace-write" "input.txt")))
+                     (reset! workspace {:root (str next-root)})
+                     (expect (= "Next project" (read-tool "workspace-read" "input.txt")))
+                     (expect (= "Denied"
+                                (read-tool "workspace-read" (str (io/file primary "input.txt")))))
+                     (reset! workspace {:root (str primary)})
+                     (approval/record! (dissoc receipt "workspace_grant")
+                                       (get receipt "snapshot_digest"))
+                     (let [unapproved (register! :unapproved (get installed "path"))]
+                       (expect (= "Denied"
+                                  (unapproved "workspace-read"
+                                              (str (io/file primary "input.txt"))))))
+                     (install/install! {:source (str source) :directory (io/file root "extensions")
+                                        :scope :project :runtime runtime-id :trust true})
+                     (expect (= grant (get (install/approved-install runtime-id installed) "workspace_grant")))
+                     (let [installed (install-version! "1.0.2" [(assoc grant "mode" "read_write")])
+                           write-tool (register! :write (get installed "path"))]
+
+                       (expect (= "Denied" (read-tool "workspace-read" (str (io/file primary "input.txt")))))
+                       (expect (= "Changed" (write-tool "workspace-write" "input.txt")))
+                       (expect (= "Changed" (slurp (io/file primary "input.txt"))))
+                       (expect (= "Denied" (write-tool "workspace-write" ".vis/managed.txt")))
+                       (expect (= "Denied" (write-tool "workspace-write" (str (io/file other "input.txt")))))
+                       (jail/grant-jail! session-id (assoc (:process-jail security-policy) :write-limited? true))
+                       (expect (= "Changed" (write-tool "workspace-read" "input.txt")))
+                       (expect (= "Denied" (write-tool "workspace-write" "input.txt"))))))))
+             (finally
+               (jail/release-grants! session-id owner)
+               (worker/close! pool)
+               (fs/delete-tree root)))))))
 
 (defdescribe
   sdk-extension-package

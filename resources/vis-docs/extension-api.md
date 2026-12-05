@@ -546,6 +546,15 @@ time only for an installed package that you approved with `--trust`. Vis checks 
 mode, and adds accepted grants to the extension's jailed child processes, not the model's shell.
 Use `mode="read_write"` only if a tool must write there. See [process jail rules](jail.md).
 
+To give a package worker access to session files, add a row to `grants` in `vis-extension.json`.
+For example, use `{"path":"${workspace}","mode":"read","reason":"Read project reports."}`.
+Review the request before you install the package with `--trust`. If you already installed the
+package, install it again with `--trust` to approve the request.
+
+The approved worker starts in the active workspace. It can read that workspace and the session's
+configured workspace roots. Use `read_write` only if the worker must change project files. Session
+jail restrictions still apply. The grant does not apply to workers outside a session.
+
 ### Background work and reload
 
 `context.run_in_thread(fn, *args)` passes the current Vis binding to a worker thread. An `asyncio`

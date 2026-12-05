@@ -6,6 +6,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.extension-ids :as contract]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
@@ -33,6 +34,8 @@
                                     ["automations" "key" "automation key"]
                                     ["providers" "id" "provider ID"]]]
     (check-unique! description (map #(get % key) (get contract section))))
+  (check-unique! "workspace grant"
+                 (map #(get % "path") (filter approval/workspace-grant? (get contract "grants"))))
   (check-unique! "hook ID" (map #(get % "id") (get contract "hooks")))
   (check-unique! "slash command name" (map #(get % "name") (get contract "slash_commands")))
   (doseq [{:strs [ops phase is_async]}
@@ -99,11 +102,17 @@
      (when-let [prompt (get reply "prompt")]
        (when (> (alength (.getBytes ^String prompt java.nio.charset.StandardCharsets/UTF_8)) 16384)
          (refuse! "The runtime prompt exceeds 16 KiB." {}))))
-   (if-let [requested (seq (get reply "grants"))]
+   (when (some #(and (approval/workspace-grant? %) (not= % (approval/workspace-request contract)))
+               (get reply "grants"))
+     (refuse! "Declare the workspace grant in vis-extension.json before installation." {}))
+   (if-let [requested (seq (remove approval/workspace-grant? (get reply "grants")))]
      (let [name (get contract "name")
            declared (get contract "grants")
            permission (juxt :path :mode)
-           approved (into #{} (map (comp permission (partial checked-grant name))) declared)
+           approved (into #{}
+                          (comp (remove approval/workspace-grant?)
+                                (map (comp permission (partial checked-grant name))))
+                          declared)
            added (into []
                        (keep (fn [grant]
                                (let [checked (checked-grant name grant)]
@@ -206,7 +215,9 @@
         contract
 
         checked
-        (mapv (partial checked-grant name) grants)]
+        (into []
+              (comp (remove approval/workspace-grant?) (map (partial checked-grant name)))
+              grants)]
 
     (cond-> (assoc contributions
               :ext/name name

@@ -5,11 +5,14 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.foundation.shell :as shell]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.sandbox.jail :as jail]
-            [com.blockether.vis.internal.sandbox.jail-native :as native])
-  (:import [java.io BufferedReader IOException InputStream OutputStream Writer]
+            [com.blockether.vis.internal.sandbox.jail-native :as native]
+            [com.blockether.vis.internal.sandbox.policy :as security]
+            [com.blockether.vis.internal.workspace.core :as workspace])
+  (:import [java.io BufferedReader File IOException InputStream OutputStream Writer]
            [java.net StandardProtocolFamily UnixDomainSocketAddress]
            [java.nio ByteBuffer]
            [java.nio.channels ServerSocketChannel SocketChannel]
@@ -71,9 +74,47 @@
   [^Path dir]
   (try (checkpoint/delete-tree! (.toFile dir)) (catch IOException _ nil)))
 
+(defn- workspace-directory
+  [name path]
+  (when (some? path)
+    (let [^File file (io/file path)]
+      (when (and (.isAbsolute file) (.isDirectory file) (= (.getPath file) (.getCanonicalPath file)))
+        (try (:path (security/extension-grant name
+                                              {"path" (.getPath file) "mode" "read" "reason" "Workspace root."}
+                                              {:home (System/getProperty "user.home") :vis-home (paths/vis-home)}))
+             (catch clojure.lang.ExceptionInfo t
+               (when-not (= ::security/bad-grant (:type (ex-data t))) (throw t))))))))
+
+(defn workspace-access
+  "Resolve an approved workspace grant against the session's current directory and jail limits."
+  [{:keys [workspace-mode workspace-env declaration root]}]
+  (when (and workspace-mode (approval/active-snapshot? (.toPath ^File root)))
+    (let [name (get declaration "name")]
+      (when-let [cwd (workspace-directory name (workspace/workspace-root workspace-env))]
+        (let [session (:security-policy workspace-env)
+              policy (jail/live-jail (:session-id workspace-env) (:process-jail session))
+              configured (into [] (comp (keep (partial workspace-directory name)) (distinct))
+                               (:workspace-roots session))
+              roots (into [cwd] (remove #{cwd}) configured)
+              write? (and (= "read_write" workspace-mode)
+                          (not (:write-limited? policy))
+                          (empty? (:write-rules policy)))
+              writable (when write?
+                         (let [permitted (cond-> (set (:allow-read-write policy))
+                                           (not (some #{cwd} (:allow-read policy))) (conj cwd))]
+                           (into [] (filter permitted) roots)))
+              read-only (remove (set writable) roots)
+              ;; A read-only root can be inside a writable root. Keep its writes closed.
+              protected (when (seq writable)
+                          (concat read-only (map #(str (io/file % ".vis")) writable)))]
+          {:cwd cwd
+           :policy (-> (select-keys policy [:deny-read :deny-write :deny-read-rules :deny-write-rules :deny-exec])
+                       (assoc :allow-read (vec read-only) :allow-read-write writable)
+                       (update :deny-write #(into (vec %) protected)))})))))
+
 (defn start!
   "Launch the registered extension command with the verified package and one private socket."
-  [{:keys [descriptor root declaration startup-timeout-ms]}]
+  [{:keys [descriptor root declaration startup-timeout-ms workspace-access]}]
   (when-let [reason (or (when (native/jailed?)
                           "An inherited jail cannot apply the extension worker policy.")
                         (jail/unenforceable-reason))]
@@ -110,17 +151,17 @@
                      :extension
                      {:control_socket socket :package_dir root :scratch_dir dir})
               files (vec (vals programs))
-              policy (jail/runtime-worker-policy {:allow-read boot
-                                                  :deny-write boot
-                                                  :exec-files files
-                                                  :exec-root (str (:runtime-dir descriptor))
-                                                  :net-enabled? false}
-                                                 locations
-                                                 locations)
+              base-policy (-> (:policy workspace-access)
+                              (update :allow-read #(into boot %))
+                              (update :deny-write #(into boot %))
+                              (assoc :exec-files files
+                                     :exec-root (str (:runtime-dir descriptor))
+                                     :net-enabled? false))
+              policy (jail/runtime-worker-policy base-policy locations locations)
               environment
               {"PATH" "" "VIS_EXTENSION_EXECUTABLES" (wire/json-str programs) "TMPDIR" (str dir)}
               child (jail/spawn! argv
-                                 (:runtime-dir descriptor)
+                                 (or (:cwd workspace-access) (:runtime-dir descriptor))
                                  policy
                                  {:merge-stderr? true :extra-environment environment})]
 

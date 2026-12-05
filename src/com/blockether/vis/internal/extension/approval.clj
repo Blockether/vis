@@ -159,25 +159,38 @@
                 "sha256" (executable-digest! name path))))
           rows)))
 
-(defn review-executables!
-  "Review executable rows again without changing the approved snapshot digest."
+(defn workspace-grant?
+  "True for the grant row that names the active session workspace."
+  [grant]
+  (= "${workspace}" (get grant "path")))
+
+(defn workspace-request
+  "Return the declaration's workspace request."
+  [declaration]
+  (some #(when (workspace-grant? %) %) (get declaration "grants")))
+
+(defn review-grants!
+  "Review launch grants without changing the approved snapshot digest."
   [approved declaration]
-  (assoc approved "executables" (resolve-executables! declaration)))
+  (let [request (workspace-request declaration)]
+    (cond-> approved
+      request (assoc "workspace_grant" request)
+      (seq (get declaration "executables"))
+      (assoc "executables" (resolve-executables! declaration)))))
 
 (defn review!
   "Record the operator's explicit trust decision for the staged source."
   [id descriptor snapshot staged contract revision trust]
   (when-not (true? trust)
     (throw (ex-info "Review the source and pass --trust to install." {:vis/user-error true})))
-  (cond-> (assoc (identity-data id descriptor snapshot)
-            "approved_by" (System/getProperty "user.name")
-            "trust" true
-            "bind_grants" "reviewed_code"
-            "grants" (vec (get contract "grants"))
-            "revision" revision
-            "reviewed_digest" (digest! staged))
-    (seq (get contract "executables"))
-    (review-executables! contract)))
+  (review-grants! (assoc (identity-data id descriptor snapshot)
+                    "approved_by" (System/getProperty "user.name")
+                    "trust" true
+                    "bind_grants" "reviewed_code"
+                    "grants" (vec (get contract "grants"))
+                    "revision" revision
+                    "reviewed_digest" (digest! staged))
+                  contract))
 
 (defn- file-path
   ^Path [^Path directory identity]
@@ -297,20 +310,26 @@
        (catch IOException _ nil)
        (catch RuntimeException _ nil)))
 
+(defn active-snapshot?
+  "True when the package's current pointer names the exact snapshot."
+  [^Path snapshot]
+  (let [current (.resolve (.getParent snapshot) "current")]
+    (try (= (.getFileName snapshot) (Files/readSymbolicLink current))
+         (catch IOException _ false))))
+
 (defn receipt
   "Return approval only for the active snapshot and its exact runtime and bytes."
   [id descriptor ^Path snapshot]
-  (let [current
-        (.resolve (.getParent snapshot) "current")
+  (when (active-snapshot? snapshot)
+    (let [data (read-record id descriptor snapshot false)]
+      (when (active-snapshot? snapshot) data))))
 
-        active?
-        #(and (Files/isSymbolicLink current)
-              (= (.getFileName snapshot) (Files/readSymbolicLink current)))]
-
-    (try (when (active?)
-           (let [data (read-record id descriptor snapshot false)]
-             (when (active?) data)))
-         (catch IOException _ nil))))
+(defn approved-workspace-mode
+  "Return the reviewed workspace mode for this exact installed declaration."
+  [descriptor snapshot declaration]
+  (when-let [request (workspace-request declaration)]
+    (let [approved (receipt (get descriptor "id") descriptor snapshot)]
+      (when (= request (get approved "workspace_grant")) (get request "mode")))))
 
 (defn frozen-preparation
   "Return hashes for an inactive snapshot. This is not an approval to load it."

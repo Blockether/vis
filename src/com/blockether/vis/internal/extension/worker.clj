@@ -9,6 +9,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.bus :as bus]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
+            [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.extension.contributions :as contributions]
             [com.blockether.vis.internal.extension.callbacks :as callbacks]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -268,30 +269,48 @@
 
 (defn- ensure-worker!
   [{:keys [worker closed? implementation prepared startup-timeout-ms root binding] :as entry}]
-  (let [contract (:declaration entry)]
   (locking worker
     (when @closed? (throw (ex-info "The extension scope is closed." {:type ::closed})))
-    (if-let [alive (when-let [^Process p (:process @worker)] (when (.isAlive p) @worker))]
-      alive
-      (do
-        (when-let [old (first (reset-vals! worker nil))]
-          (stop-process! old)
-          (view/close-owned-by! old))
-        (let [process (transport/start! entry)]
-          (try
-            (expect-value! "hello"
-                           (exchange! process {:op "hello" :role "extension" :protocol-version 1 :limits {}}
-                                      nil startup-timeout-ms))
-            (let [reply (expect-value! "bind"
-                                       (exchange! process {:op "bind" :package-dir (str root) :declaration contract
-                                                           :implementation implementation :prepared prepared}
-                                                  nil startup-timeout-ms))]
-              (registration/checked-bound! contract reply)
-              (when (and @binding (not= @binding reply))
-                (throw (ex-info "The runtime binding changed after restart." {})))
-              (vreset! binding reply)
-              (reset! worker process))
-            (catch Throwable t (stop-process! process) (throw t)))))))))
+    (let [contract
+          (:declaration entry)
+
+          access
+          (transport/workspace-access entry)
+
+          prior
+          @worker
+
+          ^Process process
+          (:process prior)]
+
+      (if (and process (.isAlive process) (= access (:workspace-access prior)))
+        prior
+        (do (when-let [old (first (reset-vals! worker nil))]
+              (stop-process! old)
+              (view/close-owned-by! old))
+            (let [process (assoc (transport/start! (assoc entry :workspace-access access))
+                            :workspace-access access)]
+              (try (expect-value! "hello"
+                                  (exchange!
+                                    process
+                                    {:op "hello" :role "extension" :protocol-version 1 :limits {}}
+                                    nil
+                                    startup-timeout-ms))
+                   (let [reply (expect-value! "bind"
+                                              (exchange! process
+                                                         {:op "bind"
+                                                          :package-dir (str root)
+                                                          :declaration contract
+                                                          :implementation implementation
+                                                          :prepared prepared}
+                                                         nil
+                                                         startup-timeout-ms))]
+                     (registration/checked-bound! contract reply)
+                     (when (and @binding (not= @binding reply))
+                       (throw (ex-info "The runtime binding changed after restart." {})))
+                     (vreset! binding reply)
+                     (reset! worker process))
+                   (catch Throwable t (stop-process! process) (throw t)))))))))
 
 (defn- cancel-worker!
   [entry {:keys [out ids] :as process} call]
@@ -550,7 +569,12 @@
         prepared (prepared-data root)
         home (services/extension-setting-home-root environment)
         key [scope name]
-        install [root contract descriptor implementation prepared home approved-install? executable-approval]]
+        workspace-mode (when (and scope approved-install? (= scope (:extension/package-scope environment)))
+                         (approval/approved-workspace-mode descriptor (.toPath root) contract))
+        workspace-env (when workspace-mode
+                        (select-keys environment [:workspace/root :workspace-atom :security-policy :session-id]))
+        install [root contract descriptor implementation prepared home approved-install? executable-approval
+                 workspace-mode workspace-env]]
     (when-not (and scope (string? implementation) (some #{"extension"} (get descriptor "roles")))
       (throw (ex-info "Choose a registered implementation for this package." {:runtime-id runtime-id})))
     (locking pool
@@ -560,6 +584,7 @@
           prior
           (let [entry {:contract contract :declaration contract :install install :descriptor descriptor :implementation implementation
                        :root root :prepared prepared :setting-home-root home
+                        :workspace-mode workspace-mode :workspace-env workspace-env
                        :state-dir (or state-dir (state-directory runtime-id (or state-scope scope) name))
                        :worker (atom nil) :binding (volatile! nil) :callback-spec (volatile! nil)
                        :closed? (atom false) :calls (ReentrantLock.)

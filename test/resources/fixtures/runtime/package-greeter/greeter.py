@@ -13,6 +13,14 @@ def greet(person, /, *, suffix="!", probe_port=None):
         return subprocess.check_output([programs["echo"], "Approved program"], text=True).strip()
     if person == "bad-result":
         return 42
+    if person in ("workspace-read", "workspace-write"):
+        try:
+            path = Path(suffix)
+            if person == "workspace-write":
+                path.write_text("Changed", encoding="utf-8")
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            return "Denied"
     if probe_port is not None:
         for path in (Path(__file__), Path(sys.prefix).parents[1] / "vis-runtime.json"):
             try:
