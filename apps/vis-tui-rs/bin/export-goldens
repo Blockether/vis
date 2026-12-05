@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "$here/../../vis-tui"
+clojure -X:deps prep
+exec clojure -Sdeps '{:aliases {:golden {:main-opts ["-m" "com.blockether.vis.tui.golden.export"]}}}' \
+  -M:test:golden "$here/../golden"

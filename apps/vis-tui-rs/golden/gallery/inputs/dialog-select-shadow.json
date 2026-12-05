@@ -1,0 +1,25 @@
+{
+  "cols": 60,
+  "items": [
+    {
+      "id": "a",
+      "label": "Rename"
+    },
+    {
+      "id": "b",
+      "label": "Delete"
+    }],
+  "keys": ["esc"],
+  "region":
+  {
+    "anchor_row": 2,
+    "width": 40
+  },
+  "rows": 30,
+  "title": "Menu",
+  "underlay":
+  {
+    "repeat_rows": 30,
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+}

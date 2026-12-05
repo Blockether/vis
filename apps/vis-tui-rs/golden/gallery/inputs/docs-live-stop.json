@@ -1,0 +1,90 @@
+{
+  "live_view":
+  {
+    "cols": 80,
+    "content_top": 1,
+    "now_ms": 12000,
+    "panes": [
+      {
+        "disclosures":
+        {},
+        "expanded": [],
+        "fresh":
+        {
+          "items":
+          {},
+          "nodes": []
+        },
+        "is_following": true,
+        "offset": 0,
+        "stop": "Check the failing job first",
+        "total": 0,
+        "view":
+        {
+          "created_at": 0,
+          "id": "docs-live",
+          "nodes": [
+            {
+              "id": "run",
+              "text": "Watching",
+              "tone": "running",
+              "type": "status"
+            },
+            {
+              "done": 1,
+              "id": "progress",
+              "total": 3,
+              "type": "progress"
+            },
+            {
+              "columns": [
+                {
+                  "id": "job",
+                  "label": "Job"
+                },
+                {
+                  "id": "state",
+                  "label": "Status"
+                }],
+              "id": "jobs",
+              "max_rows": 500,
+              "rows": [
+                {
+                  "cells": ["Tests","in_progress"],
+                  "id": "1",
+                  "tone": "running"
+                },
+                {
+                  "cells": ["Lint","success"],
+                  "id": "2",
+                  "tone": "ok"
+                },
+                {
+                  "cells": ["Build","queued"],
+                  "id": "3",
+                  "tone": "idle"
+                }],
+              "selected_ids": [],
+              "type": "table"
+            },
+            {
+              "id": "links",
+              "links": [
+                {
+                  "id": "run",
+                  "label": "This run",
+                  "target": "https://github.com/Blockether/vis/actions"
+                }],
+              "type": "link"
+            }],
+          "seq": 0,
+          "title": "CI \u00b7 run 42 \u00b7 3 jobs"
+        },
+        "visible": 0,
+        "widths":
+        {}
+      }],
+    "prompt_h": 3,
+    "rows": 36
+  }
+}

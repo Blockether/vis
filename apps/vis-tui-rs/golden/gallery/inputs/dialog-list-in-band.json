@@ -1,0 +1,26 @@
+{
+  "cols": 80,
+  "items": [
+    {
+      "id": 0,
+      "label": "Item 0"
+    },
+    {
+      "id": 1,
+      "label": "Item 1"
+    },
+    {
+      "id": 2,
+      "label": "Item 2"
+    }],
+  "keys": ["esc"],
+  "options":
+  {},
+  "region":
+  {
+    "anchor_row": 2,
+    "width": 40
+  },
+  "rows": 30,
+  "title": "Items"
+}

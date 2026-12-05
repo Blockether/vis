@@ -1,0 +1,93 @@
+{
+  "human_input":
+  {
+    "cols": 80,
+    "content_top": 1,
+    "form":
+    {
+      "cursors":
+      {
+        "notes": 0,
+        "token": 0
+      },
+      "errors":
+      {},
+      "focus": 0,
+      "request":
+      {
+        "cancel_label": "Cancel",
+        "description": "Pick a target",
+        "id": "docs-ask",
+        "is_cancellable": true,
+        "nodes": [
+          {
+            "description": "Deployment environment.",
+            "id": "env",
+            "is_required": true,
+            "label": "Target",
+            "options": [
+              {
+                "label": "staging",
+                "value": "staging"
+              },
+              {
+                "label": "prod",
+                "value": "prod"
+              }],
+            "type": "select"
+          },
+          {
+            "id": "notes",
+            "label": "Release notes",
+            "type": "multiline"
+          },
+          {
+            "id": "token",
+            "is_secret": true,
+            "label": "Deploy token",
+            "type": "password"
+          }],
+        "submit_label": "Submit",
+        "title": "Deploy"
+      },
+      "stops": [
+        {
+          "field_id": "env",
+          "kind": "select-option",
+          "value": "staging"
+        },
+        {
+          "field_id": "env",
+          "kind": "select-option",
+          "value": "prod"
+        },
+        {
+          "field_id": "notes",
+          "kind": "text"
+        },
+        {
+          "field_id": "token",
+          "kind": "text"
+        },
+        {
+          "action": "submit",
+          "kind": "action",
+          "label": "Submit"
+        },
+        {
+          "action": "cancel",
+          "kind": "action",
+          "label": "Cancel"
+        }],
+      "values":
+      {
+        "env": "staging",
+        "notes": "Update the documentation",
+        "token": "example-only"
+      }
+    },
+    "prompt_h": 3,
+    "queued": 0,
+    "rows": 36
+  }
+}

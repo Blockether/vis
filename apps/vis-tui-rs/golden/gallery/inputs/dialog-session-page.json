@@ -1,0 +1,256 @@
+{
+  "cols": 80,
+  "keys": ["page-down","enter"],
+  "rows": 30,
+  "sessions": [
+    {
+      "id": "0",
+      "title": "Session 0",
+      "turn_count": 0
+    },
+    {
+      "id": "1",
+      "title": "Session 1",
+      "turn_count": 1
+    },
+    {
+      "id": "2",
+      "title": "Session 2",
+      "turn_count": 2
+    },
+    {
+      "id": "3",
+      "title": "Session 3",
+      "turn_count": 3
+    },
+    {
+      "id": "4",
+      "title": "Session 4",
+      "turn_count": 4
+    },
+    {
+      "id": "5",
+      "title": "Session 5",
+      "turn_count": 5
+    },
+    {
+      "id": "6",
+      "title": "Session 6",
+      "turn_count": 6
+    },
+    {
+      "id": "7",
+      "title": "Session 7",
+      "turn_count": 7
+    },
+    {
+      "id": "8",
+      "title": "Session 8",
+      "turn_count": 8
+    },
+    {
+      "id": "9",
+      "title": "Session 9",
+      "turn_count": 9
+    },
+    {
+      "id": "10",
+      "title": "Session 10",
+      "turn_count": 10
+    },
+    {
+      "id": "11",
+      "title": "Session 11",
+      "turn_count": 11
+    },
+    {
+      "id": "12",
+      "title": "Session 12",
+      "turn_count": 12
+    },
+    {
+      "id": "13",
+      "title": "Session 13",
+      "turn_count": 13
+    },
+    {
+      "id": "14",
+      "title": "Session 14",
+      "turn_count": 14
+    },
+    {
+      "id": "15",
+      "title": "Session 15",
+      "turn_count": 15
+    },
+    {
+      "id": "16",
+      "title": "Session 16",
+      "turn_count": 16
+    },
+    {
+      "id": "17",
+      "title": "Session 17",
+      "turn_count": 17
+    },
+    {
+      "id": "18",
+      "title": "Session 18",
+      "turn_count": 18
+    },
+    {
+      "id": "19",
+      "title": "Session 19",
+      "turn_count": 19
+    },
+    {
+      "id": "20",
+      "title": "Session 20",
+      "turn_count": 20
+    },
+    {
+      "id": "21",
+      "title": "Session 21",
+      "turn_count": 21
+    },
+    {
+      "id": "22",
+      "title": "Session 22",
+      "turn_count": 22
+    },
+    {
+      "id": "23",
+      "title": "Session 23",
+      "turn_count": 23
+    },
+    {
+      "id": "24",
+      "title": "Session 24",
+      "turn_count": 24
+    },
+    {
+      "id": "25",
+      "title": "Session 25",
+      "turn_count": 25
+    },
+    {
+      "id": "26",
+      "title": "Session 26",
+      "turn_count": 26
+    },
+    {
+      "id": "27",
+      "title": "Session 27",
+      "turn_count": 27
+    },
+    {
+      "id": "28",
+      "title": "Session 28",
+      "turn_count": 28
+    },
+    {
+      "id": "29",
+      "title": "Session 29",
+      "turn_count": 29
+    },
+    {
+      "id": "30",
+      "title": "Session 30",
+      "turn_count": 30
+    },
+    {
+      "id": "31",
+      "title": "Session 31",
+      "turn_count": 31
+    },
+    {
+      "id": "32",
+      "title": "Session 32",
+      "turn_count": 32
+    },
+    {
+      "id": "33",
+      "title": "Session 33",
+      "turn_count": 33
+    },
+    {
+      "id": "34",
+      "title": "Session 34",
+      "turn_count": 34
+    },
+    {
+      "id": "35",
+      "title": "Session 35",
+      "turn_count": 35
+    },
+    {
+      "id": "36",
+      "title": "Session 36",
+      "turn_count": 36
+    },
+    {
+      "id": "37",
+      "title": "Session 37",
+      "turn_count": 37
+    },
+    {
+      "id": "38",
+      "title": "Session 38",
+      "turn_count": 38
+    },
+    {
+      "id": "39",
+      "title": "Session 39",
+      "turn_count": 39
+    },
+    {
+      "id": "40",
+      "title": "Session 40",
+      "turn_count": 40
+    },
+    {
+      "id": "41",
+      "title": "Session 41",
+      "turn_count": 41
+    },
+    {
+      "id": "42",
+      "title": "Session 42",
+      "turn_count": 42
+    },
+    {
+      "id": "43",
+      "title": "Session 43",
+      "turn_count": 43
+    },
+    {
+      "id": "44",
+      "title": "Session 44",
+      "turn_count": 44
+    },
+    {
+      "id": "45",
+      "title": "Session 45",
+      "turn_count": 45
+    },
+    {
+      "id": "46",
+      "title": "Session 46",
+      "turn_count": 46
+    },
+    {
+      "id": "47",
+      "title": "Session 47",
+      "turn_count": 47
+    },
+    {
+      "id": "48",
+      "title": "Session 48",
+      "turn_count": 48
+    },
+    {
+      "id": "49",
+      "title": "Session 49",
+      "turn_count": 49
+    }]
+}
