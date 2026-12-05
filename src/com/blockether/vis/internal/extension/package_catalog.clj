@@ -19,7 +19,30 @@
   ;; again in the same process can register again.
   (atom (worker/pool)))
 
-(defonce reload-epoch (atom 0))
+(defonce ^:private reload-epoch (atom 0))
+(defonce ^:private reload-handler (atom nil))
+
+(defn generation
+  "Return the catalog generation. A session refreshes its packages when this changes."
+  []
+  @reload-epoch)
+
+(defn set-reload-handler!
+  "Set the gateway callback that receives a reload id. Use nil to clear it."
+  [f]
+  (reset! reload-handler f)
+  nil)
+
+(defn complete-reload!
+  "Mark the session catalogs for refresh. Tell the gateway and return the reload id."
+  []
+  (swap! reload-epoch inc)
+  (let [id (str (random-uuid))]
+    (when-let [f @reload-handler]
+      (try (f id)
+           (catch Throwable t
+             (tel/log! {:level :warn :id ::reload-handler-failed :data {:error (ex-message t)}}))))
+    id))
 
 (defn extension-runtime?
   "True when the runtime package owns extension loading. Do not select another loader for a disabled worker."

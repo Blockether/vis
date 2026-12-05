@@ -163,7 +163,7 @@
                       (spit f (str/replace (slurp f) "Hello" "Welcome")))
                     (install-package! dir package)
                     (expect (= "Hello, Ada!\n" (environment/with-turn-lock sid #(block! % block))))
-                    (python-extensions/announce-reload!)
+                    (package-catalog/complete-reload!)
                     (expect (= "Welcome, Ada!\n"
                                (environment/with-turn-lock sid #(block! % block))))
                     (expect (true? @(:closed? entry)))

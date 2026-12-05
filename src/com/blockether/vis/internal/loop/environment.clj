@@ -355,14 +355,10 @@
   [ext]
   (contains? ext :ext/source-scope))
 
-(defonce ^:private _package-reload-listener
-  (python-extensions/add-reload-listener! ::package-reload
-                                          (fn [_] (swap! package-catalog/reload-epoch inc))))
-
 (defn- refresh-package-extensions!
   [environment]
   (when-let [stamp (:extension/package-epoch environment)]
-    (let [epoch @package-catalog/reload-epoch]
+    (let [epoch (package-catalog/generation)]
       (when (not= epoch @stamp)
         (extension/with-context {:env environment}
           (let [packages (package-catalog/session-extensions environment)

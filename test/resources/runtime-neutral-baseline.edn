@@ -1,4 +1,4 @@
-{:total 1053
+{:total 1048
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/python/declaration.clj"
@@ -100,15 +100,15 @@
   "src/com/blockether/vis/internal/gateway/journal.clj" 1
   "src/com/blockether/vis/internal/gateway/resources.clj" 1
   "src/com/blockether/vis/internal/gateway/runtime.clj" 1
-  "src/com/blockether/vis/internal/gateway/server.clj" 24
+  "src/com/blockether/vis/internal/gateway/server.clj" 23
   "src/com/blockether/vis/internal/gateway/server/sdk.clj" 1
-  "src/com/blockether/vis/internal/gateway/state.clj" 26
+  "src/com/blockether/vis/internal/gateway/state.clj" 23
   "src/com/blockether/vis/internal/gateway/stdio.clj" 1
   "src/com/blockether/vis/internal/gateway/transcript_export.clj" 2
   "src/com/blockether/vis/internal/gateway/wiring.clj" 3
   "src/com/blockether/vis/internal/loop.clj" 4
   "src/com/blockether/vis/internal/loop/compaction.clj" 5
-  "src/com/blockether/vis/internal/loop/environment.clj" 99
+  "src/com/blockether/vis/internal/loop/environment.clj" 98
   "src/com/blockether/vis/internal/loop/errors.clj" 12
   "src/com/blockether/vis/internal/loop/iteration.clj" 26
   "src/com/blockether/vis/internal/loop/router.clj" 6

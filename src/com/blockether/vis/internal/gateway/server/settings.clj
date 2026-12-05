@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.gateway.server.http :as http]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.util :as util]
@@ -566,7 +567,7 @@
                                               scopes)
                                ;; Every client gets this id in `extensions.reloaded`; the caller
                                ;; uses it to skip its own reload event.
-                               "reload_id" (maintenance/invoke! :announce-reload)}))))))
+                               "reload_id" (package-catalog/complete-reload!)}))))))
 
 (defn- apply-settings-handler
   "PATCH /v1/settings; apply one versioned owner batch, or write nothing."

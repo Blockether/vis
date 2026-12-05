@@ -18,6 +18,7 @@
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.foundation.mcp.client :as client]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.persistance.core :as store]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
@@ -1536,7 +1537,7 @@
                                    :extensions ["memo" "spel"]}]})
 
                       ;; Issue #393: the response names the event that every client gets.
-                      python-extensions/announce-reload!
+                      package-catalog/complete-reload!
                       (constantly "reload-1")]
 
           ;; Issue #348: the response names each scanned scope and its directory.

@@ -347,6 +347,16 @@
   (run! prepare-known-project!
         (distinct (keep #(get % "workspace_root") (state/list-projects {:archived :include})))))
 
+(defn- finish-extension-reload!
+  [reload-id]
+  (try (wiring/sync-host-extensions! nil)
+       (prepare-known-projects!)
+       (catch Throwable t
+         (tel/log! {:level :warn
+                    :id ::extension-reload-refresh-failed
+                    :data {:error (extension-diagnostic-text (ex-message t))}})))
+  (state/broadcast-extensions-reload! reload-id))
+
 (defonce ^:private project-loader
   ;; ONE daemon thread prepares the projects that this gateway learns about after it starts.
   (delay (java.util.concurrent.Executors/newSingleThreadExecutor (util/daemon-thread-factory
@@ -384,10 +394,6 @@
                                           (fn [{:keys [project-root]}]
                                             (when-not project-root
                                               (reset! extension-startup {:stage "ready"}))))
-  (python-extensions/add-reload-listener! ::package-host-catalog
-                                          (fn [_]
-                                            (wiring/sync-host-extensions! nil)
-                                            (prepare-known-projects!)))
   (try (python-extensions/ensure-python-extensions-loaded! {:global-only? true})
        (wiring/sync-host-extensions! nil)
        (reset! extension-startup {:stage "ready"})
@@ -2671,6 +2677,7 @@
 
          server
          (try
+           (package-catalog/set-reload-handler! #'finish-extension-reload!)
            (start-jetty! serving-handler
                          {:port port
                           :host host
@@ -2688,6 +2695,7 @@
                           :configurator (gateway-configurator (when mirror-loopback? port))}
                          (+ (util/now-ms) 6000))
            (catch Throwable t
+              (package-catalog/set-reload-handler! nil)
               (reset! instance/server-state nil)
               (reset! live-app nil)
               (throw t)))
@@ -2844,6 +2852,7 @@
      (doseq [[_ {:keys [wake!]}] (:sse-clients @instance/server-state) :when wake!]
        (wake!))
      (try (.stop server) (catch Throwable _ nil))
+     (package-catalog/set-reload-handler! nil)
      (doseq [id (keys (:clients @instance/server-state))] (sdk-api/release-client! id))
      (proxy-api/stop!)
      (stop-route-contributions! (:contribs @live-app))

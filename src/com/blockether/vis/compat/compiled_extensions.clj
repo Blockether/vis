@@ -14,8 +14,7 @@
                          :load-catalog #'extensions/ensure-python-extensions-loaded!
                          :loaded #'extensions/loaded-python-extensions
                          :load-failures #'extensions/load-failures
-                         :reload #'extensions/reload-python-extensions!
-                         :announce-reload #'extensions/announce-reload!}))
+                         :reload #'extensions/reload-python-extensions!}))
 
 (defn install!
   "Bind maintenance services and connect the compiled extension callbacks."

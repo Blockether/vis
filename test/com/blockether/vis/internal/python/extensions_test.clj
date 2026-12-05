@@ -20,6 +20,7 @@
     [com.blockether.vis.internal.python.env :as ep]
     [com.blockether.vis.internal.extension.callbacks :as callbacks]
     [com.blockether.vis.internal.extension.core :as extension]
+    [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
     [com.blockether.vis.internal.context.agents :as agents]
     [com.blockether.vis.internal.context.prompt :as prompt-context]
     [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
@@ -7856,7 +7857,7 @@ ext.tool(beta_version, tag='observation')
                                                              {})
                                agents/reload! (constantly nil)
                                prompt-templates/reload! (constantly [])
-                               pyx/announce-reload! (fn []
+                               package-catalog/complete-reload! (fn []
                                                       (swap! steps conj :announce)
                                                       "reload-1")]
 
