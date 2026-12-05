@@ -2827,7 +2827,7 @@ def context(env): return {'local': True}
             (expect (some #(str/includes? (:error %) "no runtime bound: slash_commands/other")
                           (pyx/load-failures)))))))
   (it
-    "does not reuse a registration manifest after the descriptor bytes change"
+    "binds authored declarations without reading or writing registration manifests"
     (with-shared-packages
       (fn [_]
         (let [dir
@@ -2857,10 +2857,12 @@ def context(env): return {'local': True}
                            "vis-extension.json"
                            (json-text (binding-descriptor "Before the edit.")))
                (expect (= 0 (:failed (load!))) (pr-str (pyx/load-failures)))
-               (expect (.isFile ^java.io.File manifest))
+               (expect (not (.exists ^java.io.File manifest)))
                (pyx/reload-python-extensions! {:dirs []})
-               (expect (= 0 (:failed (load!))))
-               (expect (pending?))
+               (with-redefs-fn {#'pyx/read-manifest (fn [& _]
+                                                     (throw (ex-info "Read a saved registration" {})))}
+                 #(expect (= 0 (:failed (load!)))))
+               (expect (not (pending?)))
                (pyx/reload-python-extensions! {:dirs []})
                (write-ext! dir
                            "vis-extension.json"

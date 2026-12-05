@@ -63,15 +63,10 @@
     (refuse! "A publication descriptor cannot select its active runtime." {}))
   (registration/validate! contract))
 
-(defn source!
-  "Read the required declaration without loading any code."
-  [^File project]
-  {:contract (validate! (read-manifest! project)) :json? true})
-
 (defn read-source!
-  "Read the package declaration without loading any code."
-  [project]
-  (:contract (source! project)))
+  "Read and validate the required declaration without loading any code."
+  [^File project]
+  (validate! (read-manifest! project)))
 
 (defn select!
   "Read the contract and check the requested entry only. Never select another runtime."
@@ -79,8 +74,8 @@
   (let [project
         (.getCanonicalFile (io/file directory))
 
-        {:keys [contract] :as source}
-        (source! project)
+        contract
+        (read-source! project)
 
         implementation
         (get-in contract ["implementations" id])]
@@ -88,9 +83,9 @@
     (when-not implementation
       (refuse! (str "The package has no " id " implementation.") {:runtime-id id}))
     (let [path (first (str/split implementation #"#" 2))]
-      (assoc source
-        :implementation implementation
-        :entry (regular-file! project path (str "The package has no " id " entry at " path "."))))))
+      {:contract contract
+       :implementation implementation
+       :entry (regular-file! project path (str "The package has no " id " entry at " path "."))})))
 
 (def ^:dynamic *bind-evidence*
   "Recent reports from implementations of the same installed source and declaration."

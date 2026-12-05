@@ -1553,12 +1553,12 @@
    namespace of `worker`. The first Python operation in the namespace evaluates the
    extension (#407). When that evaluation registers other data, the namespace closes,
    `stale!` runs and the operation fails. Returns the unsealed registration."
-  [worker label ^File snap entry-path source packages bound-env descriptor sealed stale!]
+  [worker label ^File snap entry-path source packages bound-env sealed stale!]
   (let [ctx
         (context-name label)
 
         open
-        (context-opener worker ctx label snap entry-path source packages bound-env descriptor sealed stale!)]
+        (context-opener worker ctx label snap entry-path source packages bound-env nil sealed stale!)]
 
     (swap! context-workers assoc ctx worker)
     (swap! context-lifecycle assoc
@@ -3769,15 +3769,13 @@ __import__('vis_sdk').load()
    `frozen` reuses an already-frozen root: one freeze per root per load pass,
    and the heal path re-runs its entry against the root it was admitted with.
 
-   `manifest` is the saved registration of an unchanged file. It registers the file
-   without an evaluation, and the context opens at its first Python operation.
+   `saved-registration` reads the registration of an unchanged code-only entry.
+   That entry opens its context on its first call. Always bind an authored declaration.
 
-   Returns `{:path :sha :code-sha :snapshot :ext-name :context :sealed}`; throws (with
-   the context closed) on any failure. `:sealed` is nil for a manifest."
-  ([^File f] (load-file! f nil))
-  ([^File f frozen] (load-file! f frozen nil))
-  ([^File f frozen claimed] (load-file! f frozen claimed nil))
-  ([^File f frozen claimed manifest]
+   Returns `{:path :sha :code-sha :snapshot :ext-name :context :sealed}` and
+   closes the context on failure. `:sealed` is only set for a new code-only registration."
+  ([^File f frozen] (load-file! f frozen nil nil))
+  ([^File f frozen claimed saved-registration]
    (let [path
          (.getCanonicalPath f)
 
@@ -3802,6 +3800,10 @@ __import__('vis_sdk').load()
           descriptor
           (package-descriptor snap f metadata)
 
+          manifest
+          (when (and saved-registration (not descriptor))
+            (saved-registration f path frozen))
+
          project-path
          (entry-project-path path project-root)
 
@@ -3817,7 +3819,6 @@ __import__('vis_sdk').load()
                                         source
                                         (:packages frozen)
                                         bound-env
-                                        descriptor
                                         (:registration manifest)
                                         #(io/delete-file (:file manifest) true))
            (initialize-extension-context! pyext/shared-key
@@ -3902,7 +3903,7 @@ __import__('vis_sdk').load()
             :ext validated
             :context ctx
             :callables (registration-callables (:registration initialized))
-            :sealed (:sealed initialized)}))
+            :sealed (when-not (or descriptor manifest) (:sealed initialized))}))
        (catch Throwable t (close-context! ctx) (throw t))))))
 
 (defn- live-symbol-fn
@@ -4149,15 +4150,10 @@ __import__('vis_sdk').load()
                         (.getCanonicalPath (io/file (:file %)))))
                @failures)
 
-         ;; The saved registration of an unchanged file that loaded cleanly (#407).
-         manifest
-         (memoize
-           (fn [^File f]
-             (let [path (.getCanonicalPath f)]
-               (when (and @registration-manifests? (not all?) (not (failed-before path)))
-                 (when-let [frozen (try (frozen-for f)
-                                        (catch Throwable _ nil))]
-                   (read-manifest project-root path #(file-inputs f % (:packages frozen))))))))
+         saved-registration
+         (fn [f path frozen]
+           (when (and @registration-manifests? (not all?) (not (failed-before path)))
+             (read-manifest project-root path #(file-inputs f % (:packages frozen)))))
 
          reloaded
          (atom 0)
@@ -4233,7 +4229,7 @@ __import__('vis_sdk').load()
                                                    (throw (ex-info "No prepared extension root"
                                                                    {:file path})))
                                                (partial claimed path)
-                                               (manifest f)))
+                                               saved-registration))
                            entry
                            (assoc entry
                              :order (.indexOf ^java.util.List files f)

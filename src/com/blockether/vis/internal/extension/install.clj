@@ -308,23 +308,21 @@
     reply))
 
 (defn- stage-package!
-  [id ^Path stage ^File project ^File entry receipt source request]
-  (let [{:keys [contract json?]} source
-        prepared (.resolve stage "snapshot")
+  [id ^Path stage ^File project ^File entry receipt contract request]
+  (let [prepared (.resolve stage "snapshot")
         base (.toPath (.getParentFile entry))
         root (.toPath project)
         manifest (.resolve root "vis-extension.json")
         reply (package-tool! id :files (assoc request "root" (str root)) {:read [root]})
         files (mapv #(confined-source! root % snapshot-private-path?) (get reply "paths"))]
     (Files/createDirectory prepared attributes)
-    (when json?
-      (copy-file! (.toPath (implementation/regular-file! project "vis-extension.json"
-                                                         "Add a regular vis-extension.json file to the project."))
-                  (.resolve prepared "vis-extension.json")))
+    (copy-file! (.toPath (implementation/regular-file! project "vis-extension.json"
+                                                       "Add a regular vis-extension.json file to the project."))
+                (.resolve prepared "vis-extension.json"))
     (stage-package-paths! root prepared
                           (into files (map #(skill-source! project base %) (get contract "skills")))
                           #{manifest} (* 64 1024 1024) [0 0])
-    (when-not (= (select-keys source [:contract :json?]) (implementation/source! (.toFile prepared)))
+    (when-not (= contract (implementation/read-source! (.toFile prepared)))
       (fail! "The declaration changed during install. Install the package again."))
     (spit (.toFile (.resolve prepared "receipt.json")) (wire/json-str receipt) :encoding "UTF-8")
     prepared))
@@ -466,12 +464,9 @@
     (delete-tree! stage)))
 
 (defn- prepare-install!
-  [id descriptor ^Path snapshot ^Path stage existing? project entry receipt source revision
-   trusted? reviewed-executables]
-  (let [{:keys [contract implementation]}
-        source
-
-        request
+  [id descriptor ^Path snapshot ^Path stage existing? project entry receipt {:keys [contract implementation]}
+   revision trusted? reviewed-executables]
+  (let [request
         {"implementation" implementation}
 
         inspect
@@ -486,7 +481,7 @@
       (fail! (str/join "\n" problems)))
     (let
       [staged
-       (stage-package! id stage project entry receipt source request)
+       (stage-package! id stage project entry receipt contract request)
 
        review
        (approval/review! id descriptor snapshot staged contract revision trusted?)
