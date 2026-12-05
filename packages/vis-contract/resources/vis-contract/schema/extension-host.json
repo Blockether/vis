@@ -394,6 +394,39 @@
       "owner": "host",
       "phase": "service"
     },
+    "gateway-stream-open": {
+      "payload": {
+        "$ref": "#/$defs/gateway-stream-open_service/properties/payload"
+      },
+      "result": {
+        "$ref": "#/$defs/gateway-stream-open_service/properties/result"
+      },
+      "owner": "extension",
+      "phase": "service",
+      "description": "Open session events for the bound call."
+    },
+    "gateway-stream-read": {
+      "payload": {
+        "$ref": "#/$defs/gateway-stream-read_service/properties/payload"
+      },
+      "result": {
+        "$ref": "#/$defs/gateway-stream-read_service/properties/result"
+      },
+      "owner": "extension",
+      "phase": "service",
+      "description": "Read one bounded stream chunk."
+    },
+    "gateway-stream-close": {
+      "payload": {
+        "$ref": "#/$defs/gateway-stream-close_service/properties/payload"
+      },
+      "result": {
+        "$ref": "#/$defs/gateway-stream-close_service/properties/result"
+      },
+      "owner": "extension",
+      "phase": "service",
+      "description": "Release the response stream."
+    },
     "gateway-request": {
       "payload": {"$ref": "#/$defs/gateway-request_service/properties/payload"},
       "result": {"$ref": "#/$defs/gateway-request_service/properties/result"},
@@ -1491,6 +1524,54 @@
       },
       "additionalProperties": false,
       "required": ["payload", "result"]
+    },
+    "gateway-stream-open_service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "payload": {
+          "$ref": "runtime-protocol.json#/$defs/gateway_stream_open_payload"
+        },
+        "result": {
+          "$ref": "runtime-protocol.json#/$defs/gateway_stream_open_result"
+        }
+      },
+      "required": [
+        "payload",
+        "result"
+      ]
+    },
+    "gateway-stream-read_service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "payload": {
+          "$ref": "runtime-protocol.json#/$defs/gateway_stream_handle"
+        },
+        "result": {
+          "$ref": "runtime-protocol.json#/$defs/gateway_stream_read_result"
+        }
+      },
+      "required": [
+        "payload",
+        "result"
+      ]
+    },
+    "gateway-stream-close_service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "payload": {
+          "$ref": "runtime-protocol.json#/$defs/gateway_stream_handle"
+        },
+        "result": {
+          "$ref": "runtime-protocol.json#/$defs/gateway_stream_close_result"
+        }
+      },
+      "required": [
+        "payload",
+        "result"
+      ]
     },
     "gateway-request_service": {
       "type": "object",

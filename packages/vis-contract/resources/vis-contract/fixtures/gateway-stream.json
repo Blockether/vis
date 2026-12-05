@@ -1,0 +1,39 @@
+{
+  "hello": {"host": {"id": 1, "op": "hello", "protocol_version": 1, "role": "extension", "limits": {"gateway_stream": true}}, "guest": {"id": 1, "value": {"protocol_version": 1, "capabilities": ["gateway-stream"]}}},
+  "exchanges": {
+    "clean_eof": [
+      {"guest": {"id": 1, "op": "host_call", "call": "first", "service": "gateway-stream-open", "payload": {"cursor": 6}}, "host": {"id": 1, "value": {"stream": 1, "status": 200, "headers": {"content-type": "text/event-stream", "cache-control": "no-cache"}}}},
+      {"guest": {"id": 2, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 2, "value": {"kind": "pending"}}},
+      {"guest": {"id": 3, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 3, "value": {"kind": "chunk", "data": "aWQ6IDcKZXZlbnQ6IHVwZGF0ZQpkYXRhOiB7IndvcmQiOiJjYWbD"}}},
+      {"guest": {"id": 4, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 4, "value": {"kind": "chunk", "data": "qSJ9Cgo="}}},
+      {"guest": {"id": 5, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 5, "value": {"kind": "end"}}},
+      {"guest": {"id": 6, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 6, "error": {"code": "stream-unavailable", "message": "The stream is not available in this call."}}}
+    ],
+    "early_close": [
+      {"guest": {"id": 1, "op": "host_call", "call": "first", "service": "gateway-stream-open", "payload": {}}, "host": {"id": 1, "value": {"stream": 1, "status": 200, "headers": {"content-type": "text/event-stream", "cache-control": "no-cache"}}}},
+      {"guest": {"id": 2, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 2, "value": {"kind": "pending"}}},
+      {"guest": {"id": 3, "op": "host_call", "call": "first", "service": "gateway-stream-close", "payload": {"stream": 1}}, "host": {"id": 3, "value": null}},
+      {"guest": {"id": 4, "op": "host_call", "call": "first", "service": "gateway-stream-close", "payload": {"stream": 1}}, "host": {"id": 4, "value": null}}
+    ],
+    "cancel_waiting_read": [
+      {"guest": {"id": 1, "op": "host_call", "call": "first", "service": "gateway-stream-open", "payload": {}}, "host": {"id": 1, "value": {"stream": 1, "status": 200, "headers": {"content-type": "text/event-stream", "cache-control": "no-cache"}}}},
+      {"guest": {"id": 2, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 3, "op": "cancel", "call": "first"}},
+      {"guest": {"id": 3, "value": null}}
+    ],
+    "foreign_stream": [
+      {"guest": {"id": 1, "op": "host_call", "call": "first", "service": "gateway-stream-open", "payload": {}}, "host": {"id": 1, "value": {"stream": 1, "status": 200, "headers": {"content-type": "text/event-stream", "cache-control": "no-cache"}}}},
+      {"guest": {"id": 2, "op": "host_call", "call": "nested", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 2, "error": {"code": "stream-unavailable", "message": "The stream is not available in this call."}}},
+      {"guest": {"id": 3, "op": "host_call", "call": "nested", "service": "gateway-stream-close", "payload": {"stream": 1}}, "host": {"id": 3, "value": null}},
+      {"guest": {"id": 4, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 4, "value": {"kind": "end"}}}
+    ],
+    "invalid_open": [
+      {"guest": {"id": 1, "op": "host_call", "call": "first", "service": "gateway-stream-open", "payload": {"session_id": "another"}}, "host": {"id": 1, "error": {"code": "service-error", "message": "Invalid payload for Vis extension service gateway-stream-open."}}}
+    ],
+    "source_failure": [
+      {"guest": {"id": 1, "op": "host_call", "call": "first", "service": "gateway-stream-open", "payload": {}}, "host": {"id": 1, "value": {"stream": 1, "status": 200, "headers": {"content-type": "text/event-stream", "cache-control": "no-cache"}}}},
+      {"guest": {"id": 2, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 2, "value": {"kind": "error", "error": {"code": "stream-io", "message": "The source stream failed."}}}},
+      {"guest": {"id": 3, "op": "host_call", "call": "first", "service": "gateway-stream-read", "payload": {"stream": 1}}, "host": {"id": 3, "error": {"code": "stream-unavailable", "message": "The stream is not available in this call."}}}
+    ]
+  },
+  "invalid_chunk": {"repeat_byte": 97, "decoded_size": 8193, "prefix": {"kind": "chunk"}, "reason": "The decoded chunk exceeds the stream byte limit."}
+}

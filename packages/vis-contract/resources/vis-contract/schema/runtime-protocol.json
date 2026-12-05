@@ -173,7 +173,8 @@
         "role": {"$ref": "runtime-package.json#/$defs/role"},
         "limits": {
           "$ref": "#/$defs/json_object",
-          "description": "The host sets the limits for this worker or operation."
+          "description": "The host sets the limits for this worker or operation.",
+          "properties": {"gateway_stream": {"type": "boolean"}}
         }
       },
       "required": ["id", "op", "protocol_version", "role", "limits"]
@@ -534,6 +535,188 @@
         "facts": {"$ref": "#/$defs/json_object"}
       },
       "required": ["id", "op", "facts"]
+    },
+    "gateway_stream_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pending_streams": {
+          "const": 4
+        },
+        "pending_reads_per_stream": {
+          "const": 1
+        },
+        "chunk_bytes": {
+          "const": 8192
+        },
+        "reply_bytes": {
+          "const": 32768
+        },
+        "poll_ms": {
+          "const": 250
+        },
+        "idle_ms": {
+          "const": 60000
+        },
+        "open_ms": {
+          "const": 10000
+        }
+      },
+      "required": [
+        "pending_streams",
+        "pending_reads_per_stream",
+        "chunk_bytes",
+        "reply_bytes",
+        "poll_ms",
+        "idle_ms",
+        "open_ms"
+      ]
+    },
+    "gateway_stream_open_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "gateway_stream_handle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/frame_id"
+        }
+      },
+      "required": [
+        "stream"
+      ]
+    },
+    "gateway_stream_open_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/frame_id"
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "content-type": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "cache-control": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "last-event-id": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        }
+      },
+      "required": [
+        "stream",
+        "status",
+        "headers"
+      ]
+    },
+    "gateway_stream_chunk_data": {
+      "description": "Standard padded base64 for 1 to 8192 bytes. Check the decoded length.",
+      "type": "string",
+      "contentEncoding": "base64",
+      "minLength": 4,
+      "maxLength": 10924,
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$(?![\\s\\S])",
+      "if": {
+        "minLength": 10924
+      },
+      "then": {
+        "pattern": "=$(?![\\s\\S])"
+      }
+    },
+    "gateway_stream_read_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "chunk"
+            },
+            "data": {
+              "$ref": "#/$defs/gateway_stream_chunk_data"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "pending",
+                "end"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "error"
+            },
+            "error": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "stream-idle",
+                    "stream-io",
+                    "cancelled"
+                  ]
+                },
+                "message": {
+                  "$ref": "common.json#/$defs/non_blank_string",
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ]
+        }
+      ]
+    },
+    "gateway_stream_close_result": {
+      "type": "null"
     },
     "hello_result": {
       "type": "object",

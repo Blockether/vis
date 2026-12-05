@@ -2,7 +2,10 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [lazytest.core :refer [defdescribe expect it]])
+  (:import [java.io ByteArrayOutputStream]
+           [java.nio.charset StandardCharsets]
+           [java.util Base64]))
 
 (defn- fixture
   "Read the shared cases for a schema."
@@ -118,3 +121,46 @@
         (expect (not (document/valid? "runtime-protocol"
                                       "bind_result"
                                       {"bound" [] "prompt" (str prompt "a")}))))))
+
+
+(defn- service-valid?
+  [op phase value]
+  (let [path (get-in (document/schema-document "extension-host") ["x-vis-services" op phase "$ref"])]
+    (and path (document/valid? "extension-host" (subs path (count "#/$defs/")) value))))
+
+(defdescribe gateway-stream-contract-test
+  (it "validates negotiated v1 stream frames and their service data"
+      (let [{:strs [hello exchanges]} (fixture "gateway-stream")]
+        (expect (document/valid? "runtime-protocol" "hello_request" (get hello "host")))
+        (expect (document/valid? "runtime-protocol" "hello_result" (get-in hello ["guest" "value"])))
+        (doseq [[name steps] exchanges
+                {:strs [guest host]} steps]
+          (expect (document/valid? "runtime-protocol" guest) name)
+          (when host (expect (document/valid? "runtime-protocol" host) name))
+          (when-let [op (get guest "service")]
+            (expect (= (not= "invalid_open" name) (service-valid? op "payload" (get guest "payload"))) name)
+            (when (contains? host "value")
+              (expect (= (get guest "id") (get host "id")) name)
+              (expect (service-valid? op "result" (get host "value")) name))))))
+  (it "keeps UTF-8 bytes intact across chunks"
+      (let [steps (get-in (fixture "gateway-stream") ["exchanges" "clean_eof"])
+            joined (ByteArrayOutputStream.)]
+        (doseq [{:strs [host]} steps
+                :let [data (get-in host ["value" "data"])]
+                :when data]
+          (.writeBytes joined (.decode (Base64/getDecoder) ^String data)))
+        (expect (= "id: 7\nevent: update\ndata: {\"word\":\"café\"}\n\n"
+                   (.toString joined StandardCharsets/UTF_8)))))
+  (it "refuses a session selector, invalid cursor, and non-SSE headers"
+      (doseq [payload [{"session_id" "another"} {"cursor" -1} {"cursor" 0.25}
+                       {"cursor" 9007199254740992}]]
+        (expect (not (service-valid? "gateway-stream-open" "payload" payload))))
+      (expect (not (service-valid? "gateway-stream-open" "result"
+                                  {"stream" 1 "status" 200 "headers" {"set-cookie" "blocked"}}))))
+  (it "accepts at most 8192 decoded bytes and requires padded base64"
+      (let [{:strs [repeat_byte decoded_size prefix]} (get (fixture "gateway-stream") "invalid_chunk")
+            encoded (fn [n] (.encodeToString (Base64/getEncoder) (byte-array n (byte repeat_byte))))]
+        (expect (service-valid? "gateway-stream-read" "result" (assoc prefix "data" (encoded (dec decoded_size)))))
+        (expect (not (service-valid? "gateway-stream-read" "result" (assoc prefix "data" (encoded decoded_size)))))
+        (doseq [value ["" "fA" "fA==\n" "=AAA"]]
+          (expect (not (service-valid? "gateway-stream-read" "result" (assoc prefix "data" value))))))))
