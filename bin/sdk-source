@@ -9,10 +9,11 @@ if [[ ! "$pin" =~ ^[0-9a-f]{40}$ || -z "$url" ]]; then
   exit 1
 fi
 checkout="$PWD/target/sdk-source/$pin"
-if [[ ! -f "$checkout/sdk/pyproject.toml" || ! -d "$checkout/resources/vis-host-python" ]]; then
+if [[ ! -f "$checkout/sdk/pyproject.toml" || ! -d "$checkout/resources" ]] ||
+  ! git -C "$checkout" sparse-checkout list | grep -Fxq resources; then
   mkdir -p "$checkout"
   git -C "$checkout" init --quiet
-  git -C "$checkout" sparse-checkout set sdk resources/vis-host-python
+  git -C "$checkout" sparse-checkout set sdk resources
   git -C "$checkout" fetch --quiet --depth=1 "$url" "$pin"
   git -C "$checkout" checkout --quiet --detach "$pin"
 fi
