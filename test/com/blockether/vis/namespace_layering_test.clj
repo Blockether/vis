@@ -158,7 +158,7 @@
     ;; Built-in extensions and the dispatcher that exposes their handlers.
     [extensions
      [foundation python.extensions extension.worker extension.worker-transport
-      extension.package-catalog extension.install extension.services
+      extension.package-catalog extension.loose-catalog extension.install extension.services
       runtime.guest runtime.activation runtime.session-shell
       runtime.session-services runtime.session-live]]
     ;; The agent loop.
