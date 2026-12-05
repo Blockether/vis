@@ -18,6 +18,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.activity.core :as activity]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.services :as services]
             [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.extension.worker-package-test :as worker-package]
             [com.blockether.vis.internal.gateway.server.instance :as instance]
@@ -3182,9 +3183,29 @@
                                                             (= "answered" (:status send))))
                                                      (:submissions (gw-hi/live-view-of sid id)))))
                           (expect (= "first" (get (status) "last"))))
-                        (worker/stop-scope! pool :sdk-view)
+                        (let [validating (promise)
+                              finish (promise)
+                              dispatch! services/dispatch!]
+
+                          (with-redefs [services/dispatch! (fn [op payload context]
+                                                             (when (and (= "live" op)
+                                                                        (= "validated"
+                                                                           (get payload "op")))
+                                                               (deliver validating true)
+                                                               (deref finish 5000 nil))
+                                                             (dispatch! op payload context))]
+                            (let [pending (future (json-body (submit "old" "old")))]
+                              (try (expect (true? (deref validating 4000 nil)))
+                                   (worker/stop-scope! pool :sdk-view)
+                                   (let [refused (deref pending 1000 nil)]
+                                     (expect (false? (get refused "is_accepted")))
+                                     (expect (= "disconnected" (get refused "reason"))))
+                                   (finally (deliver finish true) (future-cancel pending))))))
                         (expect (not (.isAlive ^Process process)))
                         (expect (true? (:is-stale (gw-hi/live-view-of sid id))))
+                        (let [refused (json-body (submit "offline" "offline"))]
+                          (expect (false? (get refused "is_accepted")))
+                          (expect (= "disconnected" (get refused "reason"))))
                         (reset! entry (start!))
                         (reset! (:extensions env) [(:spec @entry)])
                         (expect (true? (get (json-body

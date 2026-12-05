@@ -4098,6 +4098,81 @@
                                         "is_accepted"))
                            "a late answer changes nothing"))
                  (finally (hi/close-live! view-id))))))))
+  (it
+    "rejects validation from a different owner generation and wakes on close"
+    (recorded
+      (fn []
+        (with-redefs [hi/validate-wait-ms 5000]
+          (let [sid (str (random-uuid))
+                owner {:extension "reviewer" :context (Object.)}
+                view-id (:view-id (hi/live-envelope! {"op" "open"
+                                                      "validators" ["note"]
+                                                      "view" {"title" "Review"
+                                                              "session_id" sid
+                                                              "placement" "attachment"
+                                                              "nodes" [{"id" "note"
+                                                                        "type" "plaintext"
+                                                                        "label" "Note"}]}}
+                                                     owner))
+                answer (future (hi/action! view-id {:action :submit :values {"note" "Draft"}}))]
+
+            (try (let [question (->> (:events (hi/live-envelope!
+                                                {"op" "events" "view_id" view-id "timeout_ms" 2000}
+                                                owner))
+                                     (filter #(= :validate (:type %)))
+                                     first)
+                       reply {"op" "validated"
+                              "view_id" view-id
+                              "request_id" (:request-id question)
+                              "errors" {}}]
+
+                   (expect (string? (:request-id question)))
+                   (expect (false? (:is-accepted
+                                     (hi/live-envelope! reply (assoc owner :context (Object.))))))
+                   (hi/close-live! view-id)
+                   (expect (= "closed" (:reason (deref answer 1000 nil))))
+                   (expect (false? (:is-accepted (hi/live-envelope! reply owner)))))
+                 (finally (hi/close-live! view-id) (future-cancel answer))))))))
+  (it
+    "refuses a validation reply after the form changes"
+    (recorded
+      (fn []
+        (let [sid
+              (str (random-uuid))
+
+              view-id
+              (get (app-seam! sid
+                              {"op" "open"
+                               "validators" ["note"]
+                               "view" {"title" "Review"
+                                       "session_id" sid
+                                       "placement" "attachment"
+                                       "nodes" [{"id" "note" "type" "plaintext" "label" "Note"}]}})
+                   "view_id")
+
+              question
+              (judge-next! sid view-id :silent)
+
+              submitted
+              (future (hi/action! view-id {:action :submit :values {"note" "Draft"}}))]
+
+          (try (let [request-id (get (deref question 4000 nil) "request_id")]
+                 (expect (string? request-id))
+                 (app-seam! sid
+                            {"op" "patch"
+                             "view_id" view-id
+                             "patch" {"ops"
+                                      [{"op" "set-value" "node_id" "note" "value" "Changed"}]}})
+                 (expect (false? (get (app-seam! sid
+                                                 {"op" "validated"
+                                                  "view_id" view-id
+                                                  "request_id" request-id
+                                                  "errors" {}})
+                                      "is_accepted")))
+                 (expect (= "stale" (:reason (deref submitted 1000 nil)))))
+               (finally (hi/close-live! view-id)
+                        (future-cancel question)
+                        (future-cancel submitted)))))))
   ;; Live apps D4b: validators follow the node tree on every door.
   (it
     "declares a validated input that a patch adds and drops it with its node"

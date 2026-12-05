@@ -68,6 +68,12 @@
 
 (defonce ^:private pending (atom {}))
 
+(defonce ^:private validator-ids
+  ;; Open view id -> the input ids whose validators the owner runs.
+  (atom {}))
+
+(def ^:private ^:dynamic *opening-validator-ids* nil)
+
 (def ^:dynamic *block-owner*
   "The current block's owner token: an atom that becomes true when execution ends.
    Host callbacks inherit this binding. Views keep it until they close."
@@ -2963,6 +2969,7 @@
   {:kind :live
    :id (:id view)
    :view (atom view)
+   :validations (atom {})
    :events (atom {:cursor 0 :public-cursor 0 :items []})
    :change-watches (atom {})
    :file file
@@ -3417,6 +3424,19 @@
     (swap! (:change-watches entry) dissoc id)
     (.complete result ready)))
 
+(declare declare-validators!)
+
+(defn- cancel-validations!
+  "Wake the submits whose view closed or lost its owner. Call with the view lock."
+  [entry reason]
+  (doseq [{:keys [answer]} (vals (first (reset-vals! (:validations entry) {})))]
+    (deliver answer reason))
+  (swap! (:events entry) update
+    :items
+    #(filterv (fn [event]
+                (not= :validate (:type event)))
+       %)))
+
 (defn- adopt-app!
   "Give the open app to its current owner. Keep its nodes and take the title,
    description, shortcuts, header, icon and settings name that the owner declares, so a
@@ -3434,6 +3454,9 @@
 
                       (reset! cell view)
                       (reset! (:compacted-bytes entry) bytes)))
+                current (get @pending (:id entry))
+                _ (cancel-validations! current "stale")
+                _ (declare-validators! (:id entry) (or *opening-validator-ids* #{}) (:nodes @cell))
                 [before after]
                 (swap-vals! pending
                             #(cond-> % (contains? % (:id entry)) (update (:id entry)
@@ -3513,6 +3536,7 @@
          :task-owner task-owner
          :late-home (when task-owner *task-view-home*)
          :view cell
+         :validations (atom {})
          ;; What the human DID in this view, in order: changes, submits and
          ;; activations. The owner reads them with `events`, waiting when none is new.
          :events (atom {:cursor 0 :public-cursor 0 :items []})
@@ -3557,6 +3581,7 @@
         (sink/close! file {:view-id view-id :reason :interrupted :is-completed false
                            :is-from-human false :view view})
         (invalid-live-view! "the Task that opened this view ended"))
+      (declare-validators! view-id (or *opening-validator-ids* #{}) (:nodes view))
       (swap! pending assoc view-id entry)
       (when owned (save-owned-soon!))
       (when app? (file-app! view))
@@ -4010,7 +4035,9 @@
                _ (when (:is-app entry) (swap! closed-apps assoc view-id (closed-picture @cell)))
                [old _] (swap-vals! pending dissoc view-id)]
 
-           (when (contains? old view-id)
+           (when-let [closed (get old view-id)]
+             (cancel-validations! closed "closed")
+             (swap! validator-ids dissoc view-id)
              (when-let [owner (:task-owner entry)] (task/forget-view! owner view-id))
              (let [;; WHERE the row goes. A block collecting HERE — the view opened and
                    ;; closed inside one run, or carried into a later block — takes it out
@@ -4217,6 +4244,7 @@
                          (identical? ctx (:owner-context current)))
                 (let [app (dissoc current :owner-context :listener :listener-agent :is-held)]
                   (swap! pending assoc id app)
+                  (cancel-validations! current "disconnected")
                   (when (app-stale? app)
                     (notify-change-watches! entry)
                     (.notifyAll ^Object cell)
@@ -5141,15 +5169,6 @@
 
 (def ^:private validate-wait-ms "How long a submit waits for the owner to judge its inputs." 5000)
 
-(defonce ^:private validator-ids
-  ;; Open view id -> the input ids whose validators the owner runs. Code does not
-  ;; persist, so every open and adoption declares them again.
-  (atom {}))
-
-(defonce ^:private validations
-  ;; Request id -> {:view-id :answer promise :ids}: one submit that waits for its owner.
-  (atom {}))
-
 (defn- declared-validators
   "The input ids that the `validators` of open or patch envelope `opts` names, or
    nil. A keyless open names only nodes of its own view; a keyed open can adopt an
@@ -5212,14 +5231,11 @@
                                                                       (submit-scope nodes node-id))
           :else [])))
 
-(defn- owner-check
-  "nil when the owner of live `entry` accepts the submit of `node-id`, else the
-   refusal with field errors. The owner judges the inputs that it gave validators:
-   the host queues one `validate` event and waits for the `validated` answer. It
-   waits outside the view lock, so the owner can read and patch the view."
-  [entry view-id node-id values]
+(defn- ask-validator!
+  "Queue one validation for the exact picture and owner of this submit. Hold the view lock."
+  [entry node-id values]
   (let [ids
-        (get @validator-ids view-id)
+        (get @validator-ids (:id entry))
 
         inputs
         (when (seq ids) (validated-inputs entry node-id))
@@ -5230,51 +5246,110 @@
     (when (seq checked)
       (let [stored
             (into {}
-                  (keep (fn [field]
-                          (when (contains? field :value) [(:id field) (:value field)])))
+                  (keep (fn [{:keys [id value] :as field}]
+                          (when (contains? field :value) [id value])))
                   inputs)
 
             outcome
             (validate-values inputs (merge stored (select-keys values (map :id inputs))))]
 
-        ;; A value that its type refuses is refused by the submit itself.
         (when (:is-accepted outcome)
           (let [request-id
                 (str (random-uuid))
 
-                answer
-                (promise)]
+                request
+                {:picture @(:view entry)
+                 :answer (promise)
+                 :deadline (+ (System/nanoTime) (* 1000000 validate-wait-ms))
+                 :ids (set (map node-key checked))
+                 :request-id request-id
+                 :field (or node-id (node-key (first checked)))}]
 
-            (swap! validations assoc
-              request-id
-              {:view-id view-id :answer answer :ids (set (map node-key checked))})
-            (try (push-live-event!
-                   entry
-                   (cond-> {:type :validate :request-id request-id :values (:values outcome)}
-                     node-id
-                     (assoc :node-id node-id)))
-                 (let [errors (deref answer validate-wait-ms ::no-answer)]
-                   (cond (= ::no-answer errors)
-                         (do (tel/log! {:level :warn
-                                        :id ::owner-validation-timeout
-                                        :data {:view-id view-id :node-id node-id}
-                                        :msg
-                                        "The owner of a live view did not judge a submit in time"})
-                             {:is-accepted false
-                              :reason "invalid"
-                              :errors {(or node-id (node-key (first checked)))
-                                       "The app did not answer. Try again."}})
-                         (seq errors) {:is-accepted false :reason "invalid" :errors errors}))
-                 (finally (swap! validations dissoc request-id)
-                          ;; The question is answered; later readers do not see it.
-                          (swap! (:events entry) update
-                            :items
-                            (fn [items]
-                              (filterv #(not= request-id (:request-id %)) items)))))))))))
+            (swap! (:validations entry) assoc request-id request)
+            (push-live-event!
+              entry
+              (cond-> {:type :validate :request-id request-id :values (:values outcome)}
+                node-id
+                (assoc :node-id node-id)))
+            request))))))
+
+(defn- current-validation?
+  [entry {:keys [picture]}]
+  (and (identical? entry (get @pending (:id entry))) (identical? picture @(:view entry))))
+
+(defn- finish-validation!
+  "Wait outside the view lock. Commit only if the owner and picture stayed the same."
+  [entry {:keys [answer request-id field] :as request} prior-send? submit!]
+  (let [cell (:view entry)]
+    (try (let [result (deref answer validate-wait-ms ::no-answer)]
+           (locking cell
+             (cond (and (identical? entry (get @pending (:id entry))) (prior-send?)) (submit!)
+                   (string? result) {:is-accepted false :reason result}
+                   (not (current-validation? entry request)) {:is-accepted false :reason "stale"}
+                   (= ::no-answer result)
+                   (do (tel/log! {:level :warn
+                                  :id ::owner-validation-timeout
+                                  :data {:view-id (:id entry)}
+                                  :msg "The owner of a live view did not judge a submit in time"})
+                       {:is-accepted false
+                        :reason "invalid"
+                        :errors {field "The app did not answer. Try again."}})
+                   (seq result) {:is-accepted false :reason "invalid" :errors result}
+                   :else (submit!))))
+         (finally (locking cell
+                    (swap! (:validations entry) dissoc request-id)
+                    (swap! (:events entry) update
+                      :items
+                      (fn [items]
+                        (filterv #(not= request-id (:request-id %)) items))))))))
+
+(defn- submit-live-action!
+  [entry view-id {:keys [node-id values idempotency-key] :as action}]
+  (let [cell
+        (:view entry)
+
+        submit!
+        #(if (:is-app entry)
+           (app-submit! entry view-id action)
+           (live-submit! entry view-id node-id values))
+
+        prior-send?
+        #(and (:is-app entry) idempotency-key (app/submission-for-key @cell idempotency-key))
+
+        result
+        (locking cell
+          (cond (not (identical? entry (get @pending view-id))) {:is-accepted false :reason "stale"}
+                (prior-send?) (submit!)
+                :else (or (when-not (and (app-stale? entry) (seq (get @validator-ids view-id)))
+                            (or (ask-validator! entry node-id values) (submit!)))
+                          {:is-accepted false :reason "disconnected"})))]
+
+    (if (:request-id result) (finish-validation! entry result prior-send? submit!) result)))
+
+(defn- deliver-validation!
+  [entry request-id errors]
+  (let [cell (:view entry)]
+    (locking cell
+      (let [{:keys [answer ids deadline] :as request} (get @(:validations entry) request-id)
+            ctx (:owner-context entry)
+            sender (:context *live-owner*)]
+
+        ;; An HTTP owner is a string. A worker owner is the actual process record.
+        (when (and request
+                   (if (string? ctx) (= ctx sender) (identical? ctx sender))
+                   (neg? (- (System/nanoTime) (long deadline))))
+          (if (current-validation? entry request)
+            (deliver answer
+                     (into {}
+                           (keep
+                             (fn [[k v]]
+                               (when (and (contains? ids (str k)) (string? v) (not (str/blank? v)))
+                                 [(str k) (subs v 0 (min 500 (count v)))])))
+                           errors))
+            (do (deliver answer "stale") false)))))))
 
 (defn- validated!
-  "Deliver the owner's answer `opts` to its waiting submit. Answers whether a
-   submit took it: a late or repeated answer changes nothing."
+  "Accept one reply from the view's current owner, before the submit's deadline."
   [view-id opts]
   (let [request-id
         (live-text invalid-live-patch! "a validated op's request_id" (get opts "request_id"))
@@ -5282,23 +5357,14 @@
         errors
         (get opts "errors")
 
-        {:keys [answer ids] :as waiting}
-        (get @validations request-id)]
+        entry
+        (live-entry view-id)]
 
     (when-not (or (nil? errors) (map? errors))
       (invalid-live-patch! "validated errors must be an object of input id to message"))
     {:view-id view-id
-     :is-open (some? (live-entry view-id))
-     :is-accepted (boolean (and waiting
-                                (= view-id (:view-id waiting))
-                                (deliver answer
-                                         (into {}
-                                               (keep (fn [[k v]]
-                                                       (when (and (contains? ids (str k))
-                                                                  (string? v)
-                                                                  (not (str/blank? v)))
-                                                         [(str k) (subs v 0 (min 500 (count v)))])))
-                                               errors))))}))
+     :is-open (some? entry)
+     :is-accepted (boolean (and entry (deliver-validation! entry request-id errors)))}))
 
 (defn- press-node!
   "Press button or selectable card `node-id` of live `entry`, as a surface does:
@@ -5412,15 +5478,9 @@
         (case action
           :submit
           (merge base
-                 (or (when (and (= :live kind)
-                                (not (and (:is-app entry)
-                                          (:idempotency-key normalized)
-                                          (app/submission-for-key @(:view entry)
-                                                                  (:idempotency-key normalized)))))
-                       (owner-check entry view-id node-id values))
-                     (cond (:is-app entry) (app-submit! entry view-id normalized)
-                           (= :live kind) (live-submit! entry view-id node-id values)
-                           :else (submit! view-id values))))
+                 (if (= :live kind)
+                   (submit-live-action! entry view-id normalized)
+                   (submit! view-id values)))
 
           :draft
           (merge base (app-draft! entry view-id normalized))
@@ -6062,20 +6122,18 @@
         (owned-app view-id)))
     (case op
       "open"
-      (let [ids (declared-validators opts)
-            view (supersede-owned! (open-live! (spec<-json (get opts "view"))))]
+      (let [view (binding [*opening-validator-ids* (declared-validators opts)]
+                   (supersede-owned! (open-live! (spec<-json (get opts "view")))))
+            ;; The owner reads from here: older events are not its own, and the Sends
+            ;; that it still owes come after this cursor.
+            cursor (or (some-> (live-entry (:id view))
+                               :events
+                               deref
+                               :cursor)
+                       0)]
 
-        (swap! validator-ids dissoc (:id view))
-        (declare-validators! (:id view) (or ids #{}) (:nodes view))
-        ;; The owner reads from here: older events are not its own, and the Sends
-        ;; that it still owes come after this cursor.
-        (let [cursor (or (some-> (live-entry (:id view))
-                                 :events
-                                 deref
-                                 :cursor)
-                         0)]
-          (when (app/app? view) (redeliver-sends! (:id view)))
-          {:view-id (:id view) :is-open true :view view :events-cursor cursor}))
+        (when (app/app? view) (redeliver-sends! (:id view)))
+        {:view-id (:id view) :is-open true :view view :events-cursor cursor})
 
       "patch"
       ;; Asked BEFORE patching rather than catching the refusal after: a patch
