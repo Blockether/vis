@@ -202,6 +202,11 @@ def _ssh_argv(endpoint: _Endpoint, command: str) -> tuple[list[str], dict[str, s
     The password, when present, crosses only through the askpass helper
     and its private environment variable — never through argv.
     """
+    host = endpoint.destination.rsplit("@", 1)[-1]
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    vis.access.request("exec", "ssh")
+    vis.access.request("network", f"{host}:{endpoint.port}")
     argv = [
         "ssh",
         "-p",

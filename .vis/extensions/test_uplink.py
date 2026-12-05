@@ -94,6 +94,25 @@ def test_endpoint_repr_never_carries_the_password(monkeypatch):
 # -- argv construction -------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("destination", "address"),
+    [
+        ("user@example.test", "example.test:2222"),
+        ("user@2001:db8::1", "[2001:db8::1]:2222"),
+    ],
+)
+def test_argv_requests_ssh_and_its_network_target(monkeypatch, destination, address):
+    requests = []
+    monkeypatch.setattr(
+        uplink.vis.access, "request", lambda *args: requests.append(args)
+    )
+    configure(monkeypatch, host=destination)
+
+    uplink._ssh_argv(uplink._endpoint(), "echo hi")
+
+    assert requests == [("exec", "ssh"), ("network", address)]
+
+
 def test_argv_without_password_is_batchmode(monkeypatch):
     configure(monkeypatch)
     argv, extra = uplink._ssh_argv(uplink._endpoint(), "echo hi")
