@@ -71,10 +71,11 @@
     "prepare_reply": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 3,
+      "maxProperties": 4,
       "properties": {
         "ok": {"const": true},
         "prepared": {"$ref": "#/$defs/prepared"},
+        "dropped_files": {"$ref": "#/$defs/dropped_files"},
         "artifacts": {
           "type": "array",
           "maxItems": 4096,
@@ -83,6 +84,24 @@
         }
       },
       "required": ["ok", "prepared", "artifacts"]
+    },
+    "dropped_files": {
+      "description": "Names of files the package tool removed from the artifact. Use them only in the install receipt, not as file paths.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "prepared_artifact": {
+      "description": "Host measurements of the prepared artifact and names of dropped files. Entries include files and directories.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {"$ref": "config.json#/$defs/extensionArtifactLimits/properties/max_bytes"},
+        "entries": {"$ref": "config.json#/$defs/extensionArtifactLimits/properties/max_entries"},
+        "largest_file_bytes": {"$ref": "config.json#/$defs/extensionArtifactLimits/properties/max_bytes"},
+        "dropped_files": {"$ref": "#/$defs/dropped_files"}
+      },
+      "required": ["bytes", "entries", "largest_file_bytes", "dropped_files"]
     },
     "package_error": {
       "type": "object",

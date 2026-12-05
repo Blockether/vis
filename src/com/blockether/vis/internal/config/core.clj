@@ -24,6 +24,7 @@
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.config :as contract-config]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.legacy :as legacy]
             [com.blockether.vis.internal.config.mcp-json :as mcp-json]
@@ -1490,6 +1491,29 @@
   []
   (some-> (some read-yaml-config-map-lenient (global-config-yaml-paths))
           global-tier-view))
+
+(defn extension-artifact-limits
+  "Return the host limits for one prepared extension artifact."
+  []
+  (let [merged
+        (binding [sources/*config-sources* nil]
+          (deep-merge-config (load-global-yaml-config-raw) (load-global-config-raw)))
+
+        policy
+        (get merged "extension_artifact_limits" {})
+
+        properties
+        (get-in (document/schema-document "config")
+                ["$defs" "extensionArtifactLimits" "properties"])]
+
+    (when-not (document/valid? "config" "extensionArtifactLimits" policy)
+      (throw (ex-info "Set valid extension artifact limits in the global configuration."
+                      {:vis/user-error true})))
+    (merge (into {}
+                 (map (fn [[key schema]]
+                        [key (get schema "default")]))
+                 properties)
+           policy)))
 
 (defn load-project-config-raw
   "Load the hidden project overlay tier: the first existing of

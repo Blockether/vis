@@ -8,6 +8,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.approval :as approval]
+            [com.blockether.vis.internal.extension.artifact :as artifact]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.package-store :as package-store]
             [com.blockether.vis.internal.paths :as paths]
@@ -183,7 +184,7 @@
                       _ (when-not (or directory? (Files/isRegularFile path no-follow))
                           (fail! "Package files must not be links or special files."))
                       next-bytes (+ (long bytes) (if directory? 0 (Files/size path)))]
-                  (when (or (>= (long n) 4096) (> next-bytes max-bytes))
+                  (when (or (>= (long n) 4096) (> next-bytes (long max-bytes)))
                     (fail! "The package files exceed the entry or size limit."))
                   (let [out (.resolve target (.relativize source path))]
                     (if directory?
@@ -329,20 +330,47 @@
 
 (defn- prepare-package!
   [id descriptor ^Path snapshot ^Path stage request review]
-  (let [out (Files/createDirectory (.resolve stage "out") attributes)
-        cache (Files/createDirectory (.resolve stage "cache") attributes)
-        reply (package-tool! id :prepare
-                             (assoc request "snapshot" (str snapshot) "out_dir" (str out) "cache_dir" (str cache))
-                             {:read [snapshot] :write [out cache] :trusted? (true? (get review "trust"))
-                              :network (some-> (get-in descriptor ["sandbox" "network" "prepare"])
-                                               keyword)})
-        payload (wire/json-str (get reply "prepared"))
-        reserve? #(contains? host-paths (str/lower-case %))
-        artifacts (mapv #(confined-source! out % reserve?) (get reply "artifacts"))]
+  (let [limits
+        (config/extension-artifact-limits)
+
+        out
+        (Files/createDirectory (.resolve stage "out") attributes)
+
+        cache
+        (Files/createDirectory (.resolve stage "cache") attributes)
+
+        reply
+        (package-tool! id
+                       :prepare
+                       (assoc request
+                         "snapshot" (str snapshot)
+                         "out_dir" (str out)
+                         "cache_dir" (str cache))
+                       {:read [snapshot]
+                        :write [out cache]
+                        :trusted? (true? (get review "trust"))
+                        :network (some-> (get-in descriptor ["sandbox" "network" "prepare"])
+                                         keyword)})
+
+        payload
+        (wire/json-str (get reply "prepared"))
+
+        reserve?
+        #(contains? host-paths (str/lower-case %))
+
+        artifacts
+        (mapv #(confined-source! out % reserve?) (get reply "artifacts"))]
+
     (when (> (alength (.getBytes payload StandardCharsets/UTF_8)) (* 64 1024))
       (fail! "The prepared package data exceeds 64 KiB."))
-    (stage-package-paths! out snapshot artifacts #{} (* 256 1024 1024) [0 0])
-    (spit (.toFile (.resolve snapshot "prepared.json")) payload :encoding "UTF-8")))
+    (let [dropped
+          (get reply "dropped_files" [])
+
+          measure
+          (artifact/stage! out snapshot artifacts limits)]
+
+      (spit (.toFile (.resolve snapshot "prepared.json")) payload :encoding "UTF-8")
+      (when (or (seq artifacts) (seq dropped)) (assoc measure "dropped_files" dropped)))))
 
 (defn- recover-transaction!
   "Finish a stopped publication, or discard the new approval if the pointer did not move.
@@ -464,8 +492,8 @@
     (delete-tree! stage)))
 
 (defn- prepare-install!
-  [id descriptor ^Path snapshot ^Path stage existing? project entry receipt {:keys [contract implementation]}
-   revision trusted? reviewed-executables]
+  [id descriptor ^Path snapshot ^Path stage existing? project entry receipt
+   {:keys [contract implementation]} revision trusted? review-artifact! reviewed-details]
   (let [request
         {"implementation" implementation}
 
@@ -489,25 +517,37 @@
        frozen
        (when existing? (approval/frozen-preparation id descriptor snapshot))
 
-       digest
+       [digest artifact]
        (if (and frozen (= (get frozen "reviewed_digest") (get review "reviewed_digest")))
-         (get frozen "snapshot_digest")
-         (let [prepared (if existing? staged (move! staged snapshot))]
-           (prepare-package! id descriptor prepared stage request review)
-           (let [digest (approval/digest! prepared)]
-             (when (and existing? (not= digest (approval/digest! snapshot)))
-               (fail!
-                 "The installed snapshot differs from the reviewed package. Install an approved new version."))
-             digest)))]
+         [(get frozen "snapshot_digest") (get frozen "prepared_artifact")]
+         (let [prepared
+               (if existing? staged (move! staged snapshot))
+
+               artifact
+               (prepare-package! id descriptor prepared stage request review)
+
+               digest
+               (approval/digest! prepared artifact)]
+
+           (when (and existing? (not= digest (approval/digest! snapshot artifact)))
+             (fail!
+               "The installed snapshot differs from the reviewed package. Install an approved new version."))
+           [digest artifact]))
+
+       review
+       (cond-> review
+         artifact
+         (assoc "prepared_artifact" artifact))]
 
       (when-not (= descriptor (packages/descriptor id))
         (fail! "The runtime package changed during install. Install again."))
-      (vreset! reviewed-executables (get review "executables"))
+      (when (and artifact review-artifact!) (review-artifact! artifact))
+      (vreset! reviewed-details (select-keys review ["executables" "prepared_artifact"]))
       (approval/record! review digest))))
 
 (defn- install-runtime-package!
   [id ^File destination {:keys [contract entry] :as source} ^File project repository folder revision
-   {:keys [plan managed expected trusted?]}]
+   {:keys [plan managed expected trusted? review-artifact!]}]
   (let [{:strs [name version]}
         contract
 
@@ -554,7 +594,7 @@
         descriptor
         (runtime-package! id)
 
-        reviewed-executables
+        reviewed-details
         (volatile! nil)
 
         saved-config
@@ -616,46 +656,46 @@
                               (approval/workspace-request installed))
                       (approval/review-grants! approved installed))))]
 
-            (package-transaction! id
-                                  descriptor
-                                  package-path
-                                  next
-                                  next-owner
-                                  (not existing?)
-                                  (when-not approved
-                                    #(prepare-install! id
-                                                       descriptor
-                                                       snapshot
-                                                       %
-                                                       existing?
-                                                       project
-                                                       entry
-                                                       receipt
-                                                       source
-                                                       revision
-                                                       trusted?
-                                                       reviewed-executables))
-                                  (when (or saved renewed)
-                                    (fn []
-                                      (when saved (saved))
-                                      (when renewed
-                                        (approval/record! renewed (get approved "snapshot_digest"))
-                                        (vreset! reviewed-executables
-                                                 (get renewed "executables"))))))))))
-    (cond-> {"name" name
-             "version" version
-             "repository" (some-> repository
-                                  (subs (count "https://github.com/")))
-             "subdirectory" folder
-             "revision" revision
-             "path" (str snapshot)
-             "mode" (if repository "github" "source")
-             "next" "Start Vis or reload to load the extension."}
+            (package-transaction!
+              id
+              descriptor
+              package-path
+              next
+              next-owner
+              (not existing?)
+              (when-not approved
+                #(prepare-install! id
+                                   descriptor
+                                   snapshot
+                                   %
+                                   existing?
+                                   project
+                                   entry
+                                   receipt
+                                   source
+                                   revision
+                                   trusted?
+                                   review-artifact!
+                                   reviewed-details))
+              (when (or saved renewed)
+                (fn []
+                  (when saved (saved))
+                  (when renewed
+                    (approval/record! renewed (get approved "snapshot_digest"))
+                    (vreset! reviewed-details
+                             (select-keys renewed ["executables" "prepared_artifact"]))))))))))
+    (cond-> (merge @reviewed-details
+                   {"name" name
+                    "version" version
+                    "repository" (some-> repository
+                                         (subs (count "https://github.com/")))
+                    "subdirectory" folder
+                    "revision" revision
+                    "path" (str snapshot)
+                    "mode" (if repository "github" "source")
+                    "next" "Start Vis or reload to load the extension."})
       plan
-      (assoc "saved_config" @saved-config)
-
-      (seq @reviewed-executables)
-      (assoc "executables" @reviewed-executables))))
+      (assoc "saved_config" @saved-config))))
 
 (defn- project!
   ^File [^File directory folder]
@@ -669,7 +709,8 @@
 
 (defn install!
   "Install one runtime's implementation. Scope is :project or :global."
-  [{:keys [source scope runtime trust subdirectory revision version save managed expected expected-name expected-version]
+  [{:keys [source scope runtime trust subdirectory revision version save managed expected
+           expected-name expected-version review-artifact!]
     override-directory :directory}]
   (when-not (= true trust) (fail! "Review the source and pass --trust to install."))
   (check-runtime! runtime)
@@ -678,35 +719,67 @@
     (fail! "Use a full lowercase Git commit SHA."))
   (when (and revision version) (fail! "Choose --revision or --version, not both."))
   (when-not (and (string? source) (not (str/blank? source))) (fail! "Give an extension source."))
-  (let [destination (.getCanonicalFile (io/file (or override-directory (directory scope))))
-        local (when-not (remote-source? source)
-                (let [input (.getCanonicalFile (io/file (paths/expand-home source)))]
-                  (cond (.isDirectory input) input
-                        (and (.isFile input) (#{"vis-extension.json" "pyproject.toml"} (.getName input)))
-                        (.getParentFile input))))
-        [repository folder] (if local [nil (folder! subdirectory)] (repository-source! source subdirectory))
-        _ (when (and local (or revision version)) (fail! "Select a revision or version only for GitHub sources."))
-        release (when (and repository (not revision)) (approved-release! repository folder version))
-        commit (or revision (get release "revision"))
-        plan (when save (config/prepare-extension-save {:project (= scope :project)}))
-        temporary (when repository (Files/createTempDirectory "vis-extension-" attributes))]
+  (let [destination
+        (.getCanonicalFile (io/file (or override-directory (directory scope))))
+
+        local
+        (when-not (remote-source? source)
+          (let [input (.getCanonicalFile (io/file (paths/expand-home source)))]
+            (cond (.isDirectory input) input
+                  (and (.isFile input) (#{"vis-extension.json" "pyproject.toml"} (.getName input)))
+                  (.getParentFile input))))
+
+        [repository folder]
+        (if local [nil (folder! subdirectory)] (repository-source! source subdirectory))
+
+        _
+        (when (and local (or revision version))
+          (fail! "Select a revision or version only for GitHub sources."))
+
+        release
+        (when (and repository (not revision)) (approved-release! repository folder version))
+
+        commit
+        (or revision (get release "revision"))
+
+        plan
+        (when save (config/prepare-extension-save {:project (= scope :project)}))
+
+        temporary
+        (when repository (Files/createTempDirectory "vis-extension-" attributes))]
+
     (try
-      (let [project (if local
-                      (project! local folder)
-                      (let [checkout (.toFile ^Path temporary)]
-                        (checkout! repository commit checkout)
-                        (project! checkout folder)))
-            selected (implementation/select! project runtime)]
+      (let [project
+            (if local
+              (project! local folder)
+              (let [checkout (.toFile ^Path temporary)]
+                (checkout! repository commit checkout)
+                (project! checkout folder)))
+
+            selected
+            (implementation/select! project runtime)]
+
         (when (and expected-name (not= expected-name (get-in selected [:contract "name"])))
           (fail! "The package contract does not match the installed or configured name."))
         (when (and expected-version (not= expected-version (get-in selected [:contract "version"])))
           (fail! "The package contract does not match the approved version."))
-        (when (and release (not= (select-keys release ["name" "version"])
-                                 (select-keys (:contract selected) ["name" "version"])))
+        (when (and release
+                   (not= (select-keys release ["name" "version"])
+                         (select-keys (:contract selected) ["name" "version"])))
           (fail! "The package contract does not match the reviewed release."))
         (package-store/prepare-directory! destination)
-        (install-runtime-package! runtime destination selected project repository folder commit
-                                  {:plan plan :managed managed :expected expected :trusted? trust}))
+        (install-runtime-package! runtime
+                                  destination
+                                  selected
+                                  project
+                                  repository
+                                  folder
+                                  commit
+                                  {:plan plan
+                                   :managed managed
+                                   :expected expected
+                                   :trusted? trust
+                                   :review-artifact! review-artifact!}))
       (finally (when temporary (delete-tree! temporary))))))
 
 (defn- runtime-store
@@ -780,7 +853,7 @@
 
 (defn change!
   "Change a package pointer to a reviewed version. Do not write declarations."
-  [id action source {:keys [directory scope trust version subdirectory]}]
+  [id action source {:keys [directory scope trust version subdirectory review-artifact!]}]
   (when-not (= true trust) (fail! "Review the source and pass --trust to change the installation."))
   (implementation/check-runtime! id)
   (let [{:strs [name repository_url revision] current "version" folder "subdirectory" :as installed}
@@ -792,6 +865,7 @@
     (let [release (approved-release! repository_url folder version)
           target (get release "version")
           order (compare (release-key target) (release-key current))]
+
       (when (and (= action :rollback) (not (neg? order)))
         (fail! "Select an approved release older than the active version."))
       (when (and (= action :update) version (neg? order))
@@ -799,11 +873,20 @@
       (if (and (= action :update) (not (pos? order)))
         (do (when (and (= target current) (not= revision (get release "revision")))
               (fail! "A published version cannot change its approved commit."))
-            (assoc installed "repository" (subs repository_url (count "https://github.com/"))
-                   "next" "No newer approved release. No files replaced."))
-        (install! {:source repository_url :scope scope :runtime id :directory directory
-                   :trust trust :subdirectory folder :revision (get release "revision")
-                   :expected current :expected-name name :expected-version target})))))
+            (assoc installed
+              "repository" (subs repository_url (count "https://github.com/"))
+              "next" "No newer approved release. No files replaced."))
+        (install! {:source repository_url
+                   :scope scope
+                   :runtime id
+                   :directory directory
+                   :trust trust
+                   :subdirectory folder
+                   :revision (get release "revision")
+                   :expected current
+                   :expected-name name
+                   :expected-version target
+                   :review-artifact! review-artifact!})))))
 
 (defn- unlink-package!
   [id ^File store name prune-version]
@@ -847,25 +930,39 @@
 
 (defn- sync-package!
   [id directory scope name {:strs [source subdirectory revision version] :as spec} active
-   {:keys [trust refresh dry-run]}]
-  (let [row {"scope" scope "name" name}
-        version (when-not (= "latest" version) version)]
-    (try
-      (cond
-        (and (get active "managed") (reusable? spec active refresh)
-             (approved-install id active))
-        (assoc row "status" "current" "version" (get active "version"))
+   {:keys [trust refresh dry-run review-artifact!]}]
+  (let [row
+        {"scope" scope "name" name}
 
-        dry-run (assoc row "status" (if active "would-update" "would-install"))
+        version
+        (when-not (= "latest" version) version)]
 
-        :else (-> (install! {:source source :subdirectory subdirectory :revision revision :version version
-                             :runtime id :scope (keyword scope) :directory directory :trust trust
-                             :managed true :expected-name name :expected (get active "version" "")})
-                  (select-keys ["version"])
-                  (merge row {"status" "installed"})))
-      (catch Exception e
-        (assoc row "status" "failed" "error" (if (:vis/user-error (ex-data e)) (ex-message e)
-                                               "Could not prepare the package."))))))
+    (try (cond (and (get active "managed")
+                    (reusable? spec active refresh)
+                    (approved-install id active))
+               (assoc row
+                 "status" "current"
+                 "version" (get active "version"))
+               dry-run (assoc row "status" (if active "would-update" "would-install"))
+               :else (-> (install! {:source source
+                                    :subdirectory subdirectory
+                                    :revision revision
+                                    :version version
+                                    :runtime id
+                                    :scope (keyword scope)
+                                    :directory directory
+                                    :trust trust
+                                    :managed true
+                                    :expected-name name
+                                    :expected (get active "version" "")
+                                    :review-artifact! review-artifact!})
+                         (select-keys ["version"])
+                         (merge row {"status" "installed"})))
+         (catch Exception e
+           (assoc row
+             "status" "failed"
+             "error"
+             (if (:vis/user-error (ex-data e)) (ex-message e) "Could not prepare the package."))))))
 
 (defn- recover-store!
   [id ^File store]

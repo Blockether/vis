@@ -1423,6 +1423,15 @@
       "additionalProperties": false,
       "description": "Explicit extension sync declaration. Review source and run extension sync --trust; config loading never installs code. Omitted selector chooses the latest approved stable release once, retained until --refresh; version: latest rechecks it on every sync. A local source with *, ? or [ is a glob of extension entries: it takes no other keys, loads in place at each load and /reload, and sync ignores it."
     },
+    "extensionArtifactLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Limits for prepared extension artifacts. Vis reads these limits from the merged global configuration, not the project. Set a lower limit to reduce disk use.",
+      "properties": {
+        "max_bytes": {"type": "integer", "minimum": 0, "maximum": 2147483648, "default": 2147483648},
+        "max_entries": {"type": "integer", "minimum": 0, "maximum": 32768, "default": 32768}
+      }
+    },
     "extensions": {
       "type": "object",
       "maxProperties": 128,
@@ -1524,6 +1533,9 @@
         },
         "extensions": {
           "$ref": "#/$defs/extensions"
+        },
+        "extension_artifact_limits": {
+          "$ref": "#/$defs/extensionArtifactLimits"
         },
         "runtime_settings": {
           "$ref": "#/$defs/runtimeSettings"

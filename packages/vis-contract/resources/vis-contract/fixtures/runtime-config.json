@@ -1,5 +1,6 @@
 {
   "runtime": "local-runtime",
+  "extension_artifact_limits": {"max_bytes": 1073741824, "max_entries": 16384},
   "runtime_settings": {
     "local-runtime": {"enable-cache": false, "paths": ["src", "vendor"], "options": {"id": 17}}
   },

@@ -2,6 +2,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.implementation :as implementation]
@@ -11,7 +12,7 @@
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
-  (:import [java.io File]
+  (:import [java.io File RandomAccessFile]
            [java.nio.file Files Path]
            [java.nio.file.attribute FileAttribute]
            [java.util.jar JarFile]))
@@ -54,6 +55,106 @@
       :inspect {"ok" true "problems" []}
       :files {"ok" true "paths" ["babashka"]}
       :prepare (do (on-prepare request) {"ok" true "prepared" {} "artifacts" []}))))
+
+(defn- artifact-source! [directory]
+  (let [source (copy-greeter! (io/file directory "source"))]
+    (spit (io/file source "entry.txt") "Fixture implementation.")
+    (edit-contract! source #(assoc % "implementations" {"toy-extension" "entry.txt"}))
+    source))
+
+(defn- artifact-tool
+  [write!]
+  (fn [_ op {:strs [out_dir]} _]
+    (case op
+      :inspect
+      {"ok" true "problems" []}
+
+      :files
+      {"ok" true "paths" ["entry.txt"]}
+
+      :prepare
+      (let [artifact (io/file out_dir "artifact")]
+        (.mkdir artifact)
+        (write! artifact)
+        {"ok" true "prepared" {} "artifacts" ["artifact"] "dropped_files" ["artifact/hook.cfg"]}))))
+
+(defdescribe
+  prepared-artifact
+  (it
+    "reviews and publishes a prepared artifact larger than the old copy bound"
+    (with-test-directory
+      (fn [directory]
+        (let [source
+              (artifact-source! directory)
+
+              target
+              (io/file directory "extensions")
+
+              current
+              (io/file target ".runtimes/toy-extension/vis-greeter/current")
+
+              length
+              (inc (* 321 1024 1024))
+
+              expected
+              {"bytes" length
+               "entries" 2
+               "largest_file_bytes" length
+               "dropped_files" ["artifact/hook.cfg"]}
+
+              reviews
+              (atom [])]
+
+          (with-redefs [packages/descriptor
+                        (constantly {"id" "toy-extension" "version" "1.0.0" "roles" ["extension"]})
+
+                        packages/require-operation!
+                        (constantly nil)
+
+                        packages/tool!
+                        (artifact-tool #(with-open [f (RandomAccessFile. (io/file % "data") "rw")]
+                                          (.setLength f length)))]
+
+            (let [result
+                  (install/install! (assoc (assoc (request source target) :runtime "toy-extension")
+                                      :review-artifact! (fn [review]
+                                                          (swap! reviews conj
+                                                            [(.exists current) review]))))
+
+                  approval
+                  (install/approved-install "toy-extension" result)]
+
+              (expect (= [[false expected]] @reviews))
+              (expect
+                (= expected (get result "prepared_artifact") (get approval "prepared_artifact")))
+              (expect (document/valid? "runtime-protocol" "prepared_artifact" expected))
+              (expect (= length (.length (io/file current "artifact/data"))))
+              (expect (not (.exists (io/file current "artifact/hook.cfg"))))))))))
+  (it "refuses either configured artifact limit with measurements, without publishing"
+      (with-test-directory
+        (fn [directory]
+          (let [source
+                (artifact-source! directory)
+
+                target
+                (io/file directory "extensions")]
+
+            (with-redefs [packages/descriptor
+                          (constantly {"id" "toy-extension" "version" "1.0.0" "roles" ["extension"]})
+
+                          packages/require-operation!
+                          (constantly nil)
+
+                          packages/tool!
+                          (artifact-tool #(spit (io/file % "data") "12345678"))]
+
+              (doseq [limits [{"max_bytes" 7} {"max_entries" 1}]]
+                (with-redefs [config/load-global-yaml-config-raw
+                              (constantly {"extension_artifact_limits" limits})]
+                  (let [error (message #(install/install! (assoc (request source target) :runtime "toy-extension")))]
+                    (expect (some-> error
+                                    (str/includes? "8 bytes, 2 entries, largest file 8 bytes")))
+                    (expect (empty? (install/installed "toy-extension" target))))))))))))
 
 (defdescribe extension-install
   (it "selects the requested implementation from the contract"

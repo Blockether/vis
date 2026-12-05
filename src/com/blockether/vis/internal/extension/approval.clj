@@ -3,6 +3,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.util :as util])
@@ -41,44 +42,54 @@
 
 (defn digest!
   "Hash the bounded snapshot, including its declaration and prepared files."
-  [^Path root]
-  (when-not (and (Files/isDirectory root no-follow)
-                 (= root (.toRealPath root (make-array LinkOption 0))))
-    (invalid!))
-  (let [^MessageDigest digest
-        (util/sha256-digest)
+  ([root] (digest! root nil))
+  ([^Path root artifact]
+   (when (and artifact (not (document/valid? "runtime-protocol" "prepared_artifact" artifact)))
+     (invalid!))
+   (when-not (and (Files/isDirectory root no-follow)
+                  (= root (.toRealPath root (make-array LinkOption 0))))
+     (invalid!))
+   (let [^MessageDigest digest
+         (util/sha256-digest)
 
-        buffer
-        (byte-array 65536)]
+         buffer
+         (byte-array 65536)
 
-    (with-open [entries
-                (Files/walk root (make-array java.nio.file.FileVisitOption 0))
+         ;; Keep the old combined bound for receipts that predate artifact reports.
+         max-entries
+         (if artifact (+ 4100 (get artifact "entries")) 8194)
 
-                out
-                (DataOutputStream. (DigestOutputStream. (OutputStream/nullOutputStream) digest))]
+         max-bytes
+         (if artifact (+ (* 65 1024 1024) (get artifact "bytes")) (* 321 1024 1024))]
 
-      (let [files (->> (iterator-seq (.iterator entries))
-                       (take 8195)
-                       (sort-by str))]
-        (when (> (count files) 8194) (invalid!))
-        (reduce (fn [total ^Path file]
-                  (let [^BasicFileAttributes attrs
-                        (Files/readAttributes file BasicFileAttributes no-follow)
-                        regular? (.isRegularFile attrs)
-                        size (if regular? (.size attrs) 0)]
+     (with-open [entries
+                 (Files/walk root (make-array java.nio.file.FileVisitOption 0))
 
-                    (when-not (and (or regular? (and (.isDirectory attrs) (not (.isOther attrs))))
-                                   (<= size (- (* 321 1024 1024) (long total))))
-                      (invalid!))
-                    (.writeUTF out (str (.relativize root file)))
-                    (.writeBoolean out regular?)
-                    (.writeBoolean out (Files/isExecutable file))
-                    (.writeLong out size)
-                    (when regular? (hash-file! out file size buffer))
-                    (+ (long total) size)))
-                0
-                files)))
-    (util/bytes->hex (.digest digest))))
+                 out
+                 (DataOutputStream. (DigestOutputStream. (OutputStream/nullOutputStream) digest))]
+
+       (let [files (->> (iterator-seq (.iterator entries))
+                        (take (inc max-entries))
+                        (sort-by str))]
+         (when (> (count files) max-entries) (invalid!))
+         (reduce (fn [total ^Path file]
+                   (let [^BasicFileAttributes attrs
+                         (Files/readAttributes file BasicFileAttributes no-follow)
+                         regular? (.isRegularFile attrs)
+                         size (if regular? (.size attrs) 0)]
+
+                     (when-not (and (or regular? (and (.isDirectory attrs) (not (.isOther attrs))))
+                                    (<= size (- max-bytes (long total))))
+                       (invalid!))
+                     (.writeUTF out (str (.relativize root file)))
+                     (.writeBoolean out regular?)
+                     (.writeBoolean out (Files/isExecutable file))
+                     (.writeLong out size)
+                     (when regular? (hash-file! out file size buffer))
+                     (+ (long total) size)))
+                 0
+                 files)))
+     (util/bytes->hex (.digest digest)))))
 
 (defn- identity-data
   [id descriptor ^Path snapshot]
@@ -235,8 +246,8 @@
   [^Path path]
   (try (when (Files/isRegularFile path no-follow)
          (with-open [^InputStream in (Files/newInputStream path open-no-follow)]
-           (let [bytes (.readNBytes in (inc (* 256 1024)))]
-             (when (<= (alength bytes) (* 256 1024))
+           (let [bytes (.readNBytes in (inc (* 2 1024 1024)))]
+             (when (<= (alength bytes) (* 2 1024 1024))
                (json/read-json (String. bytes StandardCharsets/UTF_8))))))
        (catch java.nio.file.NoSuchFileException _ nil)
        (catch RuntimeException _ nil)))
@@ -305,7 +316,8 @@
                         (= "reviewed_code" (get data "bind_grants"))
                         (util/non-blank-string? (get data "approved_by"))
                         (= identity (select-keys data (keys identity)))
-                        (= (get data "snapshot_digest") (digest! snapshot)))
+                        (= (get data "snapshot_digest")
+                           (digest! snapshot (get data "prepared_artifact"))))
                data))))
        (catch IOException _ nil)
        (catch RuntimeException _ nil)))

@@ -2346,6 +2346,16 @@
 
 
 
+(defn- print-artifact-review
+  [{:strs [bytes entries largest_file_bytes]}]
+  (commandline/stdout! (str "Approved prepared artifact: "
+                            bytes
+                            " bytes, "
+                            entries
+                            " entries, largest file "
+                            largest_file_bytes
+                            " bytes.")))
+
 (defn- print-package-result
   [action result]
   (commandline/stdout! (str action
@@ -2368,7 +2378,8 @@
   {:cmd/name "install"
    :cmd/parent ["extension"]
    :cmd/internal? true
-   :cmd/doc "Install an approved release, a reviewed commit or a local extension for the selected runtime."
+   :cmd/doc
+   "Install an approved release, a reviewed commit or a local extension for the selected runtime."
    :cmd/usage
    "vis-agent extension install SOURCE --trust [--save] [--subdirectory PATH] [--version VERSION | --revision SHA] [--project | --global]"
    :cmd/args
@@ -2376,7 +2387,8 @@
      :kind :positional
      :type :string
      :required true
-     :doc "Catalog identifier owner/repository[/folder], HTTPS URL, vis-extension.json or directory. Start a local relative path with ./"}
+     :doc
+     "Catalog identifier owner/repository[/folder], HTTPS URL, vis-extension.json or directory. Start a local relative path with ./"}
     {:name "trust"
      :kind :flag
      :type :boolean
@@ -2405,10 +2417,15 @@
                                    {:vis/user-error true})))
                  (print-package-result "Installed"
                                        (extension-install/install!
-                                         {:source source :scope (if project :project :global)
-                                          :runtime (package-runtime!) :trust trust
-                                          :subdirectory subdirectory :revision revision :version version
-                                          :save (boolean save)})))})
+                                         {:source source
+                                          :scope (if project :project :global)
+                                          :runtime (package-runtime!)
+                                          :trust trust
+                                          :subdirectory subdirectory
+                                          :revision revision
+                                          :version version
+                                          :save (boolean save)
+                                          :review-artifact! print-artifact-review})))})
 
 (registry/register-cmd!
   {:cmd/name "remove"
@@ -2461,9 +2478,20 @@
      (let [started
            (System/nanoTime)
 
-           id (package-runtime!)
-           opts {:trust trust :project project :global global :refresh refresh :prune prune :dry-run dry-run}
-           results (extension-install/sync! id opts)
+           id
+           (package-runtime!)
+
+           opts
+           {:trust trust
+            :project project
+            :global global
+            :refresh refresh
+            :prune prune
+            :dry-run dry-run
+            :review-artifact! print-artifact-review}
+
+           results
+           (extension-install/sync! id opts)
 
            failed
            (count (filter #(= "failed" (get % "status")) results))]
@@ -2555,11 +2583,19 @@
      :cmd/run-fn (fn [{:strs [source trust subdirectory version project]} _]
                    (let [runtime (package-runtime!)
                          directory (package-directory project)
-                         opts {:trust trust :subdirectory subdirectory :version version}]
+                         opts {:trust trust
+                               :subdirectory subdirectory
+                               :version version
+                               :review-artifact! print-artifact-review}]
+
                      (print-package-result action
-                                           (extension-install/change! runtime (keyword command) source
-                                              (assoc opts :directory directory
-                                                     :scope (if project :project :global))))))}))
+                                           (extension-install/change!
+                                             runtime
+                                             (keyword command)
+                                             source
+                                             (assoc opts
+                                               :directory directory
+                                               :scope (if project :project :global))))))}))
 
 ;; Dispatcher entry point (-main)
 

@@ -50,6 +50,14 @@
         "implementation": "example/extension.ex#entry/../detail#echo"
       }
     },
+    "Report a dropped file": {
+      "definition": "prepare_reply",
+      "value": {"ok": true, "prepared": {}, "artifacts": ["state"], "dropped_files": ["state/hook.cfg"]}
+    },
+    "Record a measured artifact": {
+      "definition": "prepared_artifact",
+      "value": {"bytes": 268435457, "entries": 2, "largest_file_bytes": 268435457, "dropped_files": ["state/hook.cfg"]}
+    },
     "Report prepared data and artifacts": {
       "definition": "prepare_reply",
       "value": {"ok": true, "prepared": {"index": {"echo": 0}}, "artifacts": ["state/index.bin"]}
