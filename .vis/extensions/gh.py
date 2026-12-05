@@ -517,6 +517,10 @@ def _span_seconds(item):
     return max(0, int(ended - began))
 
 
+# The View contract (`view.json`, the steps component) allows at most this many rows.
+STEPS_MAX = 200
+
+
 def _timeline(selected, groups_by_id, is_over, now=None):
     """The selected job's steps, folded to what is happening while the run is LIVE.
 
@@ -573,7 +577,30 @@ def _timeline(selected, groups_by_id, is_over, now=None):
             {key: value for key, value in row.items() if key != "_seconds"}
             for row in rows[here - 1 :]
         )
-    return steps, active_step_ids
+    return _bounded(steps), active_step_ids
+
+
+def _bounded(steps):
+    """The timeline cut to `STEPS_MAX` rows, with one last row that counts the rest.
+
+    The cut takes plain rows (`ok`, `idle`) from the end first. A failed or running step
+    stays, because it is the row a person looks for.
+    """
+    if len(steps) <= STEPS_MAX:
+        return steps
+    excess = len(steps) - (STEPS_MAX - 1)
+    plain = [index for index, one in enumerate(steps) if one["tone"] in ("ok", "idle")]
+    cut = set(plain[-excess:])
+    kept = [one for index, one in enumerate(steps) if index not in cut]
+    kept = kept[: STEPS_MAX - 1]
+    hidden = len(steps) - len(kept)
+    return kept + [
+        {
+            "id": "more",
+            "label": "{} more {}".format(hidden, "step" if hidden == 1 else "steps"),
+            "tone": "idle",
+        }
+    ]
 
 
 def run_shape(payload, selected_ids=None, now=None):

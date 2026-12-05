@@ -255,6 +255,25 @@ def test_the_timeline_folds_to_the_step_under_way():
     )
 
 
+def test_the_timeline_stays_inside_the_view_bound():
+    # Regression, session 8523dd89-9455-4eb8-a525-fc710342b4b3: a settled run with many
+    # jobs sent 202 steps, and the View contract allows 200, so the watch failed.
+    final = fixture("run-final.json")
+    job = final["jobs"][0]
+    steps = [dict(job["steps"][0], number=n, name=f"step {n}") for n in range(1, 41)]
+    steps[-1] = dict(steps[-1], conclusion="failure")
+    final["jobs"] = [
+        dict(job, databaseId=1000 + n, name=f"job {n}", steps=steps) for n in range(6)
+    ]
+
+    timeline = gh.run_shape(final, selected_ids=[1000 + n for n in range(6)])["steps"]
+
+    assert len(timeline) == gh.STEPS_MAX
+    # A failed step is what a person reads first, so the cut never takes one.
+    assert sum(one["tone"] == "error" for one in timeline) == 6
+    assert timeline[-1]["label"] == "41 more steps"
+
+
 def test_the_head_says_when_the_run_began(monkeypatch):
     received = {}
     monkeypatch.setattr(gh, "require_gh", lambda: None)
