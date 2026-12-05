@@ -1,7 +1,0 @@
-{
-  "want_answer_json": {
-    "request_kind": "council"
-  },
-  "want_requested_route": true,
-  "max_total_output_chars": 6000
-}

@@ -998,38 +998,9 @@
   (let [lock (io/file project "uv.lock")]
     (and (.isFile lock) (boolean (re-find #"(?m)^name = \"vis-agent\"$" (slurp lock))))))
 
-(defn- install-package-name
-  "The normalized name in a pinned or direct-URL requirement from uv."
-  [line]
-  (when-let [[_ name] (re-find #"(?i)^([a-z0-9][a-z0-9._-]*)\s*(?:==|@)" line)]
-    (str/replace (str/lower-case name) #"[-_.]+" "-")))
-
-(def ^:private sdk-evaluation-packages
-  "The SDK dependencies that only `blockether.vis.evals` imports. A managed environment omits
-   their tree. The bundled SDK brings no dependencies, and `vis.session` and the contracts
-   import the other ones, so the environment keeps them."
-  ["harbor"])
-
 (def ^:private sdk-selection
   "The SDK selection that a stamp records. A stamp of another selection needs uv's check again."
-  "sdk-runtime-harbor")
-
-(defn- sdk-exclusions
-  "Omit the SDK and the packages that only its evaluation tree selects. `pruned` is the
-   selection without the SDK tree, `kept` the selection without the evaluation tree.
-   Keep names selected on any other branch. If uv emits a changed line without a package
-   name, keep the full selection."
-  [full pruned kept]
-  (let [lines #(set (remove str/blank? (str/split-lines %)))
-        retained (lines pruned)
-        removed (remove retained (lines full))
-        removed-names (map install-package-name removed)
-        retained-names (set (map install-package-name retained))
-        kept-names (set (map install-package-name (lines kept)))]
-    (when (and (some #{"vis-agent"} removed-names) (every? some? removed-names)
-               (not (contains? retained-names nil)))
-      (sort (filter #(or (= "vis-agent" %) (not (kept-names %)))
-                    (remove retained-names (set removed-names)))))))
+  "sdk-runtime")
 
 (defn- project-packages
   "Ask uv's project interpreter for its site-packages; do not guess workspace paths.
@@ -1369,13 +1340,9 @@
           (write-state! (shared-decision-file project) inputs))
         (preparation-stage! project "cached")
         packages)
-      (let [exclusions (when prune?
-                         (sdk-exclusions (export-project project false nil)
-                                         pruned
-                                         (export-project project false sdk-evaluation-packages)))
-            uv (bundled-uv!)
+      (let [uv (bundled-uv!)
             options (cond-> (embedded-python)
-                      (seq exclusions) (into (cons "--locked" (mapcat #(vector "--no-install-package" %) exclusions))))
+                      prune? (into ["--locked" "--no-install-package" "vis-agent"]))
             ready? (try (and (runtime-environment? project)
                              (do (run-uv! project (into [uv "sync" "--check" "--offline"] options))
                                  true))

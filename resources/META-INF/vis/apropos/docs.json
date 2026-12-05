@@ -91,11 +91,6 @@
   },
   {
     "kind": "doc",
-    "name": "evals-api",
-    "resource": "vis-docs/evals-api.md"
-  },
-  {
-    "kind": "doc",
     "name": "configuration-api",
     "resource": "vis-docs/configuration-api.md"
   },
@@ -153,11 +148,6 @@
     "kind": "doc",
     "name": "shortcuts",
     "resource": "vis-docs/shortcuts.md"
-  },
-  {
-    "kind": "doc",
-    "name": "evals",
-    "resource": "vis-docs/evals.md"
   },
   {
     "kind": "doc",

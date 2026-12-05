@@ -11,9 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Sandbox: the gateway keeps up to 128 live sandboxes (`VIS_ENV_CACHE_MAX`). Before, the limit was 8, and a lead with many subagents lost each idle sandbox within one minute.
 
-### Deprecated
+### Removed
 
-- Evaluations: use the SDK evaluation functions instead of `POST /v1/evals/*`.
+- Breaking: Vis no longer provides the evaluation API, SDK evaluation module, or Harbor suites. Session trajectory import and export remain available.
 
 ## [v0.9.2] - 2026-12-04
 

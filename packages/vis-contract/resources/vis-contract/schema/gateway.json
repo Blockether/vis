@@ -8786,132 +8786,6 @@
       }
     },
     {
-      "audience": "sdk",
-      "path": "/v1/evals/agreement",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "evals_agreement",
-          "request_schema": "evals_agreement_input",
-          "tag": "observation",
-          "summary": "Measure agreement with human labels",
-          "description": "Returns the agreement of automatic results with human labels: the labelled count, the percentage, Cohen kappa, Krippendorff alpha, the disagreements and advice. The route runs the `agreement` operation of the bundled `blockether.vis.evals` package on the JSON body. It reads no file and keeps no state. Answers 400 when the body is not a JSON object or holds no items.",
-          "section": "Evals",
-          "statuses": {
-            "200": {
-              "description": "The agreement and its advice."
-            }
-          }
-        }
-      }
-    },
-    {
-      "audience": "sdk",
-      "path": "/v1/evals/compare",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "evals_case_comparison",
-          "request_schema": "evals_compare_input",
-          "tag": "observation",
-          "summary": "Compare two eval rounds",
-          "description": "Returns a paired comparison of the cases that both rounds ran: the rate of each side, the difference in points, its 95% interval and the verdict that `margin_points` sets. The route runs the `compare` operation of the bundled `blockether.vis.evals` package on the JSON body. It reads no file and keeps no state. Answers 400 when the body is not a JSON object or names no cases.",
-          "section": "Evals",
-          "statuses": {
-            "200": {
-              "description": "The comparison and its verdict."
-            }
-          }
-        }
-      }
-    },
-    {
-      "audience": "sdk",
-      "path": "/v1/evals/diagnose",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "evals_diagnosis",
-          "request_schema": "evals_diagnose_input",
-          "tag": "observation",
-          "summary": "Diagnose the failures of a round",
-          "description": "Returns the failure causes of one round with the share and the tasks of each, an estimate of the round, and the check of the human labels against the automatic results. The route runs the `diagnose` operation of the bundled `blockether.vis.evals` package on the JSON body. It reads no file and keeps no state. Answers 400 when the body is not a JSON object or holds no round summary.",
-          "section": "Evals",
-          "statuses": {
-            "200": {
-              "description": "The findings, the estimate and the label check."
-            }
-          }
-        }
-      }
-    },
-    {
-      "audience": "sdk",
-      "path": "/v1/evals/labels",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "evals_agreement",
-          "request_schema": "evals_labels_input",
-          "tag": "observation",
-          "summary": "Check the human labels of a round",
-          "description": "Returns the agreement of the human labels with the automatic results of one round, with the disagreements and advice. The route runs the `labels` operation of the bundled `blockether.vis.evals` package on the JSON body. It reads no file and keeps no state. Answers 400 when the body is not a JSON object or holds no labels.",
-          "section": "Evals",
-          "statuses": {
-            "200": {
-              "description": "The agreement of the labels and its advice."
-            }
-          }
-        }
-      }
-    },
-    {
-      "audience": "sdk",
-      "path": "/v1/evals/leaderboard",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "evals_leaderboard",
-          "request_schema": "evals_leaderboard_input",
-          "tag": "observation",
-          "summary": "Read a Harbor Hub leaderboard",
-          "description": "Returns one leaderboard of the Harbor Hub with its rows, and the place of the local Vis round on it when a local result exists. This is the only evaluation route that uses the network. The route runs the `leaderboard` operation of the bundled `blockether.vis.evals` package on the JSON body. It reads no file and keeps no state. Answers 400 when the body is not a JSON object or names no board.",
-          "section": "Evals",
-          "statuses": {
-            "200": {
-              "description": "The leaderboard and the Vis standing."
-            }
-          }
-        }
-      }
-    },
-    {
-      "audience": "sdk",
-      "path": "/v1/evals/report",
-      "operations": {
-        "post": {
-          "request": "json",
-          "response": "json",
-          "response_schema": "evals_bench_report",
-          "request_schema": "evals_report_input",
-          "tag": "observation",
-          "summary": "Build a round report",
-          "description": "Returns the score of one benchmark round: the dataset, the model, the scored and solved tasks, the pass rate with its 95% interval, the outcome counts and the routes with their tests. The route runs the `report` operation of the bundled `blockether.vis.evals` package on the JSON body. It reads no file and keeps no state. Answers 400 when the body is not a JSON object or holds no round summary.",
-          "section": "Evals",
-          "statuses": {
-            "200": {
-              "description": "The report of the round."
-            }
-          }
-        }
-      }
-    },
-    {
       "audience": "public",
       "path": "/v1/hooks/:automation-id",
       "operations": {
@@ -9170,10 +9044,6 @@
     {
       "name": "Automations",
       "description": "Scheduled and triggered runs."
-    },
-    {
-      "name": "Evals",
-      "description": "Evaluation tasks, runs and leaderboards."
     },
     {
       "name": "Projects",
@@ -14311,39 +14181,6 @@
     },
     "automations_run_event": {
       "$ref": "automations.json#/$defs/run_event"
-    },
-    "evals_agreement_input": {
-      "$ref": "evals.json#/$defs/agreement_input"
-    },
-    "evals_compare_input": {
-      "$ref": "evals.json#/$defs/compare_input"
-    },
-    "evals_diagnose_input": {
-      "$ref": "evals.json#/$defs/diagnose_input"
-    },
-    "evals_labels_input": {
-      "$ref": "evals.json#/$defs/labels_input"
-    },
-    "evals_leaderboard_input": {
-      "$ref": "evals.json#/$defs/leaderboard_input"
-    },
-    "evals_report_input": {
-      "$ref": "evals.json#/$defs/report_input"
-    },
-    "evals_agreement": {
-      "$ref": "evals.json#/$defs/agreement"
-    },
-    "evals_bench_report": {
-      "$ref": "evals.json#/$defs/bench_report"
-    },
-    "evals_case_comparison": {
-      "$ref": "evals.json#/$defs/case_comparison"
-    },
-    "evals_diagnosis": {
-      "$ref": "evals.json#/$defs/diagnosis"
-    },
-    "evals_leaderboard": {
-      "$ref": "evals.json#/$defs/leaderboard"
     },
     "session_atif": {
       "description": "An ATIF v1.8 trajectory from Vis.",

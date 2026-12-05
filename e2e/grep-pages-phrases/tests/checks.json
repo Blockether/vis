@@ -1,8 +1,0 @@
-{
-  "want": {},
-  "wantnot": {},
-  "want_tools": [
-    "grep"
-  ],
-  "verify": "verify.py"
-}

@@ -178,11 +178,6 @@
               "title": "Python SDK basics"
             },
             {
-              "blurb": "Score a Harbor benchmark round, find why tasks fail, and check if a change makes the agent better.",
-              "page": "evals",
-              "title": "Evaluations"
-            },
-            {
               "blurb": "Download Laya decision bundles, train both heads, publish a verified FP32 version, and select it by name.",
               "page": "decision-models",
               "title": "Decision models"
@@ -250,12 +245,6 @@
               "label": "Automations",
               "page": "automations-api",
               "title": "Automations API"
-            },
-            {
-              "blurb": "Summarize, score, diagnose, and compare benchmark rounds from Python or with HTTP requests.",
-              "label": "Evaluations",
-              "page": "evals-api",
-              "title": "Evaluations API"
             },
             {
               "blurb": "Speak text, transcribe audio, and add, change, or remove your own voices from Python or with HTTP requests.",

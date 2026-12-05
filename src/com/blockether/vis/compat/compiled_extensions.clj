@@ -23,8 +23,7 @@
     #'environment/reseat-legacy-extensions!)
   (maintenance/install!
     (merge (env/compatibility-services)
-           {:evals #'extensions/evals-call
-            :load-catalog #'extensions/ensure-python-extensions-loaded!
+           {:load-catalog #'extensions/ensure-python-extensions-loaded!
             :loaded #'extensions/loaded-python-extensions
             :load-failures #'extensions/load-failures
             :legacy-entry #'extensions/legacy-entry

@@ -523,7 +523,7 @@
              (finally (#'python-runtime/delete-tree! project))))))
 
 (defdescribe pruned-private-project-test
-  (it "removes the SDK and its evaluation tree from a managed environment and keeps SDK runtime packages"
+  (it "skips the bundled SDK but keeps its dependencies in a managed environment"
       (let [project (temp-dir "vis-pruned-project")
             python (io/file project "python3")
             calls (atom [])]
@@ -558,15 +558,13 @@
                                                                 "export" (do (spit (second (drop-while #(not= "--output-file" %) args))
                                                                                     (str "direct==1\ncommon==2\n"
                                                                                          (when-not (some #{"vis-agent"} args)
-                                                                                           "vis-agent==1\njsonschema==4\n")
-                                                                                         (when-not (some #{"--prune"} args)
-                                                                                           "harbor==3\n")))
+                                                                                           "vis-agent==1\njsonschema==4\n")))
                                                                              "")
                                                                 "sync" (when (and (some #{"--check"} args) (= 1 (count (syncs))))
                                                                          (throw (ex-info "environment needs sync" {})))))}
                      (fn []
                        (expect (= (.getCanonicalFile site) (python-runtime/ensure-project! project)))
-                       (expect (= [#{"vis-agent" "harbor"} #{"vis-agent" "harbor"}]
+                       (expect (= [#{"vis-agent"} #{"vis-agent"}]
                                   (mapv selection (syncs))))
                        (reset! calls [])
                        (python-runtime/ensure-project! project)
