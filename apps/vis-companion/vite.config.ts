@@ -14,6 +14,7 @@ import {
   scriptLiteral,
 } from './scripts/dev-gateway.ts';
 import { companionBuildInfo } from './scripts/build-info.ts';
+import { stageDisplayPack } from '../../scripts/display-pack.mjs';
 import { brandFault, type Brand } from './src/lib/brand-record.ts';
 
 const buildInfo = companionBuildInfo();
@@ -91,6 +92,8 @@ const DEV_BLANK_PAGE_RECOVERY = [
 ].join('\n');
 // https://vite.dev/config/
 export default defineConfig(async ({ command, mode }) => {
+  // A source build by the launcher has no stage step: get a missing pack, reject a changed one.
+  stageDisplayPack();
   // The transcript export is a document of a session, not the app: it keeps the Vis look.
   const brand = mode === 'export' ? null : buildBrand();
   const devGateways = command === 'serve' ? await discoverDevGatewayConnections() : [];
@@ -231,24 +234,7 @@ export default defineConfig(async ({ command, mode }) => {
       tailwindcss(),
     ],
     optimizeDeps: {
-      // Pre-bundle Prism + its language components together at startup so a
-      // lazy cold re-optimize can't reload them out of dependency order
-      // (prism-tsx extends prism-typescript + prism-jsx and crashes if they
-      // haven't executed first).
       include: [
-        'prismjs',
-        'prismjs/components/prism-bash',
-        'prismjs/components/prism-clojure',
-        'prismjs/components/prism-css',
-        'prismjs/components/prism-diff',
-        'prismjs/components/prism-java',
-        'prismjs/components/prism-json',
-        'prismjs/components/prism-markdown',
-        'prismjs/components/prism-python',
-        'prismjs/components/prism-typescript',
-        'prismjs/components/prism-jsx',
-        'prismjs/components/prism-tsx',
-        'prismjs/components/prism-yaml',
         // The diagram renderer is imported lazily, so dev would otherwise
         // discover it mid-session and reload the page under the reader.
         'pele',

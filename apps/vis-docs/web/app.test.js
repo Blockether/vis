@@ -411,7 +411,7 @@ test('detail page has GitHub source, a pinned subdirectory command and working b
 });
 
 test('README code blocks are highlighted, including TOML and YAML', async () => {
-  (0, eval)(readFileSync('../../resources/vis-transcript/prism.min.js', 'utf8'));
+  (0, eval)(readFileSync('dist/assets/prism.min.js', 'utf8'));
   const readme = [
     '```toml\n[project]\nname = "greeting"\n```',
     '```yaml\nextensions:\n  - greeting\n```',
@@ -437,7 +437,7 @@ test('README code blocks are highlighted, including TOML and YAML', async () => 
   }
 });
 test('a server-rendered detail page keeps the install command tokens when Prism runs', () => {
-  (0, eval)(readFileSync('../../resources/vis-transcript/prism.min.js', 'utf8'));
+  (0, eval)(readFileSync('dist/assets/prism.min.js', 'utf8'));
   const detail = { ...item, readme: '```bash\necho "hello"\n```', readme_format: 'md' };
   document.body.innerHTML = `<div id="app">${shellHTML({ item: detail, items: fixtures })}</div>`;
   vi.stubGlobal('matchMedia', () => ({

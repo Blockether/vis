@@ -7,6 +7,9 @@ import { JSDOM } from 'jsdom';
 import sharp from 'sharp';
 import { origin, metadataHead, sitemap } from './web/discovery.js';
 import { buildPythonApi } from './python-api.mjs';
+import { stageDisplayPack } from '../../scripts/display-pack.mjs';
+
+stageDisplayPack({ verify: true });
 
 const dist = new URL('./dist/', import.meta.url);
 await rm(dist, { recursive: true, force: true });

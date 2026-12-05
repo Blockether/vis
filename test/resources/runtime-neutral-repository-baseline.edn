@@ -1,4 +1,4 @@
-{:total 7391
+{:total 7386
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -96,6 +96,7 @@
   ".github/actions/test-native-python-sdk/action.yml" 7
   ".github/workflows/beta-native.yml" 6
   ".github/workflows/ci.yml" 22
+  ".github/workflows/desktop-companion.yml" 2
   ".github/workflows/docs.yml" 6
   ".github/workflows/extension-publish.yml" 4
   ".github/workflows/native-release.yml" 13
@@ -115,8 +116,8 @@
   "SECURITY.md" 1
   "apps/vis-companion-relay/README.md" 1
   "apps/vis-companion-relay/package-lock.json" 1
+  "apps/vis-companion/README.md" 1
   "apps/vis-companion/native/shortcuts/scripts/sdk_parity.py" 2
-  "apps/vis-companion/scripts/session-bundle.test.mjs" 1
   "apps/vis-companion/src/components/ActivityPanel.stories.tsx" 2
   "apps/vis-companion/src/components/ActivityPanel.test.tsx" 2
   "apps/vis-companion/src/components/AgentTeam.test.tsx" 1
@@ -138,7 +139,6 @@
   "apps/vis-companion/src/lib/running-turn.test.ts" 7
   "apps/vis-companion/src/lib/running-turn.ts" 3
   "apps/vis-companion/src/lib/subscriptions.buffer.test.ts" 1
-  "apps/vis-companion/src/lib/syntax.ts" 2
   "apps/vis-companion/src/lib/transcript-display.ts" 3
   "apps/vis-companion/src/lib/transcript-export.test.ts" 1
   "apps/vis-companion/src/prototypes/navigation/navigation-data.ts" 2
@@ -147,7 +147,6 @@
   "apps/vis-companion/src/screens/SessionScreen.tsx" 1
   "apps/vis-companion/src/screens/SessionsScreen.interrupted.test.tsx" 1
   "apps/vis-companion/src/screens/settings/MachineSettings.stories.tsx" 1
-  "apps/vis-companion/vite.config.ts" 1
   "apps/vis-docs/BABASHKA.md" 10
   "apps/vis-docs/README.md" 25
   "apps/vis-docs/build.mjs" 34
@@ -589,8 +588,8 @@
   "resources/vis-docs/white-label-api.md" 9
   "resources/vis-docs/white-label.md" 1
   "resources/vis-guest/python.json" 3
-  "resources/vis-transcript/prism.min.js" 6
   "ruff.toml" 4
+  "scripts/display-pack.mjs" 2
   "scripts/gen_audit.clj" 21
   "src/com/blockether/vis/compat/compiled_extensions.clj" 8
   "src/com/blockether/vis/compat/extension_tests.clj" 16

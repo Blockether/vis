@@ -435,6 +435,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/vis-companion/package-lock.json
       - run: npm ci
+      - run: npm run stage:display-pack
       - name: Type check the Companion
         run: npm run typecheck
   # The official MCP client conformance suite, against the MCP client of Vis with

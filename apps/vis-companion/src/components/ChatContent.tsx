@@ -375,7 +375,7 @@ const GUTTER_LINE = /^(\s*\d+) {2}(.*)$/;
 const GUTTER_DIVIDER = /^(\s*\u{22ef})\s*$/u;
 
 // `cat` bodies arrive as a numbered gutter (` 12 <code>`) fenced with the
-// file language. Feeding those line numbers to Prism poisons the grammar, so
+// file language. The grammar needs the file content without line numbers, so
 // peel the gutter off, highlight the code, and restore the gutter uncolored —
 // exactly what the TUI does.
 function splitGutter(value: string): { gutters: string[]; code: string } | null {

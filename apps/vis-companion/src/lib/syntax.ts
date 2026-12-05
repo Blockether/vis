@@ -1,39 +1,6 @@
-import Prism from './prism-core';
-import 'prismjs/components/prism-bash';
-import 'prismjs/components/prism-clojure';
-import 'prismjs/components/prism-css';
-import 'prismjs/components/prism-diff';
-import 'prismjs/components/prism-java';
-import 'prismjs/components/prism-json';
-import 'prismjs/components/prism-markdown';
-import 'prismjs/components/prism-python';
-import 'prismjs/components/prism-rust';
-import 'prismjs/components/prism-typescript';
-import 'prismjs/components/prism-jsx';
-import 'prismjs/components/prism-tsx';
-import 'prismjs/components/prism-yaml';
+import { tokenize, type DisplayToken } from '../../../../packages/vis-display/target/pack/web/index.mjs';
 
-// The code colours of the transcript and of a review: one Prism pass, one class per token.
-
-const languageAliases: Record<string, string> = {
-  cjs: 'javascript',
-  clj: 'clojure',
-  cljc: 'clojure',
-  cljs: 'clojure',
-  cts: 'typescript',
-  edn: 'clojure',
-  js: 'javascript',
-  jsx: 'jsx',
-  md: 'markdown',
-  mjs: 'javascript',
-  mts: 'typescript',
-  py: 'python',
-  rs: 'rust',
-  sh: 'bash',
-  shell: 'bash',
-  ts: 'typescript',
-  yml: 'yaml',
-};
+export { languageOfPath } from '../../../../packages/vis-display/target/pack/web/index.mjs';
 
 const syntaxTokenClasses: Record<string, string> = {
   boolean: 'text-code-syntax-number',
@@ -53,7 +20,7 @@ const syntaxTokenClasses: Record<string, string> = {
   symbol: 'text-code-syntax-number',
 };
 
-function syntaxClass(token: Prism.Token): string {
+function syntaxClass(token: DisplayToken): string {
   const aliases = Array.isArray(token.alias) ? token.alias : token.alias ? [token.alias] : [];
   for (const candidate of [token.type, ...aliases]) {
     const normalized = candidate === 'class-name' ? 'className' : candidate;
@@ -69,7 +36,7 @@ export type SyntaxSegment = { text: string; className: string };
 export const CODE_DEFAULT_CLASS = 'text-code-foreground';
 
 function flattenSyntax(
-  tokens: (string | Prism.Token)[],
+  tokens: (string | DisplayToken)[],
   inherited: string,
   out: SyntaxSegment[],
 ): void {
@@ -80,31 +47,19 @@ function flattenSyntax(
     }
     const className = syntaxClass(token);
     if (Array.isArray(token.content)) {
-      flattenSyntax(token.content as (string | Prism.Token)[], className, out);
+      flattenSyntax(token.content, className, out);
     } else if (typeof token.content === 'string') {
       if (token.content) out.push({ text: token.content, className });
     } else {
-      flattenSyntax([token.content as Prism.Token], className, out);
+      flattenSyntax([token.content], className, out);
     }
   }
 }
 
 export function highlightSegments(value: string, language: string): SyntaxSegment[] {
-  const key = language.toLowerCase();
-  const normalized = Object.hasOwn(languageAliases, key) ? languageAliases[key] : key;
-  const grammar = Object.hasOwn(Prism.languages, normalized) ? Prism.languages[normalized] : undefined;
-  if (!grammar) return [{ text: value, className: CODE_DEFAULT_CLASS }];
+  const tokens = tokenize(value, language);
+  if (!tokens) return [{ text: value, className: CODE_DEFAULT_CLASS }];
   const out: SyntaxSegment[] = [];
-  flattenSyntax(Prism.tokenize(value, grammar), CODE_DEFAULT_CLASS, out);
+  flattenSyntax(tokens, CODE_DEFAULT_CLASS, out);
   return out;
-}
-
-/** The Prism language of a file, from the end of its name; '' when no grammar knows it. */
-export function languageOfPath(path: string): string {
-  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-  const dot = name.lastIndexOf('.');
-  if (dot <= 0) return '';
-  const extension = name.slice(dot + 1);
-  const language = languageAliases[extension] ?? extension;
-  return Prism.languages[language] ? language : '';
 }

@@ -2,7 +2,8 @@
 ;; tools.deps skips the compile when the `:ensure` marker exists, so a marker that does not
 ;; change with the sources keeps stale classes on the classpath.
 (ns com.blockether.vis.package-prep-test
-  (:require [clojure.edn :as edn]
+  (:require [charred.api :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -58,12 +59,11 @@
                      (expect (= expected ensure)
                              (str "Set :ensure in " deps-file " to \"" expected "\""))))))
 
-(defn- file-sha256
-  [^File file]
-  (format "%064x"
-          (BigInteger. 1
-                       (.digest (MessageDigest/getInstance "SHA-256")
-                                (Files/readAllBytes (.toPath file))))))
+(defn- sha256
+  [^bytes content]
+  (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") content))))
+
+(defn- file-sha256 [^File file] (sha256 (Files/readAllBytes (.toPath file))))
 
 (defdescribe display-pack-test
              (it "names the display pack prep marker after the lock file"
@@ -87,6 +87,17 @@
 
                    (expect (= (slurp staged) (slurp registry)))
                    (expect (= (file-sha256 staged) (DisplayPack/registrySha256)))))
+             (it "includes the public highlighter on the JVM classpath"
+                 (let [manifest
+                       (json/read-json (slurp "packages/vis-display/target/pack/pack.json"))
+
+                       resource
+                       (io/resource "prism.min.js")]
+
+                   (expect (some? resource))
+                   (with-open [^java.io.InputStream in (io/input-stream resource)]
+                     (expect (= (get-in manifest ["sha256" "public/prism.min.js"])
+                                (sha256 (.readAllBytes in)))))))
              (it "rejects a change to an already staged file"
                  (let [source
                        (io/file "packages/vis-display/target/pack")

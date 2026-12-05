@@ -35,7 +35,7 @@
         "pattern": "com/blockether/vis/contract/extension_declaration\\.clj"
       },
       {
-        "pattern": "vis-transcript/.*"
+        "pattern": "prism\\.min\\.js"
       },
       {
         "pattern": "vis-sounds/.*"

@@ -91,6 +91,11 @@ jobs:
         with:
           node-version: "^24.15.0"
 
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.13'
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           # Pake builds one macOS binary for both Apple silicon and Intel.
@@ -124,6 +129,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Stage the display pack
+        run: npm run stage:display-pack
 
       - name: Test desktop packaging
         run: npm exec vitest -- run scripts/desktop-package.test.mjs scripts/version.test.mjs

@@ -815,6 +815,8 @@
     (println "AOT compiling every ns across" (count srcs) "source roots…")
     ;; copy source resources, including the one closed Vis manifest
     (b/copy-dir {:src-dirs srcs :target-dir native-class-dir})
+    ;; The native classpath omits directories from transitive local dependencies.
+    (b/copy-dir {:src-dirs ["packages/vis-display/target/pack/public"] :target-dir native-class-dir})
     ;; TLA+ models are not product files.
     (b/delete {:path (str native-class-dir "/tla")})
     ;; sweep agent-session state (.omc/) that lands INSIDE source trees when

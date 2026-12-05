@@ -95,7 +95,8 @@ def stage(output):
             with tempfile.TemporaryDirectory(prefix=".fetch-", dir=cache) as tmp:
                 git("-C", tmp, "init", "-q")
                 git("-C", tmp, "fetch", "-q", "--depth=1", "--", url, commit)
-                git("-C", tmp, "checkout", "-q", "--detach", "FETCH_HEAD")
+                # Keep the pinned bytes on hosts that check out text with CRLF.
+                git("-C", tmp, "-c", "core.autocrlf=false", "checkout", "-q", "--detach", "FETCH_HEAD")
                 require(git("-C", tmp, "rev-parse", "HEAD") == commit, "Fetched the wrong commit")
                 dist = Path(tmp) / "dist"
                 verify(dist, version, digest)
