@@ -13,6 +13,7 @@
             [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.session-services :as session-services]
+            [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.guest :as sdk]
             [com.blockether.vis.internal.runtime.guest-file-fixture :as fixture-file]
@@ -703,7 +704,10 @@
                            (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
             (finally (checkpoint/delete-tree! dir)))))
     (doseq [[name check]
-            [["binds named tools with contracts" (fn [env _] (check-tools! env))]
+            [["binds named tools with contracts"
+              (fn [env _]
+                ;; These bindings apply to one worker connection.
+                (binding [lifecycle/*rss-limit-bytes* 0] (check-tools! env)))]
              ["looks up documentation and session definitions" (fn [env _] (check-discovery! env))]
              ["refreshes the session context before each block" (fn [env _] (check-context! env))]
              ["reads, edits and continues real file and log pages"
@@ -712,7 +716,9 @@
                 (check-pages! env (str (io/file dir "rows.txt"))))]
              ["does not grant writes from a tool result" check-write-authority!]
              ["settles shell and Council Tasks" (fn [env _] (check-tasks! env))]
-             ["returns an extension Task through the session worker" (fn [env _] (check-extension-task! env))]
+             ["returns an extension Task through the session worker"
+              (fn [env _]
+                (binding [lifecycle/*rss-limit-bytes* 0] (check-extension-task! env)))]
              ["resolves MCP tools and prompts by their admitted aliases" (fn [env _] (check-mcp! env))]]]
       (it name
           (let [dir (.toFile (Files/createTempDirectory "vis-package-sdk-" (make-array FileAttribute 0)))
