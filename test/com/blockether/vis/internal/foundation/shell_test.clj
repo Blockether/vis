@@ -87,6 +87,23 @@
 
 (def ^:private shell* @#'shell/shell-dispatch)
 
+(defdescribe shell-powershell-argv-test
+  (it "runs a Windows command as an encoded PowerShell script that keeps the exit code"
+    (with-redefs [util/shell-verb "powershell"
+                  shell/pwsh-executable (constantly "C:\\Program Files\\PowerShell\\7\\pwsh.exe")]
+      (let [argv (#'shell/shell-argv "Get-ChildItem | Select-Object -First 3")
+            script (String. (.decode (java.util.Base64/getDecoder) ^String (last argv))
+                            java.nio.charset.StandardCharsets/UTF_16LE)]
+        (expect (= ["C:\\Program Files\\PowerShell\\7\\pwsh.exe" "-NoLogo" "-NoProfile" "-NonInteractive"
+                    "-OutputFormat" "Text" "-EncodedCommand"]
+                   (butlast argv)))
+        (expect (str/includes? script "\nGet-ChildItem | Select-Object -First 3\n"))
+        (expect (str/includes? script "Set-Location VIS:\\"))
+        (expect (str/includes? script "if ($LASTEXITCODE) { exit $LASTEXITCODE }")))))
+  (it "runs other hosts in bash"
+    (with-redefs [util/shell-verb "bash"]
+      (expect (= ["bash" "--noprofile" "--norc" "-lc" "ls"] (#'shell/shell-argv "ls"))))))
+
 (defdescribe shell-call-validation-test
   (it "rejects invalid options before preparing a shell"
       (let [effects (atom [])

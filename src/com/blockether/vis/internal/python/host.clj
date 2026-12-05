@@ -29,6 +29,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.task :as task]
+            [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel]))
 
 (def ^:dynamic *guest-thread?*
@@ -338,7 +339,7 @@
                             :label (if mcp? name (task-label binding-name args name))
                             :public-name (when mcp? name)
                             :origin *task-origin*
-                            :cancel-on-request? (= "bash" binding-name))
+                            :cancel-on-request? (= util/shell-verb binding-name))
                  #(binding [rt/*blocking-wall-park* nil
                             rt/*blocking-wall-hold* nil]
                     (if mcp?

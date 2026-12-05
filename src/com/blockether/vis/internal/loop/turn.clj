@@ -754,7 +754,7 @@
                           :count 1
                           :code block-code
                           :display-code cmd
-                          :display-language "bash"
+                          :display-language (if (= "powershell" util/shell-verb) "powershell" "bash")
                           :tag :user-bash})
                (catch Throwable t
                  (tel/log! {:level :warn
@@ -824,7 +824,7 @@
         (mapv #(assoc %
                  :tag :user-bash
                  :display-code cmd
-                 :display-language "bash")
+                 :display-language (if (= "powershell" util/shell-verb) "powershell" "bash"))
               (ctx-engine/blocks->forms [block] {:turn turn-pos :iter 1} nil))
 
         _output
@@ -835,7 +835,7 @@
                                   :count 1
                                   :code block-code
                                   :display-code cmd
-                                  :display-language "bash"
+                                  :display-language (if (= "powershell" util/shell-verb) "powershell" "bash")
                                   :tag :user-bash
                                   :error err
                                   :envelope (:envelope block)}

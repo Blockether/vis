@@ -40,6 +40,13 @@
   "A host without this device (AWS Lambda has no /dev/ptmx) gets plain pipes."
   "/dev/ptmx")
 
+(defn- pty-host?
+  "True when the host has a pseudo-terminal. Windows uses ConPTY: it gives the
+   console program Unicode output, which a pipe gets in the OEM code page."
+  []
+  (or (.startsWith (str (System/getProperty "os.name")) "Windows")
+      (.exists (java.io.File. ^String pty-device))))
+
 (defn spawn!
   "Spawn `command` under a real pseudo-terminal, or under plain pipes on a host
    without one. Options are `:dir`, a COMPLETE `:env`, `:cols`, `:rows`, and an
@@ -51,7 +58,7 @@
                              dir
                              policy
                              {:environment env
-                              :pty? (.exists (java.io.File. ^String pty-device))
+                              :pty? (pty-host?)
                               :merge-stderr? true
                               :columns cols
                               :rows rows})

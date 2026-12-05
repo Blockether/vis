@@ -1097,3 +1097,15 @@
         (expect (throws-with-msg? clojure.lang.ExceptionInfo #"host-only extension approval catalog"
                                   #(security-policy/extension-grant "example"
                                     {"path" receipt "mode" "read" "reason" "Read the receipt."} {}))))))
+
+(defdescribe windows-grants
+  (it "grants each existing directory once and drops a directory inside a grant"
+      (let [root (.toFile (Files/createTempDirectory "vis-grants" (make-array FileAttribute 0)))
+            outer (doto (io/file root "outer") .mkdirs)
+            inner (doto (io/file outer "inner") .mkdirs)
+            other (doto (io/file root "other") .mkdirs)
+            canonical #(.toPath (.getCanonicalFile ^java.io.File %))]
+        ;; The Windows jail refuses overlapping grants; the outer grant keeps its own access.
+        (expect (= [[(canonical other) true] [(canonical outer) false]]
+                   (pj/windows-grants {:read-write [(str inner) (str other) (str (io/file root "missing"))]
+                                       :read-only [(str outer) (str other)]}))))))

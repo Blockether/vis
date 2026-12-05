@@ -546,13 +546,51 @@
           (.remove checkpoints (.next (.iterator (.keySet checkpoints))))))
       (normalize-terminal-output (:text result)))))
 
-(defn- bash-command
-  "Bash executable to run commands with — bash on EVERY platform, so the model
-   writes one command dialect everywhere. Under WSL the JVM reports
-   `os.name=Linux`, so this is WSL's own real `bash` (correct — we're a Linux
-   process there)."
-  []
-  "bash")
+(defn- powershell? [] (= "powershell" util/shell-verb))
+
+(defn- pwsh-executable
+  "PowerShell 7 in Program Files. The Windows jail starts a program from Program
+   Files without a copy. Windows PowerShell 5.1 does not start in the jail."
+  ^String []
+  (let [f (io/file (or (System/getenv "ProgramFiles") "C:\\Program Files") "PowerShell" "7" "pwsh.exe")]
+    (when-not (.isFile f)
+      (throw (ex-info (str "PowerShell 7 is not installed at " f
+                           ". Install it with `winget install Microsoft.PowerShell`.")
+                      {:type ::no-powershell :path (str f)})))
+    (str f)))
+
+(defn- pwsh-script
+  "The PowerShell script that runs `cmd`. The jail cannot list the ancestors of the
+   working directory, so PowerShell starts at the drive root; the `VIS:` drive maps
+   to the working directory instead. The exit code is the last nonzero native exit
+   code, else 1 when the last statement failed, else 0."
+  ^String [cmd]
+  (str "$__vis_utf8 = [System.Text.UTF8Encoding]::new($false)\n"
+       "try { [Console]::OutputEncoding = $__vis_utf8 } catch {\n"
+       "  $__vis_out = [System.IO.StreamWriter]::new([Console]::OpenStandardOutput(), $__vis_utf8)\n"
+       "  $__vis_out.AutoFlush = $true\n"
+       "  [Console]::SetOut($__vis_out)\n"
+       "}\n"
+       "$OutputEncoding = $__vis_utf8\n"
+       "$ProgressPreference = 'SilentlyContinue'\n"
+       "$PSStyle.OutputRendering = 'PlainText'\n"
+       "$null = New-PSDrive -Name VIS -PSProvider FileSystem -Root ([Environment]::CurrentDirectory) -Scope Global\n"
+       "Set-Location VIS:\\\n"
+       "$global:LASTEXITCODE = 0\n"
+       cmd
+       "\n$__vis_ok = $?\n"
+       "if ($LASTEXITCODE) { exit $LASTEXITCODE }\n"
+       "if (-not $__vis_ok) { exit 1 }\n"))
+
+(defn- shell-argv
+  "The argv that runs `cmd`: `bash --noprofile --norc -lc`, or PowerShell 7 with an
+   encoded script on native Windows, so no command-line quoting can change it."
+  [cmd]
+  (if (powershell?)
+    [(pwsh-executable) "-NoLogo" "-NoProfile" "-NonInteractive" "-OutputFormat" "Text" "-EncodedCommand"
+     (.encodeToString (java.util.Base64/getEncoder)
+                      (.getBytes (pwsh-script (str cmd)) java.nio.charset.StandardCharsets/UTF_16LE))]
+    ["bash" "--noprofile" "--norc" "-lc" (str cmd)]))
 
 (defn- jail-policy
   "Resolve the per-session jail policy carried by `env`.
@@ -679,7 +717,7 @@
   (try (let [args
              (if (sequential? cmd)
                (mapv str cmd)
-               [(bash-command) "--noprofile" "--norc" "-lc" (str cmd)])
+               (shell-argv cmd))
 
              ^Process p
              (spawn-retrying-fds #(process-jail/spawn! args
@@ -729,7 +767,7 @@
   (try (assoc (spawn-retrying-fds
                 #(pty/spawn! {:command (if-let [bash (::confined-bash policy)]
                                          [bash "--noprofile" "--norc" "-c" (str cmd)]
-                                         [(bash-command) "--noprofile" "--norc" "-lc" (str cmd)])
+                                         (shell-argv cmd))
                               :dir (.getPath dir)
                               :env (process-jail/process-environment policy pty-child-env)
                               :policy policy
@@ -1812,7 +1850,9 @@
           sink (if (bg-id-taken? session id (when (:proc (bg-entry session id)) (bg-entry session id)))
                  (shell-log/open! session id generation)
                  (shell-log/open! session id))
-          p (try (pty-spawn! (if stdin-tty? script (str "exec 0</dev/null; " script)) dir policy)
+          p (try (pty-spawn! (if (or stdin-tty? (powershell?)) script (str "exec 0</dev/null; " script))
+                             dir
+                             policy)
                  (catch Throwable t (shell-log/close! sink) (throw t)))
           t0 (util/now-ms)
           timeout (get opts "timeout")
@@ -3001,14 +3041,14 @@
   (extension/symbol
     #'shell
     {:activity (presenter/for-tool :bash)
-     :symbol 'bash
+     :symbol (symbol util/shell-verb)
      ;; A process starts from PYTHON, which can retain the returned handle. Every
      ;; later operation (`wait`, `logs`, `type`, `cancel`) is a method on that handle.
      ;; `apropos('bash')` / `doc('bash')` are how the capability is found.
-     :name "bash"
+     :name util/shell-verb
      :result
      (str
-       "`sh = await bash(cmd)` gives the process handle at once. `sh = await bash(cmd, wait=60)` "
+       "`sh = await " util/shell-verb "(cmd)` gives the process handle at once. `sh = await " util/shell-verb "(cmd, wait=60)` "
        "waits up to 60 seconds for the exit, then gives the handle; the process continues after the "
        "limit. The fields of `sh` show the state at that time. "
        "`sh.exit` is the exit code: `None` while the program runs, and a nonzero code is data. "
@@ -3023,15 +3063,21 @@
        "`finished_at` epoch ms; `duration_ms`, `uptime_ms`, `cpu_ms`, `cpu_percent`, `rss_bytes`.")
      :description
      (str
-       "`sh = await bash(command, cwd=dir, env={...}, wait=seconds)` starts one `bash -lc` command "
-       "under a terminal. Without `wait` it does not wait. A handle is not awaitable: "
+       "`sh = await " util/shell-verb "(command, cwd=dir, env={...}, wait=seconds)` starts one "
+       (if (powershell?)
+         (str "PowerShell 7 command in the Windows jail; write PowerShell, not bash. The location is "
+              "the drive `VIS:`, which maps to the working directory. The jail has no network. ")
+         "`bash -lc` command under a terminal. ")
+       "Without `wait` it does not wait. A handle is not awaitable: "
        "`wait(sh, timeout=60)` waits up to a limit and does not cancel; then read `sh.exit` and "
        "`sh.out`. `sh.snapshot()` gives the current state. `sh.logs(-50)` reads the last 50 lines and "
        "`sh.logs(0, lines=10)` the first ten. Use `next(page)` to continue or `page.all()` to read the window as text. Read the log again for new output: "
        "do not rerun the command. `sh.cancel()` stops the process; `timeout=seconds` stops it at that "
        "limit. `stdin=\"tty\"` lets the program read `sh.type(text)`. "
-       "`await bash(op=\"attach\", id=alias)` gets a live handle again.\n\n"
-       "Keep the command output and trim it in Python, not with `| head`, `| grep` or `2>/dev/null`. "
+       "`await " util/shell-verb "(op=\"attach\", id=alias)` gets a live handle again.\n\n"
+       (if (powershell?)
+         "Keep the command output and trim it in Python, not with `Select-Object -First` or `2>$null`. "
+         "Keep the command output and trim it in Python, not with `| head`, `| grep` or `2>/dev/null`. ")
        "For a secret in `env`, use a source map with a `keychain`, `env`, `dotenv` or `command` key; "
        "a literal stays in the transcript, and `None` unsets a variable.")
      :params [{:name "id" :note "the live process alias"} {:name "cwd"}
@@ -3115,13 +3161,13 @@
   [env]
   (when (shell-enabled? env)
     (runtime/session-guide env "shell"
-      (str "## Bash\n"
-           "`sh = await bash(cmd, wait=60)` waits up to 60 seconds and gives the handle; without `wait` it "
+      (str (if (powershell?) "## PowerShell\n" "## Bash\n")
+           "`sh = await " util/shell-verb "(cmd, wait=60)` waits up to 60 seconds and gives the handle; without `wait` it "
            "returns at once. A process that still runs has `sh.exit` None: read `sh.logs(-50)`, wait again "
            "with `wait(sh, timeout=60)`, or stop it with `sh.cancel()`. Print `sh.exit` and the part of "
-           "`sh.out` that you need. See `doc('bash')`. Use Python for file and data work. "
+           "`sh.out` that you need. See `doc('" util/shell-verb "')`. Use Python for file and data work. "
            "When the task is done, stop each process that you started and do not need with `sh.cancel()`.")
-      (str "## Bash\n"
+      (str (if (powershell?) "## PowerShell\n" "## Bash\n")
            "Use a bounded wait, read the output you need, and stop each process that you no longer need."))))
 
 (defn shell-attach-command
@@ -3164,11 +3210,11 @@
       :cmd/run-fn #'shell-attach-command}]}])
 
 (toggles/register-toggle! {:id "bash"
-                           :label "Bash commands"
+                           :label (if (powershell?) "PowerShell commands" "Bash commands")
                            ;; The full pty-handle, jail, and extension-boundary contract lives in this
                            ;; namespace's docstring; the settings row stays one line.
                            :description
-                           "Expose the Python `bash` verb. Model commands run inside the OS jail."
+                           (str "Expose the Python `" util/shell-verb "` verb. Model commands run inside the OS jail.")
                            :default true
                            :scopes ["global" "project" "group" "session"]
                            :owner :vis

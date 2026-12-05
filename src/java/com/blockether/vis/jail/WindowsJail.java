@@ -65,7 +65,10 @@ public final class WindowsJail implements AutoCloseable {
       "visjail_windows_seal", FunctionDescriptor.of(ValueLayout.JAVA_INT,
           ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
       "visjail_windows_destroy", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-      "visjail_windows_pid", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+      "visjail_windows_pid", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+      "visjail_windows_grant", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+          ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+          ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
   private static Map<String, MethodHandle> handles;
   private static SecureRandom directoryRandom;
 
@@ -215,9 +218,36 @@ public final class WindowsJail implements AutoCloseable {
   }
 
   /**
+   * Let the child read, or also write, an existing host directory and everything
+   * under it. The library refuses a drive root, the Windows directory, a reparse
+   * point and a directory that overlaps the jail or another grant. Call before
+   * the first spawn; close takes the grant back.
+   *
+   * @param directory absolute existing host directory
+   * @param write true to also let the child write and delete in it
+   */
+  public synchronized void grant(Path directory, boolean write) {
+    requireOpen();
+    if (sealed) throw new IllegalStateException("Host directory grants are sealed after the first spawn");
+    Objects.requireNonNull(directory, "directory");
+    if (!directory.isAbsolute()) throw new IllegalArgumentException("Windows jail grant must be an absolute path");
+    requireString(directory.toString(), "grant directory");
+    MethodHandle grant = handles().get("visjail_windows_grant");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment error = arena.allocate(ERROR_CAPACITY);
+      int status = (int) grant.invokeExact(context, arena.allocateFrom(directory.toString()),
+          write ? 1 : 0, error, ERROR_CAPACITY);
+      if (status != 0) throw nativeFailure("grant", status, error);
+    } catch (Throwable exception) {
+      throw invocationFailure("grant", exception);
+    }
+  }
+
+  /**
    * Launch a confined process. The executable must be an absolute path inside
-   * app or Windows System32; no PATH search is performed. The working directory
-   * is relative to work (null or empty means its root) and must already exist.
+   * app, Windows System32 or Program Files; no PATH search is performed. The
+   * working directory is relative to work (null or empty means its root), or an
+   * absolute path at or below a grant, and must already exist.
    * Environment entries replace, rather than extend, the host environment.
    * TEMP/TMP/LOCALAPPDATA use private per-profile subdirectories beneath
    * {@link #temporaryDirectory()}; SystemRoot uses the OS-derived Windows
@@ -233,7 +263,7 @@ public final class WindowsJail implements AutoCloseable {
    * @return a Process with a real Windows PID and managed native stream handles
    */
   public synchronized JailedProcess spawn(List<String> command, Map<String, String> environment,
-      String relativeWorkingDirectory, boolean pty, boolean mergeError, int rows, int columns) {
+      String workingDirectory, boolean pty, boolean mergeError, int rows, int columns) {
     requireOpen();
     if (command == null || command.isEmpty()) throw new IllegalArgumentException("command must not be empty");
     for (String argument : command) requireString(argument, "command argument");
@@ -243,7 +273,9 @@ public final class WindowsJail implements AutoCloseable {
     if (pty && (rows <= 0 || columns <= 0 || rows > Short.MAX_VALUE || columns > Short.MAX_VALUE)) {
       throw new IllegalArgumentException("ConPTY rows and columns must be between 1 and 32767");
     }
-    Path cwd = relativePath(workDirectory(), relativeWorkingDirectory, true);
+    Path cwd = workingDirectory != null && Path.of(workingDirectory).isAbsolute()
+        ? Path.of(workingDirectory)
+        : relativePath(workDirectory(), workingDirectory, true);
     Map<String, String> env = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     if (environment != null) {
       for (Map.Entry<String, String> entry : environment.entrySet()) {
