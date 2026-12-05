@@ -5,9 +5,10 @@
    literal with pure JVM code. The live sandbox `session` dict is built from the
    same boundary projection, and `render-ctx-delta` emits executable updates."
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.context.engine :as eng]
-            [com.blockether.vis.internal.python.env :as env]))
+            [com.blockether.vis.internal.extension.core :as extension]))
 
 ;; Knobs
 
@@ -15,12 +16,11 @@
 ;; workspace/env/access/routing/symbols, and utilization. Tool outputs return to
 ;; the model as provider tool results, which the loop renders, not here.
 
-;; The single value printer
-;;
-;; `env/ctx->python-str` is a pure JVM serializer for the bounded data boundary:
-;; deterministic Python literals, insertion order, and no Python session/GIL.
-;; `env/bind-ctx!` converts the SAME projected map into the live session dict, so
-;; rendering cannot stall an eval and never allocates a process-global printer.
+(defn- literal-line [value]
+  (or (maintenance/invoke-if-installed! :literal-line value) (wire/json-str value)))
+
+(defn- literal [value]
+  (or (maintenance/invoke-if-installed! :literal value) (wire/json-str value)))
 
 ;; Top-level
 
@@ -128,11 +128,6 @@
       (get-in m ["env" "host" "clock"])
       (update-in ["env" "host"] dissoc "clock"))))
 
-(def SESSION_CONTEXT_HEADER
-  "Opening line of every rendered session context block. The block names one
-   session and workspace, so prompt-cache placement keeps it after the shared anchor."
-  "```python\n# Your live session context (read-only — never reassign `session`).\n")
-
 (def ^:private bb-session-context-header
   "Read-only snapshot of `vis/session`:\n```json\n")
 
@@ -140,7 +135,8 @@
   "True when `s` is a rendered session context block."
   [s]
   (and (string? s)
-       (or (str/starts-with? s SESSION_CONTEXT_HEADER)
+       (or (when-let [header (maintenance/invoke-if-installed! :context-header)]
+              (str/starts-with? s header))
            (str/starts-with? s bb-session-context-header)
            (str/starts-with? s "```clojure\n;; Snapshot of `vis/session`. It is read-only.\n"))))
 
@@ -152,21 +148,21 @@
   (str "{\n"
        (str/join ",\n"
                  (map (fn [[k v]]
-                        (str " " (env/ctx->python-line k) ": " (env/ctx->python-line v)))
+                        (str " " (literal-line k) ": " (literal-line v)))
                       m))
        "\n}"))
 
 (defn render-ctx-map
   "Render the standing session snapshot for the provider."
   ([m] (render-ctx-map m false))
-  ([m babashka?]
+  ([m json?]
    (when (seq m)
-     (if babashka?
-       (str bb-session-context-header (wire/json-str m) "\n```")
-       (str SESSION_CONTEXT_HEADER
+     (if-let [header (when-not json? (maintenance/invoke-if-installed! :context-header))]
+       (str header
             "# Changes arrive as later `session[...] = …` / `del session[...]` lines.\n"
             "session = " (session-literal m)
-            "\n" "```")))))
+            "\n" "```")
+       (str bb-session-context-header (wire/json-str m) "\n```")))))
 
 (defn render-ctx-static
   "Render the standing session snapshot embedded once in the system prompt."
@@ -260,20 +256,20 @@
         (get-in baseline ["agent" "task_entry_id"])]
 
     {:text (str "session[\"turn\"] = "
-                (env/ctx->python-line turn)
+                (literal-line turn)
                 (when utilization
-                  (str "\nsession[\"utilization\"] = " (env/ctx->python-line utilization)))
+                  (str "\nsession[\"utilization\"] = " (literal-line utilization)))
                 (cond goal-status (str "\nsession[\"goal_status\"] = "
-                                       (env/ctx->python-line goal-status))
+                                       (literal-line goal-status))
                       (contains? baseline "goal_status") "\ndel session[\"goal_status\"]")
                 (cond goal-objective (str "\nsession[\"goal_objective\"] = "
-                                          (env/ctx->python-line goal-objective))
+                                          (literal-line goal-objective))
                       (contains? baseline "goal_objective") "\ndel session[\"goal_objective\"]")
                 (when (not= task-entry-id old-task-entry-id)
                   (if task-entry-id
                     (str "\nsession[\"agent\"][\"task_entry_id\"] = " task-entry-id)
                     "\ndel session[\"agent\"][\"task_entry_id\"]"))
-                (cond apps (str "\nsession[\"apps\"] = " (env/ctx->python-line apps))
+                (cond apps (str "\nsession[\"apps\"] = " (literal-line apps))
                       (contains? baseline "apps") "\ndel session[\"apps\"]"))
      :baseline (cond-> baseline
                  (not= task-entry-id old-task-entry-id)
@@ -325,9 +321,9 @@
                       (= pv cv) nil
                       (and (map? pv) (map? cv)) (ctx-delta-ops (conj path k) pv cv)
                       :else [(str "session" (ctx-path-str (conj path k))
-                                  " = " (env/ctx->python-line cv))])))
+                                  " = " (literal-line cv))])))
             (distinct (concat (keys prev) (keys cur))))
-    (when (not= prev cur) [(str "session" (ctx-path-str path) " = " (env/ctx->python-line cur))])))
+    (when (not= prev cur) [(str "session" (ctx-path-str path) " = " (literal-line cur))])))
 
 (defn render-ctx-delta
   "Structural Python delta of the standing ctx between the previously-sent map
@@ -355,7 +351,7 @@
   [{:keys [ctx warnings] :as block} block-map old-keys]
   (let [cur (ctx-delta-map block)]
     {:text (str "session[\"turn\"] = "
-                (env/ctx->python-line (get (eng/session-view ctx warnings) "session_turn"))
+                (literal-line (get (eng/session-view ctx warnings) "session_turn"))
                 (some->> (if block-map (render-ctx-delta block-map cur) (restate-ctx old-keys cur))
                          (str "\n")))
      :baseline cur}))
@@ -372,14 +368,14 @@
   "Fold an op-keyword index map (`{:shell/run v, …}` — e.g. the tag
    registry) to the sandbox call names the model writes (`{\"shell\"
    v, …}`), with the SAME fold the globals bind under
-   (`env/sym->py-name`). Memoized on snapshot identity — the ONE fold
+   (`extension/sdk-tool-name`). Memoized on snapshot identity — the ONE fold
    site for head-keyed lookups (`classify-form-tag`'s tag resolver in
    loop)."
   [index]
   (or (get @op-index-fold-cache index)
       (let [folded (into {}
                          (map (fn [[op v]]
-                                [(env/sym->py-name (symbol op)) v]))
+                                [(extension/sdk-tool-name (symbol op)) v]))
                          index)]
         (swap! op-index-fold-cache (fn [m]
                                      (assoc (if (> (count m) 8) {} m) index folded)))
@@ -402,5 +398,5 @@
   ;; a Python string literal would escape `\n`/`\t` and collapse it to one line.
   ;; Structured values (maps/vectors) stay canonical Python literals.
   (cond (string? v) v
-        (map? v) (env/ctx->python-str (dissoc v "op"))
-        :else (env/ctx->python-str v)))
+        (map? v) (literal (dissoc v "op"))
+        :else (literal v)))

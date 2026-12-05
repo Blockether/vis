@@ -88,8 +88,8 @@
       (eval-block! [this environment source options]
         (runtime/run-direct-block! this environment source options))
       (cancel! [_ context stop-awaited?] (env/interrupt-guest! context stop-awaited?))
-      (check-source [_ environment source]
-        (exec/literal-code-block-error (env/python-context environment) source))
+      (check-source [this environment source]
+        (exec/literal-code-block-error (runtime/direct-context this environment true) source))
       (format-source [_ source] (fmt/format-source source))
       (snapshot [_] env/snapshot-format)
       (capture [_ context] (checkpoint/capture-snapshot context nil))
@@ -98,8 +98,12 @@
       (prompt-section [_ _ extensions] (surface/sandbox-section extensions))
       (provider-tool [_] (surface/provider-tool))
     runtime/DirectBlockExecution
-      (detach-direct-guest! [_ environment]
-        (exec/retire-python-context-once! (env/python-context-if-built environment)
+      (direct-context [_ environment build?]
+        ((if build? env/python-context env/python-context-if-built) environment))
+      (unowned-direct-bindings [_ context symbols] (env/unowned-bindings context symbols))
+      (direct-retired-error [_ environment] (env/retired-context-error environment))
+      (detach-direct-guest! [this environment]
+        (exec/retire-python-context-once! (runtime/direct-context this environment false)
                                          environment :environment-detached nil))
       (prepare-direct-environment [this environment request]
         (prepare-environment this environment request))

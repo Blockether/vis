@@ -4,6 +4,7 @@
    Prepares the turn context and routing, dispatches slash, bang and normal
    turns, and finalizes the turn result. `turn!` is the entry point."
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.anomaly.core :as anomaly]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.content :as content-contract]
@@ -29,7 +30,6 @@
             [com.blockether.vis.internal.loop.transcript :as transcript]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.provider.service :as providers]
-            [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -731,10 +731,7 @@
         (when (= kind :run) (shell/foreground-timeout-secs))
 
         block-code
-        (let [command (env/ctx->python-line cmd)]
-          (if (= kind :bg)
-            (str "sh = await bash(" command ", id=" (env/ctx->python-line id) ")")
-            (str "sh = await bash(" command ", wait=" wait-secs ")")))
+        (or (maintenance/invoke-if-installed! :shell-source kind cmd id wait-secs) cmd)
 
         t0
         (util/now-ms)
@@ -1329,7 +1326,7 @@
           _ (doseq [[sym val] (or custom-bindings {})]
               (when val
                 (runtime/bind-data! (runtime/adapter env)
-                                    (if (runtime/direct-block? env) (env/python-context env) (runtime/context env))
+                                    (runtime/context env)
                                     sym val)))
           ;; Workspace pin lives on the env itself (set in create-environment).
           ;; Opts may carry namespaced `:workspace/*` overrides for unusual

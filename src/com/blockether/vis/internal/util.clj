@@ -647,3 +647,19 @@
   [root text]
   (let [stem (first (str/split (str text) #"\*" 2))]
     (or (str/starts-with? stem root) (and (not= stem (str text)) (str/starts-with? root stem)))))
+
+(defn normalize-argument-key
+  "Normalize model argument keys. A key spelled
+   `\":target\"` is still a STRING (the model drifting into colon
+   spelling while reading keyword-heavy source), so strip the single leading
+   colon when an identifier char follows and the call just works — no
+   lecture, no failure. Data keys are untouched: line numbers start with a
+   digit, paths with a letter or `/`, neither with `:`. Produces
+   strings, never keywords."
+  ^String [^String s]
+  (if (and (> (count s) 1)
+           (= \: (.charAt s 0))
+           (let [c (.charAt s 1)]
+             (or (Character/isLetter c) (= \_ c))))
+    (subs s 1)
+    s))

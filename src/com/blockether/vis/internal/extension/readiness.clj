@@ -1,9 +1,13 @@
-(ns com.blockether.vis.internal.python.readiness
+(ns com.blockether.vis.internal.extension.readiness
   "What a turn waits for before its first iteration: the extensions of its scopes (#498).
    `loop/send!` binds one cell for each turn. The extension load marks the cell while the
    turn waits for another load or prepares a package. The gateway reads the cell to show the wait.")
 
 (set! *warn-on-reflection* true)
+
+(def ^:dynamic *interruptible-load-thread*
+  "The turn thread whose load wait an interrupt can stop. Other threads keep waiting."
+  nil)
 
 (def ^:dynamic *cell*
   "The readiness cell of the turn on this thread: an atom of nil or

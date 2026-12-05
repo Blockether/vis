@@ -4,6 +4,7 @@
             [com.blockether.vis.compat.legacy-display :as legacy-display]
             [com.blockether.vis.internal.channel.form :as form]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as extensions]
             [com.blockether.vis.internal.python.host :as host]
@@ -17,13 +18,22 @@
   []
   (form/install-legacy-source-formatter! #'legacy-display/format-source)
   (mcp/install-reserved-server-names! guest-names/words)
-  (maintenance/install! {:evals #'extensions/evals-call
-                         :load-catalog #'extensions/ensure-python-extensions-loaded!
-                         :loaded #'extensions/loaded-python-extensions
-                         :load-failures #'extensions/load-failures
-                         :legacy-entry #'extensions/legacy-entry
-                         :legacy-runtime? #'environment/legacy-catalog?
-                         :reload #'extensions/reload-python-extensions!}))
+  (extensions/add-change-listener! ::environment/reseat-legacy-extensions
+    #'environment/reseat-legacy-extensions!)
+  (maintenance/install!
+    (merge (env/compatibility-services)
+           {:evals #'extensions/evals-call
+            :load-catalog #'extensions/ensure-python-extensions-loaded!
+            :loaded #'extensions/loaded-python-extensions
+            :load-failures #'extensions/load-failures
+            :legacy-entry #'extensions/legacy-entry
+            :catalog-prompt? (fn [ext]
+                               (some #{(-> #'extensions/legacy-entry meta :ns ns-name)}
+                                     (extension/ext-source-nses ext)))
+            :prepare-project #'extensions/prepare-project!
+            :project-ready? #'extensions/project-ready?
+            :drives-owned-view? #'extensions/drives-owned-view?
+            :reload #'extensions/reload-python-extensions!})))
 
 (defn install!
   "Bind maintenance services and connect the compiled extension callbacks."

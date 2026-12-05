@@ -81,7 +81,7 @@
             [com.blockether.vis.internal.python.worker :as pyext]
             [com.blockether.vis.internal.python.worker-peer :as worker-peer]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
-            [com.blockether.vis.internal.python.readiness :as readiness]
+            [com.blockether.vis.internal.extension.readiness :as readiness]
             [taoensso.telemere :as tel])
   (:import [java.io File]
            [java.nio.file Files]
@@ -2808,10 +2808,6 @@
   "True while this thread prepares a project that no session waits for."
   false)
 
-(def ^:dynamic *interruptible-load-thread*
-  "The turn thread whose load wait an interrupt can stop. Other threads keep waiting."
-  nil)
-
 (defonce ^:private load-holder
   ;; Nil, or the load that holds the load lock now, with the phase that it runs (#493).
   (atom nil))
@@ -4344,7 +4340,7 @@ __import__('vis_sdk').load()
   []
   (let [requested (System/nanoTime)
         interruptible? (and (not *background-load?*)
-                            (identical? *interruptible-load-thread* (Thread/currentThread)))]
+                            (identical? readiness/*interruptible-load-thread* (Thread/currentThread)))]
     (loop [interrupted? false]
       (let [outcome (try (.tryLock ensure-load-lock (long load-lock-report-ms) TimeUnit/MILLISECONDS)
                          (catch InterruptedException e
@@ -4575,7 +4571,7 @@ __import__('vis_sdk').load()
 (defn- interruptible-load?
   []
   (and (not *background-load?*)
-       (identical? *interruptible-load-thread* (Thread/currentThread))))
+       (identical? readiness/*interruptible-load-thread* (Thread/currentThread))))
 
 (defn- await-scope-flight!
   "Wait without cancelling the job that other turns may need."
@@ -4692,7 +4688,7 @@ __import__('vis_sdk').load()
               flight {:result (promise) :progress (atom {:stage :preparing})}]
           (swap! scope-flights assoc project-root flight)
           (future
-            (let [answer (binding [*interruptible-load-thread* nil
+            (let [answer (binding [readiness/*interruptible-load-thread* nil
                                    readiness/*cell* nil
                                    *package-context* nil
                                    *package-worker* (when (:sync-projects? scope)

@@ -2,6 +2,7 @@
   "Read a session view, a single session descriptor, or a page of sessions.
    These reads are available to the sandbox only when introspection is on."
   (:require [charred.api :as json]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.paths :as paths]
@@ -202,11 +203,10 @@
 
 (defn- schema-rejected-type? [value] (contains? schema-rejected-type-strings value))
 
-(defn- retired-python-error?
+(defn- retired-error-classification
   [error]
-  (contains? #{":com.blockether.vis.internal.python.env/context-retired"
-               "com.blockether.vis.internal.python.env/context-retired"}
-             (str (or (:type error) (get-in error [:data :type])))))
+  (when (maintenance/invoke-if-installed! :retired-type? (or (:type error) (get-in error [:data :type])))
+    (maintenance/invoke-if-installed! :retired-classification)))
 
 (defn- persisted-provider-error
   "A provider error read back from `iteration.llm_error` JSON, with the few
@@ -234,7 +234,7 @@
   [iteration]
   (when-let [error (:error iteration)]
     (let [error-map (if (map? error) error (or (parse-json-map error) {:message (str error)}))
-          runtime? (retired-python-error? error-map)
+          runtime-classification (retired-error-classification error-map)
           data (:data error-map)
           ;; `:type` / `:reason` are JSON string values carried straight
           ;; into the failure map, which crosses the strings-only
@@ -247,14 +247,13 @@
           actual (llm-label (:llm-actual-provider iteration) (:llm-actual-model iteration))
           selected (llm-label (:llm-selected-provider iteration) (:llm-selected-model iteration))]
 
-      (cond-> {:source (if runtime? :runtime :provider)
+      (cond-> {:source (if runtime-classification :runtime :provider)
                :iteration-id (:id iteration)
                :iteration (:position iteration)
                :status (:status iteration)
                :message (or (:message error-map) (str error))
-               :classification (cond runtime? :python-environment-retired
-                                     (schema-rejected-type? type) :provider-schema-rejected
-                                     :else :provider-error)}
+               :classification (or runtime-classification
+                                   (if (schema-rejected-type? type) :provider-schema-rejected :provider-error))}
         type
         (assoc :type type)
 
@@ -283,7 +282,7 @@
         (some? (:llm-fallback? iteration))
         (assoc :fallback? (:llm-fallback? iteration))
 
-        (not runtime?)
+        (not runtime-classification)
         (assoc :explanation (perr/provider-error-explanation (persisted-provider-error error-map)))
 
         (:received-type data)
@@ -336,42 +335,42 @@
 (defn- classify-expression-failure
   [error]
   (let [lower-message (str/lower-case (or (error-text error) ""))]
-    (cond (retired-python-error? error) :python-environment-retired
-          (cancellation-failure? lower-message) :turn-cancelled
+    (or (retired-error-classification error)
+        (if (cancellation-failure? lower-message) :turn-cancelled
           ;; Changed lines are their own loop: the refusal names the current version and
           ;; a window to read. But an overlap and an unusable edit shape refuse under the
           ;; SAME head, and re-read advice sends those back with the very text that was
           ;; refused, so the cause line decides — never the head alone.
-          :else (or (patch-refusal-classification lower-message) :code-execution-error))))
+          (or (patch-refusal-classification lower-message) :code-execution-error)))))
 
 (defn- advice-for-classification
   [classification]
-  (case classification
-    :python-environment-retired
-    "The local Python environment was retired, not the model provider. Check operations already started before continuing in a new turn with a fresh Python environment; do not blindly replay side effects."
+  (if (= classification (maintenance/invoke-if-installed! :retired-classification))
+    "The local runtime was retired, not the model provider. Check operations already started before continuing in a new turn; do not replay operations blindly."
+    (case classification
 
-    :provider-schema-rejected
-    "Provider returned prose/string instead of the iteration map. Skip the SQLite trip - the raw preview is already here. Continue after the built-in schema retry, or switch model when this repeats."
+      :provider-schema-rejected
+      "Provider returned prose/string instead of the iteration map. Skip the SQLite trip - the raw preview is already here. Continue after the built-in schema retry, or switch model when this repeats."
 
-    :patch-overlapping-edits
-    "Two edits in the batch cover the same line, so the whole batch was refused. Merge them into ONE edit spanning both ranges instead of sending the same pair again."
+      :patch-overlapping-edits
+      "Two edits in the batch cover the same line, so the whole batch was refused. Merge them into ONE edit spanning both ranges instead of sending the same pair again."
 
-    :patch-invalid-edit
-    "The edit shape is unusable as written: each edit is {\"old\": exact_text, \"new\": text} or {\"from\": 12, \"to\": 14, \"new\": text}, and a line edit uses line numbers of the version that the cat/grep header showed, inside the file and `from` before `to`. The cause line names the failing edit — fix that one and re-send."
+      :patch-invalid-edit
+      "The edit shape is unusable as written: each edit is {\"old\": exact_text, \"new\": text} or {\"from\": 12, \"to\": 14, \"new\": text}, and a line edit uses line numbers of the version that the cat/grep header showed, inside the file and `from` before `to`. The cause line names the failing edit — fix that one and re-send."
 
-    :patch-lines-changed
-    "The lines of this edit changed after the read that showed them, so the whole batch was refused. Read only the `cat` window the refusal names, then send the edit again with the current version it gives. Edits elsewhere in the file move on their own."
+      :patch-lines-changed
+      "The lines of this edit changed after the read that showed them, so the whole batch was refused. Read only the `cat` window the refusal names, then send the edit again with the current version it gives. Edits elsewhere in the file move on their own."
 
-    :patch-lines-not-shown
-    "No cat, grep or patch result of this version showed these lines, so their numbers can come from another read. If the refusal shows the lines, check them and send the edit again with the version it gives. Else send the edit with the version of the read that showed the lines, or read the `cat` window that the refusal names."
+      :patch-lines-not-shown
+      "No cat, grep or patch result of this version showed these lines, so their numbers can come from another read. If the refusal shows the lines, check them and send the edit again with the version it gives. Else send the edit with the version of the read that showed the lines, or read the `cat` window that the refusal names."
 
-    :patch-version-invalid
-    "The `version` argument is not a version this file showed. Pass the `@` value from the header of the last cat, grep or patch result for this file, or read the lines again to get the current version."
+      :patch-version-invalid
+      "The `version` argument is not a version this file showed. Pass the `@` value from the header of the last cat, grep or patch result for this file, or read the lines again to get the current version."
 
-    :turn-cancelled
-    "Not a code defect: the turn was cancelled and the interrupt surfaced on the frame that was running. Re-run the interrupted step if you still need it."
+      :turn-cancelled
+      "Not a code defect: the turn was cancelled and the interrupt surfaced on the frame that was running. Re-run the interrupted step if you still need it."
 
-    "Read :message, :code, and :iteration; fix the smallest failing form before issuing new searches."))
+      "Read :message, :code, and :iteration; fix the smallest failing form before issuing new searches.")))
 
 (defn- expression-failures-for-iteration
   "Curated failure entries for one iteration - one per errored FORM.
@@ -383,7 +382,7 @@
                   (let [code (or (:src form) (:code iteration))
                         classification (classify-expression-failure error)]
 
-                    {:source (if (= :python-environment-retired classification) :runtime :code)
+                    {:source (if (= (maintenance/invoke-if-installed! :retired-classification) classification) :runtime :code)
                      :iteration-id (:id iteration)
                      :iteration (:position iteration)
                      :tool (:vis/tool-name form)
@@ -933,7 +932,7 @@
         (false? (:success? form)) :error
         :else :done))
 
-(defn- python-execution-calls
+(defn- runtime-execution-calls
   [turn iteration]
   (->> (:forms iteration)
        (keep-indexed (fn [index form]
@@ -1134,7 +1133,7 @@
 (defn- usage-iteration
   [turn iteration]
   (let [calls
-        (python-execution-calls turn iteration)
+        (runtime-execution-calls turn iteration)
 
         outcomes
         (tool-outcomes calls)

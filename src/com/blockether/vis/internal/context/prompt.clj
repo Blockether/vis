@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.paths :as paths]
@@ -665,11 +666,10 @@
         (fn [ext audience]
           (let [k (extension/prompt-key (some-> audience
                                                 name))]
-            ;; Python extensions still supply host tools, but their free-form
-            ;; Python instructions do not describe the Babashka guest.
-            (when-let [f (when-not (and (runtime/babashka-session? environment)
-                                       (some #{'com.blockether.vis.internal.python.extensions}
-                                             (extension/ext-source-nses ext)))
+            ;; A legacy extension can publish tools without instructions for this guest.
+            (when-let [f (when-not (and (not (maintenance/invoke-if-installed! :legacy-runtime?
+                                              (runtime/session-runtime-id environment)))
+                                       (maintenance/invoke-if-installed! :catalog-prompt? ext))
                           (get ext k))]
               (try (let [result (call-extension-callback ext f environment)]
                      (when (util/non-blank-string? result)
@@ -723,7 +723,9 @@
 (defn- sandbox-shims-prompt-block
   ([active-extensions] (sandbox-shims-prompt-block nil active-extensions))
   ([environment active-extensions]
-   (prompt-block (if (runtime/python-session? environment) "sandbox-shims" "session-runtime")
+   (prompt-block (if (maintenance/invoke-if-installed! :legacy-runtime? (runtime/session-runtime-id environment))
+                   "sandbox-shims"
+                   "session-runtime")
                  (runtime/session-prompt-section environment active-extensions))))
 
 (defn- turn-system-context-block
@@ -863,7 +865,7 @@
    the progress-note rule, and `:session-context` is the rendered `session = {…}` block.
    A subagent variant is the prompt of a child that starts without a handoff."
   [environment {:keys [runtime-id audience interactive? session-context system-prompt]}]
-  (let [own-id (or (:runtime-id environment) runtime/python-id)
+  (let [own-id (runtime/session-runtime-id environment)
         runtime-id (or runtime-id own-id)
         environment (if (= runtime-id own-id)
                       environment

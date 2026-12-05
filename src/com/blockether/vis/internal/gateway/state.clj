@@ -14,6 +14,7 @@
    records, subscribers), nothing else."
   (:require
     [clojure.string :as str]
+    [com.blockether.vis.internal.runtime.maintenance :as maintenance]
     [com.blockether.svar.core :as svar]
     [com.blockether.vis.internal.config.core :as config]
     [com.blockether.vis.internal.config.toggles :as toggles]
@@ -53,10 +54,9 @@
     [com.blockether.vis.internal.provider.error :as provider-error]
     [com.blockether.vis.internal.provider.limits :as provider-limits]
     [com.blockether.vis.internal.provider.service :as providers]
-    [com.blockether.vis.internal.python.env :as python-env]
     [com.blockether.vis.internal.task :as task]
     [com.blockether.vis.internal.extension.services :as services]
-   [com.blockether.vis.internal.python.readiness :as readiness]
+   [com.blockether.vis.internal.extension.readiness :as readiness]
     [com.blockether.vis.internal.sandbox.jail :as process-jail]
     [com.blockether.vis.internal.sandbox.policy :as security-policy]
     [com.blockether.vis.internal.gateway.resources :as resources]
@@ -2390,7 +2390,7 @@
 ;; Chunk -> event translation (§8)
 
 (defn- error->wire-text
-  "LEAN client-facing text for a form error: the message (+ python line/col
+  "LEAN client-facing text for a form error: the message (+ source line/col
    when present, + the recovery hint when it isn't already in the message).
    Never the serialized error map — the raw map nests trace/host chains no
    user or client can act on."
@@ -8526,7 +8526,7 @@
 (defn- session->wire
   [{:keys [id channel title external-id workspace-id goal group-id origin runtime-id]}]
   (wire/canonical {:id (str id)
-                   :runtime_id (or runtime-id session-runtime/python-id)
+                   :runtime_id (or runtime-id (session-runtime/session-runtime-id nil))
                    :channel (name channel)
                    :title title
                    :goal goal
@@ -8811,7 +8811,7 @@
 
       (wire/canonical
         (cond-> {:id (str (:id session))
-                 :runtime_id (or (:runtime-id session) session-runtime/python-id)
+                 :runtime_id (or (:runtime-id session) (session-runtime/session-runtime-id nil))
                  :channel (some-> (:channel session)
                                   name)
                  :agent-name agent-name
@@ -9870,8 +9870,9 @@
                              project-id (persistance/db-set-session-project! tx fork-id project-id))
                        (when runtime-id (runtime-activation/check-session-pin! runtime-id runtime-artifact-digest))
                         (if (and (not (runtime-activation/package-pin runtime-artifact-digest))
-                                 (or (nil? runtime-id) (= runtime-id session-runtime/python-id)))
-                         (python-env/fork-session-defs! sid fork-id remap whole?)
+                                 (maintenance/invoke-if-installed! :legacy-runtime?
+                                    (session-runtime/session-runtime-id {:runtime-id runtime-id})))
+                         (maintenance/invoke! :fork-legacy-state sid fork-id remap whole?)
                          (let [binding (runtime-activation/session-binding! runtime-id runtime-artifact-digest)
                                format (session-runtime/snapshot (:adapter binding))]
                            (when (contains? format "format_id")
@@ -9942,7 +9943,7 @@
         (update tree :sessions
                 (fn [sessions]
                   (mapv (fn [{:keys [soul] :as entry}]
-                          (let [id (get soul :runtime_id session-runtime/python-id)
+                          (let [id (get soul :runtime_id (session-runtime/session-runtime-id nil))
                                 binding (runtime-activation/open-session-binding! id (:runtime_artifact_digest soul))]
                             (if-let [digest (runtime-activation/pin-session! binding)]
                               (assoc-in entry [:soul :runtime_artifact_digest] digest)
@@ -11254,11 +11255,11 @@
   (let [group (lp/update-session-group! gid opts)]
     (when (and group (:archived? opts))
       (doseq [sid (lp/session-group-session-ids gid)]
-        (python-env/prune-turn-states! (str sid) (constantly []) 0)))
+        (maintenance/invoke-if-installed! :prune-turn-states (str sid) (constantly []) 0)))
     (session-group-wire group)))
 
 (defn sweep-turn-states!
-  "Prune the turn states of each session ([[python-env/prune-turn-states!]]): all of
+  "Prune the turn states of each session: all of
    them for an archived session, else all but those of the newest turns. The gateway
    runs it at start, for sessions archived or grown while no gateway pruned them. A
    session with no row here is left alone, because a gateway can use another database:
@@ -11276,7 +11277,7 @@
                 (if-not row
                   total
                   (+ (long total)
-                     (long (or (python-env/prune-turn-states!
+                     (long (or (maintenance/invoke-if-installed! :prune-turn-states
                                  sid
                                  (if (or (:archived-at row)
                                          (contains? archived-groups
@@ -11285,10 +11286,10 @@
                                    (constantly [])
                                    #(mapv (comp str :id)
                                           (persistance/db-list-session-turns-meta db sid)))
-                                 python-env/turn-states-kept)
+                                 (or (maintenance/invoke-if-installed! :turn-states-kept) 0))
                                0))))))
             0
-            (python-env/turn-state-session-ids))))
+            (maintenance/invoke-if-installed! :turn-state-session-ids))))
 
 (defn delete-session-group!
   "Delete a group and DETACH its sessions: they stay in the project and go back
@@ -11483,7 +11484,7 @@
   (when (lp/by-id sid)
     (lp/set-archived! sid archived?)
     ;; An archived session runs no turn, so no fork needs its turn states.
-    (when archived? (python-env/prune-turn-states! (str sid) (constantly []) 0))
+    (when archived? (maintenance/invoke-if-installed! :prune-turn-states (str sid) (constantly []) 0))
     (soul sid)))
 
 (defn session-archived?

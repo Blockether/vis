@@ -46,7 +46,7 @@
     [com.blockether.vis.internal.foundation.shell :as shell]
     [com.blockether.vis.internal.extension.services :as services]
     [com.blockether.vis.internal.python.extensions :as pyx]
-    [com.blockether.vis.internal.python.readiness :as readiness]
+    [com.blockether.vis.internal.extension.readiness :as readiness]
     [com.blockether.vis.internal.python.host :as python-host]
     [com.blockether.vis.internal.util :as util]
     [com.blockether.vis.internal.python.runtime :as python-runtime]
@@ -10249,7 +10249,7 @@ ext.tool(peek)
             (expect (= true (deref entered 2000 ::timeout)))
             (let [waiter (future (deliver waiter-thread (Thread/currentThread))
                                  (binding [readiness/*cell* waiter-cell
-                                           pyx/*interruptible-load-thread* (Thread/currentThread)]
+                                           readiness/*interruptible-load-thread* (Thread/currentThread)]
                                    (try (pyx/ensure-python-extensions-loaded! {:global-only? true})
                                         (catch InterruptedException _ ::cancelled))))]
               (try (expect (await-readiness-stage owner-cell :preparing))

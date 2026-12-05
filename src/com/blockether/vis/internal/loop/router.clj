@@ -6,6 +6,7 @@
    by refreshing or rerouting, resolves the effective model and its context
    budget, and estimates request cost, including a provider's fast mode."
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
@@ -23,7 +24,6 @@
             [com.blockether.vis.internal.provider.limits :as provider-limits]
             [com.blockether.vis.internal.provider.oauth :as oauth]
             [com.blockether.vis.internal.provider.service :as providers]
-            [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.session.model :as session-model]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace]
@@ -576,14 +576,14 @@
   "Get or create the bound project's LLM router from its merged configuration."
   []
   (or (get @router-atom (router-key))
-      (let [;; Python providers own endpoint/model defaults needed by config itself.
+      (let [;; Extension providers own endpoint/model defaults needed by config itself.
             ;; The first router precedes the first session environment, so waiting
             ;; for create-environment to load extensions is already too late.
             _
             (do (package-catalog/sync-host-catalog! nil)
                 (when workspace/*workspace-root*
                   (package-catalog/sync-host-catalog! (workspace/cwd-root)))
-                (python-extensions/ensure-python-extensions-loaded!))
+                (maintenance/invoke-if-installed! :load-catalog))
 
             cfg
             (or (config/load-config false) {})

@@ -1,4 +1,4 @@
-{:total 7448
+{:total 7445
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -689,7 +689,7 @@
   "test/com/blockether/vis/internal/loop/sandbox_grant_epoch_test.clj" 6
   "test/com/blockether/vis/internal/loop/trajectory_test.clj" 1
   "test/com/blockether/vis/internal/loop_initialization_test.clj" 19
-  "test/com/blockether/vis/internal/loop_test.clj" 211
+  "test/com/blockether/vis/internal/loop_test.clj" 209
   "test/com/blockether/vis/internal/main_test.clj" 52
   "test/com/blockether/vis/internal/paths_test.clj" 7
   "test/com/blockether/vis/internal/persistance/codec_test.clj" 1
@@ -713,7 +713,7 @@
   "test/com/blockether/vis/internal/python/extension_reload_test.clj" 15
   "test/com/blockether/vis/internal/python/extension_tools_test.clj" 5
   "test/com/blockether/vis/internal/python/extensions_invariant_test.clj" 6
-  "test/com/blockether/vis/internal/python/extensions_test.clj" 674
+  "test/com/blockether/vis/internal/python/extensions_test.clj" 673
   "test/com/blockether/vis/internal/python/format_test.clj" 1
   "test/com/blockether/vis/internal/python/host_test.clj" 58
   "test/com/blockether/vis/internal/python/live_primitives_test.clj" 7

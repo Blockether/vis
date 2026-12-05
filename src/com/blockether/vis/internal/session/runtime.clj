@@ -38,7 +38,13 @@
   (run-direct-block! [adapter environment source options]
     "Run a compatibility adapter that owns its own block lifecycle.")
   (detach-direct-guest! [adapter environment]
-    "Stop the compatibility guest while an abandoned turn can still hold its lock."))
+    "Stop the compatibility guest while an abandoned turn can still hold its lock.")
+  (direct-context [adapter environment build?]
+    "Return the guest, starting it only when requested.")
+  (unowned-direct-bindings [adapter context symbols]
+    "Keep only names that can be removed from a compatibility guest.")
+  (direct-retired-error [adapter environment]
+    "Return the terminal error of a retired compatibility guest."))
 
 (defprotocol StagedCheckpoint
   (stage-checkpoint! [adapter context sid previous legacy!]
@@ -92,12 +98,15 @@
           (throw (ex-info (str "Session runtime is not available: " (wire/json-str id))
                           {:status 400 :type :runtime-unavailable :runtime-id id})))))
 
+(defn session-runtime-id
+  "The session runtime ID, with the distribution default for rows that lack a pin."
+  [environment]
+  (or (:runtime-id environment) (get (config/distribution-config) "runtime")))
+
 (defn adapter
   "Return the adapter pinned by the environment, or the default in a bare test environment."
   [environment]
-  (or (:runtime/adapter environment)
-      (get @*adapters*
-           (or (:runtime-id environment) (get (config/distribution-config) "runtime")))))
+  (or (:runtime/adapter environment) (get @*adapters* (session-runtime-id environment))))
 
 (defn direct-block? [environment]
   (satisfies? DirectBlockExecution (adapter environment)))
@@ -111,7 +120,7 @@
       (close! guest environment))))
 
 (defn python-session? [environment]
-  (= python-id (or (:runtime-id environment) python-id)))
+  (if-let [id (:runtime-id environment)] (= python-id id) true))
 
 (defn babashka-session? [environment]
   (= "babashka" (:runtime-id environment)))
@@ -143,15 +152,27 @@
   (when-let [runtime (adapter environment)]
     (prompt-section runtime environment extensions)))
 
+(defn session-retired-error [environment]
+  (let [guest (adapter environment)]
+    (when (satisfies? DirectBlockExecution guest)
+      (direct-retired-error guest environment))))
+
 (defn context-if-built [environment]
-  (some-> (:runtime/guest environment) deref))
+  (if-let [guest (:runtime/guest environment)]
+    @guest
+    (let [runtime (adapter environment)]
+      (when (satisfies? DirectBlockExecution runtime)
+        (direct-context runtime environment false)))))
 
 (defn context [environment]
-  (when-let [guest (:runtime/guest environment)]
+  (if-let [guest (:runtime/guest environment)]
     (locking guest
       (when @(:runtime/retired? environment)
         (throw (ex-info "Session runtime is not enterable" {:runtime-id (:runtime-id environment)})))
-      (or @guest (reset! guest ((:runtime/guest-factory environment)))))))
+      (or @guest (reset! guest ((:runtime/guest-factory environment)))))
+    (let [runtime (adapter environment)]
+      (when (satisfies? DirectBlockExecution runtime)
+        (direct-context runtime environment true)))))
 
 (defn- drop-worker!
   [environment expected stop!]

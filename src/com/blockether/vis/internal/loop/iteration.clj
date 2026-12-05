@@ -37,7 +37,6 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.provider.error :as perr]
-            [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.goals :as goals]
@@ -1273,7 +1272,7 @@
                       (catch clojure.lang.ExceptionInfo e
                         ;; Issue #180: keep the attempted source and error in the
                         ;; normal form/persistence path even when entry is refused.
-                        (if (= ::env/context-retired (:type (ex-data e)))
+                        (if (loop-errors/retired-runtime-error? (ex-data e))
                           {:error (assoc (ex-data e) :message (ex-message e)) :duration-ms 0}
                           (throw e))))
                     ;; Carry parinfer's whole-source rebalance flag into the execution
@@ -2465,8 +2464,8 @@
                 parent-id (or (:parent_id child) (:leader_id child))
                 parent-runtime (some->> parent-id (persistance/db-get-session db) :runtime-id)]
             ;; A prefix that names a different runtime cannot be sent with this guest's tool.
-            (or (when (and child (= (or (:runtime-id environment) runtime/python-id)
-                                    (or parent-runtime runtime/python-id)))
+            (or (when (and child (= (runtime/session-runtime-id environment)
+                                    (runtime/session-runtime-id {:runtime-id parent-runtime})))
                   (agents/stable-prefix environment
                                         session-context
                                         (prompt/subagent-extensions-message environment
@@ -3840,7 +3839,7 @@
                       " Try a smaller task or another model. No partial tool call was executed.")
                     false)])
                (some-> (:error trace-entry)
-                       loop-errors/python-error-content)
+                       loop-errors/runtime-error-content)
                (when (= :vis/runtime-not-enterable (get-in trace-entry [:error :type]))
                  [(content/error "runtime_not_enterable" (get-in trace-entry [:error :message]))])
                (some-> (:error trace-entry)
@@ -3923,7 +3922,7 @@
           {:keys [thinking assistant-prose presentation-content goal-continuation blocks
                   final-result]}
           iteration-result
-          python-error (env/retired-context-error environment)
+          runtime-error (runtime/session-retired-error environment)
           block (first blocks)
           ;; Phase 7: merge per-iteration `:lru` stamps
           ;; (collected by the patched resolve-symbol*)
@@ -4087,11 +4086,11 @@
                        :presentation-repair (:presentation-repair iteration-result)}]
 
       (cond
-        (and python-error (not (and cancel-atom @cancel-atom)))
-        (-> (merge {:answer (loop-errors/python-error-content python-error)
+        (and runtime-error (not (and cancel-atom @cancel-atom)))
+        (-> (merge {:answer (loop-errors/runtime-error-content runtime-error)
                     :status :error
                     :status-id (loop-router/status->id :error)
-                    :trace (conj trace (assoc trace-entry :error python-error))
+                    :trace (conj trace (assoc trace-entry :error runtime-error))
                     :iteration-count (inc (long iteration))}
                    (accounting/turn-cost @accounting-atom turn-pricing))
             (transcript/attach-llm-routing-summary pre-resolved-model iteration-result))

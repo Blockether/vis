@@ -246,22 +246,6 @@
                               " hand Python the payload under :result, never the envelope.")))
                   {:vis/boundary-violation kind :value x :path (vec path)})))
 
-(defn normalize-dict-key
-  "Model-input hygiene at the ONE inbound conversion: a dict key spelled
-   `\":target\"` is still a STRING (the model drifting into colon
-   spelling while reading keyword-heavy source), so strip the single leading
-   colon when an identifier char follows and the call just works — no
-   lecture, no failure. Data keys are untouched: line numbers start with a
-   digit, paths with a letter or `/`, neither with `:`. Produces
-   strings, never keywords."
-  ^String [^String s]
-  (if (and (> (count s) 1)
-           (= \: (.charAt s 0))
-           (let [c (.charAt s 1)]
-             (or (Character/isLetter c) (= \_ c))))
-    (subs s 1)
-    s))
-
 (defn- key->py
   "Map key -> the Python-side dict key. STRINGS-ONLY: a string key passes
    verbatim; anything else (keyword, symbol, number, ...) is a producer bug
@@ -313,9 +297,9 @@
    (cond (map? x) (into {}
                         (map (fn [[k v]]
                                ;; mirror the REAL round trip: `key->py` guards the
-                               ;; outbound key, `normalize-dict-key` is what `->clj`
+                               ;; outbound key, `util/normalize-argument-key` is what `->clj`
                                ;; does to it on the way back in.
-                               (let [pk (normalize-dict-key (key->py k path))]
+                               (let [pk (util/normalize-argument-key (key->py k path))]
                                  [pk (boundary-view v (conj path pk))])))
                         x)
          (or (vector? x) (seq? x) (set? x)) (mapv #(boundary-view % path) x)
@@ -2454,3 +2438,34 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
             (catch Exception e
               (try (checkpoint/collect-revisions! fork-id target) (catch Exception _ nil))
               (throw e))))))))
+
+
+(defn compatibility-services
+  "Host services used by the compiled extension catalog and old session records."
+  []
+  {:legacy-runtime? #(= "python" %)
+   :legacy-context #'python-context-if-built
+   :legacy-context-disposed? #'python-context-disposed?
+   :log-guest-stop #'log-sandbox-stop!
+   :worker-pids #'python-worker-pids
+   :keep-children (fn [f] (binding [pyext/*keep-children?* true] (f)))
+   :fork-legacy-state #'fork-session-defs!
+   :prune-turn-states #'prune-turn-states!
+   :turn-state-session-ids #'turn-state-session-ids
+   :turn-states-kept (fn [] turn-states-kept)
+   :literal #'ctx->python-str
+   :literal-line #'ctx->python-line
+   :context-header (constantly "```python\n# Your live session context (read-only — never reassign `session`).\n")
+   :shell-source (fn [kind cmd id wait-secs]
+                   (let [command (ctx->python-line cmd)]
+                     (if (= kind :bg)
+                       (str "sh = await bash(" command ", id=" (ctx->python-line id) ")")
+                       (str "sh = await bash(" command ", wait=" wait-secs ")"))))
+   :replay-tool-aliases (constantly #{nil "python_execution"})
+   :retired-type? (fn [type] (contains? #{(str ::context-retired) (subs (str ::context-retired) 1)} (str type)))
+   :retired-classification (constantly :python-environment-retired)
+   :retired-card (constantly
+                   ["python_environment_retired"
+                    (str "The Python environment was retired, so Vis ended this turn without replaying code. "
+                         "Check operations already started before continuing in a new turn; "
+                         "Python will be rebuilt and in-memory variables will be lost.")])})

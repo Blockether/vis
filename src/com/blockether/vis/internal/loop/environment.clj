@@ -1,8 +1,8 @@
 (ns com.blockether.vis.internal.loop.environment
   "Session environment lifecycle and the in-process session cache.
 
-   Creates and disposes a session environment (router, Python sandbox and
-   security snapshot), keeps Python extension symbols in sync, caches live
+   Creates and disposes a session environment (router, runtime guest and
+   security snapshot), keeps legacy extension symbols in sync, caches live
    environments, reaps idle ones, applies `/reload` and provider changes to
    cached sessions, and serializes turns per session."
   (:require [clojure.java.io :as io]
@@ -28,9 +28,6 @@
             [com.blockether.vis.internal.persistance.codec :as codec]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.provider.service :as providers]
-            [com.blockether.vis.internal.python.env :as env]
-            [com.blockether.vis.internal.python.extensions :as python-extensions]
-            [com.blockether.vis.internal.python.worker :as python-worker]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.sandbox.gateway :as gateway-sandbox]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
@@ -39,6 +36,7 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.runtime.session-services :as session-services]
             [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
             [com.blockether.vis.internal.task :as task]
@@ -116,7 +114,7 @@
   [ext]
   (into []
         (comp (remove :ext.symbol/binding)
-              (map #(env/sym->py-name (extension/symbol-binding ext (:ext.symbol/symbol %)))))
+              (map #(extension/sdk-tool-name (extension/symbol-binding ext (:ext.symbol/symbol %)))))
         (extension/ext-symbols ext)))
 
 (defn- handle-tool-names
@@ -131,7 +129,7 @@
   [ext]
   (into []
         (comp (filter :ext.symbol/binding)
-              (map #(env/sym->py-name (extension/symbol-binding ext (:ext.symbol/symbol %)))))
+              (map #(extension/sdk-tool-name (extension/symbol-binding ext (:ext.symbol/symbol %)))))
         (extension/ext-symbols ext)))
 
 (defn- list-selection
@@ -185,18 +183,18 @@
         true
         :else (tool-allowed? environment
                              ext
-                             (env/sym->py-name (extension/symbol-binding ext tool)))))
+                             (extension/sdk-tool-name (extension/symbol-binding ext tool)))))
 
 (defn- sync-plan!
   "Bind and remove the sandbox names of `plan`, then record `plan-key` in `sync-atom`."
-  [python-context environment plan sync-atom plan-key]
+  [context environment plan sync-atom plan-key]
   (let [bound
         (keep (fn [[op value]]
                 (when (= op :bind) value))
               plan)
 
         bound-names
-        (set (map (comp env/sym->py-name :sym) bound))
+        (set (map (comp extension/sdk-tool-name :sym) bound))
 
         ;; A reload can drop a row, or a symbol of a row, so no step of `plan` removes
         ;; its name. Remove each name that the last sync bound and this one does not (#415).
@@ -205,9 +203,9 @@
         unbound
         (some->> (:bound-extension-symbols environment)
                  deref
-                 (remove #(bound-names (env/sym->py-name %)))
+                 (remove #(bound-names (extension/sdk-tool-name %)))
                  not-empty
-                 (#(if (runtime/direct-block? environment) (env/unowned-bindings python-context %) %)))]
+                 (#(if (runtime/direct-block? environment) (runtime/unowned-direct-bindings (runtime/adapter environment) context %) %)))]
 
     ;; A failed sync leaves no key, so the next sync binds again. Until the sync
     ;; completes, the tracked names also hold each name that it can bind.
@@ -216,9 +214,9 @@
             (swap! into (keep :sym) bound))
     ;; One batch for each direction, so a sandbox build pays a few guest calls, not
     ;; several for each symbol. A name that an active extension binds stays bound.
-    (runtime/bind-tools! (runtime/adapter environment) python-context bound
+    (runtime/bind-tools! (runtime/adapter environment) context bound
       (concat (keep (fn [[op value]]
-                      (when (and (= op :remove) (not (bound-names (env/sym->py-name value))))
+                      (when (and (= op :remove) (not (bound-names (extension/sdk-tool-name value))))
                         value))
                     plan)
               unbound))
@@ -245,7 +243,7 @@
    With an `:extension-sync` atom, the tools read the environment of the last sync at
    call time. A sync whose plan is the same as the last one for this context then makes
    no guest call: it only gives the tools the new environment."
-  [python-context environment active-extensions]
+  [context environment active-extensions]
   (let [sync-atom
         (:extension-sync environment)
 
@@ -297,7 +295,7 @@
                           :detachable? (:ext.symbol/detachable? entry)
                           :doc (extension/symbol-doc-text entry)
                           :signature (extension/symbol-signature entry)
-                          :contract (extension/symbol-contract entry (env/sym->py-name target))
+                          :contract (extension/symbol-contract entry (extension/sdk-tool-name target))
                           :keys (extension/symbol-keys-line entry)
                           :result (extension/symbol-result-line entry)}
                    (not (runtime/direct-block? environment))
@@ -305,24 +303,22 @@
                 [:remove target]))))
 
         plan-key
-        [python-context installed (mapv plan-shape plan)]]
+        [context installed (mapv plan-shape plan)]]
 
     (if (and sync-atom (= plan-key (:key @sync-atom)))
       (swap! sync-atom assoc :env environment)
-      (sync-plan! python-context environment plan sync-atom plan-key))))
+      (sync-plan! context environment plan sync-atom plan-key))))
 
 (defn sync-active-extension-symbols!
-  "Make the Python sandbox's callable globals match active extension state.
+  "Make the runtime guest's callable globals match active extension state.
 
    `install-extension!` keeps every extension row in `:extensions`, but only
    active extensions contribute callable symbols. Called after per-env
    installation and again at turn start so `:ext/activation-fn` changes become
    real tool availability, not just prompt visibility.
 
-   The Python sandbox is FLAT globals (no namespaces/aliases/macros): active
-   extensions putMember their symbols straight into the top scope; deactivated
-   extensions have theirs removed (putMember nil). Symbol names are snake-ified
-   by env/set-python-binding!."
+   The host sends names to bind and names to remove. The guest owns how it
+   makes those bindings available."
   ([environment]
    (sync-active-extension-symbols! environment (prompt/active-extensions environment)))
   ([environment active-extensions]
@@ -335,9 +331,7 @@
    ;; `sync-extension-symbols-into!` with its own fresh context, and with this
    ;; environment, which the line below keeps for it.
    (some-> (:extension-sync environment) (swap! assoc :env environment))
-   (when-let [context (if (runtime/direct-block? environment)
-                       (env/python-context-if-built environment)
-                       (runtime/context-if-built environment))]
+   (when-let [context (runtime/context-if-built environment)]
      (sync-extension-symbols-into! context environment active-extensions))
    environment))
 
@@ -350,10 +344,10 @@
 (defn legacy-catalog?
   "Return true when this session can load the existing compiled catalog."
   [id]
-  (= id runtime/python-id))
+  (boolean (maintenance/invoke-if-installed! :legacy-runtime? id)))
 
-(defn- python-extension-row?
-  "True for a row that a Python extension catalog supplies."
+(defn- legacy-extension-row?
+  "True for a row that a legacy extension catalog supplies."
   [ext]
   (contains? ext :ext/source-scope))
 
@@ -402,10 +396,10 @@
    data is deleted.
 
    Every env owns its DB connection, so disposing one always closes it. With a
-   `cause`, it first logs why the sandbox stops (`env/log-sandbox-stop!`)."
+   `cause`, it first logs why the sandbox stops (`maintenance/log-guest-stop!`)."
   ([environment] (dispose-environment! environment nil nil))
   ([environment cause detail]
-   (when cause (env/log-sandbox-stop! (:session-id environment) cause detail))
+   (when cause (maintenance/log-guest-stop! (:session-id environment) cause detail))
    ;; Drop this session from the SHARED gateway egress proxy's registry. The shared
    ;; proxy + CA are daemon-lifetime (internal.sandbox.gateway/shutdown!), not
    ;; per-session, so nothing is stopped here — only this session's policy is removed.
@@ -557,7 +551,7 @@
    querying.
 
    The environment holds:
-     - Python sandbox context with custom bindings + bindings cache
+     - runtime guest context with custom bindings + bindings cache
      - DB connection (or shared-mem datasource)
      - Router (LLM provider config)
      - Extension registry atom
@@ -646,8 +640,8 @@
             ;; the same catalog below so a concurrent reload cannot change the check.
             catalog (when client-registration
                       (manifest/initialize!)
-                      (when (= runtime-id runtime/python-id)
-                        (python-extensions/ensure-python-extensions-loaded!))
+                      (when (legacy-catalog? runtime-id)
+                        (maintenance/invoke-if-installed! :load-catalog))
                       (let [{:keys [owner payload live?]} client-registration
                             catalog (extension/registered-extensions)
                             sid (java.util.UUID/randomUUID)]
@@ -878,7 +872,7 @@
                          :session/state-id session-state-id
                          :channel resolved-channel
                          ;; Immutable canonical security policy plus its live workspace overlay.
-                         ;; Python session, native file tools, shell, managed language processes,
+                         ;; runtime session, native file tools, shell, managed language processes,
                          ;; and egress all derive from this same environment-owned value.
                          :security-policy security-config
                          :config/toggles toggle-values
@@ -1027,16 +1021,16 @@
         ;; with the project catalog that is prepared meanwhile (#508).
         (extension/with-context {:env env}
                                 (cond
-                                  ;; A Babashka session has no Python rows. The other runtime
-                                  ;; can be absent, so it loads only its own packages.
+                                  ;; Other runtimes do not use the legacy catalog. It
+                                  ;; can be absent if no session uses it.
                                   (not (legacy-catalog? runtime-id))
                                   (doseq [ext (or catalog (extension/registered-extensions))
-                                          :when (not (python-extension-row? ext))]
+                                          :when (not (legacy-extension-row? ext))]
                                     (install-extension! env ext))
                                   catalog
                                   (doseq [ext catalog] (install-extension! env ext))
                                   :else
-                                  (do (python-extensions/ensure-python-extensions-loaded!
+                                  (do (maintenance/invoke-if-installed! :load-catalog
                                         (when defer-project-extensions? {:global-only? true}))
                                       (extension/register-extensions! env install-extension!)))
                                 (refresh-package-extensions! env))
@@ -1068,7 +1062,7 @@
 
    Keyed by `java.util.UUID` session-soul-id. Under the 1:1 session ↔
    workspace invariant this key is isomorphic to `(:workspace/id env)`
-   — one cache entry = one session = one workspace = one Python sandbox
+   — one cache entry = one session = one workspace = one runtime guest
    lineage. Lookups normalize incoming strings to UUID via `cache-key`
    so string-id callers keep working alongside the UUID key."}
   cache
@@ -1125,7 +1119,7 @@
       (try (let [cur (get @cache k)]
              (when (and (identical? lock (:lock cur)) (policy-stale? cur))
                (let [environment (:environment cur)]
-                 (env/log-sandbox-stop! (:session-id environment) :settings-change settings-change-detail)
+                 (maintenance/log-guest-stop! (:session-id environment) :settings-change settings-change-detail)
                  (runtime/close! (runtime/adapter environment) environment))))
            (catch Throwable t
              (tel/log! :error ["gateway: reload failed to dispose sandbox" (str k) (ex-message t)]))
@@ -1168,7 +1162,7 @@
 ;; the session on the next touch.
 
 (def ^:private env-idle-ttl-ms
-  "Idle window before a cached session env's Python session is disposed by the
+  "Idle window before a cached session env's runtime session is disposed by the
    background reaper. Override with `VIS_ENV_IDLE_TTL_MS`; <= 0 disables the TTL
    sweep. Default 30 min. This is the only age limit on a sandbox: a session that
    keeps working keeps its interpreter, however many turns it runs.
@@ -1215,7 +1209,7 @@
              (* 60 1000))))
 
 (def ^:private rss-budget-floor-mb
-  "The warm floor of a gateway with its Python workers, in MB. A `-Xmx5g` JVM gateway
+  "The warm floor of a gateway with its guest workers, in MB. A `-Xmx5g` JVM gateway
    sits above 3 GB resident before any session is busy. A warm native gateway with
    seven workers measured 2.9 GB resident and 4.6 GB of physical footprint (#467)."
   5120)
@@ -1291,7 +1285,7 @@
   "The gateway and every live worker it owns, once each."
   []
   (distinct (concat [(.pid (java.lang.ProcessHandle/current))]
-                    (lifecycle/process-pids) (env/python-worker-pids))))
+                    (lifecycle/process-pids) (maintenance/invoke-if-installed! :worker-pids))))
 
 (defn- process-rss-bytes [] (lifecycle/resident-bytes (runtime-pids)))
 
@@ -1451,7 +1445,7 @@
 
 (defn- mem-log-enabled?
   "Master switch for memory-observability logging, shared conceptually with the
-   per-block heap sample in `internal.python.env`. Enabled unless VIS_MEM_LOG is a
+   per-block heap sample of the legacy guest. Enabled unless VIS_MEM_LOG is a
    falsey token (0/false/off/no) — one flag silences the reaper sweep summary."
   []
   (let [raw (some-> (System/getenv "VIS_MEM_LOG")
@@ -1485,8 +1479,8 @@
 (defn- drives-owned-view?
   "Return true when a compiled extension of `environment` owns an open view or app."
   [environment]
-  (boolean (some-> (env/python-context-if-built environment)
-                   python-extensions/drives-owned-view?)))
+  (boolean (some-> (maintenance/legacy-context-if-built environment)
+                   maintenance/legacy-drives-owned-view?)))
 
 (defn- evict-if-idle!
   "Dispose + `dissoc` cache entry `k` when its lock is free (no turn running)
@@ -1524,8 +1518,7 @@
                           (not (and (= :idle-timeout cause)
                                     (or (package-catalog/owns-open-view? environment)
                                         (drives-owned-view? environment)))))
-                 (try (binding [python-worker/*keep-children?* true]
-                        (dispose-environment! environment cause (detail-fn idle)))
+                 (try (maintenance/keeping-child-processes! #(dispose-environment! environment cause (detail-fn idle)))
                       (catch Throwable _ nil))
                  (swap! cache #(if (identical? cur (get % k)) (dissoc % k) %))
                  true))
@@ -1570,7 +1563,7 @@
                          " used idle sandbox")
                     (long free-pct)
                     (long @system-free-floor-pct))
-            (format (str "the gateway and its Python workers used %d MB of memory, over the %d MB"
+            (format (str "the gateway and its guest workers used %d MB of memory, over the %d MB"
                          " limit (VIS_ENV_RSS_BUDGET_MB), so the gateway stopped its least recently"
                          " used idle sandbox")
                     (quot (long rss-bytes) 1048576)
@@ -1722,7 +1715,7 @@
         (cache-key session-id)
 
         ;; Whatever this insert is about to displace. Overwriting the entry used
-        ;; to drop it on the floor: its Python session — the namespace, its host
+        ;; to drop it on the floor: its runtime session — the namespace, its host
         ;; doors and the native memory behind them — stayed reachable for the life
         ;; of the process, because nothing else ever disposes an env the cache no
         ;; longer points at. A gateway up 16h held 36 such stranded sessions against
@@ -1946,16 +1939,16 @@
 ;; pattern as `refresh-cached-routers!`.
 
 (defn- project-extension-row?
-  "True for a row that a project's Python extension catalog supplies."
+  "True for a row that a project's legacy extension catalog supplies."
   [ext]
   (= "project" (:ext/source-scope ext)))
 
 (defn- reseated-extensions
-  "The extension rows of a session after a Python catalog change.
+  "The extension rows of a session after a legacy catalog change.
 
    Rebuild them in the order of `create-environment`: the `global` rows that no
    `project` row replaces, then `project`, then the live `clients` of the session.
-   Keep each other row that no Python catalog supplies after them, in its order."
+   Keep each other row that no legacy catalog supplies after them, in its order."
   [rows global project clients]
   (let [project-names
         (into #{} (map :ext/name) project)
@@ -1972,15 +1965,15 @@
     (reduce with-extension
             []
             (concat supplied
-                    (remove #(or (python-extension-row? %) (supplied-names (:ext/name %))) rows)))))
+                    (remove #(or (legacy-extension-row? %) (supplied-names (:ext/name %))) rows)))))
 
 (defonce ^:private reseat-lock
   ;; A heal notifies without the load lock. One reseat at a time, so the last reseat
   ;; reads the newest catalogs.
   (Object.))
 
-(defn- reseat-python-extensions!
-  "Reseat the extension rows of each cached session after a Python catalog change.
+(defn reseat-legacy-extensions!
+  "Reseat the extension rows of each cached session after a legacy catalog change.
 
    A global catalog change reaches every session. A project catalog change reaches
    the sessions in that project. A global change keeps the project rows of a session,
@@ -1994,7 +1987,7 @@
       (let [global (extension/registered-extensions nil)]
         (doseq [[k {:keys [environment]}] @cache
                 :let [rows (:extensions environment)]
-                ;; A Babashka session never gets Python rows.
+                ;; Load these rows only for a session that uses the legacy catalog.
                 :when (and rows (legacy-catalog? (:runtime-id environment)))]
 
           (try (when (or (nil? changed-root)
@@ -2018,9 +2011,6 @@
                             :id ::reseat-extensions-failed
                             :data {:session (str k) :error (ex-message t)}}))))))))
 
-;; Keep the Var so namespace reloads retain live wiring.
-(defonce ^:private _python-extension-reseat
-  (python-extensions/add-change-listener! ::reseat-python-extensions #'reseat-python-extensions!))
 
 (defn- reconnect-app!
   "Run the `reload` hook of disconnected `app` in its extension, in the session of the
@@ -2038,9 +2028,9 @@
         ;; A worker can lose its view while the session's turn lock is held.
         ;; Refresh and connect under that lock in `connect-app!` instead.
         nil
-        (when-let [context (env/python-context-if-built environment)]
-          (when-not (or (env/python-context-disposed? context)
-                        (env/retired-context-error environment))
+        (when-let [context (maintenance/legacy-context-if-built environment)]
+          (when-not (or (maintenance/legacy-context-disposed? context)
+                        (runtime/session-retired-error environment))
             (extension/run-app-hook environment extension app)))))))
 
 (defn- reconnect-app-soon!
@@ -2129,7 +2119,7 @@
    name or for an engine part, which has no Auto/On/Off setting."
   [selection]
   (when selection
-    (python-extensions/ensure-python-extensions-loaded!)
+    (maintenance/invoke-if-installed! :load-catalog)
     (let [registered
           ;; An extension from a tier that the session does not read is not available.
           (filter #(let [scope (:ext/source-scope %)] (or (nil? scope)
@@ -2200,7 +2190,7 @@
    public tools of its optional extensions. Each handle of a door, such as an MCP
    server, gives its first name and that name with `.*`."
   []
-  (python-extensions/ensure-python-extensions-loaded!)
+  (maintenance/invoke-if-installed! :load-catalog)
   (sort (into #{}
               (comp (filter #(let [scope (:ext/source-scope %)] (or (nil? scope)
                                                                     (sources/source-enabled?
@@ -2216,7 +2206,7 @@
    project cannot load. Settings suggest these names and refuse others."
   [root]
   (try (binding [workspace/*workspace-root* (or root workspace/*workspace-root*)]
-         (python-extensions/prepare-project! (workspace/cwd))
+         (maintenance/invoke-if-installed! :prepare-project (workspace/cwd))
          (vec (selectable-tools)))
        (catch Exception e (tel/log! {:level :warn :id ::tool-names-failed} (ex-message e)) nil)))
 
@@ -2292,27 +2282,27 @@
               sources/*config-sources*
               sources]
 
-      (let [python?
-            (= runtime/python-id
+      (let [legacy?
+            (legacy-catalog?
                (or (if id
                      (:runtime-id (persistance/db-get-session
                                     db-info
                                     (persistance/db-resolve-session-id db-info id)))
                      runtime-id)
-                   runtime/python-id))
+                   (runtime/session-runtime-id nil)))
 
-            ;; Only a Python session prepares Python packages. Python can be absent
-            ;; from a gateway that runs Babashka sessions.
+            ;; Only a session with a legacy catalog needs it prepared. It can be absent
+            ;; from a gateway that runs only package extensions.
             deferred?
-            (and python?
+            (and legacy?
                  (not id)
                  (nil? extensions)
                  (nil? tools)
                  (nil? client-registration)
-                 (not (python-extensions/project-ready? (workspace/cwd))))
+                 (not (maintenance/invoke-if-installed! :project-ready? (workspace/cwd))))
 
             _
-            (when (and python? (not deferred?)) (python-extensions/prepare-project! (workspace/cwd)))
+            (when (and legacy? (not deferred?)) (maintenance/invoke-if-installed! :prepare-project (workspace/cwd)))
 
             turned-off
             (when-not id (check-extension-selection! extensions))
@@ -2380,7 +2370,7 @@
                   sources/*config-sources*
                   (workspace/session-config-sources db-info session-id)]
 
-          (python-extensions/prepare-project! (workspace/cwd))
+          (maintenance/invoke-if-installed! :prepare-project (workspace/cwd))
           (or (check-tool-selection! tools)
               (throw (ex-info "tools must be a list of tool names"
                               {:status 400 :type :invalid-request}))))
@@ -2404,7 +2394,7 @@
       ;; hot render/status paths (`gateway.state/live-env`, `context-snapshot`)
       ;; resolve the env via `env-for` on every poll, and touching here reset
       ;; the idle clock each time — so a rendered-but-idle session was NEVER
-      ;; reaped (its Python session stayed resident indefinitely).
+      ;; reaped (its runtime session stayed resident indefinitely).
       entry
       (let [env (open-env! k {})]
         (swap! cache (fn [m]
@@ -2416,15 +2406,15 @@
   "`/reload` recycle: rebuild a FRESH env for session `k` under the new security
    policy and swap it into the existing cache entry IN PLACE — REUSING the same
    `ReentrantLock` so a caller queued on the lock re-reads the fresh env — then
-   dispose the OLD Python session (and its own per-env DB connection). MUST be
+   dispose the OLD runtime session (and its own per-env DB connection). MUST be
    called while holding the entry lock, so no turn races the swap and `old` is
    stable. The transcript lives in the DB; `open-env!` resumes it, and the
    session snapshot restores the helpers and variables the old sandbox saved.
-   The session lives on, so the processes that its Python started keep running."
+   The session lives on, so the processes that its guest started keep running."
   ([k] (recycle-env! k :settings-change settings-change-detail))
   ([k cause detail]
    (when-let [old (get @cache k)]
-     (when cause (env/log-sandbox-stop! (:session-id (:environment old)) cause detail))
+     (when cause (maintenance/log-guest-stop! (:session-id (:environment old)) cause detail))
      (let [fresh-env (open-env! k {})]
        (swap! cache assoc
          k
@@ -2437,8 +2427,7 @@
                            (long @policy-reload-epoch))))
        ;; A teardown failure must not take the swap down, but it must not vanish
        ;; either: an unreported failure leaks a worker nobody can find.
-       (try (binding [python-worker/*keep-children?* true]
-              (dispose-environment! (:environment old)))
+       (try (maintenance/keeping-child-processes! #(dispose-environment! (:environment old)))
             (catch Throwable t
               (tel/log! :error
                         ["gateway: recycle failed to dispose the old env" (str k)
@@ -2449,7 +2438,7 @@
    No sandbox ran in that env, so a stop is logged only for a sandbox that was built."
   [k]
   (let [old (:environment (get @cache k))]
-    (if (env/python-context-if-built old)
+    (if (maintenance/legacy-context-if-built old)
       (recycle-env! k :extensions-ready "the project extensions are ready")
       (recycle-env! k nil nil))))
 
@@ -2458,7 +2447,7 @@
    rebuild the env when it is idle; a busy or uncached session rebuilds at its next turn."
   [session-id root]
   (future
-    (try (python-extensions/prepare-project! root)
+    (try (maintenance/invoke-if-installed! :prepare-project root)
          (let [k (cache-key session-id)]
            (when-let [{:keys [^java.util.concurrent.locks.ReentrantLock lock]} (get @cache k)]
              (when (.tryLock lock)
@@ -2530,7 +2519,7 @@
 
    A FREE lock is not enough. A session whose context was disposed — a teardown,
    a recycle, an environment that failed halfway through being built — cannot be
-   entered again, and `env-python/context-enterable?` is what says so. A normal
+   entered again, and the session adapter is what says so. A normal
    cancel leaves the session standing; only a worker that fails to acknowledge or
    unwind the interrupt is retired, and that process has already been killed.
 
@@ -2647,7 +2636,7 @@
   [session-id]
   (cond
     (nil? session-id)
-    (do (python-extensions/ensure-python-extensions-loaded! {:global-only? true})
+    (do (maintenance/invoke-if-installed! :load-catalog {:global-only? true})
         (into (extension/global-apps) (package-catalog/app-catalog true)))
     :else
     (if-let [environment (some-> (get @cache (cache-key session-id))
@@ -2661,7 +2650,7 @@
             (extension/with-context {:env {:session-id session-id :workspace/root (:root workspace) :runtime-id id}}
               (let [packaged? (package-catalog/extension-runtime? id)
                     legacy (when (or (not packaged?) (legacy-catalog? id))
-                             (python-extensions/ensure-python-extensions-loaded!)
+                             (maintenance/invoke-if-installed! :load-catalog)
                              (extension/session-apps))
                     apps (when packaged? (package-catalog/app-catalog false))
                     names (into #{} (map :extension) apps)]

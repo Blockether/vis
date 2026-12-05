@@ -6,6 +6,7 @@
    `py3` tool, places prompt-cache breakpoints, tracks cache reuse,
    and sends an assembled request through the session's LLM client."
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.content :as content-contract]
             [com.blockether.vis.contract.wire :as wire]
@@ -23,7 +24,6 @@
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.provider.catalog :as catalog]
             [com.blockether.vis.internal.provider.error :as perr]
-            [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -1126,7 +1126,9 @@
 
 (defn- settled-step-options [environment]
   (let [{:keys [name source-param]} (runtime/session-provider-tool environment)]
-    [name (or source-param "code") (runtime/python-session? environment)]))
+    [name (or source-param "code")
+     (when (maintenance/invoke-if-installed! :legacy-runtime? (runtime/session-runtime-id environment))
+       (maintenance/invoke-if-installed! :replay-tool-aliases))]))
 
 (defn- rekey-call [ids item k]
   (if-let [id (get ids (get item k))]
@@ -1134,17 +1136,16 @@
     (dissoc item k)))
 
 (defn- settled-step
-  "One stored iteration of a prior turn as a trailer entry. Its python calls are
+  "One stored iteration of a prior turn as a trailer entry. Its runtime calls are
    restated as one assistant message: the model's prose, then one `tool_use` per
    call. Forms and live-view records are re-keyed to the same calls, so each
    `tool_result` answers its `tool_use`. A form of another tool keeps its output
    without a call. A slash iteration or an unread body replays nothing."
-  [[tool-name source-param python?] rec body]
+  [[tool-name source-param aliases] rec body]
   (let [forms
         (if (or (nil? body) (user-slash-iteration? body)) [] (vec (:forms body)))
 
-        accepted (cond-> #{tool-name}
-                   python? (into #{nil "python_execution"}))
+        accepted (into #{tool-name} aliases)
         call-ids
         (into []
               (comp (filter #(contains? accepted
@@ -1636,9 +1637,10 @@
             (if-let [src (and (:echo-source? iter-record)
                               (not (:summary? f))
                               (not-empty (str/trim (str (:src f)))))]
-              (str "```python\n" (if (:error f)
-                                   (failed-source-preview (:src f) (get-in f [:error :data :line]))
-                                   src)
+              (str "```" (or (:block-lang f) (:language (runtime/session-descriptor nil))) "\n"
+                    (if (:error f)
+                     (failed-source-preview (:src f) (get-in f [:error :data :line]))
+                     src)
                    "\n```" (when out (str "\n" out)))
               out)))
 
@@ -2106,7 +2108,7 @@
 
    Prior turns ride in the same trailer. Each turn's request and closing
    boundaries carry its user and answer messages, and its settled steps
-   (`:preserved-thinking/replay? false`) replay their python calls and results
+   (`:preserved-thinking/replay? false`) replay their runtime calls and results
    without provider-native thinking. An exact prior-request prefix hides them
    one layer earlier, because that prefix already carries them.
 
@@ -2424,7 +2426,7 @@
    things svar rightly refuses to touch:
 
      1. MODEL DRIFT — a model that literally writes `\":path\"` as a JSON key.
-        `env/normalize-dict-key` strips that leading colon so positional
+        `util/normalize-argument-key` strips that leading colon so positional
         extraction still finds the key and the call just works.
      2. EXTENSION-AUTHORED EDN — `:call` shapes are Clojure data written by
         humans, so they legitimately carry keywords.
@@ -2453,7 +2455,7 @@
    running it. Everything else (edit `code` text, paths, numbers, booleans)
    passes through verbatim."
   [input]
-  (letfn [(nk [k] (env/normalize-dict-key (if (keyword? k) (subs (str k) 1) (str k))))
+  (letfn [(nk [k] (util/normalize-argument-key (if (keyword? k) (subs (str k) 1) (str k))))
           (nv [x] (if (keyword? x) (subs (str x) 1) (str x)))
           (walk [x]
             (cond (map? x) (into {}

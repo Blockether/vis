@@ -3829,7 +3829,7 @@
           (expect (= ::env/context-retired (:type (ex-data error))))
           (doseq [cause [error (ex-info "iteration wrapper" {} error)]]
             (let [result (loop-errors/handle-iteration-exception! cause {:iteration 2 :messages []})
-                  card (first (#'loop-errors/python-error-content
+                  card (first (#'loop-errors/runtime-error-content
                                (::loop-errors/iteration-error result)))]
 
               (expect (true? (::loop-errors/fatal-iteration-error result)))
@@ -10978,7 +10978,7 @@
         #(mapv (juxt :ext/name :ext/source-scope :version) @(get-in % [:environment :extensions]))
 
         reseat!
-        #((get @@#'python-extensions/change-listeners ::loop-env/reseat-python-extensions) %)]
+        #((get @@#'python-extensions/change-listeners ::loop-env/reseat-legacy-extensions) %)]
 
     (it "rebuilds the rows in creation order and keeps the rows that no catalog supplies"
         (expect (= [["native" nil 1] ["kept" "global" 2] ["added" "global" 1] ["shadow" "project" 1]

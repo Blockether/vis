@@ -6,11 +6,11 @@
    an exception inside an iteration into the `::iteration-error` result that the
    iteration loop either feeds back to the model or stops the turn on."
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.maintenance :as maintenance]
             [com.blockether.vis.internal.attachment.vision-describe :as vision-describe]
             [com.blockether.vis.internal.content :as content]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.provider.error :as perr]
-            [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel]))
 
@@ -204,16 +204,17 @@
     (when (and msg (or (user-error-data? d) (user-error-data? iteration-error-data)))
       [(content/error "config_error" msg false)])))
 
-(defn python-error-content
+(defn retired-runtime-error?
+  "True for terminal retirement errors, including errors read from storage."
+  [error]
+  (maintenance/invoke-if-installed! :retired-type? (or (:type error) (get-in error [:data :type]))))
+
+(defn runtime-error-content
   "Terminal local-runtime card, never provider retry or model-switch advice."
   [error]
-  (when (= ::env/context-retired (or (:type error) (get-in error [:data :type])))
-    [(content/error
-       "python_environment_retired"
-       (str "The Python environment was retired, so Vis ended this turn without replaying code. "
-            "Check operations already started before continuing in a new turn; "
-            "Python will be rebuilt and in-memory variables will be lost.")
-       false)]))
+  (when (retired-runtime-error? error)
+    (when-let [[code message] (maintenance/invoke-if-installed! :retired-card)]
+      [(content/error code message false)])))
 
 (def ^:private CONTEXT_OVERFLOW_HOPELESS_FACTOR
   "A preflight `:svar.tokens/context-overflow` whose measured input exceeds
@@ -342,7 +343,7 @@
 
         retired-context
         (some (fn [cause]
-                (when (= ::env/context-retired (:type (ex-data cause))) cause))
+                (when (retired-runtime-error? (ex-data cause)) cause))
               (bounded-cause-chain e))
 
         fatal?

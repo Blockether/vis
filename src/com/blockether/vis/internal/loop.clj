@@ -18,8 +18,7 @@
             [com.blockether.vis.internal.loop.transcript :as transcript]
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.persistance.core :as persistance]
-            [com.blockether.vis.internal.python.extensions :as python-extensions]
-            [com.blockether.vis.internal.python.readiness :as readiness]
+            [com.blockether.vis.internal.extension.readiness :as readiness]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.titling :as titling]
             [com.blockether.vis.internal.runtime.execution :as guest]
@@ -430,7 +429,7 @@
   ([id messages] (send! id messages {}))
   ([id messages opts]
    (let [message-vec (if (string? messages) [(svar/user messages)] messages)]
-     (binding [python-extensions/*interruptible-load-thread* (Thread/currentThread)
+     (binding [readiness/*interruptible-load-thread* (Thread/currentThread)
                readiness/*cell* (:extension-readiness opts)]
        (loop-env/with-turn-lock id #(turn/turn! % message-vec (dissoc opts :extension-readiness)))))))
 
