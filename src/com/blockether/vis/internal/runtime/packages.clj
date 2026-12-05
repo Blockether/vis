@@ -538,6 +538,12 @@
           (swap! *registry* refresh-store root verified)
           (mapv (comp latest val) (sort-by key (reduce add-descriptor {} verified))))))))
 
+(defn discover-installed!
+  "Register verified runtime packages from the local store."
+  []
+  (let [root (io/file (paths/vis-home) "runtimes")]
+    (when (.exists root) (discover! root))))
+
 (defn unavailable!
   "Refuse a missing or changed package without selecting another runtime."
   [id digest]

@@ -1,4 +1,4 @@
-{:total 7736
+{:total 7732
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -710,7 +710,7 @@
   "test/com/blockether/vis/internal/loop/trajectory_test.clj" 1
   "test/com/blockether/vis/internal/loop_initialization_test.clj" 19
   "test/com/blockether/vis/internal/loop_test.clj" 214
-  "test/com/blockether/vis/internal/main_test.clj" 56
+  "test/com/blockether/vis/internal/main_test.clj" 52
   "test/com/blockether/vis/internal/paths_test.clj" 7
   "test/com/blockether/vis/internal/persistance/codec_test.clj" 1
   "test/com/blockether/vis/internal/persistance/core_test.clj" 2

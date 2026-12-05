@@ -1,8 +1,6 @@
 (ns com.blockether.vis.internal.runtime.activation
   "Bind the runtime packages discovered at process start."
-  (:require [clojure.java.io :as io]
-            [com.blockether.vis.internal.config.core :as config]
-            [com.blockether.vis.internal.paths :as paths]
+  (:require [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.process :as process]
@@ -125,11 +123,7 @@
   []
   (locking *boot-view*
     (or @*boot-view*
-        (let [root
-              (io/file (paths/vis-home) "runtimes")
-
-              descriptors
-              (when (.exists root) (packages/discover! root))]
+        (let [descriptors (packages/discover-installed!)]
 
           (doseq [descriptor descriptors]
             (register-package-adapter! (get descriptor "id")))

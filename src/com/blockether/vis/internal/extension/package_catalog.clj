@@ -54,28 +54,43 @@
             (map #(get % "id"))
             (runtime-packages/descriptors)))
 
+(defn selected-runtime!
+  "Return the configured runtime that supports extension packages."
+  []
+  (runtime-packages/discover-installed!)
+  (let [id (config/effective-runtime)]
+    (install/check-runtime! id)
+    id))
+
+(defn- installed-rows
+  [tier ids]
+  (for [{:keys [scope directory]} (config/extension-package-scopes)
+        :when (or (nil? tier) (= tier scope))
+        id ids
+        row (install/installed id (io/file directory))]
+    [scope directory id row]))
+
+(defn installed-inventory
+  "List active package receipts in each scope. Do not bind packages or hide duplicates."
+  [id]
+  (mapv (fn [[scope _ _ row]] (assoc row "scope" scope)) (installed-rows nil [id])))
+
 (defn- installed-packages
   [tier ids]
   ;; The project package replaces a global package with the same name.
-  (reduce (fn [packages {:keys [directory scope]}]
-            (reduce (fn [packages id]
-                      (reduce (fn [packages {:strs [name path] :as row}]
-                                (if-let [receipt (install/approved-install id row)]
-                                  (assoc packages name {:package-root path :runtime-id id
-                                                        :state-scope [scope directory]
-                                                        :approved-install? true
-                                                        :executable-approval (get receipt "executables")})
-                                  (do (tel/log! {:level :warn :id ::approval-required
-                                                 :data {:name name :path path}
-                                                 :msg "Review the extension and install or sync it with --trust."})
-                                      packages)))
-                              packages
-                              (install/installed id (io/file directory))))
-                    packages (remove #(runtime-packages/operation-unavailable?
-                                        (runtime-packages/descriptor %) :extension) ids)))
+  (reduce (fn [packages [scope directory id {:strs [name path] :as row}]]
+            (if-let [receipt (install/approved-install id row)]
+              (assoc packages name {:package-root path :runtime-id id
+                                    :state-scope [scope directory]
+                                    :approved-install? true
+                                    :executable-approval (get receipt "executables")})
+              (do (tel/log! {:level :warn :id ::approval-required
+                             :data {:name name :path path}
+                             :msg "Review the extension and install or sync it with --trust."})
+                  packages)))
           (sorted-map)
-          (cond->> (config/extension-package-scopes)
-            tier (filter #(= tier (:scope %))))))
+          (installed-rows tier (remove #(runtime-packages/operation-unavailable?
+                                         (runtime-packages/descriptor %) :extension) ids))))
 
 (defn- host-entry!
   [root {:keys [runtime-id] :as opts}]

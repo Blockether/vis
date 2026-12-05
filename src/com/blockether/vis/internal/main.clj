@@ -75,6 +75,7 @@
     [com.blockether.vis.internal.gateway.stdio :as gateway-stdio]
     [com.blockether.vis.internal.gateway.state :as gateway-state]
     [com.blockether.vis.internal.extension.manifest :as manifest]
+    [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
     [com.blockether.vis.internal.persistance.core :as persistance]
     [com.blockether.vis.internal.paths :as paths]
     [com.blockether.vis.internal.extension.registry :as registry]
@@ -2223,21 +2224,10 @@
 
 ;;; ── `vis-agent extension` ───────────────────────────────────────────────────────────
 
-(defn- package-runtime!
-  []
-  (runtime-activation/activate-boot-catalog!)
-  (let [id (config/effective-runtime)]
-    (extension-install/check-runtime! id)
-    id))
-
 (defn- cli-extensions!
   [_parsed _residual]
-  (let [runtime (package-runtime!)
-        rows (into []
-                   (mapcat (fn [{:keys [scope directory]}]
-                             (map #(assoc % "scope" scope)
-                                  (extension-install/installed runtime (io/file directory)))))
-                   (config/extension-package-scopes))]
+  (let [runtime (package-catalog/selected-runtime!)
+        rows (package-catalog/installed-inventory runtime)]
     (if (seq rows)
       (doseq [row rows]
         (commandline/stdout! (str (get row "scope") "  " (get row "name") "  " (get row "version"))))
@@ -2419,7 +2409,7 @@
                                        (extension-install/install!
                                          {:source source
                                           :scope (if project :project :global)
-                                          :runtime (package-runtime!)
+                                          :runtime (package-catalog/selected-runtime!)
                                           :trust trust
                                           :subdirectory subdirectory
                                           :revision revision
@@ -2440,7 +2430,7 @@
    :cmd/run-fn (fn [{:strs [name project global]} _]
                  (when (and project global)
                    (throw (ex-info "Choose --project or --global, not both" {:vis/user-error true})))
-                 (let [id (package-runtime!)
+                 (let [id (package-catalog/selected-runtime!)
                        directory (package-directory project)]
                    (print-package-result "Removed"
                                          (extension-install/remove! id name directory))))})
@@ -2479,7 +2469,7 @@
            (System/nanoTime)
 
            id
-           (package-runtime!)
+           (package-catalog/selected-runtime!)
 
            opts
            {:trust trust
@@ -2536,7 +2526,7 @@
               {:name "project" :kind :flag :type :boolean :doc "Check the project installation."}]
    :cmd/run-fn
    (fn [{:strs [source subdirectory project]} _]
-     (let [id (package-runtime!)
+     (let [id (package-catalog/selected-runtime!)
            directory (package-directory project)
            opts {:subdirectory subdirectory}
            result (extension-install/versions id source (assoc opts :directory directory))]
@@ -2581,7 +2571,7 @@
       {:name "version" :kind :flag :type :string :doc "Select an approved release explicitly."}
       {:name "project" :kind :flag :type :boolean :doc "Change the project installation only."}]
      :cmd/run-fn (fn [{:strs [source trust subdirectory version project]} _]
-                   (let [runtime (package-runtime!)
+                   (let [runtime (package-catalog/selected-runtime!)
                          directory (package-directory project)
                          opts {:trust trust
                                :subdirectory subdirectory

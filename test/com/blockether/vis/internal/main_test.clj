@@ -27,7 +27,6 @@
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
             [com.blockether.vis.internal.runtime.packages :as runtime-packages]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
-            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.test-temp :as test-temp]
@@ -410,7 +409,7 @@
               (apply str (repeat 40 "a"))]]]
       (let [calls (atom [])]
         (with-redefs [config/effective-runtime (constantly "toy-extension")
-                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      runtime-packages/discover-installed! (constantly nil)
                       extension-install/check-runtime! (constantly nil)
                       extension-install/install!
                       (fn [opts]
@@ -445,7 +444,7 @@
     (doseq [scope [nil "--project" "--global"]]
       (let [calls (atom [])]
         (with-redefs [config/effective-runtime (constantly "toy-extension")
-                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      runtime-packages/discover-installed! (constantly nil)
                       extension-install/check-runtime! (constantly nil)
                       extension-install/install!
                       (fn [opts]
@@ -477,7 +476,7 @@
   (it "passes version selection to install without losing the project scope"
       (let [calls (atom [])]
         (with-redefs [config/effective-runtime (constantly "toy-extension")
-                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      runtime-packages/discover-installed! (constantly nil)
                       extension-install/check-runtime! (constantly nil)
                       extension-install/install!
                       (fn [opts]
@@ -493,7 +492,7 @@
       (let [lines (atom [])]
         (with-redefs [commandline/stdout! #(swap! lines conj %)
                       config/effective-runtime (constantly "toy-extension")
-                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      runtime-packages/discover-installed! (constantly nil)
                       extension-install/check-runtime! (constantly nil)
                       extension-install/versions
                       (fn [id source options]
@@ -518,7 +517,7 @@
                           (swap! calls conj [id action source options])
                           {"name" source "version" "1.2.0" "mode" "github" "next" "/reload"})]
           (with-redefs [config/effective-runtime (constantly "toy-extension")
-                        runtime-activation/activate-boot-catalog! (constantly nil)
+                        runtime-packages/discover-installed! (constantly nil)
                         extension-install/check-runtime! (constantly nil)
                         extension-install/directory (fn [scope]
                                                       (expect (= :project scope))
@@ -533,7 +532,8 @@
                         :version "1.2.0"
                         :subdirectory "plugins/greeting"
                         :scope :project
-                        :directory directory}]]
+                        :directory directory
+                        :review-artifact! @#'main/print-artifact-review}]]
                      @calls))))))
 
 (defdescribe extension-remove-command-test
@@ -541,7 +541,7 @@
       (let [calls (atom [])
             directory (fs/file "fixture-extensions")]
         (with-redefs [config/effective-runtime (constantly "toy-extension")
-                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      runtime-packages/discover-installed! (constantly nil)
                       extension-install/check-runtime! (constantly nil)
                       extension-install/directory (fn [scope]
                                                     (expect (= :project scope))
@@ -554,16 +554,37 @@
         (expect (= [["toy-extension" "vis-greeter" directory]] @calls)))))
 
 (defdescribe extension-package-commands-test
+  (it "lists both scopes without activating the session catalog"
+      (let [lines (atom [])
+            args ["vis-agent" "extension" "list"]]
+        (with-redefs [config/effective-runtime (constantly "toy-extension")
+                      config/extension-package-scopes (constantly [{:scope "global" :directory "global"}
+                                                                  {:scope "project" :directory "project"}])
+                      runtime-packages/discover-installed! (constantly nil)
+                      runtime-activation/activate-boot-catalog! (fn [] (throw (AssertionError. "Session boot")))
+                      extension-install/check-runtime! (fn [id] (expect (= "toy-extension" id)))
+                      extension-install/installed (fn [_ directory]
+                                                    (let [version (if (= "global" (str directory)) "1.0.0" "2.0.0")]
+                                                      [{"name" "greeter" "version" version}]))
+                      commandline/stdout! #(swap! lines conj %)]
+          (expect (= :ok (:status (commandline/dispatch! (#'main/root-command) args))))
+          (expect (= ["global  greeter  1.0.0" "project  greeter  2.0.0"] @lines))
+          (reset! lines [])
+          (with-redefs [extension-install/installed (constantly [])]
+            (expect (= :ok (:status (commandline/dispatch! (#'main/root-command) args))))
+            (expect (= ["No packages installed for toy-extension."] @lines))))))
   (it "routes every package command to the selected runtime without invoking Python"
       (let [calls (atom [])
             record! (fn [id result] (fn [& args] (swap! calls conj [id args]) result))
             result {"name" "vis-greeter" "version" "1.0.0" "mode" "source"}
-            unexpected (fn [& _] (throw (AssertionError. "Unexpected Python package operation")))
-            run! (fn [& args] (with-out-str (commandline/dispatch! (#'main/root-command)
-                                                                   (into ["vis-agent" "extension"] args))))]
+            unexpected (fn [& _] (throw (AssertionError. "Unexpected catalog startup")))
+            run! (fn [& args] (expect (= :ok (:status (commandline/dispatch!
+                                                      (#'main/root-command)
+                                                      (into ["vis-agent" "extension"] args))))))]
         (with-redefs [config/effective-runtime (constantly "toy-extension")
                       config/extension-package-scopes (constantly [{:scope "global" :directory ".vis/extensions"}])
-                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      runtime-packages/discover-installed! (constantly nil)
+                      runtime-activation/activate-boot-catalog! unexpected
                       extension-install/check-runtime! (fn [id] (expect (= "toy-extension" id)))
                       extension-install/install! (record! :install result)
                       extension-install/installed (record! :list [result])
@@ -585,22 +606,23 @@
                    (select-keys (first (second (first @calls))) [:runtime :scope :save])))
         (expect (= "toy-extension" (first (second (nth @calls 1)))))
         (expect (= [:update :rollback] (mapv (comp second second) (subvec @calls 3 5))))))
-  (it "rejects an unavailable runtime before any package operation"
-      (with-redefs [config/effective-runtime (constantly "babashka")
-                    runtime-activation/activate-boot-catalog! (constantly nil)
-                    runtime/descriptors (constantly [{:id "python" :available true}])
+  (it "rejects a session-only runtime before any package operation"
+      (with-redefs [config/effective-runtime (constantly "toy-session")
+                    runtime-packages/discover-installed! (constantly nil)
+                    runtime-packages/descriptor (constantly {"roles" ["session"]})
                     extension-install/install! (fn [& _] (throw (AssertionError. "Installer must not run")))]
         (let [failure (try (commandline/dispatch! (#'main/root-command)
-                                                    ["vis-agent" "extension" "install" "./vis-greeter" "--trust"])
+                                                 ["vis-agent" "extension" "install" "./vis-greeter" "--trust"])
                            (catch clojure.lang.ExceptionInfo e e))]
-          (expect (str/includes? (ex-message failure) "Runtime \"babashka\" is not available"))))))
+          (expect (= {:runtime-id "toy-session" :vis/user-error true} (ex-data failure)))
+          (expect (= "Runtime \"toy-session\" is not available for extensions." (ex-message failure)))))))
 
 (defdescribe
   extension-sync-command-test
   (it "preserves explicit trust, scope, cache refresh and removal intent"
       (let [calls (atom [])]
         (with-redefs [config/effective-runtime (constantly "toy-extension")
-                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      runtime-packages/discover-installed! (constantly nil)
                       extension-install/check-runtime! (constantly nil)
                       extension-install/sync! (fn [id options]
                                                 (swap! calls conj [id options])
@@ -609,10 +631,11 @@
                                                ["vis-agent" "extension" "sync" "--trust" "--project"
                                                 "--refresh" "--prune" "--dry-run"])))
         (expect (= [["toy-extension" {:trust true :project true :global nil
-                                       :refresh true :prune true :dry-run true}]] @calls))))
+                                       :refresh true :prune true :dry-run true
+                                       :review-artifact! @#'main/print-artifact-review}]] @calls))))
   (it "does not report a partially failed sync as success"
       (with-redefs [config/effective-runtime (constantly "toy-extension")
-                    runtime-activation/activate-boot-catalog! (constantly nil)
+                    runtime-packages/discover-installed! (constantly nil)
                     extension-install/check-runtime! (constantly nil)
                     extension-install/sync! (constantly [{"scope" "project"
                                                         "name" "fixture"
