@@ -652,7 +652,9 @@
   "A tool event handler for one block. It calls `show!` with the start event that the ticker
    names. A visible start names its own tool. When the named tool ends and another tool of the
    block still runs, the ticker names the newest running tool, so a finished call does not stay
-   on the ticker while `gather` waits for a slower one."
+   on the ticker while `gather` waits for a slower one. When the last named tool ends, it calls
+   `show!` with nil: the block runs again without a tool. A start with a known id replaces that
+   event and calls `show!` only when the event changes and the ticker names it."
   [show!]
   (let [running (volatile! [])]
     (fn [tool-event]
@@ -661,8 +663,12 @@
           (case (:phase tool-event)
             :start
             (when (activity-event/visible-event? tool-event)
-              (vswap! running conj tool-event)
-              (show! tool-event))
+              (let [events @running
+                    at (when (some? id) (first (keep-indexed #(when (= id (:invocation-id %2)) %1) events)))]
+                (cond (nil? at) (do (vswap! running conj tool-event) (show! tool-event))
+                      (= tool-event (nth events at)) nil
+                      :else (do (vswap! running assoc at tool-event)
+                                (when (= at (dec (count events))) (show! tool-event))))))
 
             :terminal
             (let [shown (peek @running)
@@ -670,7 +676,7 @@
                                (fn [events]
                                  (filterv #(not= id (:invocation-id %)) events)))]
 
-              (when (and (some? id) (seq left) (= id (:invocation-id shown))) (show! (peek left))))
+              (when (and (some? id) (= id (:invocation-id shown))) (show! (peek left))))
 
             nil))))))
 
@@ -1222,19 +1228,27 @@
                               {:error (loop-errors/op-error err {:code expr :phase :vis/guard})
                                :duration-ms 0
                                :op :vis/guard}
-                              (let [tool-event-fn (when (and on-chunk (not suppress-form-start?))
+                              (let [block-done? (atom false)
+                                    tool-event-fn (when (and on-chunk (not suppress-form-start?))
                                                     ;; Turn progress gets a start for each tool that the
                                                     ;; ticker names. Activity gets the terminal truth.
+                                                    ;; No tool runs -> the ticker names the block again.
+                                                    ;; A late event after the block names nothing.
                                                     (tool-ticker
                                                       (fn [tool-event]
-                                                        (on-chunk {:phase :tool-start
-                                                                   :iteration iteration-position
-                                                                   :position idx
-                                                                   :count total-blocks
-                                                                   :scope scope
-                                                                   :code expr
-                                                                   :render-segments render-segments
-                                                                   :tool-event tool-event}))))
+                                                        (when-not @block-done?
+                                                          (on-chunk (if tool-event
+                                                                      {:phase :tool-start
+                                                                       :iteration iteration-position
+                                                                       :position idx
+                                                                       :count total-blocks
+                                                                       :scope scope
+                                                                       :code expr
+                                                                       :render-segments render-segments
+                                                                       :tool-event tool-event}
+                                                                      {:phase :running-block
+                                                                       :iteration iteration-position
+                                                                       :display-language block-language}))))))
                                     r (let [activity-env (assoc environment
                                                            ;; #507: the provider that sent this tool call, for
                                                            ;; `vis.ctx.provider()`. Only the served route
@@ -1250,6 +1264,17 @@
                                                              (fn [snapshot]
                                                                (emit-activity! snapshot false)))
                                                             :activity/on-late-snapshot late-activity!
+                                                           ;; A block that waits for Tasks says so. The host
+                                                           ;; calls it with a phrase, then with nil at the end.
+                                                           :runtime/on-task-wait
+                                                           (when tool-event-fn
+                                                             (fn [phrase]
+                                                               (tool-event-fn (if phrase
+                                                                                {:phase :start
+                                                                                 :invocation-id ::task-wait
+                                                                                 :phrase phrase}
+                                                                                {:phase :terminal
+                                                                                 :invocation-id ::task-wait}))))
                                                            ;; A block that computes without a tool call
                                                            ;; names its busy time and its wall.
                                                            :runtime/on-busy
@@ -1259,7 +1284,8 @@
                                                                                  :iteration iteration-position
                                                                                  :display-language block-language}
                                                                                 notice)))))]
-                                        (guest/run-block! activity-env expr (when tool-event-fn {:tool-event-fn tool-event-fn})))]
+                                        (try (guest/run-block! activity-env expr (when tool-event-fn {:tool-event-fn tool-event-fn}))
+                                             (finally (reset! block-done? true))))]
 
                                 (log-stage! :code-result
                                             iteration

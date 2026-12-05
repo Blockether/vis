@@ -2,7 +2,8 @@
   "Host task ownership for session runtimes."
   (:require [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
-            [com.blockether.vis.internal.task :as task]))
+            [com.blockether.vis.internal.task :as task]
+            [taoensso.telemere :as tel]))
 
 (def ^:dynamic *block* "The session and block admitted by the host connection." nil)
 
@@ -137,7 +138,6 @@
 
         (if (and (empty? (:done result)) (seq (:pending result)) (pos? left)) (recur) result)))))
 
-
 (defn- council-task
   [session id]
   (when (string? id)
@@ -223,6 +223,31 @@
       "rename"
       (when id (task/rename! session id (str argument))))))
 
+(defn- wait-phrase
+  "The ticker phrase for a wait on Council tasks: subagents first, else the Council watch."
+  [rows]
+  (let [n (count (filter #(= :subagent (:kind %)) rows))]
+    (cond (= 1 n) "waiting for a subagent"
+          (pos? n) (str "waiting for " n " subagents")
+          :else "waiting for Council messages")))
+
+(defn- note-wait!
+  "Tell the ticker that the block waits in the foreground for Council tasks, or that the wait
+   ended. A poll that leaves a wait or only observes a task changes nothing."
+  [requests replies]
+  (when-let [show! (:on-task-wait *block*)]
+    (let [waits (keep (fn [[{:strs [handle argument]} reply]]
+                        (let [{:strs [token leave observation]} (when (map? argument) argument)]
+                          (when (and (integer? token) (not (true? leave)) (not (true? observation)))
+                            [(owned-council-task handle) (get reply "state")])))
+                      (map vector requests replies))]
+      (when (seq waits)
+        (try (show! (when (every? #(= "running" (second %)) waits)
+                      (wait-phrase (keep first waits))))
+             (catch Exception e
+               (tel/log! {:level :warn :id ::wait-ticker-failed :error e}
+                         "Could not show the Council wait on the ticker.")))))))
+
 (def ^:private council-operations
   #{"restore" "await" "cancel" "record" "ack" "cancelling" "uncancel" "rename"})
 
@@ -236,5 +261,8 @@
   (cond (and (= "list" operation) (empty? requests))
         (let [session (:session *block*)]
           (into [] (keep #(council-task session (:id %))) (task/tasks session)))
+        (= "await" operation) (let [replies (mapv #(operate-council-task operation %) requests)]
+                                (note-wait! requests replies)
+                                replies)
         (council-operations operation) (mapv #(operate-council-task operation %) requests)
         :else (throw (ex-info "Unknown Council Task operation." {:file/error-type "ValueError"}))))

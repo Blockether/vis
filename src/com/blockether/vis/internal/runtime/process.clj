@@ -163,7 +163,7 @@
 
 (defn- host-result
   [{:keys [active stop-reason tools task-owner task-admission]}
-   {:keys [block token cancel-id origin] :as evaluation}
+   {:keys [block token cancel-id origin on-task-wait] :as evaluation}
    {:strs [call service payload]}]
   (let [closed? (reify clojure.lang.IDeref
                   (deref [_] (or @stop-reason
@@ -178,7 +178,8 @@
                                                                    task-owner)
                                                         :call block
                                                         :cancel-token token
-                                                        :closed? closed?}
+                                                        :closed? closed?
+                                                        :on-task-wait on-task-wait}
                                  session-tasks/*origin* origin
                                  task/*admission* task-admission]
 
@@ -727,6 +728,7 @@
                                   :block block)
                         :cancel-id cancel-id
                         :token (:cancel-token environment)
+                        :on-task-wait (:runtime/on-task-wait environment)
                         :park (when park-deadline
                                 (eval-park/state
                                   park-deadline

@@ -14919,12 +14919,31 @@
                    (start "npx" "waiting for npx")
                    (end "npx")
                    (expect (= ["Run Clojure tests" "waiting for npx" "Run Clojure tests"] @shown))
-                   ;; An older tool that ends, and the last tool that ends, change nothing.
+                   ;; An older tool that ends changes nothing. When the last tool ends, the
+                   ;; ticker names the block again (nil).
                    (start "grep" "grep")
                    (end "tests")
                    (end "grep")
-                   (expect (= ["Run Clojure tests" "waiting for npx" "Run Clojure tests" "grep"]
+                   (expect (= ["Run Clojure tests" "waiting for npx" "Run Clojure tests" "grep" nil]
                               @shown))))
+             ;; User report: the ticker named a finished bash command for an hour while the block
+             ;; waited for subagents.
+             (it "names a repeated start once and names its change"
+                 (let [shown
+                       (atom [])
+
+                       ticker
+                       (#'iteration/tool-ticker #(swap! shown conj (:phrase %)))
+
+                       wait
+                       (fn [phrase]
+                         (ticker {:invocation-id :wait :phase :start :phrase phrase}))]
+
+                   (wait "waiting for 2 subagents")
+                   (wait "waiting for 2 subagents")
+                   (wait "waiting for a subagent")
+                   (ticker {:invocation-id :wait :phase :terminal})
+                   (expect (= ["waiting for 2 subagents" "waiting for a subagent" nil] @shown))))
              (it "does not name a tool whose start is hidden"
                  (let [shown
                        (atom [])
@@ -14935,7 +14954,7 @@
                    (ticker {:invocation-id "quiet" :phase :start :show-start false :label "quiet"})
                    (ticker {:invocation-id "loud" :phase :start :label "loud"})
                    (ticker {:invocation-id "loud" :phase :terminal :succeeded true})
-                   (expect (= ["loud"] @shown)))))
+                   (expect (= ["loud" nil] @shown)))))
 
 (defdescribe
   session-refusal-error-test
