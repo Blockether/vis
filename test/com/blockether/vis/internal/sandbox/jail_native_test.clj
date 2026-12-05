@@ -54,7 +54,9 @@
                      (try (stage# {:archive ~(str other)})
                           (catch clojure.lang.ExceptionInfo e#
                             (println (ex-message e#))))))))
-          {:keys [exit out err]} (shell/sh "clojure" "-M:build" "-e" (pr-str program))]
+          ;; A file, not `-e`: the Windows `clojure` launcher splits a quoted argument.
+          script (doto (io/file root "stage.clj") (spit (pr-str program)))
+          {:keys [exit out err]} (shell/sh "clojure" "-M:build" (str script))]
       (expect (zero? exit) (str out err))
       (expect (str/includes? out "Pinned release: v"))
       (expect (str/includes? out "Compile count: 2"))
