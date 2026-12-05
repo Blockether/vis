@@ -128,13 +128,18 @@
 
 (defn start!
   "Launch the registered extension command with the verified package and one private socket."
-  [{:keys [descriptor root declaration startup-timeout-ms workspace-access]}]
+  [{:keys [descriptor root declaration startup-timeout-ms workspace-access source-dir]}]
   (when-let [reason (or (when (native/jailed?)
                           "An inherited jail cannot apply the extension worker policy.")
                         (jail/unenforceable-reason))]
     (throw (ex-info reason {:type :runtime/confinement :vis/user-error true})))
   (packages/verify! descriptor)
-  (let [programs
+  (let [source-directory
+        (when source-dir
+          (or (workspace-directory (get declaration "name" "Loose source") source-dir)
+              (throw (ex-info "Use a confined directory for the loose extension source." {:path source-dir}))))
+
+        programs
         (or (approval/executable-paths! descriptor (.toPath ^java.io.File root) declaration) {})
 
         base
@@ -157,7 +162,8 @@
     (try
       (with-open [server (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
         (.bind server (UnixDomainSocketAddress/of socket))
-        (let [boot [(str (:runtime-dir descriptor)) (str root)]
+        (let [boot (cond-> [(str (:runtime-dir descriptor)) (str root)]
+                     source-directory (conj source-directory))
               locations
               {:run-directory (str dir) :control-socket (str socket) :boot-read-paths boot}
               argv (packages/expand-command

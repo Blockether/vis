@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.extension.loose-source
   "Bound, verify, and stage one loose extension file. Never run source."
-  (:require [com.blockether.vis.contract.document :as document]
+  (:require [clojure.java.io :as io]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.util :as util])
@@ -19,11 +20,9 @@
 (defn read!
   "Read one regular file into a bounded source record. Refuse links to files."
   [^File file]
-  (let [path
-        (.toPath (.getAbsoluteFile file))
-
-        entry
-        (.getName file)]
+  (let [entry (.getName file)
+        directory (.getCanonicalFile (.getParentFile (.getAbsoluteFile file)))
+        path (.toPath (io/file directory entry))]
 
     (when-not (and (document/valid? "runtime-protocol" "discover_entry" entry)
                    (Files/isRegularFile path no-follow))
@@ -32,7 +31,8 @@
       (let [source (.readNBytes in (inc (long @source-bytes)))]
         (when (> (alength source) (long @source-bytes))
           (implementation/refuse! "A loose extension exceeds 1 MiB." {:entry entry}))
-        {:path (.getCanonicalPath file)
+        {:path (str path)
+         :source-dir (.getPath directory)
          :entry entry
          :bytes source
          :digest (util/sha256-hex source)}))))

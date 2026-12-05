@@ -336,6 +336,7 @@ public class ToyWorker {
             var data = "unbound";
             Path extension = null;
             String looseEntry = null;
+            Path sourceDirectory = null;
             long reverseID = 0;
             String line;
             while ((line = in.readLine()) != null) {
@@ -354,7 +355,13 @@ public class ToyWorker {
                     case "discover":
                         var snapshot = Path.of(field(line, "package_dir"));
                         testBoundary(snapshot, scratch);
-                        value = discover(snapshot, field(line, "entry"));
+                        var sourceDir = field(line, "source_dir");
+                        if (!sourceDir.isEmpty()) testBoundary(Path.of(sourceDir), scratch);
+                        var discoverEntry = field(line, "entry");
+                        if (Files.readString(snapshot.resolve(discoverEntry)).endsWith(":from-resource")) {
+                            Files.readString(Path.of(sourceDir).resolve("resource.txt"));
+                        }
+                        value = discover(snapshot, discoverEntry);
                         if (value == null) {
                             send(out, "{\"id\":" + id + ",\"error\":{\"code\":\"broken\",\"message\":\"Broken loose file.\"}}");
                             continue;
@@ -365,6 +372,11 @@ public class ToyWorker {
                         if (field(line, "origin").equals("discovered")) {
                             looseEntry = field(line, "implementation");
                             testBoundary(extension, scratch);
+                            var bindSource = field(line, "source_dir");
+                            if (!bindSource.isEmpty()) {
+                                sourceDirectory = Path.of(bindSource);
+                                testBoundary(sourceDirectory, scratch);
+                            }
                             value = "{\"bound\":[\"greet\"]}";
                             break;
                         }
@@ -373,7 +385,15 @@ public class ToyWorker {
                         break;
                     case "call":
                         if (looseEntry != null) {
-                            value = "\"" + Files.readString(extension.resolve(looseEntry)).split(":", 2)[1] + "\"";
+                            var answer = Files.readString(extension.resolve(looseEntry)).split(":", 2)[1];
+                            if (answer.equals("from-resource")) {
+                                answer = Files.readString(sourceDirectory.resolve("resource.txt"));
+                                try {
+                                    Files.readString(sourceDirectory.resolve("../outside.txt"));
+                                    throw new IllegalStateException("Read outside the source directory");
+                                } catch (IOException expected) { }
+                            }
+                            value = "\"" + answer + "\"";
                             break;
                         }
                         var greeting = Files.readString(extension.resolve("greet.txt"));

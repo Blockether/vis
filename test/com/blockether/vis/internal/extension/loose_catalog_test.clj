@@ -114,6 +114,17 @@
           (catalog/complete-reload!)
           (catalog/session-extensions env)
           (expect (= 3 @n))))))
+  (it "reads a sibling in both workers without grants to alter it or read outside"
+      (when *root*
+        (write! "sources/greet.toy" "greeting:from-resource")
+        (write! "sources/resource.txt" "resource")
+        (write! "outside.txt" "not for the worker")
+        (let [scopes [{:scope "project" :directory (io/file *root* "sources")}]
+              env {:runtime-id "toy" :extension/package-scope :resources :workspace/root (str *root*)}]
+          (with-redefs [config/extension-package-scopes (constantly scopes)]
+            (let [[spec] (catalog/session-extensions env)]
+              (expect (= "resource" (result spec env)))
+              (expect (not (.exists (io/file *root* "sources/unexpected")))))))))
   (it
     "uses the approved manifest when a loose file has the same name"
     (when *root*

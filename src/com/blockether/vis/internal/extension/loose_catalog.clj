@@ -181,7 +181,7 @@
         (get descriptor "id")
 
         key
-        [epoch runtime-id (:digest descriptor) (:entry source) (:digest source)]]
+        [epoch runtime-id (:digest descriptor) (:source-dir source) (:entry source) (:digest source)]]
 
     (or (get @cache key)
         (let [result (try {:declaration (worker/discover! descriptor source)}

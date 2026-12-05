@@ -284,7 +284,8 @@
   [descriptor source]
   (let [root (loose/snapshot! source)]
     (try (let [process (transport/start!
-                         {:descriptor descriptor :root root :startup-timeout-ms startup-ms})]
+                         {:descriptor descriptor :root root :source-dir (:source-dir source)
+                          :startup-timeout-ms startup-ms})]
            (try
              (let [{:strs [capabilities]}
                    (expect-value! "hello"
@@ -297,9 +298,9 @@
                  (throw (ex-info "The extension runtime does not support discovery." {})))
                (let [reply (expect-value! "discover"
                                           (exchange! process
-                                                     {:op "discover"
-                                                      :package-dir (str root)
-                                                      :entry (:entry source)}
+                                                     (cond-> {:op "discover" :package-dir (str root)
+                                                              :entry (:entry source)}
+                                                       (:source-dir source) (assoc :source-dir (:source-dir source)))
                                                      nil
                                                      startup-ms))]
                  (loose/validate! (get descriptor "id") (:entry source) (get reply "declaration"))))
@@ -307,7 +308,7 @@
          (finally (loose/delete-snapshot! root)))))
 
 (defn- ensure-worker!
-  [{:keys [worker closed? implementation prepared startup-timeout-ms root binding origin]
+  [{:keys [worker closed? implementation prepared startup-timeout-ms root binding origin source-dir]
     :as entry}]
   (locking worker
     (when @closed? (throw (ex-info "The extension scope is closed." {:type ::closed})))
@@ -346,8 +347,8 @@
                                                                 :declaration contract
                                                                 :implementation implementation
                                                                 :prepared prepared}
-                                                         (= :discovered origin)
-                                                         (assoc :origin "discovered"))
+                                                         (= :discovered origin) (assoc :origin "discovered")
+                                                         source-dir (assoc :source-dir source-dir))
                                                        nil
                                                        startup-timeout-ms))]
 
@@ -697,6 +698,7 @@
                        :prepared prepared
                        :setting-home-root home
                        :origin (when source :discovered)
+                       :source-dir (:source-dir source)
                        :workspace-mode workspace-mode
                        :workspace-env workspace-env
                        :state-dir (or state-dir

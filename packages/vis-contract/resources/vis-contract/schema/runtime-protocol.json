@@ -227,9 +227,15 @@
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "discover"},
         "package_dir": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
-        "entry": {"$ref": "#/$defs/discover_entry"}
+        "entry": {"$ref": "#/$defs/discover_entry"},
+        "source_dir": {"$ref": "#/$defs/discover_source_directory"}
       },
       "required": ["id", "op", "package_dir", "entry"]
+    },
+    "discover_source_directory": {
+      "$ref": "common.json#/$defs/non_blank_string",
+      "maxLength": 4096,
+      "description": "The absolute original source directory. Use it for read-only access to sibling files, not to read the entry."
     },
     "discover_entry": {
       "type": "string",
@@ -247,7 +253,7 @@
     "bind_request": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 7,
+      "maxProperties": 8,
       "properties": {
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "bind"},
@@ -255,9 +261,11 @@
         "declaration": {"$ref": "#/$defs/declaration"},
         "implementation": {"$ref": "#/$defs/implementation"},
         "prepared": {"$ref": "#/$defs/prepared"},
-        "origin": {"const": "discovered"}
+        "origin": {"const": "discovered"},
+        "source_dir": {"$ref": "#/$defs/discover_source_directory"}
       },
-      "required": ["id", "op", "package_dir", "declaration", "implementation", "prepared"]
+      "required": ["id", "op", "package_dir", "declaration", "implementation", "prepared"],
+      "dependentRequired": {"source_dir": ["origin"]}
     },
     "call_request": {
       "type": "object",
