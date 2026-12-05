@@ -43,6 +43,15 @@ public class ToyWorker {
         }
     }
 
+    private static String discover(Path root, String entry) throws Exception {
+        var source = Files.readString(root.resolve(entry)).split(":", 2);
+        if (source.length != 2 || !source[0].matches("[a-z][a-z-]+")) return null;
+        return "{\"declaration\":{\"name\":\"" + source[0] + "\",\"contract_version\":2,"
+            + "\"version\":\"1.0.0\",\"category\":\"tools\",\"description\":\"A loose greeting.\","
+            + "\"tools\":[{\"id\":\"greet\",\"doc\":\"Return a greeting.\",\"parameters\":[],"
+            + "\"result\":{\"type\":\"string\"}}],\"implementations\":{\"toy\":\"" + entry + "\"}}}";
+    }
+
     private static void extensionPackage(String op) throws Exception {
         var in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         var request = in.readLine();
@@ -326,6 +335,7 @@ public class ToyWorker {
             String publicDescription = "";
             var data = "unbound";
             Path extension = null;
+            String looseEntry = null;
             long reverseID = 0;
             String line;
             while ((line = in.readLine()) != null) {
@@ -339,14 +349,33 @@ public class ToyWorker {
                             + (System.getProperty("os.name").startsWith("Windows") ? "" : ",\"chunked_session\"")
                             + (evalPark ? ",\"eval_park\"" : "")
                             + (sessionServices ? ",\"session_services\"" : "")
-                            + (field(line, "role").equals("extension") ? ",\"call_owned_bus\"" : "") + "]}";
+                            + (field(line, "role").equals("extension") ? ",\"call_owned_bus\",\"discover\"" : "") + "]}";
+                        break;
+                    case "discover":
+                        var snapshot = Path.of(field(line, "package_dir"));
+                        testBoundary(snapshot, scratch);
+                        value = discover(snapshot, field(line, "entry"));
+                        if (value == null) {
+                            send(out, "{\"id\":" + id + ",\"error\":{\"code\":\"broken\",\"message\":\"Broken loose file.\"}}");
+                            continue;
+                        }
                         break;
                     case "bind":
                         extension = Path.of(field(line, "package_dir"));
+                        if (field(line, "origin").equals("discovered")) {
+                            looseEntry = field(line, "implementation");
+                            testBoundary(extension, scratch);
+                            value = "{\"bound\":[\"greet\"]}";
+                            break;
+                        }
                         value = "{\"bound\":[\"greet\"],\"grants\":[{\"path\":\"" + extension
                             + "\",\"mode\":\"read\",\"reason\":\"Read the greeting.\"}]}";
                         break;
                     case "call":
+                        if (looseEntry != null) {
+                            value = "\"" + Files.readString(extension.resolve(looseEntry)).split(":", 2)[1] + "\"";
+                            break;
+                        }
                         var greeting = Files.readString(extension.resolve("greet.txt"));
                         if (greeting.equals("bus-receipt")) {
                             send(out, "{\"id\":" + (++reverseID) + ",\"op\":\"host_call\",\"call\":\""

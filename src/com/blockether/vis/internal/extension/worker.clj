@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.declaration :as registration]
             [com.blockether.vis.internal.extension.implementation :as implementation]
+            [com.blockether.vis.internal.extension.loose-source :as loose]
             [com.blockether.vis.internal.extension.result :as result-schema]
             [com.blockether.vis.internal.extension.services :as services]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
@@ -60,29 +61,39 @@
            {:id id :value result}))
        (catch InterruptedException t (throw t))
        (catch Exception t
-         {:id id :error {:code (if (= :vis/unsupported (:type (ex-data t))) "unsupported" "service-error")
-                         :message (or (ex-message t) "The extension service failed.")}})))
+         {:id id
+          :error {:code (if (= :vis/unsupported (:type (ex-data t))) "unsupported" "service-error")
+                  :message (or (ex-message t) "The extension service failed.")}})))
+
+(def ^:private discovery-reply-bytes
+  (delay (get-in (document/schema-document "runtime-protocol")
+                 ["$defs" "discover_result" "x-vis-max-bytes"])))
 
 (defn- exchange-lines!
   [{:keys [in out ids]} request service]
-  (let [id (swap! ids inc)
-        frame (assoc request :id id)]
+  (let [id
+        (swap! ids inc)
+
+        frame
+        (assoc request :id id)]
+
     (when-not (document/valid? "runtime-protocol" (str (:op request) "_request") frame)
       (throw (ex-info "Invalid extension request." {:type ::protocol})))
     (transport/write-frame! out frame)
     (loop []
-      (let [reply (transport/read-frame! in)]
-        (cond
-          (document/valid? "runtime-protocol" "host_call_request" reply)
-          (do (transport/write-frame! out (service-reply service reply (:call request))) (recur))
 
-          (and (= id (get reply "id")) (document/valid? "runtime-protocol" "reply" reply))
-          {:value (get reply "value")}
-
-          (and (= id (get reply "id")) (document/valid? "runtime-protocol" "error" reply))
-          {:error (get-in reply ["error" "message"]) :error-type (get-in reply ["error" "code"])}
-
-          :else (throw (ex-info "Invalid extension reply." {:type ::protocol})))))))
+      (let [reply
+            (transport/read-frame! in (when (= "discover" (:op request)) @discovery-reply-bytes))]
+        (cond (and (not= "discover" (:op request))
+                   (document/valid? "runtime-protocol" "host_call_request" reply))
+              (do (transport/write-frame! out (service-reply service reply (:call request)))
+                  (recur))
+              (and (= id (get reply "id")) (document/valid? "runtime-protocol" "reply" reply))
+              {:value (get reply "value")}
+              (and (= id (get reply "id")) (document/valid? "runtime-protocol" "error" reply))
+              {:error (get-in reply ["error" "message"])
+               :error-type (get-in reply ["error" "code"])}
+              :else (throw (ex-info "Invalid extension reply." {:type ::protocol})))))))
 
 (defn- stop-process!
   [{:keys [out ids active subscriptions inputs] :as process}]
@@ -230,6 +241,9 @@
 
 (defn- run-service
   [entry environment call dir secrets op payload]
+  (when (and (= :discovered (:origin entry)) (#{"env" "host-env"} op)
+             (some #{payload} (get-in entry [:declaration "env"])))
+    (throw (ex-info "This environment request needs approval. Declare it in an installed extension manifest." {})))
   (extension/with-context {:env environment :ext (:spec entry)}
     (services/dispatch! op (if (= "notify" op) (wire/->wire payload) payload)
                         {:entry entry :environment environment :call call :dir dir :secrets secrets
@@ -244,12 +258,13 @@
 (def ^:private ^:dynamic *call-depth* 0)
 
 (defn- stop-entry!
-  [{:keys [worker closed? hook-worker] :as entry}]
+  [{:keys [worker closed? hook-worker origin root] :as entry}]
   (when-let [process (locking worker (reset! closed? true) (first (reset-vals! worker nil)))]
     (stop-process! process)
     (view/close-owned-by! process))
   (.shutdownNow ^ThreadPoolExecutor hook-worker)
-  (services/cancel-shells! entry (constantly true)))
+  (services/cancel-shells! entry (constantly true))
+  (when (= :discovered origin) (loose/delete-snapshot! root)))
 
 (defn- discard-worker!
   [{:keys [worker]} process]
@@ -260,11 +275,40 @@
 (defn- expect-value!
   [op {:keys [value error]}]
   (when (or error (not (document/valid? "runtime-protocol" (str op "_result") value)))
-    (throw (ex-info (or error (str "Invalid " op " reply from the extension worker.")) {:type ::protocol})))
+    (throw (ex-info (or error (str "Invalid " op " reply from the extension worker."))
+                    {:type ::protocol})))
   value)
 
+(defn discover!
+  "Run discovery in a disposable, confined worker with no host services."
+  [descriptor source]
+  (let [root (loose/snapshot! source)]
+    (try (let [process (transport/start!
+                         {:descriptor descriptor :root root :startup-timeout-ms startup-ms})]
+           (try
+             (let [{:strs [capabilities]}
+                   (expect-value! "hello"
+                                  (exchange!
+                                    process
+                                    {:op "hello" :role "extension" :protocol-version 1 :limits {}}
+                                    nil
+                                    startup-ms))]
+               (when-not (some #{"discover"} capabilities)
+                 (throw (ex-info "The extension runtime does not support discovery." {})))
+               (let [reply (expect-value! "discover"
+                                          (exchange! process
+                                                     {:op "discover"
+                                                      :package-dir (str root)
+                                                      :entry (:entry source)}
+                                                     nil
+                                                     startup-ms))]
+                 (loose/validate! (get descriptor "id") (:entry source) (get reply "declaration"))))
+             (finally (stop-process! process))))
+         (finally (loose/delete-snapshot! root)))))
+
 (defn- ensure-worker!
-  [{:keys [worker closed? implementation prepared startup-timeout-ms root binding] :as entry}]
+  [{:keys [worker closed? implementation prepared startup-timeout-ms root binding origin]
+    :as entry}]
   (locking worker
     (when @closed? (throw (ex-info "The extension scope is closed." {:type ::closed})))
     (let [contract
@@ -281,36 +325,40 @@
 
       (if (and process (.isAlive process) (= access (:workspace-access prior)))
         prior
-        (do (when-let [old (first (reset-vals! worker nil))]
-              (stop-process! old)
-              (view/close-owned-by! old))
-            (let [process (assoc (transport/start! (assoc entry :workspace-access access))
-                            :workspace-access access)]
-              (try (let [{:strs [capabilities]}
-                         (expect-value! "hello"
-                                        (exchange!
-                                          process
-                                          {:op "hello" :role "extension" :protocol-version 1 :limits {}}
-                                          nil
-                                          startup-timeout-ms))
+        (do
+          (when-let [old (first (reset-vals! worker nil))]
+            (stop-process! old)
+            (view/close-owned-by! old))
+          (let [launch (cond-> (assoc entry :workspace-access access)
+                         (= :discovered origin) (update :declaration loose/confined-contract))
+                process (assoc (transport/start! launch) :workspace-access access)]
+            (try (let [{:strs [capabilities]}
+                       (expect-value!
+                         "hello"
+                         (exchange! process
+                                    {:op "hello" :role "extension" :protocol-version 1 :limits {}}
+                                    nil
+                                    startup-timeout-ms))
+                       reply (expect-value! "bind"
+                                            (exchange! process
+                                                       (cond-> {:op "bind"
+                                                                :package-dir (str root)
+                                                                :declaration contract
+                                                                :implementation implementation
+                                                                :prepared prepared}
+                                                         (= :discovered origin)
+                                                         (assoc :origin "discovered"))
+                                                       nil
+                                                       startup-timeout-ms))]
 
-                         reply (expect-value! "bind"
-                                              (exchange! process
-                                                         {:op "bind"
-                                                          :package-dir (str root)
-                                                          :declaration contract
-                                                          :implementation implementation
-                                                          :prepared prepared}
-                                                         nil
-                                                         startup-timeout-ms))]
-                     (registration/checked-bound! contract reply)
-                     (when (and @binding (not= @binding reply))
-                       (throw (ex-info "The runtime binding changed after restart." {})))
-                     (vreset! binding reply)
-                     (reset! worker (assoc process
-                                      :call-owned-bus? (some #{"call_owned_bus"} capabilities)
-                                      :call-owned-input? (some #{"call_owned_input"} capabilities))))
-                   (catch Throwable t (stop-process! process) (throw t)))))))))
+                   (registration/checked-bound! contract reply)
+                   (when (and @binding (not= @binding reply))
+                     (throw (ex-info "The runtime binding changed after restart." {})))
+                   (vreset! binding reply)
+                   (reset! worker (assoc process
+                                    :call-owned-bus? (some #{"call_owned_bus"} capabilities)
+                                    :call-owned-input? (some #{"call_owned_input"} capabilities))))
+                 (catch Throwable t (stop-process! process) (throw t)))))))))
 
 (defn- cancel-worker!
   [entry {:keys [out ids] :as process} call]
@@ -577,68 +625,136 @@
 
 (defn register!
   "Bind a package before publishing it. Keep the existing worker if binding fails."
-  [pool {:keys [scope package-root runtime-id environment approved-install? executable-approval
-                     state-dir state-scope project-path startup-timeout-ms timeout-ms]
-         :or {startup-timeout-ms startup-ms}}]
-  (let [root (.getCanonicalFile (io/file package-root))
-        runtime-id (or runtime-id (:runtime-id environment))
-        descriptor (or (packages/descriptor runtime-id)
-                       (throw (ex-info "Register the extension runtime first." {:runtime-id runtime-id})))
-        _ (packages/require-operation! descriptor :extension)
-        {:keys [contract implementation]} (implementation/select! root runtime-id)
-        name (get contract "name")
-        prepared (prepared-data root)
-        home (services/extension-setting-home-root environment)
-        key [scope name]
-        workspace-mode (when (and scope approved-install? (= scope (:extension/package-scope environment)))
-                         (approval/approved-workspace-mode descriptor (.toPath root) contract))
-        workspace-env (when workspace-mode
-                        (select-keys environment [:workspace/root :workspace-atom :security-policy :session-id]))
-        install [root contract descriptor implementation prepared home approved-install? executable-approval
-                 workspace-mode workspace-env project-path]]
+  [pool
+   {:keys [scope package-root runtime-id environment approved-install? executable-approval state-dir
+           state-scope project-path startup-timeout-ms timeout-ms source declaration
+           discovery-epoch]
+    :or {startup-timeout-ms startup-ms}}]
+  (let [root
+        (when package-root (.getCanonicalFile (io/file package-root)))
+
+        runtime-id
+        (or runtime-id (:runtime-id environment))
+
+        descriptor
+        (or (packages/descriptor runtime-id)
+            (throw (ex-info "Register the extension runtime first." {:runtime-id runtime-id})))
+
+        _
+        (packages/require-operation! descriptor :extension)
+
+        {:keys [contract implementation]}
+        (if source
+          {:contract (loose/validate! runtime-id (:entry source) declaration)
+           :implementation (:entry source)}
+          (implementation/select! root runtime-id))
+
+        name
+        (get contract "name")
+
+        prepared
+        (if source {} (prepared-data root))
+
+        home
+        (services/extension-setting-home-root environment)
+
+        key
+        [scope name]
+
+        workspace-mode
+        (when (and (not source) scope approved-install? (= scope (:extension/package-scope environment)))
+          (approval/approved-workspace-mode descriptor (.toPath root) contract))
+
+        workspace-env
+        (when workspace-mode
+          (select-keys environment [:workspace/root :workspace-atom :security-policy :session-id]))
+
+        install
+        [root contract descriptor implementation prepared home approved-install? executable-approval
+         workspace-mode workspace-env project-path
+         (when source [(:path source) (:digest source) discovery-epoch])]]
+
     (when-not (and scope (string? implementation) (some #{"extension"} (get descriptor "roles")))
-      (throw (ex-info "Choose a registered implementation for this package." {:runtime-id runtime-id})))
+      (throw (ex-info "Choose a registered implementation for this package."
+                      {:runtime-id runtime-id})))
     (locking pool
       (when (nil? @pool) (throw (ex-info "The extension pool is closed." {:type ::closed})))
       (let [prior (get @pool key)]
         (if (= install (:install prior))
           prior
-          (let [entry {:contract contract :declaration contract :install install :descriptor descriptor :implementation implementation
-                       :root root :prepared prepared :setting-home-root home
-                        :workspace-mode workspace-mode :workspace-env workspace-env
-                       :state-dir (or state-dir (state-directory runtime-id (or state-scope scope) name))
-                       :worker (atom nil) :binding (volatile! nil) :callback-spec (volatile! nil)
-                       :closed? (atom false) :calls (ReentrantLock.)
+          (let [tools (into {}
+                            (map (fn [[group tool]]
+                                   [(declaration/tool-id group (get tool "id"))
+                                    (compile-tool (get contract "$defs") tool)]))
+                            (declaration/tools contract))
+                root (if source (loose/snapshot! source) root)
+                entry {:contract contract
+                       :declaration contract
+                       :install install
+                       :descriptor descriptor
+                       :implementation implementation
+                       :root root
+                       :prepared prepared
+                       :setting-home-root home
+                       :origin (when source :discovered)
+                       :workspace-mode workspace-mode
+                       :workspace-env workspace-env
+                       :state-dir (or state-dir
+                                      (state-directory runtime-id (or state-scope scope) name))
+                       :worker (atom nil)
+                       :binding (volatile! nil)
+                       :callback-spec (volatile! nil)
+                       :closed? (atom false)
+                       :calls (ReentrantLock.)
                        :hook-worker (callbacks/hook-worker name (constantly nil))
-                       :shell-origin (str "extension:" (UUID/randomUUID)) :shells (atom {})
-                       :startup-timeout-ms startup-timeout-ms :timeout-ms timeout-ms
-                       :tools (into {}
-                                    (map (fn [[group tool]]
-                                           [(declaration/tool-id group (get tool "id"))
-                                            (compile-tool (get contract "$defs") tool)]))
-                                    (declaration/tools contract))}]
-            (try
-              (ensure-worker! entry)
-              (let [reply @(:binding entry)
-                    prompt (get reply "prompt")
-                    bound (registration/checked-bound! contract reply)
-                    declared (-> (registration/bound-contract contract bound true)
-                                 (registration/with-bind-grants! reply approved-install?))
-                    _ (implementation/check-callback-coverage! contract root approved-install? runtime-id bound)
-                    spec (registry-spec (assoc entry :contract declared
-                                               :network-ids (registration/bound-network-ids contract bound)))
-                    prompt-key (extension/prompt-key (or (get contract "prompt_audience")
-                                                         (get-in contract ["prompt" "audience"])))
-                    entry (assoc entry :contract declared
-                                 :spec (extension/build-extension
-                                         (registration/with-bind-prompt
-                                            (cond-> spec (seq project-path) (assoc :ext/project-path project-path))
-                                            prompt-key runtime-id prompt)))]
-                (vreset! (:callback-spec entry) (:spec entry))
-                (swap! pool assoc key entry)
-                (when prior (stop-entry! prior))
-                entry)
-              (catch Throwable t (stop-entry! entry) (throw t)))))))))
+                       :shell-origin (str "extension:" (UUID/randomUUID))
+                       :shells (atom {})
+                       :startup-timeout-ms startup-timeout-ms
+                       :timeout-ms timeout-ms
+                       :tools tools}]
+
+            (try (ensure-worker! entry)
+                 (let [reply @(:binding entry)
+                       prompt (get reply "prompt")
+                       bound (registration/checked-bound! contract reply)
+                       declared (cond-> (registration/bound-contract contract bound true)
+                                  source loose/confined-contract
+                                  (not source) (registration/with-bind-grants! reply approved-install?))
+                       _ (when (and source (or (not= contract (loose/confined-contract contract))
+                                               (seq (get reply "grants"))))
+                           (tel/log! {:level :warn :id ::loose-approval-required :data {:extension name}
+                                      :msg "Extra requests need approval. Use an installed manifest to grant access."}))
+                       _ (implementation/check-callback-coverage! contract
+                                                                  root
+                                                                  approved-install?
+                                                                  runtime-id
+                                                                  bound)
+                       spec (registry-spec (assoc entry
+                                             :contract declared
+                                             :network-ids (registration/bound-network-ids contract
+                                                                                          bound)))
+                       prompt-key (extension/prompt-key (or (get contract "prompt_audience")
+                                                            (get-in contract
+                                                                    ["prompt" "audience"])))
+                       entry (assoc entry
+                               :contract declared
+                               :spec (extension/build-extension (registration/with-bind-prompt
+                                                                  (cond-> spec
+                                                                    (seq project-path)
+                                                                    (assoc :ext/project-path
+                                                                      project-path)
+
+                                                                    source
+                                                                    (assoc :ext/origin :discovered))
+                                                                  prompt-key
+                                                                  runtime-id
+                                                                  prompt)))]
+
+                   (vreset! (:callback-spec entry) (:spec entry))
+                   (swap! pool assoc key entry)
+                   (when prior (stop-entry! prior))
+                   entry)
+                 (catch Throwable t (stop-entry! entry) (throw t)))))))))
 
 (defn prune-scope!
   "Stop and forget the workers in `scope` whose package names are not in `keep-names`."

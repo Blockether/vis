@@ -129,6 +129,7 @@
         {"$ref": "#/$defs/stop_request"},
         {"$ref": "#/$defs/host_call_request"},
         {"$ref": "#/$defs/bind_request"},
+        {"$ref": "#/$defs/discover_request"},
         {"$ref": "#/$defs/call_request"},
         {"$ref": "#/$defs/bind_tools_request"},
         {"$ref": "#/$defs/bind_data_request"},
@@ -218,17 +219,43 @@
         }
       }
     },
+    "discover_source_bytes": {"const": 1048576},
+    "discover_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/frame_id"},
+        "op": {"const": "discover"},
+        "package_dir": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
+        "entry": {"$ref": "#/$defs/discover_entry"}
+      },
+      "required": ["id", "op", "package_dir", "entry"]
+    },
+    "discover_entry": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^(?!\\.{1,2}$)[^/\\\\:#\\x00-\\x1f\\x7f]+$(?![\\s\\S])"
+    },
+    "discover_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"declaration": {"$ref": "extension.json#"}},
+      "required": ["declaration"],
+      "x-vis-max-bytes": 1048576
+    },
     "bind_request": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 6,
+      "maxProperties": 7,
       "properties": {
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "bind"},
         "package_dir": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096},
         "declaration": {"$ref": "#/$defs/declaration"},
         "implementation": {"$ref": "#/$defs/implementation"},
-        "prepared": {"$ref": "#/$defs/prepared"}
+        "prepared": {"$ref": "#/$defs/prepared"},
+        "origin": {"const": "discovered"}
       },
       "required": ["id", "op", "package_dir", "declaration", "implementation", "prepared"]
     },

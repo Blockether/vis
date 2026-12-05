@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.extension.worker :as worker]
+            [com.blockether.vis.internal.extension.loose-catalog :as loose]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.legacy-store :as legacy-store]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -39,6 +40,7 @@
   "Mark the session catalogs for refresh. Tell the gateway and return the reload id."
   []
   (swap! reload-epoch inc)
+  (loose/clear!)
   (let [id (str (random-uuid))]
     (when-let [f @reload-handler]
       (try (f id)
@@ -92,8 +94,31 @@
                              :msg "Review the extension and install or sync it with --trust."})
                   packages)))
           (sorted-map)
-          (installed-rows tier (remove #(runtime-packages/operation-unavailable?
-                                         (runtime-packages/descriptor %) :extension) ids))))
+          (installed-rows tier
+                          (remove #(runtime-packages/operation-unavailable?
+                                     (runtime-packages/descriptor %)
+                                     :extension)
+                            ids))))
+
+(defn loose-enabled?
+  "Return true when this runtime uses loose discovery in the parity run."
+  [id]
+  (loose/enabled? id))
+
+(defn loose-inputs
+  "Hash the selected loose sources under the session workspace."
+  [id]
+  (loose/scan nil [id]))
+
+(defn session-stamp
+  "Invalidate bindings on reload, runtime update or source change."
+  [inputs]
+  [(generation) (loose/stamp inputs)])
+
+(defn loose-status
+  "Return the last discovery status for a workspace without running code."
+  [root]
+  (loose/status root))
 
 (defn- host-entry!
   [root {:keys [runtime-id] :as opts}]
@@ -103,13 +128,38 @@
 
 (defn- catalog
   [tier ids root]
-  (keep (fn [[name opts]]
-          (try [name opts (:spec (host-entry! root opts))]
-               (catch Exception t
-                 (tel/log! {:level :warn :id ::package-failed
-                            :data {:package name :error (ex-message t)}})
-                 nil)))
-        (installed-packages tier ids)))
+  (let [{:keys [rows failures]}
+        (loose/resolve-rows (loose/scan tier ids) (generation))
+
+        packages
+        (merge rows (installed-packages tier ids))
+
+        {:keys [bound failed]}
+        (reduce-kv
+          (fn [acc name opts]
+            (try (update acc :bound conj [name opts (:spec (host-entry! root opts))])
+                 (catch Exception t
+                   (if-let [path (get-in opts [:source :path])]
+                     (update acc
+                             :failed
+                             conj
+                             {:file path :extension name :project-root root :error (ex-message t)})
+                     (do (tel/log! {:level :warn
+                                    :id ::package-failed
+                                    :data {:package name :error (ex-message t)}})
+                         acc)))))
+          {:bound [] :failed failures}
+          packages)]
+
+    (when tier
+      (loose/publish-status! root
+                             failed
+                             (into {}
+                                   (keep (fn [[name opts _]]
+                                           (when-let [path (get-in opts [:source :path])]
+                                             [path {:ext-name name :project-root root}])))
+                                   bound)))
+    bound))
 
 (defn app-catalog
   "List the bound app shortcuts of the workspace or the gateway."
@@ -172,34 +222,43 @@
                    (workspace/cwd-root)))))
 
 (defn session-extensions
-  "Resolve the installed snapshots for this session. Keep the last working package
-   if its replacement fails to load, and stop workers whose packages were removed."
-  [{scope :extension/package-scope :keys [runtime-id] :as environment}]
-  (let [pool
-        @workers
+  "Resolve the extensions for this session. Keep a working package when its replacement fails."
+  ([environment] (session-extensions environment (loose-inputs (:runtime-id environment))))
+  ([{scope :extension/package-scope :keys [runtime-id] :as environment} inputs]
+   (let [pool
+         @workers
 
-        packages
-        (installed-packages nil [runtime-id])
+         {:keys [rows failures]}
+         (loose/resolve-rows inputs @reload-epoch)
 
-        specs
-        (into []
-              (keep (fn [[name opts]]
-                      (when-let [spec (try (:spec (worker/register! pool
-                                                                    (assoc opts
-                                                                      :scope scope
-                                                                      :environment environment)))
-                                           (catch Exception t
-                                             (tel/log! {:level :warn
-                                                        :id ::package-failed
-                                                        :data {:package name
-                                                               :path (:package-root opts)
-                                                               :error (ex-message t)}})
-                                             (:spec (get @pool [scope name]))))]
-                        (assoc spec ::package true))))
-              packages)]
+         packages
+         (merge rows (installed-packages nil [runtime-id]))
 
-    (worker/prune-scope! pool scope (set (keys packages)))
-    specs))
+         specs
+         (into []
+               (keep
+                 (fn [[name opts]]
+                   (when-let [spec (try (:spec (worker/register! pool
+                                                                 (assoc opts
+                                                                   :scope scope
+                                                                   :environment environment)))
+                                        (catch Exception t
+                                          (tel/log! {:level :warn
+                                                     :id ::package-failed
+                                                     :data {:package name
+                                                            :path (or (:package-root opts)
+                                                                      (get-in opts [:source :path]))
+                                                            :error (ex-message t)}})
+                                          (let [prior (get @pool [scope name])]
+                                            (when (and (not (:source opts)) (not (:origin prior)))
+                                              (:spec prior)))))]
+                     (assoc spec ::package true))))
+               packages)]
+
+     (doseq [failure failures]
+       (tel/log! {:level :warn :id ::package-failed :data failure}))
+     (worker/prune-scope! pool scope (into #{} (map :ext/name) specs))
+     specs)))
 
 (defn owns-open-view?
   "Return true when an open view or app belongs to a package worker of `environment`."
@@ -234,4 +293,5 @@
 (defn close!
   "Stop all package workers. Call at gateway shutdown."
   []
+  (loose/clear!)
   (worker/close! (first (reset-vals! workers (worker/pool)))))

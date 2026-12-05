@@ -58,10 +58,15 @@
   (let [command ["jre/bin/java" "-cp" "${runtime_dir}" "ToyWorker"]]
     (spit (io/file dir "vis-runtime.json")
           (wire/json-str (-> descriptor
-                           (update "roles" conj "extension")
-                           (assoc-in ["commands" "package"] command)
-                           (assoc-in ["commands" "extension"]
-                                     (into command ["${control_socket}" "${scratch_dir}" "${runtime_dir}"])))))))
+                             (update "roles" conj "extension")
+                             (assoc "discovery" {"include" ["*.toy"]
+                                                 "exclude" ["test_*.toy"]
+                                                 "directory_entries" ["extension.toy"]})
+                             (assoc-in ["commands" "package"] command)
+                             (assoc-in ["commands" "extension"]
+                                       (into command
+                                             ["${control_socket}" "${scratch_dir}"
+                                              "${runtime_dir}"])))))))
 
 (defn install-cli!
   "Write the Toy session package with a command-line tool."

@@ -1,5 +1,10 @@
 {
   "valid": {
+    "Discover one source file": {"value": {"id": 2, "op": "discover", "package_dir": "/snapshot/example", "entry": "extension.ex"}},
+    "Return a discovered declaration": {
+      "definition": "discover_result",
+      "value": {"declaration": {"contract_version": 2, "name": "example", "description": "An example.", "version": "1.0.0", "category": "tools", "tools": [], "implementations": {"example": "extension.ex"}}}
+    },
     "Read a four MiB source transfer": {"definition": "source_transfer", "value": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
     "Capture through a sealed archive": {"definition": "capture_state_request", "value": {"id": 41, "op": "capture_state"}},
     "Evaluate uploaded source": {"definition": "eval_request", "value": {"id": 44, "op": "eval", "block": "block-large", "limits": {}, "source_ref": {"size": 4194304, "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
@@ -207,6 +212,7 @@
     }
   },
   "invalid": {
+    "Discover only a file name": {"definition": "discover_request", "rule": "pattern", "value": {"id": 2, "op": "discover", "package_dir": "/snapshot/example", "entry": "../extension.ex"}},
     "Reject a park above its time limit": {"definition": "park_eval_request", "rule": "maximum", "value": {"id": 71, "op": "park_eval", "block": "block-8", "budget_ms": 1810001}},
     "Reject a park with no time budget": {"definition": "park_eval_request", "rule": "minimum", "value": {"id": 71, "op": "park_eval", "block": "block-8", "budget_ms": 0}},
     "Reject a resume without a park ID": {"definition": "resume_eval_request", "rule": "required", "value": {"id": 72, "op": "resume_eval", "block": "block-8"}},

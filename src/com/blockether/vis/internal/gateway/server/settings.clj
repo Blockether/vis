@@ -307,7 +307,8 @@
                       {:origin (origin project-root)
                        :path (extension-path root path)
                        :status "loaded"}]))
-              (maintenance/invoke! :loaded root))]
+              (merge (maintenance/invoke! :loaded root)
+                     (:loaded (package-catalog/loose-status root))))]
 
     (reduce (fn [states {:keys [file extension error stale? project-root]}]
               (update states
@@ -318,7 +319,8 @@
                        :status (if stale? "stale" "failed")
                        :error (str error)}))
             loaded
-            (maintenance/invoke! :load-failures root))))
+            (concat (maintenance/invoke! :load-failures root)
+                    (:failures (package-catalog/loose-status root))))))
 
 (defn- one-thinking-control
   "Keep one thinking control: the three levels while simplified thinking modes are on,

@@ -24,14 +24,28 @@
 (def ^:private ^:const max-line (* 48 1024 1024))
 
 (defn read-frame!
-  [^BufferedReader input]
-  (let [buffer (StringBuilder.)]
-    (loop []
-      (let [ch (.read input)]
-        (cond (= -1 ch) (throw (ex-info "The extension worker exited." {:type ::worker-exit}))
-              (= 10 ch) (json/read-json (.toString buffer))
-              (>= (.length buffer) max-line) (throw (ex-info "The extension frame exceeds the limit." {}))
-              :else (do (.append buffer (char ch)) (recur)))))))
+  ([input] (read-frame! input nil))
+  ([^BufferedReader input byte-limit]
+   (let [limit
+         (long (or byte-limit max-line))
+
+         buffer
+         (StringBuilder.)]
+
+     (loop []
+
+       (let [ch (.read input)]
+         (cond (= -1 ch) (throw (ex-info "The extension worker exited." {:type ::worker-exit}))
+               (= 10 ch) (let [text (.toString buffer)]
+                           (when (and byte-limit
+                                      (> (alength
+                                           (.getBytes text java.nio.charset.StandardCharsets/UTF_8))
+                                         limit))
+                             (throw (ex-info "The extension frame exceeds the limit." {})))
+                           (json/read-json text))
+               (>= (.length buffer) limit) (throw (ex-info "The extension frame exceeds the limit."
+                                                           {}))
+               :else (do (.append buffer (char ch)) (recur))))))))
 
 (defn write-frame!
   [^Writer out frame]

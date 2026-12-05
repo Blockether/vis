@@ -1,5 +1,9 @@
 {
   "valid": {
+    "Match loose source names": {
+      "definition": "discovery",
+      "value": {"include": ["*.ex"], "exclude": ["test_*.ex", "*_test.ex"], "directory_entries": ["extension.ex", "current/extension.ex"]}
+    },
     "An extension role with terminal grants": {
       "value": {
         "descriptor_version": 1,
@@ -105,6 +109,9 @@
     }
   },
   "invalid": {
+    "Do not match subdirectories": {"definition": "discovery", "rule": "pattern", "value": {"include": ["sub/*.ex"]}},
+    "Do not walk to the parent directory": {"definition": "discovery", "rule": "pattern", "value": {"include": ["*.ex"], "directory_entries": ["sub/../extension.ex"]}},
+    "Do not use a recursive pattern": {"definition": "discovery", "rule": "pattern", "value": {"include": ["**.ex"]}},
     "A shared directory name is not a path": {
       "definition": "cli_grants",
       "rule": "pattern",

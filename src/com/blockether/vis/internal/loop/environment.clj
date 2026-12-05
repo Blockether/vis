@@ -344,7 +344,8 @@
 (defn legacy-catalog?
   "Return true when this session can load the existing compiled catalog."
   [id]
-  (boolean (maintenance/invoke-if-installed! :legacy-runtime? id)))
+  (and (not (package-catalog/loose-enabled? id))
+       (boolean (maintenance/invoke-if-installed! :legacy-runtime? id))))
 
 (defn- legacy-extension-row?
   "True for a row that a legacy extension catalog supplies."
@@ -354,16 +355,17 @@
 (defn- refresh-package-extensions!
   [environment]
   (when-let [stamp (:extension/package-epoch environment)]
-    (let [epoch (package-catalog/generation)]
-      (when (not= epoch @stamp)
-        (extension/with-context {:env environment}
-          (let [packages (package-catalog/session-extensions environment)
+    (extension/with-context {:env environment}
+      (let [inputs (package-catalog/loose-inputs (:runtime-id environment))
+            revision (package-catalog/session-stamp inputs)]
+        (when (not= revision @stamp)
+          (let [packages (package-catalog/session-extensions environment inputs)
                 clients (client-extensions/extensions-for (:session-id environment))]
             (swap! (:extensions environment)
                    #(reduce with-extension (filterv (complement ::package-catalog/package) %)
                             (concat packages clients)))
-            (sync-active-extension-symbols! environment)))
-        (reset! stamp epoch))))
+            (sync-active-extension-symbols! environment))
+          (reset! stamp revision)))))
   environment)
 
 (defn install-extension!
