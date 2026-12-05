@@ -1,5 +1,22 @@
 {
   "valid": {
+    "An extension role with terminal grants": {
+      "value": {
+        "descriptor_version": 1,
+        "id": "example",
+        "version": "1.0.0",
+        "display_name": "Example",
+        "language": "example",
+        "protocol_version": 1,
+        "roles": ["extension"],
+        "commands": {"package": ["bin/example"], "extension": ["bin/example", "${control_socket}"]},
+        "cli": {
+          "operation": "cli",
+          "help": "Run an Example command.",
+          "grants": {"stdin": true, "cwd": "read_write", "env": ["EXAMPLE_MODE"], "network": "direct", "shared_dirs": ["cache"]}
+        }
+      }
+    },
     "Extension role only": {
       "value": {
         "descriptor_version": 1,
@@ -84,6 +101,26 @@
     }
   },
   "invalid": {
+    "A shared directory name is not a path": {
+      "definition": "cli_grants",
+      "rule": "pattern",
+      "value": {"shared_dirs": ["../config"]}
+    },
+    "A terminal environment name cannot include a value": {
+      "definition": "cli_grants",
+      "rule": "pattern",
+      "value": {"env": ["EXAMPLE_MODE=on"]}
+    },
+    "A terminal command cannot request the session network policy": {
+      "definition": "cli_grants",
+      "rule": "enum",
+      "value": {"network": "policy"}
+    },
+    "A terminal command cannot request a host path": {
+      "definition": "cli_grants",
+      "rule": "enum",
+      "value": {"cwd": "/var"}
+    },
     "A platform both overrides and disables its package tool": {
       "definition": "platform",
       "rule": "not",

@@ -5515,36 +5515,57 @@
                                                        "export PATH=\"$HOME/.local/bin:$PATH\"")
                                         (slurp profile))))))
 
-(defdescribe bundled-runtime-store-test
-  (it "installs a bundled runtime by its descriptor, not by its bundle directory name"
-      (let [root (.toFile (Files/createTempDirectory "vis-runtime-copy-" (make-array FileAttribute 0)))
-            bundle (io/file root "bundle")
-            launcher (io/file bundle "vis-agent")
-            home (io/file root "home")
-            package (io/file bundle "vis-runtime-packages/different-name")
-            installed (io/file home "runtimes/sample/1.2.3")
-            env {"HOME" root "VIS_HOME" home}
-            run #(run-bash ["bash" (.getAbsolutePath launcher) "--version"] env)]
-        (try
-          (.mkdirs package)
-          (io/copy (io/file "bin/vis-agent") launcher)
-          (write-executable! (io/file bundle "vis-agent-native") "#!/bin/sh\nprintf 'engine\\n'\n")
-          (spit (io/file package "vis-runtime.json") "{\"id\":\"sample\",\"version\":\"1.2.3\"}")
-          (write-executable! (io/file package "run") "#!/bin/sh\nexit 0\n")
-          (let [{:keys [exit output]} (run)]
-            (expect (= 0 exit) output)
-            (expect (.canExecute (io/file installed "run")))
-            (expect (= (slurp (io/file package "vis-runtime.json"))
-                       (slurp (io/file installed "vis-runtime.json")))))
-          (spit (io/file installed "marker") "keep")
-          (let [{:keys [exit output]} (run)]
-            (expect (= 0 exit) output)
-            (expect (= "keep" (slurp (io/file installed "marker")))))
-          (spit (io/file package "vis-runtime.json") "{\"id\":\"sample\",\"version\":\"../../oops\"}")
-          (let [{:keys [exit output]} (run)]
-            (expect (not= 0 exit) output)
-            (expect (str/includes? output "invalid runtime package identity") output))
-          (finally (delete-tree! root))))))
+(defdescribe
+  bundled-runtime-store-test
+  (it
+    "installs a bundled runtime by its descriptor, not by its bundle directory name"
+    (let [root
+          (.toFile (Files/createTempDirectory "vis-runtime-copy-" (make-array FileAttribute 0)))
+
+          bundle
+          (io/file root "bundle")
+
+          launcher
+          (io/file bundle "vis-agent")
+
+          home
+          (io/file root "home")
+
+          package
+          (io/file bundle "vis-runtime-packages/different-name")
+
+          installed
+          (io/file home "runtimes/sample/1.2.3")
+
+          env
+          {"HOME" root "VIS_HOME" home}
+
+          run
+          #(run-bash ["bash" (.getAbsolutePath launcher) "--version"] env)]
+
+      (try (.mkdirs package)
+           (io/copy (io/file "bin/vis-agent") launcher)
+           (write-executable! (io/file bundle "vis-agent-native") "#!/bin/sh\nprintf 'engine\\n'\n")
+           (spit (io/file package "vis-runtime.json")
+                 "{\"id\":\"sample\",\"version\":\"1.2.3\",\"cli\":{\"grants\":{\"stdin\":true}}}")
+           (write-executable! (io/file package "run") "#!/bin/sh\nexit 0\n")
+           (let [{:keys [exit output]} (run)]
+             (expect (= 0 exit) output)
+             (expect (str/includes? output "Runtime sample 1.2.3 requests CLI grants:") output)
+             (expect (str/includes? output "vis-agent runtime --review sample") output)
+             (expect (.canExecute (io/file installed "run")))
+             (expect (= (slurp (io/file package "vis-runtime.json"))
+                        (slurp (io/file installed "vis-runtime.json")))))
+           (spit (io/file installed "marker") "keep")
+           (let [{:keys [exit output]} (run)]
+             (expect (= 0 exit) output)
+             (expect (= "keep" (slurp (io/file installed "marker")))))
+           (spit (io/file package "vis-runtime.json")
+                 "{\"id\":\"sample\",\"version\":\"../../oops\"}")
+           (let [{:keys [exit output]} (run)]
+             (expect (not= 0 exit) output)
+             (expect (str/includes? output "invalid runtime package identity") output))
+           (finally (delete-tree! root))))))
 
 (defdescribe runtime-selection-option
   (it "documents bundled packages and refuses invalid or unsupported selections"

@@ -11,7 +11,8 @@
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.runtime-fixture :as fixture]
             [lazytest.core :refer [defdescribe expect it]])
-  (:import [java.io ByteArrayOutputStream PrintStream]))
+  (:import (java.io ByteArrayInputStream ByteArrayOutputStream PrintStream)
+           (java.nio.charset StandardCharsets)))
 
 (set! *warn-on-reflection* true)
 
@@ -96,6 +97,50 @@
         (expect (pos? (.size out)))
         (expect (zero? (.size err)))))))
 
+(defn- check-cli!
+  [root descriptor]
+  (when (get descriptor "cli")
+    (let [run
+          (fn [args options]
+            (let [out
+                  (ByteArrayOutputStream.)
+
+                  err
+                  (ByteArrayOutputStream.)
+
+                  status
+                  (packages/cli! descriptor args out err options)]
+
+              [status (.toString out StandardCharsets/UTF_8)
+               (.toString err StandardCharsets/UTF_8)]))
+
+          [status out err]
+          (run ["--version"] {})]
+
+      (expect (= 0 status))
+      (expect (not-empty out))
+      (expect (empty? err))
+      (when (= {"stdin" true "cwd" "read_write"} (get-in descriptor ["cli" "grants"]))
+        (let [cwd
+              (fs/create-dirs (fs/path root "work"))
+
+              command
+              ["-c"
+               (str "import pathlib, sys; "
+                    "pathlib.Path('marker').write_text(sys.stdin.readline()); "
+                    "print(sys.argv[1]); print('warning', file=sys.stderr); sys.exit(17)") "a b"]
+
+              options
+              #(hash-map :stdin (ByteArrayInputStream. (.getBytes "text\n" StandardCharsets/UTF_8))
+                         :cwd cwd)]
+
+          (expect (= [17 "a b\n" "warning\n"] (run command (options))))
+          (expect (not (fs/exists? (fs/path cwd "marker"))))
+          (packages/approve-cli-grants! descriptor (:digest descriptor))
+          (with-redefs [paths/vis-home (constantly (str (io/file root "home")))]
+            (expect (= [17 "a b\n" "warning\n"] (run command (options)))))
+          (expect (= "text\n" (slurp (fs/file cwd "marker")))))))))
+
 (defn- check-installed!
   [root id archive]
   (with-bindings {#'packages/*registry* (atom {})}
@@ -105,7 +150,8 @@
         (expect (= (fs/real-path (io/file store id version)) (:runtime-dir descriptor)))
         (expect (some #{"session"} (get descriptor "roles")))
         (expect (= {:stdout "42\n" :settled true}
-                   (select-keys (run-block! descriptor) [:stdout :settled :error]))))
+                   (select-keys (run-block! descriptor) [:stdout :settled :error])))
+        (check-cli! root descriptor))
       (check-cli-aliases! root id))))
 
 (defdescribe bundled-runtime-test

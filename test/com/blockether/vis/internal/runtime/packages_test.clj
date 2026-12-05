@@ -1,5 +1,9 @@
 (ns com.blockether.vis.internal.runtime.packages-test
   (:require [babashka.fs :as fs]
+            [charred.api :as json]
+            [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.internal.commandline :as commandline]
+            [com.blockether.vis.internal.runtime.cli :as cli]
             [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
@@ -10,8 +14,10 @@
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
+           (java.io ByteArrayInputStream ByteArrayOutputStream)
            (java.lang ProcessHandle)
            (java.net InetSocketAddress)
+           (java.nio.charset StandardCharsets)
            (java.util UUID)
            (java.nio.file Files OpenOption Path)
            (java.nio.file.attribute FileAttribute)))
@@ -94,6 +100,144 @@ esac
   [run message]
   (let [error (refusal run)]
     (and (:vis/user-error (ex-data error)) (str/includes? (ex-message error) message))))
+
+(defn- cli-fixture!
+  [grants]
+  (let [value
+        (assoc manifest "cli" {"operation" "args" "help" "Print terminal facts." "grants" grants})
+
+        dir
+        (fixture! "home/runtimes/toy/1.0.0" value)]
+
+    (write!
+      dir
+      "run"
+      "#!/bin/sh
+printf '%s|%s\n' \"$3\" \"$4\"
+printf 'warning\n' >&2
+if [ -t 0 ]; then printf 'tty\n'; fi
+if IFS= read -r line; then printf 'input:%s\n' \"$line\"; fi
+if [ -r original ]; then printf 'cwd\n'; fi
+if (printf x > changed) 2>/dev/null && [ -r original ]; then printf 'write\n'; fi
+printf 'env:%s:%s\n' \"$EXAMPLE_MODE\" \"$EXAMPLE_API_KEY\"
+if [ -n \"$VIS_CLI_SHARED_CACHE\" ]; then
+  if [ -e \"$VIS_CLI_SHARED_CACHE/data\" ]; then printf 'cache reused\n'; fi
+  printf data > \"$VIS_CLI_SHARED_CACHE/data\"
+fi
+exit 17
+")
+    (first (packages/discover! (fs/path *root* "home/runtimes")))))
+
+(defn- run-cli
+  [descriptor options]
+  (let [stdout
+        (ByteArrayOutputStream.)
+
+        stderr
+        (ByteArrayOutputStream.)
+
+        exit
+        (packages/cli! descriptor ["a b" "--literal"] stdout stderr options)]
+
+    [exit (.toString stdout StandardCharsets/UTF_8) (.toString stderr StandardCharsets/UTF_8)]))
+
+(defdescribe
+  cli-grants-test
+  (it "ties approval to the verified digest and only passes approved stdin, cwd and environment"
+      {:skip (when (fs/windows?) "The Windows jail does not grant host directories.")}
+      (let [home
+            (str (fs/path *root* "home"))
+
+            cwd
+            (fs/create-dirs (fs/path *root* "work"))
+
+            grants
+            {"stdin" true
+             "cwd" "read"
+             "shared_dirs" ["cache"]
+             "env" ["EXAMPLE_MODE" "EXAMPLE_API_KEY"]}
+
+            options
+            #(hash-map :cwd cwd
+                       :stdin (ByteArrayInputStream. (.getBytes "text\n" StandardCharsets/UTF_8)))]
+
+        (write! cwd "original" "original")
+        (with-redefs [paths/vis-home
+                      (constantly home)
+
+                      packages/host-env
+                      (constantly "value")]
+
+          (let [descriptor
+                (cli-fixture! grants)
+
+                digest
+                (:digest descriptor)]
+
+            (expect (not (packages/cli-grants-approved? descriptor)))
+            (expect (= [17 "a b|--literal\nenv::\n" "warning\n"] (run-cli descriptor (options))))
+            (expect (not (fs/exists? (fs/path home "runtime-cli-data"))))
+            (expect (user-error? #(packages/approve-cli-grants! descriptor "wrong") "Review"))
+            (expect (packages/approve-cli-grants! descriptor digest))
+            (expect (packages/approve-cli-grants! descriptor digest))
+            (expect (= [17 "a b|--literal\ninput:text\ncwd\nenv:value:\n" "warning\n"]
+                       (run-cli descriptor (options))))
+            (expect (not (fs/exists? (fs/path cwd "changed"))))
+            (expect (str/includes? (second (run-cli descriptor (options))) "cache reused"))
+            (expect (user-error? #(run-cli descriptor (assoc (options) :cwd *root*)) "outside"))
+            (write! (:runtime-dir descriptor) "extra" "changed")
+            (expect (empty? (packages/discover! (fs/path home "runtimes"))))
+            (expect (= :runtime-package-unavailable
+                       (:type (ex-data (refusal #(packages/approve-cli-grants! descriptor
+                                                                               digest))))))))))
+  (it "shows the installed request and accepts only its exact digest"
+      (let [messages
+            (atom [])
+
+            grants
+            {"stdin" true "cwd" "none"}
+
+            invoke
+            (fn [& args]
+              (cli/run! (into ["runtime"] args)))]
+
+        (with-redefs [paths/vis-home
+                      (constantly (str (fs/path *root* "home")))
+
+                      commandline/stdout!
+                      #(swap! messages conj %)]
+
+          (let [descriptor (cli-fixture! grants)]
+            (expect (= 0 (invoke "--review" "toy")))
+            (let [review (json/read-json (first @messages))]
+              (expect (document/valid? "runtime-package" "cli_review" review))
+              (expect (= {"id" "toy"
+                          "version" "1.0.0"
+                          "grants" grants
+                          "digest" (:digest descriptor)
+                          "approved" false}
+                         review))
+              (expect (user-error? #(invoke "--approve" "toy" "wrong") "Review"))
+              (expect (= 0 (invoke "--approve" "toy" (get review "digest"))))
+              (expect (= 0 (invoke "--review" "toy")))
+              (expect (true? (get (json/read-json (peek @messages)) "approved"))))))))
+  (it "uses a PTY only for approved stdin, with terminal output merged"
+      {:skip (when (fs/windows?) "Unix shell fixture.")}
+      (let [descriptor
+            (cli-fixture! {"stdin" true})
+
+            options
+            {:terminal {:rows 24 :columns 80}
+             :stdin (ByteArrayInputStream. (.getBytes "text\n" StandardCharsets/UTF_8))}]
+
+        (expect (not (str/includes? (second (run-cli descriptor options)) "tty")))
+        (packages/approve-cli-grants! descriptor (:digest descriptor))
+        (let [[exit out err] (run-cli descriptor options)]
+          (expect (= 17 exit))
+          (expect (str/includes? out "tty"))
+          (expect (str/includes? out "input:text"))
+          (expect (str/includes? out "warning"))
+          (expect (= "" err))))))
 
 (defdescribe
   descriptor-tests
@@ -373,6 +517,46 @@ esac
                                          (f #(tool :connect {"port" port} %)))))))
 
 (def ^:private no-network {"ok" true "direct" false "proxy" false "ca" false})
+
+(defdescribe
+  cli-network-test
+  {:skip (when (fs/windows?) "The Windows jail does not grant network access.")}
+  (it
+    "confines a CLI until approval, then applies the exact network mode"
+    (with-local-http-server
+      (fn [port]
+        (doseq [[version mode] [["1.0.0" "proxy"] ["2.0.0" "direct"]]]
+          (let [dir (fixture! (str "runtimes/toy/" version)
+                              (assoc manifest
+                                "version" version
+                                "cli" {"operation" "args"
+                                       "help" "Check the network."
+                                       "grants" {"network" mode}}))]
+            (write!
+              dir
+              "run"
+              "#!/bin/sh
+url=\"http://127.0.0.1:$3/\"
+if /usr/bin/curl --disable --noproxy '*' -fs --max-time 2 \"$url\" >/dev/null 2>&1; then
+  printf 'direct\n'
+fi
+if [ -n \"$http_proxy\" ] && /usr/bin/curl --disable --proxy \"$http_proxy\" -fs --max-time 3 \"$url\" >/dev/null 2>&1; then
+  printf 'proxy\n'
+fi
+")
+            (let [descriptor (do (packages/discover! (fs/path *root* "runtimes"))
+                                 (packages/descriptor "toy"))
+                  run (fn []
+                        (let [stdout (ByteArrayOutputStream.)
+                              stderr (ByteArrayOutputStream.)]
+
+                          (expect (= 0 (packages/cli! descriptor [(str port)] stdout stderr)))
+                          (.toString stdout StandardCharsets/UTF_8)))]
+
+              (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true}})]
+                (expect (= "" (run)))
+                (packages/approve-cli-grants! descriptor (:digest descriptor))
+                (expect (= (str mode "\n") (run)))))))))))
 
 (defdescribe
   package-network

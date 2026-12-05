@@ -32,9 +32,9 @@
                           Path
                           SimpleFileVisitor
                           StandardCopyOption)
-           (java.nio.file.attribute BasicFileAttributes FileAttribute FileTime)
+           (java.nio.file.attribute BasicFileAttributes FileAttribute FileTime PosixFilePermissions)
            (java.security DigestOutputStream MessageDigest)
-           (java.util UUID)
+           (java.util Locale UUID)
            (java.util.concurrent CompletableFuture ExecutionException TimeUnit TimeoutException)))
 
 (set! *warn-on-reflection* true)
@@ -565,6 +565,36 @@
       (catch clojure.lang.ExceptionInfo _ (unavailable! id digest))))
   value)
 
+(defn cli-grants-approved?
+  "True when the user approved CLI grants for this digest. Verify the package before use."
+  [{:keys [^Path store-root ^Path runtime-dir digest] :as descriptor}]
+  (boolean (and store-root
+                digest
+                (seq (get-in descriptor ["cli" "grants"]))
+                (match-review? (marker store-root runtime-dir ".cli-grants") digest))))
+
+(defn- check-cli-platform!
+  [{:strs [cwd shared_dirs network]}]
+  (when (and (str/starts-with? (System/getProperty "os.name") "Windows")
+             (or (#{"read" "read_write"} cwd) (seq shared_dirs) (#{"proxy" "direct"} network)))
+    (refuse! "Windows does not support host directories or network grants for runtime commands.")))
+
+(defn approve-cli-grants!
+  "Approve the displayed CLI grant request after checking its digest."
+  [{:keys [^Path store-root ^Path runtime-dir digest] :as descriptor} displayed-digest]
+  (when-not (and store-root (seq (get-in descriptor ["cli" "grants"])))
+    (refuse! "Install a runtime that requests command-line grants first."))
+  (when-not (= digest displayed-digest)
+    (refuse! "Review the command-line grants for the installed package again."))
+  (paths/with-claim-lock (.toFile store-root)
+                         (fn []
+                           (verify! descriptor)
+                           (check-cli-platform! (get-in descriptor ["cli" "grants"]))
+                           (let [approval (marker store-root runtime-dir ".cli-grants")]
+                             (when-not (match-review? approval digest)
+                               (record-review! store-root approval digest)))))
+  true)
+
 (defn pin!
   "Retain a reviewed release before publishing a stored session. Keep the marker for offline stores."
   [{:keys [^Path store-root ^Path runtime-dir] :as value}]
@@ -843,44 +873,166 @@
                                      (apply dissoc (:environment grants) (keys proxy-vars)))
                                 (finally (close!)))))))
 
-(defn cli!
-  "Run a declared CLI operation in the package jail. Append args as separate tokens.
-   Close stdin and pass stdout and stderr to the supplied streams. Return the exit code."
-  [descriptor args ^OutputStream stdout ^OutputStream stderr]
-  (let [{:strs [operation network]} (or (get descriptor "cli")
-                                        (refuse! "This runtime has no command-line tool."))]
-    (with-prepared-tool
-      (verify! descriptor)
-      (into [operation] args)
-      {}
-      nil
-      (keyword (or network "none"))
-      nil
-      nil
-      (fn [argv prepared environment]
-        (let [^Process process
-              (package-process/spawn! prepared argv {:extra-environment environment})
-              done (CompletableFuture.)
-              in (.getOutputStream process)
-              out (.getInputStream process)
-              err (.getErrorStream process)]
+(defn- cli-directory
+  [cwd]
+  (let [root
+        (.toRealPath (path cwd) follow-links)
 
-          (try (.close in)
-               (let [copies (CompletableFuture/allOf (into-array
-                                                       CompletableFuture
-                                                       [(pipe! done #(.transferTo out stdout))
-                                                        (pipe! done #(.transferTo err stderr))
-                                                        (.onExit process)]))]
-                 (-> (CompletableFuture/anyOf (into-array CompletableFuture [done copies]))
-                     (.get 120000 TimeUnit/MILLISECONDS))
-                 (.flush stdout)
-                 (.flush stderr)
-                 (.exitValue process))
-               (catch TimeoutException _ (refuse! "The runtime command timed out."))
-               (finally (when (.isAlive process) (.destroyForcibly process))
-                        (doseq [stream [in out err]]
-                          (close-pipe! stream))
-                        (.waitFor process))))))))
+        private-root
+        (resolved-path (path (paths/vis-home)))]
+
+    (when (or (not (Files/isDirectory root no-follow))
+              (nil? (.getParent root))
+              (.startsWith root private-root)
+              (.startsWith private-root root))
+      (refuse! "Run the command from a directory outside the Vis home directory and its parents."))
+    (str root)))
+
+(defn- cli-shared-dirs!
+  [{:keys [^Path store-root] :strs [id]} names]
+  (when (seq names)
+    (let [^Path base
+          (.getParent store-root)
+
+          directory
+          (fn ^Path [^Path parent ^String name]
+            (let [dir (.resolve parent name)]
+              (try (Files/createDirectory dir
+                                          (into-array [(PosixFilePermissions/asFileAttribute
+                                                         (PosixFilePermissions/fromString
+                                                           "rwx------"))]))
+                   (catch java.nio.file.FileAlreadyExistsException _ nil))
+              (when-not (= dir (directory! dir))
+                (refuse!
+                  "Keep shared CLI directories in the runtime's private store, without links."))
+              dir))
+
+          shared
+          (-> base
+              (directory "runtime-cli-data")
+              (directory id))]
+
+      (into {}
+            (map (fn [name]
+                   [(str "VIS_CLI_SHARED_"
+                         (str/replace (.toUpperCase ^String name Locale/ROOT) "-" "_"))
+                    (str (directory shared name))]))
+            names))))
+
+(defn- cli-host-environment
+  [names]
+  (into {}
+        (keep (fn [name]
+                (let [upper (.toUpperCase ^String name Locale/ROOT)]
+                  (when (and (jail/requestable-host-env-name? upper)
+                             (not (str/starts-with? upper "VIS_"))
+                             (not (contains? #{"PATH" "HOME" "TMPDIR" "TEMP" "TMP"} upper)))
+                    (when-let [value (host-env name)]
+                      [name value])))))
+        names))
+
+(defn- cli-transfer!
+  [^Process process ^InputStream stdin ^OutputStream stdout ^OutputStream stderr approved?]
+  (let [done
+        (CompletableFuture.)
+
+        in
+        (.getOutputStream process)
+
+        out
+        (.getInputStream process)
+
+        err
+        (.getErrorStream process)]
+
+    (try (if stdin
+           (pipe! done
+                  #(try (with-open [stream in]
+                          (.transferTo stdin stream))
+                        (catch IOException _ nil)))
+           (.close in))
+         (let [copies (CompletableFuture/allOf (into-array CompletableFuture
+                                                           [(pipe! done #(.transferTo out stdout))
+                                                            (pipe! done #(.transferTo err stderr))
+                                                            (.onExit process)]))
+               ready (CompletableFuture/anyOf (into-array CompletableFuture [done copies]))]
+           (if approved? (.get ready) (.get ready 120000 TimeUnit/MILLISECONDS))
+           (.flush stdout)
+           (.flush stderr)
+           (.exitValue process))
+         (catch TimeoutException _ (refuse! "The runtime command timed out."))
+         (finally (when (.isAlive process) (.destroyForcibly process))
+                  (doseq [stream [in out err]]
+                    (close-pipe! stream))
+                  (.waitFor process)))))
+
+(defn cli!
+  "Run a CLI operation in the package jail. Preserve raw args, output streams and status.
+   A PTY combines output streams. :cwd, :stdin and :terminal (rows and columns) come from the CLI."
+  ([descriptor args stdout stderr] (cli! descriptor args stdout stderr {}))
+  ([descriptor args stdout stderr {:keys [cwd stdin terminal]}]
+   (let [verified
+         (verify! descriptor)
+
+         {:strs [operation grants]}
+         (or (get verified "cli") (refuse! "This runtime has no command-line tool."))
+
+         approved
+         (when (cli-grants-approved? verified) grants)
+
+         _
+         (check-cli-platform! approved)
+
+         {stdin? "stdin" access "cwd" names "env" network "network" shared-dirs "shared_dirs"}
+         approved
+
+         directory
+         (when (and cwd (#{"read" "read_write"} access)) (cli-directory cwd))
+
+         shared
+         (cli-shared-dirs! verified shared-dirs)
+
+         policy
+         (cond-> {:allow-read-write (vec (vals shared))}
+           (and directory (= "read" access))
+           (assoc :allow-read
+             [directory] :deny-write
+             [directory])
+
+           (and directory (= "read_write" access))
+           (update :allow-read-write conj directory))]
+
+     (with-prepared-tool verified
+                         (into [operation] args)
+                         policy
+                         {:environment (merge (cli-host-environment names) shared)}
+                         (case network
+                           "direct"
+                           :open
+
+                           "proxy"
+                           :proxy
+
+                           :none)
+                         nil
+                         nil
+                         (fn [argv {:keys [scratch-dir policy] :as prepared} environment]
+                           (let [tty
+                                 (when (and stdin? stdin) terminal)
+
+                                 process
+                                 (package-process/spawn!
+                                   prepared
+                                   argv
+                                   (merge tty
+                                          {:pty? (boolean tty)
+                                           :directory directory
+                                           :work? true
+                                           :environment (merge environment
+                                                               (jail/proxy-env policy)
+                                                               {"HOME" (str scratch-dir)})}))]
+
+                             (cli-transfer! process (when stdin? stdin) stdout stderr (some? approved))))))))
 
 (defn tool!
   "Run `operation` with a JSON request map. Options: :read, :write, :placeholders,

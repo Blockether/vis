@@ -118,17 +118,25 @@
        "proxy" (boolean (:proxy network))})))
 
 (defn spawn!
-  "Start `argv` in the prepared jail. Use :work? for the private scratch as
-   the working directory. :extra-environment contains approved host values."
-  [{:keys [windows-jail root scratch-dir policy]} argv {:keys [work? extra-environment]}]
-  (try (if windows-jail
-         (native/spawn-windows-process! windows-jail
-                                        argv
-                                        {:environment (merge (jail/declared-env policy)
-                                                             extra-environment
-                                                             {"TMPDIR" (str scratch-dir)})})
-         (jail/spawn! argv
-                      (if work? scratch-dir root)
-                      policy
-                      {:extra-environment (merge {"TMPDIR" (str scratch-dir)} extra-environment)}))
-       (catch Exception e (refuse! (ex-message e) e))))
+  "Start `argv` in the prepared jail. Use :work? for private scratch. Only a host
+   path grant can supply :directory. An exact :environment replaces ambient values."
+  [{:keys [windows-jail root scratch-dir policy]} argv
+   {:keys [work? directory environment extra-environment pty? rows columns]}]
+  (when (and windows-jail directory)
+    (refuse! "Windows does not support a host working directory for runtime packages."))
+  (let [options (cond-> {:pty? pty? :rows rows :columns columns}
+                  environment
+                  (assoc :environment (assoc environment "TMPDIR" (str scratch-dir)))
+
+                  (not environment)
+                  (assoc :extra-environment
+                    (merge {"TMPDIR" (str scratch-dir)} extra-environment)))]
+    (try (if windows-jail
+           (native/spawn-windows-process! windows-jail
+                                          argv
+                                          (assoc (select-keys options [:pty? :rows :columns])
+                                            :environment (or (:environment options)
+                                                             (merge (jail/declared-env policy)
+                                                                    (:extra-environment options)))))
+           (jail/spawn! argv (or directory (if work? scratch-dir root)) policy options))
+         (catch Exception e (refuse! (ex-message e) e)))))

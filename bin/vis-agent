@@ -1153,26 +1153,41 @@ vis_components_with() {
   vis_components_normalize "$selected,$1"
 }
 
-# Read the package identity without running its code.
-vis_runtime_identity() {
-  local file="$1" interpreter="$2" id version
+# Read the package identity or CLI grant request without running its code.
+vis_runtime_field() {
+  local file="$1" interpreter="$2" field="$3" id version
   if [[ "$(uname -s)" == Darwin ]]; then
-    id="$(/usr/bin/plutil -extract id raw -expect string -o - -- "$file")" || return 1
-    version="$(/usr/bin/plutil -extract version raw -expect string -o - -- "$file")" || return 1
-    printf '%s\t%s\n' "$id" "$version"
+    if [[ "$field" == grants ]]; then
+      /usr/bin/plutil -extract cli.grants json -o - -- "$file" 2>/dev/null
+    else
+      id="$(/usr/bin/plutil -extract id raw -expect string -o - -- "$file")" || return 1
+      version="$(/usr/bin/plutil -extract version raw -expect string -o - -- "$file")" || return 1
+      printf '%s\t%s\n' "$id" "$version"
+    fi
   elif command -v jq >/dev/null 2>&1; then
-    jq -er '[.id, .version] | if all(type == "string") then @tsv else error("invalid identity") end' "$file"
+    if [[ "$field" == grants ]]; then
+      jq -ce '.cli.grants | select(type == "object" and length > 0)' "$file"
+    else
+      jq -er '[.id, .version] | if all(type == "string") then @tsv else error("invalid identity") end' "$file"
+    fi
   else
     [[ -x "$interpreter" ]] || interpreter="$(command -v python3)" || return 1
     "$interpreter" -I -S -c 'import json, sys
 with open(sys.argv[1], encoding="utf-8") as source:
     data = json.load(source)
-print(data["id"] + "\t" + data["version"])' "$file"
+if sys.argv[2] == "grants":
+    grants = (data.get("cli") or {}).get("grants")
+    if not isinstance(grants, dict) or not grants:
+        sys.exit(1)
+    print(json.dumps(grants))
+else:
+    print(data["id"] + "\t" + data["version"])' "$file" "$field"
   fi
 }
 
 vis_install_bundled_runtimes() (
-  local bundle="$1" selection="$2" package identity id version item scratch
+  local bundle="$1" selection="$2" package identity id version item scratch grants interpreter
+  interpreter="$bundle/vis-agent-python/python/bin/python3"
   local packages="$bundle/vis-runtime-packages" store="$vis_home/runtimes"
   local identity_pattern=$'^([a-z][a-z0-9-]{0,39})\t([a-zA-Z0-9][a-zA-Z0-9.+_-]{0,79})$'
   local found=, i
@@ -1184,7 +1199,7 @@ vis_install_bundled_runtimes() (
     [[ -e "$package" || -L "$package" ]] || continue
     [[ -d "$package" && ! -L "$package" && -f "$package/vis-runtime.json" && ! -L "$package/vis-runtime.json" ]] ||
       die "missing runtime package descriptor in $package"
-    identity="$(vis_runtime_identity "$package/vis-runtime.json" "$bundle/vis-agent-python/python/bin/python3")" ||
+    identity="$(vis_runtime_field "$package/vis-runtime.json" "$interpreter" identity)" ||
       die "cannot read runtime package at $package"
     [[ "$identity" =~ $identity_pattern ]] || die "invalid runtime package identity in $package"
     id="${BASH_REMATCH[1]}" version="${BASH_REMATCH[2]}"
@@ -1218,6 +1233,10 @@ vis_install_bundled_runtimes() (
     mv -n "$scratch/$version" "$store/$id/" || die "cannot install runtime package for $id"
     rm -rf -- "$scratch"
     trap - EXIT
+    if grants="$(vis_runtime_field "$store/$id/$version/vis-runtime.json" "$interpreter" grants)" && [[ "$grants" != '{}' ]]; then
+      printf 'Runtime %s %s requests CLI grants: %s\n' "$id" "$version" "$grants" >&2
+      printf 'Run vis-agent runtime --review %s. To grant access, use --approve %s DIGEST.\n' "$id" "$id" >&2
+    fi
   done
 )
 

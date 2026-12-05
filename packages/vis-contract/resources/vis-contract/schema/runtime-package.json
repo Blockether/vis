@@ -28,9 +28,11 @@
       "properties": {
         "operation": {"type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9_-]*$(?![\\s\\S])"},
         "help": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 1024},
-        "network": {"enum": ["none", "proxy"]}
+        "network": {"enum": ["none", "proxy"], "deprecated": true},
+        "grants": {"$ref": "#/$defs/cli_grants"}
       },
-      "required": ["operation", "help"]
+      "required": ["operation", "help"],
+      "not": {"required": ["network", "grants"]}
     }
   },
   "required": [
@@ -154,6 +156,40 @@
       ]
     },
     "network": {"enum": ["none", "proxy", "policy"]},
+    "cli_grants": {
+      "description": "Request grants for a terminal command. The user must approve these grants before the host applies them.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stdin": {"type": "boolean"},
+        "cwd": {"enum": ["none", "read", "read_write"]},
+        "env": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$(?![\\s\\S])"}
+        },
+        "network": {"enum": ["none", "proxy", "direct"]},
+        "shared_dirs": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/runtime_id"}
+        }
+      }
+    },
+    "cli_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/runtime_id"},
+        "version": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"},
+        "grants": {"$ref": "#/$defs/cli_grants"},
+        "approved": {"type": "boolean"}
+      },
+      "required": ["id", "version", "digest", "grants", "approved"]
+    },
     "sandbox": {
       "type": "object",
       "additionalProperties": false,
