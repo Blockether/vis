@@ -9,7 +9,7 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
   `resources/vis-docs/site.json` doc titles and navigation.
 - `sandbox/` is host policy, `python/` host execution.
   The runtime repository also owns its host shims and SDK.
-- `runtimes.lock` pins the bundled runtime packages. Runtime code lives in its own repository (`~/vis-python-runtime`, `~/vis-runtime-babashka`).
+- `runtimes.lock` pins the bundled runtime packages. Runtime code lives in its own repository (for example, `~/vis-python-runtime`).
 - A `vis.ui` builder has one path `vis.ui.<domain>[.<part>]`, one lowercase word per part, no alias
   (`test_ui_names.py`).
 - Gateway output -> `wire/->wire` and `wire/json-str`. A bad encoding can break event replay.
@@ -19,7 +19,7 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 - GraalVM CE from `.graalvm-version` through `bin/require-graalvm`. Never Oracle GraalVM.
 - `apps/vis-docs/` is the public Extension Center, never a `doc()` page.
 - The gateway (`src/com/blockether/vis/internal/`) and `packages/vis-contract/` are runtime-neutral. Knowledge of
-  one runtime (Python, Babashka, a later one) lives in that runtime: dependency and classpath rules, entry files,
+  one runtime (including Python) lives in that runtime: dependency and classpath rules, entry files,
   handler binding, language rules, prompt text. A runtime id is an open string. The gateway does not interpret
   data under it. No runtime depends on another.
 - Runtime debt can only go down across repository paths and text, except in `runtimes.lock`,

@@ -206,13 +206,13 @@
 
 (defdescribe new-session-runtime-selection-test
   (it "uses the effective runtime when the create request has no ID"
-      (with-redefs-fn {#'config/effective-runtime (constantly "babashka")
+      (with-redefs-fn {#'config/effective-runtime (constantly "fixture")
                        #'runtime/require-available! (fn [_] nil)
                        #'lp/create! (fn [channel opts]
                                       {:id (random-uuid) :channel channel :runtime-id (:runtime-id opts)})
                        #'state/put-session! (fn [_ _] nil)}
         (fn []
-          (expect (= "babashka" (get (state/create-session! {:runtime-id nil :claimed? false}) "runtime_id")))
+          (expect (= "fixture" (get (state/create-session! {:runtime-id nil :claimed? false}) "runtime_id")))
           (expect (= "python" (get (state/create-session! {:runtime-id "python" :claimed? false}) "runtime_id")))))))
 
 ;; User report (2026-10-31 gallery retake): sessions that the Python SDK started in

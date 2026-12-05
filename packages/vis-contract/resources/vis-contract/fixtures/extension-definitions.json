@@ -13,7 +13,7 @@
     }
   ],
   "implementations": {
-    "babashka": "babashka/extension.bb#fixture.core",
+    "fixture": "guest/entry.ext#fixture.core",
     "python": "extension.py"
   },
   "$defs": {

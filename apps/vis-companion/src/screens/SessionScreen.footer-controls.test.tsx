@@ -48,9 +48,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 // User report 2026-12-02: the header told the session runtime, which is not news to the user.
 it('does not show the session runtime in the header', () => {
-  renderSessionScreen({ session: sessionFixture({ runtime_id: 'babashka' }) });
+  const runtimeId = 'fixture';
+  renderSessionScreen({ session: sessionFixture({ runtime_id: runtimeId }) });
   expect(screen.queryByText(/Runtime:/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/babashka/)).not.toBeInTheDocument();
+  expect(screen.queryByText(runtimeId, { exact: false })).not.toBeInTheDocument();
 });
 
 // User report 2026-12-02: a new session showed one plain line instead of the Vis mark and its prompt.

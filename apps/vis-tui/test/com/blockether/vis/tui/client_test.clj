@@ -14,9 +14,9 @@
   (it "reads the gateway catalog and keeps only runtimes that can start"
       (let [python (get-in (wire/parse-json (slurp (io/resource "vis-contract/fixtures/gateway-answers.json")))
                            ["answers" "GET /v1/runtimes" "runtimes" 0])
-            babashka (assoc python "id" "babashka" "display_name" "Babashka"
-                            "language" "clojure" "tool_name" "bb")
-            answer {"runtimes" [babashka (assoc python "available" false)]}]
+            fixture (assoc python "id" "fixture" "display_name" "Fixture"
+                           "language" "example" "tool_name" "fixture_eval")
+            answer {"runtimes" [fixture (assoc python "available" false)]}]
         (expect (document/valid-json? "gateway" "runtime_list" answer))
         (with-redefs [client/request! (fn [method path _opts]
                                         (expect (= [:get "/v1/runtimes"] [method path]))

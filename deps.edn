@@ -105,7 +105,7 @@
   :native {:extra-deps {com.github.clj-easy/graal-build-time {:mvn/version "1.0.6"}}}
   ;; The whole-repo suite. :extra-paths is the classpath, the bare paths after `lazytest.main` are
   ;; what Lazytest walks (`dev` is classpath-only); keep them in step. It walks `test/com`, not
-  ;; `test`: `test/resources` has fixture sources, such as a Babashka extension, that the classpath
+  ;; `test`: `test/resources` has extension fixture sources that the classpath
   ;; cannot load. The first --hook bans remote HTTP. The second registers the built-in extensions
   ;; before the first test. The third selects the namespaces of the run before Lazytest loads them
   ;; (see test-selection).
@@ -138,7 +138,7 @@
   ;; What only `target/vis` can answer, after `clojure -T:build native`; separate so it fails
   ;; loudly when the binary is missing. No network hook: the binary is a separate process.
   :test-native {:extra-deps {io.github.noahtheduke/lazytest {:mvn/version "2.1.0"}}
-                :extra-paths ["test-native"]
+                :extra-paths ["test-native" "test"]
                 :jvm-opts ["-XX:+IgnoreUnrecognizedVMOptions" "--enable-native-access=ALL-UNNAMED"
                            "--enable-preview" "--sun-misc-unsafe-memory-access=allow"]
                 :main-opts ["-m" "lazytest.main" "test-native"]}

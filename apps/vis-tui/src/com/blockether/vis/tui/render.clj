@@ -4281,7 +4281,7 @@
 (defn- form-error-headline [error] (error-detail-text error))
 
 (defn- inline-error-context-lines
-  "Babashka-style code context for form eval errors. Kept inside the
+  "Inline code context for form evaluation errors. Kept inside the
    code band so failing source, caret, error message, and status occupy
    one visual block instead of code + error + repeated context blocks."
   [code-text error colored-lines]

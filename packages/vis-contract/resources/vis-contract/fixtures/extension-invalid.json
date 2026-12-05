@@ -24,7 +24,7 @@
     ],
     "implementations": {
       "python": "extension.py",
-      "babashka": "../bb.edn#vis-greeter.core"
+      "fixture": "../entry.ext#fixture.core"
     },
     "prompt": "Use the greeting tool to return a greeting."
   },
@@ -54,7 +54,7 @@
     ],
     "implementations": {
       "python": "extension.py",
-      "babashka": "babashka/src/vis_greeter/core.clj#vis-greeter.core"
+      "fixture": "guest/entry.ext#fixture.core"
     },
     "prompt": "Use the greeting tool to return a greeting."
   },
@@ -83,7 +83,7 @@
     ],
     "implementations": {
       "python": "extension.py",
-      "babashka": "babashka/src/vis_greeter/core.clj#vis-greeter.core"
+      "fixture": "guest/entry.ext#fixture.core"
     },
     "prompt": "Use the greeting tool to return a greeting."
   },
@@ -112,7 +112,7 @@
     ],
     "implementations": {
       "python": "extension.py",
-      "babashka": "babashka/src/vis_greeter/core.clj#vis-greeter.core"
+      "fixture": "guest/entry.ext#fixture.core"
     },
     "settings": [
       {

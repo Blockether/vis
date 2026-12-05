@@ -73,10 +73,10 @@
                  (let [sid (random-uuid)]
                    (with-redefs [vis/gateway-create-session! (fn [opts]
                                                                (let [body (wire/->wire opts)]
-                                                                 (expect (= "babashka" (get body "runtime_id")))
+                                                                 (expect (= "fixture" (get body "runtime_id")))
                                                                  (expect (document/valid-json? "gateway" "session_create_request" body)))
-                                                               {"id" (str sid) "runtime_id" "babashka"})]
-                     (expect (= "babashka" (:runtime-id (chat/make-session nil {:runtime-id "babashka"}))))))))
+                                                               {"id" (str sid) "runtime_id" "fixture"})]
+                     (expect (= "fixture" (:runtime-id (chat/make-session nil {:runtime-id "fixture"}))))))))
 
 (defdescribe launch-runtime-transmission-test
   (it "sends the launch runtime with each new session"
@@ -88,10 +88,10 @@
                                                        (expect (document/valid-json? "gateway" "session_create_request" body))
                                                        (swap! requests conj (get body "runtime_id")))
                                                      {"id" (str sid)})]
-            (chat/set-launch-session-options! {:runtime-id "babashka"})
+            (chat/set-launch-session-options! {:runtime-id "fixture"})
             (chat/make-session nil)
             (chat/make-session nil)
-            (expect (= ["babashka" "babashka"] @requests)))
+            (expect (= ["fixture" "fixture"] @requests)))
           (finally (chat/set-launch-session-options! {}))))))
 
 (defdescribe

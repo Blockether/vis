@@ -50,9 +50,9 @@ does not prevent the stop. The report is JSON, the same format as the gateway
 
 | Model step | Code |
 |---|---|
-| `EndBlock` | See the retirement path in `loop/python_exec.clj` and `eval-block!` in `runtime/babashka.clj`. A closed context is a planned stop. |
+| `EndBlock` | See the retirement path in `loop/python_exec.clj` and `eval-block!` in `runtime/process.clj`. A closed context is a planned stop. |
 | `SaveEvidence` | `python/worker.clj` `capture-hang-evidence!` and `write-hang-report!`. |
-| `StopWorker` | `python/worker.clj` `retire-worker!`; `runtime/babashka.clj` `close-context!`. |
+| `StopWorker` | `python/worker.clj` `retire-worker!`; `runtime/process.clj` `SessionRuntime.close!`. |
 
 ## Results
 

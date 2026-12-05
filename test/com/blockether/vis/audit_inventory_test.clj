@@ -159,7 +159,7 @@
 
 (defdescribe
   audit-alias-test
-  ;; `clojure -M:audit` runs the generator without Babashka on a slim classpath.
+  ;; `clojure -M:audit` runs the generator with Clojure CLI on a slim classpath.
   (it "pins the same generator libraries as the core deps, so the inventory stays unchanged"
       (let [deps
             (edn/read-string (slurp "deps.edn"))

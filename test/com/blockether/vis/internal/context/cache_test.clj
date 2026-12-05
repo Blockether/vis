@@ -174,7 +174,7 @@
         (expect (str/ends-with? (second lines) "repository-11 (read)\"]},"))
         (expect (= " \"routing\": {\"model\": \"example-model\"}" (nth lines 2)))
         (expect (= "}" (last lines)))))
-  (it "shows the Babashka session snapshot as JSON and recognizes restored snapshots"
+  (it "shows the session snapshot as JSON and recognizes restored snapshots"
       (let [snapshot {"workspace" {"root" "/tmp/work"} "turn" nil}
             block (cr/render-ctx-map snapshot true)
             [_ data] (re-find #"(?s)```json\n(.*)\n```" block)]

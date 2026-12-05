@@ -6,6 +6,7 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.gateway.client :as gateway-client]
             [com.blockether.vis.native-binary-test :as binary]
+            [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.io File]
@@ -255,31 +256,36 @@
                              "vis-agent")))
 
 (defdescribe
-  native-babashka-session-test
-  (when (or (.canExecute (release-launcher)) (= "1" (System/getenv "VIS_REQUIRE_PINNED_RUNTIME_E2E")))
+  native-package-session-test
+  (when (or (.canExecute (release-launcher)) (runtime-fixture/required?))
     (it
-      "runs a jailed Babashka block through the native gateway"
+      "runs a jailed package block through the native gateway"
+      (expect (runtime-fixture/pinned-id)
+              "Stage runtime fixtures before the native session test.")
       (let [bin (release-launcher)
-            dir (#'binary/temp-dir "vis-native-bb-")
-            packages (io/file dir "packages")
+            ^File dir (#'binary/temp-dir "vis-native-package-")
             allowed (io/file dir "open.txt")
             denied (io/file dir "closed.txt")
-            code (str "(println (slurp " (pr-str (.getCanonicalPath allowed)) ")) "
-                      "(println (try (let [text (slurp " (pr-str (.getCanonicalPath denied))
-                      ")] (if (empty? text) :denied text)) (catch Exception _ :denied)))")
+            descriptor (runtime-fixture/pinned-descriptor)
+            id (get descriptor "id")
+            tool (get-in descriptor ["session" "tool" "name"])
+            read-source (fn [^File file]
+                          (runtime-fixture/source-text "session/denied-read.txt"
+                                                       {"form-1" (pr-str (.getCanonicalPath file))}))
+            code (str (read-source allowed) "\n" (read-source denied))
             respond (fn [body]
                       (let [request (json/read-json body)
                             stream? (true? (get request "stream"))]
                         (if (some tool-result? (get request "messages"))
                           ((if stream? @#'binary/stream-body @#'binary/whole-body) "Done")
-                          (#'binary/tool-body "bb" code 1 stream?))))
+                          (#'binary/tool-body tool code 1 stream?))))
             {:keys [server asked port]} (start-provider! respond)
             gateway-port (with-open [socket (ServerSocket. 0)] (.getLocalPort socket))
             process (atom nil)]
         (try
           (expect (.canExecute bin) "Stage a release bundle before the native session test.")
-           (spit allowed "native-bb-open-text")
-          (spit denied "native-bb-closed-text")
+          (spit allowed "native-package-open-text")
+          (spit denied "native-package-closed-text")
           (#'binary/overlay! dir port)
           (spit (io/file dir ".vis/config.yml")
                 "titling:\n  mode: disabled\njail:\n  enabled: true\n  filesystem:\n    deny_read: [closed.txt]\n"
@@ -295,20 +301,20 @@
                     session (request-json! :post "/v1/sessions"
                                            {:body {:channel "api"
                                                    :root (.getCanonicalPath dir)
-                                                   :runtime_id "babashka"}})
-                    turn (run-turn! (get session "id") "native-babashka smoke test")
+                                                   :runtime_id id}})
+                    turn (run-turn! (get session "id") "native package smoke test")
                     output (tool-output asked)]
-                (expect (some #(and (= "babashka" (get % "id")) (true? (get % "available")))
+                (expect (some #(and (= id (get % "id")) (true? (get % "available")))
                               runtimes)
                         (pr-str runtimes))
-                (expect (= "babashka" (get session "runtime_id")))
+                (expect (= id (get session "runtime_id")))
                 (expect (= "completed" (get turn "status")) (pr-str turn))
-                (expect (str/includes? output "native-bb-open-text") output)
+                (expect (str/includes? output "native-package-open-text") output)
                 (expect (str/includes? output ":denied") output)
-                (expect (not (str/includes? output "native-bb-closed-text")) output))))
+                (expect (not (str/includes? output "native-package-closed-text")) output))))
           (finally
             (try (when @process (stop-gateway! @process))
-                 (finally (.stop server 0) (#'binary/delete-tree! dir)))))))))
+                 (finally (.stop ^HttpServer server 0) (#'binary/delete-tree! dir)))))))))
 
 (defdescribe
   native-session-api-test

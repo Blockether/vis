@@ -1,4 +1,4 @@
-{:total 7507
+{:total 7435
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -111,7 +111,7 @@
   ".vis/extensions/fixtures/run-final.json" 2
   ".vis/extensions/fixtures/run-mid.json" 2
   ".vis/extensions/fixtures/view.json" 2
-  "AGENTS.md" 5
+  "AGENTS.md" 3
   "Dockerfile" 22
   "README.md" 3
   "SECURITY.md" 1
@@ -145,7 +145,6 @@
   "apps/vis-companion/src/lib/transcript-export.test.ts" 1
   "apps/vis-companion/src/prototypes/navigation/navigation-data.ts" 2
   "apps/vis-companion/src/screens/SessionScreen.fileMentions.test.tsx" 1
-  "apps/vis-companion/src/screens/SessionScreen.footer-controls.test.tsx" 2
   "apps/vis-companion/src/screens/SessionScreen.switchBack.test.tsx" 1
   "apps/vis-companion/src/screens/SessionScreen.tsx" 1
   "apps/vis-companion/src/screens/SessionsScreen.interrupted.test.tsx" 1
@@ -188,12 +187,12 @@
   "apps/vis-tui/src/com/blockether/vis/tui/paths.clj" 2
   "apps/vis-tui/src/com/blockether/vis/tui/presentation.clj" 3
   "apps/vis-tui/src/com/blockether/vis/tui/progress.clj" 1
-  "apps/vis-tui/src/com/blockether/vis/tui/render.clj" 16
+  "apps/vis-tui/src/com/blockether/vis/tui/render.clj" 15
   "apps/vis-tui/src/com/blockether/vis/tui/screen.clj" 4
   "apps/vis-tui/src/com/blockether/vis/tui/state.clj" 1
   "apps/vis-tui/test/com/blockether/vis/tui/cancelled_gallery_test.clj" 1
-  "apps/vis-tui/test/com/blockether/vis/tui/chat_test.clj" 10
-  "apps/vis-tui/test/com/blockether/vis/tui/client_test.clj" 7
+  "apps/vis-tui/test/com/blockether/vis/tui/chat_test.clj" 3
+  "apps/vis-tui/test/com/blockether/vis/tui/client_test.clj" 3
   "apps/vis-tui/test/com/blockether/vis/tui/code_block_test.clj" 6
   "apps/vis-tui/test/com/blockether/vis/tui/config_test.clj" 2
   "apps/vis-tui/test/com/blockether/vis/tui/dialogs_test.clj" 1
@@ -201,7 +200,7 @@
   "apps/vis-tui/test/com/blockether/vis/tui/parity_test.clj" 3
   "apps/vis-tui/test/com/blockether/vis/tui/projects_test.clj" 6
   "apps/vis-tui/test/com/blockether/vis/tui/render_test.clj" 50
-  "apps/vis-tui/test/com/blockether/vis/tui/screen_test.clj" 15
+  "apps/vis-tui/test/com/blockether/vis/tui/screen_test.clj" 8
   "apps/vis-tui/test/com/blockether/vis/tui/settings_test.clj" 5
   "apps/vis-tui/test/com/blockether/vis/tui/shell_gallery_test.clj" 1
   "bench/introspection/README.md" 10
@@ -248,7 +247,7 @@
   "bin/vis-agent" 43
   "bin/vis-agent-macos.entitlements" 2
   "build.clj" 61
-  "deps.edn" 5
+  "deps.edn" 4
   "dev/cli-verify/phase-h-prime.md" 1
   "docker-compose.yml" 1
   "e2e/batched-edits/task.toml" 1
@@ -390,7 +389,7 @@
   "examples/factory/pyproject.toml" 3
   "examples/factory/ruff.toml" 1
   "examples/factory/workflows/AGENTS.md" 1
-  "packages/vis-contract/README.md" 7
+  "packages/vis-contract/README.md" 3
   "packages/vis-presentation/NOTICE" 6
   "packages/vis-presentation/deps.edn" 2
   "packages/vis-presentation/src/java/com/blockether/vis/clojure/ClojureHighlighter.java" 1
@@ -427,15 +426,15 @@
   "resources/tla/jail/mutants/ShellPtyHandles_StopGeneration.tla" 1
   "resources/tla/jail/mutants/ShellPtyHandles_Token.tla" 1
   "resources/tla/jail/mutants/ShellPtyHandles_Work.tla" 1
-  "resources/tla/runtime/BlockExecution.md" 11
-  "resources/tla/runtime/BlockExecution.tla" 12
+  "resources/tla/runtime/BlockExecution.md" 9
+  "resources/tla/runtime/BlockExecution.tla" 11
   "resources/tla/runtime/ExtensionReload.md" 10
   "resources/tla/runtime/HostCallRPC.md" 9
   "resources/tla/runtime/HostTaskSettlement.md" 6
   "resources/tla/runtime/HostTaskSettlement.tla" 3
   "resources/tla/runtime/RuntimeActivation.md" 1
   "resources/tla/runtime/RuntimeActivation.tla" 1
-  "resources/tla/runtime/RuntimeSelectionPrompt.md" 3
+  "resources/tla/runtime/RuntimeSelectionPrompt.md" 2
   "resources/tla/runtime/RuntimeSelectionPrompt.tla" 1
   "resources/tla/runtime/SandboxGrantEpoch.md" 7
   "resources/tla/runtime/SandboxGrantEpoch.tla" 9
@@ -596,7 +595,7 @@
   "resources/vis-guest/python.json" 3
   "resources/vis-transcript/prism.min.js" 6
   "ruff.toml" 4
-  "scripts/gen_audit.clj" 22
+  "scripts/gen_audit.clj" 21
   "src/com/blockether/vis/compat/compiled_extensions.clj" 9
   "src/com/blockether/vis/compat/standalone_cli.clj" 148
   "src/com/blockether/vis/core.clj" 2
@@ -615,19 +614,17 @@
   "test-native/com/blockether/vis/native_python_shared_sync_test.clj" 7
   "test-native/com/blockether/vis/native_python_tls_test.clj" 17
   "test-native/com/blockether/vis/native_queue_send_now_test.clj" 3
-  "test-native/com/blockether/vis/native_session_api_test.clj" 10
+  "test-native/com/blockether/vis/native_session_api_test.clj" 4
   "test-native/com/blockether/vis/native_tui_resize_test.clj" 4
   "test-native/com/blockether/vis/native_uv_test.clj" 55
-  "test/com/blockether/vis/audit_inventory_test.clj" 1
   "test/com/blockether/vis/check_test_drops_test.clj" 2
   "test/com/blockether/vis/container_image_test.clj" 5
   "test/com/blockether/vis/contract/activity_test.clj" 1
   "test/com/blockether/vis/contract/config_test.clj" 2
-  "test/com/blockether/vis/contract/extension_test.clj" 17
+  "test/com/blockether/vis/contract/extension_test.clj" 16
   "test/com/blockether/vis/contract/live_view_checks_test.clj" 1
   "test/com/blockether/vis/contract/python_host_test.clj" 11
   "test/com/blockether/vis/contract/wire_test.clj" 1
-  "test/com/blockether/vis/http_client_policy_test.clj" 1
   "test/com/blockether/vis/internal/activity/block_test.clj" 1
   "test/com/blockether/vis/internal/activity/event_test.clj" 4
   "test/com/blockether/vis/internal/activity/history_fork_test.clj" 5
@@ -639,11 +636,10 @@
   "test/com/blockether/vis/internal/commandline_test.clj" 3
   "test/com/blockether/vis/internal/config/core_test.clj" 4
   "test/com/blockether/vis/internal/config/scoped_test.clj" 7
-  "test/com/blockether/vis/internal/config/toggles_test.clj" 2
   "test/com/blockether/vis/internal/config/validation_test.clj" 4
-  "test/com/blockether/vis/internal/context/cache_test.clj" 8
+  "test/com/blockether/vis/internal/context/cache_test.clj" 7
   "test/com/blockether/vis/internal/context/compaction_verbs_test.clj" 11
-  "test/com/blockether/vis/internal/context/prompt_test.clj" 15
+  "test/com/blockether/vis/internal/context/prompt_test.clj" 12
   "test/com/blockether/vis/internal/council/host_test.clj" 1
   "test/com/blockether/vis/internal/council/required_boundary_test.clj" 3
   "test/com/blockether/vis/internal/decisions/core_test.clj" 8
@@ -675,15 +671,14 @@
   "test/com/blockether/vis/internal/gateway/diagnostics_test.clj" 1
   "test/com/blockether/vis/internal/gateway/discovery_test.clj" 1
   "test/com/blockether/vis/internal/gateway/extension_startup_test.clj" 17
-  "test/com/blockether/vis/internal/gateway/response_schema_test.clj" 11
+  "test/com/blockether/vis/internal/gateway/response_schema_test.clj" 9
   "test/com/blockether/vis/internal/gateway/sdk_routes_test.clj" 1
   "test/com/blockether/vis/internal/gateway/server/evals_test.clj" 1
   "test/com/blockether/vis/internal/gateway/server/settings_edit_test.clj" 6
-  "test/com/blockether/vis/internal/gateway/server_test.clj" 36
+  "test/com/blockether/vis/internal/gateway/server_test.clj" 30
   "test/com/blockether/vis/internal/gateway/session_fork_test.clj" 8
-  "test/com/blockether/vis/internal/gateway/session_runtime_package_test.clj" 8
   "test/com/blockether/vis/internal/gateway/session_snapshot_test.clj" 1
-  "test/com/blockether/vis/internal/gateway/state_test.clj" 8
+  "test/com/blockether/vis/internal/gateway/state_test.clj" 6
   "test/com/blockether/vis/internal/gateway/transcript_export_test.clj" 5
   "test/com/blockether/vis/internal/loop/environment_test.clj" 24
   "test/com/blockether/vis/internal/loop/python_exec_test.clj" 84
@@ -759,14 +754,14 @@
   "test/com/blockether/vis/internal/view/materializer_test.clj" 11
   "test/com/blockether/vis/internal/workspace/fff_index_test.clj" 6
   "test/com/blockether/vis/internal/workspace/fff_worker_test.clj" 9
-  "test/com/blockether/vis/namespace_layering_test.clj" 8
+  "test/com/blockether/vis/namespace_layering_test.clj" 7
   "test/com/blockether/vis/native_reachability_test.clj" 3
   "test/com/blockether/vis/python/fixtures/format/comments.in.py" 1
   "test/com/blockether/vis/python/fixtures/format/comments.out.py" 1
   "test/com/blockether/vis/python/formatter_test.clj" 17
   "test/com/blockether/vis/python/highlighter_test.clj" 22
   "test/com/blockether/vis/release_abi_test.clj" 10
-  "test/com/blockether/vis/release_bundle_test.clj" 145
+  "test/com/blockether/vis/release_bundle_test.clj" 140
   "test/com/blockether/vis/runtime_neutral_test.clj" 14
   "test/com/blockether/vis/test_builtins.clj" 3
   "test/com/blockether/vis/test_direct_checkpoint.clj" 8

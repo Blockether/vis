@@ -17,7 +17,7 @@
        sort))
 
 (defdescribe
-  outbound-http-uses-babashka-http-client-test
+  outbound-http-uses-host-client-test
   (it "production Clojure never bypasses babashka.http-client with a direct JDK HTTP client"
       (let [offenders (->> (clojure-sources)
                            (keep (fn [file]

@@ -1,4 +1,4 @@
-{:total 1043
+{:total 1018
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/python/declaration.clj"
@@ -22,26 +22,25 @@
   "packages/vis-contract/resources/vis-contract/fixtures/attachment-verbs.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/bus-delivery.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/extension-declaration.json" 2
-  "packages/vis-contract/resources/vis-contract/fixtures/extension-definitions.json" 3
-  "packages/vis-contract/resources/vis-contract/fixtures/extension-invalid.json" 12
+  "packages/vis-contract/resources/vis-contract/fixtures/extension-definitions.json" 1
+  "packages/vis-contract/resources/vis-contract/fixtures/extension-invalid.json" 4
   "packages/vis-contract/resources/vis-contract/fixtures/extension-v2-invalid.json" 1
-  "packages/vis-contract/resources/vis-contract/fixtures/extension-v2.json" 2
+  "packages/vis-contract/resources/vis-contract/fixtures/extension-v2.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/file-verbs.json" 6
   "packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json" 19
-  "packages/vis-contract/resources/vis-contract/fixtures/guest-protocol.json" 7
   "packages/vis-contract/resources/vis-contract/fixtures/live-primitives.json" 1
   "packages/vis-contract/resources/vis-contract/fixtures/live-view-checks.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/sdk-legacy-v0.7.3.json" 2
   "packages/vis-contract/resources/vis-contract/fixtures/shell-handle.json" 2
   "packages/vis-contract/resources/vis-contract/schema/extension-host.json" 6
   "packages/vis-contract/resources/vis-contract/schema/gateway.json" 1
-  "packages/vis-contract/resources/vis-contract/schema/runtime.json" 8
+  "packages/vis-contract/resources/vis-contract/schema/runtime.json" 2
   "packages/vis-contract/resources/vis-contract/schema/sdk.json" 9
   "packages/vis-contract/resources/vis-contract/schema/state.json" 3
   "packages/vis-contract/resources/vis-contract/schema/store.json" 2
   "packages/vis-contract/resources/vis-contract/schema/symbol.json" 2
   "packages/vis-contract/resources/vis-contract/schema/toggle.json" 1
-  "packages/vis-contract/resources/vis-contract/schema/view.json" 79
+  "packages/vis-contract/resources/vis-contract/schema/view.json" 78
   "packages/vis-contract/src/com/blockether/vis/contract/document.clj" 1
   "packages/vis-contract/src/com/blockether/vis/contract/openapi.clj" 1
   "packages/vis-contract/src/com/blockether/vis/contract/view.clj" 2

@@ -621,7 +621,7 @@
         (expect (= fixture (assoc-in body ["runtimes" 0 "version"] "1.0.0")))
         (expect (true? (get-in (call handler :get "/v1/capabilities")
                                [:body "session_runtime_selection"])))))
-  (it "keeps the first runtime on retries, rejects runtime changes, and dispatches Babashka blocks"
+  (it "keeps the first runtime on retries, rejects runtime changes, and dispatches blocks for another runtime"
       (let [store (sqlite/db-open! :memory)
             handler (app)
             key (str (random-uuid))]
@@ -659,7 +659,7 @@
                 (expect (= "python" (some #(when (= sid (get % "id")) (get % "runtime_id"))
                                           listing))))
               (jdbc/execute! (:datasource store)
-                             ["UPDATE session_soul SET runtime_id = ? WHERE id = ?" "babashka" sid])
+                             ["UPDATE session_soul SET runtime_id = ? WHERE id = ?" "fixture" sid])
               (with-redefs [lp/run-block! (fn [id code]
                                            (expect (= sid (str id)))
                                            (expect (= "(println 1)" code))

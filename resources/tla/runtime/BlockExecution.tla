@@ -344,7 +344,7 @@ TimeoutRollsBack == s.step = "entered" => s.seen = s.saved
 TimeoutReplacesContext == s.step = "entered" => s.generation = 2
 
 \* Hang evidence uses the same rule for both guests. See loop/python_exec.clj,
-\* python/worker.clj (retire-worker!), and runtime/babashka.clj (eval-block!).
+\* python/worker.clj (retire-worker!), and runtime/process.clj (eval-block!).
 \* An error that requires retirement and a Stop
 \* with a confirmed unwind are planned stops. A timeout, failed control and an unconfirmed
 \* unwind are "unanswered". Capture is bounded and can fail, but the host

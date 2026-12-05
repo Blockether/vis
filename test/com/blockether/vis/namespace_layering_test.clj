@@ -159,7 +159,7 @@
     [extensions
      [foundation python.extensions python.test-runner extension.worker extension.worker-transport
       extension.package-catalog extension.install extension.services
-      runtime.babashka runtime.guest runtime.activation runtime.session-shell
+      runtime.guest runtime.activation runtime.session-shell
       runtime.session-services runtime.session-live]]
     ;; The agent loop.
     [loop [loop runtime.python]]

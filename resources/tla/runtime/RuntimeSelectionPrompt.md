@@ -35,7 +35,7 @@ Clojure paths start at `src/com/blockether/vis/internal/`.
 - **Prompt and tool.** `context/prompt.clj:372-376,681-726` gets the default
   core text and the turn's runtime section from the adapter. `loop/transcript.clj:2270-2285`
   returns one tool for the bound guest (`runtime/python_surface.clj:52-66`;
-  `runtime/babashka.clj:332-345`). `loop/iteration.clj:884-901,1145-1157`
+  `runtime/process.clj` (`SessionRuntime.provider-tool`)). `loop/iteration.clj:884-901,1145-1157`
   checks a guest other than the default before it builds the provider request and accepts
   only the session's tool in the reply. The block uses the pinned adapter
   (`runtime/execution.clj:24-38`; `runtime/python.clj:23-26`).

@@ -2426,9 +2426,9 @@
                      (#'sessions-api/session-command-catalog)))))))
 
 (defdescribe
-  babashka-command-catalog-test
+  packaged-session-command-catalog-test
   (it
-    "lists the Babashka slash commands and keybindings without loading Python"
+    "lists the packaged slash commands and keybindings without loading Python"
     (let [sid
           (random-uuid)
 
@@ -2439,7 +2439,7 @@
                     (constantly {"root" "/tmp"})
 
                     state/session-runtime-id
-                    (constantly "babashka")
+                    (constantly "fixture")
 
                     extension/registered-extensions
                     (constantly [{:ext/name "python"
@@ -2451,10 +2451,10 @@
                       (throw (AssertionError. "Loaded Python.")))
 
                     package-catalog/extension-runtime?
-                    #(= "babashka" %)
+                    #(= "fixture" %)
 
                     package-catalog/command-catalog
-                    (constantly [{:ext/name "bbsdk"
+                    (constantly [{:ext/name "fixture-sdk"
                                   :ext/slash-commands
                                   [{:slash/name "greet" :slash/doc "Greet." :slash/saveable? true}]
                                   :ext/keybindings
@@ -2472,7 +2472,7 @@
           (expect (= [{"key" "g"
                        "label" "Greet"
                        "command" "/greet Ada"
-                       "extension" "bbsdk"
+                       "extension" "fixture-sdk"
                        "group" "Extensions"}]
                      bindings)))))))
 
@@ -10254,7 +10254,7 @@
   (it "uses the effective runtime when POST does not specify a runtime"
       (let [handler (get sessions-api/handlers [:post "/v1/sessions"])
             request {:body (java.io.ByteArrayInputStream. (.getBytes "{}" "UTF-8"))}]
-        (with-redefs-fn {#'config/effective-runtime (constantly "babashka")
+        (with-redefs-fn {#'config/effective-runtime (constantly "fixture")
                          #'session-runtime/require-available! (constantly nil)
                          #'lp/create! (fn [channel opts]
                                         {:id (random-uuid) :channel channel :runtime-id (:runtime-id opts)})
@@ -10263,7 +10263,7 @@
           (fn []
             (let [response (handler request)]
               (expect (= 201 (:status response)))
-              (expect (= "babashka" (get (wire/parse-json (:body response)) "runtime_id")))))))))
+              (expect (= "fixture" (get (wire/parse-json (:body response)) "runtime_id")))))))))
 
 (defdescribe
   create-session-sources-test

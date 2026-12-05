@@ -9,7 +9,7 @@
 ;; license distribution, the resource footprint, and a copyleft warning that
 ;; appears automatically whenever an (L)GPL license is detected.
 ;;
-;; Usage (Clojure CLI only, no Babashka; the `:audit` alias in deps.edn):
+;; Usage (Clojure CLI only; the `:audit` alias in deps.edn):
 ;;   clojure -M:audit            # rewrite audit/README.md in place
 ;;   clojure -M:audit --check    # exit 1 if audit/README.md is out of date
 ;;

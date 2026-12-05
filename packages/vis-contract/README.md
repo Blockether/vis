@@ -7,9 +7,8 @@ from schema definitions instead of maintaining separate catalogs.
 
 ## Extension declarations
 
-`extension.json` defines the rows for both extension SDKs. A Babashka extension
-projects the data in `babashka/extension.bb` to this contract. The Python SDK
-returns the same rows from `Extension.to_declaration()`. Each `handler` is an
+`extension.json` defines the rows for extension SDKs. The Python SDK returns
+these rows from `Extension.to_declaration()`. Each `handler` is an
 ID in the implementation. A function does not cross the process boundary.
 The host checks the declaration before it binds the callbacks. The `contract`
 field of a tool can add signature details to its parameter and result rows.
@@ -18,9 +17,9 @@ Schema; its callable contract still lists the return type.
 
 A live declaration can specify `runtime`. A package descriptor does not use
 this field and must supply a version and a category. Version 1 package
-metadata and the Babashka namespace entry remain valid. A version 2 Babashka
-package specifies its script and projects its descriptor without running that
-script. Callback rows use version 2 for both SDKs.
+metadata and entry locators with a fragment remain valid. A version 2 package
+specifies an entry locator for each implementation. The runtime package owns
+the rules for its locator. Callback rows use version 2.
 
 ## Changing a contract
 

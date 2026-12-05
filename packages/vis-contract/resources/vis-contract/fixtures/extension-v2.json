@@ -58,6 +58,6 @@
     }
   ],
   "implementations": {
-    "babashka": "babashka/extension.bb#fixture.core"
+    "fixture": "babashka/extension.bb#fixture.core"
   }
 }

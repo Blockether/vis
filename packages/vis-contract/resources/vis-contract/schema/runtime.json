@@ -189,19 +189,6 @@
         {"$ref": "#/$defs/request_run_block"}
       ]
     },
-    "guest_features": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Tell the host the Babashka worker protocol version, runtime version, and SDK version. Protocol 2 uses JSON strings in callbacks. Protocol 3 uses objects.",
-      "properties": {
-        "protocol": {"enum": [2, 3]},
-        "version": {"type": "string", "minLength": 1},
-        "tool_metadata": {"const": true},
-        "sdk": {"const": 2},
-        "capture_codec": {"const": "json"}
-      },
-      "required": ["protocol", "version", "tool_metadata", "sdk", "capture_codec"]
-    },
     "checkpoint_pair": {
       "type": "array",
       "minItems": 2,
@@ -267,16 +254,6 @@
       },
       "required": []
     },
-    "reply_runtime_features": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Answer install-runtime with the feature map.",
-      "properties": {
-        "id": {"type": "integer", "minimum": 1},
-        "value": {"$ref": "#/$defs/guest_features"}
-      },
-      "required": ["id", "value"]
-    },
     "reply_capture": {
       "type": "object",
       "additionalProperties": false,
@@ -314,7 +291,6 @@
     "guest_to_host_reply": {
       "description": "Match the id to the pending host request. A reply has a value or an error. Check that the value is correct for that request.",
       "oneOf": [
-        {"$ref": "#/$defs/reply_runtime_features"},
         {"$ref": "#/$defs/reply_capture"},
         {"$ref": "#/$defs/reply_run_block"},
         {"$ref": "#/$defs/reply_ack"},
@@ -345,11 +321,6 @@
           "contentSchema": {"oneOf": [{"$ref": "#/$defs/host_call_arguments"}, {"$ref": "#/$defs/host_invoke_arguments"}]}
         }
       }
-    },
-    "babashka_host_call_request": {
-      "$ref": "#/$defs/host_call_frame",
-      "description": "For a Babashka worker call, pass the arguments as an object.",
-      "properties": {"payload": {"$ref": "#/$defs/host_call_arguments"}}
     },
     "host_call_arguments": {
       "type": "object",
@@ -391,16 +362,6 @@
           "contentMediaType": "application/json",
           "contentSchema": {"$ref": "#/$defs/host_call_result"}
         }
-      },
-      "required": ["id", "value"]
-    },
-    "babashka_host_call_reply": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Answer a Babashka worker call with a tool result or tool error object. Use reply_error to report a transport error.",
-      "properties": {
-        "id": {"type": "integer", "minimum": 1},
-        "value": {"$ref": "#/$defs/host_call_result"}
       },
       "required": ["id", "value"]
     },
@@ -665,7 +626,7 @@
       ]
     },
     "host_call": {
-      "description": "Send a Python or protocol 2 Babashka host-call request or its matching reply.",
+      "description": "Send a Python host-call request or its matching reply.",
       "oneOf": [{"$ref": "#/$defs/host_call_request"}, {"$ref": "#/$defs/host_call_reply"}]
     },
     "block_stdout_event": {

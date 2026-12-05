@@ -490,7 +490,7 @@
 (defn- install-recorded-checkpoint!
   [sid]
   (let [root (checkpoint/snapshot-dir sid)
-        fixture (runtime-fixture/source-file "babashka" "test/fixtures/legacy-snapshot/checkpoint.zip")]
+        fixture (runtime-fixture/pinned-source "test/fixtures/legacy-snapshot/checkpoint.zip")]
     (with-open [zip (ZipInputStream. (io/input-stream fixture))]
       (loop []
         (when-let [entry (.getNextEntry zip)]
@@ -509,8 +509,7 @@
 
 (defn- with-recorded-session!
   [archive pin run]
-  (let [id "babashka"
-        descriptor (wire/parse-json (slurp (runtime-fixture/source-file id "vis-runtime.json")))]
+  (let [{:strs [id] :as descriptor} (runtime-fixture/pinned-descriptor)]
     (with-runtime-package!
       descriptor
       (fn [directory]
@@ -540,19 +539,21 @@
 
 (defdescribe
   declared-session-pin-migration
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive)]
     (it "opens an old pin with the installed converter but without the old archive"
         (with-recorded-session!
           archive released-archive-pin
           (fn [handler uri sid current revision]
-            (let [missing (str/join (repeat 64 "a"))]
+            (let [id (runtime-fixture/pinned-id)
+                  missing (str/join (repeat 64 "a"))
+                  old (io/file (artifact/root) (str id "." released-archive-pin) "package.tar.gz")
+                  run! #(call handler :post (str uri "/run") {:code "nested"})]
               (with-redefs [config/distribution-config
-                            (constantly {"runtime_migrations" {"babashka" {released-archive-pin (str "0.0.0/" missing)}}})]
-                (expect-package-unavailable! (call handler :post (str uri "/run") {:code "nested"}) "babashka" missing)))
-            (let [old (io/file (artifact/root) (str "babashka." released-archive-pin) "package.tar.gz")]
+                            (constantly {"runtime_migrations" {id {released-archive-pin (str "0.0.0/" missing)}}})]
+                (expect-package-unavailable! (run!) id missing))
               (io/make-parents old)
               (spit old "Changed archive")
-              (expect-package-unavailable! (call handler :post (str uri "/run") {:code "nested"}) "babashka" released-archive-pin)
+              (expect-package-unavailable! (run!) id released-archive-pin)
               (io/delete-file old))
             (expect-recorded-values! handler uri)
             (expect (= current (:runtime-artifact-digest (persistence/db-get-session (loop/db-info) sid))))
@@ -578,7 +579,7 @@
                               (call handler :post (str uri "/turns") {:request "Continue"})
                               (call handler :post (str uri "/forks") {})
                               (call handler :post "/v1/sessions/actions/import" (snapshot-bytes! handler uri))]]
-                (expect-package-unavailable! result "babashka" pin))
+                (expect-package-unavailable! result (runtime-fixture/pinned-id) pin))
               (expect (= pin (:runtime-artifact-digest (persistence/db-get-session (loop/db-info) sid))))
               (expect (= revision (get (checkpoint/read-catalog sid) "live")))))))))
 

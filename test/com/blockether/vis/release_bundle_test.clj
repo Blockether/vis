@@ -718,12 +718,12 @@
                        (run-bash (into ["bash" (.getAbsolutePath launcher)] args) env))]
             (write-executable! native "#!/usr/bin/env bash\nprintf 'engine:%s\\n' \"$@\"\n")
             (write-executable! tui "#!/usr/bin/env bash\nprintf 'tui:%s\\n' \"$@\"\n")
-            (let [{:keys [exit output]} (call "--runtime" "babashka" "-p" "task")]
+            (let [{:keys [exit output]} (call "--runtime" "fixture" "-p" "task")]
               (expect (zero? exit) output)
-              (expect (str/includes? output "engine:--runtime\nengine:babashka\nengine:-p\n")))
-            (let [{:keys [exit output]} (call "--runtime=babashka" "tui")]
+              (expect (str/includes? output "engine:--runtime\nengine:fixture\nengine:-p\n")))
+            (let [{:keys [exit output]} (call "--runtime=fixture" "tui")]
               (expect (zero? exit) output)
-              (expect (str/includes? output "engine:--runtime\nengine:babashka\nengine:gateway\nengine:tui\n")))
+              (expect (str/includes? output "engine:--runtime\nengine:fixture\nengine:gateway\nengine:tui\n")))
             (let [{:keys [exit output]} (call "--runtime" "python" "--gateway" "127.0.0.1" "tui")]
               (expect (zero? exit) output)
               (expect (str/includes? output "tui:--runtime\ntui:python\n"))))))))
@@ -5556,7 +5556,7 @@
             (expect (zero? exit) output)
             (expect (str/includes? output "all bundled runtime packages (default)")))
           (doseq [[args message] [[["--runtimes=foo,../invalid"] "invalid runtime list"]
-                                  [["--runtimes" "babashka" "--track" "dev"]
+                                  [["--runtimes" "fixture" "--track" "dev"]
                                    "runtime packages require a native release"]]]
             (let [{:keys [exit output]} (run args)]
               (expect (not (zero? exit)) output)

@@ -13,7 +13,7 @@
 (defdescribe
   extension-test
   (it "accepts the dual-runtime example" (expect (document/valid? "extension" @greeter)))
-  (it "accepts Babashka-only and Python-only version 2 descriptors"
+  (it "accepts fixture-only and Python-only version 2 descriptors"
       (let [fixture
             (json/read-json (slurp (io/resource "vis-contract/fixtures/extension-v2.json")))
 

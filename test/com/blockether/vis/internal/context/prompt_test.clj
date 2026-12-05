@@ -552,7 +552,7 @@
           (let [adapter (process/make-adapter (packages/register! dir))]
             (doseq [interactive? [true false]]
         (let [python (core-prompt-parts {} interactive?)
-              babashka (core-prompt-parts {:runtime-id "toy" :runtime/adapter adapter} interactive?)
+              fixture (core-prompt-parts {:runtime-id "toy" :runtime/adapter adapter} interactive?)
               common (fn [parts]
                        (some #(when (and (= "vis" (get % "owner"))
                                          (= "Common rules" (get % "label")))
@@ -560,9 +560,9 @@
                              parts))
               text (common python)]
           (expect (not (str/blank? text)))
-          (expect (= text (common babashka)))
+          (expect (= text (common fixture)))
           (expect (not (re-find #"(?i)babashka|bb\.edn|python|pyproject|\b(?:py3|bb)\b" text)))
-          (doseq [[owner parts] [["runtime:python" python] ["runtime:toy" babashka]]]
+          (doseq [[owner parts] [["runtime:python" python] ["runtime:toy" fixture]]]
             (let [runtime-text (some #(when (= owner (get % "owner")) (get % "content")) parts)]
               (expect (not (str/blank? runtime-text)))
               (doseq [line (str/split-lines text)

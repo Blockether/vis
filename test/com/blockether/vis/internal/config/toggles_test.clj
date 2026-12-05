@@ -20,9 +20,9 @@
            (doseq [[id v] snapshot]
              (try (t/set-value! id v) (catch Throwable _ nil)))))))
 
-(defdescribe babashka-setting-sources-test
+(defdescribe extension-setting-sources-test
   (it "uses the bound tiers for both setting lookup and listing"
-      (let [root "/babashka-setting-sources-test"
+      (let [root "/extension-setting-sources-test"
             id "bb_source_test"
             catalog (fn [label]
                       [{:ext/name "bb-source-test"

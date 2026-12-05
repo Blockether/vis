@@ -3,7 +3,7 @@
   "$id": "https://vis.blockether.com/schema/view.json",
   "title": "View contract",
   "x-vis-builder-assembly": {
-    "description": "The template key selects a Babashka assembly form. Other rows use normal field assembly. Python assembly is a list of steps. A step has a result name, an operation and its operands. Use an empty name to ignore an intermediate result. The last step returns its result. A reference starts with $. Use string or list to convert a value and fixed to read a fixed row value. Use map with a list of pairs to build a map in that order. A pair with the key ** starts the map with existing fields.",
+    "description": "The template key selects a named assembly form. Other rows use normal field assembly. Python assembly is a list of steps. A step has a result name, an operation and its operands. Use an empty name to ignore an intermediate result. The last step returns its result. A reference starts with $. Use string or list to convert a value and fixed to read a fixed row value. Use map with a list of pairs to build a map in that order. A pair with the key ** starts the map with existing fields.",
     "operations": {
       "probe_media": "Find a media type from the first bytes of a source.",
       "source_fields": "Build the wire fields for bytes, a path or a URL.",

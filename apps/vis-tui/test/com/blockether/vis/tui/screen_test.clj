@@ -3438,12 +3438,12 @@ therapy line 2"
 
 (defdescribe new-session-runtime-launch-test
   (it "applies the launch runtime only to new sessions"
-      (expect (= {:runtime-id "babashka"}
-                 (launch-session-options (parse-args ["--runtime" "babashka" "--resume"]) {})))
+      (expect (= {:runtime-id "fixture"}
+                 (launch-session-options (parse-args ["--runtime" "fixture" "--resume"]) {})))
       (expect (= {:runtime-id "python"}
-                 (launch-session-options {:runtime "python"} {"VIS_RUNTIME" "babashka"})))
-      (expect (= {:runtime-id "babashka"}
-                 (launch-session-options {} {"VIS_RUNTIME" "babashka"})))
+                 (launch-session-options {:runtime "python"} {"VIS_RUNTIME" "fixture"})))
+      (expect (= {:runtime-id "fixture"}
+                 (launch-session-options {} {"VIS_RUNTIME" "fixture"})))
       (expect (= {:runtime-id "local-runtime"}
                  (launch-session-options {:runtime "local-runtime"} {})))
       (expect (user-error? #(launch-session-options {:runtime "Local_runtime"} {})))))
@@ -3493,8 +3493,8 @@ therapy line 2"
                                                       (swap! calls conj [:assign id pid]))]
 
             (expect (= {:id "new" :history [] :group-id "g7" :project-id nil}
-                       ((deref #'screen/create-tab-session!) {} db {:runtime-id "babashka"} "source")))
-            (expect (= [[:soul "source"] [:create {:root "/work/source" :group-id "g7" :runtime-id "babashka"}]] @calls)
+                       ((deref #'screen/create-tab-session!) {} db {:runtime-id "fixture"} "source")))
+            (expect (= [[:soul "source"] [:create {:root "/work/source" :group-id "g7" :runtime-id "fixture"}]] @calls)
                     "The group carries its project, so nothing assigns one")
             (reset! calls [])
             (expect (= {:group-id nil :project-id "x"} (resolve db {:project-id "x"} "source")))

@@ -298,6 +298,8 @@ jobs:
         env:
           VIS_NATIVE_BIN: ${{ matrix.bin }}
         run: clojure -M:test-native --namespace com.blockether.vis.native-speech-startup-test
+      - name: Stage runtime test fixtures
+        run: bin/stage-runtime-packages --fixtures target/runtime-fixtures
       - name: Test the native binaries
         shell: bash
         env:
@@ -621,6 +623,8 @@ jobs:
           HOME="$VIS_MACOS_SIGNING_HOME" bin/sign-macos-release \
             --entitlements bin/vis-tui-macos.entitlements \
             --notarize-only apps/vis-tui/target/vis-tui apps/vis-tui/target/libjsound.dylib
+      - name: Stage runtime test fixtures
+        run: bin/stage-runtime-packages --fixtures target/runtime-fixtures
       - name: Test the native binaries
         shell: bash
         env:
