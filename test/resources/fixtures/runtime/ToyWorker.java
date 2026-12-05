@@ -103,14 +103,18 @@ public class ToyWorker {
         var content = new String(java.util.Base64.getDecoder().decode(field(opened, "content")),
             StandardCharsets.UTF_8);
         var task = field(content, "id");
+        // A short wait can end while the Linux jail is still starting.
         send(out, "{\"id\":" + (id + 2) + ",\"op\":\"host_call\",\"call\":\"" + call
             + "\",\"service\":\"gateway-request\",\"payload\":{\"method\":\"GET\","
-            + "\"route\":\"" + route + "/" + task + "\",\"query\":\"wait_ms=1000\"}}");
+            + "\"route\":\"" + route + "/" + task + "\",\"query\":\"wait_ms=10000\"}}");
         var result = in.readLine();
         if (!result.contains("\"status\":200")) return "gateway could not read shell";
         var finished = new String(java.util.Base64.getDecoder().decode(field(result, "content")),
             StandardCharsets.UTF_8);
-        if (!finished.contains("\"out\":\"gateway")) return "gateway did not capture output";
+        var status = field(finished, "status");
+        if (!status.equals("exited")) return "gateway shell status: " + status;
+        if (!finished.contains("\"exit\":0")) return "gateway shell did not exit successfully";
+        if (!field(finished, "out").startsWith("gateway")) return "gateway did not capture output";
         return "started";
     }
 
