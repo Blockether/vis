@@ -255,19 +255,51 @@ jobs:
           path: dist
       - name: Install tested wheels
         run: python -m pip install pytest dist/*.whl
+      - name: Provision and verify Linux isolation
+        if: runner.os == 'Linux'
+        run: |
+          apt_options=(
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+          )
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y bubblewrap passt
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          bwrap --unshare-all --ro-bind / / /bin/true
       - name: Exercise real HTTP and stdio engines with an isolated model double
         run: |
           bin/prepare-jvm
+          bin/stage-runtime-packages "$RUNNER_TEMP/sdk-engine-packages"
           python - <<'PY'
-          import os, shlex, subprocess
+          import json, os, shlex, subprocess
           from pathlib import Path
           root = Path.cwd()
           sdk = Path(subprocess.check_output(['bin/sdk-source'], text=True).strip())
           cp = subprocess.check_output(['clojure', '-Spath', '-A:vis'], text=True).strip()
           cp = os.pathsep.join(str((root / entry).resolve()) for entry in cp.split(os.pathsep))
-          env = {**os.environ, 'VIS_SDK_TEST_INPUTS': str(root), 'VIS_TEST_LOCAL_COMMAND': shlex.join([
-              'java', '--enable-native-access=ALL-UNNAMED', '--enable-preview', '-Xmx2g',
-              '-cp', cp, 'clojure.main', '-m', 'com.blockether.vis.core'])}
+          scratch = Path(os.environ['RUNNER_TEMP'])
+          store = scratch / 'sdk-engine-store'
+          for package in (scratch / 'sdk-engine-packages').iterdir():
+              descriptor = json.loads((package / 'vis-runtime.json').read_text())
+              target = store / descriptor['id'] / descriptor['version']
+              target.parent.mkdir(parents=True, exist_ok=True)
+              package.rename(target)
+          command = shlex.join(['java', '--enable-native-access=ALL-UNNAMED', '--enable-preview',
+                                 '-Xmx2g', '-cp', cp, 'clojure.main', '-m', 'com.blockether.vis.core'])
+          launcher = scratch / 'sdk-engine-launch'
+          # Each engine gets a new home. Install its locked packages before boot.
+          launcher.write_text(
+              'set -eu\n'
+              'store="${VIS_HOME:-$HOME/.vis}/runtimes"\n'
+              'if [ ! -d "$store" ]; then\n'
+              '  mkdir -p "$store"\n'
+              f'  cp -pR {shlex.quote(str(store) + "/.")} "$store/"\n'
+              'fi\n'
+              f'exec {command} "$@"\n'
+          )
+          env = {**os.environ, 'VIS_SDK_TEST_INPUTS': str(root),
+                 'VIS_TEST_LOCAL_COMMAND': shlex.join(['sh', str(launcher)])}
           subprocess.run(['python', '-m', 'pytest', str(sdk / 'tests/test_engine.py'),
                           str(sdk / 'tests/test_local.py'), '-q'],
                          cwd=os.environ['RUNNER_TEMP'], env=env, check=True)

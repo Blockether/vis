@@ -2322,6 +2322,7 @@
            (ex-info
              "stdio requires VIS_DB_PATH; use Agent() or Client.stdio() from the Python SDK"
              {:vis/user-error true})))
+       (runtime-activation/activate-boot-catalog!)
        (try (gateway-stdio/serve!
               (java.io.BufferedReader.
                 (java.io.InputStreamReader. System/in java.nio.charset.StandardCharsets/UTF_8))
