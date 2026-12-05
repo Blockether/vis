@@ -6,7 +6,7 @@ commit them with a project.
 
 ## When to use
 
-- **New sessions must use Python or Babashka.** Read [Choose the session
+- **New sessions must use Python or another installed runtime.** Read [Choose the session
   runtime](#choose-the-session-runtime).
 - **You want a model from OpenAI, Ollama, another provider, or your own endpoint, or you must set
   its API key.** Use [Quick setup](#quick-setup) in the Companion app, or YAML under [Providers and
@@ -56,17 +56,17 @@ For API keys, local models, and custom endpoints, read
 
 ## Choose the session runtime
 
-On the release or beta track, run `vis-agent update` to install the bundled Babashka runtime.
+On the release or beta track, run `vis-agent update` to install the bundled runtimes. For runtime
+requirements, read [Find runtime manuals](write-runtime.md#find-runtime-manuals).
 
-Run `vis-agent set runtime babashka` to set the machine default in `~/.vis/state.yml`. To see the
+Run `vis-agent set runtime <id>` to set the machine default in `~/.vis/state.yml`. To see the
 current runtime and its source, run `vis-agent set runtime`. Without a `runtime` setting, Vis uses
 `python`.
 
-Set `runtime: babashka` in `vis.yml` to override the machine default for a project. Use `--runtime`
+Set `runtime` to the runtime ID in `vis.yml` to override the machine default for a project. Use `--runtime`
 before a command to override the setting for that start:
 
 ```bash
-vis-agent --runtime babashka tui
 vis-agent --runtime python -p "Run the tests"
 ```
 

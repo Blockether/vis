@@ -38,7 +38,7 @@ Use one dependency mode per entrypoint.
 | --- | --- | --- |
 | Small local tool that uses the standard library | `.vis/extensions/greeting_tools.py` | None. Vis supplies the SDK |
 | Local script with third-party wheels or source roots | [PEP 723 entry file](#standalone-scripts) | Vis installs wheels at load and reload |
-| Package to install or share, with or without skills | [A package descriptor and runtime entry files](#package-manifest) | Python at load and reload. Babashka at install |
+| Package to install or share, with or without skills | [A package descriptor and runtime entry files](#package-manifest) | Python at load and reload. For other runtimes, see [Runtime manuals](write-runtime.md#find-runtime-manuals) |
 | Existing uv project with an editable implementation | Entry file that declares [`tool.vis.project`](extension-development.md) | Vis prepares the project when you add or reload it |
 
 ## Where extensions load
@@ -65,8 +65,8 @@ packages, the `current` link in `<name>/` selects which `extension.py` Vis loads
 ```
 
 GitHub versions hold copied source and a receipt. A local Python version links to your checkout.
-For Babashka, Vis copies the Babashka files, manifest, and declared skills to a versioned
-directory.
+Other runtimes can install a copy of the package. Check [Runtime manuals](write-runtime.md#find-runtime-manuals)
+for the files the runtime installs.
 
 The installer adds Git ignore rules for installed packages and private metadata, but not for loose
 `.py` files. Commit the declarations in `vis.yml`, not the downloaded source or receipts.
@@ -355,11 +355,8 @@ Vis does not install a different commit for the same package name and version.
 ### Load edits to a local package
 
 - **Python:** Run `/reload` to load edits from the linked checkout.
-- **Babashka:** Set a new version in `vis-extension.json` or in the terminal declaration if
-  there is no JSON file. If you also support Python, match the version in `pyproject.toml`.
-  With Babashka selected, run
-  `vis-agent extension install ./greeter --project --trust`, then `/reload`. An install of the same
-  version reuses the existing copy.
+- **Copied package:** Install a new version before you run `/reload`. If you also support Python,
+  match the version in `pyproject.toml`. Find the steps in [Runtime manuals](write-runtime.md#find-runtime-manuals).
 
 ### Check for updates and roll back
 
@@ -473,7 +470,7 @@ installation by hand, [update or roll back](#check-for-updates-and-roll-back).
 | Change | Action |
 | --- | --- |
 | Edit a local Python entry, helper module, declared source root, or bundled skill | Run `/reload` and call the tool on the next turn |
-| Edit a local Babashka package | [Install a new version](#load-edits-to-a-local-package), then run `/reload` |
+| Edit a local copy of an installed package | [Install a new version](#load-edits-to-a-local-package), then run `/reload` |
 | Change dependencies in an existing Python package environment | Update `uv.lock` if needed and run `/reload` |
 | Change dependencies used from shared packages | Run [shared sync](extension-development.md#install-a-project-into-shared-packages) and `/reload` |
 | Change the dependencies of an editable project | Edit the dependency declaration and lockfile, then run `/reload` |
@@ -493,8 +490,8 @@ For file copies and restart requirements, read
 ## Package manifest
 
 The package root can be the repository root or a subdirectory. For Python, keep `pyproject.toml`
-and `extension.py` at the package root. For Babashka, put `extension.bb` and `bb.edn` in
-`babashka/`. A package can support more than one runtime.
+and `extension.py` at the package root. A package can support more than one runtime. Read
+[Runtime manuals](write-runtime.md#find-runtime-manuals) for the entry files of each runtime.
 
 Write one `vis-extension.json` at the package root. Vis requires it to install the package.
 The entry files bind handlers. Do not generate JSON from the code.
@@ -502,7 +499,7 @@ The entry files bind handlers. Do not generate JSON from the code.
 [Bind Python handlers](extension-api.md#bind-python-handlers) with `Extension()` in `extension.py`.
 For a local Python script outside an installed package, use decorators.
 
-The greeter shows both runtimes in one package. See the
+The greeter shows the package layout. See the
 [tested example](https://github.com/Blockether/vis-python-runtime/tree/main/sdk/examples/greeter):
 
 ```text
@@ -510,8 +507,6 @@ greeter/
   vis-extension.json
   pyproject.toml
   extension.py
-  babashka/bb.edn
-  babashka/src/vis_greeter/core.clj
   src/vis_greeter/__init__.py
   tests/test_greeter.py
   skills/greeting/SKILL.md
@@ -525,7 +520,7 @@ Set `implementations` to a map from runtime ID to entry path. Use a package-rela
 You can add `#` and a fragment that the runtime reads. For example:
 
 ```json
-{"python": "extension.py", "babashka": "babashka/extension.bb#vis-greeter.core"}
+{"python": "extension.py"}
 ```
 
 Set `prompt` to text for all implementations. An implementation can add its own text when it binds.
@@ -589,24 +584,10 @@ If uv selects no dependency beyond the bundled Vis SDK, the source-only package 
 packages and gets no `.venv`. For worker imports and trusted build code, read
 [Project and shared environments](extension-development.md#project-and-shared-environments).
 
-## Declare a Babashka extension
+## Bind tools in other runtimes
 
-The [Greeter package](https://github.com/Blockether/vis/tree/main/apps/vis-docs/examples/vis-greeter)
-shows a version 2 JSON declaration. Put each handler in `babashka/extension.bb`. Put the
-namespace after `#` in the locator. Vis replaces `_` with `-` and joins group or callback
-segments with `--`. For example, `greetings.say_hello` binds `greetings--say-hello`.
-You can use a private Var.
-
-Write the tool docs in `vis-extension.json`.
-
-Add `babashka/bb.edn`. Use `{}` if you have no dependencies or source directories. To test the
-package, select Babashka and run `vis-agent extension install ./greeter --project --trust`. Only
-install code you trust. Start Vis or run `/reload`, then call `(greeter/greet "Ada")` in a Babashka
-block. The tool returns `Hello, Ada!`.
-
-Vis reads the declaration at install without running the script. At activation, the worker loads
-the script and checks the declared handlers. Set `vis-prompt` in the namespace to add text for
-this runtime. Vis appends that text to the common `prompt`.
+Use one declaration in `vis-extension.json` for all implementations. For entry paths, handler
+names, and test steps, read [Runtime manuals](write-runtime.md#find-runtime-manuals).
 
 ## Bundled skills
 

@@ -184,6 +184,26 @@ For control of subprocess access, read [Process jail and network policy](jail.md
 - The Echo package provides only the `session` role. The extension installer does not yet accept
   a new runtime ID for the `extension` role.
 
+## Find runtime manuals
+
+Open **Runtime manuals** in the gateway manual to read package setup, extension, and diagnostic
+instructions. This section shows the newest verified release for each installed runtime. A session
+can still use an older release.
+
+Use `apropos` to find these pages by topic. Each page has a handle in the form
+`runtime.<id>.<slug>`. Give the handle to `doc` to read the whole page.
+
+## Add a manual to a runtime
+
+Use `docs.pages` in `vis-runtime.json` to list up to 64 pages in navigation order. Each page needs
+`slug`, `title`, `blurb`, and a Markdown `path` relative to the package root. Use `label` for a
+short sidebar name. Use `aliases` for up to eight old page names that must still work.
+
+Start each file with its title and a lead paragraph. Use **When to use** as the first section and
+**See also** as the last. Link to other pages by slug, not by their file path in the package.
+Do not use raw HTML or images. Keep each page at or below 128 KiB and the whole manual at or below
+2 MiB.
+
 ## See also
 
 - To choose a runtime for a project, read [Configuration](configuration.md#choose-the-session-runtime).

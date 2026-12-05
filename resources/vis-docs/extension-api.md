@@ -6,7 +6,7 @@ SDK as scripts [connected to Vis](python-sdk.md).
 ## When to use
 
 - **Your extension must add a tool.** Read [Registration](#registration) and [Tools](#tools).
-- **A package needs one declaration for Python and Babashka.** [Bind Python handlers](#bind-python-handlers).
+- **A package needs one declaration for Python and other runtimes.** [Bind Python handlers](#bind-python-handlers).
 - **People need to change your extension's behavior.** Add [Settings](#settings).
 - **Your tool must read a file or run a command.** Read [Filesystem and processes](#filesystem-and-processes).
 - **Your tool needs a person to approve work.** Read [Asking the human and showing live work](#asking-the-human-and-showing-live-work).
@@ -54,7 +54,7 @@ read [Provider extensions](provider-extensions.md).
 
 For a version 2 [extension package](extension-packages.md#package-manifest), put the tool ID,
 parameter rows, result schema, and help text in `vis-extension.json`. The same file provides
-these values to Python, Babashka, and Extension Center. Do not copy the declarations into Python.
+these values to Python, other runtimes, and Extension Center. Do not copy the declarations into Python.
 
 For example, declare a tool with ID `quantity` and a required string parameter
 named `part`. Set `result` to `{"type": "integer"}`. Bind the handler in `extension.py`:

@@ -1,4 +1,4 @@
-{:total 7336
+{:total 7302
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -541,7 +541,7 @@
   "resources/vis-docs/automations.md" 5
   "resources/vis-docs/components.md" 19
   "resources/vis-docs/configuration-api.md" 17
-  "resources/vis-docs/configuration.md" 80
+  "resources/vis-docs/configuration.md" 75
   "resources/vis-docs/context-management-api.md" 9
   "resources/vis-docs/context-management.md" 10
   "resources/vis-docs/council-api.md" 10
@@ -551,18 +551,18 @@
   "resources/vis-docs/evals-api.md" 20
   "resources/vis-docs/evals.md" 30
   "resources/vis-docs/extending.md" 9
-  "resources/vis-docs/extension-api.md" 50
+  "resources/vis-docs/extension-api.md" 48
   "resources/vis-docs/extension-design.md" 32
   "resources/vis-docs/extension-development.md" 94
-  "resources/vis-docs/extension-packages.md" 73
+  "resources/vis-docs/extension-packages.md" 53
   "resources/vis-docs/extension-troubleshooting.md" 3
   "resources/vis-docs/gateway-service.md" 14
   "resources/vis-docs/human-input.md" 4
   "resources/vis-docs/index.md" 31
   "resources/vis-docs/jail.md" 20
-  "resources/vis-docs/jvm-native-image.md" 18
+  "resources/vis-docs/jvm-native-image.md" 17
   "resources/vis-docs/live-views.md" 36
-  "resources/vis-docs/logging.md" 28
+  "resources/vis-docs/logging.md" 22
   "resources/vis-docs/private-links-api.md" 7
   "resources/vis-docs/project-instructions-api.md" 11
   "resources/vis-docs/project-instructions.md" 1

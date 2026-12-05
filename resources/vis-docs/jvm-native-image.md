@@ -125,7 +125,7 @@ that directory, and `bin/vis-agent` points `VIS_PYTHON_NATIVE_PATH` at it.
 
 ## Regenerate the reachability metadata
 
-Install Babashka so `bb` is on `PATH`.
+Install the standalone `bb` command and add it to `PATH`. See [Runtime manuals](write-runtime.md#find-runtime-manuals).
 
 1. Run the code with the tracing agent, `-agentlib:native-image-agent=config-merge-dir=…`.
 2. Run `bb scripts/clean-reachability.bb` to remove Clojure-internal entries.

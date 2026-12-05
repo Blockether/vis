@@ -2,7 +2,7 @@
 
 Vis writes its log files under `~/.vis/logs/YYYY-MM-DD/` on the machine that runs the process.
 They hold startup errors, command output, and diagnostics. Dates are in UTC. Process and command logs stay under their start
-dates. Gateway and Babashka hang reports use the capture date.
+dates. Gateway hang reports use the capture date.
 
 ## When to use
 
@@ -49,7 +49,7 @@ A process creates its log file at the first message. To change the directory, st
 | Bash output of the standalone Python SDK | `outside/shell-<id>.log` | Text |
 | Gateway hang evidence | `gateway-hang-<id>/report.json` | JSON |
 | Hang evidence of a Python worker | `pyext-<worker-id>/hang.json` | JSON |
-| Hang evidence of a Babashka worker | `babashka-<PID>-<time>/hang.json` | JSON |
+| Hang evidence of other workers | See [Runtime manuals](write-runtime.md#find-runtime-manuals) | JSON |
 | JVM performance recording | `vis-<client-or-gateway>-<PID>-<UTC-start>.jfr` | Java Flight Recorder |
 
 The process log's start time identifies the run, for example `20260914T153000Z`. Use the
@@ -175,10 +175,10 @@ and the virtual workers that Vis started.
 
 ### When a sandbox worker stops answering
 
-Vis writes `hang.json` before it stops a Python or Babashka worker after a block timeout or a
-failed control request. For Python, an unacknowledged Stop also triggers a report. A block error
-does not trigger a report. Vis stops the worker to discard the failed block's changes. Stopping
-a Babashka block does not trigger a report either.
+Vis writes `hang.json` before it stops a Python worker after a block timeout or a failed control
+request. For Python, an unacknowledged Stop also triggers a report. A block error does not
+trigger a report. Vis stops the worker to discard the failed block's changes.
+For other workers, find report conditions in [Runtime manuals](write-runtime.md#find-runtime-manuals).
 
 The report lists the worker PID, the reason, the active and last completed RPC calls, and up to
 128 JVM thread stacks. See [Diagnosing an unresponsive worker](python-sandbox.md#diagnosing-an-unresponsive-worker)
@@ -237,7 +237,7 @@ Share only the lines that show the problem.
 | Hang reports | Paths and application details in thread names and stacks. The metadata has no prompts, tool arguments, HTTP bodies, or credentials |
 
 On POSIX filesystems, gateway hang-report directories have mode `700` and their files have mode `600`.
-The Python and Babashka worker `hang.json` files also have mode `600` on POSIX. Other filesystems
+The Python worker `hang.json` files also have mode `600` on POSIX. Other filesystems
 use the access controls that the account inherits. These permissions apply to hang reports only,
 not to each file in the log tree.
 
