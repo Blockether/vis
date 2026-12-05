@@ -1,0 +1,80 @@
+name: Windows probe
+
+# One-off check of Windows runtime package workers. It runs only on its own branch.
+on:
+  push:
+    branches: [check/windows-workers]
+
+jobs:
+  vis:
+    name: vis package workers / windows-2022
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned GraalVM CE for Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .graalvm-version
+          file="graalvm-community-jdk-${GRAAL_ASSET_VERSION}_windows-x64_bin.zip"
+          url="https://github.com/graalvm/graalvm-ce-builds/releases/download/${GRAAL_TAG}/${file}"
+          curl -fsSL -o "$RUNNER_TEMP/$file" "$url"
+          curl -fsSL -o "$RUNNER_TEMP/$file.sha256" "$url.sha256"
+          echo "$(tr -d '[:space:]' < "$RUNNER_TEMP/$file.sha256")  $RUNNER_TEMP/$file" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/$file" -d "$RUNNER_TEMP/graalvm"
+          home="$(ls -d "$RUNNER_TEMP"/graalvm/*/)"
+          home="$(cygpath -w "$home")"
+          echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+          echo "${home}bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-clojure
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build the Toy worker
+        shell: pwsh
+        run: |
+          java -version
+          ./scripts/build-toy-worker.ps1
+          "VIS_TOY_WORKER_EXE=$PWD\target\toy-worker\ToyWorker.exe" >> $env:GITHUB_ENV
+      - name: Prepare dependencies and the jail prebuild
+        shell: pwsh
+        run: |
+          clojure -X:deps prep
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          clojure -T:build jail-prebuild
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the Windows runtime package tests
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($ns in @(
+              'com.blockether.vis.internal.sandbox.jail-native-test',
+              'com.blockether.vis.internal.runtime.packages-test',
+              'com.blockether.vis.internal.runtime.process-test',
+              'com.blockether.vis.internal.gateway.session-runtime-package-test',
+              'com.blockether.vis.internal.extension.worker-package-test')) {
+            Write-Output "::group::$ns"
+            clojure -M:test --namespace $ns
+            if ($LASTEXITCODE -ne 0) { $failed += $ns }
+            Write-Output "::endgroup::"
+          }
+          if ($failed.Count -gt 0) { Write-Output "FAILED: $($failed -join ', ')"; exit 1 }
+
+  babashka:
+    name: babashka runtime package / windows-2022
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Blockether/vis-runtime-babashka
+          ref: 7a1a783e23dc28c4545a123332396d09abc23d47
+      - name: Build and test the Windows package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target
+          ./build-package windows-x64 target/package
+          ls target/package
+          target/package/bb.exe --config bb-test.edn test
