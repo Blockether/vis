@@ -76,6 +76,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
+      # The lock files are read by Bash, so check them out with LF line ends.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         with:
           repository: Blockether/vis-runtime-babashka
