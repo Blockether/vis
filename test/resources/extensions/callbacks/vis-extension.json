@@ -37,7 +37,7 @@
   "contract_version": 2,
   "category": "tools",
   "implementations": {
-    "babashka": "babashka/extension.bb#vis-greeter.callbacks"
+    "fixture": "guest/entry.ext#fixture.core"
   },
   "hooks": [
     {

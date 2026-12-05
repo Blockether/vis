@@ -19,7 +19,7 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private greeter (io/file "test/resources/extensions/babashka-v1"))
+(def ^:private greeter (io/file "test/resources/extensions/dual-greeter"))
 (def ^:private attributes (make-array FileAttribute 0))
 (def ^:private sha (apply str (repeat 40 "a")))
 
@@ -44,8 +44,19 @@
 (defn- runtimes [& ids]
   (fn [] (mapv (fn [id] {:id id :available true}) ids)))
 
-(defn- request [source directory]
-  {:source (.getPath ^File source) :directory directory :scope :project :runtime "babashka" :trust true})
+(defn- request
+  ([source directory] (request source directory "fixture"))
+  ([source directory runtime-id]
+  {:source (.getPath ^File source) :directory directory :scope :project :runtime runtime-id
+    :trust true}))
+
+(defn- copy-pinned-greeter!
+  ^File [^File destination]
+  (let [source (runtime-fixture/extension-fixture "greeter")]
+    (#'install/copy-tree! (.toPath source) (.toPath destination))
+    (io/copy (io/file greeter "extension.py") (io/file destination "extension.py"))
+    (edit-contract! destination #(update % "implementations" assoc "python" "extension.py")))
+  destination)
 
 (set-ns-context! [(around-each [run] (binding [packages/*registry* (atom {})] (run)))])
 
@@ -53,7 +64,7 @@
   (fn [_ op request _]
     (case op
       :inspect {"ok" true "problems" []}
-      :files {"ok" true "paths" ["babashka"]}
+      :files {"ok" true "paths" ["guest"]}
       :prepare (do (on-prepare request) {"ok" true "prepared" {} "artifacts" []}))))
 
 (defn- artifact-source! [directory]
@@ -159,12 +170,12 @@
 (defdescribe extension-install
   (it "selects the requested implementation from the contract"
       (expect (= "extension.py" (:implementation (implementation/select! greeter "python"))))
-      (expect (= "babashka/src/vis_greeter/core.clj#vis-greeter.core"
-                 (:implementation (implementation/select! greeter "babashka")))))
+      (expect (= "guest/entry.ext#fixture.core"
+                 (:implementation (implementation/select! greeter "fixture")))))
   (it "rejects an unavailable runtime, before touching the source"
       (with-redefs [runtime/descriptors (runtimes "python")]
-        (expect (str/includes? (message #(install/install! {:source "absent" :runtime "babashka" :trust true}))
-                               "Runtime \"babashka\" is not available for extensions"))))
+        (expect (str/includes? (message #(install/install! {:source "absent" :runtime "fixture" :trust true}))
+                               "Runtime \"fixture\" is not available for extensions"))))
   (it "accepts an installed runtime with the extension role without a session adapter"
       (with-test-directory
         (fn [directory]
@@ -185,46 +196,52 @@
                                                                   :runtime "toy-extension")) "name")))
                 (expect (= (mapv #(vector "toy-extension" % locator) [:inspect :files :prepare]) @seen))
                 (expect (str/includes? (message #(install/check-runtime! "session-only")) "not available"))))))))
-  (it "does not substitute Python when the Babashka file or declaration is missing"
+  (it "does not substitute Python when the fixture file or declaration is missing"
       (with-test-directory
         (fn [directory]
           (let [source (copy-greeter! (io/file directory "source"))
                 target (io/file directory "extensions")]
             (with-redefs [packages/descriptor (constantly {"roles" ["extension"]})]
-              (io/delete-file (io/file source "babashka/src/vis_greeter/core.clj"))
-              (expect (str/includes? (message #(install/install! (request source target))) "no babashka entry"))
-              (edit-contract! source #(update % "implementations" dissoc "babashka"))
-              (expect (str/includes? (message #(install/install! (request source target))) "has no babashka implementation"))
+              (io/delete-file (io/file source "guest/entry.ext"))
+              (expect (str/includes? (message #(install/install! (request source target)))
+                                     "no fixture entry"))
+              (edit-contract! source #(update % "implementations" dissoc "fixture"))
+              (expect (str/includes? (message #(install/install! (request source target)))
+                                     "has no fixture implementation"))
               (expect (not (.exists target))))))))
   (it "requires the extension role even for the default session runtime"
       (with-redefs [runtime/descriptors (runtimes "python")
                     packages/descriptor (constantly {"roles" ["session"]})]
         (expect (str/includes? (message #(install/install! {:source "absent" :runtime "python" :trust true}))
                                "not available for extensions"))))
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive)]
     (it "refuses paths that leave the package during the confined files operation"
         (with-test-directory
           (fn [directory]
-            (let [source (copy-greeter! (io/file directory "source"))
+            (let [source (copy-pinned-greeter! (io/file directory "source"))
                   target (io/file directory "extensions")
                   outside (doto (io/file directory "outside") .mkdir)
                   shared (io/file source "shared")
                   adapter (runtime-fixture/package-adapter! archive (io/file directory "runtime"))]
               (Files/createSymbolicLink (.toPath shared) (.toPath outside) attributes)
-              (binding [runtime/*adapters* (atom {"babashka" adapter})]
+              (binding [runtime/*adapters* (atom {(runtime-fixture/pinned-id) adapter})]
                 (doseq [[path reason] [["../../outside" "leaves its root"]
                                        ["../shared/nested" "uses a symbolic link"]
-                                       [(.getAbsolutePath outside) "relative to babashka/"]]]
-                  (spit (io/file source "babashka/bb.edn") (pr-str {:paths ["src" path]}))
-                  (expect (str/includes? (message #(install/install! (request source target))) reason)))
-                (expect (empty? (install/installed "babashka" target))))))))
+                                       [(.getAbsolutePath outside)
+                          (str "relative to "
+                               (.getParent (io/file (:settings (runtime-fixture/extension-paths))))
+                               "/")]]]
+                  (spit (io/file source (:settings (runtime-fixture/extension-paths))) (pr-str {:paths (conj (:source-paths (runtime-fixture/extension-paths))
+                                              path)}))
+                  (expect (str/includes? (message #(install/install! (request source target (runtime-fixture/pinned-id)))) reason)))
+                (expect (empty? (install/installed (runtime-fixture/pinned-id) target))))))))
     (it "installs Greeter with shared paths and keeps the old pointer if preparation fails"
         (with-test-directory
           (fn [directory]
             (let [root (.getCanonicalFile ^File directory)
-                  source (copy-greeter! (io/file root "source"))
+                  source (copy-pinned-greeter! (io/file root "source"))
                   target (io/file root "extensions")
-                  scope (io/file target ".runtimes/babashka/vis-greeter")
+                  scope (io/file target ".runtimes" (runtime-fixture/pinned-id) "vis-greeter")
                   pointer (.toPath (io/file scope "current"))
                   adapter (runtime-fixture/package-adapter! archive (io/file directory "runtime"))
                   ignore (io/file target ".gitignore")
@@ -233,17 +250,19 @@
               (spit ignore "/local-data")
               (io/make-parents (io/file source "shared/message.txt"))
               (spit (io/file source "shared/message.txt") "Shared message.")
-              (spit (io/file source "babashka/bb.edn") "{:paths [\"src\" \"../shared\"]}")
-              (binding [runtime/*adapters* (atom {"babashka" adapter})]
-                (expect (= "1.0.0" (get (install/install! (request source target)) "version")))
+              (spit (io/file source (:settings (runtime-fixture/extension-paths)))
+                  (:shared-paths (runtime-fixture/extension-paths)))
+              (binding [runtime/*adapters* (atom {(runtime-fixture/pinned-id) adapter})]
+                (expect (= "1.0.0" (get (install/install! (request source target (runtime-fixture/pinned-id))) "version")))
                 (expect (= expected-ignore (slurp ignore)))
                 (expect (Files/isSymbolicLink pointer))
                 (expect (not (.exists (io/file scope "current/extension.py"))))
                 (expect (= "Shared message." (slurp (io/file scope "current/shared/message.txt"))))
-                (expect (= {"classpath" [{"root" "snapshot" "path" "babashka/src"}
+                (expect (= {"classpath" [{"root" "snapshot" "path" (:source-directory
+                                                 (runtime-fixture/extension-paths))}
                                          {"root" "snapshot" "path" "shared"}]}
                            (json/read-json (slurp (io/file scope "current/prepared.json")))))
-                (expect (= (mapv #(.getCanonicalPath (io/file scope "current" %)) ["babashka/src" "shared"])
+                (expect (= (mapv #(.getCanonicalPath (io/file scope "current" %)) [(:source-directory (runtime-fixture/extension-paths)) "shared"])
                            (json/read-json (slurp (io/file scope "current/classpath.json")))))
                 (edit-contract! source #(assoc % "version" "1.1.0"))
                 (let [tool! packages/tool!]
@@ -251,27 +270,25 @@
                                                 (if (= :prepare op)
                                                   (implementation/refuse! "Could not prepare." {})
                                                   (tool! id op request options)))]
-                    (expect (= "Could not prepare." (message #(install/install! (request source target)))))))
+                    (expect (= "Could not prepare." (message #(install/install! (request source target (runtime-fixture/pinned-id))))))))
                 (expect (= "1.0.0" (str (Files/readSymbolicLink pointer))))
                 (expect (not (.exists (io/file scope "1.1.0"))))
-                (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
+                (expect (= "1.1.0" (get (install/install! (request source target (runtime-fixture/pinned-id))) "version")))
                 (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive)]
     (it "prepares a cold Maven dependency through the install proxy"
         (with-test-directory
           (fn [directory]
-            (let [source (copy-greeter! (io/file directory "source"))
+            (let [source (copy-pinned-greeter! (io/file directory "source"))
                   target (io/file directory "extensions")
                   adapter (runtime-fixture/package-adapter! archive (io/file directory "runtime"))]
-              (spit (io/file source "babashka/bb.edn")
-                    (pr-str {:paths ["src"]
-                             :mvn/repos {"central" {:url "https://repo.maven.apache.org/maven2/"}}
-                             :deps {'org.clojure/data.csv {:mvn/version "1.1.0"}}}))
+              (spit (io/file source (:settings (runtime-fixture/extension-paths)))
+                    (pr-str (:dependency-config (runtime-fixture/extension-paths))))
               (let [network {"exclude_domains" ["github.com" "githubusercontent.com"]
                              "rules" [{"host" "repo.maven.apache.org" "methods" ["GET" "HEAD"]}]}]
                 (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true "network" network}})]
-                  (binding [runtime/*adapters* (atom {"babashka" adapter})]
-                    (let [snapshot (get (install/install! (request source target)) "path")]
+                  (binding [runtime/*adapters* (atom {(runtime-fixture/pinned-id) adapter})]
+                    (let [snapshot (get (install/install! (request source target (runtime-fixture/pinned-id))) "path")]
                       (expect (some (fn [^File file]
                                       (when (str/ends-with? (.getName file) ".jar")
                                         (with-open [jar (JarFile. file)]
@@ -286,12 +303,12 @@
                 link? (atom true)
                 data {"other" [true nil 3]}]
             (spit outside "Do not copy this.")
-            (with-redefs [runtime/descriptors (runtimes "babashka")
+            (with-redefs [runtime/descriptors (runtimes "fixture")
                           packages/descriptor (constantly {"roles" ["extension"]})
                           packages/tool! (fn [_ op {:strs [out_dir]} _]
                                            (case op
                                              :inspect {"ok" true "problems" []}
-                                             :files {"ok" true "paths" ["babashka"]}
+                                             :files {"ok" true "paths" ["guest"]}
                                              :prepare
                                              (let [artifact (io/file out_dir "artifact")]
                                                (if @link?
@@ -299,13 +316,14 @@
                                                  (spit artifact "Artifact."))
                                                {"ok" true "prepared" data "artifacts" ["artifact"]})))]
               (expect (str/includes? (message #(install/install! (request source target))) "symbolic link"))
-              (expect (empty? (install/installed "babashka" target)))
+              (expect (empty? (install/installed "fixture" target)))
               (reset! link? false)
               (let [snapshot (get (install/install! (request source target)) "path")]
                 (expect (= data (json/read-json (slurp (io/file snapshot "prepared.json")))))
                 (expect (= "Artifact." (slurp (io/file snapshot "artifact"))))))))))
-  (it "saves one runtime-independent declaration and changes only the Babashka link on sync or removal"
-      (with-test-directory
+  (it
+    "saves one runtime-independent declaration and changes only the fixture link on sync or removal"
+    (with-test-directory
         (fn [directory]
           (let [root (.getCanonicalFile ^File directory)
                 source (copy-greeter! (io/file root "source"))
@@ -313,7 +331,9 @@
                 python-package (io/file target "vis-greeter")
                 python-snapshot (doto (io/file python-package "9.0.0") .mkdirs)
                 python-current (.toPath (io/file python-package "current"))
-                bb-package (io/file target ".runtimes/babashka/vis-greeter")
+
+              fixture-package
+              (io/file target ".runtimes/fixture/vis-greeter")
                 declaration (atom nil)
                 specs (atom {})
                 save! (atom (fn [_ name spec]
@@ -324,48 +344,52 @@
                 opts (request source target)]
             (spit (io/file python-snapshot "extension.py") "")
             (Files/createSymbolicLink python-current (.getFileName (.toPath python-snapshot)) attributes)
-            (with-redefs-fn {#'runtime/descriptors (runtimes "babashka")
+            (with-redefs-fn {#'runtime/descriptors (runtimes "fixture")
                              #'config/prepare-extension-save identity
                              #'config/save-extension-declaration! (fn [& args] (apply @save! args))
                              #'config/extension-package-scopes (fn [] [{:scope "project" :directory target :packages @specs}])
-                             #'packages/descriptor (fn [id] (when (= id "babashka") {"roles" ["extension"]}))
+                             #'packages/descriptor (fn [id] (when (= id "fixture") {"roles" ["extension"]}))
                              #'packages/tool! (fake-package-tool (fn [{:strs [snapshot]}]
                                                                    (swap! prepare conj (get (json/read-json (slurp (io/file snapshot "vis-extension.json"))) "version"))))}
               (fn []
                 (let [result (install/install! (assoc opts :save true))]
                   (expect (= "vis.yml" (get result "saved_config")))
                   (expect (= ["vis-greeter" {"source" (.getPath source)}] @declaration)))
-                (expect (= ["1.0.0"] (mapv #(get % "version") (install/installed "babashka" target))))
+                (expect (= ["1.0.0"] (mapv #(get % "version") (install/installed "fixture" target))))
                 (expect (empty? (install/installed "python" target)))
-                (expect (= ["current"] (mapv #(get % "status") (install/sync! "babashka" {:trust true}))))
+                (expect (= ["current"] (mapv #(get % "status") (install/sync! "fixture" {:trust true}))))
                 (#'install/delete-tree! (.toPath (io/file (paths/extension-approvals-dir))))
-                (expect (= ["would-update"] (mapv #(get % "status") (install/sync! "babashka" {:dry-run true}))))
-                (expect (nil? (install/approved-install "babashka" (first (install/installed "babashka" target)))))
-                (expect (= ["installed"] (mapv #(get % "status") (install/sync! "babashka" {:trust true}))))
-                (expect (install/approved-install "babashka" (first (install/installed "babashka" target))))
+                (expect (= ["would-update"] (mapv #(get % "status") (install/sync! "fixture" {:dry-run true}))))
+                (expect (nil? (install/approved-install "fixture"
+                                                      (first (install/installed "fixture"
+                                                                                target)))))
+                (expect (= ["installed"] (mapv #(get % "status") (install/sync! "fixture" {:trust true}))))
+                (expect (install/approved-install "fixture"
+                                                (first (install/installed "fixture" target))))
                 (edit-contract! source #(assoc % "version" "1.1.0"))
                 (let [previous @save!]
                   (reset! save! (fn [& _] (implementation/refuse! "YAML changed." {})))
                   (expect (= "YAML changed." (message #(install/install! (assoc opts :save true)))))
-                  (let [active (first (install/installed "babashka" target))]
+                  (let [active (first (install/installed "fixture" target))]
                     (expect (= "1.0.0" (get active "version")))
-                    (expect (some? (install/approved-install "babashka" active)))
+                    (expect (some? (install/approved-install "fixture" active)))
                     (expect (true? (get active "managed"))))
-                  (expect (not (.exists (io/file bb-package "1.1.0"))))
+                  (expect (not (.exists (io/file fixture-package "1.1.0"))))
                   (reset! save! previous))
-                (expect (= "1.0.0" (get (install/remove! "babashka" "vis-greeter" target) "version")))
-                (expect (empty? (install/installed "babashka" target)))
-                (expect (.isDirectory (io/file bb-package "1.0.0")))
-                (expect (= ["would-install"] (mapv #(get % "status") (install/sync! "babashka" {:dry-run true}))))
+                (expect (= "1.0.0" (get (install/remove! "fixture" "vis-greeter" target) "version")))
+                (expect (empty? (install/installed "fixture" target)))
+                (expect (.isDirectory (io/file fixture-package "1.0.0")))
+                (expect (= ["would-install"] (mapv #(get % "status") (install/sync! "fixture" {:dry-run true}))))
                 (expect (= ["1.0.0" "1.0.0" "1.1.0"] @prepare))
-                (expect (= ["installed"] (mapv #(get % "status") (install/sync! "babashka" {:trust true}))))
+                (expect (= ["installed"] (mapv #(get % "status") (install/sync! "fixture" {:trust true}))))
                 (reset! specs {})
-                (expect (= ["would-prune"] (mapv #(get % "status") (install/sync! "babashka" {:dry-run true :prune true}))))
-                (expect (= ["pruned"] (mapv #(get % "status") (install/sync! "babashka" {:trust true :prune true}))))
+                (expect (= ["would-prune"] (mapv #(get % "status") (install/sync! "fixture" {:dry-run true :prune true}))))
+                (expect (= ["pruned"] (mapv #(get % "status") (install/sync! "fixture" {:trust true :prune true}))))
                 (expect (= "9.0.0" (str (Files/readSymbolicLink python-current))))
-                (expect (empty? (install/installed "babashka" target)))))))))
-  (it "updates and rolls back only the active Babashka release"
-      (with-test-directory
+                (expect (empty? (install/installed "fixture" target)))))))))
+  (it
+    "updates and rolls back only the active fixture release"
+    (with-test-directory
         (fn [directory]
           (let [root (.getCanonicalFile ^File directory)
                 target (io/file root "extensions")
@@ -376,7 +400,7 @@
                            "version" version "name" "vis-greeter" "prerelease" false})
                 requests (atom [])
                 options {:directory target :scope :global :trust true}]
-            (with-redefs-fn {#'runtime/descriptors (runtimes "babashka")
+            (with-redefs-fn {#'runtime/descriptors (runtimes "fixture")
                              #'install/catalog-releases! (fn [_ _] [(release "1.1.0" next-sha) (release "1.0.0" sha)])
                              #'install/checkout! (fn [_ revision path]
                                                    (let [fixture (io/file path "fixture")]
@@ -390,13 +414,16 @@
                              #'packages/descriptor (constantly {"roles" ["extension"]})
                              #'packages/tool! (fake-package-tool (constantly nil))}
               (fn []
-                (install/install! (assoc options :source repository :runtime "babashka" :revision sha))
-                (expect (true? (get (install/versions "babashka" repository options) "update_available")))
-                (expect (= "1.1.0" (get (install/change! "babashka" :update repository options) "version")))
-                (expect (false? (get (install/versions "babashka" repository options) "update_available")))
-                (expect (str/includes? (message #(install/change! "babashka" :update repository (assoc options :version "1.0.0")))
+                (install/install! (assoc options :source repository :runtime "fixture"
+                                  :revision sha))
+                (expect (true? (get (install/versions "fixture" repository options) "update_available")))
+                (expect (= "1.1.0" (get (install/change! "fixture" :update repository options) "version")))
+                (expect (false? (get (install/versions "fixture" repository options) "update_available")))
+                (expect (str/includes? (message #(install/change! "fixture"
+                                                                :update repository (assoc options :version "1.0.0")))
                                        "Use extension rollback"))
-                (expect (= "1.0.0" (get (install/change! "babashka" :rollback repository (assoc options :version "1.0.0")) "version")))
+                (expect (= "1.0.0" (get (install/change! "fixture"
+                                               :rollback repository (assoc options :version "1.0.0")) "version")))
                 (expect (= [sha next-sha sha] @requests))
                 (expect (empty? (install/installed "python" target)))))))))
   (it "selects a bare repository slug even when a local checkout has the same path"

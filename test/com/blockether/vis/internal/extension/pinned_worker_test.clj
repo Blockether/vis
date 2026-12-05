@@ -1,4 +1,4 @@
-(ns com.blockether.vis.internal.extension.babashka-worker-test
+(ns com.blockether.vis.internal.extension.pinned-worker-test
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -34,15 +34,17 @@
            [java.nio.file.attribute FileAttribute]
            [java.util Arrays Base64]))
 
-(def ^:private greeter (io/file "test/resources/extensions/babashka-v1"))
+(def ^:private greeter (delay (runtime-fixture/extension-fixture "greeter")))
 
-(def ^:private archive (runtime-fixture/archive "babashka"))
+(def ^:private archive (runtime-fixture/pinned-archive))
 
 (defn- install-fixture!
   [source store]
-  (with-redefs [runtime/descriptors (constantly [{:id "babashka" :available true}])]
+  (with-redefs [runtime/descriptors (constantly [{:id (runtime-fixture/pinned-id)
+                                                  :available true}])]
     (install/install! {:source (str source) :directory store :scope :project
-                       :runtime "babashka" :trust true})))
+                       :runtime (runtime-fixture/pinned-id)
+                       :trust true})))
 
 (def ^:dynamic *pool* nil)
 
@@ -51,7 +53,7 @@
 (defn- register!
   [& [opts]]
   (worker/register! *pool*
-                    (merge {:runtime-id "babashka"
+                    (merge {:runtime-id (runtime-fixture/pinned-id)
                             :scope :test
                             :package-root *package*
                             :state-dir (io/file *package* "state")}
@@ -66,12 +68,14 @@
         (json/read-json (slurp manifest))]
 
     (spit manifest (json/write-json-str (change contract)))
-    (spit (io/file *package* "babashka/src/vis_greeter/core.clj") source)))
+    (spit (io/file *package* (runtime-fixture/extension-entry *package*)) source)))
 
 (defn- register-fixture!
   [fixture opts]
-  (let [source (io/file "test/resources/extensions" (str/replace fixture #"\.bb$" ""))
-        entry "babashka/extension.bb"]
+  (let [source (runtime-fixture/extension-fixture fixture)
+
+        entry
+        (runtime-fixture/extension-entry source)]
     (doseq [path [entry "vis-extension.json"]]
       (let [target (io/file *package* path)]
         (io/make-parents target)
@@ -102,19 +106,13 @@
           (expect (contains? #{"bind" "service" "provider-auth"} phase))
           (expect (str/starts-with? (get payload "$ref") "#/$defs/"))
           (expect (str/starts-with? (get result "$ref") "#/$defs/")))))
-  (it
-    "maps each service to the installed SDK and host implementation"
-    (let [rows
+  (when archive
+    (it "maps each declared package service to the host implementation"
+        (let [rows
           (get (document/schema-document "extension-host") "x-vis-services")
 
           {:strs [bind services]}
-          (json/read-json (slurp (runtime-fixture/source-file "babashka" "src/extension-services.json")))
-
-          sdk
-          (slurp (runtime-fixture/source-file "babashka" "src/extension_sdk.bb"))
-
-          actual
-          (into #{} (map second) (re-seq #"\(call! :([a-z-]+)\b" sdk))
+          (json/read-json (slurp (runtime-fixture/pinned-source "src/extension-services.json")))
 
           implemented
           (fn [id]
@@ -122,34 +120,31 @@
                  true
                  (catch Exception e (not= "Unknown Vis extension service." (ex-message e)))))]
 
-      (expect (= (count services) (count actual)))
-      (expect (= (set services) actual))
-      (expect (= ["grant"] bind))
-      (doseq [id bind]
+          (doseq [id bind]
         (expect (= "bind" (get-in rows [id "phase"]))))
       (doseq [id services]
         (expect (contains? #{"service" "provider-auth"} (get-in rows [id "phase"])))
         (expect (implemented id)))
-      (expect (not (implemented "other-service"))))))
+      (expect (not (implemented "other-service")))))))
 
 (defdescribe
-  babashka-worker
-  (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
-    (it "has the staged Babashka binary" (expect (some? archive))))
+  pinned-worker
+  (when (runtime-fixture/required?)
+    (it "has the staged extension package" (expect (some? archive))))
   (when archive
     (around-each [f]
-                 (let [tmp (.toFile (Files/createTempDirectory "vis-test-bb-ext-"
+                 (let [tmp (.toFile (Files/createTempDirectory "vis-test-package-ext-"
                                                                (make-array FileAttribute 0)))]
                    (binding [*pool* (worker/pool)
                              *package* tmp
                              packages/*registry* (atom {})]
 
                      (try (packages/register! (runtime-fixture/unpack! archive (io/file tmp "runtime")))
-                          (doseq [path ["vis-extension.json" "babashka/bb.edn"
-                                        "babashka/src/vis_greeter/core.clj"]]
+                          (doseq [path ["vis-extension.json" (:settings (runtime-fixture/extension-paths))
+                             (runtime-fixture/extension-entry @greeter)]]
                             (let [file (io/file tmp path)]
                               (io/make-parents file)
-                              (io/copy (io/file greeter path) file)))
+                              (io/copy (io/file @greeter path) file)))
                           (f)
                           (finally (worker/close! *pool*) (checkpoint/delete-tree! tmp))))))
     (it "loads Greeter with no Python on PATH and derives registry tools from the contract"
@@ -169,7 +164,7 @@
     (it
       "binds JSON provider callbacks, automations, settings and network filters"
       (let [{:keys [spec] :as entry}
-            (register-fixture! "babashka-contributions.bb" {:json-source? true})
+            (register-fixture! "contributions" {:json-source? true})
 
             [provider]
             (:ext/providers spec)
@@ -210,7 +205,7 @@
         (expect (= ["Saved" ["project" "Default" "Saved"]]
                    (worker/invoke! entry env "setting_state" [])))))
     (it "hydrates and writes a declared machine setting"
-        (let [{:keys [spec]} (register-fixture! "babashka-contributions.bb" nil)
+        (let [{:keys [spec]} (register-fixture! "contributions" nil)
               id "preference"]
           (binding [toggles/*persist-writes* false]
             (try
@@ -223,7 +218,7 @@
                        (toggles/set-package-toggles! nil []))))))
     (it "drives real live app actions and releases both session and global views"
         (let [{:keys [spec]}
-              (register-fixture! "babashka-contributions.bb" nil)
+              (register-fixture! "contributions" nil)
 
               sid
               (str (random-uuid))
@@ -255,7 +250,7 @@
                               (when global-id (view/close-live! global-id {:reason :completed})))))))))
     (it "binds JSON prompt, activation, context and slash handlers and keeps keybinding data"
         (let [{:keys [spec]}
-              (register-fixture! "babashka-callbacks.bb" {:json-source? true})
+              (register-fixture! "callbacks" {:json-source? true})
 
               sid
               (random-uuid)
@@ -287,7 +282,7 @@
     (it
       "runs guards, asynchronous observers and lifecycle hooks through the engine"
       (let [{:keys [spec] :as entry}
-            (register-fixture! "babashka-callbacks.bb" nil)
+            (register-fixture! "callbacks" nil)
 
             env
             {:extensions (atom [spec]) :session-id (random-uuid)}
@@ -327,7 +322,7 @@
           (expect (str/includes? (:reason (gate "/broken")) "boundary fails closed")))))
     (it "bounds a worker callback and starts a fresh worker on the next call"
         (let [{:keys [spec worker]}
-              (register-fixture! "babashka-callbacks.bb" {:timeout-ms 300})
+              (register-fixture! "callbacks" {:timeout-ms 300})
 
               env
               {:channel "tui" :session-id (random-uuid) :extensions (atom [spec])}
@@ -348,25 +343,25 @@
                 (io/file *package* "extensions")
 
                 current
-                (io/file store ".runtimes/babashka/vis-greeter/current")]
+                (io/file store ".runtimes" (runtime-fixture/pinned-id) "vis-greeter/current")]
 
-            ;; Babashka reports no source paths if :paths is absent.
-            (spit (io/file *package* "babashka/bb.edn") "{}")
+          ;; Let the package tool use its default source paths.
+          (spit (io/file *package* (:settings (runtime-fixture/extension-paths))) "{}")
             (install-fixture! *package* store)
             (expect (Files/isSymbolicLink (.toPath current)))
             (expect (.isFile (io/file current "prepared.json")))
             (let [entry (register! {:package-root current})]
               (expect (= "Hello, Ada!" (worker/invoke! entry {} "greet" ["Ada"]))))))
       (it
-        "installs a Babashka-only declaration and binds a private grouped method"
-        (let [source
-              (io/file "test/resources/extensions/babashka-v2")
+      "installs a single-runtime declaration and binds a private grouped method"
+      (let [source
+              (runtime-fixture/extension-fixture "single")
 
               store
               (io/file *package* "extensions")
 
               current
-              (io/file store ".runtimes/babashka/vis-fixture/current")]
+              (io/file store ".runtimes" (runtime-fixture/pinned-id) "vis-fixture/current")]
 
           (install-fixture! (.getCanonicalFile source) store)
           (expect (.exists (io/file current "vis-extension.json")))
@@ -388,22 +383,25 @@
                        (:type (ex-data (error-of #(worker/invoke! entry {} "public-helper" [])))))))))
     (it "reports an invalid handler by name before it registers a JSON declaration"
         (let [manifest (io/file *package* "vis-extension.json")
-              entry (io/file *package* "babashka/extension.bb")
-              contract (json/read-json (slurp "apps/vis-docs/examples/vis-greeter/vis-extension.json"))]
-          (doseq [[handler code] [["missing" ""]
-                                  ["greet" "(defmacro greet [_] nil)"]
-                                  ["greet" "(def greet 1)"]
-                                  ["identity" ""]
-                                  ["greet" "(ns foreign.core) (defn greet [_] nil)"]]]
+
+              example
+              (runtime-fixture/extension-fixture "example")
+
+              entry (io/file *package* (runtime-fixture/extension-entry example))
+              contract (json/read-json (slurp (io/file example "vis-extension.json")))]
+          (doseq [[handler input] [["missing" "no-handler"]
+                                   ["greet" "macro-handler"]
+                                   ["greet" "value-handler"]
+                                   ["identity" "no-handler"]
+                                   ["greet" "foreign-handler"]]]
             (spit manifest (wire/json-str (assoc-in contract ["tools" 0 "id"] handler)))
-            (spit entry (str (when-not (str/starts-with? code "(require") "(ns vis-greeter.core) ")
-                             code))
+            (spit entry (runtime-fixture/source-text (str "worker/" input ".txt")))
             (let [e (error-of register!)]
               (expect (= ::worker/protocol (:type (ex-data e))))
               (expect (str/includes? (ex-message e) (str "Cannot bind local function " handler)))
               (expect (empty? @*pool*))))))
     (it "reports a missing var before registration"
-        (set-tool! identity "(ns vis-greeter.core) (defn- other [name] name)")
+        (set-tool! identity (runtime-fixture/source-text "worker/missing-tool.txt"))
         (let [e (error-of register!)]
           (expect (= ::worker/protocol (:type (ex-data e))))
           (expect (str/includes? (ex-message e)
@@ -411,7 +409,7 @@
           (expect (empty? @*pool*))))
     (it "reports the exception message as a tool error without replacing the worker"
         (set-tool! identity
-                   "(ns vis-greeter.core) (defn greet [_] (throw (ex-info \"No greeting.\" {})))")
+                   (runtime-fixture/source-text "worker/tool-fault.txt"))
         (let [{:keys [worker] :as entry}
               (register!)
 
@@ -429,15 +427,14 @@
           (set-tool! #(-> %
                           (assoc "$defs" (get fixture "$defs"))
                           (assoc-in ["tools" 0 "result"] (get-in fixture ["tools" 0 "result"])))
-                     (str "(ns vis-greeter.core) (defn greet [name]"
-                          " {:user_name name :next {:user_name (if (= name \"Ada\") name 42)}})"))
+                     (runtime-fixture/source-text "worker/local-result-definition.txt"))
           (let [entry (register!)]
             (expect (= {"user_name" "Ada" "next" {"user_name" "Ada"}}
                        (worker/invoke! entry {} "greet" ["Ada"])))
             (let [e (error-of #(worker/invoke! entry {} "greet" ["Bob"]))]
               (expect (= ::worker/invalid-result (:type (ex-data e))))))))
     (it "rejects a result outside the schema"
-        (set-tool! identity "(ns vis-greeter.core) (defn greet [_] 42)")
+        (set-tool! identity (runtime-fixture/source-text "worker/invalid-result.txt"))
         (let [entry
               (register!)
 
@@ -462,10 +459,7 @@
              ["tools" 0 "result"]
              {"$ref"
               "https://vis.blockether.com/schema/language-result.json#/$defs/format_result"}))
-        (str
-          "(ns vis-greeter.core) (defn format-source [lang source {:keys [run-count]}]"
-          " (println \"not protocol\") {:language lang :source (apply str (repeat run-count source))"
-          " :changed [] :unchanged []})"))
+        (runtime-fixture/source-text "worker/language-format.txt"))
       (let [entry (register!)]
         (expect (= "abcabc"
                    (get (worker/invoke! entry {} "format_source" ["Clojure" "abc"]) "source")))
@@ -490,8 +484,7 @@
                        (:type (ex-data (error-of #(worker/invoke! entry {} "greet" ["Ada"])))))))))
     (it "kills a worker that exceeds its call time limit without retrying that call"
         (set-tool! identity
-                   (str "(ns vis-greeter.core) (defn greet [name]"
-                        " (if (= name \"slow\") (Thread/sleep 60000) name))"))
+                   (runtime-fixture/source-text "worker/call-timeout.txt"))
         (let [{:keys [worker] :as entry}
               (register! {:timeout-ms 300})
 
@@ -505,7 +498,7 @@
     (it
       "resolves project and session values like the Python setting door"
       (let [id
-            "bb_project_setting_fixture"
+            "package_project_setting_fixture"
 
             root
             (.getCanonicalPath ^File *package*)
@@ -524,10 +517,7 @@
             {:workspace/root root :config/toggles (atom {})}]
 
         (set-tool! #(assoc % "settings" [setting])
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [_] (vis/setting :"
-                        id
-                        "))"))
+                   (runtime-fixture/source-text "worker/scoped-settings.txt" {"id" id}))
         (spit (io/file root "vis.yml") (str "toggles:\n  " id ": project\n"))
         (toggles/set-project-toggles! root
                                       #{'vis-greeter}
@@ -549,7 +539,7 @@
     (it
       "uses the registration root when a call has no workspace"
       (let [id
-            "bb_registration_setting_fixture"
+            "package_registration_setting_fixture"
 
             root
             (.getCanonicalPath ^File *package*)
@@ -565,10 +555,7 @@
              "scopes" ["project"]}]
 
         (set-tool! #(assoc % "settings" [setting])
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [_] (vis/setting :"
-                        id
-                        "))"))
+                   (runtime-fixture/source-text "worker/registration-root.txt" {"id" id}))
         (let [entry
               (register!)
 
@@ -591,10 +578,7 @@
                (assoc "settings" [{"id" "hello" "label" "Hello" "type" "string" "default" "Hi"}]
                       "env" ["VIS_GREETER_TOKEN"])
                (assoc-in ["tools" 0 "result"] {"type" "object"}))
-          (str "(ns vis-greeter.core (:require [vis.extension :as vis])) (defn greet [_]"
-               " {:path (System/getenv \"PATH\") :hello (vis/setting :hello)"
-               " :token (vis/getenv \"VIS_GREETER_TOKEN\") :other (vis/getenv \"VIS_OTHER\")"
-               " :state (vis/state-dir)})"))
+          (runtime-fixture/source-text "worker/declared-settings.txt"))
         (let [result (with-redefs [config/extension-env-value #(str "test-" %)]
                        (worker/invoke! (register!) {} "greet" ["Ada"]))]
           (expect (= "" (get result "path")))
@@ -604,8 +588,7 @@
           (expect (.isDirectory (io/file (get result "state"))))))
     (it "reads only declared host environment names without dotenv or configured sources"
         (set-tool! #(assoc % "env" ["VIS_AMBIENT" "VIS_UNSET"])
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [key] (str (vis/host-env key) \"/\" (vis/getenv key)))"))
+                   (runtime-fixture/source-text "worker/declared-host-env.txt"))
         (let [entry
               (register!)
 
@@ -626,8 +609,7 @@
               (expect (= ["VIS_AMBIENT" "VIS_UNSET"] @lookups))))))
     (it "reads only the effective Python language configuration"
         (set-tool! identity
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [key] (vis/config key))"))
+                   (runtime-fixture/source-text "worker/effective-language-config.txt"))
         (let [entry
               (register!)
 
@@ -650,10 +632,9 @@
           (with-redefs [config/load-config-raw (constantly {"runtime_settings" {"python" {"environment" "other"}}})]
             (expect (= "python.environment must be project or shared"
                        (ex-message (error-of #(invoke "python.environment"))))))))
-    (it "gives Babashka tools the same call environment delta and scratch variables as Python"
+    (it "gives package tools the same call environment delta and scratch variables as Python"
         (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [_] (vis/hook-env))"))
+                   (runtime-fixture/source-text "worker/call-environment.txt"))
         (let [entry
               (register!)
 
@@ -675,9 +656,7 @@
           (expect (= {} (invoke {})))))
     (it "uses Python Grant validation and read-only jail policy for toolchain paths"
         (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [path] (vis/shell! \"unused\""
-                        "  {:read-only [path] :read-write [(vis/workspace-root)]}))"))
+                   (runtime-fixture/source-text "worker/read-only-toolchain.txt"))
         (let [seen
               (atom [])
 
@@ -738,8 +717,7 @@
                         (assoc "grants" [{"path" read-path "mode" "read" "reason" "Read the toolchain."}
                                           {"path" write-path "mode" "read_write" "reason" "Write the cache."}])
                         (assoc-in ["tools" 0 "result"] {"type" "object"}))
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn- greet [command] (vis/shell! command))"))
+                   (runtime-fixture/source-text "worker/shell-grants.txt"))
         (with-redefs [shell/latest-jail-policy
                       (constantly {})
 
@@ -772,10 +750,7 @@
           (spit file "File")
           (set-tool!
             #(assoc-in % ["tools" 0 "result"] {"type" "array"})
-            (str
-              "(ns vis-greeter.core (:require [vis.extension :as vis])) (defn greet [file]"
-              " [(vis/attach-file! file)"
-              "  (vis/attach-bytes! (.getBytes \"Bytes\" \"UTF-8\") {:filename \"bytes.txt\"})])"))
+            (runtime-fixture/source-text "worker/attach-file.txt"))
           (binding [capture/*attachment-sink* attachments]
             (let [result (worker/invoke! (register!) env "greet" [(str file)])]
               (expect (= ["report.txt" "bytes.txt"] (mapv #(get % "filename") result)))
@@ -784,10 +759,9 @@
         (let [lib (io/file *package* "prepared/extdep.clj")
               marker (io/file *package* "prepared.json")]
           (io/make-parents lib)
-          (spit lib "(ns extdep) (defn prefix [] \"Greetings\")")
+          (spit lib (runtime-fixture/source-text "worker/dependency.txt"))
           (set-tool! identity
-                     (str "(ns vis-greeter.core (:require [extdep :as dep]))"
-                          " (defn greet [name] (str (dep/prefix) \", \" name \"!\"))"))
+                     (runtime-fixture/source-text "worker/prepared-resource.txt"))
           (spit marker (wire/json-str {"classpath" [{"path" "prepared"}]}))
           (expect (= "Greetings, Ada!" (worker/invoke! (register!) {} "greet" ["Ada"])))
           (spit marker (wire/json-str {"classpath" [{"path" ".."}]}))
@@ -795,8 +769,7 @@
     (it
       "uses live caller identity and the session workspace"
       (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-                 (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                      " (defn greet [_] (assoc (vis/caller) :root (vis/workspace-root)))"))
+                 (runtime-fixture/source-text "worker/caller-workspace.txt"))
       (let [entry
             (register!)
 
@@ -817,10 +790,7 @@
                (worker/invoke! entry env "greet" ["Ada"]))))))
     (it "uses a different confined writable directory for each call"
         (set-tool! identity
-                   (str
-                     "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                     " (defn greet [_] (let [dir (vis/temp-dir)]"
-                     " (assert (= dir (vis/temp-dir))) (spit (str dir \"/file\") \"yes\") dir))"))
+                   (runtime-fixture/source-text "worker/call-scratch.txt"))
         (let [entry
               (register!)
 
@@ -846,11 +816,7 @@
                      (:type (ex-data (error-of #(worker/invoke! entry {} "greet" ["Ada"]))))))))
     (it "fails closed without a session jail and does not expose raw process services"
         (set-tool! identity
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [op] (case op"
-                        " \"run\" (:out (vis/run-process! [\"unused\"]))"
-                        " \"shell\" (:out (vis/shell! \"unused\"))"
-                        " (str (resolve (symbol \"vis.extension\" op)))))"))
+                   (runtime-fixture/source-text "worker/no-jail.txt"))
         (let [entry (register!)]
           (doseq [op ["spawn-process!" "write-stdin!" "read-line" "alive?" "kill!"]]
             (expect (= "" (worker/invoke! entry {} "greet" [op]))))
@@ -861,14 +827,7 @@
       "uses the host jail and owns shell generations across calls until scope close"
       (set-tool!
         #(assoc-in % ["tools" 0 "result"] {"type" ["object" "boolean" "null"]})
-        (str "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (defn greet [op] (case op"
-             " \"start\" (vis/shell! \"printf hello; sleep 6\""
-             "                      {:shell-id \"owned\" :timeout-secs 0.01"
-             "                       :read-write [(vis/workspace-root)]})"
-             " \"cancel\" (vis/shell-cancel! \"owned\")"
-             " \"attach\" (vis/shell-attach \"owned\")" " \"wait\" (vis/shell-wait \"owned\" 2)"
-             " \"short\" (vis/shell! \"printf bye\" {:timeout-secs 2})"
-             " \"argv\" (vis/run-process! [\"/bin/echo\" \"argv\"])))"))
+        (runtime-fixture/source-text "worker/shell-ownership.txt"))
       (let [env
             {:session-id (str (random-uuid))
              :workspace/root (str *package*)
@@ -906,15 +865,7 @@
     (it "lists an owned shell, sends input, and reads its finished log by offset"
         (set-tool!
           #(assoc-in % ["tools" 0 "result"] {"type" ["object" "array"]})
-          (str
-            "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-            " (defn greet [op]" "   (case op"
-            "     \"start\" (vis/shell! \"IFS= read -r line; printf 'answer: %s\\n' \\\"$line\\\"\""
-            "                           {:shell-id \"interactive\" :stdin \"tty\"})"
-            "     \"list\" (mapv :id (vis/shell-list))"
-            "     \"send\" (vis/shell-send! \"interactive\" \"Ada\\n\")"
-            "     \"wait\" (vis/shell-wait \"interactive\" 5)"
-            "     \"logs\" (vis/shell-logs \"interactive\" {:offset 0 :lines 10})))"))
+          (runtime-fixture/source-text "worker/shell-log.txt"))
         (let [entry
               (register!)
 
@@ -939,10 +890,7 @@
             (expect (str/includes? (get (call entry "logs") "out") "answer: Ada")))))
     (it "interrupts an unbounded worker call and cancels its jailed shell on Stop"
         (set-tool! identity
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [mode] (if (= mode \"slow\")"
-                        " (let [{:keys [id]} (vis/shell! \"sleep 120\" {:shell-id \"stop-me\"})]"
-                        "   (vis/shell-wait id 120) mode) mode))"))
+                   (runtime-fixture/source-text "worker/shell-stop.txt"))
         (let [{:keys [worker shells] :as entry}
               (register!)
 
@@ -985,17 +933,12 @@
                    (finally (future-cancel call)))))))
     (it "decodes byte arguments at the runtime boundary"
         (set-tool! identity
-                   "(ns vis-greeter.core) (defn greet [audio] (String. audio \"UTF-8\"))")
+                   (runtime-fixture/source-text "worker/byte-arguments.txt"))
         (expect (= "VEW" (worker/invoke! (register!) {} "greet" [(.getBytes "VEW" "UTF-8")]))))
     (it
       "uses the canonical gateway client for all six speech operations"
       (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" ["object" "array" "boolean"]})
-                 (str
-                   "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                   " (defn greet [op]"
-                   " (vis/speech! (keyword op) {:text \"say\" :voice \"v\" :engine \"test engine\""
-                   "    :seed 5 :timeout 5 :base64 \"VkVX\" :name \"A & B\" :language nil"
-                   "    :transcript \"a b\" :voice-id \"a/b\"}))"))
+                 (runtime-fixture/source-text "worker/speech-operations.txt"))
       (let [seen
             (atom {})
 
@@ -1052,15 +995,7 @@
     (it "stores JSON state by extension name across worker replacement"
         (set-tool!
           #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-          (str
-            "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-            " (defn greet [op]" "   (case op"
-            "     \"put\" (do (vis/state-set! :visited false) (vis/state-update! {:count 2})"
-            "                {:keys (vis/state-keys) :items (vis/state-items)})"
-            "     \"read\" {:count (vis/state-get :count) :visited (vis/state-get :visited true)}"
-            "     \"remove\" (let [n (vis/state-pop! :count)] (vis/state-delete! :visited)"
-            "                   (vis/state-set! :extra 3) (vis/state-clear!)"
-            "                   {:count n :keys (vis/state-keys)})))"))
+          (runtime-fixture/source-text "worker/persistent-state.txt"))
         (let [env {:db-info (db/db-create-connection! :memory)}]
           (expect (= {"keys" ["count" "visited"] "items" [["count" 2] ["visited" false]]}
                      (worker/invoke! (register!) env "greet" ["put"])))
@@ -1073,10 +1008,7 @@
             (expect (= {"count" 2 "keys" []} (worker/invoke! entry env "greet" ["remove"]))))))
     (it "dispatches active tools, including nested calls into the same worker"
         (set-tool! identity
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [name] (case name" "   \"Ada\" name"
-                        "   \"recurse\" (vis/call-tool! \"greeter/greet\" [\"recurse\"])"
-                        "   (str \"Nested: \" (vis/call-tool! name [\"Ada\"]))))"))
+                   (runtime-fixture/source-text "worker/outer-tool.txt"))
         (let [entry
               (register!)
 
@@ -1084,7 +1016,7 @@
               (set-tool! #(assoc %
                             "name" "vis-helper"
                             "alias" "local")
-                         "(ns vis-greeter.core) (defn greet [name] (str \"Hello, \" name))")
+                         (runtime-fixture/source-text "worker/nested-tool.txt"))
 
               local
               (:spec (register! {:scope :other}))
@@ -1104,10 +1036,7 @@
       "publishes directly into the active Activity and reads provider and detached context"
       (set-tool!
         #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-        (str
-          "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (defn greet [name]"
-          "   {:published (vis/publish-activity! {:headline name :summary \"Working\" :content []})"
-          "    :provider (vis/calling-provider) :detached (vis/detached?)})"))
+        (runtime-fixture/source-text "worker/active-activity.txt"))
       (let [entry
             (register!)
 
@@ -1136,14 +1065,7 @@
         (expect (= [{"headline" "Ada" "summary" "Working" "content" []}] @updates))))
     (it "delivers bus signals to a pollable stream and closes streams when the worker stops"
         (set-tool! #(assoc-in % ["tools" 0 "result"] {})
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (def current (atom nil))"
-                        " (defn greet [op] (case op"
-                        "   \"open\" (reset! current (vis/bus-subscribe! \"greeter.#\"))"
-                        "   \"send\" (vis/bus-publish! \"greeter.message\" {\"key_name\" 42})"
-                        "   \"poll\" (vis/bus-poll! @current 1000)"
-                        "   \"close\" (vis/bus-close! @current)"
-                        "   \"reserved\" (vis/bus-publish! \"vis.blocked\" nil)))"))
+                   (runtime-fixture/source-text "worker/bus-stream.txt"))
         (let [entry
               (register!)
 
@@ -1174,12 +1096,7 @@
       "starts, polls and cancels input handles only in the owning session"
       (set-tool!
         #(assoc-in % ["tools" 0 "result"] {})
-        (str
-          "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (def current (atom nil))"
-          " (defn greet [op] (case op" "   (\"open\" \"fixed\")"
-          "   (reset! current (vis/start-input! {:title \"Question\" :nodes [{:id \"name\" :type :plaintext}]"
-          "                                     :is-cancellable (= op \"open\") :timeout-ms 0}))"
-          "   \"poll\" (vis/poll-input! @current)" "   \"cancel\" (vis/cancel-input! @current)))"))
+        (runtime-fixture/source-text "worker/input-handle.txt"))
       (let [entry
             (register!)
 
@@ -1217,16 +1134,7 @@
       "uses the Python SDK gateway permissions and model catalog route"
       (set-tool!
         #(assoc-in % ["tools" 0 "result"] {})
-        (str
-          "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-          " (defn greet [op] (case op"
-          "   \"models\" (mapv :name (vis/list-models! {:provider \"fixture\" :is-available true}))"
-          "   \"models-denied\" (:status (vis/gateway-request! :get \"/v1/providers/fixture/limits\"))"
-          "   \"turn\" (let [{:keys [status content]}"
-          "           (vis/gateway-request! :post \"/v1/sessions/owned/turns\" {:body {:request \"Hello\"}})]"
-          "           [status (String. ^bytes content \"UTF-8\")])"
-          "   \"foreign\" (:status (vis/gateway-request! :post \"/v1/sessions/foreign/turns\"))"
-          "   \"other\" (:status (vis/gateway-request! :get \"/not-an-sdk-route\"))))"))
+        (runtime-fixture/source-text "worker/model-catalog.txt"))
       (let [entry
             (register!)
 
@@ -1292,12 +1200,7 @@
       "polls synthesis and transcription through the SDK gateway path"
       (set-tool!
         #(assoc-in % ["tools" 0 "result"] {})
-        (str
-          "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (defn greet [op] (case op"
-          "   \"speech\" (mapv :phase (vis/speech-events \"s\"))"
-          "   \"transcribe\" (mapv :phase (vis/transcription-events \"t\"))"
-          "   \"model\" (vis/speech-model! {:engine \"fixture engine\" :prepare true})"
-          "   \"sample\" (String. ^bytes (vis/voice-sample! \"v/1\" \"fixture engine\") \"UTF-8\")))"))
+        (runtime-fixture/source-text "worker/speech-poll.txt"))
       (let [entry
             (register!)
 
@@ -1344,13 +1247,7 @@
     (it "publishes a typed attachment then reads and lists it in the same call"
         (set-tool!
           #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-          (str "(ns vis-greeter.core (:require [vis.extension :as vis]))" " (defn greet [text]"
-               "  (let [row (vis/publish-attachment! (.getBytes text \"UTF-8\")"
-               "                                  {:filename \"note.txt\" :audience :user})"
-               "        id (:id row)]"
-               "    {:matches (= row (dissoc (vis/get-attachment id) :position))"
-               "     :text (String. (vis/read-attachment id) \"UTF-8\")"
-               "     :names (mapv :filename (vis/list-attachments \"note.txt\")) :audience (:audience row)}))"))
+          (runtime-fixture/source-text "worker/attachment-roundtrip.txt"))
         (binding [capture/*attachment-sink* (atom [])]
           (expect
             (= {"matches" true "text" "Ada" "names" ["note.txt"] "audience" "user"}
@@ -1358,11 +1255,7 @@
     (it "shows an image that was published for the user"
         (set-tool!
           #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-          (str
-            "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-            " (defn greet [base64]" "   (let [data (.decode (java.util.Base64/getDecoder) base64)"
-            "         row (vis/publish-attachment! data {:filename \"pixel.png\" :audience :user})]"
-            "     (vis/show-attachment! (:id row))))"))
+          (runtime-fixture/source-text "worker/show-image.txt"))
         (let [inspections
               (atom [])
 
@@ -1383,9 +1276,7 @@
     (it "uploads typed attachment bytes only to the caller's session"
         (set-tool!
           #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-          (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-               " (defn greet [text] (vis/upload-attachment! (.getBytes text \"UTF-8\")"
-               "                         {:filename \"a b.txt\" :media-type \"text/plain\"}))"))
+          (runtime-fixture/source-text "worker/upload-bytes.txt"))
         (let [sid
               (random-uuid)
 
@@ -1406,18 +1297,16 @@
                  @seen)))))
     (it "reads workspace listings and the project root through the host"
         (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-                   (str
-                     "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                     " (defn greet [_] {:root (vis/project-root) :files (vis/workspace-files)} )"))
+                   (runtime-fixture/source-text "worker/workspace-list.txt"))
         (let [root (.getCanonicalPath ^File *package*)]
           (with-redefs [workspace/workspace-files (fn [root]
                                                     [(str root "/README.md")])]
             (expect (= {"root" root "files" [(str root "/README.md")]}
                        (worker/invoke! (register!) {:workspace/root root} "greet" ["unused"]))))))
-    (it "refuses unknown and malformed service requests without restarting Babashka"
-        (set-tool! identity
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [op] (vis/*host-call* (keyword op) nil))"))
+    (it
+      "refuses unknown and malformed service requests without restarting the worker"
+      (set-tool! identity
+                   (runtime-fixture/source-text "worker/bad-service.txt"))
         (let [entry
               (register!)
 
@@ -1436,14 +1325,7 @@
       "reopens and forgets a vault handle and replaces a private file"
       (set-tool!
         #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-        (str
-          "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-          " (defn greet [path]"
-          "   (let [answer (vis/ask-form! {:title \"Input\" :nodes [{:id \"pin\" :type :password}]})"
-          "         handle (get-in answer [:values \"pin\"])"
-          "         value (vis/reveal-secret handle)]"
-          "     (vis/write-secret-file! path value)"
-          "     {:forgot (vis/forget-secret! handle) :gone (nil? (vis/reveal-secret handle))} ))"))
+        (runtime-fixture/source-text "worker/private-state.txt"))
       (let [entry
             (register!)
 
@@ -1474,10 +1356,7 @@
                  (finally (future-cancel call)))))))
     (it "uses the shared structured input service with opaque masked values"
         (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [title]"
-                        "   (vis/ask-form! {:title title :nodes"
-                        "     [{:id \"name\" :type :plaintext} {:id \"pin\" :type :password}]}))"))
+                   (runtime-fixture/source-text "worker/structured-input.txt"))
         (let [sid
               (random-uuid)
 
@@ -1499,9 +1378,7 @@
             (expect (= ["plaintext" "password"] (mapv :type (:nodes @seen)))))))
     (it "asks for a confirmation without an input field and applies the timeout"
         (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [prompt]"
-                        " (vis/ask! {:prompt prompt :is-confirmation true :timeout-ms 37}))"))
+                   (runtime-fixture/source-text "worker/confirmation.txt"))
         (let [entry
               (register!)
 
@@ -1524,12 +1401,7 @@
     (it "uses human input and does not publish or return a masked answer"
         (set-tool!
           identity
-          (str
-            "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-            " (defn greet [mode] (let [{:keys [status value]}"
-            " (vis/ask! {:prompt \"Enter text\" :title \"Test\" :is-masked (not= mode \"plain\")})]"
-            " (cond (= status :cancelled) \"cancelled\" (= mode \"echo\") value"
-            "       (= mode \"plain\") value :else (str status \"/\" (count value)))))"))
+          (runtime-fixture/source-text "worker/masked-input.txt"))
         (let [entry
               (register!)
 
@@ -1568,8 +1440,7 @@
             (expect (not (str/includes? (pr-str @event-log) fixture-value))))))
     (it "cancels a human-input request when the owner scope stops"
         (set-tool! identity
-                   (str "(ns vis-greeter.core (:require [vis.extension :as vis]))"
-                        " (defn greet [name] (vis/ask! {:prompt name}) name)"))
+                   (runtime-fixture/source-text "worker/cancel-input.txt"))
         (let [entry
               (register!)
 

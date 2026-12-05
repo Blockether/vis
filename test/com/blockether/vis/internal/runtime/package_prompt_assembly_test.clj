@@ -1,4 +1,4 @@
-(ns com.blockether.vis.internal.runtime.babashka-prompt-test
+(ns com.blockether.vis.internal.runtime.package-prompt-assembly-test
   (:require [charred.api :as json]
             [clojure.string :as str]
             [com.blockether.vis.internal.context.engine :as engine]
@@ -36,22 +36,23 @@
          :subagent? child?}))))
 
 (defdescribe
-  babashka-prompt
-  (it "uses JSON for the standing session context and Clojure for the fold hint"
+  package-prompt-assembly
+  (when (fixture/pinned-id)
+    (it "uses JSON for the standing session context and Clojure for the fold hint"
       (let [ctx
             {"engine_utilization" {"last_request_tokens" 99 "auto_compress_above" 100}
              "engine_overbudget_hint_turn" 3
              "session_turn" 3
              "session_workspace" {"root" "/test"}}
 
-            bb
-            (ctx-loop/enrich-ctx {:runtime-id "babashka"} ctx)
+            enriched
+            (ctx-loop/enrich-ctx {:runtime-id (fixture/pinned-id)} ctx)
 
             standing
-            (renderer/render-ctx-static {:ctx bb})
+            (renderer/render-ctx-static {:ctx enriched})
 
             hint
-            (get-in (engine/session-view bb) ["session_utilization" "hint"])]
+            (get-in (engine/session-view enriched) ["session_utilization" "hint"])]
 
         (expect (renderer/session-context-text? standing))
         (let [[_ payload] (re-matches #"(?s)Read-only snapshot of `vis/session`:\n```json\n(.+)\n```" standing)]
@@ -62,8 +63,8 @@
         (expect (not (str/includes? hint "print(")))
         (expect (str/starts-with? (renderer/render-ctx-static {:ctx ctx}) "```python\n"))
         (expect (str/includes? (get-in (engine/session-view ctx) ["session_utilization" "hint"])
-                               "print(fold_session(\"-tN/iK\", gist))"))))
-  (when-let [archive (fixture/archive "babashka")]
+                               "print(fold_session(\"-tN/iK\", gist))")))))
+  (when-let [archive (fixture/pinned-archive)]
     (it "uses the package rules for leaders and children"
         (let [dir (.toFile (java.nio.file.Files/createTempDirectory
                              "vis-runtime-prompt-" (make-array java.nio.file.attribute.FileAttribute 0)))]
@@ -71,9 +72,10 @@
             (binding [packages/*registry* (atom {})]
               (let [adapter (fixture/package-adapter! archive dir)]
                 (doseq [history? [false true] child? [false true]]
-                  (let [text (assembled "babashka" adapter history? child?)]
-                    (expect (str/includes? text "runs Babashka in a sandbox"))
-                    (expect (str/includes? text "Use `(vis/defs)`"))
+                  (let [text (assembled (fixture/pinned-id) adapter history? child?)]
+                    (doseq [part ["core" "capabilities"]]
+                         (expect (str/includes? text
+                                                (str/trim (get-in (fixture/pinned-descriptor) ["session" "prompts" part])))))
                     (expect (nil? (re-find #"\b(?:await|asyncio|Path)\b|print\(" text)))))))
             (finally (checkpoint/delete-tree! dir))))))
   (it "keeps the Python prompt for explicit and default Python sessions"

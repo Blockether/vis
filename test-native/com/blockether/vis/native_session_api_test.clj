@@ -256,7 +256,7 @@
 
 (defdescribe
   native-babashka-session-test
-  (when (or (.canExecute (release-launcher)) (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E")))
+  (when (or (.canExecute (release-launcher)) (= "1" (System/getenv "VIS_REQUIRE_PINNED_RUNTIME_E2E")))
     (it
       "runs a jailed Babashka block through the native gateway"
       (let [bin (release-launcher)

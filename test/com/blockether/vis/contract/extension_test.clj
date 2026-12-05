@@ -30,10 +30,11 @@
                            [(apply str (repeat 41 "a")) "entry.ex"] ["Not-valid" "entry.ex"]]]
           (expect (not (document/valid? "extension" (assoc fixture "implementations" {id path})))))
         (expect (document/valid? "extension"
-                                 (json/read-json (slurp "test/resources/extensions/babashka-v2/vis-extension.json"))))))
+                                 (json/read-json (slurp
+                                    "test/resources/extensions/single-tool/vis-extension.json"))))))
   (it "validates the same callback rows for both version 2 implementations"
       (let [fixture
-            (json/read-json (slurp "test/resources/extensions/babashka-callbacks/vis-extension.json"))
+            (json/read-json (slurp "test/resources/extensions/callbacks/vis-extension.json"))
 
             v1
             (-> @greeter

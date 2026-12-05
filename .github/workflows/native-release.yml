@@ -301,7 +301,7 @@ jobs:
       - name: Test the native binaries
         shell: bash
         env:
-          VIS_REQUIRE_BABASHKA_E2E: '1'
+          VIS_REQUIRE_PINNED_RUNTIME_E2E: '1'
           VIS_NATIVE_RELEASE_BUNDLE: target/release-bundle
           VIS_NATIVE_BIN: ${{ matrix.bin }}
           VIS_TUI_NATIVE_BIN: target/tui-release-bundle/vis-tui
@@ -624,7 +624,7 @@ jobs:
       - name: Test the native binaries
         shell: bash
         env:
-          VIS_REQUIRE_BABASHKA_E2E: '1'
+          VIS_REQUIRE_PINNED_RUNTIME_E2E: '1'
           VIS_NATIVE_RELEASE_BUNDLE: target/release-bundle
           VIS_NATIVE_BIN: target/vis
           VIS_TUI_NATIVE_BIN: target/tui-release-bundle/vis-tui

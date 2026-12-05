@@ -26,7 +26,7 @@
                          (if (vector? spec) (first spec) spec))]
 
                    (expect (seq requires))
-                   (expect (not-any? #(re-find #"(?i)python|babashka" (str %)) requires))))
+                   (expect (not-any? #(re-find #"(?i)python" (str %)) requires))))
              (it "returns a typed error when a service does not exist"
                  (let [result (try (services/dispatch! "missing-service" nil {})
                                    (catch clojure.lang.ExceptionInfo e (ex-data e)))]

@@ -202,7 +202,7 @@ jobs:
           # pasta enforcement. The test namespace fails if either runner cannot.
           VIS_REQUIRE_MACOS_SANDBOX_E2E: ${{ runner.os == 'macOS' && '1' || '0' }}
           VIS_REQUIRE_LINUX_SANDBOX_E2E: ${{ runner.os == 'Linux' && '1' || '0' }}
-          VIS_REQUIRE_BABASHKA_E2E: ${{ (runner.os == 'macOS' || matrix.part == 'other') && '1' || '0' }}
+          VIS_REQUIRE_PINNED_RUNTIME_E2E: ${{ (runner.os == 'macOS' || matrix.part == 'other') && '1' || '0' }}
           # Every runner needs an explicit heap: GitHub's hosted macOS image has
           # less memory than Linux, whose default quarter-RAM heap also exhausted.
           JAVA_TOOL_OPTIONS: ${{ env.JAVA_TOOL_OPTIONS }} ${{ runner.os == 'macOS' && '-Xmx5g' || '-Xmx10g' }}

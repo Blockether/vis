@@ -259,7 +259,7 @@
                          false
                          (catch clojure.lang.ExceptionInfo _ true))))))))
 
-(defn- with-babashka
+(defn- with-pinned-runtime
   [archive f]
   (let [dir (.toFile (Files/createTempDirectory "vis-guest-contract-"
                                                 (make-array FileAttribute 0)))]
@@ -309,24 +309,15 @@
 
           (try
             (runtime/bind-data! adapter context 'label "data")
-            (expect (nil? (:error (run! "(def n 42) (defn answer [] n)"))))
+            (expect (nil? (:error (run! (runtime-fixture/source-text "session/frame-definitions.txt")))))
             (let [state (runtime/capture adapter context)]
               (expect (= "value" (get (:inventory state) "n")))
-              (run! "(ns-unmap *ns* 'answer) (ns-unmap *ns* 'n)")
+              (run! (runtime-fixture/source-text "session/frame-unmap.txt"))
               (#'process/restore-state! context state))
             (let
               [result
                (run!
-                 (str
-                   "(println label (answer))"
-                   "(let [page (vis/show \"example.txt\" {:limit 1})] "
-                   "  (println (vis/next-page page)) (println (vis/all page))"
-                   "  (println :walk (mapv :next-offset (vis/pages page 3)))"
-                   "  (println :zero (count (vis/pages page 0)))"
-                   "  (try (vis/pages page -1) (catch Exception e (println :invalid (ex-message e)))))"
-                   "(vis/edit \"example.txt\" \"first\" \"revised\")"
-                   "(try (vis/wait-first []) (catch Exception e (println (ex-message e))))"
-                   "(throw (ex-info \"test block error\" {}))"))]
+                 (runtime-fixture/source-text "session/frame-roundtrip.txt"))]
               (expect (str/includes? (:stdout result) "data 42"))
               (expect (str/includes? (:stdout result) "second"))
               (expect (str/includes? (:stdout result) "example.txt  1-3 of 3\n1│ first\n2│ second"))
@@ -340,13 +331,13 @@
 
 (defdescribe
   contract-frames
-  (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
+  (when (runtime-fixture/required?)
     (it "has the staged executable for this host"
-        (expect (some? (runtime-fixture/archive "babashka")))))
-  (when-let [archive (runtime-fixture/archive "babashka")]
+        (expect (some? (runtime-fixture/pinned-archive)))))
+  (when-let [archive (runtime-fixture/pinned-archive)]
     (it
-      "accepts the frames that a Babashka package and the host exchange"
-      (with-babashka
+      "accepts the frames that a pinned package and the host exchange"
+      (with-pinned-runtime
         archive
         (fn [adapter root]
           (let [outbound (atom [])
@@ -504,11 +495,11 @@
            (finally (python/dispose-python-context! python-context))))))
 
 (defdescribe
-  scoped-babashka-tools
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  scoped-package-tools
+  (when-let [archive (runtime-fixture/pinned-archive)]
     (it
       "applies session access to grep roots and files in the sandbox"
-      (with-babashka
+      (with-pinned-runtime
         archive
         (fn [adapter _]
           (with-scoped-search
@@ -527,12 +518,7 @@
                     (runtime/eval-block!
                       adapter
                       env
-                      (str
-                        "(doseq [[label path] [[\"absolute\" " (pr-str outside)
-                        "] [\"symlink\" \"scope-marker-link.txt\"]]]"
-                        "  (try (println (str label \": \" (vis/grep {:query \"scope-marker\" :paths [path]})))"
-                        "       (catch Exception e (println (str label \": \" (ex-message e))))))"
-                        "(println (str \"sweep: \" (vis/grep {:query \"scope-marker\"})))")
+                      (runtime-fixture/source-text "session/scoped-search.txt" {"form-1" (pr-str outside)})
                       {:runtime/context context})
                     "The host tool call failed")
                   (finally (runtime/cancel! adapter context false)))))))))))

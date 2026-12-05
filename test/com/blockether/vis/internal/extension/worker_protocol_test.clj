@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.extension.worker-protocol-test
-  (:require [charred.api :as json]
+  (:require [babashka.fs :as fs]
+            [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
@@ -23,30 +24,23 @@
 
 (defn- with-runtime
   [f]
-  (when-let [archive (runtime-fixture/archive "babashka")]
+  (when-let [archive (runtime-fixture/pinned-archive)]
     (let [root (.toFile (Files/createTempDirectory "vis-test-extension-" (make-array FileAttribute 0)))]
       (binding [packages/*registry* (atom {})]
-        (with-redefs [runtime/descriptors (constantly [{:id "babashka" :available true}])]
+        (with-redefs [runtime/descriptors (constantly [{:id (runtime-fixture/pinned-id)
+                                                        :available true}])]
           (try (stage-runtime! root archive) (f root)
                (finally (catalog/close!) (checkpoint/delete-tree! root))))))))
 
 (defn- install!
   [source store]
-  (install/install! {:source (str source) :directory store :runtime "babashka" :scope :project :trust true}))
+  (install/install! {:source (str source) :directory store :runtime (runtime-fixture/pinned-id)
+                     :scope :project :trust true}))
 
 (defn- fixture!
   [root]
-  (let [source (io/file root "fixture")
-        entry (io/file source "babashka/extension.bb")
-        example (io/file "apps/vis-docs/examples/vis-greeter/vis-extension.json")
-        contract (json/read-json (slurp example))]
-    (io/make-parents entry)
-    (spit (io/file source "babashka/bb.edn") "{:paths [\".\"]}")
-    (spit (io/file source "vis-extension.json")
-          (wire/json-str (-> contract
-                             (assoc "implementations" {"babashka" "babashka/extension.bb#fixture.core"})
-                             (assoc "prompt" "Use the declared tool."))))
-    (spit entry "(ns fixture.core)\n(defn- greet [name] (str \"Hello, \" name \"!\"))\n")
+  (let [source (io/file root "fixture")]
+    (fs/copy-tree (runtime-fixture/extension-fixture "protocol") source)
     source))
 
 (defdescribe extension-worker-protocol
@@ -54,8 +48,8 @@
       (with-runtime
         (fn [root]
           (let [store (doto (io/file root "store") .mkdir)
-                installed (install! "apps/vis-docs/examples/vis-greeter" store)
-                env {:runtime-id "babashka" :extension/package-scope :session}]
+                installed (install! (runtime-fixture/extension-fixture "example") store)
+                env {:runtime-id (runtime-fixture/pinned-id) :extension/package-scope :session}]
             (with-redefs [config/extension-package-scopes (constantly [{:scope "project" :directory store}])]
               (let [[spec] (catalog/session-extensions env)
                     symbol (first (get-in spec [:ext/engine :ext.engine/symbols]))]
@@ -75,8 +69,8 @@
           (let [source (fixture! root)
                 store (doto (io/file root "store") .mkdir)
                 manifest (io/file source "vis-extension.json")]
-            (spit (io/file source "babashka/extension.bb")
-                  "(ns fixture.core)\n(throw (Exception. \"The install must not run this.\"))\n")
+            (io/copy (runtime-fixture/acceptance-file "unbound-extension.bb")
+                     (io/file source (runtime-fixture/extension-entry source)))
             (expect (try (install! source store) false
                          (catch Exception t (str/includes? (ex-message t) "Missing declared handler greet"))))
             (.delete manifest)
@@ -92,7 +86,7 @@
                 declaration (assoc (json/read-json (slurp manifest)) "context" {"handler" "context"})
                 store (doto (io/file root "store") .mkdir)
                 pool (worker/pool)
-                env {:runtime-id "babashka" :extension/package-scope :session}]
+                env {:runtime-id (runtime-fixture/pinned-id) :extension/package-scope :session}]
             (binding [implementation/*bind-evidence* (atom {})]
               (try
                 (spit manifest (wire/json-str declaration))

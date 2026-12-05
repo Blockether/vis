@@ -21,7 +21,7 @@
   "alias": "fixture",
   "category": "tools",
   "implementations": {
-    "babashka": "babashka/extension.bb#fixture.core"
+    "fixture": "guest/entry.ext#fixture.core"
   },
   "groups": [
     {

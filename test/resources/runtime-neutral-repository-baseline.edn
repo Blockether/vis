@@ -1,4 +1,4 @@
-{:total 7732
+{:total 7507
  :runtime-files
  [".clj-kondo/imports/babashka/fs/babashka/fs.clj_kondo"
   ".clj-kondo/imports/babashka/fs/config.edn"
@@ -27,7 +27,6 @@
   "test-native/com/blockether/vis/native_python_shared_sync_test.clj"
   "test-native/com/blockether/vis/native_python_tls_test.clj"
   "test/com/blockether/vis/contract/python_host_test.clj"
-  "test/com/blockether/vis/internal/extension/babashka_worker_test.clj"
   "test/com/blockether/vis/internal/loop/python_exec_test.clj"
   "test/com/blockether/vis/internal/python/bus_delivery_contract_test.clj"
   "test/com/blockether/vis/internal/python/cli_environment_test.clj"
@@ -61,9 +60,6 @@
   "test/com/blockether/vis/internal/python/worker_race_test.clj"
   "test/com/blockether/vis/internal/python/worker_test.clj"
   "test/com/blockether/vis/internal/python_package_test.clj"
-  "test/com/blockether/vis/internal/runtime/babashka_prompt_test.clj"
-  "test/com/blockether/vis/internal/runtime/babashka_sdk_test.clj"
-  "test/com/blockether/vis/internal/runtime/babashka_test.clj"
   "test/com/blockether/vis/python/fixtures/format/blank_lines.in.py"
   "test/com/blockether/vis/python/fixtures/format/blank_lines.out.py"
   "test/com/blockether/vis/python/fixtures/format/calls.in.py"
@@ -89,20 +85,7 @@
   "test/com/blockether/vis/python/formatter_test.clj"
   "test/com/blockether/vis/python/highlighter_test.clj"
   "test/com/blockether/vis/test_python_context.clj"
-  "test/resources/extensions/babashka-callbacks/babashka/bb.edn"
-  "test/resources/extensions/babashka-callbacks/babashka/extension.bb"
-  "test/resources/extensions/babashka-callbacks/vis-extension.json"
-  "test/resources/extensions/babashka-contributions/babashka/bb.edn"
-  "test/resources/extensions/babashka-contributions/babashka/extension.bb"
-  "test/resources/extensions/babashka-contributions/vis-extension.json"
-  "test/resources/extensions/babashka-v1/babashka/bb.edn"
-  "test/resources/extensions/babashka-v1/babashka/src/vis_greeter/core.clj"
-  "test/resources/extensions/babashka-v1/extension.py"
   "test/resources/extensions/babashka-v1/pyproject.toml"
-  "test/resources/extensions/babashka-v1/vis-extension.json"
-  "test/resources/extensions/babashka-v2/babashka/bb.edn"
-  "test/resources/extensions/babashka-v2/babashka/extension.bb"
-  "test/resources/extensions/babashka-v2/vis-extension.json"
   "test/resources/python_reexecution.py"]
  :files
  {".agents/skills/vis-docs/SKILL.md" 1
@@ -114,10 +97,10 @@
   ".github/actions/setup-clojure/action.yml" 2
   ".github/actions/test-native-python-sdk/action.yml" 7
   ".github/workflows/beta-native.yml" 6
-  ".github/workflows/ci.yml" 23
+  ".github/workflows/ci.yml" 22
   ".github/workflows/docs.yml" 6
   ".github/workflows/extension-publish.yml" 4
-  ".github/workflows/native-release.yml" 15
+  ".github/workflows/native-release.yml" 13
   ".github/workflows/python-packages.yml" 45
   ".github/workflows/python-publish.yml" 4
   ".github/workflows/release.yml" 3
@@ -632,7 +615,7 @@
   "test-native/com/blockether/vis/native_python_shared_sync_test.clj" 7
   "test-native/com/blockether/vis/native_python_tls_test.clj" 17
   "test-native/com/blockether/vis/native_queue_send_now_test.clj" 3
-  "test-native/com/blockether/vis/native_session_api_test.clj" 11
+  "test-native/com/blockether/vis/native_session_api_test.clj" 10
   "test-native/com/blockether/vis/native_tui_resize_test.clj" 4
   "test-native/com/blockether/vis/native_uv_test.clj" 55
   "test/com/blockether/vis/audit_inventory_test.clj" 1
@@ -640,7 +623,7 @@
   "test/com/blockether/vis/container_image_test.clj" 5
   "test/com/blockether/vis/contract/activity_test.clj" 1
   "test/com/blockether/vis/contract/config_test.clj" 2
-  "test/com/blockether/vis/contract/extension_test.clj" 19
+  "test/com/blockether/vis/contract/extension_test.clj" 17
   "test/com/blockether/vis/contract/live_view_checks_test.clj" 1
   "test/com/blockether/vis/contract/python_host_test.clj" 11
   "test/com/blockether/vis/contract/wire_test.clj" 1
@@ -670,15 +653,13 @@
   "test/com/blockether/vis/internal/docs/core_test.clj" 5
   "test/com/blockether/vis/internal/docs/corpus_test.clj" 2
   "test/com/blockether/vis/internal/doctor_test.clj" 6
-  "test/com/blockether/vis/internal/extension/babashka_worker_test.clj" 56
   "test/com/blockether/vis/internal/extension/client_test.clj" 3
   "test/com/blockether/vis/internal/extension/core_test.clj" 18
-  "test/com/blockether/vis/internal/extension/implementation_test.clj" 2
-  "test/com/blockether/vis/internal/extension/install_test.clj" 80
-  "test/com/blockether/vis/internal/extension/package_catalog_test.clj" 27
-  "test/com/blockether/vis/internal/extension/services_test.clj" 2
+  "test/com/blockether/vis/internal/extension/install_test.clj" 21
+  "test/com/blockether/vis/internal/extension/package_catalog_test.clj" 8
+  "test/com/blockether/vis/internal/extension/pinned_worker_test.clj" 24
+  "test/com/blockether/vis/internal/extension/services_test.clj" 1
   "test/com/blockether/vis/internal/extension/worker_package_test.clj" 1
-  "test/com/blockether/vis/internal/extension/worker_protocol_test.clj" 11
   "test/com/blockether/vis/internal/foundation/editing/core_test.clj" 13
   "test/com/blockether/vis/internal/foundation/housekeeping_test.clj" 95
   "test/com/blockether/vis/internal/foundation/introspection_test.clj" 34
@@ -749,14 +730,14 @@
   "test/com/blockether/vis/internal/python/worker_race_test.clj" 7
   "test/com/blockether/vis/internal/python/worker_test.clj" 197
   "test/com/blockether/vis/internal/python_package_test.clj" 6
-  "test/com/blockether/vis/internal/runtime/babashka_prompt_test.clj" 12
-  "test/com/blockether/vis/internal/runtime/babashka_sdk_test.clj" 67
-  "test/com/blockether/vis/internal/runtime/babashka_test.clj" 26
-  "test/com/blockether/vis/internal/runtime/guest_contract_test.clj" 40
+  "test/com/blockether/vis/internal/runtime/guest_contract_test.clj" 31
   "test/com/blockether/vis/internal/runtime/guest_file_test.clj" 4
   "test/com/blockether/vis/internal/runtime/guest_render_test.clj" 5
   "test/com/blockether/vis/internal/runtime/guest_test.clj" 15
-  "test/com/blockether/vis/internal/runtime/guest_ui_test.clj" 10
+  "test/com/blockether/vis/internal/runtime/guest_ui_test.clj" 5
+  "test/com/blockether/vis/internal/runtime/package_prompt_assembly_test.clj" 6
+  "test/com/blockether/vis/internal/runtime/package_services_test.clj" 33
+  "test/com/blockether/vis/internal/runtime/pinned_session_test.clj" 3
   "test/com/blockether/vis/internal/runtime/process_package_coordination_test.clj" 6
   "test/com/blockether/vis/internal/runtime/process_package_prompt_test.clj" 2
   "test/com/blockether/vis/internal/runtime/process_package_test.clj" 12
@@ -767,7 +748,7 @@
   "test/com/blockether/vis/internal/session/agents_test.clj" 15
   "test/com/blockether/vis/internal/session/goals_boundary_test.clj" 6
   "test/com/blockether/vis/internal/session/goals_tool_test.clj" 11
-  "test/com/blockether/vis/internal/session/runtime_test.clj" 14
+  "test/com/blockether/vis/internal/session/runtime_test.clj" 7
   "test/com/blockether/vis/internal/session/titling_test.clj" 2
   "test/com/blockether/vis/internal/system_trust_test.clj" 1
   "test/com/blockether/vis/internal/task_test.clj" 23
@@ -793,13 +774,9 @@
   "test/com/blockether/vis/test_direct_runtime.clj" 18
   "test/com/blockether/vis/test_python_context.clj" 27
   "test/com/blockether/vis/test_selection.clj" 15
-  "test/com/blockether/vis/test_selection_test.clj" 21
-  "test/resources/extensions/babashka-callbacks/babashka/extension.bb" 1
-  "test/resources/extensions/babashka-callbacks/vis-extension.json" 2
-  "test/resources/extensions/babashka-contributions/vis-extension.json" 2
+  "test/com/blockether/vis/test_selection_test.clj" 19
   "test/resources/extensions/babashka-v1/pyproject.toml" 1
-  "test/resources/extensions/babashka-v1/vis-extension.json" 3
-  "test/resources/extensions/babashka-v2/vis-extension.json" 2
+  "test/resources/extensions/dual-greeter/vis-extension.json" 1
   "test/resources/fixtures/runtime/legacy-settings.yml" 5
   "test/resources/mcp/fake_mcp_server.py" 1
   "test/resources/python_reexecution.py" 6

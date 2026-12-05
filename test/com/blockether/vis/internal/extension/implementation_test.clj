@@ -9,7 +9,7 @@
 
 (defdescribe package-declaration
   (it "names the required file and does not read code in its place"
-      (let [source (.getCanonicalFile (io/file "test/resources/extensions/babashka-v2/babashka"))]
+      (let [source (.getCanonicalFile (io/file "test/resources/extensions/single-tool/guest"))]
         (expect (try (implementation/read-source! source) false
                      (catch Exception t (str/includes? (ex-message t) "Add a regular vis-extension.json"))))))
   (it "rejects malformed or oversized JSON"

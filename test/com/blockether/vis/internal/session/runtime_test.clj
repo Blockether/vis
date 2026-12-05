@@ -136,8 +136,8 @@
 (defn- package! [parent label bytes]
   (let [dir (doto (io/file parent label) .mkdir)
         digest (util/sha256-hex bytes)]
-    (spit (io/file dir "catalog") (str "babashka " digest "\n"))
-    (spit (io/file dir "babashka.tar.gz") bytes)
+    (spit (io/file dir "catalog") (str "fixture " digest "\n"))
+    (spit (io/file dir "fixture.tar.gz") bytes)
     {:dir dir :digest digest}))
 
 (defdescribe runtime-artifact-lifecycle-test
@@ -146,8 +146,8 @@
                            "vis-runtime-users-" (make-array java.nio.file.attribute.FileAttribute 0)))
             store (io/file dir "store")
             {packages :dir :keys [digest]} (package! dir "packages" "package")
-            one (artifact/claim! store "babashka" digest (io/file packages "babashka.tar.gz"))
-            two (artifact/claim! store "babashka" digest nil)]
+            one (artifact/claim! store "fixture" digest (io/file packages "fixture.tar.gz"))
+            two (artifact/claim! store "fixture" digest nil)]
         (try
           (artifact/release! store one)
           (artifact/release! store one)
@@ -167,8 +167,10 @@
             output (io/file dir "child.log")
             code (pr-str `(do (require 'com.blockether.vis.internal.runtime.artifact)
                               ((requiring-resolve 'com.blockether.vis.internal.runtime.artifact/claim!)
-                               (clojure.java.io/file ~(.getPath store)) "babashka" ~digest
-                               (clojure.java.io/file ~(.getPath (io/file packages "babashka.tar.gz"))))
+                               (clojure.java.io/file ~(.getPath store))
+                         "fixture"
+                         ~digest
+                               (clojure.java.io/file ~(.getPath (io/file packages "fixture.tar.gz"))))
                               (spit ~(.getPath ready) "ready")
                               @(promise)))
             child (.start (doto (ProcessBuilder.

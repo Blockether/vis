@@ -41,9 +41,10 @@
         (expect (selection/in-part? "" n)))
       (expect (selection/in-part? "python" 'com.blockether.vis.internal.python.worker-test))
       (expect (selection/in-part? "other" 'com.blockether.vis.internal.loop.turn-test)))
-  (it "runs the jail and Babashka tests in the Linux shard that stages the package"
+  (it "runs the jail and pinned session tests in the Linux shard that stages the package"
       (expect (selection/in-part? "other" 'com.blockether.vis.internal.sandbox.jail-test))
-      (expect (selection/in-part? "other" 'com.blockether.vis.internal.runtime.babashka-test)))
+      (expect (selection/in-part? "other"
+                                  'com.blockether.vis.internal.runtime.pinned-session-test)))
   (it "checks the gateway answers in the part that also has the contract tests"
       (expect (selection/in-part? "core" 'com.blockether.vis.internal.gateway.server-test))
       (expect (selection/in-part? "core" 'com.blockether.vis.contract.gateway-test)))
