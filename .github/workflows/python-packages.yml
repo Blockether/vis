@@ -301,6 +301,7 @@ jobs:
           env = {**os.environ, 'VIS_SDK_TEST_INPUTS': str(root),
                  'VIS_TEST_LOCAL_COMMAND': shlex.join(['sh', str(launcher)])}
           subprocess.run(['python', '-m', 'pytest', str(sdk / 'tests/test_engine.py'),
-                          str(sdk / 'tests/test_local.py'), '-q'],
+                          str(sdk / 'tests/test_local.py'), '-v', '--durations=0',
+                          '-o', 'faulthandler_timeout=90'],
                          cwd=os.environ['RUNNER_TEMP'], env=env, check=True)
           PY
