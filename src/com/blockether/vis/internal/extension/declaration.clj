@@ -222,7 +222,6 @@
     (cond-> (assoc contributions
               :ext/name name
               :ext/description description
-              :ext/kind kind
               :ext/source-nses [source-ns]
               :ext/env (mapv #(hash-map :name % :required? true) env)
               :ext/grants checked)
@@ -231,6 +230,9 @@
               (fn [prior]
                 (fn [environment]
                   (into (vec (when prior (prior environment))) (map (partial grant-finding name)) checked))))
+
+      kind
+      (assoc :ext/kind kind)
 
       alias
       (assoc-in [:ext/engine :ext.engine/alias] alias)

@@ -22,6 +22,7 @@
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.extension.worker-transport :as transport]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
             [taoensso.telemere :as tel])
   (:import [java.io File]
@@ -551,10 +552,12 @@
       contract
       {:source-ns 'com.blockether.vis.internal.extension.worker
        :alias (symbol alias)
-       :kind category}
+       :kind (or category
+                 (when (and (= :discovered (:origin entry)) (seq (declaration/tools contract)))
+                   "tools"))}
       (merge
         {:ext/toggles (mapv (partial setting-spec (partial invoke-callback! entry)) settings)
-         :ext/engine {:ext.engine/exact-symbol-names? (boolean grouped?)
+         :ext/engine {:ext.engine/exact-symbol-names? (or (boolean grouped?) (= :discovered (:origin entry)))
                       :ext.engine/symbols
                       (mapv
                         (fn [[group {:strs [id doc result activity tag] :as tool}]]
@@ -702,7 +705,8 @@
                        :workspace-mode workspace-mode
                        :workspace-env workspace-env
                        :state-dir (or state-dir
-                                      (state-directory runtime-id (or state-scope scope) name))
+                                      (state-directory runtime-id (or state-scope scope)
+                                                       (if source (util/sha256-hex name) name)))
                        :worker (atom nil)
                        :binding (volatile! nil)
                        :callback-spec (volatile! nil)

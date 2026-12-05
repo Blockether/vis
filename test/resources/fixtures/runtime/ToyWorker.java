@@ -47,7 +47,8 @@ public class ToyWorker {
         var source = Files.readString(root.resolve(entry)).split(":", 2);
         if (source.length != 2 || !source[0].matches("[a-z][a-z-]+")) return null;
         return "{\"declaration\":{\"name\":\"" + source[0] + "\",\"contract_version\":2,"
-            + "\"version\":\"1.0.0\",\"category\":\"tools\",\"description\":\"A loose greeting.\","
+            + "\"runtime\":\"toy\",\"version\":\"1.0.0\","
+            + "\"description\":\"A loose greeting.\","
             + "\"tools\":[{\"id\":\"greet\",\"doc\":\"Return a greeting.\",\"parameters\":[],"
             + "\"result\":{\"type\":\"string\"}}],\"implementations\":{\"toy\":\"" + entry + "\"}}}";
     }

@@ -2,6 +2,7 @@
   "Bound, verify, and stage one loose extension file. Never run source."
   (:require [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.internal.extension.declaration :as declaration]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.util :as util])
@@ -62,8 +63,9 @@
 (defn validate!
   "Check that a discovery reply describes only the source."
   [runtime-id entry contract]
-  (implementation/validate! contract)
-  (when-not (= {runtime-id entry} (get contract "implementations"))
+  (declaration/validate! contract)
+  (when-not (and (= runtime-id (get contract "runtime" runtime-id))
+                 (= {runtime-id entry} (get contract "implementations")))
     (implementation/refuse! "A discovered declaration must select its own source file." {}))
   contract)
 

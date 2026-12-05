@@ -3,8 +3,10 @@
             [clojure.java.io :as io]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.loose-catalog :as loose]
+            [com.blockether.vis.internal.extension.loose-source :as source]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.runtime.packages :as packages]
@@ -44,6 +46,13 @@
 
 (defdescribe
   loose-discovery
+  (it "does not let the declaration select a different runtime"
+      (let [contract {"contract_version" 2 "runtime" "other" "name" "greeting"
+                      "description" "A loose greeting." "tools" []
+                      "implementations" {"toy" "greet.toy"}}]
+        (expect (= "A discovered declaration must select its own source file."
+                   (try (source/validate! "toy" "greet.toy" contract)
+                        (catch clojure.lang.ExceptionInfo t (ex-message t)))))))
   (it "uses descriptor patterns and scope order, and reports a bad file without hiding the others"
       (when *root*
         (write! "global/first.toy" "greeting:global")
@@ -72,6 +81,8 @@
               (expect (= 1 (count specs)))
               (expect (= :discovered (:ext/origin spec)))
               (expect (= "greeting" (:ext/name spec)))
+              (expect (= "tools" (:ext/kind spec)))
+              (expect (= 'greet (extension/sandbox-binding spec 'greet)))
               (expect (= "explicit" (result spec env))))
             (catalog/sync-host-catalog! (str *root*))
             (expect (= [{:file (str bad) :project-root (str *root*) :error "Broken loose file."}]
