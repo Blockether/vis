@@ -8,6 +8,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.attachment.fixtures :as fixtures]
+            [com.blockether.vis.internal.channel.events :as events]
             [com.blockether.vis.internal.channel.form :as form]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
@@ -546,3 +547,43 @@
                     (when-let [id (deref ready 0 nil)] (view/close-live! id))
                     (future-cancel work)))))))))))
 )
+
+(defdescribe
+  package-session-input
+  (around-each [f] (with-worker-deadline f))
+  (let [{:keys [id archive source] :as fixture} (runtime-fixture/for-source
+                                                  "test/fixtures/session-input.txt")]
+    (when (runtime-fixture/required?)
+      (it "has the staged input fixture"
+          (expect fixture "Run bin/stage-runtime-packages --fixtures target/runtime-fixtures.")))
+    (when fixture
+      (it "submits real input forms to synchronous and asynchronous calls"
+          (with-jailed-package-session
+            id
+            archive
+            (fn [_ env]
+              (let [sid (str (:session-id env))
+                    events (java.util.concurrent.LinkedBlockingQueue.)
+                    listener (random-uuid)]
+
+                (events/add-channel-event-listener! :tui
+                                                    listener
+                                                    (fn [event]
+                                                      (when (and (= :view/open (:op event))
+                                                                 (= :input (:kind event))
+                                                                 (= sid (:session-id event)))
+                                                        (.offer events event))))
+                (let [work (future (guest/run-block! env (slurp source) {:timeout-ms 30000}))]
+                  (try (doseq [title ["Confirm package input" "Confirm async package input"]]
+                         (let [opened (.poll events 7 java.util.concurrent.TimeUnit/SECONDS)
+                               form-id (:view-id opened)]
+
+                           (expect (some? form-id) (pr-str (deref work 0 :running)))
+                           (expect (= title (:title (view/pending-request form-id))))
+                           (expect (:is-accepted (view/submit! form-id {"name" "Vis"})))
+                           (expect (nil? (view/pending-request form-id)))))
+                       (let [result (deref work 7000 {:error :timeout})]
+                         (expect (nil? (:error result)) (pr-str result))
+                         (expect (= "sync:Vis\nasync:Vis\n" (:stdout result))))
+                       (finally (future-cancel work)
+                                (events/remove-channel-event-listener! :tui listener)))))))))))

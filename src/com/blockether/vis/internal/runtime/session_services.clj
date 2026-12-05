@@ -12,7 +12,8 @@
             [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis.internal.runtime.session-live :as live]
             [com.blockether.vis.internal.runtime.session-shell :as shell]
-            [com.blockether.vis.internal.runtime.session-tasks :as tasks]))
+            [com.blockether.vis.internal.runtime.session-tasks :as tasks]
+            [com.blockether.vis.internal.view.core :as view]))
 
 (def ^:private shared-help
   {"ls" "ls" "show" "show" "edit" "edit" "attach" "attach"
@@ -70,6 +71,17 @@
       (if-let [error (get reply "error")]
         {"__vis_file_error__" error}
         reply))))
+
+(defn- ask-form!
+  [env! {:strs [request]}]
+  (let [sid (:session-id (env!))]
+    (when-not (and sid (map? request))
+      (throw (ex-info "Ask for input in the active session with a request object." {})))
+    (-> request
+        (assoc "session_id" (str sid))
+        json/write-json-str
+        view/request-json!
+        json/read-json)))
 
 (defn- view-problems
   [{schema "document" :strs [definition value]}]
@@ -158,7 +170,12 @@
     (cond-> (into
               (into (filterv #(not= "grep" (:id %)) tools)
                     (concat (shell/bindings service env! call) (live/bindings service env!)))
-              [(service "council_task_operation"
+              [(service "ask_form"
+                        "Show an input form in this session and wait for an answer."
+                        ["request"]
+                        []
+                        (partial ask-form! env!))
+               (service "council_task_operation"
                         "Operate on owned Council attempts and watches."
                         ["operation" "requests"]
                         []

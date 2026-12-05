@@ -26,6 +26,20 @@
 
 (defn source-file ^File [id name] (find-source-file directory id name))
 
+(defn for-source
+  "Find the one staged package whose checkout supplies this test input."
+  [path]
+  (let [matches (for [dir (.listFiles directory)
+                      :let [id (.getName ^File dir)
+                            source (io/file dir "source" path)
+                            archive (archive id)]
+                      :when (and (.isFile source) archive)]
+
+                  {:id id :source source :archive archive})]
+    (when (next matches)
+      (throw (ex-info "More than one staged package supplies the test input." {:path path})))
+    (first matches)))
+
 (defn- acceptance-source
   [dir]
   (let [source
