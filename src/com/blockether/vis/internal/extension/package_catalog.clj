@@ -185,6 +185,26 @@
   [{scope :extension/package-scope}]
   (boolean (when scope (worker/scope-owns-open-view? @workers scope))))
 
+(defn session-binding
+  "Build a named session binding for an installed package tool. Keep its host call wrapper."
+  [extension entry target invoke]
+  (when (and (::package extension) (:extension/tool-contract entry))
+    (let [parameters (get-in entry [:extension/tool-contract "parameters"])
+          names (mapv #(get % "name") (filter #(get % "required") parameters))
+          expected (into #{} (map #(get % "name")) parameters)]
+      {:id (str target)
+       :summary (:ext.symbol/description entry)
+       :public-contract (extension/public-callable-contract entry)
+       :contract {"parameters" (mapv #(cond-> (select-keys % ["name" "required" "aliases"])
+                                        (not (get % "required")) (assoc "kind" "keyword_only"))
+                                     parameters)}
+       :handler (fn [arguments]
+                  (when-not (and (map? arguments) (every? expected (keys arguments))
+                                 (every? #(contains? arguments %) names))
+                    (throw (ex-info "Give the declared parameter names." {:type :tool/invalid-arguments})))
+                  (let [options (not-empty (apply dissoc arguments names))]
+                    (apply invoke (cond-> (mapv arguments names) options (conj options)))))})))
+
 (defn stop!
   "Stop the package workers that `environment` owns."
   [{scope :extension/package-scope}]

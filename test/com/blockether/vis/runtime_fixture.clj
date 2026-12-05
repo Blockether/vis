@@ -1,7 +1,9 @@
 (ns com.blockether.vis.runtime-fixture
   "Files from `bin/stage-runtime-packages --fixtures target/runtime-fixtures`."
   (:require [clojure.java.io :as io]
-            [clojure.java.shell :as shell])
+            [clojure.java.shell :as shell]
+            [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.process :as process])
   (:import [java.io File]))
 
 (def ^:private directory (io/file "target/runtime-fixtures"))
@@ -21,10 +23,6 @@
 
 (defn source-file ^File [id name] (find-source-file directory id name))
 
-(defn pinned-archive ^File [id] (find-archive (io/file directory "pinned") id))
-
-(defn pinned-source-file ^File [id name] (find-source-file (io/file directory "pinned") id name))
-
 (defn unpack!
   "Extract a staged test package into a private directory."
   [archive ^File dir]
@@ -33,3 +31,8 @@
     (when-not (zero? (long exit))
       (throw (ex-info "Cannot unpack the staged runtime." {:error err}))))
   dir)
+
+(defn package-adapter!
+  "Unpack and register a staged session package in the caller's test registry."
+  [archive dir]
+  (process/make-adapter (packages/register! (unpack! archive dir))))

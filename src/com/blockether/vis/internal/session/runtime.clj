@@ -42,9 +42,6 @@
 (defprotocol WorkerLifecycle
   (retire-worker! [adapter context] "Retire a worker between blocks without cancelling its work."))
 
-(defprotocol ArtifactVariants
-  (new-variant [adapter artifact] "Make an uninstalled adapter for this artifact only."))
-
 (def ^:dynamic *adapters*
   "Process boot catalog. Only the engine supplies adapters; package data cannot register code."
   (atom {}))

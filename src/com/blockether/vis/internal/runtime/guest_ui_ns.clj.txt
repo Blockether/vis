@@ -1,6 +1,0 @@
-(ns
- vis.ui
- "Build live app declarations. The engine validates node data."
- (:refer-clojure :exclude [compare])
- (:require [clojure.string :as str]
-           [clojure.walk :as walk]))

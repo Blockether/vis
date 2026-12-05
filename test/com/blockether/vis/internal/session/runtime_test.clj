@@ -7,7 +7,6 @@
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.turn :as turn]
-            [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.test-direct-runtime :as direct]
@@ -134,23 +133,6 @@
               (loop-env/dispose-environment! environment)
               (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))))
 
-(defdescribe runtime-activation-test
-  (it "does not activate changed package bytes or a package without a compiled adapter"
-      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
-                           "vis-runtime-catalog-" (make-array java.nio.file.attribute.FileAttribute 0)))
-            archive (io/file dir "babashka.tar.gz")
-            catalog (io/file dir "catalog")
-            failure #(binding [activation/*boot-view* (atom nil)]
-                       (try (activation/activate! dir {})
-                            (catch clojure.lang.ExceptionInfo e (ex-message e))))]
-        (try
-          (spit archive "package bytes")
-          (spit catalog (str "babashka " (util/sha256-hex "different bytes") "\n"))
-          (expect (= "Selected runtime package digest does not match" (failure)))
-          (spit catalog (str "babashka " (util/sha256-hex "package bytes") "\n"))
-          (expect (= "This build has no adapter for the selected runtime" (failure)))
-          (finally (checkpoint/delete-tree! dir))))))
-
 (defn- package! [parent label bytes]
   (let [dir (doto (io/file parent label) .mkdir)
         digest (util/sha256-hex bytes)]
@@ -158,60 +140,7 @@
     (spit (io/file dir "babashka.tar.gz") bytes)
     {:dir dir :digest digest}))
 
-(defn- package-adapter [installed before-install]
-  (let [before-install (or before-install (constantly nil))]
-    (reify
-      runtime/ArtifactVariants
-      (new-variant [_ _] (package-adapter installed before-install))
-      runtime/SessionRuntime
-      (descriptor [_] {:id "babashka" :available true :tool-name "bb" :persistence "ephemeral"})
-      (provider-tool [_] {:name "bb"})
-      (snapshot [_] {:reason "Fixture."})
-      (install! [_ {:keys [archive digest] :as ref}]
-        (before-install ref)
-        (swap! installed conj {:digest digest :bytes (slurp archive)}))
-      (start! [_ {:keys [environment]}] (get-in environment [:runtime/artifact :digest]))
-      (restore! [_ _ _] nil)
-      (bind-tools! [_ _ _ _] nil)
-      (bind-data! [_ _ _ _] nil)
-      (probe [_ _] true)
-      (close! [_ _] nil)
-      (eval-block! [_ _ _ _] {})
-      (cancel! [_ _ _] nil)
-      (check-source [_ _ _] nil)
-      (format-source [_ source] source)
-      (capture [_ _] nil)
-      (core-section [_ _] "")
-      (prompt-section [_ _ _] ""))))
-
 (defdescribe runtime-artifact-lifecycle-test
-  (it "does not reclaim before boot settles or while the gateway owns a claim"
-      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
-                           "vis-runtime-claims-" (make-array java.nio.file.attribute.FileAttribute 0)))
-            store (io/file dir "store")
-            {packages :dir :keys [digest]} (package! dir "packages" "package")
-            started (promise)
-            complete (promise)
-            installed (atom [])
-            adapter (package-adapter installed (fn [ref]
-                                                 (deliver started ref)
-                                                 (deref complete 5000 nil)
-                                                 (throw (ex-info "Guest setup failed" {}))))]
-        (try
-          (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
-            (let [boot (future (try (activation/activate! packages {"babashka" adapter} store)
-                                      (catch clojure.lang.ExceptionInfo e (ex-message e))))]
-                (try
-                  (let [ref (deref started 5000 nil)]
-                    (expect (= digest (:digest ref)))
-                    (expect (= 0 (:deleted (artifact/collect! store))))
-                    (expect (.isFile ^java.io.File (:archive ref))))
-                  (finally (deliver complete true)))
-                (expect (= "Guest setup failed" (deref boot 5000 nil)))
-                (expect (nil? @activation/*boot-view*))
-                (expect (nil? (runtime/adapter {:runtime-id "babashka"})))))
-          (expect (= 1 (:deleted (artifact/collect! store))))
-          (finally (checkpoint/delete-tree! dir)))))
   (it "collects after the last user releases an unpinned package"
       (let [dir (.toFile (java.nio.file.Files/createTempDirectory
                            "vis-runtime-users-" (make-array java.nio.file.attribute.FileAttribute 0)))

@@ -231,7 +231,7 @@
   "A sync plan step without its tool fn. Each sync wraps the tools again, so the fn
    is new each time; the extension rows in the plan key decide a changed tool."
   [[op value]]
-  (if (and (= op :bind) (fn? (:val value))) [op (dissoc value :val)] [op value]))
+  (if (and (= op :bind) (fn? (:val value))) [op (dissoc value :val :handler)] [op value]))
 
 (defn sync-extension-symbols-into!
   "The symbol sync itself, against a context handed in EXPLICITLY.
@@ -290,16 +290,18 @@
                 ;; `inspect.signature` and `typing.get_type_hints` answer with the declared
                 ;; contract. ALIASED extensions bind here (per turn), NOT at context creation.
                 [:bind
-                 {:sym target
-                  :val f
-                  :task? (:ext.symbol/python-task? entry)
-                  :task-kind (:ext.symbol/task-kind entry)
-                   :detachable? (:ext.symbol/detachable? entry)
-                  :doc (extension/symbol-doc-text entry)
-                  :signature (extension/symbol-signature entry)
-                  :contract (extension/symbol-contract entry (env/sym->py-name target))
-                  :keys (extension/symbol-keys-line entry)
-                  :result (extension/symbol-result-line entry)}]
+                 (cond-> {:sym target
+                          :val f
+                          :task? (:ext.symbol/python-task? entry)
+                          :task-kind (:ext.symbol/task-kind entry)
+                          :detachable? (:ext.symbol/detachable? entry)
+                          :doc (extension/symbol-doc-text entry)
+                          :signature (extension/symbol-signature entry)
+                          :contract (extension/symbol-contract entry (env/sym->py-name target))
+                          :keys (extension/symbol-keys-line entry)
+                          :result (extension/symbol-result-line entry)}
+                   (not (runtime/direct-block? environment))
+                   (merge (package-catalog/session-binding ext entry target f)))]
                 [:remove target]))))
 
         plan-key

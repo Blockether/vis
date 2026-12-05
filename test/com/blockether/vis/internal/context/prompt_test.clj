@@ -8,7 +8,10 @@
             [com.blockether.vis.internal.context.agents :as agents]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.context.prompt :as prompt]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.toy-fixture :as toy]
+            [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.process :as process]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.python-surface :as python-surface]
             [com.blockether.vis.internal.paths :as paths]
@@ -541,9 +544,15 @@
 
 (defdescribe system-prompt-owners-test
   (it "sends the same common rules for both runtimes without naming either runtime or tool"
-      (doseq [interactive? [true false]]
+      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                         "vis-prompt-runtime-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+      (try
+        (binding [packages/*registry* (atom {})]
+          (toy/install! dir)
+          (let [adapter (process/make-adapter (packages/register! dir))]
+            (doseq [interactive? [true false]]
         (let [python (core-prompt-parts {} interactive?)
-              babashka (core-prompt-parts {:runtime-id "babashka" :runtime/adapter babashka/adapter} interactive?)
+              babashka (core-prompt-parts {:runtime-id "toy" :runtime/adapter adapter} interactive?)
               common (fn [parts]
                        (some #(when (and (= "vis" (get % "owner"))
                                          (= "Common rules" (get % "label")))
@@ -553,13 +562,14 @@
           (expect (not (str/blank? text)))
           (expect (= text (common babashka)))
           (expect (not (re-find #"(?i)babashka|bb\.edn|python|pyproject|\b(?:py3|bb)\b" text)))
-          (doseq [[owner parts] [["runtime:python" python] ["runtime:babashka" babashka]]]
+          (doseq [[owner parts] [["runtime:python" python] ["runtime:toy" babashka]]]
             (let [runtime-text (some #(when (= owner (get % "owner")) (get % "content")) parts)]
               (expect (not (str/blank? runtime-text)))
               (doseq [line (str/split-lines text)
                       :when (str/starts-with? line "- ")
                       sentence (str/split (subs line 2) #"(?<=[.!?])\s+")]
                 (expect (not (str/includes? runtime-text sentence)) (str owner ": " sentence)))))))))
+        (finally (checkpoint/delete-tree! dir))))))
 
 (defdescribe prompt-core-test
              ;; User decision: `## Calls` gives ls, cat, grep and patch their signatures

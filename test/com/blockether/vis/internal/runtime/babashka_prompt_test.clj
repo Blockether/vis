@@ -7,12 +7,14 @@
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
+            [com.blockether.vis.runtime-fixture :as fixture]
             [com.blockether.vis.internal.session.agents :as agents]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defn- assembled
-  [runtime-id history? child?]
+  [runtime-id adapter history? child?]
   (with-redefs [agents/enabled?
                 (constantly true)
 
@@ -25,8 +27,8 @@
           runtime-id
           (assoc :runtime-id runtime-id)
 
-          (= runtime-id "babashka")
-          (assoc :runtime/adapter babashka/adapter))
+          adapter
+          (assoc :runtime/adapter adapter))
         {:active-extensions [foundation/vis-extension mcp/vis-extension
                              {:ext/name "python-fixture"
                               :ext/source-nses ['com.blockether.vis.internal.python.extensions]
@@ -61,28 +63,23 @@
         (expect (str/starts-with? (renderer/render-ctx-static {:ctx ctx}) "```python\n"))
         (expect (str/includes? (get-in (engine/session-view ctx) ["session_utilization" "hint"])
                                "print(fold_session(\"-tN/iK\", gist))"))))
-  (it "assembles Clojure rules for leaders and children"
-      (doseq [child? [false true]]
-        (let [text (assembled "babashka" true child?)]
-          (expect (nil? (re-find #"\b(?:await|asyncio|Path)\b|print\(" text)))
-          (doseq [tool ["vis/bash" "vis/logs" "vis/send" "vis/contract" "vis/tools"
-                        "vis/fold_session" "vis/read_session" "council/publish"]]
-            (expect (str/includes? text tool) tool))
-          (expect (str/includes? text (if child? "council/ask_budget" "vis/list_sessions"))))))
-  (it "omits general history tools when introspection is off"
-      (let [leader
-            (assembled "babashka" false false)
-
-            child
-            (assembled "babashka" false true)]
-
-        (expect (not (str/includes? leader "vis/read_session")))
-        (expect (not (str/includes? child "vis/list_sessions")))
-        (expect (str/includes? child "vis/read_session"))))
+  (when-let [archive (fixture/archive "babashka")]
+    (it "uses the package rules for leaders and children"
+        (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                             "vis-runtime-prompt-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+          (try
+            (binding [packages/*registry* (atom {})]
+              (let [adapter (fixture/package-adapter! archive dir)]
+                (doseq [history? [false true] child? [false true]]
+                  (let [text (assembled "babashka" adapter history? child?)]
+                    (expect (str/includes? text "runs Babashka in a sandbox"))
+                    (expect (str/includes? text "Use `(vis/defs)`"))
+                    (expect (nil? (re-find #"\b(?:await|asyncio|Path)\b|print\(" text)))))))
+            (finally (checkpoint/delete-tree! dir))))))
   (it "keeps the Python prompt for explicit and default Python sessions"
       (doseq [child? [false true]]
-        (let [text (assembled "python" true child?)]
-          (expect (= (assembled nil true child?) text))
+        (let [text (assembled "python" nil true child?)]
+          (expect (= (assembled nil nil true child?) text))
           (doseq [rule ["`py3`, your only tool" "sh = await bash(cmd, wait=60)"
                         "council.publish(text, reply_to=entry_id)" "asyncio"
                         "await fixture.read()"]]

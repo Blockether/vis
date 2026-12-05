@@ -36,7 +36,7 @@
 
 (def ^:private greeter (io/file "test/resources/extensions/babashka-v1"))
 
-(def ^:private archive (runtime-fixture/pinned-archive "babashka"))
+(def ^:private archive (runtime-fixture/archive "babashka"))
 
 (defn- install-fixture!
   [source store]
@@ -108,10 +108,10 @@
           (get (document/schema-document "extension-host") "x-vis-services")
 
           {:strs [bind services]}
-          (json/read-json (slurp (runtime-fixture/pinned-source-file "babashka" "src/extension-services.json")))
+          (json/read-json (slurp (runtime-fixture/source-file "babashka" "src/extension-services.json")))
 
           sdk
-          (slurp (runtime-fixture/pinned-source-file "babashka" "src/extension_sdk.bb"))
+          (slurp (runtime-fixture/source-file "babashka" "src/extension_sdk.bb"))
 
           actual
           (into #{} (map second) (re-seq #"\(call! :([a-z-]+)\b" sdk))

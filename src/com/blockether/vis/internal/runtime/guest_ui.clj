@@ -1,13 +1,10 @@
 (ns com.blockether.vis.internal.runtime.guest-ui
-  "Build guest UI source and inspect media on the host."
-  (:require [charred.api :as json]
-            [clojure.java.io :as io]
+  "Read UI declarations and inspect media on the host."
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.view :as view]
-            [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.internal.runtime.guest-access :as access]
-            [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor])
+            [com.blockether.vis.internal.runtime.guest-access :as access])
   (:import [java.nio.channels Channels SeekableByteChannel]
            [java.util Base64]))
 
@@ -28,21 +25,6 @@
        (mapcat #(get % "x-vis-builder"))
        (sort-by #(get % "name"))
        vec))
-
-(defn builder-notes
-  "Read the optional builder notes from a guest language descriptor."
-  [language]
-  (get (guest-descriptor/descriptor language) "builder_notes"))
-
-(defn documented-builders
-  "Append the language notes to the shared builder text."
-  [language]
-  (let [notes (builder-notes language)]
-    (mapv (fn [row]
-            (if-let [note (get notes (get row "name"))]
-              (update row "doc" str "\n\n" note)
-              row))
-          (builders))))
 
 (defn- byte-limit
   ^long [rule]
@@ -69,8 +51,6 @@
 (defn- read-guest-source
   [name]
   (slurp (io/resource (str "com/blockether/vis/internal/runtime/" name)) :encoding "UTF-8"))
-
-(defmacro ^:private guest-source [name] (read-guest-source name))
 
 (defmacro ^:private define-source-plan []
   (binding [*read-eval* false]
@@ -217,63 +197,3 @@
   "Read media fields with the confined path access of the active session."
   [environment rule request]
   (media-reply rule request (partial read-media-path! environment)))
-
-(defn- bounds
-  []
-  (into (sorted-map)
-        (map (fn [{:strs [properties]}]
-               [(get-in properties ["type" "const"])
-                (into (sorted-map)
-                      (keep (fn [[field rule]]
-                              (when-let [limit (or (get rule "maxItems") (get rule "maxLength"))]
-                                [field limit])))
-                      properties)]))
-        (components)))
-
-(defn- source-text
-  []
-  (into {}
-        (keep (fn [{:strs [properties]}]
-                (let [checks (into {}
-                                   (keep (fn [[field rule]]
-                                           (when-let [text (get rule "x-vis-source-text")]
-                                             (let [minimum (get rule "minLength")
-                                                   maximum (get rule "maxLength")]
-                                               [field [minimum maximum
-                                                       (document/render text {"min" minimum "max" maximum})]]))))
-                                   properties)]
-                  (when (seq checks) [(get-in properties ["type" "const"]) checks]))))
-        (components)))
-
-(defn- builder-defaults
-  []
-  (into {}
-        (keep (fn [[shape {:strs [required properties]}]]
-                (let [defaults (into {}
-                                     (keep (fn [field]
-                                             (when-let [entry (find (get properties field) "default")]
-                                               [field (val entry)])))
-                                     required)]
-                  (when (seq defaults) [shape defaults]))))
-        (definitions)))
-
-(def ^:private source
-  (delay
-    (let [errors (get (document/schema-document "view") "x-vis-declaration-errors")
-          data {"item_defaults" (builder-defaults)
-                "node_bounds" (bounds)
-                "source_rules" (into {} (map #(vector % (select-keys (source-rule %) ["url_pattern" "probe_bytes"])))
-                                     ["picture" "media"])
-                "source_text" (source-text)
-                "arrow_plan" (source-plan "arrows")
-                "declaration_errors" {"live_view" (select-keys (get errors "live_view") ["header"])
-                                      "canvas_card" (get errors "canvas_card")}
-                "builders" (documented-builders :clojure)}
-          literal (json/write-json-str (wire/json-str data) :escape-slash false)]
-      (str (guest-source "guest_ui_ns.clj.txt")
-           "(def ^:private sdk-data ((if (find-ns 'cheshire.core) "
-           "(resolve 'cheshire.core/parse-string) (requiring-resolve 'charred.api/read-json)) " literal "))\n"
-           (guest-source "guest_ui_plan.clj.txt")
-           (guest-source "guest_ui_builders.clj.txt")))))
-
-(defn clojure-source "Return the Babashka source and its JSON schema data." [] @source)

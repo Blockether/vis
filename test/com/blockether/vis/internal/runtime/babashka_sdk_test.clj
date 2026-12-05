@@ -11,25 +11,38 @@
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.loop.environment :as environment]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.session-services :as session-services]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.guest :as sdk]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.guest-file-fixture :as fixture-file]
             [com.blockether.vis.internal.runtime.guest-file :as guest-file]
             [com.blockether.vis.test-direct-runtime :as direct]
-            [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [lazytest.core :refer [defdescribe expect it]])
+            [lazytest.core :refer [around defdescribe expect it set-ns-context!]])
   (:import [java.io RandomAccessFile]
            [java.nio.file CopyOption Files LinkOption StandardCopyOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.util Base64]
            [java.util.concurrent CountDownLatch TimeUnit]))
+
+(def ^:dynamic ^:private *adapter* nil)
+
+(set-ns-context!
+  [(around [run]
+     (if-let [archive (runtime-fixture/archive "babashka")]
+       (let [dir (.toFile (Files/createTempDirectory "vis-sdk-package-" (make-array FileAttribute 0)))]
+         (try
+           (binding [packages/*registry* (atom {})]
+             (binding [*adapter* (runtime-fixture/package-adapter! archive dir)]
+               (run)))
+           (finally (checkpoint/delete-tree! dir))))
+       (run)))])
 
 (defn- block!
   [env code & [options]]
@@ -49,16 +62,16 @@
 
         bindings
         (mapv (fn [sym]
-                {:sym sym :val (constantly "bound")})
+                {:id (str sym) :handler (constantly "bound")})
               surfaces)
 
         gh
         (assoc (first bindings)
-          :doc "List runs."
-          :signature "(*, limit=3)"
-          :keys "Keys: limit"
-          :result "Returns: A list."
-          :val (fn [options]
+          :summary "List runs."
+          :public-contract {"parameters" [{"name" "limit" "kind" "keyword_only"}]}
+          :contract {"parameters" [{"name" "limit" "kind" "keyword_only"}]}
+          :parallel? true
+          :handler (fn [options]
                  (.countDown both)
                  (when-not (.await both 5 TimeUnit/SECONDS)
                    (throw (ex-info "Both host calls must run together." {})))
@@ -67,7 +80,7 @@
         context
         (runtime/context env)]
 
-    (runtime/bind-tools! babashka/adapter context (assoc bindings 0 gh) [])
+    (runtime/bind-tools! *adapter* context (assoc bindings 0 gh) [])
     (expect (= "[3 2]\n"
                (block! env "(prn (vis/gather #(gh/runs {:limit 3}) #(gh/runs {:limit 2})))")))
     (expect
@@ -75,19 +88,20 @@
         "[\"bound\" \"bound\" \"bound\" \"bound\" \"bound\" \"bound\"]\n"
         (block!
           env
-          "(prn [(clj/run_tests) (py/run_tests) (js/run_tests) (music/status) (uplink/info) (spel/installed)])")))
-    (expect (= "bound\n" (block! env "(println (gh/alias_probe))")))
+          "(prn [(clj/run-tests) (py/run-tests) (js/run-tests) (music/status) (uplink/info) (spel/installed)])")))
+    (expect (= "bound\n" (block! env "(println (gh/alias-probe))")))
     (expect (str/includes? (block! env "(prn (vis/apropos \"gh.runs\"))") "List runs."))
-    (expect (str/includes? (block! env "(println (vis/doc 'gh/runs))") "Keys: limit"))
-    (runtime/bind-tools! babashka/adapter context [] surfaces)
+    (expect (= "limit\n"
+               (block! env "(println (get-in (vis/contract 'gh/runs) [\"parameters\" 0 \"name\"]))")))
+    (runtime/bind-tools! *adapter* context [] surfaces)
     (expect (= "nil\n" (block! env "(prn (resolve 'gh/runs))")))
     (let [doc (block! env "(println (vis/doc 'vis/grep))")]
-      (expect (str/includes? doc "(vis/grep {:query"))
-      (expect (str/includes? doc "(vis/next-page page)"))
+      (expect (str/includes? doc "(vis/grep [spec] [spec opts])"))
+      (expect (str/includes? doc "Search the workspace"))
       (expect (not (re-find #"next\(r|\.pages\(\)|\.all\(\)|StopIteration" doc))))
-    (doseq [[tool example] [["show" "(vis/show"] ["ls" "(vis/ls"] ["edit" "(vis/edit"]
-                          ["bash" "(vis/bash"] ["fold_session" "(vis/fold_session"]]]
-      (expect (str/includes? (block! env (str "(println (vis/doc 'vis/" tool "))")) example)))
+    (doseq [tool ["show" "ls" "edit" "bash" "fold_session"]]
+      (expect (str/includes? (block! env (str "(println (vis/doc 'vis/" tool "))"))
+                             (str "# vis/" tool))))
     (expect (= "true\n"
                (block! env "(println (seq? (seq (get (vis/contract 'vis/grep) \"parameters\"))))")))))
 
@@ -119,7 +133,7 @@
   (with-redefs [discovery/skills (constantly [{:name "fixture-skill" :description "Fixture summary."
                                               :body "Whole skill body."}])]
     (expect (str/includes? (block! env "(println (vis/doc 'fixture-skill))") "Whole skill body.")))
-  (expect (= "nil\n" (block! env "(prn (vis/doc \"../sessions.db\"))")))
+  (expect (str/includes? (block! env "(prn (vis/doc \"../sessions.db\"))") "is not a handle"))
   (expect (= "[]\n" (block! env "(prn (vis/defs))")))
   (block! env "(defn probe \"Probe doc.\" [x] (inc x)) (def test-value 42)")
   (expect (= "[{\"name\" \"probe\", \"kind\" \"helper\"} {\"name\" \"test-value\", \"kind\" \"value\"}]\n"
@@ -131,11 +145,15 @@
                                      "(println (json/generate-string (mapv vis/contract "
                                      "['vis/show 'vis/defs 'vis/edit 'vis.ui/button 'vis/grep])))")))]
     (doseq [contract contracts]
-      (expect (document/valid? "symbol" contract) (pr-str contract)))
+      (expect (document/valid-json? "symbol" "callable" contract)
+              (pr-str (document/explain-json "symbol" "callable" contract))))
     (expect (= "observation" (get (first contracts) "tag")))
     (expect (= "mutation" (get (nth contracts 2) "tag")))
     (let [show (some #(when (= "show" (:guest/id %)) %) sdk/verbs)]
-      (expect (= (extension/symbol-contract show "vis/show") (first contracts))))))
+      (expect (= (assoc (extension/public-callable-contract show) "name" "vis/show"
+                         "signature" "[path] [path start] [path start end] [path opts]"
+                         "parameters" (mapv #(assoc % "default_source" (when (get % "default_is_none") "None"))
+                                            (get (extension/public-callable-contract show) "parameters"))) (first contracts))))))
 
 (defn- check-files!
   [env dir]
@@ -169,7 +187,7 @@
     (expect (= "edit: old #1: expected one match, found 0\n"
                (block! env (str "(try (vis/edit " path " \"missing\" \"new\") "
                                 "(catch Exception e (println (ex-message e))))"))))
-    (expect (= "ls: limit must be an int >= 1 or nil, got true\n"
+    (expect (= "ls: limit must be an int >= 1 or None, got True\n"
                (block! env "(try (vis/ls \".\" {:limit true}) (catch Exception e (println (ex-message e))))")))
     (expect
       (=
@@ -244,7 +262,7 @@
 
 (defn- check-council-refs! [env language]
   (let [sid (:session-id env)
-        child-id (random-uuid)
+        child-id (str (random-uuid))
         seen (atom [])
         started (atom [])]
     (try
@@ -269,37 +287,28 @@
                               (str "(let [[child] (council/run [\"Check\"]) "
                                    "[following] (council/run [{:child child :task \"Again\"}])] "
                                    "(println \"ready\"))"))))))
-      (expect (= [["Check"] [{"child" (str child-id) "task" "Again"}]] @seen))
+      (expect (= [["Check"] [{"child" child-id "task" "Again"}]] @seen))
       (finally (doseq [id @started] (task/discard! sid id))))))
-
-(defn- fixture-job "Add one to the test value." [value] (inc (long value)))
 
 (defn- check-extension-task!
   [env]
-  (let [ext
-        (extension/build-extension
-          {:ext/name "bb-sdk-job"
-           :ext/description "Run a test job."
-           :ext/kind "tools"
-           :ext/engine {:ext.engine/alias 'bb_job
-                        :ext.engine/symbols [(assoc (extension/symbol #'fixture-job {:raw? true})
-                                               :ext.symbol/python-task? true
-                                               :ext.symbol/detachable? false)]}})
-
-        installed
-        (:extensions env)]
-
-    (swap! installed conj ext)
+  (let [context (runtime/context env)
+        owner (:session-id env)
+        task-id (atom nil)
+        id "fixture.job"]
     (try
-      (environment/sync-extension-symbols-into! (runtime/context env) env @installed)
-      (expect
-        (=
-          "tool 42\n"
-          (block!
-            env
-            "(let [job (bb_job/fixture_job 41)] (println (get job \"kind\") (vis/result job 3000)))")))
-      (finally (swap! installed #(vec (remove #{ext} %)))
-               (environment/sync-active-extension-symbols! env)))))
+      (runtime/bind-tools! *adapter* context
+        [{:id id :contract {"parameters" [{"name" "value" "required" true}]}
+          :handler (fn [{:strs [value]}]
+                     (let [{:keys [row complete!]} (task/start-manual! owner {:name "fixture job"} (fn [_]))]
+                       (reset! task-id (:id row))
+                       (complete! (constantly {:state :done :value (inc (long value))}))
+                       {"__vis_host_task__" (task/guest-task owner (:id row))}))}] [])
+      (expect (= "tool 42\n"
+                 (block! env "(let [job (fixture/job 41)] (println (get job \"kind\") (vis/result job 3000)))")))
+      (finally
+        (runtime/bind-tools! *adapter* context [] [id])
+        (when-let [id @task-id] (task/discard! owner id))))))
 
 (defn- check-pages!
   [env path]
@@ -405,7 +414,7 @@
          "(println (get (vis/result b 7000) \"out\")))")))
 
 (defn- check-project-path-and-wait!
-  [archive]
+  []
   (let [dir
         (.toFile (Files/createTempDirectory "vis-bb-parity-" (make-array FileAttribute 0)))
 
@@ -421,9 +430,7 @@
                 (str dir)
 
                 runtime/*adapters*
-                (atom {"python" direct/adapter "babashka" babashka/adapter})]
-
-        (runtime/install! babashka/adapter {:archive archive})
+                (atom {"python" direct/adapter "babashka" *adapter*})]
         (doseq
           [[runtime-id file-code wait-code]
            [["python"
@@ -479,7 +486,10 @@
 
 (defn- window-hint [language tool cursor]
   (let [{:strs [option_name option_assignment ls_continue grep_continue] :as spelling}
-        (get (guest-docs/descriptor language) "spelling")
+        (get (if (= :python language)
+               (guest-docs/descriptor language)
+               (json/read-json (slurp (runtime-fixture/source-file "babashka" "src/ui/descriptor.json"))))
+             "spelling")
         max-pages (format option_name "max_pages")]
     (case tool
       :ls (str (format ls_continue (format option_assignment "offset" cursor))
@@ -502,7 +512,7 @@
                   (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
 
 (defn- check-window-parity!
-  [archive]
+  []
   (let [dir (.toFile (Files/createTempDirectory "vis-bb-windows-" (make-array FileAttribute 0)))
         router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
                                    :models [{:name "model"}]}])
@@ -515,8 +525,7 @@
       (doseq [name ["b" "c" "d" "e" "f" "g" "h" "i" "j" "k"]]
         (spit (io/file dir "pages" (str name ".txt")) "window-test\n"))
       (binding [workspace/*workspace-root* (str dir)
-                runtime/*adapters* (atom {"python" direct/adapter "babashka" babashka/adapter})]
-        (runtime/install! babashka/adapter {:archive archive})
+                runtime/*adapters* (atom {"python" direct/adapter "babashka" *adapter*})]
         (let [[python babashka]
               (with-redefs [sdk/handler (fn [ctx tool]
                                           (let [invoke (handler ctx tool)]
@@ -598,14 +607,13 @@
              (= "edit" tool) (assoc "file" after)))
          (finally (Files/deleteIfExists (.toPath target))))))
 
-(defn- check-file-cases! [archive]
+(defn- check-file-cases! []
   (let [dir (.getCanonicalFile (.toFile (Files/createTempDirectory "vis-bb-file-cases-" (make-array FileAttribute 0))))
         router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
                                    :models [{:name "model"}]}])
         {:strs [path cases]} (json/read-json (slurp (io/resource "vis-contract/fixtures/file-verbs.json") :encoding "UTF-8"))]
     (try (binding [workspace/*workspace-root* (str dir)
-                   runtime/*adapters* (atom {"babashka" babashka/adapter})]
-           (runtime/install! babashka/adapter {:archive archive})
+                   runtime/*adapters* (atom {"babashka" *adapter*})]
            (let [env (environment/create-environment router {:runtime-id "babashka" :db (str dir "/file-cases.db")})]
              (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
                   (doseq [row cases :when (not-any? #(get row %) ["python_only" "path_conversion_fails" "changes_conversion_fails"])]
@@ -618,12 +626,11 @@
                            (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
          (finally (checkpoint/delete-tree! dir)))))
 
-(defn- check-raw-file-primitives! [archive]
+(defn- check-raw-file-primitives! []
   (let [root (.getCanonicalFile (.toFile (Files/createTempDirectory "vis-bb-host-files-" (make-array FileAttribute 0))))
         path (.getPath root)
         grants (fixture-file/exact-grants path)
-        adapter (runtime/new-variant babashka/adapter {})
-        installed (runtime/install! adapter {:archive archive})
+        adapter *adapter*
         handler sdk/handler]
     (try
         (doseq [limited? [false true]]
@@ -634,7 +641,8 @@
                                                                      :deny-write-rules [(str path "/permission-denied")]})}
                      :jail-policy-fn (constantly {:allow-read [path] :allow-read-write [path]
                                                   :net-enabled? false})}
-                context (runtime/start! adapter {:environment env})]
+                context (runtime/start! adapter {:environment env
+                                                 :package-bindings (fn [_] (session-services/bindings (constantly env) [] nil nil))})]
             (try
               (fixture-file/check-host-primitives!
                 path limited?
@@ -659,21 +667,20 @@
                     (expect (= [path] (mapv first @calls)))
                     (json/read-json (:stdout result)))))
               (finally (runtime/cancel! adapter context false)))))
-      (finally (checkpoint/delete-tree! installed)
-               (checkpoint/delete-tree! root)))))
+      (finally (checkpoint/delete-tree! root)))))
 
 (defdescribe file-primitives
-  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
+  (when (runtime-fixture/archive "babashka")
     (it "runs the shared file primitives with one raw request per Babashka call"
-        (check-raw-file-primitives! archive))))
+        (check-raw-file-primitives!))))
 
 (defdescribe
   babashka-sdk
-  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
+  (when (runtime-fixture/archive "babashka")
     (it "keeps the shared file cases in the Babashka sandbox"
-        (check-file-cases! archive))
+        (check-file-cases!))
     (it "reads the same windows as Python with one call per Babashka window"
-        (check-window-parity! archive))
+        (check-window-parity!))
     (it "reads a fresh authorized file on each Babashka continuation"
         (let [^java.io.File dir (.toFile (Files/createTempDirectory "vis-bb-snapshot-" (make-array FileAttribute 0)))
               file (io/file dir "rows.txt")
@@ -681,8 +688,7 @@
                                          :models [{:name "model"}]}])]
           (try
             (binding [workspace/*workspace-root* (str dir)
-                      runtime/*adapters* (atom {"babashka" babashka/adapter})]
-              (runtime/install! babashka/adapter {:archive archive})
+                      runtime/*adapters* (atom {"babashka" *adapter*})]
               (let [env (environment/create-environment router {:runtime-id "babashka" :db (str (io/file dir "snapshot.db"))})]
                 (try
                   (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
@@ -706,8 +712,7 @@
                           (str "(try (println (vis/edit " (pr-str (str path)) " \"old\" \"new\")) "
                                "(catch Exception e (println (ex-message e))))"))]
           (try (binding [workspace/*workspace-root* (str dir)
-                         runtime/*adapters* (atom {"babashka" babashka/adapter})]
-                 (runtime/install! babashka/adapter {:archive archive})
+                         runtime/*adapters* (atom {"babashka" *adapter*})]
                  (let [env (environment/create-environment router {:runtime-id "babashka" :db (str dir "/edit.db")})]
                    (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
                         (doseq [kind [:inode :content :link]]
@@ -743,15 +748,14 @@
                                  (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
                (finally (checkpoint/delete-tree! (.toFile dir))))))
     (it "reads relative files and parks host waits in both jailed guests"
-        (check-project-path-and-wait! archive))
+        (check-project-path-and-wait!))
     (it "resolves Council handles in both jailed guests"
         (let [dir (Files/createTempDirectory "vis-council-refs-" (make-array FileAttribute 0))
               router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
                                          :models [{:name "model"}]}])]
           (try (binding [workspace/*workspace-root* (str dir)
-                         runtime/*adapters* (atom {"python" direct/adapter "babashka" babashka/adapter})]
-                 (runtime/install! babashka/adapter {:archive archive})
-                 (doseq [language ["python" "babashka"]]
+                         runtime/*adapters* (atom {"python" direct/adapter "babashka" *adapter*})]
+                 (doseq [language ["babashka" "python"]]
                    (let [env (environment/create-environment router {:runtime-id language
                                                                      :db (str dir "/council.db")})]
                      (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
@@ -767,8 +771,7 @@
               handler sdk/handler]
           (try
             (binding [workspace/*workspace-root* (str dir)
-                      runtime/*adapters* (atom {"babashka" babashka/adapter})]
-              (runtime/install! babashka/adapter {:archive archive})
+                      runtime/*adapters* (atom {"babashka" *adapter*})]
               (let [env (environment/create-environment router {:runtime-id "babashka" :db (str (io/file dir "page.db"))})]
                 (try
                   (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
@@ -787,39 +790,31 @@
                   (finally (environment/dispose-environment! env)
                            (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
             (finally (checkpoint/delete-tree! dir)))))
-    (it "uses contracts, named tools, pages, live context and Tasks in a real guest"
-        (let [^java.io.File dir (.toFile (Files/createTempDirectory "vis-bb-sdk-"
-                                                                    (make-array FileAttribute 0)))
-              router (svar/make-router [{:id :lmstudio
-                                         :api-key "test"
-                                         :base-url "http://127.0.0.1:1234/v1"
-                                         :models [{:name "model"}]}])
-              policy jail/runtime-worker-policy]
-
-          (binding [runtime/*adapters* (atom {"babashka" babashka/adapter})]
-            (try (runtime/install! babashka/adapter {:archive archive})
-                 (let [env (environment/create-environment
-                             router
-                             {:runtime-id "babashka" :db (.getPath (io/file dir "sessions.db"))})]
-                   (try (with-redefs [jail/runtime-worker-policy
-                                      (fn [base manifest authority]
-                                        (policy (update base :allow-read-write conj (.getPath dir))
-                                                manifest
-                                                authority))]
-                          (check-tools! env)
-                          (check-discovery! env)
-                          (check-context! env)
-                          (check-files! env dir)
-                          (check-write-authority! env dir)
-                          (check-tasks! env)
-                          (check-extension-task! env)
-                          (check-pages! env (str (io/file dir "rows.txt")))
-                          (check-mcp! env))
-                        (finally (environment/dispose-environment! env)
-                                 (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id
-                                                                                     env))))))
-                 (finally (checkpoint/delete-tree! dir))))))))
-
+    (doseq [[name check]
+            [["binds named tools with contracts" (fn [env _] (check-tools! env))]
+             ["looks up documentation and session definitions" (fn [env _] (check-discovery! env))]
+             ["refreshes the session context before each block" (fn [env _] (check-context! env))]
+             ["reads, edits and continues real file and log pages"
+              (fn [env dir]
+                (check-files! env dir)
+                (check-pages! env (str (io/file dir "rows.txt"))))]
+             ["does not grant writes from a tool result" check-write-authority!]
+             ["settles shell and Council Tasks" (fn [env _] (check-tasks! env))]
+             ["returns an extension Task through the session worker" (fn [env _] (check-extension-task! env))]
+             ["resolves MCP tools and prompts by their admitted aliases" (fn [env _] (check-mcp! env))]]]
+      (it name
+          (let [dir (.toFile (Files/createTempDirectory "vis-bb-sdk-" (make-array FileAttribute 0)))
+                router (svar/make-router [{:id :lmstudio :api-key "test"
+                                           :base-url "http://127.0.0.1:1234/v1" :models [{:name "model"}]}])]
+            (binding [runtime/*adapters* (atom {"babashka" *adapter*})]
+              (try
+                (let [env (environment/create-environment
+                            router {:runtime-id "babashka" :db (.getPath (io/file dir "sessions.db"))})]
+                  (try
+                    (check env dir)
+                    (finally (environment/dispose-environment! env)
+                             (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env))))))
+                (finally (checkpoint/delete-tree! dir)))))))))
 
 (defn- read-log-windows!
   [router dir runtime-id]
@@ -845,15 +840,14 @@
                (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
 
 (defdescribe log-window-parity
-  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
+  (when (runtime-fixture/archive "babashka")
     (it "reads byte-equal shell log windows in both guests"
         (let [dir (.toFile (Files/createTempDirectory "vis-log-windows-" (make-array FileAttribute 0)))
               router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
                                          :models [{:name "model"}]}])]
           (try
             (binding [workspace/*workspace-root* (str dir)
-                      runtime/*adapters* (atom {"python" direct/adapter "babashka" babashka/adapter})]
-              (runtime/install! babashka/adapter {:archive archive})
+                      runtime/*adapters* (atom {"python" direct/adapter "babashka" *adapter*})]
               (let [python (read-log-windows! router dir "python")
                     babashka (read-log-windows! router dir "babashka")]
                 (expect (= python babashka))

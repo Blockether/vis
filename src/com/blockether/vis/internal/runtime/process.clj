@@ -80,7 +80,7 @@
   [{:keys [^SocketChannel socket write-lock]} definition frame]
   (validate! definition frame)
   (let [bytes
-        (.getBytes (str (wire/json-str frame) "\n") StandardCharsets/UTF_8)
+        (.getBytes (str (wire/canonical-json-str frame) "\n") StandardCharsets/UTF_8)
 
         buffer
         (ByteBuffer/wrap bytes)]

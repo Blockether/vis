@@ -1154,7 +1154,6 @@
             recipe (io/file remote "build-package")
             fixture (io/file root "vis/bin/stage-runtime-packages")
             lock (io/file root "vis/runtimes.lock")
-            fixture-lock (io/file root "vis/test/resources/runtime-fixtures.lock")
             cache (io/file root "cache")
             online (io/file root "online")
             offline (io/file root "offline")
@@ -1185,23 +1184,10 @@
                   {:keys [exit output]} (stage! local [] (str pin "=" remote))]
               (expect (= 0 exit) output)
               (expect (= "local edit" (slurp (io/file local "toy/marker")))))
-            (let [saved (io/file root "saved")
-                  release (io/file root "release")
-                  fixture-pin (git! remote "rev-parse" "HEAD")]
-              (io/make-parents fixture-lock)
-              (spit fixture-lock (str "file://" (.getRawPath (.toURI ^File remote)) " " fixture-pin "\n"))
-              (let [{:keys [exit output]} (stage! saved ["--fixtures"] "")]
-                (expect (= 0 exit) output)
-                (expect (= "pinned" (slurp (io/file saved "toy/source/marker"))))
-                (expect (= "not pinned" (slurp (io/file saved "pinned/toy/source/marker"))))
-                (expect (= {:exit 0 :output "not pinned"}
-                           (run-bash ["tar" "-xOzf" (str (io/file saved "pinned/toy/package.tar.gz"))
-                                      "marker"] {}))))
-              (let [{:keys [exit output]} (stage! release [] "")]
-                (expect (= 0 exit) output)
-                (expect (= "pinned" (slurp (io/file release "toy/marker"))))
-                (expect (not (.exists (io/file release "pinned")))))
-              (.delete fixture-lock))
+            (let [release (io/file root "release")
+                  {:keys [exit output]} (stage! release [] "")]
+              (expect (= 0 exit) output)
+              (expect (= "pinned" (slurp (io/file release "toy/marker")))))
             (delete-tree! remote)
             (let [{:keys [exit output]} (stage! offline ["--fixtures"] "")]
               (expect (= 0 exit) output)

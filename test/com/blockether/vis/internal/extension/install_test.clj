@@ -6,9 +6,7 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.install :as install]
-            [com.blockether.vis.internal.extension.worker-protocol-test :as protocol-test]
             [com.blockether.vis.internal.paths :as paths]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.runtime-fixture :as runtime-fixture]
@@ -102,7 +100,7 @@
                     packages/descriptor (constantly {"roles" ["session"]})]
         (expect (str/includes? (message #(install/install! {:source "absent" :runtime "python" :trust true}))
                                "not available for extensions"))))
-  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "refuses paths that leave the package during the confined files operation"
         (with-test-directory
           (fn [directory]
@@ -110,9 +108,7 @@
                   target (io/file directory "extensions")
                   outside (doto (io/file directory "outside") .mkdir)
                   shared (io/file source "shared")
-                  adapter (runtime/new-variant babashka/adapter nil)]
-              (let [installed (runtime/install! adapter {:archive archive})]
-                (#'protocol-test/stage-runtime! directory (io/file installed "bb")))
+                  adapter (runtime-fixture/package-adapter! archive (io/file directory "runtime"))]
               (Files/createSymbolicLink (.toPath shared) (.toPath outside) attributes)
               (binding [runtime/*adapters* (atom {"babashka" adapter})]
                 (doseq [[path reason] [["../../outside" "leaves its root"]
@@ -129,11 +125,9 @@
                   target (io/file root "extensions")
                   scope (io/file target ".runtimes/babashka/vis-greeter")
                   pointer (.toPath (io/file scope "current"))
-                  adapter (runtime/new-variant babashka/adapter nil)
+                  adapter (runtime-fixture/package-adapter! archive (io/file directory "runtime"))
                   ignore (io/file target ".gitignore")
                   expected-ignore "/local-data\n# Installed packages and private installer state.\n/*/\n/.*\n"]
-              (let [installed (runtime/install! adapter {:archive archive})]
-                (#'protocol-test/stage-runtime! directory (io/file installed "bb")))
               (io/make-parents ignore)
               (spit ignore "/local-data")
               (io/make-parents (io/file source "shared/message.txt"))
@@ -161,15 +155,13 @@
                 (expect (not (.exists (io/file scope "1.1.0"))))
                 (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
                 (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))
-  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "prepares a cold Maven dependency through the install proxy"
         (with-test-directory
           (fn [directory]
             (let [source (copy-greeter! (io/file directory "source"))
                   target (io/file directory "extensions")
-                  adapter (runtime/new-variant babashka/adapter nil)
-                  installed (runtime/install! adapter {:archive archive})]
-              (#'protocol-test/stage-runtime! directory (io/file installed "bb"))
+                  adapter (runtime-fixture/package-adapter! archive (io/file directory "runtime"))]
               (spit (io/file source "babashka/bb.edn")
                     (pr-str {:paths ["src"]
                              :mvn/repos {"central" {:url "https://repo.maven.apache.org/maven2/"}}

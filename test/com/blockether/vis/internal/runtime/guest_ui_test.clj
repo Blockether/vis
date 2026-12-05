@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.view :as view]
             [com.blockether.vis.internal.runtime.guest-ui :as ui]
+            [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.util Base64]))
 
@@ -46,19 +47,18 @@
   (let [prefix
         (str (gensym "guest-ui-"))
 
-        kernel
-        (create-ns (symbol prefix))
+        rename-source
+        #(-> %
+             (str/replace #"(?<![a-z.-])vis(?=[./\s)])" prefix)
+             (str/replace #"session-ui-(naming|port)" (str prefix ".$1"))
+             (str/replace "cheshire.core" "charred.api")
+             (str/replace "/parse-string" "/read-json"))]
 
-        rename-vis
-        (fn [source]
-          (str/replace source #"(?<![a-z.-])vis(?=[./\s)])" prefix))]
-
-    (try (binding [*ns* kernel] (refer 'clojure.core))
-         (intern kernel
-                 'call
-                 (fn [_ rule request]
-                   (ui/media-reply rule request)))
-         (load-string (rename-vis (str (ui/clojure-source) "\n" checks)))
+    (try (load-string (rename-source
+                        (slurp (runtime-fixture/source-file "babashka" "generated/session_ui.bb"))))
+         (let [port (symbol (str prefix ".port"))]
+           (with-bindings {(ns-resolve port '*request-media*) ui/media-reply}
+             (load-string (rename-source (str "(ns " prefix ")\n" checks)))))
          (finally (doseq [one
                           (all-ns)
 
@@ -81,10 +81,13 @@
         (expect (= (count rows) (count (set paths))))
         (doseq [path paths]
           (expect (python-builder? python path) path))))
-  (it "defines the builders and leaves the five live app verbs to the host"
-      (let [actual
-            (eval-builders
-              "(let [prefix (str (ns-name *ns*))]
+  (when (runtime-fixture/archive "babashka")
+    (it
+      "defines the builders and leaves the five live app verbs to the host"
+      (let
+        [actual
+         (eval-builders
+           "(let [prefix (str (ns-name *ns*))]
                   (into {} (for [n (all-ns) :let [name (str (ns-name n))]
                                 :when (clojure.string/starts-with? name (str prefix \".ui\"))]
                              [(symbol (str \"vis\" (subs name (count prefix))))
@@ -95,39 +98,46 @@
         (expect (not-any? (get actual 'vis.ui) host-app-verbs))
         (doseq [definitions (vals actual)
                 {:keys [doc arglists]} (vals definitions)]
+
           (expect (and (string? doc) (not (str/blank? doc))))
-          (expect (every? vector? arglists))))))
+          (expect (every? vector? arglists)))))))
 
 (defdescribe
   generated-builder-results
-  (it
-    "uses schema defaults, preserves options and builds canvas edges"
-    (expect
-      (=
-        [{:type "heading" :id "n1" :text "Text" :level 2 :is-growing true}
-         {:type "toggle" :name "choice" :options [{:value "yes" :label "yes"}] :is-multiple false}
-         {:id "card" :title "Note" :kind "note" :edges [{:from "n1" :label "Last"}]} 200]
-        (eval-builders
-          "[(vis.ui/heading \"n1\" \"Text\" {:is_growing true})
+  (when (runtime-fixture/archive "babashka")
+    (it
+      "uses schema defaults, preserves options and builds canvas edges"
+      (expect
+        (=
+          [{:type "heading" :id "n1" :text "Text" :level 2 :is-growing true}
+           {:type "toggle" :name "choice" :options [{:value "yes" :label "yes"}] :is-multiple false}
+           {:id "card" :title "Note" :kind "note" :edges [{:from "n1" :label "Last"}]} 200]
+          (eval-builders
+            "[(vis.ui/heading \"n1\" \"Text\" {:is_growing true})
                      (vis.ui/toggle \"choice\" [\"yes\"])
                      (vis.ui.canvas/note \"card\" \"Note\" {:after [\"n1\" {:from \"n1\" :label \"Last\"}]})
-                     (vis.ui.limit/bound :diff :threads)]")))))
+                     (vis.ui.limit/bound :diff :threads)]"))))))
 
-(defdescribe assembled-app-and-scene
-             (it "puts app headers before the body and fills scene collections"
-                 (expect
-                   (= [{:placement "attachment" :title "Console" :description "2"
-                        :nodes [{:type "plaintext" :name "search" :id "search"}
-                                {:type "paragraph" :id "body" :text "Text"}]
-                        :header ["search"]}
-                       {:type "scene" :id "world" :width 80 :height 40 :objects [] :meshes []}
-                       {:type "scene" :id "world" :width 80 :height 40
-                        :objects [{:id "ball"}] :meshes []}]
-                      (eval-builders
-                        "[(vis.ui/app \"Console\" {:description 2 :header [{:type \"plaintext\" :name \"search\"}]}
+(defdescribe
+  assembled-app-and-scene
+  (when (runtime-fixture/archive "babashka")
+    (it
+      "puts app headers before the body and fills scene collections"
+      (expect
+        (=
+          [{:placement "attachment"
+            :title "Console"
+            :description "2"
+            :nodes [{:type "plaintext" :name "search" :id "search"}
+                    {:type "paragraph" :id "body" :text "Text"}]
+            :header ["search"]}
+           {:type "scene" :id "world" :width 80 :height 40 :objects [] :meshes []}
+           {:type "scene" :id "world" :width 80 :height 40 :objects [{:id "ball"}] :meshes []}]
+          (eval-builders
+            "[(vis.ui/app \"Console\" {:description 2 :header [{:type \"plaintext\" :name \"search\"}]}
                            {:type \"paragraph\" :id \"body\" :text \"Text\"})
                          (vis.ui/scene \"world\" 80 40)
-                         (vis.ui/scene \"world\" 80 40 {:objects '({:id \"ball\"}) :meshes nil})]")))))
+                         (vis.ui/scene \"world\" 80 40 {:objects '({:id \"ball\"}) :meshes nil})]"))))))
 
 (defn- refused
   [rule request]
@@ -147,12 +157,19 @@
         (expect (= {"media_type" "image/png"}
                    (ui/media-reply "picture" {"data" data "type_only" true})))))
   (it "passes paths to the host reader for full reads and probes"
-      (let [data (.decode (Base64/getDecoder) ^String png)
-            calls (atom [])
-            read-path! (fn [path limit probe?]
-                         (swap! calls conj [path limit probe?])
-                         data)]
-        (expect (= "image/png" (get (ui/media-reply "picture" {"path" "p.png"} read-path!) "media_type")))
+      (let [data
+            (.decode (Base64/getDecoder) ^String png)
+
+            calls
+            (atom [])
+
+            read-path!
+            (fn [path limit probe?]
+              (swap! calls conj [path limit probe?])
+              data)]
+
+        (expect (= "image/png"
+                   (get (ui/media-reply "picture" {"path" "p.png"} read-path!) "media_type")))
         (expect (= {"media_type" "image/png"}
                    (ui/media-reply "picture" {"path" "p.png" "type_only" true} read-path!)))
         (expect (= [["p.png" false] ["p.png" true]] (mapv (juxt first last) @calls)))
@@ -184,34 +201,39 @@
             (str "the picture has " (inc most) " bytes; an image node holds at most " most " bytes")
             (refused "picture" {"data" (byte-array (inc most))}))))))
 
-
 (defn- media-request
   [{:strs [data repeat_bytes] :as request}]
   (cond-> (dissoc request "repeat_bytes")
-    (string? data) (assoc "data" (.decode (Base64/getDecoder) ^String data))
-    repeat_bytes (assoc "data" (byte-array repeat_bytes))))
+    (string? data)
+    (assoc "data" (.decode (Base64/getDecoder) ^String data))
 
-(defdescribe media-contract-fixture
-             (it "returns the same media fields and faults as the SDK"
-                 (let [{:strs [cases arrow_cases]}
-                       (json/read-json (slurp (io/resource "vis-contract/fixtures/ui-media.json")))]
-                   (doseq [{:strs [name rule request] expected "expect"} (concat cases arrow_cases)]
-                     (let [reply
-                           (try {"value" (if (= "arrows" rule)
-                                            (some->> (eval-builders
-                                                       (str "(:edges (vis.ui.canvas/card \"card\" \"Title\" "
-                                                            (pr-str request) "))"))
-                                                     (mapv #(update-keys % clojure.core/name)))
-                                            (ui/media-reply rule (media-request request)))}
-                                (catch Exception caught
-                                  (let [error (if (instance? clojure.lang.Compiler$CompilerException caught)
-                                                (ex-cause caught) caught)]
-                                    (when-not (instance? clojure.lang.ExceptionInfo error)
-                                      (throw caught))
-                                    {"error" {"type" (get (ex-data error) :media-error "ValueError")
-                                              "message" (ex-message error)}})))]
-                       (if-let [prefix (get-in expected ["error" "message_prefix"])]
-                         (expect (and (= (get-in expected ["error" "type"]) (get-in reply ["error" "type"]))
-                                      (str/starts-with? (get-in reply ["error" "message"] "") prefix))
-                                 (str name ": " (pr-str reply)))
-                         (expect (= expected reply) (str name ": " (pr-str reply)))))))))
+    repeat_bytes
+    (assoc "data" (byte-array repeat_bytes))))
+
+(defdescribe
+  media-contract-fixture
+  (it "returns the same media fields and faults as the SDK"
+      (let [{:strs [cases arrow_cases]}
+            (json/read-json (slurp (io/resource "vis-contract/fixtures/ui-media.json")))]
+        (doseq [{:strs [name rule request] expected "expect"} (concat cases arrow_cases)]
+          (when (or (not= "arrows" rule) (runtime-fixture/archive "babashka"))
+            (let [reply
+                  (try {"value" (if (= "arrows" rule)
+                                  (some->> (eval-builders
+                                             (str "(:edges (vis.ui.canvas/card \"card\" \"Title\" "
+                                                  (pr-str request)
+                                                  "))"))
+                                           (mapv #(update-keys % clojure.core/name)))
+                                  (ui/media-reply rule (media-request request)))}
+                       (catch Exception caught
+                         (let [error (if (instance? clojure.lang.Compiler$CompilerException caught)
+                                       (ex-cause caught)
+                                       caught)]
+                           (when-not (instance? clojure.lang.ExceptionInfo error) (throw caught))
+                           {"error" {"type" (get (ex-data error) :media-error "ValueError")
+                                     "message" (ex-message error)}})))]
+              (if-let [prefix (get-in expected ["error" "message_prefix"])]
+                (expect (and (= (get-in expected ["error" "type"]) (get-in reply ["error" "type"]))
+                             (str/starts-with? (get-in reply ["error" "message"] "") prefix))
+                        (str name ": " (pr-str reply)))
+                (expect (= expected reply) (str name ": " (pr-str reply))))))))))

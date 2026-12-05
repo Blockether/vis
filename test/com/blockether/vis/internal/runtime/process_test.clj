@@ -510,6 +510,27 @@
             (runtime/bind-tools! adapter context [] ["greet"])
             (expect (= "" (:value (result adapter environment "unbound"))))
             (expect (= 1 (count @calls)))))))
+  (it "normalizes each host result once and reports ambiguous keys as a tool fault"
+      (with-worker
+        (fn [adapter environment context]
+          (let [value {:fixture-value {:item-name Double/POSITIVE_INFINITY
+                                       "literal-key" [nil :fixture/ok]}}
+                values (atom [])
+                normalize wire/->wire]
+            (runtime/bind-tools! adapter context [{:id "greet" :handler (constantly value)}] [])
+            (with-redefs [wire/->wire (fn [x]
+                                       (let [converted (normalize x)]
+                                         (when (and (map? x) (or (contains? x :fixture-value)
+                                                                 (contains? x "fixture_value")))
+                                           (swap! values conj converted))
+                                         converted))]
+              (expect (nil? (:error (result adapter environment "tool"))))
+              (expect (= [{"fixture_value" {"item_name" nil "literal-key" [nil "fixture/ok"]}}]
+                         @values)))
+            (runtime/bind-tools! adapter context
+                                 [{:id "sample" :handler (constantly {:some-key 1 "some_key" 2})}]
+                                 [])
+            (expect (= "tool_failed" (:value (result adapter environment "tool-error"))))))))
   (it "passes only the admitted public contract and keeps typed host faults"
       (with-worker
         (fn [adapter environment context]

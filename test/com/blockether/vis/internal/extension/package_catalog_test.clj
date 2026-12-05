@@ -11,7 +11,6 @@
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.extension.worker-protocol-test :as protocol-test]
@@ -112,19 +111,18 @@
 
 (defdescribe
   babashka-session-packages
-  (when-let [archive (runtime-fixture/pinned-archive "babashka")]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (it "binds installed Babashka contributions before a session starts"
         (let [^File dir (.toFile (Files/createTempDirectory "vis-bb-catalog-"
                                                            (make-array FileAttribute 0)))
               package (io/file dir "source")
               root (.getCanonicalPath dir)]
           (binding [workspace/*workspace-root* root
-                    runtime/*adapters* (atom {"babashka" babashka/adapter})
+                    runtime/*adapters* (atom {})
                     packages/*registry* (atom {})]
             (try
               (copy-tree! (io/file "test/resources/extensions/babashka-contributions") package)
-              (let [installed (runtime/install! babashka/adapter {:archive archive})]
-                (#'protocol-test/stage-runtime! dir (io/file installed "bb")))
+              (#'protocol-test/stage-runtime! dir archive)
               (install-package! dir package)
               (let [rows (package-catalog/sync-host-catalog! root)
                     provider (registry/provider-by-id :bb_test)
@@ -169,11 +167,10 @@
           (spit manifest (str/replace (slurp manifest) "\"vis-greeter\"" "\"vis-callbacks\"")))
         (try
           (binding [workspace/*workspace-root* (str dir)
-                    runtime/*adapters* (atom {"babashka" babashka/adapter})
+                    runtime/*adapters* (atom {})
                     packages/*registry* (atom {})]
 
-            (let [installed (runtime/install! babashka/adapter {:archive archive})]
-                (#'protocol-test/stage-runtime! dir (io/file installed "bb")))
+            (#'protocol-test/stage-runtime! dir archive)
             (with-redefs [python-extensions/ensure-python-extensions-loaded! python!]
 
               (install-package! dir package)

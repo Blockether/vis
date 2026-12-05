@@ -9,48 +9,25 @@
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
-            [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
-  (:import [java.io File]
-           [java.nio.file Files]
+  (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
-(defn- executable []
-  (if-let [archive (runtime-fixture/pinned-archive "babashka")]
-    (let [adapter (runtime/new-variant babashka/adapter nil)]
-      (io/file (runtime/install! adapter {:archive archive}) "bb"))
-    (some (fn [dir]
-            (let [file (io/file dir "bb")]
-              (when (and (.isAbsolute file) (.canExecute file)) file)))
-          (str/split (or (System/getenv "PATH") "") (re-pattern File/pathSeparator)))))
-
 (defn- stage-runtime!
-  [root binary]
-  (let [dir (io/file root "runtime")]
-    (.mkdir dir)
-    (doseq [name ["bb.edn" "vis-runtime.json" "package_tool.clj"
-                  "extension_worker.clj" "extension_bindings.clj"
-                  "extension_sdk.bb" "extension_ui.bb"]]
-      (io/copy (runtime-fixture/pinned-source-file "babashka"
-                                              (case name
-                                                "vis-runtime.json" name
-                                                "extension_ui.bb" (str "generated/" name)
-                                                (str "src/" name))) (io/file dir name)))
-    (io/copy binary (io/file dir "bb"))
-    (.setExecutable (io/file dir "bb") true true)
-    (packages/register! dir)))
+  [root archive]
+  (packages/register! (runtime-fixture/unpack! archive (io/file root "runtime"))))
 
 (defn- with-runtime
   [f]
-  (when-let [binary (executable)]
+  (when-let [archive (runtime-fixture/archive "babashka")]
     (let [root (.toFile (Files/createTempDirectory "vis-test-extension-" (make-array FileAttribute 0)))]
       (binding [packages/*registry* (atom {})]
         (with-redefs [runtime/descriptors (constantly [{:id "babashka" :available true}])]
-          (try (stage-runtime! root binary) (f root)
+          (try (stage-runtime! root archive) (f root)
                (finally (catalog/close!) (checkpoint/delete-tree! root))))))))
 
 (defn- install!
