@@ -7,7 +7,6 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.python.env :as legacy-state]
-            [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
             [com.blockether.vis.internal.runtime.guest-file :as guest-file]
@@ -25,92 +24,20 @@
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.runtime-fixture :as fixture]
             [com.blockether.vis.test-direct-runtime :as compiled-runtime]
             [lazytest.core :refer [around defdescribe expect it set-ns-context!]])
-  (:import (com.blockether.vispython Native Worker)
-           (java.lang ProcessHandle)
-           (java.nio.file CopyOption FileVisitOption Files LinkOption Path StandardCopyOption)
-           (java.util Base64)
-           (java.util.spi ToolProvider)))
+  (:import (java.lang ProcessHandle)
+           (java.util Base64)))
 
 (set! *warn-on-reflection* true)
-
-(defn- jdk-tool!
-  [name & args]
-  (let [^ToolProvider tool
-        (.orElseThrow (ToolProvider/findFirst name))
-
-        exit
-        (.run tool System/out System/err ^"[Ljava.lang.String;" (into-array String args))]
-
-    (when-not (zero? exit) (throw (ex-info (str name " failed") {:exit exit})))))
-
-(defn- stage-interpreter!
-  [root]
-  (let [override
-        (some-> (System/getenv Native/NATIVE_PATH_ENV)
-                io/file)
-
-        library
-        (cond (nil? override) (io/file (python-runtime/ensure-library!))
-              (.isDirectory override) (io/file override (Native/libraryName))
-              :else override)
-
-        dir
-        (io/file (.getParentFile library) "python")
-
-        source
-        (.toRealPath (.toPath dir) (make-array LinkOption 0))
-
-        target
-        (.toPath (io/file root "native" "python"))
-
-        ^"[Ljava.nio.file.CopyOption;" copy-attrs
-        (into-array CopyOption [StandardCopyOption/COPY_ATTRIBUTES])]
-
-    (fs/create-dirs (io/file root "native"))
-    (Files/copy (.toPath library) (.toPath (io/file root "native" (Native/libraryName))) copy-attrs)
-    (with-open [tree (Files/walk source (make-array FileVisitOption 0))]
-      (doseq [^Path path (iterator-seq (.iterator tree))]
-        (let [dest (.resolve target (.relativize source path))
-              real (.toRealPath path (make-array LinkOption 0))]
-
-          ;; Copy files behind internal links, but never copy a link out of the interpreter tree.
-          (cond (not (.startsWith real source))
-                (throw (ex-info "The interpreter link leaves its root." {:path path}))
-                (fs/regular-file? real) (Files/copy real dest copy-attrs)
-                (and (fs/directory? real) (= path real)) (fs/create-dirs dest)
-                :else (throw (ex-info "The interpreter entry is not a directory or a regular file."
-                                      {:path path}))))))))
 
 (defn stage!
   "Stage the real interpreter package in a fresh directory."
   [root]
-  (jdk-tool! "jlink"
-             "--disable-plugin" "dedup-legal-notices"
-             "--add-modules" "java.base"
-             "--output" (str (io/file root "jre")))
-  (let [classes
-        (-> Worker
-            .getProtectionDomain
-            .getCodeSource
-            .getLocation
-            .toURI
-            io/file)
-
-        jar
-        (io/file root "worker.jar")]
-
-    (if (.isDirectory classes)
-      (jdk-tool! "jar" "--create" "--file" (str jar) "-C" (str classes) ".")
-      (io/copy classes jar)))
-  (stage-interpreter! root)
-  (doseq [path (str/split-lines (slurp (io/resource "vis-python-runtime/SOURCES")))]
-    (let [target (io/file root path)]
-      (io/make-parents target)
-      (with-open [in (io/input-stream (io/resource path))]
-        (io/copy in target))))
-  (fs/copy-tree (io/file (io/resource "vis-session-package")) root))
+  (if-let [archive (fixture/archive "python")]
+    (fixture/unpack! archive root)
+    (throw (ex-info "Run bin/stage-runtime-packages --fixtures target/runtime-fixtures." {}))))
 
 (def ^:dynamic ^:private *adapter* nil)
 
