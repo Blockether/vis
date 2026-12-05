@@ -436,7 +436,7 @@
     (throw (IllegalStateException. "Guest page handlers are not installed."))))
 
 (defn page-call
-  "Replay a page through the same guest door as the Babashka worker."
+  "Replay a page through the same guest door as a package worker."
   [ctx request]
   (if-let [replay (:call @page-handlers)]
     (replay ctx request)

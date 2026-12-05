@@ -1421,7 +1421,7 @@
 
 (defn error->display
   "LLM-legible rendering of a form `:error` for the model wire. The human
-   `:message` (which may already carry a multi-line babashka-style source
+   `:message` (which may already carry a multi-line source
    excerpt with a caret) is shown with REAL newlines — NEVER an escaped
    one-line Python/JSON literal, which turns a caret excerpt into an
    unreadable `\n`-wall the model can't parse. The failure phase rides in the

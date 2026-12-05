@@ -581,7 +581,7 @@
   (some #(when (= id (:guest/id %)) (extension/public-callable-contract %)) verbs))
 
 (def ^:private dispatch-aliases
-  ;; Older Babashka bindings can still send the dotted ID.
+  ;; Older bindings can still send the dotted ID.
   (into {}
         (keep (fn [{:guest/keys [id dispatch-id]}]
                 (when (and dispatch-id (not= id dispatch-id)) [id dispatch-id])))
@@ -838,6 +838,6 @@
                           value)))))))
 
 (defn python-page-call
-  "Replay a Python page through the same door as the Babashka worker."
+  "Replay a Python page through the same door as a package worker."
   [ctx request]
   ((handler ctx "__vis_page_call__") request))

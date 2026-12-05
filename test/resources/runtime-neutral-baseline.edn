@@ -1,4 +1,4 @@
-{:total 785
+{:total 782
  :runtime-files
  ["src/com/blockether/vis/internal/python/declaration.clj"
   "src/com/blockether/vis/internal/python/env.clj"
@@ -101,7 +101,7 @@
   "src/com/blockether/vis/internal/loop/iteration.clj" 16
   "src/com/blockether/vis/internal/loop/router.clj" 1
   "src/com/blockether/vis/internal/loop/trajectory.clj" 1
-  "src/com/blockether/vis/internal/loop/transcript.clj" 13
+  "src/com/blockether/vis/internal/loop/transcript.clj" 12
   "src/com/blockether/vis/internal/loop/turn.clj" 1
   "src/com/blockether/vis/internal/main.clj" 24
   "src/com/blockether/vis/internal/paths.clj" 2
@@ -110,7 +110,7 @@
   "src/com/blockether/vis/internal/persistance/sqlite/core.clj" 3
   "src/com/blockether/vis/internal/provider/error.clj" 22
   "src/com/blockether/vis/internal/provider/service.clj" 1
-  "src/com/blockether/vis/internal/runtime/guest.clj" 17
+  "src/com/blockether/vis/internal/runtime/guest.clj" 15
   "src/com/blockether/vis/internal/runtime/guest_docs.clj" 11
   "src/com/blockether/vis/internal/runtime/guest_render.clj" 2
   "src/com/blockether/vis/internal/sandbox/egress_proxy.clj" 4
