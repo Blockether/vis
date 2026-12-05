@@ -304,6 +304,76 @@ public class ToyWorker {
             + ":" + probeProcess("/bin/echo", "system") + ":" + System.getenv("PATH");
     }
 
+    private static String extensionHostCall(BufferedReader in, BufferedWriter out, String frame,
+                                            long id, String service, String payload) throws Exception {
+        send(out, "{\"id\":" + id + ",\"op\":\"host_call\",\"call\":\"" + field(frame, "call")
+            + "\",\"service\":\"" + service + "\",\"payload\":" + payload + "}");
+        var reply = in.readLine();
+        if (id(reply) != id) throw new IllegalStateException("Expected the host service reply");
+        return reply;
+    }
+
+    private static final class FormRelay {
+        private final BufferedReader in;
+        private final BufferedWriter out;
+        private final String frame;
+        private long sequence;
+
+        FormRelay(BufferedReader in, BufferedWriter out, String frame, long sequence) {
+            this.in = in;
+            this.out = out;
+            this.frame = frame;
+            this.sequence = sequence;
+        }
+
+        private String call(String payload) throws Exception {
+            return extensionHostCall(in, out, frame, ++sequence, "input-cancel", payload);
+        }
+
+        private String verdict(String id, String validation, String verdict) throws Exception {
+            return call("{\"op\":\"validate\",\"id\":\"" + id + "\",\"validation_id\":\"" + validation
+                + "\",\"verdict\":" + verdict + "}");
+        }
+
+        String run(String mode) throws Exception {
+            String validators = mode.equals("bad-field") ? "no_field" : "full_name";
+            var opened = call("{\"op\":\"open\",\"request\":{\"title\":\"Relay form\","
+                + "\"nodes\":[{\"type\":\"plaintext\",\"name\":\"full_name\",\"is_required\":true}]},"
+                + "\"validators\":{\"" + validators + "\":1}}");
+            if (mode.equals("bad-field")) return field(opened, "code");
+            var id = field(opened, "id");
+            if (id.isEmpty()) throw new IllegalStateException("No input receipt: " + opened);
+            while (true) {
+                var reply = call("{\"op\":\"poll\",\"id\":\"" + id + "\",\"wait_ms\":200}");
+                if (!field(reply, "code").isEmpty()) throw new IllegalStateException("Poll failed: " + reply);
+                var reason = field(reply, "reason");
+                if (!reason.isEmpty()) return reason + ":" + field(reply, "full_name");
+                var validation = field(reply, "id");
+                if (validation.isEmpty()) continue;
+                if (!field(reply, "field").equals("full_name") || StateTransfer.number(reply, "index") != 0
+                    || !field(reply, "full_name").equals(field(reply, "value"))) {
+                    throw new IllegalStateException("Unexpected validation values: " + reply);
+                }
+                var wrong = verdict(id, "00000000-0000-4000-8000-000000000000", "true");
+                if (!field(wrong, "code").equals("service-error")) {
+                    throw new IllegalStateException("The wrong validation ID was accepted");
+                }
+                if (mode.equals("cancel-form")) {
+                    call("{\"op\":\"cancel\",\"id\":\"" + id + "\"}");
+                } else {
+                    var accepted = verdict(id, validation, field(reply, "value").equals("Ada")
+                        ? "null" : "\"Use Ada.\"");
+                    if (!accepted.contains("\"is_validated\":true")) {
+                        throw new IllegalStateException("The validation reply was refused: " + accepted);
+                    }
+                }
+                if (!field(verdict(id, validation, "true"), "code").equals("service-error")) {
+                    throw new IllegalStateException("A stale validation was accepted");
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("cli")) {
             for (int i = 1; i < args.length; i++) System.out.printf("[%s]", args[i]);
@@ -334,6 +404,7 @@ public class ToyWorker {
             var transfer = new StateTransfer(scratch);
             var service = "";
             String publicDescription = "";
+            String lastViewEvent = "";
             var data = "unbound";
             Path extension = null;
             String looseEntry = null;
@@ -351,7 +422,8 @@ public class ToyWorker {
                             + (System.getProperty("os.name").startsWith("Windows") ? "" : ",\"chunked_session\"")
                             + (evalPark ? ",\"eval_park\"" : "")
                             + (sessionServices ? ",\"session_services\"" : "")
-                            + (field(line, "role").equals("extension") ? ",\"call_owned_bus\",\"discover\"" : "") + "]}";
+                            + (field(line, "role").equals("extension")
+                                ? ",\"call_owned_bus\",\"discover\",\"input_validators\",\"view_events\"" : "") + "]}";
                         break;
                     case "discover":
                         var snapshot = Path.of(field(line, "package_dir"));
@@ -398,6 +470,40 @@ public class ToyWorker {
                             break;
                         }
                         var greeting = Files.readString(extension.resolve("greet.txt"));
+                        if (greeting.equals("relays")) {
+                            var name = field(line, "name");
+                            if (field(line, "target").equals("view_event") && field(line, "kind").equals("callback")) {
+                                lastViewEvent = field(line, "view_id") + ":" + field(line, "node_id");
+                            } else if (name.equals("last-event")) {
+                                value = "\"" + lastViewEvent + "\"";
+                            } else if (name.equals("open-view")) {
+                                var reply = extensionHostCall(in, out, line, ++reverseID, "live",
+                                    "{\"op\":\"open\",\"is_worker_listener\":true,\"view\":{\"title\":\"Relay view\","
+                                    + "\"placement\":\"panel\",\"key\":\"relay\",\"nodes\":[{\"type\":\"button\","
+                                    + "\"id\":\"go\",\"label\":\"Go\",\"action\":\"activate\"}]}}");
+                                value = "\"" + field(reply, "view_id") + "\"";
+                            } else if (name.equals("inline-open")) {
+                                var reply = extensionHostCall(in, out, line, ++reverseID, "live",
+                                    "{\"op\":\"open\",\"view\":{\"title\":\"Inline view\",\"nodes\":[{"
+                                    + "\"type\":\"text\",\"id\":\"line\",\"text\":\"Before\"}]}}");
+                                value = "\"" + field(reply, "view_id") + "\"";
+                            } else if (name.startsWith("inline-")) {
+                                var parts = name.split(":", 2);
+                                var viewOp = parts[0].substring(7);
+                                var payload = "{\"op\":\"" + viewOp + "\",\"view_id\":\"" + parts[1] + "\"";
+                                if (viewOp.equals("patch")) {
+                                    payload += ",\"patch\":{\"ops\":[{\"op\":\"set\",\"node_id\":\"line\","
+                                        + "\"text\":\"After\"}]}";
+                                }
+                                var reply = extensionHostCall(in, out, line, ++reverseID, "live", payload + "}");
+                                value = field(reply, "code").equals("service-error") ? "\"denied\"" : "\"ok\"";
+                            } else {
+                                var form = new FormRelay(in, out, line, reverseID);
+                                value = "\"" + form.run(name) + "\"";
+                                reverseID = form.sequence;
+                            }
+                            break;
+                        }
                         if (greeting.equals("bus-receipt")) {
                             send(out, "{\"id\":" + (++reverseID) + ",\"op\":\"host_call\",\"call\":\""
                                 + field(line, "call") + "\",\"service\":\"bus-subscribe\",\"payload\":"

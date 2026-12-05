@@ -351,7 +351,7 @@
       "result": {"$ref": "#/$defs/input-cancel_service/properties/result"},
       "owner": "session",
       "phase": "service",
-      "description": "Open, poll, and cancel a form without blocking the tool. A handle belongs to the worker and session that opened it."
+      "description": "Open, poll, and cancel an input form. A worker with input_validators can declare validators on a call-owned form and reply to a validation from poll."
     },
     "speech-events": {
       "payload": {"$ref": "#/$defs/speech-events_service/properties/payload"},
@@ -1147,7 +1147,19 @@
     },
     "live_service": {
       "type": "object",
-      "properties": {"payload": {"type": "object"}, "result": {"type": "object"}},
+      "properties": {
+        "payload": {
+          "type": "object",
+          "properties": {"is_worker_listener": {"const": true}},
+          "if": {"required": ["is_worker_listener"]},
+          "then": {
+            "required": ["op"],
+            "properties": {"op": {"const": "open"}},
+            "not": {"required": ["on_event"]}
+          }
+        },
+        "result": {"type": "object"}
+      },
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
@@ -1286,6 +1298,19 @@
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
+    "input_validator_field": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 256},
+    "input_validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "field": {"$ref": "#/$defs/input_validator_field"},
+        "index": {"type": "integer", "minimum": 0, "maximum": 7},
+        "value": {},
+        "values": {"type": "object"}
+      },
+      "required": ["id", "field", "index", "value", "values"]
+    },
     "input-cancel_service": {
       "type": "object",
       "properties": {
@@ -1294,7 +1319,15 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "properties": {"op": {"const": "open"}, "request": {"$ref": "gateway.json#/$defs/sdk_input_request"}},
+              "properties": {
+                "op": {"const": "open"},
+                "request": {"$ref": "gateway.json#/$defs/sdk_input_request"},
+                "validators": {
+                  "type": "object", "minProperties": 1, "maxProperties": 64,
+                  "propertyNames": {"$ref": "#/$defs/input_validator_field"},
+                  "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 8}
+                }
+              },
               "required": ["op", "request"]
             },
             {
@@ -1312,6 +1345,17 @@
               "additionalProperties": false,
               "properties": {"op": {"const": "cancel"}, "id": {"$ref": "common.json#/$defs/non_blank_string"}},
               "required": ["op", "id"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "op": {"const": "validate"},
+                "id": {"$ref": "common.json#/$defs/non_blank_string"},
+                "validation_id": {"type": "string", "format": "uuid"},
+                "verdict": {"type": ["null", "boolean", "string"], "maxLength": 4096}
+              },
+              "required": ["op", "id", "validation_id", "verdict"]
             }
           ]
         },
@@ -1328,6 +1372,18 @@
               "additionalProperties": false,
               "properties": {"is_cancelled": {"type": "boolean"}},
               "required": ["is_cancelled"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"is_validated": {"const": true}},
+              "required": ["is_validated"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"validation": {"$ref": "#/$defs/input_validation"}},
+              "required": ["validation"]
             },
             {"$ref": "view.json#/$defs/answer"},
             {"type": "null"}

@@ -25,6 +25,7 @@
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.view.core :as view]
+            [com.blockether.vis.internal.view.input-relay :as relay]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [taoensso.telemere :as tel])
   (:import [java.net URLEncoder]
@@ -1092,7 +1093,8 @@
     (view/stop-input! receipt)))
 
 (defn- input-service!
-  [{:keys [inputs active call-owned-input?]} sid call {:strs [op id request wait_ms]}]
+  [{:keys [inputs active call-owned-input? input-validators?]} sid call secrets
+   {:strs [op id request wait_ms validators validation_id verdict]}]
   (when-not sid (throw (ex-info "Ask for input in a session." {})))
   (case op
     "open"
@@ -1100,21 +1102,38 @@
       (when (or (= closed @active) (not @call)) (throw (InterruptedException.)))
       (when (>= (count @inputs) 64)
         (throw (ex-info "Read a finished input request before opening another." {})))
-      (let [receipt (view/start-input! (assoc request "session_id" (str sid)))]
+      (when (and validators (not input-validators?))
+        (throw (ex-info "The worker did not negotiate input_validators." {:type :vis/unsupported})))
+      (when (contains? @inputs (some-> (get request "id") str/trim not-empty))
+        (throw (ex-info "Read the previous receipt before reusing this input ID." {})))
+      (let [request (assoc request "session_id" (str sid))
+            receipt (if validators
+                      (view/start-input! request validators
+                                         #(when (and secrets (seq %)) (swap! secrets into %)))
+                      (view/start-input! request))]
         (swap! inputs assoc (:id receipt) (cond-> (assoc receipt :session sid)
-                                          call-owned-input? (assoc :call call)))
+                                          (or call-owned-input? (:input-relay receipt)) (assoc :call call)))
         {:id (:id receipt)}))
 
-    ("poll" "cancel")
-    (let [receipt (get @inputs id)]
-      (when-not (and receipt (= sid (:session receipt))
+    ("poll" "cancel" "validate")
+    (let [{:keys [input-relay promise] :as receipt} (get @inputs id)]
+      (when-not (and receipt @call (= sid (:session receipt))
                      (or (nil? (:call receipt)) (identical? call (:call receipt))))
         (throw (ex-info "This call does not own that input request." {})))
-      (if (= "cancel" op)
-        {:is-cancelled (boolean (view/cancel-input! receipt))}
-        (when-let [answer (deref (:promise receipt) (long (or wait_ms 0)) nil)]
-          (swap! inputs dissoc id)
-          (view/answer->wire answer))))))
+      (case op
+        "cancel" {:is-cancelled (boolean (view/cancel-input! receipt))}
+        "validate" (if input-relay
+                     (relay/verdict! input-relay validation_id verdict)
+                     (throw (ex-info "This input request has no worker validators." {})))
+        "poll"
+        (let [wait-ms (long (or wait_ms 0))
+              result (if input-relay
+                       (relay/poll! input-relay promise wait-ms)
+                       (when-let [answer (deref promise wait-ms nil)] {:answer answer}))]
+          (if-let [answer (:answer result)]
+            (do (swap! inputs #(if (identical? receipt (get % id)) (dissoc % id) %))
+                (view/answer->wire answer))
+            result))))))
 
 (defn- sdk-route!
   [owner environment method route query]
@@ -1164,7 +1183,7 @@
 
 (defn- live-service!
   [{:keys [contract worker closed?]} environment process invoke payload]
-  (let [{:strs [on_event hooks view op]}
+  (let [{:strs [on_event is_worker_listener hooks view op]}
         payload
 
         owner
@@ -1172,42 +1191,60 @@
 
         sid
         (some-> (:session-id environment)
-                str)]
+                str)
+
+        inline-views
+        (:inline-views process)]
 
     (when (or @closed? (not (identical? process @worker)))
       (throw (ex-info "The extension view owner is no longer active." {})))
     (if (= "open" op)
-      (do (when (and on_event
-                     (not (some #(= on_event (get % "id")) (get contract "app_actions"))))
+      (do (when (and is_worker_listener (not (:view-events? process)))
+            (throw (ex-info "The worker did not negotiate view_events." {:type :vis/unsupported})))
+          (when (and is_worker_listener (contains? #{nil "inline"} (get view "placement")))
+            (throw (ex-info "A worker listener needs an owned view or app." {})))
+          (when (and on_event (not (some #(= on_event (get % "id")) (get contract "app_actions"))))
             (throw (ex-info "Use an app action ID declared by this extension." {})))
           (when (and hooks
-                     (not (and (= (get hooks "reload") (declaration/callback-id "apps" (get view "key")))
+                     (not (and (= (get hooks "reload")
+                                  (declaration/callback-id "apps" (get view "key")))
                                (some #(= (get % "key") (get view "key")) (get contract "apps")))))
             (throw (ex-info "The reload hook must be the app's declared open callback." {})))
           (when (and (contains? view "session_id") (not= sid (get view "session_id")))
             (throw (ex-info "An extension can open views only in its own session." {}))))
       (let [id (get payload "view_id")]
-        (when-not (and (nil? on_event) (string? id)
-                       (or (view/owned-live-in? sid owner id)
+        (when-not (and (nil? on_event)
+                       (string? id)
+                       (or (and sid (= sid (get @inline-views id)))
+                           (view/owned-live-in? sid owner id)
                            (and sid (view/owned-live-in? nil owner id))))
           (throw (ex-info "The extension does not own this view in the calling session." {})))))
-    (try
-      (view/live-envelope!
-        (dissoc payload "on_event")
-        {:extension owner
-         :context process
-         :listener-factory
-         (when on_event
-           (fn [view-id]
-             (fn [event event-sid]
-               (invoke (-> environment
-                           (dissoc :cancel-token)
-                           (assoc :session-id event-sid))
-                       (declaration/callback-id "app_actions" on_event)
-                       {"event" (wire/->wire (assoc event :view-id view-id))}))))})
-      (finally
-        (when (or @closed? (not (identical? process @worker)))
-          (view/close-owned-by! process))))))
+    (try (let [{view-id :view-id opened :view :as result}
+               (view/live-envelope!
+                 (dissoc payload "on_event" "is_worker_listener")
+                 {:extension owner
+                  :context process
+                  :listener-factory
+                  (when (or on_event is_worker_listener)
+                    (fn [view-id]
+                      (fn listener [event event-sid]
+                        (invoke (-> environment
+                                    (dissoc :cancel-token)
+                                    (assoc :session-id event-sid))
+                                (if is_worker_listener
+                                  "view_event"
+                                  (declaration/callback-id "app_actions" on_event))
+                                {"event" (wire/->wire (assoc event :view-id view-id))}
+                                (when is_worker_listener
+                                  #(view/live-listener-current? view-id process listener))))))})]
+           ;; Inline views are not durable extension assets. Grant their engine-issued
+           ;; IDs only to the process and session that opened them, including late reads.
+           (when
+             (and (= "open" op) sid (= sid (:session-id opened)) (= :inline (:placement opened)))
+             (swap! inline-views assoc view-id sid))
+           result)
+         (finally (when (or @closed? (not (identical? process @worker)))
+                    (view/close-owned-by! process))))))
 
 (defn dispatch!
   "Run a host service for the supplied caller. The adapter binds the extension context
@@ -1215,7 +1252,11 @@
    value or throw an exception that the adapter can report to the guest."
   [op payload {:keys [entry environment call dir secrets owner session-id context
                        invoke printer background? shell-tool-refusal setting live-options input-validation]}]
-  (when secrets (check-secret! secrets payload))
+  (when secrets
+    ;; Validator messages go only to the form validator, which redacts submitted secrets.
+    (check-secret! secrets (if (and (= "input-cancel" op) (= "validate" (get payload "op")))
+                             (dissoc payload "verdict")
+                             payload)))
   (let [{:keys [contract state-dir]} entry
         owner (or owner (get contract "name"))
         sid (or session-id (:session-id environment))]
@@ -1384,7 +1425,7 @@
       (bus-stream! (get contract "name") (:session-id environment) entry call payload)
 
       "input-cancel"
-      (input-service! entry (:session-id environment) call payload)
+      (input-service! entry (:session-id environment) call secrets payload)
 
       "gateway-request"
       (gateway-request! owner environment background? payload)

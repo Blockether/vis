@@ -30,6 +30,7 @@
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.view.input-relay :as relay]
             [com.blockether.vis.internal.view.materializer :as materializer]
             [com.blockether.vis.internal.view.app-surfaces :as app-surfaces]
             [com.blockether.vis.internal.view.sink :as sink]
@@ -2502,7 +2503,7 @@
    data instead of each inventing a layout."
   [request]
   (-> request
-      (dissoc :promise :channel-ids :kind)
+      (dissoc :promise :channel-ids :kind :input-relay :validator-field)
       (assoc :nodes (map-fields (fn [field]
                                   (cond-> (dissoc field :is-secret :validate)
                                     (contains? view-spec/secret-types (:type field))
@@ -4338,48 +4339,56 @@
           entry->view))
 
 (defn- settle!
-  "Remove `request-id` and deliver `result` to whoever is blocked on it. Returns
-   the removed entry, or nil when the request already settled (a late submit
-   racing a timeout, a double cancel)."
-  [request-id result]
-  ;; The one funnel every answer passes through — submitted, cancelled, timed
-  ;; out, undeliverable — so the contract is checked once, here, against the very
-  ;; request being answered. The fields are read BEFORE the entry is removed: a
-  ;; refusal must not strand the thread parked on that promise.
-  (checked-answer request-id (:nodes (get @pending request-id)) result)
-  (let [[old _] (swap-vals! pending dissoc request-id)]
-    (when-let [entry (get old request-id)]
-      ;; Close reaches every channel before the resumed caller can finish its turn.
-      ;; Routing comes from the removed entry, not the pending registry.
-      (try (publish! (:channel-ids entry)
-                     (lifecycle-event :view/close entry {:result {:reason (:reason result)}}))
-           (finally (deliver (:promise entry) result)))
-      entry)))
+  "Remove the same input entry and deliver its result. A late submission or
+   timeout cannot settle a new input that reused the id."
+  [entry result]
+  (when-let [id (:id entry)]
+    (checked-answer id (:nodes entry) result)
+    (let [[old _] (swap-vals! pending #(if (identical? entry (get % id)) (dissoc % id) %))]
+      (when (identical? entry (get old id))
+        (when-let [mailbox (:input-relay entry)]
+          (relay/close! mailbox))
+        ;; Close reaches every channel before the resumed caller can finish its turn.
+        (try (publish! (:channel-ids entry)
+                       (lifecycle-event :view/close entry {:result {:reason (:reason result)}}))
+             (finally (deliver (:promise entry) result)
+                      (when-let [mailbox (:input-relay entry)]
+                        (relay/wake! mailbox))))
+        entry))))
+
+(defn- submit-input!
+  [{id :id :keys [nodes] :as entry} values]
+  (let [outcome (coerce-values nodes values)]
+    (cond (not (identical? entry (get @pending id))) {:is-accepted false :reason "unknown"}
+          (not (:is-accepted outcome)) outcome
+          (settle!
+            entry
+            {:is-submitted true :reason "submitted" :request-id id :values (:values outcome)})
+          {:is-accepted true}
+          :else {:is-accepted false :reason "unknown"})))
 
 (defn submit!
-  "Resolve pending request `request-id` with a raw `field id -> value` map.
-
-   Returns `{:is-accepted false :errors {field-id message}}` when a value fails
-   its field's validation — the request stays pending so the dialog can show the
-   errors inline. Returns `{:is-accepted true}` once the waiter is released, and
-   `{:is-accepted false :reason \"unknown\"}` for an already-settled request."
+  "Resolve a pending input with field values. Failed validation leaves it open
+   and returns inline errors. An already settled input returns reason `unknown`."
   [request-id values]
-  (if-let [entry (get @pending request-id)]
-    (if (= :live (:kind entry))
-      (invalid-answer! request-id
-                       (str "this is a live view, not a form — a view ends when the extension that "
-                            "opened it closes it, and carries no values to submit"))
-      (let [outcome (coerce-values (:nodes entry) values)]
-        (if (:is-accepted outcome)
-          (if (settle! request-id
-                       {:is-submitted true
-                        :reason "submitted"
-                        :request-id request-id
-                        :values (:values outcome)})
-            {:is-accepted true}
-            {:is-accepted false :reason "unknown"})
-          outcome)))
+  (if-let [{:keys [input-relay validator-field] :as entry} (get @pending request-id)]
+    (cond (= :live (:kind entry))
+          (invalid-answer!
+            request-id
+            (str "this is a live view, not a form — a view ends when the extension that "
+                 "opened it closes it, and carries no values to submit"))
+          (nil? input-relay) (submit-input! entry values)
+          (relay/begin! input-relay) (try (submit-input! entry values)
+                                          (finally (relay/end! input-relay)))
+          (identical? entry (get @pending request-id))
+          {:is-accepted false :errors {validator-field "Another submission is being validated."}}
+          :else {:is-accepted false :reason "unknown"})
     {:is-accepted false :reason "unknown"}))
+
+(defn- cancel-form!
+  [entry reason]
+  (and (= :input (:kind entry))
+       (some? (settle! entry {:is-submitted false :reason reason :request-id (:id entry)}))))
 
 (defn- force-cancel!
   "Release `request-id` no matter what it declared — a form settles as
@@ -4389,10 +4398,7 @@
   [request-id reason]
   (if (live-entry request-id)
     (some? (close-live! request-id {:reason :interrupted}))
-    (some? (settle! request-id
-                    {:is-submitted false
-                     :reason (or (trimmed reason) "cancelled")
-                     :request-id request-id}))))
+    (cancel-form! (get @pending request-id) (or (trimmed reason) "cancelled"))))
 
 (defn cancel!
   "Cancel pending request `request-id` on the operator's behalf. Returns true
@@ -5618,10 +5624,38 @@
              :msg "Human-input request refused: this session may not ask the person"})
   {:is-submitted false :reason "undeliverable" :request-id (:id entry)})
 
+(defn- with-worker-validators
+  [request counts remember-secrets!]
+  (if-not (seq counts)
+    request
+    (let [fields
+          (input-fields (:nodes request))
+
+          ids
+          (into #{} (map :id) fields)]
+
+      (when-not (every? ids (keys counts))
+        (invalid-request! "validators must name fields in the form"))
+      (let [mailbox (relay/create (into #{} (comp (filter :is-secret) (map :id)) fields)
+                                  remember-secrets!)]
+        (-> request
+            (assoc :input-relay mailbox
+                   :validator-field (first (sort (keys counts))))
+            (update :nodes
+                    (partial map-fields
+                             (fn [field]
+                               (if-let [n (get counts (:id field))]
+                                 (assoc field
+                                   :validate
+                                   (mapv (fn [index]
+                                           (partial relay/validate! mailbox (:id field) index))
+                                         (range n)))
+                                 field)))))))))
+
 (defn- open-input!
-  [request]
+  [request counts remember-secrets!]
   (let [entry
-        (assoc (normalize-request request)
+        (assoc (with-worker-validators (normalize-request request) counts remember-secrets!)
           :kind :input
           :promise (promise)
           :created-at (util/now-ms))
@@ -5660,8 +5694,7 @@
                          :msg (str "Human-input request reached no channel — nothing is mounted on "
                                    (wire/json-str (:channel-ids entry))
                                    ", so no dialog can be drawn and nobody can answer")})
-              (settle! request-id
-                       {:is-submitted false :reason "undeliverable" :request-id request-id})
+              (settle! entry {:is-submitted false :reason "undeliverable" :request-id request-id})
               ;; `settle!` delivered, unless a racing submit! got there first.
               nil)
           nil)))
@@ -5669,26 +5702,34 @@
 
 (defn start-input!
   "Open an input form and return a receipt that can be read without blocking."
-  [request]
-  (let [{:keys [id timeout-ms] signal :promise :as entry} (open-input! (spec<-json request))]
-    (when (and (not (realized? signal)) (not (indefinite-timeout? timeout-ms)))
-      (.schedule ^ScheduledExecutorService @owned-saver
-                 ^Runnable (fn []
-                             (when (identical? signal (:promise (get @pending id)))
-                               (force-cancel! id "timeout")))
-                 (long timeout-ms) TimeUnit/MILLISECONDS))
-    (select-keys entry [:id :promise])))
+  ([request] (start-input! request nil nil))
+  ([request counts remember-secrets!]
+   (let [{:keys [id timeout-ms] signal :promise :as entry}
+         (open-input! (spec<-json request) counts remember-secrets!)]
+     (when (and (not (realized? signal)) (not (indefinite-timeout? timeout-ms)))
+       (.schedule ^ScheduledExecutorService @owned-saver
+                  ^Runnable
+                  (fn []
+                    (let [current (get @pending id)]
+                      (when (identical? signal (:promise current))
+                        (cancel-form! current "timeout"))))
+                  (long timeout-ms)
+                  TimeUnit/MILLISECONDS))
+     (select-keys entry [:id :promise :input-relay]))))
 
 (defn cancel-input!
   "Cancel a pending, dismissable form for its owner. An old receipt cannot cancel a new form."
   [{:keys [id] signal :promise}]
-  (and (identical? signal (:promise (get @pending id))) (cancel! id)))
+  (let [entry (get @pending id)]
+    (and (identical? signal (:promise entry))
+         (not (false? (:is-cancellable entry)))
+         (cancel-form! entry "cancelled"))))
 
 (defn stop-input!
   "End a gateway-owned form when its caller leaves."
   [{:keys [id] signal :promise}]
-  (when (identical? signal (:promise (get @pending id)))
-    (force-cancel! id "interrupted")))
+  (let [entry (get @pending id)]
+    (when (identical? signal (:promise entry)) (cancel-form! entry "interrupted"))))
 
 (defn request!
   "Ask the operator for typed values and BLOCK until they answer.
@@ -5739,21 +5780,21 @@
    to go, so only a surface mounted in this very process could ever answer it.
    That is refused here, before anything blocks."
   [request]
-  (let [{request-id :id :keys [timeout-ms] signal :promise :as entry} (open-input! request)
-        result (rt/park-blocking-wall
-                 (fn []
-                   (try (if (indefinite-timeout? timeout-ms)
-                          @signal
-                          (deref signal timeout-ms ::timeout))
-                        (catch Throwable t
-                          (stop-input! entry)
-                          (throw t)))))]
+  (let [{request-id :id :keys [timeout-ms] signal :promise :as entry}
+        (open-input! request nil nil)
+
+        result
+        (rt/park-blocking-wall
+          (fn []
+            (try (if (indefinite-timeout? timeout-ms) @signal (deref signal timeout-ms ::timeout))
+                 (catch Throwable t (stop-input! entry) (throw t)))))]
+
     (if (identical? ::timeout result)
-      (do (tel/log! {:level :warn :id ::request-timed-out
+      (do (tel/log! {:level :warn
+                     :id ::request-timed-out
                      :data {:request-id request-id :title (:title entry) :timeout-ms timeout-ms}
                      :msg "Human-input request timed out — nobody answered, resuming without one"})
-          (when (identical? signal (:promise (get @pending request-id)))
-            (force-cancel! request-id "timeout"))
+          (cancel-form! entry "timeout")
           @signal)
       result)))
 
@@ -5941,6 +5982,12 @@
       (when file
         (let [dir (.getName (.getParentFile ^java.io.File file))]
           (restore-app! (when-not (= sink/machine-dir dir) dir) view-id))))))
+
+(defn live-listener-current?
+  "True when the same worker and listener still hold this view generation."
+  [view-id context listener]
+  (let [entry (live-entry view-id)]
+    (and (identical? context (:owner-context entry)) (identical? listener (:listener entry)))))
 
 (defn owned-live-in?
   "True when `owner` drives this view in session `sid`, including after close."

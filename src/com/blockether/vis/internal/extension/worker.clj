@@ -359,7 +359,10 @@
                    (vreset! binding reply)
                    (reset! worker (assoc process
                                     :call-owned-bus? (some #{"call_owned_bus"} capabilities)
-                                    :call-owned-input? (some #{"call_owned_input"} capabilities))))
+                                    :call-owned-input? (some #{"call_owned_input"} capabilities)
+                                    :input-validators? (some #{"input_validators"} capabilities)
+                                    :view-events? (some #{"view_events"} capabilities)
+                                    :inline-views (atom {}))))
                  (catch Throwable t (stop-process! process) (throw t)))))))))
 
 (defn- cancel-worker!
@@ -375,7 +378,7 @@
            (future-cancel send)))))
 
 (defn- invoke-worker!
-  [{:keys [^ReentrantLock calls timeout-ms worker callback-process] :as entry} environment request dir secrets]
+  [{:keys [^ReentrantLock calls timeout-ms worker callback-process callback-current?] :as entry} environment request dir secrets]
   (when (>= (long *call-depth*) 16)
     (throw (ex-info "The runtime extension call depth limit was reached." {})))
   (let [context
@@ -402,6 +405,8 @@
             :else (.lockInterruptibly calls)))
     (try (let [token (:cancel-token environment)]
            (when (cancellation/cancelled? token) (throw (InterruptedException.)))
+           (when (and callback-current? (not (callback-current?)))
+             (throw (ex-info "The view no longer owns this callback." {})))
            (let [process (cond callback-process
                                 (if (and (identical? callback-process @worker)
                                          (.isAlive ^Process (:process callback-process)))
@@ -421,7 +426,8 @@
                  service (partial run-service
                                   (assoc (merge entry
                                                 (select-keys process [:subscriptions :inputs :active
-                                                                       :call-owned-bus? :call-owned-input?]))
+                                                                       :call-owned-bus? :call-owned-input?
+                                                                        :input-validators?]))
                                     :view-owner process :worker-scratch (str (:dir process)))
                                   environment
                                   call
@@ -499,29 +505,36 @@
            (contributions/setting-callbacks invoke setting))))
 
 (defn- invoke-callback!
-  [entry environment id payload]
-  (let [dir
-        (atom nil)
+  ([entry environment id payload] (invoke-callback! entry environment id payload nil))
+  ([entry environment id payload callback-current?]
+   (let [dir
+         (atom nil)
 
-        secrets
-        (atom [])
+         secrets
+         (atom [])
 
-        request
-        {:op "call" :kind "callback" :target id :call (str (UUID/randomUUID))
-         :arguments (or payload {}) :context {}}]
+         request
+         {:op "call"
+          :kind "callback"
+          :target id
+          :call (str (UUID/randomUUID))
+          :arguments (or payload {})
+          :context {}}]
 
-    (try (let [{:keys [error value] :as reply}
-               (invoke-worker! (-> entry
-                                   (assoc :spec @(:callback-spec entry))
-                                   (update :timeout-ms #(or % settings/*eval-timeout-ms*)))
-                               environment
-                               request
-                               dir
-                               secrets)]
-           (services/check-secret! secrets reply)
-           (when error (throw (ex-info error {:type ::callback-error :callback id})))
-           value)
-         (finally (locking dir (services/delete-temp! (first (reset-vals! dir services/closed))))))))
+     (try (let [{:keys [error value] :as reply}
+                (invoke-worker! (-> entry
+                                    (assoc :spec @(:callback-spec entry)
+                                           :callback-current? callback-current?)
+                                    (update :timeout-ms #(or % settings/*eval-timeout-ms*)))
+                                environment
+                                request
+                                dir
+                                secrets)]
+            (services/check-secret! secrets reply)
+            (when error (throw (ex-info error {:type ::callback-error :callback id})))
+            value)
+          (finally (locking dir
+                     (services/delete-temp! (first (reset-vals! dir services/closed)))))))))
 
 (defn dispatch-callback!
   "Call a declared handler from a host contribution, with its callback context."
