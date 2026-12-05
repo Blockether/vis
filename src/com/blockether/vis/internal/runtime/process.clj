@@ -34,7 +34,7 @@
            (java.nio ByteBuffer)
            (java.nio.channels Channels ServerSocketChannel SocketChannel)
            (java.nio.charset StandardCharsets)
-           (java.nio.file Files LinkOption OpenOption Path)
+           (java.nio.file Path)
            (java.util Base64)
            (java.util.concurrent ExecutionException Future)))
 
@@ -55,8 +55,6 @@
 (def ^:private cancel-ms 250)
 
 (def ^:private source-file "helpers.txt")
-
-(def ^:private no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
 (defn- fail! [type message] (throw (ex-info message {:type type :vis/user-error true})))
 
@@ -324,30 +322,6 @@
 (defn- request-default!
   [context op fields result-definition]
   (request! context op fields result-definition request-ms nil))
-
-(defn- confined-file!
-  ^Path [^Path root ^String relative]
-  (let [file (.normalize (.resolve root relative))]
-    (when-not (and (.startsWith file root)
-                   (not-any? #(Files/isSymbolicLink ^Path %)
-                             (reductions (fn [^Path dir ^Path part]
-                                           (.resolve dir part))
-                                         root
-                                         (.relativize root file)))
-                   (Files/isRegularFile file no-follow))
-      (fail! :runtime/package "Use a regular text file inside the runtime package."))
-    file))
-
-(defn- package-text
-  [root relative limit]
-  (with-open [in (Files/newInputStream (confined-file! root relative)
-                                       (into-array OpenOption no-follow))]
-    (let [bytes (.readNBytes in (inc (* 4 (int limit))))
-          text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap bytes)))]
-
-      (when (> (.codePointCount text 0 (.length text)) (long limit))
-        (fail! :runtime/package "The runtime package text exceeds its size limit."))
-      text)))
 
 (defn- launch-policy
   [descriptor base]
@@ -878,9 +852,6 @@
   (let [{:strs [tool state prompts]}
         session
 
-        root
-        (:runtime-dir descriptor)
-
         {:strs [name source_parameter description]}
         tool
 
@@ -892,14 +863,8 @@
           {:reason reason}
           (assoc state "runtime_id" id))
 
-        tool-description
-        (package-text root description 4096)
-
-        core
-        (package-text root (get prompts "core") 32768)
-
-        capabilities
-        (package-text root (get prompts "capabilities") 32768)]
+        {:strs [core capabilities]}
+        prompts]
 
     (reify
       runtime/SessionRuntime
@@ -972,7 +937,7 @@
         (provider-tool [_]
           {:name name
            :source-param source_parameter
-           :description tool-description
+           :description description
            :schema {:type "object"
                     :properties {source_parameter {:type "string"}}
                     :required [source_parameter]

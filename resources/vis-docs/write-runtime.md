@@ -54,9 +54,6 @@ runtime-echo/1.0.0/
   EchoWorker.java
   EchoWorker.class
   jre/bin/java
-  tool.txt
-  core.txt
-  capabilities.txt
 ```
 
 The gateway requires each command to start a regular file inside the package, with no symbolic
@@ -79,12 +76,15 @@ sets the allowed fields and their limits.
 | `commands` | Argument arrays. A `session` role needs `session`. An `extension` role needs `package` and `extension`. |
 | `platforms` | Optional command settings by operating system and CPU. See [Platform settings](#platform-settings). |
 | `sandbox` | Optional [requests for access](#sandbox-requests). |
-| `session.tool` | The model tool `name`, its `source_parameter`, and the path to its text `description`. |
+| `session.tool` | The model tool `name`, its `source_parameter`, and its inline `description`. |
 | `session.state` | Set `ephemeral` to a reason if the worker has no saved state. For saved state, set `format_id` and `format_version`. |
-| `session.prompts` | Paths to the `core` and `capabilities` text that Vis adds to the session prompt. |
+| `session.prompts` | The inline `core` and `capabilities` text that Vis adds to the session prompt. |
 
 Vis adds the common rules, so put only runtime rules in the runtime prompt.
-Use package-relative paths for the description and prompts. Save those files as UTF-8 text.
+Put the description and prompts in `vis-runtime.json`. Each string needs text, not only
+white space. The description can use up to 4096 UTF-8 bytes. Each prompt can use up to
+32768 UTF-8 bytes.
+
 The gateway starts each command without a shell. It replaces `${runtime_dir}` with the runtime
 package path and `${control_socket}` with the socket path for a worker. It also supplies
 `${scratch_dir}` or `${package_dir}` where the launch operation provides those paths.

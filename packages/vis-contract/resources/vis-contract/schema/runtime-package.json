@@ -215,7 +215,7 @@
               "not": {"pattern": "[\\r\\n\\u2028\\u2029]"}
             },
             "source_parameter": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
-            "description": {"$ref": "#/$defs/relative_path"}
+            "description": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 4096, "x-vis-max-bytes": 4096}
           },
           "required": ["name", "source_parameter", "description"]
         },
@@ -244,7 +244,10 @@
           "type": "object",
           "additionalProperties": false,
           "maxProperties": 2,
-          "properties": {"core": {"$ref": "#/$defs/relative_path"}, "capabilities": {"$ref": "#/$defs/relative_path"}},
+          "properties": {
+            "core": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 32768, "x-vis-max-bytes": 32768},
+            "capabilities": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 32768, "x-vis-max-bytes": 32768}
+          },
           "required": ["core", "capabilities"]
         }
       },

@@ -451,7 +451,9 @@
                      (expect (= "toy" (:id (runtime/descriptor adapter))))
                      (expect (runtime/probe adapter environment))
                      (expect (= "source" (:source-param (runtime/provider-tool adapter))))
+                     (expect (= "Run one Toy block." (:description (runtime/provider-tool adapter))))
                      (expect (= "Use the Toy rules." (runtime/core-section adapter false)))
+                     (expect (= "../capabilities.txt" (runtime/prompt-section adapter {} [])))
                      (expect (= "Live capabilities"
                                 (runtime/prompt-section adapter environment [])))
                      (expect (= "formatted" (runtime/format-source adapter " format ")))

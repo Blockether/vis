@@ -19,9 +19,9 @@
    "platforms" {"windows-x64" {"commands" {"session" ["ToyWorker.exe" "${control_socket}"
                                                       "${scratch_dir}" "${runtime_dir}"]}}}
    "sandbox" {"boot_read" ["."] "allocations" ["scratch"] "network" {"session" "none"}}
-   "session" {"tool" {"name" "toy_block" "source_parameter" "source" "description" "tool.txt"}
+   "session" {"tool" {"name" "toy_block" "source_parameter" "source" "description" "Run one Toy block."}
               "state" {"format_id" "toy/1" "format_version" 1}
-              "prompts" {"core" "core.txt" "capabilities" "capabilities.txt"}}})
+              "prompts" {"core" "Use the Toy rules." "capabilities" "../capabilities.txt"}}})
 
 (defn- jdk-tool!
   [name args]
@@ -49,11 +49,7 @@
                    ["--disable-plugin" "dedup-legal-notices" "--add-modules" "java.base" "--output"
                     (str (io/file dir "jre"))])
         (jdk-tool! "javac" ["-d" (str dir) "test/resources/fixtures/runtime/ToyWorker.java"])))
-  (doseq [[path text] {"vis-runtime.json" (wire/json-str descriptor)
-                       "tool.txt" "Run one Toy block."
-                       "core.txt" "Use the Toy rules."
-                       "capabilities.txt" "Static capabilities"}]
-    (spit (io/file dir path) text :encoding "UTF-8")))
+  (spit (io/file dir "vis-runtime.json") (wire/json-str descriptor) :encoding "UTF-8"))
 
 (defn install-extension!
   "Write the Toy package with both worker roles."

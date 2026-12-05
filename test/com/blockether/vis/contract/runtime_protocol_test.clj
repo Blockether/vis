@@ -44,6 +44,19 @@
 
 (defdescribe
   runtime-contract-bounds-test
+  (it "limits inline runtime text by its UTF-8 size"
+      (let [session {"tool" {"name" "ex" "source_parameter" "code" "description" "Run example code."}
+                     "state" {"ephemeral" "No saved state."}
+                     "prompts" {"core" "Use example syntax." "capabilities" "Run code."}}]
+        (doseq [[path limit] [[["tool" "description"] 4096]
+                              [["prompts" "core"] 32768]
+                              [["prompts" "capabilities"] 32768]]]
+          (let [text (apply str (repeat (quot limit 2) "é"))
+                explain #(document/explain "runtime-package" "session" (assoc-in session path %))]
+            (expect (nil? (explain text)))
+            (expect (= "x-vis-max-bytes" (-> (explain (str text "a")) :errors first :keyword)))
+            (expect (= "maxLength" (-> (explain (apply str (repeat (inc limit) "a")))
+                                        :errors first :keyword)))))))
   (it "limits the number and length of command arguments"
       (let [long-argument (apply str (repeat 1024 "a"))]
         (expect (document/valid? "runtime-package" "argv" (vec (repeat 64 long-argument))))

@@ -49,7 +49,7 @@
 
 (def ^:private ^String descriptor-name "vis-runtime.json")
 
-(def ^:private descriptor-limit (* 64 1024))
+(def ^:private ^:const descriptor-limit (* 512 1024))
 
 (def ^:private placeholder-pattern #"\$\{([^}]*)(?:\}|$)")
 
@@ -223,7 +223,7 @@
     (try (with-open [input (Files/newInputStream file open-no-follow)]
            (let [bytes (.readNBytes input (inc descriptor-limit))]
              (when (> (alength bytes) descriptor-limit)
-               (refuse! (str "Reduce " descriptor-name " to 64 KiB or less.")))
+               (refuse! (str "Reduce " descriptor-name " to 512 KiB or less.")))
              bytes))
          (catch IOException _ (refuse! (str "Make " file " readable."))))))
 

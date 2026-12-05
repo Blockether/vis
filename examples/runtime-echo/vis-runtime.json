@@ -15,8 +15,8 @@
     "network": {"session": "none"}
   },
   "session": {
-    "tool": {"name": "echo_block", "source_parameter": "source", "description": "tool.txt"},
+    "tool": {"name": "echo_block", "source_parameter": "source", "description": "Send text to the echo worker.\n"},
     "state": {"ephemeral": "Echo does not save worker state."},
-    "prompts": {"core": "core.txt", "capabilities": "capabilities.txt"}
+    "prompts": {"core": "Use the echo worker to return text.\n", "capabilities": "Send plain text to copy it. Use `tool NAME TEXT` to call a bound tool with one string.\n"}
   }
 }

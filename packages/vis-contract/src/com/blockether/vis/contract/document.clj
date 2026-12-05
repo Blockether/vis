@@ -6,7 +6,8 @@
             [clojure.string :as str]
             [com.blockether.skjema.core :as skjema]
             [com.blockether.vis.contract.extension-result :as extension-result]
-            [com.blockether.vis.contract.wire :as wire]))
+            [com.blockether.vis.contract.wire :as wire])
+  (:import (java.nio.charset StandardCharsets)))
 
 (set! *warn-on-reflection* true)
 
@@ -110,18 +111,46 @@
           (swap! validators assoc cache-key compiled)
           compiled))))
 
+(defn- runtime-text-errors
+  [session prefix]
+  (let [properties (get-in (schema-document "runtime-package") ["$defs" "session" "properties"])]
+    (when-let [errors (seq (for [[group key] [["tool" "description"] ["prompts" "core"]
+                                              ["prompts" "capabilities"]]
+                                 :let [text (get-in session [group key])
+                                       limit (get-in properties
+                                                     [group "properties" key "x-vis-max-bytes"])]
+                                 :when (and limit
+                                            (string? text)
+                                            (> (alength (.getBytes ^String text
+                                                                   StandardCharsets/UTF_8))
+                                               (long limit)))]
+
+                             {:keyword "x-vis-max-bytes"
+                              :instanceLocation (str prefix "/" group "/" key)
+                              :params {:limit limit}}))]
+      {:errors errors})))
+
+(defn- definition-errors
+  [document-name definition value]
+  (or (skjema/explain (compiled-schema document-name definition) value)
+      (when (and (= "runtime-package" document-name) (= "session" definition))
+        (runtime-text-errors value ""))))
+
 (defn explain
   "JSON Schema errors for `value`, or nil when it satisfies the document root or
    named definition. Clojure keyword maps are normalized to their JSON spelling
    before definition validation."
   ([document-name value]
    (or (skjema/explain (compiled-schema document-name nil) value)
+       (when (= "runtime-package" document-name)
+         (runtime-text-errors (get value "session") "/session"))
        (when (= "extension" document-name)
-         (when-let [problem (extension-result/problem
-                              (get (schema-document "extension") "x-vis-result-schema-children") value)]
+         (when-let [problem (extension-result/problem (get (schema-document "extension")
+                                                           "x-vis-result-schema-children")
+                                                      value)]
            {:errors [{:keyword "package-ref" :error problem}]}))))
   ([document-name definition value]
-   (skjema/explain (compiled-schema document-name definition) (wire/->wire value))))
+   (definition-errors document-name definition (wire/->wire value))))
 
 (def ^:private error-messages
   "The one message table of schema and live view faults, `x-vis-error-messages` of the
@@ -227,6 +256,9 @@
     (case keyword
       "package-ref"
       [(line error)]
+
+      "x-vis-max-bytes"
+      [(line (str "Use at most " (:limit params) " UTF-8 bytes."))]
 
       "required"
       [(line (render (get table keyword) {"property" (clip-name (:missingProperty params))}))]
@@ -355,9 +387,7 @@
   "JSON Schema errors without converting Clojure values into JSON spellings."
   [document-name definition value]
   (if (json-value? value)
-    (if definition
-      (skjema/explain (compiled-schema document-name definition) value)
-      (explain document-name value))
+    (if definition (definition-errors document-name definition value) (explain document-name value))
     {:errors [{:message "value is not JSON data" :value value}]}))
 
 (defn valid-json?

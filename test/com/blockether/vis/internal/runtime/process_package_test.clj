@@ -110,8 +110,7 @@
       (io/make-parents target)
       (with-open [in (io/input-stream (io/resource path))]
         (io/copy in target))))
-  (doseq [name ["vis-runtime.json" "tool.txt" "core.txt" "capabilities.txt"
-                "vis_extension_peer.py"]]
+  (doseq [name ["vis-runtime.json" "vis_extension_peer.py"]]
     (spit (io/file root name)
           (slurp (io/resource (str "vis-session-package/" name)) :encoding "UTF-8")
           :encoding

@@ -145,6 +145,16 @@ esac
                      (assoc-in value ["cli" "operation"] "args\n")]]
           (write! dir descriptor-name (wire/json-str bad))
           (expect (user-error? #(packages/read-descriptor! dir) "Correct vis-runtime.json")))))
+  (it "accepts a manifest with both prompts at their byte limit"
+      (let [text (apply str (repeat 16384 "é"))
+            value (-> toy/descriptor
+                      (assoc "commands" {"session" ["run"]} "platforms" {})
+                      (assoc-in ["session" "prompts"] {"core" text "capabilities" text}))
+            dir (fixture! "package" value)]
+        (expect (= (get value "session") (get (packages/read-descriptor! dir) "session")))
+        (write! dir descriptor-name
+                (wire/json-str (assoc-in value ["session" "prompts" "core"] (str text "a"))))
+        (expect (user-error? #(packages/read-descriptor! dir) "Use at most 32768 UTF-8 bytes."))))
   (it "refuses a missing descriptor"
       (expect (user-error? #(packages/read-descriptor! *root*) "regular file")))
   (it "refuses a descriptor that is a link"
@@ -166,8 +176,8 @@ esac
             entry
             (.resolve dir descriptor-name)]
 
-        (write! dir descriptor-name (str "{}" (str/join (repeat 65535 " "))))
-        (expect (user-error? #(packages/read-descriptor! dir) "64 KiB"))
+        (write! dir descriptor-name (str "{}" (str/join (repeat (* 512 1024) " "))))
+        (expect (user-error? #(packages/read-descriptor! dir) "512 KiB"))
         (with-open [stream (Files/newOutputStream entry (make-array OpenOption 0))]
           (.write stream (byte-array [123 34 120 34 58 34 -64 -128 34 125])))
         (expect (user-error? #(packages/read-descriptor! dir) "UTF-8 JSON object"))

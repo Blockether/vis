@@ -26,9 +26,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -58,9 +58,9 @@
           "network": {"prepare": "proxy", "session": "none", "extension": "policy"}
         },
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"format_id": "example/1", "format_version": 1},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     }
@@ -108,9 +108,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -126,9 +126,9 @@
         "roles": [],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -144,9 +144,9 @@
         "roles": ["session", "session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -162,9 +162,9 @@
         "roles": ["custom"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -206,9 +206,9 @@
         "roles": ["session"],
         "commands": {},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -224,9 +224,9 @@
         "roles": ["session"],
         "commands": {"session": []},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -242,9 +242,9 @@
         "roles": ["session"],
         "commands": {"session": "bin/toy"},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -260,9 +260,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"], "package": ["${runtime_dir}/bin/example", "package-tool"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -295,9 +295,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         },
         "platforms": {"linux-x64": {"commands": {"extension": ["${runtime_dir}/bin/example", "${control_socket}"]}}}
       }
@@ -314,9 +314,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         },
         "platforms": {"linux-unlisted": {"commands": {}}}
       }
@@ -346,9 +346,9 @@
           "network": {"prepare": "proxy", "session": "none", "extension": "policy"}
         },
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"format_id": "example/1", "format_version": 1},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -369,7 +369,7 @@
         "extension": {"markers": ["example/extension.ex"], "implementation_schema": "schema/implementation.json"}
       }
     },
-    "The description path cannot start with a drive": {
+    "The tool description cannot be blank": {
       "rule": "pattern",
       "value": {
         "descriptor_version": 1,
@@ -381,14 +381,14 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "C:/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": " "},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
-    "The prompt path cannot use backslash separators": {
-      "rule": "pattern",
+    "A core prompt must be a string": {
+      "rule": "type",
       "value": {
         "descriptor_version": 1,
         "id": "toy",
@@ -399,9 +399,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "..\\core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": ["Not a string."], "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -417,9 +417,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         },
         "sandbox": {"network": {"boot": "none"}}
       }
@@ -436,9 +436,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         },
         "sandbox": {"network": {"session": "direct"}}
       }
@@ -455,9 +455,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         },
         "sandbox": {"allocations": ["tmp"]}
       }
@@ -474,9 +474,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "toy-tool", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "toy-tool", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -492,9 +492,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"format_id": "toy/1", "format_version": 1, "ephemeral": "No state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     },
@@ -523,9 +523,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         },
         "trust": true
       }
@@ -542,9 +542,9 @@
         "roles": ["session"],
         "commands": {"session": ["bin/toy"]},
         "session": {
-          "tool": {"name": "ex", "source_parameter": "code", "description": "prompts/tool.md"},
+          "tool": {"name": "ex", "source_parameter": "code", "description": "Run a block of example code."},
           "state": {"ephemeral": "This runtime does not save state."},
-          "prompts": {"core": "prompts/core.md", "capabilities": "prompts/capabilities.md"}
+          "prompts": {"core": "Use the example syntax.\nKeep one result per block.", "capabilities": "Use the example tool to run code."}
         }
       }
     }

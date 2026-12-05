@@ -68,7 +68,7 @@
       (packages/discover! store)
       (let [{:strs [version] :as descriptor} (packages/descriptor id)]
         (expect (= (fs/real-path (io/file store id version)) (:runtime-dir descriptor)))
-        (expect (= ["session"] (get descriptor "roles")))
+        (expect (some #{"session"} (get descriptor "roles")))
         (expect (= {:stdout "42\n" :settled true}
                    (select-keys (run-block! descriptor) [:stdout :settled :error])))))))
 
