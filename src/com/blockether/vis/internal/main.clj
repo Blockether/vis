@@ -62,6 +62,8 @@
     [com.blockether.vis.internal.error :as error]
     [com.blockether.vis.internal.extension.core :as extension]
     [com.blockether.vis.internal.extension.install :as extension-install]
+    [com.blockether.vis.internal.extension.loose-access :as loose-access]
+    [com.blockether.vis.internal.runtime.packages :as runtime-packages]
     [com.blockether.vis.contract.wire :as wire]
     [com.blockether.vis.internal.python.extensions :as python-extensions]
     [com.blockether.vis.internal.format :as fmt]
@@ -2472,6 +2474,64 @@
                                          (extension-install/remove! id name directory))))})
 
 (registry/register-cmd!
+  {:cmd/name "requests"
+   :cmd/parent ["extension"]
+   :cmd/internal? true
+   :cmd/doc "List pending access requests from loose extensions."
+   :cmd/usage "vis-agent extension requests [NAME] [--direct-network HOST:PORT] [--source FILE]"
+   :cmd/args [{:name "name" :kind :positional :type :string :doc "Loose extension name."}
+              {:name "direct-network" :kind :flag :type :string :doc "Add a request for direct network."}
+              {:name "source" :kind :flag :type :string :doc "Select a source when a name matches more than once."}]
+   :cmd/run-fn
+   (fn [{:strs [name direct-network source]} _]
+     (when direct-network
+       (runtime-packages/discover-installed!)
+       (loose-access/stage-direct! name direct-network source))
+     (let [rows (filter #(or (nil? name) (= name (get-in % ["identity" "extension"])))
+                        (loose-access/pending))]
+       (when (empty? rows) (commandline/stdout! "No pending extension access requests."))
+       (doseq [{:strs [id identity requests]} rows]
+         (commandline/stdout! (str (get identity "extension") " — " (get identity "path")))
+         (commandline/stdout! (str "  Source SHA-256: " (get identity "source_digest")))
+         (commandline/stdout! (str "  Runtime: " (get identity "runtime_id")
+                                   " — " (get identity "runtime_digest")))
+         (doseq [[kind request] requests]
+           (commandline/stdout! (case kind
+                                  "network"
+                                  (str "  Direct network to all hosts (requested for " request ")")
+
+                                  "proxy"
+                                  (str "  Network through the proxy to " request)
+
+                                  (str "  " kind " " request))))
+         (commandline/stdout! (str "  vis extension approve " id
+                                   " --trust" (when (some #(= "network" (first %)) requests)
+                                                " --direct-network"))))))})
+
+(registry/register-cmd!
+  {:cmd/name "approve"
+   :cmd/parent ["extension"]
+   :cmd/internal? true
+   :cmd/doc "Approve the exact access requests in a loose extension review."
+   :cmd/usage "vis-agent extension approve ID --trust [--direct-network]"
+   :cmd/args
+   [{:name "id" :kind :positional :type :string :required true :doc "ID from extension requests."}
+    {:name "trust"
+     :kind :flag
+     :type :boolean
+     :doc "Confirm that you reviewed the source and requests."}
+    {:name "direct-network" :kind :flag :type :boolean :doc "Confirm direct network to all hosts."}]
+   :cmd/run-fn (fn [{:strs [id trust direct-network]} _]
+                 (when-not trust
+                   (throw (ex-info "Review the source and its requests, then pass --trust."
+                                   {:vis/user-error true})))
+                 (runtime-packages/discover-installed!)
+                 (let [row (loose-access/approve! id direct-network)]
+                   (commandline/stdout! (str "Approved access for "
+                                             (get-in row ["identity" "extension"])
+                                             ". Vis applies it at the next worker launch."))))})
+
+(registry/register-cmd!
   {:cmd/name "sync"
    :cmd/parent ["extension"]
    :cmd/internal? true
@@ -2720,7 +2780,8 @@
                      "automations"}
                    command)
         (and (= "extension" command)
-             (contains? #{"install" "list" "remove" "sync" "versions" "update" "rollback"} subcommand)))))
+             (contains? #{"install" "list" "remove" "sync" "versions" "update" "rollback"
+                          "requests" "approve"} subcommand)))))
 
 (defn- built-in-provider-dispatch?
   "True for `providers status|limits <id>` when the closed manifest registers `<id>`.

@@ -260,16 +260,21 @@
    (cond (nil? policy) {:allow? true}
          (:deny-all? policy) {:allow? false :reason (:reason policy "vis-agent: egress denied")}
          (not (host-ok? policy host)) {:allow? false :reason (str "host not permitted: " host)}
-         :else (let [rule (rule-for-host (:rules policy) host)]
+         :else (let [rule
+                     (rule-for-host (:rules policy) host)
+
+                     m
+                     (some-> method
+                             str
+                             str/upper-case)]
+
                  (cond (and rule (not (port-ok? rule port)))
                        {:allow? false :reason (str "port " port " not allowed for host " host)}
-                       (nil? method) {:allow? true} ; CONNECT/SOCKS: host+port only
-                       :else (let [m (str/upper-case (str method))]
-                               (if (or (nil? rule) (method-path-ok? rule m path))
-                                 {:allow? true}
-                                 {:allow? false
-                                  :reason
-                                  (str "method " m " " path " not allowed for host " host)})))))))
+                       (and m rule (not (method-path-ok? rule m path)))
+                       {:allow? false
+                        :reason (str "method " m " " path " not allowed for host " host)}
+                       (:destination-policy-fn policy) ((:destination-policy-fn policy) host port)
+                       :else {:allow? true})))))
 
 (defn mitm-excluded?
   "True when `host` matches the policy's `:exclude-domains` — a client MITM cannot

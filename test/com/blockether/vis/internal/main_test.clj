@@ -19,6 +19,7 @@
             [com.blockether.vis.internal.main :as main]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.extension.install :as extension-install]
+            [com.blockether.vis.internal.extension.loose-access :as loose-access]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [com.blockether.vis.internal.foundation.mcp.cli :as mcp-cli]
             [com.blockether.vis.internal.speech.cli :as speech-cli]
@@ -556,6 +557,27 @@
           (with-out-str (commandline/dispatch! (#'main/root-command)
                                                ["vis-agent" "extension" "remove" "vis-greeter" "--project"])))
         (expect (= [["toy-extension" "vis-greeter" directory]] @calls)))))
+
+(defdescribe extension-access-commands-test
+  (it "shows direct scope and passes explicit trust for the selected review"
+      (let [calls (atom [])
+            lines (atom [])
+            row {"id" "review-id"
+                 "identity" {"extension" "greeting" "path" "/test/greet.toy"}
+                 "requests" [["network" "example.test:22"]]}
+            invoke #(commandline/dispatch! (#'main/root-command)
+                                            (into ["vis-agent" "extension"] %))]
+        (with-redefs [runtime-packages/discover-installed! (constantly nil)
+                      commandline/stdout! #(swap! lines conj (str %))
+                      loose-access/stage-direct! (fn [& args] (swap! calls conj args))
+                      loose-access/pending (constantly [row])
+                      loose-access/approve! (fn [& args] (swap! calls conj args) row)]
+          (invoke ["requests" "greeting" "--direct-network" "example.test:22"
+                   "--source" "/test/greet.toy"])
+          (expect (some #(str/includes? % "Direct network to all hosts") @lines))
+          (expect (some #(str/includes? % "approve review-id --trust --direct-network") @lines))
+          (invoke ["approve" "review-id" "--trust" "--direct-network"])
+          (expect (= [["greeting" "example.test:22" "/test/greet.toy"] ["review-id" true]] @calls))))))
 
 (defdescribe extension-package-commands-test
   (it "lists both scopes without activating the session catalog"

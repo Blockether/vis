@@ -8,6 +8,7 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.sandbox.gateway :as sandbox]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.sandbox.jail-native :as native]
             [com.blockether.vis.internal.sandbox.policy :as security]
@@ -126,9 +127,20 @@
                        (assoc :allow-read (vec read-only) :allow-read-write writable)
                        (update :deny-write #(into (vec %) protected)))})))))
 
+(defn- program-path!
+  [^Path dir programs]
+  (when (seq programs)
+    (let [bin (Files/createDirectory (.resolve dir "bin") (make-array FileAttribute 0))]
+      (doseq [[name path] programs]
+        (Files/createSymbolicLink (.resolve bin ^String name)
+                                  (.toPath (io/file path))
+                                  (make-array FileAttribute 0)))
+      (str bin))))
+
 (defn start!
   "Launch the registered extension command with the verified package and one private socket."
-  [{:keys [descriptor root declaration startup-timeout-ms workspace-access source-dir]}]
+  [{:keys [descriptor root declaration startup-timeout-ms workspace-access source-dir loose-access
+           destination-policy-fn]}]
   (when-let [reason (or (when (native/jailed?)
                           "An inherited jail cannot apply the extension worker policy.")
                         (jail/unenforceable-reason))]
@@ -137,10 +149,13 @@
   (let [source-directory
         (when source-dir
           (or (workspace-directory (get declaration "name" "Loose source") source-dir)
-              (throw (ex-info "Use a confined directory for the loose extension source." {:path source-dir}))))
+              (throw (ex-info "Use a confined directory for the loose extension source."
+                              {:path source-dir}))))
 
         programs
-        (or (approval/executable-paths! descriptor (.toPath ^java.io.File root) declaration) {})
+        (or (:programs loose-access)
+            (approval/executable-paths! descriptor (.toPath ^java.io.File root) declaration)
+            {})
 
         base
         (.toPath (.getCanonicalFile (io/file "/tmp")))
@@ -157,13 +172,18 @@
         (.resolve dir "control")
 
         process
-        (volatile! nil)]
+        (volatile! nil)
+
+        proxy-token
+        (when (and destination-policy-fn (not (:direct-network? loose-access)))
+          (str (random-uuid)))]
 
     (try
       (with-open [server (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
         (.bind server (UnixDomainSocketAddress/of socket))
         (let [boot (cond-> [(str (:runtime-dir descriptor)) (str root)]
-                     source-directory (conj source-directory))
+                     source-directory
+                     (conj source-directory))
               locations
               {:run-directory (str dir) :control-socket (str socket) :boot-read-paths boot}
               argv (packages/expand-command
@@ -173,13 +193,25 @@
               files (vec (vals programs))
               base-policy (-> (:policy workspace-access)
                               (update :allow-read #(into boot %))
+                              (update :allow-read-write #(into (vec %) (:write-paths loose-access)))
                               (update :deny-write #(into boot %))
                               (assoc :exec-files files
+                                     :env-values (when destination-policy-fn
+                                                   (assoc (:environment loose-access) "PATH" ""))
                                      :exec-root (str (:runtime-dir descriptor))
-                                     :net-enabled? false))
+                                     :net-enabled? (true? (:direct-network? loose-access))))
+              base-policy (cond-> base-policy
+                            proxy-token
+                            (assoc :proxy-port
+                              (sandbox/ensure-proxy!) :proxy-token
+                              (sandbox/register-session! proxy-token
+                                                         (constantly {:destination-policy-fn
+                                                                      destination-policy-fn}))))
               policy (jail/runtime-worker-policy base-policy locations locations)
-              environment
-              {"PATH" "" "VIS_EXTENSION_EXECUTABLES" (wire/json-str programs) "TMPDIR" (str dir)}
+              environment (merge (:environment loose-access)
+                                 {"PATH" (or (when loose-access (program-path! dir programs)) "")
+                                  "VIS_EXTENSION_EXECUTABLES" (wire/json-str programs)
+                                  "TMPDIR" (str dir)})
               child (jail/spawn-worker! argv
                                  (or (:cwd workspace-access) (:runtime-dir descriptor))
                                  policy
@@ -199,6 +231,8 @@
             {:process child
              :channel channel
              :dir dir
+             :launch-policy policy
+             :proxy-token proxy-token
              :in (io/reader (socket-input channel) :encoding "UTF-8")
              :out (io/writer (socket-output channel) :encoding "UTF-8")
              :ids (atom 0)
@@ -206,13 +240,15 @@
              :subscriptions (atom {})
              :inputs (atom {})})))
       (catch Throwable t
+        (sandbox/unregister-session! proxy-token)
         (when-let [child @process]
           (shell/kill-tree! child))
         (clean! dir)
         (throw t)))))
 
 (defn stop!
-  [{:keys [process channel dir]}]
+  [{:keys [process channel dir proxy-token]}]
+  (sandbox/unregister-session! proxy-token)
   (try (when process (shell/kill-tree! process))
        (finally (when channel (try (.close ^SocketChannel channel) (catch IOException _ nil)))
                 (when dir (clean! dir)))))

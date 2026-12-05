@@ -607,6 +607,7 @@ export interface SettingsExtension {
   /** `stale`: the last reload failed and the previously loaded version still runs. */
   status: 'loaded' | 'stale' | 'failed';
   error?: string;
+  access_review?: { id: string; count: number };
 }
 
 export interface ToggleGroup {

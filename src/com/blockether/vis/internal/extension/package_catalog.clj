@@ -7,6 +7,7 @@
             [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.extension.loose-catalog :as loose]
+            [com.blockether.vis.internal.extension.loose-access :as access]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.extension.legacy-store :as legacy-store]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -157,7 +158,14 @@
                              (into {}
                                    (keep (fn [[name opts _]]
                                            (when-let [path (get-in opts [:source :path])]
-                                             [path {:ext-name name :project-root root}])))
+                                             [path
+                                              {:ext-name name
+                                               :project-root root
+                                               :loose-identity (access/identity-for
+                                                                 (runtime-packages/descriptor
+                                                                   (:runtime-id opts))
+                                                                 (:source opts)
+                                                                 (:declaration opts))}])))
                                    bound)))
     bound))
 

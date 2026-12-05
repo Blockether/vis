@@ -923,6 +923,14 @@
       ;; A skill keeps its extension and its Skills label.
       (expect (= ["vis-spel" "Skills" "browser"] (labels "browser")))
       (expect (= ["vis-spel" "Skills" "browser"] (labels "vis-spel")))))
+  (it "keeps a loaded extension with pending access visible without a load error"
+      (let [rows (#'dlg/catalog-toggle-rows
+                  [{"title" "sync"
+                    "extension" {"name" "sync" "origin" "project" "status" "loaded"
+                                 "access_review" {"id" (apply str (repeat 64 "a")) "count" 1}}
+                    "toggles" []}])]
+        (expect (= ["sync" "Access requests need approval"] (mapv :label rows)))
+        (expect (not-any? #(= :bad (:tone %)) rows))))
   (it "reloads extension code only from the Extensions header button, then reads the list"
       (let [target
             {:scope :project :target-id "example-project"}

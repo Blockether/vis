@@ -9,7 +9,8 @@
             [com.blockether.vis.internal.util :as util])
   (:import [java.io DataOutputStream File IOException InputStream OutputStream]
            [java.nio.charset StandardCharsets]
-           [java.nio.file CopyOption Files LinkOption OpenOption Path StandardCopyOption]
+           [java.nio.file CopyOption Files LinkOption OpenOption Path StandardCopyOption
+            StandardOpenOption]
            [java.nio.file.attribute BasicFileAttributes FileAttribute]
            [java.security DigestOutputStream MessageDigest]
            [java.util.regex Pattern]))
@@ -209,6 +210,17 @@
 
 (defn- catalog-path ^Path [] (.toPath (io/file (paths/extension-approvals-dir))))
 
+(defn- write-data!
+  [^Path directory ^Path receipt data]
+  (let [temporary (Files/createTempFile directory ".approval-" ".json" attributes)]
+    (try (spit (.toFile temporary) (wire/json-str data) :encoding "UTF-8")
+         (Files/move temporary
+                     receipt
+                     (into-array CopyOption
+                                 [StandardCopyOption/ATOMIC_MOVE
+                                  StandardCopyOption/REPLACE_EXISTING]))
+         (finally (Files/deleteIfExists temporary)))))
+
 (defn record!
   "Commit approval for a fully prepared snapshot. Return the new receipt path."
   ^Path [review digest]
@@ -217,21 +229,9 @@
 
         receipt
         (file-path directory
-                   (select-keys review ["path" "runtime_id" "runtime_version" "runtime_digest"]))
+                   (select-keys review ["path" "runtime_id" "runtime_version" "runtime_digest"]))]
 
-        temporary
-        (Files/createTempFile directory ".approval-" ".json" attributes)]
-
-    (try (spit (.toFile temporary)
-               (wire/json-str (assoc review "snapshot_digest" digest))
-               :encoding
-               "UTF-8")
-         (Files/move temporary
-                     receipt
-                     (into-array CopyOption
-                                 [StandardCopyOption/ATOMIC_MOVE
-                                  StandardCopyOption/REPLACE_EXISTING]))
-         (finally (Files/deleteIfExists temporary)))))
+    (write-data! directory receipt (assoc review "snapshot_digest" digest))))
 
 (defn receipt-path
   "Locate the catalog entry for this exact runtime and snapshot."
@@ -251,6 +251,57 @@
                (json/read-json (String. bytes StandardCharsets/UTF_8))))))
        (catch java.nio.file.NoSuchFileException _ nil)
        (catch RuntimeException _ nil)))
+
+(def ^:private loose-lock (Object.))
+
+(defn loose-receipts
+  "Read loose review records without creating the approval directory."
+  []
+  (let [directory (catalog-path)]
+    (when (Files/isDirectory directory no-follow)
+      (with-open [records (Files/newDirectoryStream directory "loose-*.json")]
+        (into [] (keep read-data) records)))))
+
+(defn- loose-path
+  ^Path [^Path directory key]
+  (.resolve directory (str "loose-" (util/sha256-hex (util/canonical-json key)) ".json")))
+
+(defn loose-receipt
+  "Read the record for a loose source and runtime."
+  [key]
+  (read-data (loose-path (catalog-path) key)))
+
+(defn update-loose!
+  "Serially update one loose review. A failed operation does not change it."
+  [key f]
+  (locking loose-lock
+    (let [directory
+          (paths/ensure-extension-approvals-dir!)
+
+          target
+          (loose-path directory key)
+
+          lock-path
+          (.resolve directory ".loose.lock")]
+
+      (with-open [channel
+                  (java.nio.channels.FileChannel/open lock-path
+                                                      (into-array java.nio.file.OpenOption
+                                                                  [StandardOpenOption/CREATE
+                                                                   StandardOpenOption/WRITE
+                                                                   LinkOption/NOFOLLOW_LINKS]))
+
+                  _lock
+                  (.lock channel)]
+
+        (let [prior
+              (read-data target)
+
+              result
+              (f prior)]
+
+          (when (and result (not= prior result)) (write-data! directory target result))
+          result)))))
 
 (defn- catalog?
   [^Path directory]
@@ -348,13 +399,11 @@
   [id descriptor snapshot]
   (read-record id descriptor snapshot true))
 
-(defn executable-paths!
-  "Return a worker's verified executable paths. The declaration grants nothing."
-  [descriptor ^Path snapshot declaration]
+(defn verified-executables!
+  "Return verified executable paths from a reviewed receipt and a declaration."
+  [approved declaration]
   (when-let [rows (seq (get declaration "executables"))]
-    (let [approved (receipt (get descriptor "id") descriptor snapshot)
-          by-name (into {} (map (juxt #(get % "name") identity)) (get approved "executables"))]
-
+    (let [by-name (into {} (map (juxt #(get % "name") identity)) (get approved "executables"))]
       (into {}
             (map (fn [{:strs [name reason]}]
                    (let [{:strs [path sha256] :as row} (get by-name name)]
@@ -369,3 +418,9 @@
                            "The approved file changed or is missing. Install again with --trust."))
                        [name path]))))
             rows))))
+
+(defn executable-paths!
+  "Return a worker's verified executable paths. The declaration grants nothing."
+  [descriptor ^Path snapshot declaration]
+  (when (seq (get declaration "executables"))
+    (verified-executables! (receipt (get descriptor "id") descriptor snapshot) declaration)))

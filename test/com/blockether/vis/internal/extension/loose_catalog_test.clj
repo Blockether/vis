@@ -1,18 +1,22 @@
 (ns com.blockether.vis.internal.extension.loose-catalog-test
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.loose-access :as access]
             [com.blockether.vis.internal.extension.loose-catalog :as loose]
             [com.blockether.vis.internal.extension.loose-source :as source]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
+            [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [lazytest.core :refer [around defdescribe expect it set-ns-context!]]))
+            [lazytest.core :refer [around defdescribe expect it set-ns-context! throws?]]))
 
 (def ^:dynamic ^:private *root* nil)
 
@@ -29,7 +33,9 @@
                                                workspace/*workspace-root* (str root)]
 
                                        (packages/register! runtime)
-                                       (run)))
+                                       (with-redefs [paths/extension-approvals-dir
+                                                     (constantly (str (io/file root "catalog-approvals")))]
+                                         (run))))
                                    (finally (catalog/close!) (fs/delete-tree root))))))])
 
 (defn- write!
@@ -130,8 +136,12 @@
         (write! "sources/greet.toy" "greeting:from-resource")
         (write! "sources/resource.txt" "resource")
         (write! "outside.txt" "not for the worker")
-        (let [scopes [{:scope "project" :directory (io/file *root* "sources")}]
-              env {:runtime-id "toy" :extension/package-scope :resources :workspace/root (str *root*)}]
+        (let [scopes
+              [{:scope "project" :directory (io/file *root* "sources")}]
+
+              env
+              {:runtime-id "toy" :extension/package-scope :resources :workspace/root (str *root*)}]
+
           (with-redefs [config/extension-package-scopes (constantly scopes)]
             (let [[spec] (catalog/session-extensions env)]
               (expect (= "resource" (result spec env)))
@@ -172,3 +182,185 @@
             (expect (= 1 (count specs)))
             (expect (nil? (:ext/origin spec)))
             (expect (= "manifest" (result spec env)))))))))
+
+(defdescribe
+  loose-approval
+  (it
+    "reviews declaration requests and call requests under the bound identity before granting access"
+    (when *root*
+      (let [file
+            (write! "approval/greet.toy" "greeting:access-first")
+
+            scope
+            {:scope "project" :directory (.getParentFile ^java.io.File file)}
+
+            env
+            {:runtime-id "toy" :extension/package-scope :approval :workspace/root (str *root*)}]
+
+        (with-redefs [paths/extension-approvals-dir
+                      (constantly (str (io/file *root* "access-approvals")))
+
+                      config/extension-package-scopes
+                      (constantly [scope])
+
+                      config/extension-env-value
+                      (fn [name]
+                        (when (= "LOOSE_TEST_ACCESS_ENV" name) "allowed"))]
+
+          (let [[spec]
+                (catalog/session-extensions env)
+
+                [first-review]
+                (access/pending)
+
+                identity
+                (get first-review "identity")]
+
+            (expect (= [["env" "LOOSE_TEST_ACCESS_ENV"]] (get first-review "requests")))
+            (expect (= "false:null" (result spec env)))
+            (let [[review]
+                  (access/pending)
+
+                  id
+                  (get review "id")
+
+                  summary
+                  (access/pending-summary identity)]
+
+              (expect (= "greeting" (get identity "extension")))
+              (expect (= (str file) (get identity "path")))
+              (expect (= [["env" "LOOSE_TEST_ACCESS_ENV"] ["exec" "echo"]] (get review "requests")))
+              (expect (document/valid? "gateway"
+                                       "settings_extension"
+                                       (wire/->wire {:name "greeting"
+                                                     :origin "project"
+                                                     :status "loaded"
+                                                     :access-review summary})))
+              (expect (throws? clojure.lang.ExceptionInfo
+                               #(access/approve! (get first-review "id"))))
+              (access/approve! id)
+              (expect (nil? (access/pending-summary identity)))
+              (expect (= "true:allowed" (result spec env)))
+              (spit file "greeting:access-second")
+              (expect (throws? clojure.lang.ExceptionInfo #(access/approve! id)))
+              (let [[updated] (catalog/session-extensions env)]
+                (expect (= "false:null" (result updated env)))
+                (expect (not= id (get (first (access/pending)) "id"))))))))))
+  (it "mediates the host shell with the connection's executable grant, not the session policy"
+      (when *root*
+        (let [file
+              (write! "shell/greet.toy" "greeting:host-shell")
+
+              scope
+              {:scope "project" :directory (.getParentFile ^java.io.File file)}
+
+              env
+              {:runtime-id "toy"
+               :extension/package-scope :approval-shell
+               :workspace/root (str *root*)
+               :session-id "6dc91f41-a9df-409b-a348-2100d4c55a2e"
+               :jail-policy-fn (fn []
+                                 (throw (ex-info "Session jail must not run." {})))}]
+
+          (with-redefs [paths/extension-approvals-dir
+                        (constantly (str (io/file *root* "shell-approvals")))
+
+                        config/extension-package-scopes
+                        (constantly [scope])]
+
+            (let [[spec] (catalog/session-extensions env)]
+              (expect (= "pending" (result spec env)))
+              (expect (= [["exec" "echo"]] (get (first (access/pending)) "requests")))
+              (access/approve! (get (first (access/pending)) "id"))
+              (expect (= "started" (result spec env))))))))
+  (it "applies only the reviewed writable path at the next worker launch"
+      (when *root*
+        (let [_ (write! "write-test/greet.toy" "greeting:write-path")
+              target (write! "write/ready.txt" "before")
+              scope {:scope "project" :directory (io/file *root* "write-test")}
+              env {:runtime-id "toy" :extension/package-scope :approval-write
+                   :workspace/root (str *root*)}]
+          (with-redefs [config/extension-package-scopes (constantly [scope])]
+            (let [[spec] (catalog/session-extensions env)]
+              (expect (= "pending" (result spec env)))
+              (expect (= "before" (slurp target)))
+              (let [[review] (access/pending)]
+                (expect (= [["write" (str target)]] (get review "requests")))
+                (access/approve! (get review "id")))
+              (expect (= "written" (result spec env)))
+              (expect (= "written" (slurp target))))))))
+  (it
+    "distinguishes proxy destinations from an explicit all-host direct grant"
+    (when *root*
+      (let [file
+            (write! "network/greet.toy" "greeting:network")
+
+            descriptor
+            (packages/descriptor "toy")
+
+            identity
+            (access/identity-for descriptor (source/read! file) {"name" "greeting"})
+
+            rate
+            (atom nil)
+
+            bound?
+            (atom false)
+
+            pending-policy
+            {:destination-policy-fn
+             (partial access/proxy-destination-policy identity nil rate bound?)}]
+
+        (with-redefs [paths/extension-approvals-dir
+                      (constantly (str (io/file *root* "network-approvals")))]
+          (expect (false? (:allow? (egress/decide pending-policy nil "proxy.test" nil 443))))
+          (expect (empty? (access/pending)))
+          (reset! bound? true)
+          (expect (false? (:allow? (egress/decide pending-policy nil "proxy.test" nil 443))))
+          (let [[row] (access/pending)]
+            (expect (= [["proxy" "proxy.test:443"]] (get row "requests")))
+            (expect (throws? clojure.lang.ExceptionInfo #(access/approve! (get row "id") true)))
+            (access/approve! (get row "id")))
+          (let [launch (access/launch-access identity (access/receipt identity))
+                policy {:destination-policy-fn
+                        (partial access/proxy-destination-policy identity launch rate bound?)}]
+
+            (expect (not (:direct-network? launch)))
+            (expect (true? (:allow? (egress/decide policy nil "proxy.test" nil 443))))
+            (expect (false? (:allow? (egress/decide policy nil "proxy.test" nil 22))))
+            (expect (= {:is_approved false}
+                       (access/request! identity
+                                        launch
+                                        rate
+                                        #{}
+                                        {"kind" "network" "name" "raw.test:22"}))))
+          (access/stage-direct! "greeting" "manual.test:22" (str file))
+          (let [id (get (first (access/pending)) "id")]
+            (expect (throws? clojure.lang.ExceptionInfo #(access/approve! id)))
+            (access/approve! id true)
+            (expect (:direct-network? (access/launch-access identity
+                                                            (access/receipt identity)))))))))
+  (it "does not accept the binding access flag on manifest workers"
+      (when *root*
+        (let [file
+              (write! "schema/greet.toy" "greeting:access-schema")
+
+              descriptor
+              (packages/descriptor "toy")
+
+              input
+              (source/read! file)
+
+              frame
+              {"id" 2
+               "op" "bind"
+               "package_dir" (str *root*)
+               "declaration" (worker/discover! descriptor input)
+               "implementation" "greet.toy"
+               "prepared" {}
+               "access_requests" true}]
+
+          (expect (not (document/valid? "runtime-protocol" "bind_request" frame)))
+          (expect (document/valid? "runtime-protocol"
+                                   "bind_request"
+                                   (assoc frame "origin" "discovered")))))))

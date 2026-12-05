@@ -650,9 +650,10 @@
 
 (defn- resolve-dir-for-policy
   ^File [opts env policy]
-  (try (resolve-dir (cond-> (assoc (or opts {}) ::environment (or (::environment policy) env))
-                      (:disabled? policy)
-                      (assoc ::unrestricted? true)))
+  (try (or (::confined-directory policy)
+           (resolve-dir (cond-> (assoc (or opts {}) ::environment (or (::environment policy) env))
+                          (:disabled? policy)
+                          (assoc ::unrestricted? true))))
        (catch Throwable t (cleanup-jail-policy! policy) (throw t))))
 
 (def ^:private child-env
@@ -726,7 +727,9 @@
   "Spawn `cmd` through the runtime-owned PTY and jail boundary."
   [cmd ^File dir policy]
   (try (assoc (spawn-retrying-fds
-                #(pty/spawn! {:command [(bash-command) "--noprofile" "--norc" "-lc" (str cmd)]
+                #(pty/spawn! {:command (if-let [bash (::confined-bash policy)]
+                                         [bash "--noprofile" "--norc" "-c" (str cmd)]
+                                         [(bash-command) "--noprofile" "--norc" "-lc" (str cmd)])
                               :dir (.getPath dir)
                               :env (process-jail/process-environment policy pty-child-env)
                               :policy policy
@@ -2742,6 +2745,37 @@
                         (assoc :jail-policy-fn #(with-granted-paths (latest-jail-policy env)
                                                                     grants)))
                     opts)))
+
+(defn confined-extension-process
+  "Run a checked argv with the extension worker's OS policy, not the session's."
+  [env argv opts policy dir]
+  (when (or (nil? policy) (:disabled? policy) (process-jail/unenforceable-reason))
+    (throw (ex-info "A confined process is not available." {})))
+  (run-argv (assoc (dissoc env :session/scratch)
+              :jail-policy-fn (constantly (-> policy
+                                              (dissoc :unix-connect)
+                                              (assoc ::confined-directory (io/file dir)))))
+            argv
+            (select-keys opts ["timeout_secs"])))
+
+(defn confined-extension-shell
+  "Start an already checked command with the extension worker's OS policy, not the session's."
+  [env opts policy dir]
+  (when (or (nil? policy) (:disabled? policy) (process-jail/unenforceable-reason))
+    (throw (ex-info "A confined shell is not available." {})))
+  (let [bash
+        (.getCanonicalPath (io/file "/bin/bash"))
+
+        policy
+        (-> policy
+            (dissoc :unix-connect)
+            (assoc ::confined-bash bash
+                   ::confined-directory (io/file dir))
+            (update :exec-files conj bash))]
+
+    (public-shell-dispatch (assoc (dissoc env :session/scratch :shell-options-fn)
+                             :jail-policy-fn (constantly policy))
+                           (validate-shell-options! opts false))))
 
 ;; Env injection — the before-fn hands the impl its env as first arg
 

@@ -12,6 +12,13 @@
     {"$ref": "#/$defs/error"}
   ],
   "x-vis-services": {
+    "access-request": {
+      "payload": {"$ref": "#/$defs/access-request_service/properties/payload"},
+      "result": {"$ref": "#/$defs/access-request_service/properties/result"},
+      "owner": "call",
+      "phase": "service",
+      "description": "Request access for the bound loose extension. This request does not grant access."
+    },
     "grant": {
       "payload": {"$ref": "#/$defs/grant_service/properties/payload"},
       "result": {"$ref": "#/$defs/grant_service/properties/result"},
@@ -396,6 +403,26 @@
     }
   },
   "$defs": {
+    "access-request_service": {
+      "properties": {
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "extension": {"type": "string", "maxLength": 128},
+            "kind": {"enum": ["exec", "network", "env", "write"]},
+            "name": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[^\\x00-\\x1f\\x7f]+$"}
+          },
+          "required": ["kind", "name"]
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"is_approved": {"type": "boolean"}},
+          "required": ["is_approved"]
+        }
+      }
+    },
     "load_request": {
       "anyOf": [
         {

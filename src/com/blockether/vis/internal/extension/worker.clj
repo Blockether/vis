@@ -15,9 +15,11 @@
             [com.blockether.vis.internal.extension.declaration :as registration]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.loose-source :as loose]
+            [com.blockether.vis.internal.extension.loose-access :as access]
             [com.blockether.vis.internal.extension.result :as result-schema]
             [com.blockether.vis.internal.extension.services :as services]
             [com.blockether.vis.internal.foundation.mpl-capture :as capture]
+            [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.extension.worker-transport :as transport]
@@ -240,17 +242,130 @@
 
 (declare invoke-callback!)
 
+(defn- request-access!
+  [{:keys [loose-identity view-owner declaration]} payload]
+  (when-not loose-identity
+    (throw (ex-info "Access requests are only for a bound loose extension." {})))
+  (access/request! loose-identity
+                   (:loose-access view-owner)
+                   (:access-rate view-owner)
+                   (set (get declaration "env"))
+                   payload))
+
+(defn- require-access!
+  [entry kind name]
+  (when-not (:is_approved (request-access! entry {"kind" kind "name" name}))
+    (throw (ex-info (access/message (:loose-identity entry) kind name) {}))))
+
+(def ^:private loose-command-pattern
+  (let [word
+        "(?:[A-Za-z0-9_./,:=+@%~-]++|'[^']*+')++"
+
+        prefix
+        "([A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.-]+[ \t]+)*+"
+
+        program
+        "([A-Za-z0-9_][A-Za-z0-9_.+-]{0,127})"
+
+        suffix
+        (str "((?:[ \t]+" word ")*+(?:[ \t]+>[ \t]+" word "(?:[ \t]+2>&1)?)?)")]
+
+    (re-pattern (str "[ \t]*" prefix program suffix "[ \t]*"))))
+
+(defn- shell-program!
+  [entry command]
+  (when-not (and (string? command)
+                 (<= 1 (count command) 4096)
+                 (not (re-find #"[\r\n\x00]" command)))
+    (throw (ex-info "Give a short, single shell command for the loose extension." {})))
+  (let [[_ _ program suffix] (re-matches loose-command-pattern command)]
+    (when-not program
+      (throw (ex-info
+               "Use one literal program and optional output redirection in a loose extension shell."
+               {})))
+    (require-access! entry "exec" program)
+    [program suffix]))
+
+(defn- shell-command!
+  [entry command]
+  (let [[program suffix] (shell-program! entry command)
+        path (get-in entry [:view-owner :loose-access :programs program])
+        ;; Preserve only the literal assignments checked by the command pattern.
+        prefix (second (re-find #"^[ \t]*((?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.-]+[ \t]+)*)"
+                                  command))]
+
+    (str prefix "exec '" (str/replace path "'" "'\"'\"'") "'" suffix)))
+
+(defn- dispatch-service
+  [entry environment call dir secrets op payload]
+  (extension/with-context {:env environment :ext (:spec entry)}
+                          (services/dispatch!
+                            op
+                            (if (= "notify" op) (wire/->wire payload) payload)
+                            {:entry entry
+                             :environment environment
+                             :call call
+                             :dir dir
+                             :secrets secrets
+                             :invoke (partial invoke-callback!
+                                              (assoc entry :callback-process (:view-owner entry)))
+                             :printer contributions/*provider-printer*
+                             :shell-tool-refusal "Use the shell service to start a shell."})))
+
 (defn- run-service
   [entry environment call dir secrets op payload]
-  (when (and (= :discovered (:origin entry)) (#{"env" "host-env"} op)
-             (some #{payload} (get-in entry [:declaration "env"])))
-    (throw (ex-info "This environment request needs approval. Declare it in an installed extension manifest." {})))
-  (extension/with-context {:env environment :ext (:spec entry)}
-    (services/dispatch! op (if (= "notify" op) (wire/->wire payload) payload)
-                        {:entry entry :environment environment :call call :dir dir :secrets secrets
-                         :invoke (partial invoke-callback! (assoc entry :callback-process (:view-owner entry)))
-                         :printer contributions/*provider-printer*
-                         :shell-tool-refusal "Use the shell service to start a shell."})))
+  (let [loose? (= :discovered (:origin entry))
+        shell-route (when (and loose? (= "gateway-request" op))
+                      (services/confined-shell-route payload))]
+    (cond (= "access-request" op) (request-access! entry payload)
+          (and loose? (#{"env" "host-env"} op))
+          (when (some #{payload} (get-in entry [:declaration "env"]))
+            (require-access! entry "env" payload)
+            (get-in entry [:view-owner :loose-access :environment payload]))
+          (and loose? (= "shell" op))
+          (let [[command opts] payload
+                command (shell-command! entry command)
+                process (:view-owner entry)]
+
+            (when (some #(seq (get opts %)) ["cwd" "read_write" "read_only" "env"])
+              (throw (ex-info "A loose extension shell uses only the worker's approved grants."
+                              {})))
+            (dispatch-service (assoc entry :confined-shell-policy (:launch-policy process))
+                              environment
+                              call
+                              dir
+                              secrets
+                              op
+                              [command opts]))
+          (and loose? (= "process" op))
+          (let [[[cmd & args] opts] payload
+                program (.getName (io/file cmd))
+                process (:view-owner entry)]
+
+            (require-access! entry "exec" program)
+            (when (some #(seq (get opts %)) ["dir" "env"])
+              (throw (ex-info "A loose extension process uses only the worker's approved grants."
+                              {})))
+            (shell/confined-extension-process
+              environment
+              (into [(get-in process [:loose-access :programs program])] args)
+              opts
+              (:launch-policy process)
+              (:worker-scratch entry)))
+          shell-route
+          (services/confined-shell-request! (assoc entry :confined-shell-policy
+                                                   (get-in entry [:view-owner :launch-policy]))
+                                            environment call shell-route payload
+                                            (partial shell-command! entry))
+          (and loose? (= "tool-call" op) (= "bash" (first payload)))
+          (let [[_ args kwargs] payload
+                command (or (get kwargs "command")
+                            (if (map? (first args))
+                              (get (first args) "command")
+                              (first args)))]
+            (when command (shell-program! entry command))
+            (throw (ex-info "Use the shell service to start a shell." {})))
+          :else (dispatch-service entry environment call dir secrets op payload))))
 
 (def ^:private ^:dynamic *active-workers*
   "Processes paused in synchronous host services, indexed by worker atom."
@@ -319,51 +434,94 @@
           access
           (transport/workspace-access entry)
 
+          receipt
+          (when-let [identity (:loose-identity entry)]
+            (access/receipt identity))
+
+          access-id
+          (when (get receipt "approval") (get receipt "id"))
+
           prior
           @worker
 
           ^Process process
           (:process prior)]
 
-      (if (and process (.isAlive process) (= access (:workspace-access prior)))
+      (if (and process
+               (.isAlive process)
+               (= access (:workspace-access prior))
+               (= access-id (get-in prior [:loose-access :id])))
         prior
         (do
           (when-let [old (first (reset-vals! worker nil))]
             (stop-process! old)
             (view/close-owned-by! old))
-          (let [launch (cond-> (assoc entry :workspace-access access)
-                         (= :discovered origin) (update :declaration loose/confined-contract))
-                process (assoc (transport/start! launch) :workspace-access access)]
-            (try (let [{:strs [capabilities]}
-                       (expect-value!
-                         "hello"
-                         (exchange! process
-                                    {:op "hello" :role "extension" :protocol-version 1 :limits {}}
-                                    nil
-                                    startup-timeout-ms))
-                       reply (expect-value! "bind"
-                                            (exchange! process
-                                                       (cond-> {:op "bind"
-                                                                :package-dir (str root)
-                                                                :declaration contract
-                                                                :implementation implementation
-                                                                :prepared prepared}
-                                                         (= :discovered origin) (assoc :origin "discovered")
-                                                         source-dir (assoc :source-dir source-dir))
-                                                       nil
-                                                       startup-timeout-ms))]
+          (let [extra
+                (when access-id (access/launch-access (:loose-identity entry) receipt))
 
-                   (registration/checked-bound! contract reply)
-                   (when (and @binding (not= @binding reply))
-                     (throw (ex-info "The runtime binding changed after restart." {})))
-                   (vreset! binding reply)
-                   (reset! worker (assoc process
-                                    :call-owned-bus? (some #{"call_owned_bus"} capabilities)
-                                    :call-owned-input? (some #{"call_owned_input"} capabilities)
-                                    :input-validators? (some #{"input_validators"} capabilities)
-                                    :view-events? (some #{"view_events"} capabilities)
-                                    :inline-views (atom {}))))
-                 (catch Throwable t (stop-process! process) (throw t)))))))))
+                rate
+                (atom nil)
+
+                bound?
+                (atom false)
+
+                launch
+                (cond-> (assoc entry
+                          :workspace-access access
+                          :loose-access extra)
+                  (= :discovered origin)
+                  (-> (update :declaration loose/confined-contract)
+                      (assoc :destination-policy-fn (partial access/proxy-destination-policy
+                                                             (:loose-identity entry)
+                                                             extra
+                                                             rate
+                                                             bound?))))
+
+                process
+                (assoc (transport/start! launch)
+                  :workspace-access access
+                  :loose-access extra
+                  :access-rate rate)]
+
+            (try
+              (let [{:strs [capabilities]}
+                    (expect-value! "hello"
+                                   (exchange!
+                                     process
+                                     {:op "hello" :role "extension" :protocol-version 1 :limits {}}
+                                     nil
+                                     startup-timeout-ms))
+
+                    reply
+                    (expect-value! "bind"
+                                   (exchange! process
+                                              (cond-> {:op "bind"
+                                                       :package-dir (str root)
+                                                       :declaration contract
+                                                       :implementation implementation
+                                                       :prepared prepared}
+                                                (= :discovered origin)
+                                                (assoc :origin
+                                                  "discovered" :access_requests
+                                                  true)
+
+                                                source-dir
+                                                (assoc :source-dir source-dir))
+                                              nil
+                                              startup-timeout-ms))]
+
+                (registration/checked-bound! contract reply)
+                (when (and @binding (not= @binding reply))
+                  (throw (ex-info "The runtime binding changed after restart." {})))
+                (vreset! binding reply)
+                (reset! bound? true)
+                (reset! worker (assoc process
+                                 :call-owned-bus? (some #{"call_owned_bus"} capabilities)
+                                 :call-owned-input? (some #{"call_owned_input"} capabilities)
+                                  :input-validators? (some #{"input_validators"} capabilities)
+                                  :view-events? (some #{"view_events"} capabilities)
+                                  :inline-views (atom {}))))
+              (catch Throwable t (stop-process! process) (throw t)))))))))
 
 (defn- cancel-worker!
   [entry {:keys [out ids] :as process} call]
@@ -669,6 +827,9 @@
         name
         (get contract "name")
 
+        loose-identity
+        (when source (access/identity-for descriptor source contract))
+
         prepared
         (if source {} (prepared-data root))
 
@@ -714,6 +875,7 @@
                        :prepared prepared
                        :setting-home-root home
                        :origin (when source :discovered)
+                       :loose-identity loose-identity
                        :source-dir (:source-dir source)
                        :workspace-mode workspace-mode
                        :workspace-env workspace-env
@@ -737,12 +899,14 @@
                        prompt (get reply "prompt")
                        bound (registration/checked-bound! contract reply)
                        declared (cond-> (registration/bound-contract contract bound true)
-                                  source loose/confined-contract
-                                  (not source) (registration/with-bind-grants! reply approved-install?))
-                       _ (when (and source (or (not= contract (loose/confined-contract contract))
-                                               (seq (get reply "grants"))))
-                           (tel/log! {:level :warn :id ::loose-approval-required :data {:extension name}
-                                      :msg "Extra requests need approval. Use an installed manifest to grant access."}))
+                                  source
+                                  loose/confined-contract
+
+                                  (not source)
+                                  (registration/with-bind-grants! reply approved-install?))
+                       _ (when source
+                           (access/seed! loose-identity
+                                         (update contract "grants" into (get reply "grants"))))
                        _ (implementation/check-callback-coverage! contract
                                                                   root
                                                                   approved-install?

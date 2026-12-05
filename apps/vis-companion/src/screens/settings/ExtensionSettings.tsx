@@ -25,7 +25,7 @@ export function extensionScope(group: ToggleGroup): 'project' | 'global' | undef
 
 /** A failed load keeps its section visible, even when it has no settings. */
 export function hasExtensionNotice(group: ToggleGroup): boolean {
-  return Boolean(group.extension && group.extension.status !== 'loaded');
+  return Boolean(group.extension && (group.extension.status !== 'loaded' || group.extension.access_review));
 }
 
 /** A reload report: a short summary that stays visible, and details that a reader opens. */
@@ -70,14 +70,23 @@ export function extensionReloadStatus(
 /** The load error of one extension section, or nothing while it loads normally. */
 export function ExtensionNotice({ group }: { group: ToggleGroup }) {
   const extension = group.extension;
-  if (!extension || extension.status === 'loaded') return null;
+  if (!extension || !hasExtensionNotice(group)) return null;
+  const review = extension.access_review;
   const stale = extension.status === 'stale';
   return (
     <div className="p-3 sm:p-4">
-      <Banner kind={stale ? 'warn' : 'err'}>
-        {stale ? 'Reload failed. Vis uses the last loaded version.' : 'Extension failed to load.'}
-        {extension.error ? ` ${extension.error}` : ''}
-      </Banner>
+      {extension.status !== 'loaded' && (
+        <Banner kind={stale ? 'warn' : 'err'}>
+          {stale ? 'Reload failed. Vis uses the last loaded version.' : 'Extension failed to load.'}
+          {extension.error ? ` ${extension.error}` : ''}
+        </Banner>
+      )}
+      {review && (
+        <Banner kind="warn">
+          {review.count} access {review.count === 1 ? 'request needs' : 'requests need'} approval.
+          Run <code>vis extension requests</code> on this machine to review them.
+        </Banner>
+      )}
     </div>
   );
 }

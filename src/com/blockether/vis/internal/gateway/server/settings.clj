@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.gateway.server.http :as http]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.loose-access :as loose-access]
             [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.maintenance :as maintenance]
@@ -301,14 +302,17 @@
         #(if % "project" "global")
 
         loaded
-        (into {}
-              (map (fn [[path {:keys [ext-name project-root]}]]
-                     [ext-name
-                      {:origin (origin project-root)
-                       :path (extension-path root path)
-                       :status "loaded"}]))
-              (merge (maintenance/invoke! :loaded root)
-                     (:loaded (package-catalog/loose-status root))))]
+        (into
+          {}
+          (map (fn [[path {:keys [ext-name project-root loose-identity]}]]
+                 (let [review (when loose-identity (loose-access/pending-summary loose-identity))]
+                   [ext-name
+                    (cond-> {:origin (origin project-root)
+                             :path (extension-path root path)
+                             :status "loaded"}
+                      review
+                      (assoc :access-review review))])))
+          (merge (maintenance/invoke! :loaded root) (:loaded (package-catalog/loose-status root))))]
 
     (reduce (fn [states {:keys [file extension error stale? project-root]}]
               (update states
@@ -460,8 +464,9 @@
         (sort-by (fn [[[kind group] _]]
                    [(if (= :vis kind) 0 1) (str group)])
                  (merge (into {}
-                              (keep (fn [[ext-name {:keys [status]}]]
-                                      (when (not= "loaded" status) [[:extension ext-name] []])))
+                              (keep (fn [[ext-name {:keys [status access-review]}]]
+                                      (when (or access-review (not= "loaded" status))
+                                        [[:extension ext-name] []])))
                               states)
                         (group-by section (mark-overridden request target rows))))]
 

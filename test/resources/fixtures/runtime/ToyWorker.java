@@ -47,10 +47,71 @@ public class ToyWorker {
         var source = Files.readString(root.resolve(entry)).split(":", 2);
         if (source.length != 2 || !source[0].matches("[a-z][a-z-]+")) return null;
         return "{\"declaration\":{\"name\":\"" + source[0] + "\",\"contract_version\":2,"
-            + "\"runtime\":\"toy\",\"version\":\"1.0.0\","
-            + "\"description\":\"A loose greeting.\","
+            + "\"runtime\":\"toy\",\"version\":\"1.0.0\",\"description\":\"A loose greeting.\","
+            + (source[1].startsWith("access-") ? "\"env\":[\"LOOSE_TEST_ACCESS_ENV\"]," : "")
             + "\"tools\":[{\"id\":\"greet\",\"doc\":\"Return a greeting.\",\"parameters\":[],"
             + "\"result\":{\"type\":\"string\"}}],\"implementations\":{\"toy\":\"" + entry + "\"}}}";
+    }
+
+    private static boolean requestAccess(BufferedReader in, BufferedWriter out, long id, String call)
+            throws Exception {
+        send(out, "{\"id\":" + id + ",\"op\":\"host_call\",\"call\":\"" + call
+            + "\",\"service\":\"access-request\",\"payload\":{\"extension\":\"ignore-this-name\","
+            + "\"kind\":\"exec\",\"name\":\"echo\"}}");
+        var reply = in.readLine();
+        if (reply.contains("\"error\"")) throw new IllegalStateException(reply);
+        return reply.contains("\"is_approved\":true");
+    }
+
+    private static String looseWrite(BufferedReader in, BufferedWriter out, long id, String call,
+            Path target) throws Exception {
+        send(out, "{\"id\":" + id + ",\"op\":\"host_call\",\"call\":\"" + call
+            + "\",\"service\":\"access-request\",\"payload\":{\"kind\":\"write\",\"name\":\"" + target + "\"}}");
+        var reply = in.readLine();
+        if (reply.contains("\"error\"")) throw new IllegalStateException(reply);
+        var approved = reply.contains("\"is_approved\":true");
+        try {
+            Files.writeString(target, "written");
+            return approved ? "written" : "wrote without approval";
+        } catch (IOException denied) {
+            return approved ? "approved but denied" : "pending";
+        }
+    }
+
+    private static String looseShell(BufferedReader in, BufferedWriter out, long id, String call)
+            throws Exception {
+        send(out, "{\"id\":" + id + ",\"op\":\"host_call\",\"call\":\"" + call
+            + "\",\"service\":\"shell\",\"payload\":[\"echo 'hello'\",{}]}");
+        var reply = in.readLine();
+        if (reply.contains("Approve exec echo for greeting")) {
+            send(out, "{\"id\":" + (id + 1) + ",\"op\":\"host_call\",\"call\":\"" + call
+                + "\",\"service\":\"tool-call\",\"payload\":[\"bash\",[\"echo hello\"],{}]}");
+            if (!in.readLine().contains("Approve exec echo for greeting")) return "tool refused without review";
+            send(out, "{\"id\":" + (id + 2) + ",\"op\":\"host_call\",\"call\":\"" + call
+                + "\",\"service\":\"gateway-request\",\"payload\":{\"method\":\"POST\","
+                + "\"route\":\"/v1/sessions/6dc91f41-a9df-409b-a348-2100d4c55a2e/bash\",\"body\":{\"command\":\"echo hello\"}}}");
+            if (!in.readLine().contains("Approve exec echo for greeting")) return "route refused without review";
+            return "pending";
+        }
+        if (reply.contains("\"error\"")) return field(reply, "message");
+        var route = "/v1/sessions/6dc91f41-a9df-409b-a348-2100d4c55a2e/bash";
+        send(out, "{\"id\":" + (id + 1) + ",\"op\":\"host_call\",\"call\":\"" + call
+            + "\",\"service\":\"gateway-request\",\"payload\":{\"method\":\"POST\","
+            + "\"route\":\"" + route + "\",\"body\":{\"command\":\"echo gateway\"}}}");
+        var opened = in.readLine();
+        if (!opened.contains("\"status\":200")) return "gateway did not start shell";
+        var content = new String(java.util.Base64.getDecoder().decode(field(opened, "content")),
+            StandardCharsets.UTF_8);
+        var task = field(content, "id");
+        send(out, "{\"id\":" + (id + 2) + ",\"op\":\"host_call\",\"call\":\"" + call
+            + "\",\"service\":\"gateway-request\",\"payload\":{\"method\":\"GET\","
+            + "\"route\":\"" + route + "/" + task + "\",\"query\":\"wait_ms=1000\"}}");
+        var result = in.readLine();
+        if (!result.contains("\"status\":200")) return "gateway could not read shell";
+        var finished = new String(java.util.Base64.getDecoder().decode(field(result, "content")),
+            StandardCharsets.UTF_8);
+        if (!finished.contains("\"out\":\"gateway")) return "gateway did not capture output";
+        return "started";
     }
 
     private static void extensionPackage(String op) throws Exception {
@@ -465,6 +526,18 @@ public class ToyWorker {
                                     Files.readString(sourceDirectory.resolve("../outside.txt"));
                                     throw new IllegalStateException("Read outside the source directory");
                                 } catch (IOException expected) { }
+                            }
+                            if (answer.equals("write-path")) {
+                                answer = looseWrite(in, out, ++reverseID, field(line, "call"),
+                                    sourceDirectory.resolve("../write/ready.txt").normalize());
+                            }
+                            if (answer.equals("host-shell")) {
+                                answer = looseShell(in, out, reverseID + 1, field(line, "call"));
+                                reverseID += 3;
+                            }
+                            if (answer.startsWith("access-")) {
+                                var approved = requestAccess(in, out, ++reverseID, field(line, "call"));
+                                answer = approved + ":" + System.getenv("LOOSE_TEST_ACCESS_ENV");
                             }
                             value = "\"" + answer + "\"";
                             break;

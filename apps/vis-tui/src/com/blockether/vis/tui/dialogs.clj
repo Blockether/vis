@@ -3931,15 +3931,22 @@
   [{:strs [origin]}]
   (when (contains? #{"project" "global"} origin) origin))
 
-(defn- extension-failure-rows
-  "The load failure of one extension section. A loaded extension needs no notice."
-  [{:strs [status error]}]
-  (when (contains? #{"failed" "stale"} status)
-    [{:type :info
-      :tone :bad
-      :label
-      (if (= "stale" status) "Reload failed — using last loaded version" "Extension failed to load")
-      :description error}]))
+(defn- extension-notice-rows
+  "The load failure and pending approvals of one extension section."
+  [{:strs [status error access_review]}]
+  (cond-> []
+    (contains? #{"failed" "stale"} status)
+    (conj {:type :info
+           :tone :bad
+           :label (if (= "stale" status)
+                    "Reload failed — using last loaded version"
+                    "Extension failed to load")
+           :description error})
+
+    access_review
+    (conj {:type :info
+           :label "Access requests need approval"
+           :description "Run vis extension requests on this machine to review them."})))
 
 (defn- catalog-setting-row
   "One gateway catalog row as a settings row."
@@ -4004,7 +4011,7 @@
         (first (filter engine? rows))
 
         info
-        (extension-failure-rows extension)
+        (extension-notice-rows extension)
 
         scope
         (extension-scope extension)
@@ -4042,7 +4049,7 @@
                    true
                    (assoc :extension-head? true)
 
-                   (and (nil? engine) (seq info))
+                   (and (nil? engine) (some #(= :bad (:tone %)) info))
                    (assoc :tone :bad)
 
                    scope

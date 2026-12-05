@@ -264,7 +264,7 @@
    The call runs in the bound session as the model's call would, with its own
    Activity, and answers deep-stringified data. `sess`, the calling context, is
    marked suspended until the tool returns, so a call back into it is refused."
-  [sess tool args kwargs]
+  [sess tool args kwargs shell-tool-refusal]
   (let [session-env extension/*current-environment*]
     (when-not (some-> (:extensions session-env)
                       deref)
@@ -290,6 +290,8 @@
                                     (throw (unknown-tool tool (map first named))))
           f (get (extension/wrap-extension ext session-env) (:ext.symbol/symbol entry))]
 
+      (when (and shell-tool-refusal (= 'bash (:ext.symbol/symbol entry)))
+        (throw (ex-info shell-tool-refusal {})))
       (binding [*suspended-contexts* (conj *suspended-contexts* sess)
                  extension/*nested-tool-call?* true]
         (callbacks/stringify-deep (apply f (arguments args kwargs)))))))
@@ -299,15 +301,19 @@
   [root project-path]
   (if (str/blank? project-path) root (str (io/file root project-path))))
 
-(defn- host-refusal
-  "A gateway error envelope that the SDK raises as `GatewayError`."
-  [status type message]
+(defn- host-json
+  [status value]
   {:status status
    :headers {"content-type" "application/json"}
    :content (.encodeToString (java.util.Base64/getEncoder)
                              (.getBytes ^String
-                                        (wire/json-str {:error {:type type :message message}})
+                                        (wire/json-str value)
                                         java.nio.charset.StandardCharsets/UTF_8))})
+
+(defn- host-refusal
+  "A gateway error envelope that the SDK raises as `GatewayError`."
+  [status type message]
+  (host-json status {:error {:type type :message message}}))
 
 (defn- created-by?
   "True when extension `ext-name` created session `sid`, as its origin records."
@@ -804,15 +810,21 @@
                         read-only)
 
           result
-          (-> (shell/jailed-shell env
+          (shell/task-result
+            (if-let [policy (:confined-shell-policy entry)]
+              (shell/confined-extension-shell env
+                                               (cond-> (assoc (select-keys opts ["stdin" "timeout"])
+                                                         "command" command)
+                                                 (get opts "shell_id") (assoc "id" (get opts "shell_id")))
+                                               policy (:worker-scratch entry))
+              (shell/jailed-shell env
                                   (cond-> (assoc (select-keys opts ["cwd" "env" "stdin" "timeout"])
                                             "command" command)
                                     (some? (get opts "shell_id"))
                                     (assoc "id" (get opts "shell_id"))
 
                                     (seq read-write)
-                                    (assoc "allow_read_write" read-write)))
-              shell/task-result)
+                                    (assoc "allow_read_write" read-write)))))
 
           {:strs [id token snapshot]}
           (get-in result [:result "__vis_shell_task__"])
@@ -876,6 +888,73 @@
     (if-let [capability (owned-shell entry environment payload)]
       (shell/sdk-task-op capability "cancel" {})
       false)))
+
+(def ^:private shell-routes
+  #{"/v1/sessions/:sid/bash" "/v1/sessions/:sid/bash/:bash-id"
+    "/v1/sessions/:sid/bash/:bash-id/log" "/v1/sessions/:sid/bash/:bash-id/input"
+    "/v1/sessions/:sid/bash/:bash-id/stop"})
+
+(defn confined-shell-route [payload]
+  (when-let [[route params] (gateway-contract/match-route (get payload "route"))]
+    (when (shell-routes (:path route)) [(:path route) params])))
+
+(defn- bash-response [cap value]
+  (assoc value "id" (:task-id cap) "name" (:id cap) "session_id" (str (:session cap))))
+
+(defn confined-shell-request!
+  "Relay SDK bash routes for this worker's own shell Tasks. Never exchange with the session gateway."
+  [entry environment call [path {:keys [sid bash-id]}] payload admit!]
+  (let [method (str/upper-case (get payload "method"))
+        query (into {} (keep #(let [[k v] (str/split % #"=" 2)] (when v [k v])))
+                    (str/split (get payload "query" "") #"&"))
+        body (or (get payload "body") (some-> (get payload "body_json") wire/parse-json))
+        caps (filter #(= (:session-id environment) (:session %)) (vals @(:shells entry)))
+        cap (when bash-id (some #(when (or (= bash-id (:task-id %)) (= bash-id (:id %))) %) caps))
+        answer #(bash-response % (shell/sdk-task-op % "snapshot" {}))]
+    (cond
+      (not= sid (some-> (:session-id environment) str))
+      (host-refusal 403 "forbidden-session" "Use the extension's bound session.")
+
+      (and bash-id (nil? cap))
+      (host-refusal 404 "bash-not-found" "No such Bash process for this extension.")
+
+      :else
+      (case [method path]
+        ["POST" "/v1/sessions/:sid/bash"]
+        (if-not (document/valid? "gateway" "sdk_bash_request" body)
+          (host-refusal 400 "invalid-request" "Give a Bash command and valid options.")
+          (let [command (admit! (get body "command"))
+                opts (cond-> (select-keys body ["stdin" "timeout"])
+                       (get body "id") (assoc "shell_id" (get body "id")))]
+            (when (some #(not-empty (get body %)) ["cwd" "env" "allow_read_write"])
+              (throw (ex-info "A loose extension shell uses only the worker's approved grants." {})))
+            (let [value (start-shell! entry environment call [command opts])
+                  cap (owned-shell entry environment (get value "id"))]
+              (host-json 200 (bash-response cap value)))))
+
+        ["GET" "/v1/sessions/:sid/bash"]
+        (host-json 200 {:bash (mapv answer caps)})
+
+        ["GET" "/v1/sessions/:sid/bash/:bash-id"]
+        (host-json 200 (bash-response cap (wait-shell cap (min 30000 (max 0 (or (parse-long (get query "wait_ms" "")) 0))))))
+
+        ["GET" "/v1/sessions/:sid/bash/:bash-id/log"]
+        (let [opts (into {} (keep (fn [[arg name]] (when-let [value (parse-long (get query arg ""))]
+                                                   [name value])))
+                         [["start" "offset"] ["lines" "lines"] ["limit" "limit"]])
+              pages (get query "max_pages" "")
+              opts (cond-> opts (seq pages) (assoc "max_pages" (when-not (= "all" pages) (parse-long pages))))]
+          (host-json 200 (assoc (shell/sdk-task-op cap "logs" opts) "id" (:task-id cap))))
+
+        ["POST" "/v1/sessions/:sid/bash/:bash-id/input"]
+        (if (document/valid? "gateway" "sdk_bash_input" body)
+          (host-json 200 (assoc (shell/sdk-task-op cap "send" body) "id" (:task-id cap)))
+          (host-refusal 400 "invalid-request" "Give valid Bash input."))
+
+        ["POST" "/v1/sessions/:sid/bash/:bash-id/stop"]
+        (do (shell/sdk-task-op cap "cancel" {}) (host-json 200 (answer cap)))
+
+        (host-refusal 405 "forbidden-route" "This Bash operation is not available.")))))
 
 (defn- run-process!
   [environment [argv opts]]
@@ -1393,7 +1472,7 @@
       (let [[tool args kwargs] payload]
         (when (and shell-tool-refusal (= "bash" tool))
           (throw (ex-info shell-tool-refusal {})))
-        (call-tool! (or context (:calls entry)) tool args kwargs))
+        (call-tool! (or context (:calls entry)) tool args kwargs shell-tool-refusal))
 
       ("shell" "shell-wait" "shell-attach" "shell-cancel" "shell-list" "shell-logs" "shell-send")
       (shell-service entry environment call op payload)

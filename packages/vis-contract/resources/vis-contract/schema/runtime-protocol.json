@@ -253,7 +253,7 @@
     "bind_request": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 8,
+      "maxProperties": 9,
       "properties": {
         "id": {"$ref": "#/$defs/frame_id"},
         "op": {"const": "bind"},
@@ -262,10 +262,11 @@
         "implementation": {"$ref": "#/$defs/implementation"},
         "prepared": {"$ref": "#/$defs/prepared"},
         "origin": {"const": "discovered"},
+        "access_requests": {"const": true},
         "source_dir": {"$ref": "#/$defs/discover_source_directory"}
       },
       "required": ["id", "op", "package_dir", "declaration", "implementation", "prepared"],
-      "dependentRequired": {"source_dir": ["origin"]}
+      "dependentRequired": {"source_dir": ["origin"], "access_requests": ["origin"]}
     },
     "call_request": {
       "type": "object",

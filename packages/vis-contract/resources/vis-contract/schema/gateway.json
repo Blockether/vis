@@ -14056,6 +14056,15 @@
         },
         "error": {
           "type": "string"
+        },
+        "access_review": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "count"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 256}
+          }
         }
       }
     },
