@@ -638,17 +638,17 @@
             routing-digest (cond-> {"model" root-model}
                              root-provider
                              (assoc "provider" (name root-provider)))
-            ;; Check the full project catalog before storing the session. Install
-            ;; the same catalog below so a concurrent reload cannot change the check.
+            ;; Check project extensions before storing the session. Keep the
+            ;; compiled catalog snapshot for the new environment below.
             catalog (when client-registration
                       (manifest/initialize!)
                       (when (legacy-catalog? runtime-id)
                         (maintenance/invoke-if-installed! :load-catalog))
                       (let [{:keys [owner payload live?]} client-registration
                             catalog (extension/registered-extensions)
-                            sid (java.util.UUID/randomUUID)]
-                        (client-extensions/register! sid owner payload live?
-                                                     {:extensions (atom catalog)})
+                            sid (java.util.UUID/randomUUID)
+                            available (delay (into catalog (package-catalog/registration-catalog runtime-id)))]
+                        (client-extensions/register! sid owner payload live? {:extensions available})
                         (vreset! client-session-id sid)
                         catalog))
             ;; Workspace pin (1:1 with session_state):

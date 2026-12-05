@@ -286,6 +286,11 @@
    The caller holds its turn lock through installation. live? checks the actual lease."
   [sid owner payload live? environment]
   (validate-gates! payload)
+  ;; A new session can need worker discovery. Do not do it under the registry lock.
+  (when (delay? (:extensions environment))
+    (when-not (and (util/non-blank-string? owner) (live?))
+      (refuse! 403 :client_extension_owner "A live client lease is required"))
+    @(:extensions environment))
   (locking registrations
     (when-not (and (util/non-blank-string? owner) (live?))
       (refuse! 403 :client_extension_owner "A live client lease is required"))

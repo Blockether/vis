@@ -11,10 +11,13 @@
             [com.blockether.vis.internal.extension.loose-source :as source]
             [com.blockether.vis.internal.extension.package-catalog :as catalog]
             [com.blockether.vis.internal.extension.worker :as worker]
+            [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.runtime.packages :as packages]
             [com.blockether.vis.internal.runtime.toy-fixture :as toy]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [around defdescribe expect it set-ns-context! throws?]]))
 
@@ -49,6 +52,30 @@
   [spec environment]
   (let [symbol (first (get-in spec [:ext/engine :ext.engine/symbols]))]
     (:result ((:ext.symbol/fn symbol) environment))))
+
+(defdescribe
+  client-registration-with-loose-extensions
+  (it "rejects a client extension name or tool that a loose extension owns before creating a session"
+      (when *root*
+        (write! ".vis/extensions/greet.toy" "greeting:hello")
+        (binding [runtime/*adapters* (atom @runtime/*adapters*)]
+          (with-redefs [db/db-store-session!
+                        (fn [& _] (throw (ex-info "Unvalidated session." {:code :created})))]
+            (doseq [[name tool] [["greeting" "lookup"] ["client-tool" "greet"]]]
+              (let [row {"name" name "alias" "app" "description" "Client tool."
+                         "kind" "tools" "version" "1" "symbols"
+                         [{"name" tool "tag" "observation" "hidden" false "doc" "Look up a value."
+                           "contract" {"version" 1 "name" tool "tag" "observation"
+                                       "description" "Look up a value." "signature" "()" "parameters" []
+                                       "returns" {"kind" "any" "name" "Any"}}
+                           "params" [] "varargs" false}]}
+                    options {:runtime-id "toy" :db :memory
+                             :client-registration {:owner "client" :live? (constantly true)
+                                                   :payload {"extensions" [row]}}}
+                    code (try (loop-env/create-environment {:providers [{:id :lmstudio}]} options)
+                              (catch clojure.lang.ExceptionInfo t
+                                (or (:code (ex-data t)) (throw t))))]
+                (expect (= :client_extension_conflict code)))))))))
 
 (defdescribe
   loose-discovery

@@ -221,6 +221,11 @@
                 (:runtime-id opts)))
             (catalog (if root "project" "global") (extension-runtimes) root)))))
 
+(defn registration-catalog
+  "Return the bound package extensions of a workspace for client declaration checks."
+  [runtime-id]
+  (mapv #(nth % 2) (catalog nil [runtime-id] (workspace/cwd-root))))
+
 (defn command-catalog
   "List bound slash commands and keybindings for the active runtime."
   []
