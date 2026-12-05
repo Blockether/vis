@@ -148,8 +148,7 @@
    `timeout-ms` bounds CONTROL messages only; ordinary work waits for its real
    result. Pending replies survive caller cancellation until the child replies
    or closes, so cancellation can still watch the actual guest execution.
-   Message metadata may supply `:admit!` to guard registration and
-   `:await-reply!` to wait on the promise with a movable deadline."
+   Message metadata may supply `:admit!` to guard registration."
   ([peer message] (request! peer message nil))
   ([peer message timeout-ms]
    (let [id
@@ -170,9 +169,7 @@
             (finish-rpc! peer :outbound id :send-failed)
             (deliver waiting {"error" (ex-message error)})
             (throw error)))
-     (let [reply (if-let [await-reply! (:await-reply! (meta message))]
-                   (await-reply! waiting ::timed-out)
-                   (if timeout-ms (deref waiting (long timeout-ms) ::timed-out) @waiting))]
+     (let [reply (if timeout-ms (deref waiting (long timeout-ms) ::timed-out) @waiting)]
        (when (identical? ::timed-out reply)
          (throw (ex-info (str "the python worker did not answer " (get message "op"))
                          {:type :vis/python-worker-timeout

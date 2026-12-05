@@ -2434,7 +2434,7 @@ except LookupError as error:
               stop
               worker/stop-worker!]
 
-          (expect (worker/worker-ready? session session))
+          (expect (worker/workers-ready? [[session session]]))
           (expect (not (.exists file)))
           (expect (zero? (.length python-file)))
           (with-redefs [worker/stop-worker! (fn [key]

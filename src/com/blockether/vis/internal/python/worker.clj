@@ -1162,12 +1162,6 @@
 
                     (future-cancel (:reply probe)))))))
 
-(defn worker-ready?
-  "Can the existing worker of `k` enter `session` before a new turn starts? See
-   [[workers-ready?]]."
-  [k session]
-  (workers-ready? [[k session]]))
-
 (defn worker-pids
   "PIDs of every live session or shared Python worker this process owns."
   []
@@ -1477,10 +1471,9 @@
           (assoc :path (:path setup))))
       (or setup {:status :unavailable :reason :not-configured}))))
 
-(defn write-hang-report!
-  "Write `report` with limited JVM stacks to `dir`/hang.json, atomically and
-   private to the user. Return the absolute path. Python and Babashka workers
-   both use this format."
+(defn- write-hang-report!
+  "Write `report` with limited JVM stacks to `dir`/hang.json atomically.
+   Only the user can read the file. Return the absolute path."
   [^File dir report]
   (let [file
         (io/file dir "hang.json")
@@ -1537,7 +1530,7 @@
                          :rpc rpc
                          :python-stacks (python-stack-diagnostic! state)})))
 
-(defn capture-hang-evidence!
+(defn- capture-hang-evidence!
   "Run `write!`, which returns the report path, for at most [[HANG_DIAGNOSTIC_MS]],
    and log the result. Call it only before the host stops a worker that did not
    answer, never for a planned stop. Failure, cancellation or slow disk must not
