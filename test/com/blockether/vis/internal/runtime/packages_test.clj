@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.runtime.packages-test
   (:require [babashka.fs :as fs]
             [charred.api :as json]
+            [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.commandline :as commandline]
             [com.blockether.vis.internal.runtime.cli :as cli]
@@ -432,6 +433,22 @@ exit 17
         (Files/createSymbolicLink (.resolve dir "link")
                                   (fixture! "outside" manifest)
                                   (make-array FileAttribute 0))
+        (expect (user-error? #(packages/register! dir) "without links"))))
+  (it "refuses a link in a browser asset path at package registration"
+      {:skip (when (fs/windows?) "Creation of Windows symbolic links requires extra privileges.")}
+      (let [value
+            (-> (io/resource "vis-contract/fixtures/runtime-package.json")
+                slurp
+                json/read-json
+                (get-in ["valid" "A browser-only runtime has no native argv" "value"]))
+
+            dir
+            (fixture! "browser-package" value)
+
+            outside
+            (fs/create-dirs (fs/path *root* "outside"))]
+        (write! outside "worker.mjs" "export {};\n")
+        (Files/createSymbolicLink (.resolve dir "browser") outside (make-array FileAttribute 0))
         (expect (user-error? #(packages/register! dir) "without links"))))
   (it "keeps a pinned release across discovery and prunes only unused older releases"
       (let [store

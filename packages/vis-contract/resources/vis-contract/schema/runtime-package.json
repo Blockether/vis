@@ -3,11 +3,12 @@
   "$id": "https://vis.blockether.com/schema/runtime-package.json",
   "title": "Runtime package descriptor",
   "description": "The vis-runtime.json file at the root of a runtime package.",
+  "x-vis-max-descriptor-bytes": {"2": 262144},
   "type": "object",
   "additionalProperties": false,
-  "maxProperties": 14,
+  "maxProperties": 15,
   "properties": {
-    "descriptor_version": {"const": 1},
+    "descriptor_version": {"enum": [1, 2]},
     "id": {"$ref": "#/$defs/runtime_id"},
     "version": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 80},
     "display_name": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 128},
@@ -15,6 +16,7 @@
     "protocol_version": {"const": 1},
     "roles": {"type": "array", "maxItems": 2, "items": {"$ref": "#/$defs/role"}, "minItems": 1, "uniqueItems": true},
     "commands": {"$ref": "#/$defs/commands"},
+    "browser": {"$ref": "#/$defs/browser"},
     "platforms": {
       "type": "object",
       "propertyNames": {"$ref": "#/$defs/platform_id"},
@@ -44,17 +46,30 @@
     "display_name",
     "language",
     "protocol_version",
-    "roles",
-    "commands"
+    "roles"
   ],
   "allOf": [
     {
+      "if": {"properties": {"descriptor_version": {"const": 1}}},
+      "then": {"required": ["commands"], "not": {"required": ["browser"]}},
+      "else": {"required": ["browser"]}
+    },
+    {
       "if": {"properties": {"roles": {"contains": {"const": "session"}}}},
-      "then": {"required": ["session"], "properties": {"commands": {"required": ["session"]}}},
+      "then": {
+        "required": ["session"],
+        "if": {"required": ["browser"]},
+        "then": {"anyOf": [
+          {"required": ["commands"], "properties": {"commands": {"required": ["session"]}}},
+          {"properties": {"browser": {"properties": {"launch": {"required": ["session"]}}}}}
+        ]},
+        "else": {"properties": {"commands": {"required": ["session"]}}}
+      },
       "else": {
         "not": {"required": ["session"]},
         "properties": {
           "commands": {"not": {"required": ["session"]}},
+          "browser": {"properties": {"launch": {"not": {"required": ["session"]}}}},
           "platforms": {
             "additionalProperties": {
               "properties": {
@@ -68,11 +83,19 @@
     },
     {
       "if": {"properties": {"roles": {"contains": {"const": "extension"}}}},
-      "then": {"properties": {"commands": {"required": ["package", "extension"]}}},
+      "then": {
+        "if": {"required": ["browser"]},
+        "then": {"anyOf": [
+          {"required": ["commands"], "properties": {"commands": {"required": ["package", "extension"]}}},
+          {"properties": {"browser": {"properties": {"launch": {"required": ["extension"]}}}}}
+        ]},
+        "else": {"properties": {"commands": {"required": ["package", "extension"]}}}
+      },
       "else": {
         "not": {"required": ["discovery"]},
         "properties": {
           "commands": {"not": {"required": ["extension"]}},
+          "browser": {"properties": {"launch": {"not": {"required": ["extension"]}}}},
           "platforms": {
             "additionalProperties": {
               "properties": {
@@ -86,7 +109,7 @@
     },
     {
       "if": {"required": ["cli"]},
-      "then": {"properties": {"commands": {"required": ["package"]}}},
+      "then": {"required": ["commands"], "properties": {"commands": {"required": ["package"]}}},
       "else": {
         "if": {"properties": {"roles": {"not": {"contains": {"const": "extension"}}}}},
         "then": {
@@ -106,6 +129,59 @@
       "not": {"pattern": "[\\r\\n\\u2028\\u2029]"}
     },
     "role": {"enum": ["session", "extension"]},
+    "browser_path": {
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^(?:(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+/)*(?!\\.{1,2}$)[A-Za-z0-9._-]+$(?![\\s\\S])",
+      "description": "Use a package-relative path. Do not use empty, dot or parent directory segments."
+    },
+    "browser_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry": {"$ref": "#/$defs/browser_path"},
+        "transport": {"const": "message-port"}
+      },
+      "required": ["entry", "transport"]
+    },
+    "browser_launch": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "session": {"$ref": "#/$defs/browser_entry"},
+        "extension": {"$ref": "#/$defs/browser_entry"},
+        "package": {"$ref": "#/$defs/browser_entry"}
+      },
+      "dependentRequired": {"extension": ["package"], "package": ["extension"]}
+    },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "launch": {"$ref": "#/$defs/browser_launch"},
+        "assets": {
+          "description": "The SHA-256 digest of each file that the worker can load. Include each launch entry.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 2048,
+          "propertyNames": {"$ref": "#/$defs/browser_path"},
+          "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"}
+        },
+        "requires": {
+          "description": "Host features required to start a worker. These features do not give access to host resources.",
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {"type": "string", "maxLength": 40, "pattern": "^[a-z][a-z0-9-]*$(?![\\s\\S])"},
+          "allOf": [
+            {"contains": {"const": "module-worker"}},
+            {"contains": {"const": "sandbox"}}
+          ]
+        }
+      },
+      "required": ["launch", "assets", "requires"]
+    },
     "discovery_pattern": {
       "type": "string",
       "minLength": 1,

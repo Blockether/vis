@@ -1,5 +1,79 @@
 {
   "valid": {
+    "A browser-only runtime has no native argv": {
+      "value": {
+        "descriptor_version": 2,
+        "id": "quartz-guest",
+        "version": "1.0.0",
+        "display_name": "Quartz",
+        "language": "Quartz",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "session": {
+          "tool": {"name": "quartz", "source_parameter": "code", "description": "Run Quartz code."},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "Use Quartz syntax.", "capabilities": "Run code."}
+        },
+        "browser": {
+          "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+          "assets": {
+            "browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+            "browser/core.wasm": "0000000000000000000000000000000000000000000000000000000000000000",
+            "browser/lib-1.whl": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "requires": ["module-worker", "sandbox", "wasm-jspi"]
+        }
+      }
+    },
+    "The roles can use different hosts": {
+      "value": {
+        "descriptor_version": 2,
+        "id": "quartz-guest",
+        "version": "1.0.0",
+        "display_name": "Quartz",
+        "language": "Quartz",
+        "protocol_version": 1,
+        "roles": ["session", "extension"],
+        "session": {
+          "tool": {"name": "quartz", "source_parameter": "code", "description": "Run Quartz code."},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "Use Quartz syntax.", "capabilities": "Run code."}
+        },
+        "browser": {
+          "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+          "assets": {
+            "browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+            "browser/core.wasm": "0000000000000000000000000000000000000000000000000000000000000000",
+            "browser/lib-1.whl": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "requires": ["module-worker", "sandbox", "wasm-jspi"]
+        },
+        "commands": {"package": ["bin/quartz", "package"], "extension": ["bin/quartz", "${control_socket}"]}
+      }
+    },
+    "A browser extension has an install launch": {
+      "value": {
+        "descriptor_version": 2,
+        "id": "quartz-guest",
+        "version": "1.0.0",
+        "display_name": "Quartz",
+        "language": "Quartz",
+        "protocol_version": 1,
+        "roles": ["extension"],
+        "browser": {
+          "launch": {
+            "extension": {"entry": "browser/worker.mjs", "transport": "message-port"},
+            "package": {"entry": "browser/worker.mjs", "transport": "message-port"}
+          },
+          "assets": {
+            "browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+            "browser/core.wasm": "0000000000000000000000000000000000000000000000000000000000000000",
+            "browser/lib-1.whl": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "requires": ["module-worker", "sandbox", "wasm-jspi"]
+        }
+      }
+    },
     "Match loose source names": {
       "definition": "discovery",
       "value": {"include": ["*.ex"], "exclude": ["test_*.ex", "*_test.ex"], "directory_entries": ["extension.ex", "current/extension.ex"]}
@@ -109,6 +183,205 @@
     }
   },
   "invalid": {
+    "Version 2 needs a browser host": {
+      "rule": "required",
+      "value": {
+        "descriptor_version": 2,
+        "id": "quartz-guest",
+        "version": "1.0.0",
+        "display_name": "Quartz",
+        "language": "Quartz",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "session": {
+          "tool": {"name": "quartz", "source_parameter": "code", "description": "Run Quartz code."},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "Use Quartz syntax.", "capabilities": "Run code."}
+        },
+        "commands": {"session": ["bin/quartz"]}
+      }
+    },
+    "Version 1 does not accept a browser host": {
+      "rule": "not",
+      "value": {
+        "descriptor_version": 1,
+        "id": "quartz-guest",
+        "version": "1.0.0",
+        "display_name": "Quartz",
+        "language": "Quartz",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "session": {
+          "tool": {"name": "quartz", "source_parameter": "code", "description": "Run Quartz code."},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "Use Quartz syntax.", "capabilities": "Run code."}
+        },
+        "browser": {
+          "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+          "assets": {
+            "browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+            "browser/core.wasm": "0000000000000000000000000000000000000000000000000000000000000000",
+            "browser/lib-1.whl": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "requires": ["module-worker", "sandbox", "wasm-jspi"]
+        },
+        "commands": {"session": ["bin/quartz"]}
+      }
+    },
+    "A role has no launch on any host": {
+      "rule": "required",
+      "value": {
+        "descriptor_version": 2,
+        "id": "quartz-guest",
+        "version": "1.0.0",
+        "display_name": "Quartz",
+        "language": "Quartz",
+        "protocol_version": 1,
+        "roles": ["session", "extension"],
+        "session": {
+          "tool": {"name": "quartz", "source_parameter": "code", "description": "Run Quartz code."},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "Use Quartz syntax.", "capabilities": "Run code."}
+        },
+        "browser": {
+          "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+          "assets": {
+            "browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+            "browser/core.wasm": "0000000000000000000000000000000000000000000000000000000000000000",
+            "browser/lib-1.whl": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "requires": ["module-worker", "sandbox", "wasm-jspi"]
+        }
+      }
+    },
+    "A browser launch needs a declared role": {
+      "rule": "not",
+      "value": {
+        "descriptor_version": 2,
+        "id": "quartz-guest",
+        "version": "1.0.0",
+        "display_name": "Quartz",
+        "language": "Quartz",
+        "protocol_version": 1,
+        "roles": ["extension"],
+        "browser": {
+          "launch": {
+            "extension": {"entry": "browser/worker.mjs", "transport": "message-port"},
+            "package": {"entry": "browser/worker.mjs", "transport": "message-port"},
+            "session": {"entry": "browser/worker.mjs", "transport": "message-port"}
+          },
+          "assets": {
+            "browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+            "browser/core.wasm": "0000000000000000000000000000000000000000000000000000000000000000",
+            "browser/lib-1.whl": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "requires": ["module-worker", "sandbox", "wasm-jspi"]
+        }
+      }
+    },
+    "A native terminal command needs native argv": {
+      "rule": "required",
+      "value": {
+        "descriptor_version": 2,
+        "id": "quartz-guest",
+        "version": "1.0.0",
+        "display_name": "Quartz",
+        "language": "Quartz",
+        "protocol_version": 1,
+        "roles": ["session"],
+        "session": {
+          "tool": {"name": "quartz", "source_parameter": "code", "description": "Run Quartz code."},
+          "state": {"ephemeral": "This runtime does not save state."},
+          "prompts": {"core": "Use Quartz syntax.", "capabilities": "Run code."}
+        },
+        "browser": {
+          "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+          "assets": {
+            "browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+            "browser/core.wasm": "0000000000000000000000000000000000000000000000000000000000000000",
+            "browser/lib-1.whl": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "requires": ["module-worker", "sandbox", "wasm-jspi"]
+        },
+        "cli": {"operation": "cli", "help": "Run a terminal operation."}
+      }
+    },
+    "The browser launch has no role": {"rule": "minProperties", "definition": "browser_launch", "value": {}},
+    "The browser launch role is unknown": {
+      "rule": "additionalProperties",
+      "definition": "browser_launch",
+      "value": {"unknown": {"entry": "browser/worker.mjs", "transport": "message-port"}}
+    },
+    "A browser extension needs an install launch": {
+      "rule": "dependentRequired",
+      "definition": "browser_launch",
+      "value": {"extension": {"entry": "browser/worker.mjs", "transport": "message-port"}}
+    },
+    "An install launch needs an extension launch": {
+      "rule": "dependentRequired",
+      "definition": "browser_launch",
+      "value": {"package": {"entry": "browser/worker.mjs", "transport": "message-port"}}
+    },
+    "A browser entry cannot use a socket": {
+      "rule": "const",
+      "definition": "browser_entry",
+      "value": {"entry": "browser/worker.mjs", "transport": "socket"}
+    },
+    "A browser entry cannot be absolute": {
+      "rule": "pattern",
+      "definition": "browser_entry",
+      "value": {"entry": "/browser/worker.mjs", "transport": "message-port"}
+    },
+    "A browser entry cannot use a parent directory": {
+      "rule": "pattern",
+      "definition": "browser_entry",
+      "value": {"entry": "browser/../worker.mjs", "transport": "message-port"}
+    },
+    "A browser entry cannot be a URL": {
+      "rule": "pattern",
+      "definition": "browser_entry",
+      "value": {"entry": "https://example.test/worker.mjs", "transport": "message-port"}
+    },
+    "A browser asset path cannot leave the package": {
+      "rule": "pattern",
+      "definition": "browser",
+      "value": {
+        "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+        "assets": {"browser/../worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881"},
+        "requires": ["module-worker", "sandbox", "wasm-jspi"]
+      }
+    },
+    "A browser asset is not a link declaration": {
+      "rule": "type",
+      "definition": "browser",
+      "value": {
+        "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+        "assets": {"browser/worker.mjs": {"link": "elsewhere.mjs"}},
+        "requires": ["module-worker", "sandbox", "wasm-jspi"]
+      }
+    },
+    "A browser asset needs a SHA-256 digest": {
+      "rule": "pattern",
+      "definition": "browser",
+      "value": {
+        "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+        "assets": {"browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf5088"},
+        "requires": ["module-worker", "sandbox", "wasm-jspi"]
+      }
+    },
+    "A browser worker needs a sandbox": {
+      "rule": "contains",
+      "definition": "browser",
+      "value": {
+        "launch": {"session": {"entry": "browser/worker.mjs", "transport": "message-port"}},
+        "assets": {
+          "browser/worker.mjs": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+          "browser/core.wasm": "0000000000000000000000000000000000000000000000000000000000000000",
+          "browser/lib-1.whl": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "requires": ["module-worker", "wasm-jspi"]
+      }
+    },
     "Do not match subdirectories": {"definition": "discovery", "rule": "pattern", "value": {"include": ["sub/*.ex"]}},
     "Do not walk to the parent directory": {"definition": "discovery", "rule": "pattern", "value": {"include": ["*.ex"], "directory_entries": ["sub/../extension.ex"]}},
     "Do not use a recursive pattern": {"definition": "discovery", "rule": "pattern", "value": {"include": ["**.ex"]}},
