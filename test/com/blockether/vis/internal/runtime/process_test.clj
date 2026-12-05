@@ -86,6 +86,26 @@
                     (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id environment))))))))
 
 (defdescribe worker-lifecycle
+  (it "keeps a package worker alive after its launch thread exits"
+      (when (= "Linux" (System/getProperty "os.name"))
+        (let [adapter (adapter!)
+              environment (environment! adapter)
+              started (promise)
+              launcher (Thread. ^Runnable
+                                (fn []
+                                  (deliver started
+                                    (try (runtime/context environment)
+                                         (catch Throwable t t)))))]
+          (try (.start launcher)
+               (.join launcher 60000)
+               (expect (not (.isAlive launcher)))
+               (let [context (deref started 0 nil)]
+                 (when (instance? Throwable context) (throw context))
+                 (expect (some? context))
+                 (expect (not (.waitFor ^Process (:process context) 1 java.util.concurrent.TimeUnit/SECONDS)))
+                 (expect (:settled (result adapter environment "hello")))
+                 (expect (identical? context (runtime/context environment))))
+               (finally (runtime/close! adapter environment))))))
   (it "revokes an old block grant on a replacement connection"
       (when-not (fs/windows?)
         (with-environment

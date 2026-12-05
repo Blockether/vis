@@ -56,7 +56,9 @@
            (java.lang ProcessHandle)
            (java.nio.file DirectoryIteratorException FileSystems Files LinkOption Path PathMatcher Paths)
            (java.time Instant)
-           (java.util HashMap)))
+           (java.util HashMap)
+           (java.util.concurrent Callable ExecutionException ExecutorService SynchronousQueue
+                                 ThreadPoolExecutor TimeUnit)))
 
 (defn unenforceable-reason
   "Nil when this host can confine a child, else the native provider's explanation."
@@ -788,6 +790,38 @@
        (catch Throwable t
          (when release! (release!))
          (throw t))))))
+
+(defonce ^:private ^ExecutorService worker-spawners
+  (ThreadPoolExecutor. 0 Integer/MAX_VALUE Long/MAX_VALUE TimeUnit/NANOSECONDS
+                        (SynchronousQueue.)
+                        (util/daemon-thread-factory "vis-worker-spawn")))
+
+(defn- discard-worker! [^Process process]
+  (.destroyForcibly process)
+  (doseq [^java.io.Closeable stream [(.getOutputStream process) (.getInputStream process)
+                                     (.getErrorStream process)]]
+    (try (.close stream) (catch IOException _ nil))))
+
+(defn spawn-worker!
+  "Like [[spawn!]], but the worker can stay alive after the caller's thread exits."
+  [argv directory policy options]
+  (if (= "Linux" (System/getProperty "os.name"))
+    ;; Bubblewrap ties parent death to the native thread that started the worker.
+    ;; Keep that thread alive. If the caller leaves, stop the unclaimed worker.
+    (let [claim (atom ::waiting)
+          ^Callable start (bound-fn []
+                            (let [process (spawn! argv directory policy options)]
+                              (when-not (compare-and-set! claim ::waiting process)
+                                (discard-worker! process))
+                              process))]
+      (try (.get (.submit worker-spawners start))
+           (catch ExecutionException e (throw (.getCause e)))
+           (catch InterruptedException e
+             (when-not (compare-and-set! claim ::waiting ::abandoned)
+               (try (discard-worker! @claim)
+                    (catch Exception cleanup (.addSuppressed e cleanup))))
+             (throw e))))
+    (spawn! argv directory policy options)))
 
 ;; ── ONE call's own environment ──────────────────────────────────────────────
 ;; `environment:` says what EVERY child of Vis gets. A verb that SPAWNS also

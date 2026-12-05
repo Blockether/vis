@@ -9,6 +9,7 @@
   (:import [com.blockether.vis.jail Bubblewrap Jail JailException JailPolicy$Egress Seatbelt WindowsJail]
            [java.lang.foreign FunctionDescriptor ValueLayout]
            [java.nio.charset StandardCharsets]
+           [java.nio.file Files Path]
            [java.security MessageDigest]
            [java.util HexFormat]
            [java.util.zip GZIPOutputStream]
@@ -82,7 +83,16 @@
       (expect (= 4040 (Bubblewrap/proxyPort policy)))
       (expect (= 4041 (Bubblewrap/inboundPort policy)))
       (expect (str/includes? (Seatbelt/compile policy) "com.blockether.vis.jail.owner.test-owner")))
-    (expect (= JailPolicy$Egress/OFF (.egress (jail/jail-policy {}))))))
+    (expect (= JailPolicy$Egress/OFF (.egress (jail/jail-policy {})))))
+  (it "binds system libraries once and retains their loader alias"
+      (let [alias (Path/of "/lib" (make-array String 0))]
+        (when (and (= "Linux" (System/getProperty "os.name"))
+                   (Files/isSymbolicLink alias)
+                   (= "/usr/lib" (str (.toRealPath alias (make-array java.nio.file.LinkOption 0)))))
+          (let [args (Bubblewrap/compile (jail/jail-policy {:exec-root "/tmp"}))]
+            (expect (some #{["--symlink" "/usr/lib" "/lib"]} (partition 3 1 args)))
+            (expect (some #(re-matches #"/usr/lib/.+\.so(?:\..+)?" %) args))
+            (expect (not-any? #(str/starts-with? % "/lib/") args)))))))
 
 (defn- descriptors [^Class owner field-name]
   (let [field (.getDeclaredField owner field-name)]

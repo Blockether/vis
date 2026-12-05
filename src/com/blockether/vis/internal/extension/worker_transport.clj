@@ -180,7 +180,7 @@
               policy (jail/runtime-worker-policy base-policy locations locations)
               environment
               {"PATH" "" "VIS_EXTENSION_EXECUTABLES" (wire/json-str programs) "TMPDIR" (str dir)}
-              child (jail/spawn! argv
+              child (jail/spawn-worker! argv
                                  (or (:cwd workspace-access) (:runtime-dir descriptor))
                                  policy
                                  {:merge-stderr? true :extra-environment environment})]

@@ -120,7 +120,7 @@
 (defn spawn!
   "Start `argv` in the prepared jail. Use :work? for private scratch. Only a host
    path grant can supply :directory. An exact :environment replaces ambient values."
-  [{:keys [windows-jail root scratch-dir policy]} argv
+  [{:keys [windows-jail root scratch-dir policy control-socket]} argv
    {:keys [work? directory environment extra-environment pty? rows columns]}]
   (when (and windows-jail directory)
     (refuse! "Windows does not support a host working directory for runtime packages."))
@@ -138,5 +138,7 @@
                                             :environment (or (:environment options)
                                                              (merge (jail/declared-env policy)
                                                                     (:extra-environment options)))))
-           (jail/spawn! argv (or directory (if work? scratch-dir root)) policy options))
+           ((if control-socket jail/spawn-worker! jail/spawn!)
+             argv (or directory (if work? scratch-dir root)) policy options))
+         (catch InterruptedException e (throw e))
          (catch Exception e (refuse! (ex-message e) e)))))

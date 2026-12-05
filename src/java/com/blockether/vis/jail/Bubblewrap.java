@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -113,8 +114,17 @@ public final class Bubblewrap {
     // the ELF interpreter path is hard-coded, so a canonicalised mount point breaks every exec.
     Set<String> readOnly = new LinkedHashSet<>(
         policy.execRoot() == null ? SYSTEM_READ_ROOTS : LOADER_DATA);
+    Map<String, String> libraryAliases = new LinkedHashMap<>();
     if (policy.execRoot() != null) {
-      for (String root : LIB_ROOTS) addLibraries(readOnly, Path.of(root), true);
+      for (String root : LIB_ROOTS) {
+        String real = JailPolicy.realPath(root);
+        if (real != null && !root.equals(real) && LIB_ROOTS.contains(real)) {
+          // Keep the ELF lookup path without mounting the same libraries twice.
+          libraryAliases.put(root, real);
+        } else {
+          addLibraries(readOnly, Path.of(root), true);
+        }
+      }
     }
     readOnly.addAll(resolved.readOnly());
     for (String path : readOnly) {
@@ -140,7 +150,9 @@ public final class Bubblewrap {
     // again; one inside a bound tree is already there.
     Set<String> bound = new LinkedHashSet<>(readOnly);
     bound.addAll(resolved.readWrite());
-    for (Map.Entry<String, String> link : resolved.links().entrySet()) {
+    Map<String, String> links = new LinkedHashMap<>(resolved.links());
+    links.putAll(libraryAliases);
+    for (Map.Entry<String, String> link : links.entrySet()) {
       if (!inside(link.getKey(), bound)) {
         args.add("--symlink");
         args.add(link.getValue());
