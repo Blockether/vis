@@ -1481,10 +1481,7 @@
   entry)
 
 (defn- drives-owned-view?
-  "True when an extension namespace of `environment`'s sandbox drives an open
-   panel or header, or holds an open app. Disposal would close that view, or
-   disconnect that app, while its work continues. Only the idle limit obeys this:
-   the sandbox limit and the memory limit are bounds on the whole gateway."
+  "Return true when a compiled extension of `environment` owns an open view or app."
   [environment]
   (boolean (some-> (env/python-context-if-built environment)
                    python-extensions/drives-owned-view?)))
@@ -1492,13 +1489,12 @@
 (defn- evict-if-idle!
   "Dispose + `dissoc` cache entry `k` when its lock is free (no turn running)
    and it has been idle at least `min-idle-ms` (0 = force). The `:idle-timeout`
-   cause also keeps an entry whose sandbox drives an open owned view
-   ([[drives-owned-view?]]); each other cause stops it, or one session with a
-   view in each sandbox defeats the sandbox limit and the memory limit.
+   cause keeps an entry when its extension owns an open view or app.
+   Other causes still stop it to respect the session and memory limits.
    Lock-guarded and re-checked under the lock, so it never races a live turn or a
    concurrent `close!`. `cause` and `(detail-fn idle-ms)` say why, for the log. Returns true
-   iff it evicted. Eviction only puts the session to sleep, so the processes that
-   its Python started keep running."
+   iff it evicted. Eviction puts the session to sleep. Processes that the guest
+   started keep running."
   [k min-idle-ms cause detail-fn]
   (let [entry
         (get @cache k)
@@ -1515,15 +1511,19 @@
                    (:last-active cur)
 
                    idle
-                   (if la (- (util/now-ms) (.get la)) 0)]
+                   (if la (- (util/now-ms) (.get la)) 0)
+
+                   environment
+                   (:environment cur)]
 
                (when (and (identical? entry cur)
                           (>= (long idle) (long min-idle-ms))
-                          (not (task/live? (:session-id (:environment cur))))
+                          (not (task/live? (:session-id environment)))
                           (not (and (= :idle-timeout cause)
-                                    (drives-owned-view? (:environment cur)))))
+                                    (or (package-catalog/owns-open-view? environment)
+                                        (drives-owned-view? environment)))))
                  (try (binding [python-worker/*keep-children?* true]
-                        (dispose-environment! (:environment cur) cause (detail-fn idle)))
+                        (dispose-environment! environment cause (detail-fn idle)))
                       (catch Throwable _ nil))
                  (swap! cache #(if (identical? cur (get % k)) (dissoc % k) %))
                  true))

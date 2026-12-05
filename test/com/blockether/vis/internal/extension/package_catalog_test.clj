@@ -18,6 +18,7 @@
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File]
@@ -47,6 +48,58 @@
   (filter (fn [[[owner _] _]]
             (= owner scope))
           @@@#'package-catalog/workers))
+
+(defdescribe
+  package-worker-idle-test
+  (it
+    "keeps an idle session while its package worker owns a live view"
+    (let [sid
+          "package-worker-idle-test"
+
+          scope
+          [sid :current]
+
+          env
+          {:session-id sid :extension/package-scope scope}
+
+          cache-entry
+          (#'environment/new-cache-entry env)
+
+          process
+          (Object.)
+
+          retired-process
+          (Object.)
+
+          pool
+          (atom {[scope "panel"] {:worker (atom process)}
+                 [[sid :retired] "panel"] {:worker (atom retired-process)}})
+
+          viewed
+          (atom process)
+
+          stopped
+          (atom [])
+
+          evict!
+          #(#'environment/evict-if-idle! sid 0 % str)]
+
+      (swap! environment/cache assoc sid cache-entry)
+      (try (with-redefs-fn {#'package-catalog/workers (atom pool)
+                            #'view/owner-context-open? #(identical? @viewed %)
+                            #'environment/dispose-environment! (fn [_ cause _]
+                                                                 (swap! stopped conj cause))}
+             (fn []
+               (expect (false? (evict! :idle-timeout)))
+               (expect (identical? cache-entry (get @environment/cache sid)))
+               (expect (empty? @stopped))
+               (expect (true? (evict! :session-limit)))
+               (expect (= [:session-limit] @stopped))
+               (swap! environment/cache assoc sid cache-entry)
+               (reset! viewed retired-process)
+               (expect (true? (evict! :idle-timeout)))
+               (expect (= [:session-limit :idle-timeout] @stopped))))
+           (finally (swap! environment/cache dissoc sid))))))
 
 (defn- install-package!
   [dir package]

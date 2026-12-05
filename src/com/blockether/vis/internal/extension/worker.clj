@@ -630,6 +630,14 @@
       (stop-entry! entry)))
   nil)
 
+(defn scope-owns-open-view?
+  "Return true when a worker in `scope` owns an open view or app. Do not start workers."
+  [pool scope]
+  (boolean
+    (some (fn [[[owner _] {:keys [worker]}]]
+            (and (= owner scope) (some-> @worker view/owner-context-open?)))
+          @pool)))
+
 (defn stop-scope!
   "Stop and forget all workers owned by this scope. Call before session retirement."
   [pool scope]

@@ -1,4 +1,4 @@
-{:total 1048
+{:total 1047
  :runtime-files
  ["src/com/blockether/vis/internal/foundation/mcp/python_names.clj"
   "src/com/blockether/vis/internal/python/declaration.clj"
@@ -108,7 +108,7 @@
   "src/com/blockether/vis/internal/gateway/wiring.clj" 3
   "src/com/blockether/vis/internal/loop.clj" 4
   "src/com/blockether/vis/internal/loop/compaction.clj" 5
-  "src/com/blockether/vis/internal/loop/environment.clj" 98
+  "src/com/blockether/vis/internal/loop/environment.clj" 97
   "src/com/blockether/vis/internal/loop/errors.clj" 12
   "src/com/blockether/vis/internal/loop/iteration.clj" 26
   "src/com/blockether/vis/internal/loop/router.clj" 6

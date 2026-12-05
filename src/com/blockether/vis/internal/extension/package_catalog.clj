@@ -180,6 +180,11 @@
     (worker/prune-scope! pool scope (set (keys packages)))
     specs))
 
+(defn owns-open-view?
+  "Return true when an open view or app belongs to a package worker of `environment`."
+  [{scope :extension/package-scope}]
+  (boolean (when scope (worker/scope-owns-open-view? @workers scope))))
+
 (defn stop!
   "Stop the package workers that `environment` owns."
   [{scope :extension/package-scope}]
