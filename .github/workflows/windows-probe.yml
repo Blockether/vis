@@ -37,6 +37,16 @@ jobs:
           java -version
           ./scripts/build-toy-worker.ps1
           "VIS_TOY_WORKER_EXE=$PWD\target\toy-worker\ToyWorker.exe" >> $env:GITHUB_ENV
+      # A Windows process cannot start a Bash script, so the display pack prep step
+      # (`bin/stage-display-pack`) runs in Git Bash here and writes its marker.
+      - name: Stage the display pack in Git Bash
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd packages/vis-display
+          rm -rf target
+          ../../bin/stage-display-pack target/pack
+          mkdir -p target/prepared && : > target/prepared/1fa3e469c98080a7
       - name: Prepare dependencies and the jail prebuild
         shell: pwsh
         run: |
@@ -74,6 +84,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Git Bash has sha256sum, not shasum.
+          mkdir -p "$RUNNER_TEMP/shim"
+          printf '#!/usr/bin/env bash\nshift 2\nexec sha256sum "$@"\n' > "$RUNNER_TEMP/shim/shasum"
+          chmod +x "$RUNNER_TEMP/shim/shasum"
+          export PATH="$RUNNER_TEMP/shim:$PATH"
           mkdir -p target
           ./build-package windows-x64 target/package
           ls target/package
