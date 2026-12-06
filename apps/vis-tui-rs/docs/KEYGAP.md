@@ -58,12 +58,12 @@ four states of the disclosure labels.
 | `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: `keys-shared-files/metrics` matches the empty metrics dialog in both themes; measured rows still need a replay |
 | `C-x s e` | `export-session` | `keymap.json:147` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; check the exported file from the chord |
 | `C-x s i` | `import-session` | `keymap.json:155` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; check a saved import from the chord |
-| `C-x g n` | `group-new` | `keymap.json:162` | PARTIAL: `shell/palette_action.rs` opens the group dialog; compare a saved create from the chord |
-| `C-x g r` | `group-rename` | `keymap.json:170` | PARTIAL: `shell/palette_action.rs` opens the group dialog; compare a saved rename from the chord |
-| `C-x g c` | `group-recolour` | `keymap.json:178` | PARTIAL: `shell/palette_action.rs` opens the colour picker; compare a saved colour from the chord |
+| `C-x g n` | `group-new` | `keymap.json:162` | DONE: `keys-shared-groups/group-created` checks the saved action in both themes |
+| `C-x g r` | `group-rename` | `keymap.json:170` | DONE: `keys-shared-groups/rename-group` checks the saved action in both themes |
+| `C-x g c` | `group-recolour` | `keymap.json:178` | DONE: `keys-shared-groups/recolour-group` checks the saved action in both themes |
 | `C-x g s` | `group-settings` | `keymap.json:186` | `shell/runtime.rs::command` → scoped settings |
-| `C-x g a` | `group-archive` | `keymap.json:194` | PARTIAL: `shell/palette_action.rs` opens the confirmation; compare a saved archive from the chord |
-| `C-x g d` | `group-delete` | `keymap.json:202` | PARTIAL: `shell/palette_action.rs` opens the confirmation; compare a saved delete from the chord |
+| `C-x g a` | `group-archive` | `keymap.json:194` | DONE: `keys-shared-groups/archive-group` and `restore-group` checks the saved action in both themes |
+| `C-x g d` | `group-delete` | `keymap.json:202` | DONE: `keys-shared-groups/group-deleted` checks the saved action in both themes |
 | `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: reads the session route and cycles its configured models; requires a provider replay |
 | `C-x m c` | `pick-model` | `keymap.json:217` | `network.rs::Feature::Models` |
 | `C-x m r` | `pick-reasoning` | `keymap.json:224` | PARTIAL: cycles simplified levels or opens the detailed choices; requires a provider replay |
