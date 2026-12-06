@@ -48,3 +48,34 @@ fn width_and_columns_match_lanterna() {
     );
     assert!(diffs.is_empty(), "{}", diffs.join("\n"));
 }
+
+#[test]
+#[ignore = "print code point differences after a Unicode update"]
+fn changes_from_unicode_width() {
+    use unicode_width::UnicodeWidthChar;
+    let corpus: Vec<(u32, usize)> =
+        serde_json::from_str(include_str!("../../../golden/text/codepoint-widths.json")).unwrap();
+    let mut differences = Vec::new();
+    let mut runs = corpus.into_iter().peekable();
+    while let Some((start, expected)) = runs.next() {
+        let end = runs.peek().map_or(0x110000, |pair| pair.0);
+        for cp in start.max(128)..end {
+            let Some(ch) = char::from_u32(cp) else {
+                continue;
+            };
+            if ch.width().unwrap_or(0) != expected {
+                if let Some((_, last, w)) = differences.last_mut()
+                    && cp == *last + 1
+                    && expected == *w
+                {
+                    *last = cp;
+                } else {
+                    differences.push((cp, cp, expected));
+                }
+            }
+        }
+    }
+    for (lo, hi, width) in differences {
+        eprintln!("({lo:#07x}, {hi:#07x}, {width}),");
+    }
+}

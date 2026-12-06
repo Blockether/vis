@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthChar;
+mod codepoint;
 
 pub const TAB_WIDTH: usize = 4;
 
@@ -42,19 +42,21 @@ fn cluster_width(g: &str) -> usize {
     if first.is_control() {
         return 1;
     }
-    let mut cols = first.width().unwrap_or(0);
+    let mut cols = codepoint::width(first);
     let mut mark = false;
-    let mut regional = matches!(first, '\u{1f1e6}'..='\u{1f1ff}');
+    let regional = matches!(first, '\u{1f1e6}'..='\u{1f1ff}');
     for ch in second.into_iter().chain(chars) {
         if ch == '\u{fe0f}' && cols == 1 {
             return 2;
         }
-        let w = ch.width().unwrap_or(0);
+        let w = codepoint::width(ch);
         if regional && matches!(ch, '\u{1f1e6}'..='\u{1f1ff}') {
             return 2;
         }
         if cols == 0 {
             cols = w;
+        } else if matches!(ch, '\u{0e33}' | '\u{0eb3}') {
+            return 2;
         } else if mark && matches!(ch, '\u{0915}'..='\u{0939}' | '\u{0958}'..='\u{095f}') {
             if ch != '\u{0930}' {
                 return 2;
@@ -63,7 +65,6 @@ fn cluster_width(g: &str) -> usize {
         } else if w == 0 {
             mark = true;
         }
-        regional &= w == 0;
     }
     cols.clamp(1, 2)
 }
@@ -327,10 +328,60 @@ pub fn word_wrap(text: &str, columns: usize) -> Vec<String> {
 
 #[must_use]
 pub fn pad_left(text: &str, columns: usize) -> String {
+    if width(text) > columns {
+        return truncate_columns(text, columns).into_owned();
+    }
     format!("{}{text}", " ".repeat(columns.saturating_sub(width(text))))
 }
 
 #[must_use]
 pub fn pad_right(text: &str, columns: usize) -> String {
+    if width(text) > columns {
+        return truncate_columns(text, columns).into_owned();
+    }
     format!("{text}{}", " ".repeat(columns.saturating_sub(width(text))))
+}
+
+#[must_use]
+pub fn center(text: &str, columns: usize) -> String {
+    let used = width(text);
+    if used > columns {
+        return truncate_columns(text, columns).into_owned();
+    }
+    let free = columns - used;
+    format!(
+        "{}{text}{}",
+        " ".repeat(free / 2),
+        " ".repeat(free - free / 2)
+    )
+}
+
+/// Stretch whitespace between words. A single word is padded on the right.
+#[must_use]
+pub fn justify_line(text: &str, columns: usize) -> String {
+    const SPACE: [char; 6] = [' ', '\t', '\r', '\n', '\u{b}', '\u{c}'];
+    let words: Vec<_> = text
+        .trim_matches(|c| c <= '\u{20}')
+        .split(SPACE)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if words.len() < 2 {
+        return pad_right(words.first().copied().unwrap_or(""), columns);
+    }
+    let gaps = words.len() - 1;
+    let space = columns.saturating_sub(words.iter().map(|w| width(w)).sum::<usize>());
+    if space < gaps {
+        return pad_right(&words.join(" "), columns);
+    }
+    let mut out = String::new();
+    for (i, word) in words.iter().enumerate() {
+        if i > 0 {
+            out.extend(std::iter::repeat_n(
+                ' ',
+                space / gaps + usize::from(i - 1 < space % gaps),
+            ));
+        }
+        out.push_str(word);
+    }
+    out
 }
