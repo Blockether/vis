@@ -61,7 +61,7 @@ contains only ASCII letters, digits, hyphens, and underscores.
 
 Named keys include `Enter`, `Esc`, `Tab`, `BackTab`, `Backspace`, `Insert`,
 `Delete`, the four arrows, `PageUp`, `PageDown`, `Home`, `End`, and `F1` through
-`F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. For example,
+`F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. Use `M-S-Up` or `M-S-Down` for Shift+Meta arrows. For example,
 `keys "Enter" Enter` types the word `Enter` and then presses Enter.
 
 ## Gateway worlds

@@ -52,9 +52,13 @@ done
 
 cd -- "$app"
 if [[ -z "$gateway" ]]; then
-  timing=()
-  case "$mode" in team-*|live-canvas|live-motion) timing=(--timing) ;; esac
-  "$tuidiff" gateway replay "${TUIDIFF_WORLD:-e2e/worlds/$mode.json}" --port 0 ${timing[@]+"${timing[@]}"} >"$out/replay-$mode.log" 2>&1 &
+  timing=${TUIDIFF_TIMING:-}
+  if [[ -z "$timing" ]]; then
+    case "$mode" in team-*|live-canvas|live-motion) timing=1 ;; *) timing=0 ;; esac
+  fi
+  replay_flags=()
+  [[ "$timing" != 1 ]] || replay_flags+=(--timing)
+  "$tuidiff" gateway replay "${TUIDIFF_WORLD:-e2e/worlds/$mode.json}" --port 0 ${replay_flags[@]+"${replay_flags[@]}"} >"$out/replay-$mode.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
     if [[ -s "$out/replay-$mode.log" ]] && read -r marker gateway <"$out/replay-$mode.log" && [[ "$marker" = Gateway: ]]; then break; fi

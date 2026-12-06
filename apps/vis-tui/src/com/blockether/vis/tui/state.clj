@@ -615,7 +615,7 @@
            duration-ms tokens tokens-per-second cost confidence session-turn-id turn-position
            timestamp status client-turn-id slash]}]
   (->
-    (chat/assistant-message (vec (or answer [])) (or timestamp (java.util.Date.)))
+    (chat/assistant-message (vec (or answer [])) (or timestamp (java.util.Date. (clock/now-ms))))
     (cond->
       session-turn-id
       (assoc :session-turn-id session-turn-id)

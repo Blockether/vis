@@ -1,16 +1,22 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
+pub(crate) mod attachments;
 pub mod compose;
 pub mod footer;
+mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;
 pub(crate) mod layers;
 pub mod layout;
+pub(crate) mod live_keys;
 pub mod paint;
 mod palette;
 pub mod paths;
+mod prefix;
+mod queue;
 pub mod runtime;
+pub(crate) mod session_apps;
 mod settings_editor;
 mod surfaces;
 pub(crate) mod viewport;
@@ -293,6 +299,9 @@ pub trait Features {
     fn shows(&self, _slot: Slot) -> bool {
         false
     }
+    fn keeps_foreground_under_overlay(&self) -> bool {
+        false
+    }
     fn foreground(
         &mut self,
         _layout: &Layout,
@@ -473,7 +482,13 @@ pub fn render(
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
+        if !sidebar.is_empty() || !panel.is_empty() {
+            fade_unfocused(buf, area, &layout, state.focus, palette);
+        }
     } else {
+        if features.keeps_foreground_under_overlay() {
+            features.foreground(&layout, buf, &mut hits, palette);
+        }
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);
     }
     hits.commit_frame();
@@ -539,6 +554,51 @@ fn render_empty(buf: &mut Buffer, area: Rect, m: &Model<'_>, palette: &dyn Palet
             waiting,
             ink(palette, "dialog-hint"),
         );
+    }
+}
+
+fn fade_unfocused(
+    buf: &mut Buffer,
+    area: Rect,
+    layout: &Layout,
+    focus: Focus,
+    palette: &dyn Palette,
+) {
+    fn mix(a: Color, b: Color, percent: u16) -> Color {
+        let (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) = (a, b) else {
+            return a;
+        };
+        let channel = |a: u8, b: u8| {
+            ((u16::from(a) * (100 - percent) + u16::from(b) * percent + 50) / 100) as u8
+        };
+        Color::Rgb(channel(ar, br), channel(ag, bg), channel(ab, bb))
+    }
+    let paper = palette.color("terminal-bg").unwrap_or(Color::Reset);
+    let ink = palette.color("text-fg").unwrap_or(Color::Reset);
+    for pos in buf.area.intersection(area).positions() {
+        let owner = if layout.sidebar.contains(pos) {
+            Focus::Sidebar
+        } else if layout.panel.contains(pos) {
+            Focus::Panel
+        } else {
+            Focus::Chat
+        };
+        if owner == focus {
+            continue;
+        }
+        let cell = &mut buf[pos];
+        let bg = if cell.bg == Color::Reset {
+            paper
+        } else {
+            cell.bg
+        };
+        let fg = if cell.fg == Color::Reset {
+            ink
+        } else {
+            cell.fg
+        };
+        cell.fg = mix(fg, bg, 45);
+        cell.bg = mix(bg, paper, 25);
     }
 }
 

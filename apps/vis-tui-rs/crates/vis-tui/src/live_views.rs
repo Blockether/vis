@@ -36,6 +36,41 @@ pub struct LiveViewsState {
     pub now_ms: i64,
 }
 
+impl PanelState {
+    pub fn shown<'a>(&self, panes: &'a [Pane]) -> (Vec<String>, Vec<&'a Pane>) {
+        let open: Vec<_> = panes
+            .iter()
+            .filter(|p| p.placement() == "panel" && p.settlement.is_none())
+            .collect();
+        let owner = |pane: &Pane| layout::flat(&pane.view["extension"]);
+        let mut tabs = Vec::new();
+        for pane in &open {
+            let key = owner(pane);
+            if !tabs.contains(&key) {
+                tabs.push(key);
+            }
+        }
+        let tab = self
+            .tab
+            .as_ref()
+            .filter(|t| tabs.contains(t))
+            .or_else(|| tabs.first());
+        let shown = open
+            .into_iter()
+            .filter(|p| tabs.len() < 2 || tab.is_some_and(|t| owner(p) == *t))
+            .collect();
+        (tabs, shown)
+    }
+
+    pub fn selected<'a>(&self, shown: &[&'a Pane]) -> Option<&'a Pane> {
+        shown
+            .iter()
+            .copied()
+            .find(|p| self.selected.as_deref() == Some(p.id()))
+            .or_else(|| shown.first().copied())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PanelState {
     pub tab: Option<String>,
@@ -83,6 +118,7 @@ pub struct LogSearch {
     pub query: String,
     pub requested: Option<u64>,
     pub page: Option<Value>,
+    pub error: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +141,20 @@ pub fn panel_geometry(cols: u16) -> PanelGeometry {
     }
 }
 
+pub(crate) fn selected_board_move(pane: &Pane, delta: isize) -> Option<Value> {
+    if pane.minimized || pane.settlement.is_some() {
+        return None;
+    }
+    model::walk(&pane.view["nodes"]).filter(|node| node["type"] == "board" && node["is_editable"] == true).find_map(|node| {
+        let item = node["selected_ids"].get(0)?.as_str()?;
+        let column = model::items(&node["issues"]).iter().find(|issue| issue["id"] == item)?["column"].as_str()?;
+        let columns = model::items(&node["columns"]);
+        let current = columns.iter().position(|c| c["id"] == column)?;
+        let target = columns.get(current.checked_add_signed(delta)?)?["id"].as_str()?;
+        Some(serde_json::json!({"action":"move", "node_id":node["id"], "item_id":item, "column":target, "index":0}))
+    })
+}
+
 impl Pane {
     pub fn opened(view: Value) -> Self {
         Self {
@@ -118,7 +168,7 @@ impl Pane {
         text(&self.view["id"])
     }
     pub fn dormant(&self) -> bool {
-        self.settlement.is_some() && !self.reopened
+        self.settlement.is_some() && !self.reopened && !self.viewer
     }
     pub fn placement(&self) -> &str {
         self.view["placement"].as_str().unwrap_or("inline")
@@ -365,6 +415,8 @@ pub enum LiveViewsMsg {
     },
     Minimize(String),
     Restore(String),
+    OpenViewer(String),
+    CloseViewer(String),
     Reopen(String),
     Expand {
         id: String,
@@ -403,10 +455,17 @@ pub enum LiveViewsMsg {
         request_id: u64,
         page: Value,
     },
+    LogSearchFailed {
+        id: String,
+        request_id: u64,
+    },
     LogSearchClose(String),
     FormOpen(Value),
     FormKey(form::FormKey),
-    FormErrors(form::Values),
+    FormErrors {
+        id: String,
+        errors: form::Values,
+    },
     FormClose(String),
     Panel(PanelState),
     Tick(i64),
@@ -457,14 +516,34 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
                 pane.retarget_scenes(state.now_ms);
             }
         }
+        Msg::OpenViewer(id) => {
+            for pane in &mut state.panes {
+                pane.viewer = pane.id() == id;
+                pane.log_search = None;
+                if pane.viewer {
+                    pane.minimized = false;
+                }
+            }
+        }
+        Msg::LogSearchOpen { id, node } => {
+            update(state, Msg::OpenViewer(id.clone()));
+            if let Some(pane) = state.panes.iter_mut().find(|pane| pane.id() == id) {
+                pane.log_search = Some(LogSearch {
+                    node_id: node,
+                    ..LogSearch::default()
+                });
+            }
+        }
         Msg::FormOpen(form) => state.form = Some(form::FormState::new(form)),
         Msg::FormClose(id) => {
             if state.form.as_ref().is_some_and(|f| f.id() == id) {
                 state.form = None;
             }
         }
-        Msg::FormErrors(errors) => {
-            if let Some(form) = &mut state.form {
+        Msg::FormErrors { id, errors } => {
+            if let Some(form) = &mut state.form
+                && form.id() == id
+            {
                 form.set_errors(errors);
             }
         }
@@ -488,13 +567,14 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
                 | Msg::StopKey { id, .. }
                 | Msg::LogFillStarted { id, .. }
                 | Msg::LogFilled { id, .. }
-                | Msg::LogSearchOpen { id, .. }
                 | Msg::LogSearchQuery { id, .. }
                 | Msg::LogSearchRequest { id, .. }
                 | Msg::LogSearchLoaded { id, .. }
+                | Msg::LogSearchFailed { id, .. }
                 | Msg::LogSearchClose(id)
                 | Msg::Minimize(id)
                 | Msg::Restore(id)
+                | Msg::CloseViewer(id)
                 | Msg::Reopen(id)
                 | Msg::ArmStop(id) => id,
                 _ => unreachable!(),
@@ -520,6 +600,10 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
             pane.stop = None;
         }
         Msg::Restore(_) => pane.minimized = false,
+        Msg::CloseViewer(_) => {
+            pane.viewer = false;
+            pane.log_search = None;
+        }
         Msg::Reopen(_) => pane.reopen(),
         Msg::ArmStop(_) if pane.settlement.is_none() => {
             pane.minimized = false;
@@ -555,17 +639,12 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
         Msg::LogFilled {
             request_id, page, ..
         } => pane.log_filled(request_id, page.as_ref()),
-        Msg::LogSearchOpen { node, .. } => {
-            pane.log_search = Some(LogSearch {
-                node_id: node,
-                ..LogSearch::default()
-            })
-        }
         Msg::LogSearchClose(_) => pane.log_search = None,
         Msg::LogSearchQuery { query, .. } => {
             if let Some(search) = &mut pane.log_search {
                 search.query = query;
                 search.page = None;
+                search.error = false;
                 search.requested = None;
             }
         }
@@ -592,10 +671,19 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
                 && search.requested == Some(request_id)
             {
                 search.page = Some(page);
+                search.error = false;
                 search.requested = None;
                 pane.offset = 0;
                 pane.following = false;
                 pane.anchor = None;
+            }
+        }
+        Msg::LogSearchFailed { request_id, .. } => {
+            if let Some(search) = &mut pane.log_search
+                && search.requested == Some(request_id)
+            {
+                search.error = true;
+                search.requested = None;
             }
         }
         _ => {}

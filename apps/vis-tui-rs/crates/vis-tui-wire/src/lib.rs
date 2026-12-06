@@ -1,5 +1,6 @@
 //! Gateway access for the terminal client. No engine code runs here.
 
+mod apps;
 mod client;
 pub mod composer;
 pub mod events;
@@ -17,4 +18,5 @@ pub mod model {
 }
 
 pub use client::{Attachment, Client, Error};
+pub use session_state::{ActivityExport, VIEW_LOG_SEARCH_PAGE_SIZE};
 pub use target::Target;

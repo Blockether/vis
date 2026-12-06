@@ -24,6 +24,7 @@ use super::{
 
 pub const HOST_EXTRA_ROWS: u16 = 4;
 pub const PAGE_SIZE: usize = 50;
+const SEARCH_PAGE_SIZE: usize = 60;
 
 #[derive(Clone, Debug)]
 pub(super) struct SessionRow {
@@ -245,6 +246,7 @@ pub struct BrowserState {
     pending_preview: Option<String>,
     merge_head: bool,
     keep_seed: bool,
+    searched: bool,
     after: Option<String>,
     budget: usize,
     dragging_scrollbar: bool,
@@ -256,6 +258,7 @@ pub enum BrowserMsg {
         active: Option<String>,
     },
     Close,
+    FleetGap,
     Resize {
         budget: usize,
     },
@@ -442,7 +445,11 @@ impl BrowserState {
         let searching = !self.query.text.trim().is_empty();
         let query = Query::Search(SessionSearch {
             query: self.query.text.clone(),
-            limit: if searching { 60 } else { PAGE_SIZE },
+            limit: if self.searched {
+                SEARCH_PAGE_SIZE
+            } else {
+                PAGE_SIZE
+            },
             after,
             project: self.project_scope.clone(),
             groups: (!self.selected_groups.is_empty())
@@ -494,6 +501,7 @@ impl BrowserState {
     }
 
     fn reset_query(&mut self) -> Effect {
+        self.searched = true;
         self.index = 0;
         self.scroll = 0;
         self.preferred_selection = self
@@ -558,7 +566,12 @@ fn group_target(state: &BrowserState, row: &SessionRow) -> Target {
 }
 
 fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
-    if key.kind == KeyEventKind::Release || key.modifiers.contains(KeyModifiers::ALT) {
+    let reorder = matches!(key.code, KeyCode::Up | KeyCode::Down)
+        && key
+            .modifiers
+            .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT);
+    if key.kind == KeyEventKind::Release || (!reorder && key.modifiers.contains(KeyModifiers::ALT))
+    {
         return Vec::new();
     }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -576,13 +589,9 @@ fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
         }
     };
     if let Some(delta) = delta {
-        if key.modifiers.contains(KeyModifiers::SHIFT)
-            && let Some(row) = row
-        {
-            let target = group_target(state, row);
+        if reorder && let Some(row) = row {
             state.close();
             return vec![Effect::ReorderSession {
-                project: target.project().into(),
                 id: row.id.clone(),
                 delta: delta.signum(),
             }];
@@ -654,7 +663,7 @@ fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
                         }),
                         'd' => Effect::Dialog(Dialog::Delete {
                             targets: vec![target],
-                            label: row.title.clone(),
+                            label: "this session".into(),
                         }),
                         'x' => Effect::Dialog(Dialog::Export {
                             session: row.id.clone(),
@@ -701,12 +710,14 @@ pub fn update(state: &mut BrowserState, msg: BrowserMsg) -> Vec<Effect> {
             state.selected_groups.clear();
             state.archived = false;
             state.keep_seed = !state.sessions.is_empty();
+            state.searched = false;
             vec![state.request(None, false)]
         }
         BrowserMsg::Close => {
             state.close();
             Vec::new()
         }
+        BrowserMsg::FleetGap => vec![state.request(None, true)],
         BrowserMsg::Key(key) => browser_key(state, key),
         BrowserMsg::Resize { budget } => {
             state.budget = budget;
@@ -1177,7 +1188,9 @@ fn draw_preview(
         let note = if !query.is_empty() {
             Some(if state.loading {
                 "Searching messages…"
-            } else if row.matches["is_in_title"] == true || text(&row.matches, "kind") == "title" {
+            } else if row.matches["is_in_title"].as_bool() == Some(true)
+                || text(&row.matches, "kind") == "title"
+            {
                 "The title matches. No message matches."
             } else {
                 "No message matches."

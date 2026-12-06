@@ -89,7 +89,7 @@ mod unix {
                 if let Some(event) = coalesce_wheel(&mut self.decoder.output) {
                     return Ok(Some(event));
                 }
-                let escaping = self.decoder.bytes == b"\x1b";
+                let escaping = self.decoder.bytes.as_slice() == b"\x1b";
                 tokio::select! {
                     _ = self.resize.recv() => {
                         let (w,h) = crossterm::terminal::size()?;
@@ -261,6 +261,8 @@ mod unix {
             };
         }
         match b[1] {
+            // The first Escape is a key. The second can start a key or a report.
+            0x1b => (1, event(key(KeyCode::Esc, KeyModifiers::NONE))),
             b']' | b'P' | b'_' | b'^' | b'X' => {
                 let end = b[2..].iter().enumerate().find_map(|(i, &v)| {
                     if v == 0x07 && b[1] == b']' {
@@ -673,6 +675,22 @@ mod unix {
                         modifiers: KeyModifiers::NONE
                     })),
                     InputEvent::Terminal(key(KeyCode::Char('中'), KeyModifiers::NONE)),
+                ]
+            );
+        }
+
+        #[test]
+        fn escape_before_a_terminal_report_does_not_type_the_report() {
+            let mut d = Decoder::default();
+            for b in [b"\x1b\x1b".as_slice(), b"]11;rgb:0000/0000/0000\x1b\\"] {
+                d.bytes.extend(b);
+                d.parse(false);
+            }
+            assert_eq!(
+                d.output.into_iter().collect::<Vec<_>>(),
+                [
+                    InputEvent::Terminal(key(KeyCode::Esc, KeyModifiers::NONE)),
+                    InputEvent::Scheme(Report::Background(Scheme::Dark)),
                 ]
             );
         }

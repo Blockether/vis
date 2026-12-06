@@ -1,7 +1,5 @@
 //! Gateway-owned file search for the composer and attachment picker.
 
-use std::time::Duration;
-
 use reqwest::Method;
 use serde::Deserialize;
 
@@ -19,11 +17,6 @@ pub struct FileSuggestion {
 }
 
 impl Client {
-    pub async fn capabilities(&self) -> Result<serde_json::Value, Error> {
-        self.json(self.request(Method::GET, "/v1/capabilities"), READ_WAIT)
-            .await
-    }
-
     pub async fn suggest_files(
         &self,
         session: &str,
@@ -36,7 +29,7 @@ impl Client {
             .header("Accept", "application/json")
             .query(&[("kind", "file"), ("q", query)])
             .query(&[("limit", limit)])
-            .timeout(Duration::from_secs(10));
+            .timeout(READ_WAIT);
         self.send(req)
             .await?
             .json()

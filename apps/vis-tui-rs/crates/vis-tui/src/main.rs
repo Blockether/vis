@@ -13,7 +13,7 @@ use tokio::{
 use vis_tui::{
     cli::{self, Command, Options},
     clock::{self, now_ms as clock_ms},
-    composer::{clipboard::Clipboard, keymap::Action as PromptAction},
+    composer::clipboard::Clipboard,
     diagnostic, network,
     shell::{
         self, Effect as ShellEffect, ShellMsg, ShellState,
@@ -229,7 +229,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 },
                 Some(reply) = feature_replies.recv() => {
                     let created = matches!(reply, network::FeatureReply::Created(Ok(_)));
-                    let change = runtime.feature_reply(&app, reply);
+                    let change = runtime.feature_reply(&app, reply, clock_ms());
+                    if let Some(text) = change.copy
+                        && clipboard.copy(tty.backend_mut(), &text).is_err()
+                    {
+                        log.note("Could not write to the clipboard");
+                    }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
                     if let Some(id) = change.open {
@@ -240,6 +245,27 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
+                    Some(Message::Tick(now)) => {
+                        features.extend(runtime.poll_task_log(false));
+                        let change = runtime.fleet_sidebar_tick(&app, now);
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        Some(Message::Tick(now))
+                    }
+                    Some(Message::FleetGap) => {
+                        let change = runtime.fleet_gap();
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        None
+                    }
+                    Some(Message::SettingsChanged) => {
+                        if runtime.settings.is_open() {
+                            let change = runtime.settings_input(vis_tui::settings::SettingsMsg::Reload);
+                            features.extend(change.requests);
+                            repaint |= change.repaint;
+                        }
+                        None
+                    }
                     Some(Message::LaunchError(error)) => break Ok((2, Some(error))),
                     Some(Message::CreateStartupSession) if !runtime.attempted_startup => {
                         runtime.attempted_startup = true;
@@ -307,12 +333,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                     let mut change = match effect {
                                         ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
                                         ShellEffect::Input(Slot::Overlay, event) => {
-                                            let mut change = FeatureInput::default();
-                                            for _ in 1..wheel_count {
-                                                change.merge(runtime.overlay_input(event.clone()));
-                                            }
-                                            change.merge(runtime.overlay_input(event));
-                                            change
+                                            runtime.overlay_input_counted(event, wheel_count)
                                         },
                                         ShellEffect::Input(slot, event) => {
                                             if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid)
@@ -322,9 +343,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
                                             } else if let Some(change) = runtime.dock_event(&app, slot, &event, wheel_count) {
                                                 change
+                                            } else if slot == Slot::Panel && let Some(change) = sid.and_then(|sid| runtime.session_app_panel_input_counted(sid, &event, wheel_count)) {
+                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event, wheel_count)) {
                                                 change
-                                            } else if slot == Slot::Sidebar {
+                                            } else if slot == Slot::Sidebar && !runtime.prompt.prefix_input(&event) {
                                                 use vis_tui::navigator::NavigatorMsg;
                                                 let area = host.frame.layout.area(slot);
                                                 runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
@@ -344,7 +367,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
-                                            } else if slot == Slot::Composer
+                                            } else if slot == Slot::Composer && let Some(queue) = {
+                                                let (queue, blur) = runtime.queue_event(&app, &event, clock_ms());
+                                                inputs.extend(blur);
+                                                queue
+                                            } {
+                                                queue
+                                            } else if (slot == Slot::Composer || matches!(slot, Slot::Sidebar | Slot::Panel) && runtime.prompt.prefix_input(&event))
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))
                                             {
@@ -373,13 +402,19 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                     runtime.prompt.input(event, now)
                                                 };
                                                 if result.quit { return Ok((0, None)); }
-                                                let agent = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
-                                                FeatureInput {
-                                                    messages: result.messages,
-                                                    command: result.action.and_then(|verb| match verb { PromptAction::Verb(verb) => Some(verb), _ => None }),
-                                                    repaint: true,
-                                                    ..agent
+                                                let mut change = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
+                                                change.messages.extend(result.messages);
+                                                if let Some(id) = result.inspect_attachment {
+                                                    change.merge(runtime.open_staged_attachment(&id));
                                                 }
+                                                if result.local_route {
+                                                    runtime.local_command_session = sid.map(str::to_owned);
+                                                }
+                                                change.repaint = true;
+                                                if let Some(action) = result.action {
+                                                    change.merge(runtime.composer_action(sid, action, now));
+                                                }
+                                                change
                                             } else {
                                                 if let Event::Key(key) = event {
                                                     match (key.code, key.modifiers) {
@@ -412,6 +447,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         let outcome = runtime.command(&app, &mut host, &verb);
                                         change.merge(outcome);
                                     }
+                                    if let Some(focus) = change.focus { host.focus = focus; }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
                                     if let Some(text) = change.copy {
                                         if clipboard.copy(tty.backend_mut(), &text).await.is_err() {

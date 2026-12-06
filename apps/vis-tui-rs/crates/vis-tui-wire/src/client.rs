@@ -3,13 +3,19 @@ mod media;
 pub use media::Attachment;
 
 use crate::{model::*, target::Target};
-use reqwest::{Method, RequestBuilder, Response, StatusCode, header::HeaderValue};
+use reqwest::{
+    Method, RequestBuilder, Response, StatusCode, Url,
+    header::{self, HeaderValue},
+};
 use serde::de::DeserializeOwned;
-use std::time::Duration;
+use serde_json::Value;
+use std::{collections::HashMap, sync::Mutex, time::Duration};
 use tokio::sync::OnceCell;
 
+const ETAG_CACHE_LIMIT: usize = 64;
+
 const HEALTH_WAIT: Duration = Duration::from_secs(3);
-pub(crate) const READ_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const READ_WAIT: Duration = Duration::from_secs(30);
 pub(crate) const COLD_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +39,12 @@ pub enum Error {
     NoProvider,
     #[error("{0}")]
     Http(String),
+    #[error("{message}")]
+    Status {
+        status: StatusCode,
+        code: Option<String>,
+        message: String,
+    },
     #[error("invalid gateway JSON response")]
     Decode,
 }
@@ -42,11 +54,17 @@ pub struct Client {
     target: Target,
     version: &'static str,
     lease: OnceCell<String>,
+    etags: Mutex<HashMap<Url, (HeaderValue, Value)>>,
+    capabilities: OnceCell<Value>,
+    unanswered_creates: Mutex<HashMap<String, Value>>,
 }
 
 impl Client {
     pub async fn connect(target: Target, version: &'static str) -> Result<Self, Error> {
+        let mut headers = header::HeaderMap::new();
+        headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
         let http = reqwest::Client::builder()
+            .default_headers(headers)
             .connect_timeout(Duration::from_secs(2))
             .http1_only()
             .redirect(reqwest::redirect::Policy::none())
@@ -57,6 +75,9 @@ impl Client {
             target,
             version,
             lease: OnceCell::new(),
+            etags: Mutex::default(),
+            capabilities: OnceCell::new(),
+            unanswered_creates: Mutex::default(),
         };
         client.health().await?;
         client.ensure_lease().await?;
@@ -113,8 +134,16 @@ impl Client {
         req
     }
 
+    pub(crate) async fn raw(&self, req: RequestBuilder) -> Result<Response, Error> {
+        req.send().await.map_err(|e| self.transport(e))
+    }
+
     pub(crate) async fn send(&self, req: RequestBuilder) -> Result<Response, Error> {
-        let response = req.send().await.map_err(|e| self.transport(e))?;
+        let response = self.raw(req).await?;
+        self.checked(response).await
+    }
+
+    pub(crate) async fn checked(&self, response: Response) -> Result<Response, Error> {
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -126,9 +155,13 @@ impl Client {
         let reason = body["message"]
             .as_str()
             .or_else(|| body["error"]["message"].as_str());
-        Err(Error::Http(reason.map(str::to_owned).unwrap_or_else(
-            || format!("gateway HTTP {}", status.as_u16()),
-        )))
+        Err(Error::Status {
+            status,
+            code: body["error"]["type"].as_str().map(str::to_owned),
+            message: reason
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("gateway HTTP {}", status.as_u16())),
+        })
     }
 
     pub(crate) async fn json<T: DeserializeOwned>(
@@ -147,6 +180,50 @@ impl Client {
                     self.transport(e)
                 }
             })
+    }
+
+    pub(crate) async fn revalidated_json<T: DeserializeOwned>(
+        &self,
+        req: RequestBuilder,
+        wait: Duration,
+    ) -> Result<T, Error> {
+        let mut request = req.timeout(wait).build().map_err(|e| self.transport(e))?;
+        let key = request.url().clone();
+        let previous = self.etags.lock().unwrap().get(&key).cloned();
+        if let Some((tag, _)) = &previous {
+            request
+                .headers_mut()
+                .insert(header::IF_NONE_MATCH, tag.clone());
+        }
+        let response = self
+            .http
+            .execute(request)
+            .await
+            .map_err(|e| self.transport(e))?;
+        let body = if response.status() == StatusCode::NOT_MODIFIED {
+            previous.map(|(_, body)| body).ok_or(Error::Decode)?
+        } else {
+            let response = self.checked(response).await?;
+            let tag = response.headers().get(header::ETAG).cloned();
+            let body: Value = response.json().await.map_err(|e| {
+                if e.is_decode() {
+                    Error::Decode
+                } else {
+                    self.transport(e)
+                }
+            })?;
+            let mut cache = self.etags.lock().unwrap();
+            if let Some(tag) = tag {
+                if cache.len() >= ETAG_CACHE_LIMIT {
+                    cache.clear();
+                }
+                cache.insert(key, (tag, body.clone()));
+            } else {
+                cache.remove(&key);
+            }
+            body
+        };
+        serde_json::from_value(body).map_err(|_| Error::Decode)
     }
 
     async fn health(&self) -> Result<Health, Error> {
@@ -214,7 +291,7 @@ impl Client {
         if let Some(after) = after {
             req = req.query(&[("after", after)]);
         }
-        self.json(req, READ_WAIT).await
+        self.revalidated_json(req, READ_WAIT).await
     }
 
     pub async fn session(&self, id: &str) -> Result<Session, Error> {
@@ -231,10 +308,37 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
+        let mut body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
+        let proposed = body
+            .as_object_mut()
+            .and_then(|object| object.remove("idempotency_key"));
+        let options = body.to_string();
+        let held = self
+            .unanswered_creates
+            .lock()
+            .map_err(|_| Error::Decode)?
+            .remove(&options);
+        if let Some(key) = held.or(proposed) {
+            body["idempotency_key"] = key;
+        }
         let req = self
             .request(Method::POST, "/v1/sessions?include=resume")
-            .json(body);
-        self.json(req, COLD_WAIT).await
+            .json(&body);
+        let result = self.json(req, COLD_WAIT).await;
+        if result.is_err()
+            && !body["idempotency_key"].is_null()
+            && let Ok(mut unanswered) = self.unanswered_creates.lock()
+        {
+            unanswered.insert(options, body["idempotency_key"].clone());
+        }
+        result
+    }
+
+    pub async fn capabilities(&self) -> Result<Value, Error> {
+        self.capabilities
+            .get_or_try_init(|| self.json(self.request(Method::GET, "/v1/capabilities"), READ_WAIT))
+            .await
+            .cloned()
     }
 
     /// The reference sends launch filters before the shared request type declares them.
@@ -249,8 +353,20 @@ impl Client {
     }
 
     pub async fn runtimes(&self) -> Result<RuntimeList, Error> {
-        self.json(self.request(Method::GET, "/v1/runtimes"), READ_WAIT)
+        match self
+            .json::<RuntimeList>(self.request(Method::GET, "/v1/runtimes"), READ_WAIT)
             .await
+        {
+            Ok(mut catalog) => {
+                catalog.runtimes.retain(|runtime| runtime.available);
+                Ok(catalog)
+            }
+            Err(Error::Status {
+                status: StatusCode::NOT_FOUND,
+                ..
+            }) => Ok(RuntimeList { runtimes: vec![] }),
+            Err(error) => Err(error),
+        }
     }
 }
 

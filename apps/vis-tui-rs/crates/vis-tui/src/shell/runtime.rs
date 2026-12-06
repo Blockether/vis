@@ -31,9 +31,13 @@ use crate::{
 #[derive(Default)]
 pub struct Runtime {
     pub prompt: Prompt,
+    pub local_command_session: Option<String>,
+    pub(super) refused_keybindings: Vec<(serde_json::Value, &'static str)>,
+    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
+    pub(super) navigator_tick_ms: Option<u64>,
     pub navigator_intents: BTreeMap<String, Intent>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
@@ -54,14 +58,20 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
+    pub(crate) session_app: Option<super::session_apps::SessionApp>,
+    pub(super) live_control: Option<super::live_keys::LiveControl>,
+    pub global_app: crate::apps::AppsState,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
-    pub(super) background_agents: Vec<String>,
+    pub(super) background_prefix: Option<Option<crate::composer::keymap::Group>>,
+    pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
+    pub(super) inspector_sid: Option<String>,
+    pub(super) background_agents: Vec<String>,
     pub cell_size: crate::media::terminal_image::Pixels,
     pub show_details: bool,
     pub zen: bool,
@@ -75,6 +85,7 @@ pub struct Input {
     pub open: Option<String>,
     pub copy: Option<String>,
     pub command: Option<String>,
+    pub focus: Option<super::Focus>,
     pub repaint: bool,
 }
 
@@ -85,6 +96,7 @@ impl Input {
         self.open = next.open.or(self.open.take());
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
+        self.focus = next.focus.or(self.focus.take());
         self.repaint |= next.repaint;
     }
 }
@@ -195,6 +207,38 @@ impl Runtime {
             self.background_agents.clear();
         }
         self.sync_layers(app, now);
+        let keymap = self.prompt.editor.keymap();
+        if self.refused_keybindings != keymap.refused
+            && let Some(text) = keymap.refusal_notice()
+        {
+            use crate::agent_team::notifications::{Level, Notice};
+            self.refused_keybindings.clone_from(&keymap.refused);
+            self.team.notifications.push(
+                Notice {
+                    id: format!("refused-keybindings:{now}"),
+                    text,
+                    level: Level::Warn,
+                    ttl_ms: Some(3000),
+                    ..Notice::default()
+                },
+                now as i64,
+            );
+            self.team.notifications.show(
+                app.active_session().map(|session| session.id.clone()),
+                now as i64,
+            );
+        }
+        // The reference leaves the completed alias visible until its dialog closes.
+        if self.dialogs.top().is_none()
+            && let Some(id) = self.local_command_session.take()
+        {
+            self.prompt.clear_local_command(&id);
+            messages.push(Message::Session {
+                id,
+                action: SessionMsg::ClearDraft,
+            });
+        }
+        messages.extend(self.sync_global_app(app, now));
         messages
     }
 
@@ -232,6 +276,41 @@ impl Runtime {
         }
     }
 
+    pub fn composer_action(
+        &mut self,
+        sid: Option<&str>,
+        action: crate::composer::keymap::Action,
+        now: u64,
+    ) -> Input {
+        use crate::composer::keymap::Action;
+        let mut input = Input::default();
+        match action {
+            Action::Verb(verb) => input.command = Some(verb),
+            Action::Command(text) => {
+                if let Some(sid) = sid {
+                    input.messages.push(Message::Session {
+                        id: sid.into(),
+                        action: self.prompt.bare_command(text, now),
+                    });
+                }
+            }
+            Action::Run(binding) => {
+                if let (Some(sid), Some(extension), Some(key)) =
+                    (sid, binding["extension"].as_str(), binding["key"].as_str())
+                {
+                    input.requests.push(Feature::RunKeybinding {
+                        sid: sid.into(),
+                        extension: extension.into(),
+                        key: key.into(),
+                        group: binding["group"].as_str().map(str::to_owned),
+                        label: binding["label"].as_str().unwrap_or(key).into(),
+                    });
+                }
+            }
+        }
+        input
+    }
+
     pub fn open_help(&mut self) {
         self.help_scroll = 0;
         self.help_prefix = false;
@@ -260,6 +339,27 @@ impl Runtime {
     }
 
     pub fn overlay_input(&mut self, event: Event) -> Input {
+        self.overlay_input_counted(event, 1)
+    }
+
+    pub fn overlay_input_counted(&mut self, event: Event, count: i32) -> Input {
+        if self.global_app.view.is_some() && !self.dialogs.is_active() {
+            return self.global_app_input(event, count);
+        }
+        if self
+            .dialogs
+            .top()
+            .is_some_and(|m| m.id == super::session_apps::ID)
+        {
+            return self.session_app_input(event, count);
+        }
+        if count > 1 {
+            let mut input = Input::default();
+            for _ in 0..count {
+                input.merge(self.overlay_input(event.clone()));
+            }
+            return input;
+        }
         if self
             .dialogs
             .top()
@@ -319,11 +419,42 @@ impl Runtime {
                     dialogs::Effect::Finished {
                         id,
                         result: dialogs::DialogResult::Item(item),
+                    } if id == super::global_apps::PICKER => {
+                        input.merge(self.choose_global_app(item.value));
+                    }
+                    dialogs::Effect::Finished {
+                        id,
+                        result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
-                        input.command = item.id.as_str().map(str::to_owned);
+                        if item.id == "focus-attachments" {
+                            crate::composer::update(
+                                &mut self.prompt.editor,
+                                crate::composer::ComposerMsg::FocusAttachments,
+                            );
+                        } else {
+                            input.command = item.id.as_str().map(str::to_owned);
+                        }
+                    }
+                    dialogs::Effect::QueryChanged { id, query }
+                        if id == super::attachments::PICKER =>
+                    {
+                        input.merge(self.attachment_query(query));
+                    }
+                    dialogs::Effect::Finished { id, result }
+                        if id == super::attachments::PICKER =>
+                    {
+                        input.merge(self.attachment_selection(result));
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
-                    dialogs::Effect::CustomKey { id, key } if id == "media" => self.media_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == "media" => {
+                        input.merge(self.media_key(key))
+                    }
+                    dialogs::Effect::RefreshText { id } if id == "task-log" => {
+                        input.requests.extend(self.poll_task_log(true));
+                    }
+                    dialogs::Effect::Finished { id, .. } if id == "task-log" => {
+                        self.task_log = None;
+                    }
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
                         media::update(&mut self.media, MediaMsg::Close);
                     }
@@ -375,10 +506,27 @@ impl Runtime {
         *scroll = (*scroll).min(self.help_max);
     }
 
-    pub fn inspect(&mut self, app: &App) {
-        let Some(session) = app.active_session() else {
-            return;
+    pub fn open_staged_attachment(&self, id: &str) -> Input {
+        let Some(item) = self
+            .prompt
+            .editor
+            .attachments
+            .iter()
+            .find(|item| item.id == id)
+        else {
+            return Input::default();
         };
+        Input {
+            requests: vec![Feature::OpenStagedFile(item.clone())],
+            ..Input::default()
+        }
+    }
+
+    pub fn inspect(&mut self, app: &App) -> Input {
+        let Some(session) = app.active_session() else {
+            return Input::default();
+        };
+        self.inspector_sid = Some(session.id.clone());
         let sent = session
             .turns
             .iter()
@@ -397,9 +545,14 @@ impl Runtime {
             &mut self.dialogs,
             DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
         );
+        Input {
+            requests: vec![Feature::SessionArtifacts(session.id.clone())],
+            repaint: true,
+            ..Input::default()
+        }
     }
 
-    fn media_key(&mut self, key: Key) {
+    fn media_key(&mut self, key: Key) -> Input {
         let message = match key {
             Key::Up => InspectorMsg::Up,
             Key::Down => InspectorMsg::Down,
@@ -407,15 +560,47 @@ impl Runtime {
             Key::PageDown => InspectorMsg::PageDown,
             Key::Home => InspectorMsg::Home,
             Key::End => InspectorMsg::End,
+            Key::Enter
+            | Key::Char {
+                ch: 'o',
+                ctrl: false,
+                alt: false,
+            } => {
+                if let media::Surface::Inspector(inspector) = &self.media.surface
+                    && let Some(row) = inspector.rows.get(inspector.selected)
+                    && let Some((iteration, index)) = row.mcp_app_locator()
+                    && let Some(sid) = self.inspector_sid.clone()
+                {
+                    let request = Feature::OpenMcpApp {
+                        sid,
+                        iteration: iteration.into(),
+                        index,
+                    };
+                    dialogs::update(
+                        &mut self.dialogs,
+                        DialogsMsg::Close(dialogs::DialogResult::Closed),
+                    );
+                    media::update(&mut self.media, MediaMsg::Close);
+                    return Input {
+                        requests: vec![request],
+                        repaint: true,
+                        ..Input::default()
+                    };
+                }
+                return Input::default();
+            }
             Key::Escape => {
                 dialogs::update(
                     &mut self.dialogs,
                     DialogsMsg::Close(dialogs::DialogResult::Closed),
                 );
                 media::update(&mut self.media, MediaMsg::Close);
-                return;
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
             }
-            _ => return,
+            _ => return Input::default(),
         };
         media::update(
             &mut self.media,
@@ -424,6 +609,10 @@ impl Runtime {
                 height: self.painted.footprint.height,
             },
         );
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
     }
 
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
@@ -441,6 +630,13 @@ impl Runtime {
                     action: SessionMsg::ReadOlder,
                 }),
                 TranscriptEffect::Copy(text) => input.copy = Some(text),
+                TranscriptEffect::ExportActivity { id, revision } => {
+                    input.requests.push(Feature::ExportActivity {
+                        sid: sid.into(),
+                        id,
+                        revision,
+                    })
+                }
                 TranscriptEffect::ReadActivity {
                     id,
                     after,
@@ -736,6 +932,29 @@ impl Runtime {
                     },
                 });
             }
+            "session-apps" => {
+                if app.fleet_apps.views().next().is_some()
+                    && sid.is_none_or(|sid| self.session_app_count(sid) == 0)
+                {
+                    return self.pick_global_app(app, self.global_app.now_ms);
+                }
+                if let Some(sid) = sid {
+                    input.requests.push(Feature::SessionAppList(sid.into()));
+                }
+                return input;
+            }
+            "queue-edit" | "queue-send-all-now" => {
+                return sid.map_or(input, |sid| {
+                    super::queue::action(
+                        sid,
+                        if verb == "queue-edit" {
+                            crate::state::QueueMsg::SelectNewest
+                        } else {
+                            crate::state::QueueMsg::SendNow
+                        },
+                    )
+                });
+            }
             "close-tab" => {
                 input.messages.push(Message::ClosedSession);
                 None
@@ -753,10 +972,8 @@ impl Runtime {
                 }
                 None
             }
-            "focus-attachments" | "view-images" | "open-newest-image" => {
-                self.inspect(app);
-                None
-            }
+            "pick-file" => return self.pick_attachments(app),
+            "focus-attachments" | "view-images" | "open-newest-image" => return self.inspect(app),
             "toggle-zen-mode" => {
                 self.zen = !self.zen;
                 None
@@ -838,6 +1055,18 @@ impl Runtime {
                         .push(Feature::OpenStagedAttachment(row.clone()));
                 }
             }
+            Action::QueueSend { session, turn } => {
+                return super::queue::action(
+                    &session,
+                    crate::state::QueueMsg::ToggleDeliveryFor(turn),
+                );
+            }
+            Action::QueueSendAll { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SendNow);
+            }
+            Action::QueueEdit { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SelectNewest);
+            }
             Action::Model => input.command = Some("pick-model".into()),
             Action::Reasoning => input.command = Some("pick-reasoning".into()),
             Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),
@@ -875,8 +1104,6 @@ fn team_open(effects: Vec<agent_team::Effect>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    use vis_tui_wire::{events::Signal, model::Session};
 
     #[test]
     fn find_owns_emacs_keys_and_clears_on_abort() {
@@ -1002,6 +1229,39 @@ mod tests {
         );
         assert!(runtime.transcript["sid"].selection.is_none());
     }
+}
+
+#[cfg(test)]
+mod artifact_tests {
+    use super::*;
+    use crate::network::FeatureReply;
+    use serde_json::json;
+
+    #[test]
+    fn inspector_opens_the_selected_mcp_artifact_via_its_server_locator() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(
+            serde_json::from_value(json!({"id":"s", "status":"idle", "agent_name":"Vis", "turn_count":0, "live":false})).unwrap(),
+        ));
+        let mut runtime = Runtime::default();
+        assert!(
+            matches!(runtime.inspect(&app).requests.as_slice(), [Feature::SessionArtifacts(sid)] if sid == "s")
+        );
+        runtime.feature_reply(&app, FeatureReply::SessionArtifacts {
+            sid: "s".into(),
+            result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
+        }, 0);
+        assert!(
+            matches!(runtime.media_key(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
+        );
+    }
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+    use serde_json::json;
+    use vis_tui_wire::{events::Signal, model::Session};
 
     #[test]
     fn ready_team_gets_a_folded_dock_and_only_task_rows_count_for_stop_all() {

@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::Value;
 use vis_tui_text::{
-    ansi,
+    DIALOG, ansi,
     markdown::{Highlighter, Line, Options, justify_runs, layout},
 };
 use vis_tui_width::{ellipsize, truncate_columns};
@@ -118,7 +118,6 @@ pub(super) fn recents(value: &Value) -> Vec<Message> {
 }
 
 struct Syntax;
-
 impl Highlighter for Syntax {
     fn highlight<'a>(&self, source: &'a str, language: &str) -> Cow<'a, str> {
         vis_tui_syntax::highlight(source, language)
@@ -272,7 +271,7 @@ pub(super) fn paint(p: &mut Paint<'_>, plan: Plan<'_>) {
             let mut cursor = x;
             for run in line.runs {
                 let mut style = plain(
-                    if run.style.code || run.style.link || run.style.marker {
+                    if run.style.link || run.style.code {
                         p.color("dialog-hint-key")
                     } else if run.style.dim || run.style.quote {
                         hint
@@ -299,6 +298,30 @@ pub(super) fn paint(p: &mut Paint<'_>, plan: Plan<'_>) {
                     }
                 } else {
                     cursor = put_run(p, cursor, y, x + cols, &visible, query, (style, mark));
+                }
+                let text = ansi::strip_sgr(&run.text);
+                if text == run.text
+                    || (!query.is_empty()
+                        && text
+                            .to_ascii_lowercase()
+                            .contains(&query.to_ascii_lowercase()))
+                {
+                    cursor = put_run(p, cursor, y, x + cols, &text, query, (style, mark));
+                } else {
+                    let base = if run.style.code {
+                        vis_tui_text::Style::new("dialog-hint-key", "dialog-bg")
+                    } else {
+                        DIALOG
+                    };
+                    for token in ansi::styled_runs(&run.text, base, base) {
+                        let ink = p.color(token.style.fg);
+                        cursor = p.put(
+                            cursor,
+                            y,
+                            &truncate_columns(&token.text, (x + cols).saturating_sub(cursor)),
+                            style.fg(ink),
+                        );
+                    }
                 }
             }
             y += 1;

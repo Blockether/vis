@@ -277,6 +277,10 @@ pub enum Effect {
         first: String,
     },
     Copy(String),
+    ExportActivity {
+        id: String,
+        revision: Option<u64>,
+    },
     OpenLink {
         url: String,
         user: bool,
@@ -619,14 +623,27 @@ impl TranscriptState {
         self.read_in_flight = true;
         Some(Effect::ReadBefore { first })
     }
-    fn activity_copy(&self, node: &str) -> Option<String> {
+    fn activity_copy(&self, node: &str) -> Option<Effect> {
         let (position, form) = node.rsplit_once(':')?;
         let (bubble, iteration) = position.rsplit_once(':')?;
         let ordinal = |s: &str| s.parse::<usize>().ok()?.checked_sub(1);
         let entry = self.messages.iter().find(|msg| msg.id == bubble)?;
         let step = entry.iterations.get(ordinal(iteration)?)?;
         let form = list(step, "forms").get(ordinal(form)?)?;
-        Some(activity_copy::copy_text(list(&form["activity"], "rows")))
+        let activity = &form["activity"];
+        let history = &activity["history"];
+        Some(
+            if let Some(id) = history["id"].as_str().filter(|id| !id.is_empty()) {
+                Effect::ExportActivity {
+                    id: id.into(),
+                    revision: history["revision"].as_u64(),
+                }
+            } else {
+                Effect::Copy(clean_copied_text(&activity_copy::copy_text(list(
+                    activity, "rows",
+                ))))
+            },
+        )
     }
     fn find_move(&mut self, action: FindAction) {
         match action {
@@ -720,6 +737,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         TranscriptMsg::Clock(now_ms) => state.clock_ms = now_ms,
         TranscriptMsg::Settle => state.scroll.settle(),
         TranscriptMsg::SetAll(value) => {
+            state.scroll.park(bottom);
             state.folds.set_all(value);
             state.layout(None, true);
         }
@@ -769,8 +787,8 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             }
             Target::Copy(text) => effects.push(Effect::Copy(clean_copied_text(&text))),
             Target::CopyActivity(node) => {
-                if let Some(text) = state.activity_copy(&node) {
-                    effects.push(Effect::Copy(clean_copied_text(&text)));
+                if let Some(effect) = state.activity_copy(&node) {
+                    effects.push(effect);
                 }
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
@@ -843,27 +861,29 @@ fn render_view(
     }
     if state.find.active {
         let top = state.scroll.displayed(state.bottom());
-        let current = state
+        let active = state
             .find
             .matches
             .get(state.find.index)
-            .and_then(|(point, _)| state.lines.bubble_at(point.row))
-            .map(|(index, _)| index);
-        let accent = palette
-            .color("header-active-tab-accent")
-            .unwrap_or_default();
-        let ink = palette.color("dialog-bg").unwrap_or_default();
+            .and_then(|(point, _)| state.lines.bubble_at(point.row).map(|(bubble, _)| bubble));
         for (point, w) in &state.find.matches {
             if point.row < top || point.row - top >= usize::from(area.height) {
                 continue;
             }
-            let active = state.lines.bubble_at(point.row).map(|(index, _)| index) == current;
+            let current = state
+                .lines
+                .bubble_at(point.row)
+                .is_some_and(|(bubble, _)| active == Some(bubble));
             for c in point.col..point.col.saturating_add(*w) {
                 if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + point.row - top) as u16))
                 {
-                    if active {
-                        cell.fg = ink;
-                        cell.bg = accent;
+                    if current {
+                        if let Some(bg) = palette.color("header-active-tab-accent") {
+                            cell.bg = bg;
+                        }
+                        if let Some(fg) = palette.color("dialog-bg") {
+                            cell.fg = fg;
+                        }
                     } else {
                         cell.modifier.insert(Modifier::REVERSED);
                     }

@@ -7,6 +7,7 @@
             [com.blockether.vis.tui.background-popover :as background]
             [com.blockether.vis.tui.background-popover-test :as background-tests]
             [com.blockether.vis.tui.capture :as cap]
+            [com.blockether.vis.tui.clock :as clock]
             [com.blockether.vis.tui.golden.grid :as grid]
             [com.blockether.vis.tui.golden.gallery :as gallery]
             [com.blockether.vis.tui.keymap :as keymap]
@@ -17,8 +18,7 @@
             [com.blockether.vis.tui.theme :as theme]
             [com.blockether.vis.tui.time-axis :as axis]
             [com.blockether.vis.tui.toasts :as toasts]
-            [com.blockether.vis.tui.toasts-test :as toast-tests]
-            [com.blockether.vis.tui.util :as util])
+            [com.blockether.vis.tui.toasts-test :as toast-tests])
   (:import [com.googlecode.lanterna.input KeyStroke]))
 
 (def ^:private sid "golden-leader")
@@ -154,7 +154,7 @@
         saved @store]
     (try
       (reset! store {:entries [] :pages {} :session nil})
-      (with-redefs [util/now-ms (fn ^long [] (long @clock))
+      (with-redefs [clock/now-ms (fn ^long [] (long @clock))
                     notice/ensure-ticker! (constantly nil)]
         (let [pages (reduce (fn [pages {:keys [op at id sid notice]}]
                               (when at (reset! clock at))
