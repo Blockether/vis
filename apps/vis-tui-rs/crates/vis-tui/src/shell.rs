@@ -485,7 +485,7 @@ pub fn render(
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
-        if !sidebar.is_empty() || !panel.is_empty() {
+        if !layout.sidebar.is_empty() || !layout.panel.is_empty() {
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
     } else {
@@ -593,6 +593,7 @@ fn empty_prompt(buf: &mut Buffer, area: Rect, palette: &dyn Palette) -> Option<P
 mod tests {
     use super::*;
     use crossterm::event::{MouseButton, MouseEvent};
+    use ratatui::style::Style;
 
     fn press(state: &mut ShellState, ch: char, modifiers: KeyModifiers) -> Vec<Effect> {
         update(
@@ -616,6 +617,56 @@ mod tests {
         }
         update(&mut state, ShellMsg::Painted(FrameMeta::default()));
         assert_eq!(state.focus, Focus::Chat);
+    }
+
+    #[test]
+    fn panel_focus_fades_the_chat_once_at_each_width() {
+        struct Panel;
+        impl Features for Panel {
+            fn size(&self, slot: Slot, _: Rect) -> u16 {
+                if slot == Slot::Panel { 45 } else { 0 }
+            }
+            fn shows(&self, slot: Slot) -> bool {
+                slot == Slot::Panel
+            }
+            fn paint(
+                &mut self,
+                slot: Slot,
+                area: Rect,
+                buf: &mut Buffer,
+                _: &mut HitMap,
+                _: &dyn Palette,
+            ) -> Option<Position> {
+                if matches!(slot, Slot::Panel | Slot::Transcript) {
+                    fill(
+                        buf,
+                        area,
+                        "x",
+                        Style::default()
+                            .fg(Color::Rgb(200, 200, 200))
+                            .bg(Color::Rgb(0, 0, 0)),
+                    );
+                }
+                None
+            }
+        }
+        let state = ShellState {
+            focus: Focus::Panel,
+            ..ShellState::default()
+        };
+        let theme = vis_tui_theme::Theme::by_id("dark").unwrap();
+        for cols in [80, 120] {
+            let area = Rect::new(0, 0, cols, 24);
+            let mut buf = Buffer::empty(area);
+            let frame = render(area, &mut buf, &state, &Model::default(), &mut Panel, theme);
+            let transcript = frame.layout.area(Slot::Transcript);
+            let panel = frame.layout.area(Slot::Panel);
+            assert_eq!(
+                buf[(transcript.x, transcript.y)].fg,
+                Color::Rgb(110, 110, 110)
+            );
+            assert_eq!(buf[(panel.x, panel.y)].fg, Color::Rgb(200, 200, 200));
+        }
     }
 
     #[test]
