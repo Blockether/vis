@@ -1071,3 +1071,92 @@ fn a_rewind_during_bootstrap_discards_the_old_snapshot_and_repairs_again() {
         [json!({"session_id":"new","status":"completed"})]
     );
 }
+
+fn voice_message(app: &mut App, verb: &str) -> Update {
+    let action = app.voice_action(verb, "voice test").expect("voice command");
+    app.reduce(Message::Voice(action))
+}
+
+fn simulated_transcription(app: &mut App, before_finish: impl FnOnce(&mut App)) -> Update {
+    use crate::voice::{VoiceEffect, VoiceMsg};
+    let started = voice_message(app, "toggle-voice-recording");
+    let [VoiceEffect::StartCapture { id }] = started.voice.as_slice() else {
+        panic!("{:?}", started.voice);
+    };
+    app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
+        id: *id,
+        result: Ok(()),
+    }));
+    assert!(matches!(
+        voice_message(app, "toggle-voice-recording")
+            .voice
+            .as_slice(),
+        [VoiceEffect::FinishCapture {
+            transcribe: true,
+            ..
+        }]
+    ));
+    app.reduce(Message::Voice(VoiceMsg::CaptureStopped {
+        id: *id,
+        result: Ok(()),
+    }));
+    before_finish(app);
+    app.reduce(Message::Voice(VoiceMsg::Transcript {
+        id: *id,
+        result: Ok("spoken text".into()),
+    }))
+}
+
+#[test]
+fn voice_appends_only_to_its_original_tab_and_auto_submits_only_if_focused() {
+    let mut app = open();
+    draft(&mut app, "first line");
+    voice_message(&mut app, "toggle-voice-conversation");
+    let update = simulated_transcription(&mut app, |app| {
+        app.reduce(Message::Opened(row("other")));
+    });
+    assert!(update.effects.is_empty());
+    assert_eq!(session(&app).draft.text, "first line\nspoken text");
+    assert_eq!(app.active_session().unwrap().draft.text, "");
+    app.reduce(Message::Activate("s".into()));
+    let update = simulated_transcription(&mut app, |_| {});
+    assert!(
+        matches!(request(&update), SessionRequest::Submit { row, .. }
+        if row.draft.text == "first line\nspoken text\nspoken text")
+    );
+    assert!(session(&app).draft.text.is_empty());
+}
+
+#[test]
+fn live_voice_answer_is_spoken_once_and_snapshots_do_not_speak() {
+    use crate::voice::VoiceEffect;
+    let mut app = open();
+    assert!(
+        voice_message(&mut app, "toggle-voice-conversation")
+            .voice
+            .is_empty()
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.started", "seq":1, "turn_id":"live", "request":"question"}),
+        5,
+    );
+    let terminal = json!({"type":"turn.completed", "seq":2, "turn_id":"live", "content":[{"type":"prose","markdown":"hello\nthere"}]});
+    let update = push(&mut app, terminal.clone(), 10);
+    assert!(
+        matches!(update.voice.as_slice(), [VoiceEffect::Speak { text, owner, .. }]
+        if text == "hello there" && owner.session_id == "s")
+    );
+    assert!(push(&mut app, terminal, 12).voice.is_empty());
+    push(
+        &mut app,
+        json!({"type":"turn.started", "seq":3, "turn_id":"child", "request_kind":"council"}),
+        20,
+    );
+    let update = push(
+        &mut app,
+        json!({"type":"turn.completed", "seq":4, "turn_id":"child", "content":[{"type":"prose","markdown":"do not speak"}]}),
+        25,
+    );
+    assert!(update.voice.is_empty());
+}

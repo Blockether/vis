@@ -8,6 +8,7 @@ mod mirror;
 mod queue;
 mod session;
 mod turn;
+mod voice;
 
 pub use draft::{Draft, HISTORY_LIMIT, History};
 pub use mirror::{TaskState, TeamState, ViewMsg, ViewRecord, ViewsState};
@@ -17,6 +18,7 @@ pub use turn::{ActiveTurn, Turn, TurnStatus};
 
 pub use queue::request_body;
 
+use crate::voice::{VoiceEffect, VoiceMsg, VoiceState};
 use ingress::{Event, EventAction};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -66,6 +68,7 @@ pub enum Message {
         now_ms: u64,
     },
     Tick(u64),
+    Voice(VoiceMsg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +151,8 @@ pub enum TurnRead {
 pub struct Update {
     pub repaint: bool,
     pub effects: Vec<Effect>,
+    pub voice: Vec<VoiceEffect>,
+    voice_answers: Vec<(String, String)>,
 }
 
 pub struct App {
@@ -159,6 +164,8 @@ pub struct App {
     pub scheme: Scheme,
     pub theme_id: Option<String>,
     pub notices: VecDeque<Value>,
+    pub voice: VoiceState,
+    voice_submit_serial: u64,
     tabs: Vec<String>,
     models: BTreeMap<String, SessionState>,
     archived_groups: BTreeSet<String>,
@@ -176,6 +183,8 @@ impl App {
             scheme: Scheme::Light,
             theme_id,
             notices: VecDeque::new(),
+            voice: VoiceState::default(),
+            voice_submit_serial: 0,
             tabs: Vec::new(),
             models: BTreeMap::new(),
             archived_groups: BTreeSet::new(),
@@ -296,13 +305,16 @@ impl App {
                 }
             }
             Message::Tick(now_ms) => {
+                self.apply_voice(VoiceMsg::Tick(now_ms), &mut out);
                 for id in &self.tabs {
                     if let Some(s) = self.models.get_mut(id) {
                         s.tick(now_ms, &mut out);
                     }
                 }
             }
+            Message::Voice(message) => self.apply_voice(message, &mut out),
         }
+        self.speak_live_answers(&mut out);
         out
     }
 
@@ -372,6 +384,8 @@ impl App {
             let summary = Some(model.summary.clone());
             out.repaint |= self.opened != summary;
             self.opened = summary;
+            let workspace = voice::workspace(model);
+            self.apply_voice(VoiceMsg::SetActive(Some(workspace)), out);
             out.effects.push(Effect::MarkSessionRead(id.into()));
         }
     }
@@ -387,6 +401,17 @@ impl App {
     fn close(&mut self, id: &str, delete: bool, out: &mut Update) {
         if let Some(pos) = self.tabs.iter().position(|tab| tab == id) {
             self.tabs.remove(pos);
+            if let Some(model) = self.models.get(id) {
+                let workspace = voice::workspace(model);
+                self.apply_voice(VoiceMsg::CloseWorkspace(workspace), out);
+            }
+            if self
+                .voice
+                .picker()
+                .is_some_and(|picker| picker.session_id == id)
+            {
+                self.apply_voice(VoiceMsg::ClosePicker, out);
+            }
             if let Some(model) = self.models.get(id)
                 && model.active_turn.is_none()
                 && model.queue.rows.is_empty()

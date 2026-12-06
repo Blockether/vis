@@ -52,8 +52,9 @@ pub struct Input {
 }
 
 impl Runtime {
-    pub fn sync(&mut self, app: &App, now: u64) {
+    pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
         self.prompt.sync(app);
+        let mut messages = Vec::new();
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
                 model::wire_rows(&session.team.agents, &session.team.clocks);
@@ -65,13 +66,22 @@ impl Runtime {
                 std::iter::empty(),
             );
             // Do not store layout in the application reducer.
-            self.transcript.entry(session.id.clone()).or_default();
+            let state = self.transcript.entry(session.id.clone()).or_default();
+            for effect in state.sync(session) {
+                if matches!(effect, TranscriptEffect::ReadBefore { .. }) {
+                    messages.push(Message::Session {
+                        id: session.id.clone(),
+                        action: SessionMsg::ReadOlder,
+                    });
+                }
+            }
         } else {
             self.agents.clear();
             self.clocks.clear();
             self.background = Background::default();
         }
         agent_team::update(&mut self.team, AgentTeamMsg::Tick { now: now as i64 });
+        messages
     }
 
     pub fn chords(&self) -> Chords {

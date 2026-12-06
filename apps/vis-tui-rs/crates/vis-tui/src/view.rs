@@ -7,13 +7,14 @@ use crate::{
     shell::{
         self, Features, FrameMeta, Model, ShellState,
         footer::Footer,
-        header::Header,
+        header::{ChannelStatus, Header},
         hit::{Action, HitMap},
         layout::Slot,
         runtime::Runtime,
     },
     state::App,
     transcript::{self, TranscriptMsg},
+    voice::Level,
 };
 use ratatui::{
     Frame,
@@ -216,6 +217,23 @@ pub fn draw(
                 text: b.text.clone(),
                 parent_id: b.parent_id.clone(),
             }),
+            channel_status: app
+                .voice
+                .notification()
+                .or_else(|| app.voice.status())
+                .map(|status| ChannelStatus {
+                    text: status.text.clone(),
+                    level: match status.level {
+                        Level::Info => "info",
+                        Level::Warn => "warn",
+                        Level::Error => "error",
+                        Level::Success => "success",
+                    }
+                    .into(),
+                    ..ChannelStatus::default()
+                })
+                .into_iter()
+                .collect(),
             ..Header::default()
         },
         footer: Footer {
@@ -229,7 +247,7 @@ pub fn draw(
         now_ms,
         ..Model::default()
     };
-    let geometry = shell::render(
+    let mut geometry = shell::render(
         frame.area(),
         frame.buffer_mut(),
         host,
@@ -243,6 +261,7 @@ pub fn draw(
         },
         theme,
     );
+    geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
     let body = geometry.layout.area(Slot::Transcript);
     if (host.session_picker || app.opened.is_none()) && !runtime.dialogs.is_active() {
         navigator::draw(frame, body, app);
@@ -275,5 +294,84 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let row: String = (0..60).map(|x| buffer[(x, 4)].symbol()).collect();
         assert!(row.starts_with("Connecting to the gateway"));
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use crate::{state::Message, voice};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
+    use vis_tui_wire::model::Session;
+
+    #[test]
+    fn voice_picker_owns_the_screen_until_its_cancel_key() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(Session {
+            id: "dialog-test".into(),
+            channel: Some("tui".into()),
+            title: Some("Voice Session".into()),
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            modified_at: None,
+            runtime_id: None,
+        }));
+        let mut runtime = Runtime::default();
+        runtime.sync(&app, 0);
+        for (symbol, mods) in [('x', KeyModifiers::CONTROL), ('a', KeyModifiers::NONE)] {
+            let key = Event::Key(KeyEvent::new(KeyCode::Char(symbol), mods));
+            assert!(runtime.prompt.input(key, 0).action.is_none());
+        }
+        let key = Event::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+        assert_eq!(
+            runtime.prompt.input(key, 0).action,
+            Some(crate::composer::keymap::Action::Verb(
+                "play-recording".into()
+            ))
+        );
+        let rows = [
+            json!({"id":"m1", "source":"user", "media_type":"audio/wav", "filename":"memo.wav"}),
+            json!({"id":"m2", "source":"user", "media_type":"audio/wav", "filename":"answer.wav"}),
+        ];
+        app.reduce(Message::Voice(voice::VoiceMsg::PlayRecordings {
+            session_id: "dialog-test".into(),
+            oldest_first: voice::recordings::recording_descriptors(Some("turn"), &rows).collect(),
+            binding: "C-x a p".into(),
+        }));
+        let host = ShellState::default();
+        let mut terminal = Terminal::new(TestBackend::new(92, 20)).unwrap();
+        dialogs::update(
+            &mut runtime.dialogs,
+            dialogs::DialogsMsg::Resize(Rect::new(0, 0, 92, 20)),
+        );
+        assert!(voice::sync_recording_modal(
+            &mut runtime.dialogs,
+            app.voice.picker()
+        ));
+        let mut paint = None;
+        terminal
+            .draw(|frame| {
+                paint = draw(frame, &app, &host, &mut runtime, 0).dialog;
+            })
+            .unwrap();
+        assert!(paint.is_some());
+        let buffer = terminal.backend().buffer();
+        assert!((0..20).any(|y| {
+            let row: String = (0..92).map(|x| buffer[(x, y)].symbol()).collect();
+            row.contains("Recordings")
+        }));
+        let key = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        let messages =
+            voice::recording_input(&mut runtime.dialogs, paint, &key, String::new).unwrap();
+        assert_eq!(messages.len(), 1);
+        for message in messages {
+            app.reduce(Message::Voice(message));
+        }
+        assert!(!runtime.dialogs.is_active());
+        assert!(app.voice.picker().is_none());
     }
 }

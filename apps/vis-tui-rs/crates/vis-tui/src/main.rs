@@ -195,7 +195,16 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                             Some(Message::Scheme(new.scheme()))
                         } else { None }
                     }
-                    Some(terminal::InputEvent::Terminal(event)) => {
+                    Some(terminal::InputEvent::Terminal(event)) => if let Some(picks) = voice::recording_input(
+                        &mut runtime.dialogs,
+                        host.frame.dialog,
+                        &event,
+                        || runtime.prompt.editor.keymap().chord("play-recording").unwrap_or_default(),
+                    ) {
+                        inputs.extend(picks.into_iter().map(Message::Voice));
+                        repaint = true;
+                        None
+                    } else {
                         let effects = shell::update(&mut host, ShellMsg::Input(event));
                         let mut message = None;
                         for effect in effects {
@@ -248,6 +257,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         _ => unreachable!(),
                                     };
                                     if let Some(verb) = change.command.take() {
+                                        let binding = runtime.prompt.editor.keymap().chord(&verb).unwrap_or_default();
+                                        if let Some(message) = app.voice_action(&verb, &binding) {
+                                            inputs.push(Message::Voice(message));
+                                        }
                                         let outcome = runtime.command(&app, &mut host, &verb);
                                         inputs.extend(outcome.messages);
                                         change.open = change.open.or(outcome.open);
@@ -277,8 +290,18 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 for effect in update.effects {
                     if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
                 }
+                for effect in update.voice {
+                    if requests.send(network::Request::Voice(effect)).await.is_err() { break; }
+                }
             }
-            runtime.sync(&app, clock_ms());
+            repaint |= voice::sync_recording_modal(&mut runtime.dialogs, app.voice.picker());
+            for message in runtime.sync(&app, clock_ms()) {
+                let update = app.reduce(message);
+                repaint |= update.repaint;
+                for effect in update.effects {
+                    if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
+                }
+            }
             if sync_theme || old_theme != app.theme().name {
                 terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
             }
