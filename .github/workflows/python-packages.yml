@@ -227,7 +227,8 @@ jobs:
     needs: [interpreters, distribution]
     name: real SDK engine / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || 20 }}
+    # A slow hosted runner needs about 24 minutes for the engine tests.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:
