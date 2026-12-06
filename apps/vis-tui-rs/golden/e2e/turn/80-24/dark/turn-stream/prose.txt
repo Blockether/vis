@@ -7,13 +7,13 @@
   │ Show the sample result                                                    │
                                                                               │
                                                                               │
-  Vis                                               06/12/2026, 02:15:41 / T1 │
+  Vis                                               06/12/2026, 03:19:59 / T1 │
                                                                               │
   The sample adds two and two.                                                │
                                                                               │
   ▸ THINKING                                                                  │
                                                                               │
-  ⠸  Vis is thinking (iter 1)...  3.5s                                        │
+  ⠸  Vis is thinking (iter 1)...  3.4s                                        │
                                                                               │
                                                                               █
   C-g / Esc cancel
