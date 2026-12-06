@@ -17,22 +17,29 @@ resize 80 24
 wait-idle 350
 snap team-open-80
 resize 120 40
-wait-idle 350
+# Wait for the wide team frame before the modal saves its background.
+wait-text "Find the missing fi…" 15000
 keys C-x b b
 wait-text "Background · 2" 15000
-wait-idle 500
+sleep 500
+wait-text "Enter output  ·  Esc hide" 15000
 snap team-background-120
 resize 80 24
-wait-idle 350
+sleep 500
+wait-text "Enter output  ·  Esc hide" 15000
 snap team-background-80
 resize 120 40
-wait-idle 350
+wait-text "Find the missing fi…" 15000
+sleep 500
+wait-text "Enter output  ·  Esc hide" 15000
 keys C-x b s
 wait-text "Stop 2 tasks" 15000
-wait-idle 500
+sleep 500
+wait-text "Enter yes" 15000
 snap team-stop-all-120
 resize 80 24
-wait-idle 350
+sleep 500
+wait-text "Stop 2 tasks" 15000
 snap team-stop-all-80
 resize 120 40
 wait-idle 350
