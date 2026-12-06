@@ -1,0 +1,1 @@
+{"events":[{"iteration":1,"form_index":0,"code":"await bash(\"ls\")","type":"block.started","display_code":"ls","display_language":"bash"},{"iteration":1,"form_index":0,"code":"await bash(\"ls\")","type":"block.output","stdout":"ok"}],"row":null}

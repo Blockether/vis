@@ -3,6 +3,7 @@
 mod client;
 pub mod composer;
 pub mod events;
+mod session_state;
 pub mod target;
 
 pub mod model {

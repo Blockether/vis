@@ -1,0 +1,202 @@
+//! Requests for session state, queue and turn repair.
+
+use crate::{
+    Client, Error,
+    client::{READ_WAIT, encoded},
+    model::{Session, SessionList},
+};
+use reqwest::Method;
+use serde_json::Value;
+
+fn path(session: &str, suffix: &str) -> String {
+    format!("/v1/sessions/{}{suffix}", encoded(session))
+}
+fn turn_path(session: &str, turn: &str) -> String {
+    path(session, &format!("/turns/{}", encoded(turn)))
+}
+
+impl Client {
+    pub async fn session_detail(&self, id: &str) -> Result<(Session, Value), Error> {
+        let data: Value = self
+            .json(
+                self.request(Method::GET, &path(id, ""))
+                    .query(&[("include", "resume")]),
+                READ_WAIT,
+            )
+            .await?;
+        let summary = serde_json::from_value(data.clone()).map_err(|_| Error::Decode)?;
+        Ok((summary, data))
+    }
+
+    pub async fn state_recent_sessions(&self) -> Result<SessionList, Error> {
+        let req = self
+            .request(Method::GET, "/v1/sessions/actions/search")
+            .query(&[("q", ""), ("limit", "50")]);
+        self.json(req, READ_WAIT).await
+    }
+
+    pub async fn state_transcript(
+        &self,
+        id: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, Error> {
+        let mut req = self
+            .request(Method::GET, &path(id, "/transcript"))
+            .query(&[("limit", limit)])
+            .query(&[("attachments", "descriptors")]);
+        if offset != 0 {
+            req = req.query(&[("offset", offset)]);
+        }
+        self.json(req, READ_WAIT).await
+    }
+
+    pub async fn state_queued_turns(&self, id: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, &path(id, "/turns"))
+            .query(&[("status", "queued")]);
+        self.json(req, READ_WAIT).await
+    }
+
+    pub async fn state_ready(&self, id: &str) -> Result<Value, Error> {
+        let data: Value = self
+            .json(
+                self.request(Method::GET, &path(id, "/events-since"))
+                    .query(&[("snapshot", true)]),
+                READ_WAIT,
+            )
+            .await?;
+        Ok(data["events"][0].clone())
+    }
+
+    pub async fn state_views(&self, id: &str, input: bool) -> Result<Value, Error> {
+        let (suffix, field) = if input {
+            ("/views/input", "requests")
+        } else {
+            ("/views/live", "views")
+        };
+        let mut req = self.request(Method::GET, &path(id, suffix));
+        if !input {
+            req = req.query(&[("summary", true)]);
+        }
+        let data: Value = self.json(req, READ_WAIT).await?;
+        Ok(data[field].clone())
+    }
+
+    pub async fn state_view(&self, id: &str, view: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(
+                Method::GET,
+                &path(id, &format!("/views/live/{}", encoded(view))),
+            ),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_turn(&self, id: &str, turn: &str) -> Result<Value, Error> {
+        self.json(self.request(Method::GET, &turn_path(id, turn)), READ_WAIT)
+            .await
+    }
+
+    pub async fn state_trace(&self, id: &str, turn: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(Method::GET, &format!("{}/trace", turn_path(id, turn))),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_submit(&self, id: &str, body: &Value) -> Result<Value, Error> {
+        self.json(
+            self.request(Method::POST, &path(id, "/turns")).json(body),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_cancel(&self, id: &str, turn: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(Method::POST, &format!("{}/cancel", turn_path(id, turn))),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_queue_delete(&self, id: &str, turn: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(Method::DELETE, &turn_path(id, turn)),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_queue_edit(
+        &self,
+        id: &str,
+        turn: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.json(
+            self.request(Method::PATCH, &turn_path(id, turn)).json(body),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_queue_send_now(&self, id: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(Method::POST, &path(id, "/queue/send-now")),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_attachment_words(&self, id: &str, turn: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, &format!("{}/attachments", turn_path(id, turn)))
+            .query(&[("transcription_only", true)]);
+        self.json(req, READ_WAIT).await
+    }
+
+    pub async fn state_provider_limits(&self, id: &str, provider: &str) -> Result<Value, Error> {
+        let req = self
+            .request(
+                Method::GET,
+                &format!("/v1/providers/{}/limits", encoded(provider)),
+            )
+            .query(&[("context_session_id", id)]);
+        self.json(req, READ_WAIT).await
+    }
+
+    pub async fn state_session_model(&self, id: &str) -> Result<Value, Error> {
+        self.json(self.request(Method::GET, &path(id, "/model")), READ_WAIT)
+            .await
+    }
+
+    pub async fn state_slashes(&self, id: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, &path(id, "/slashes"))
+            .query(&[("channel", "tui")]);
+        self.json(req, READ_WAIT).await
+    }
+
+    pub async fn state_mark_session_read(&self, id: &str) -> Result<(), Error> {
+        self.send(
+            self.request(Method::PUT, &path(id, "/read"))
+                .json(&serde_json::json!({}))
+                .timeout(READ_WAIT),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn state_release_session(&self, id: &str) -> Result<(), Error> {
+        self.send(
+            self.request(Method::POST, &path(id, "/release"))
+                .timeout(READ_WAIT),
+        )
+        .await?;
+        Ok(())
+    }
+}
