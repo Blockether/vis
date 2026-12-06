@@ -111,8 +111,9 @@ impl Runtime {
             self.background = Background::default();
         }
         self.sync_layers(app, now);
-        // The reference leaves the completed alias visible until its dialog closes.
-        if self.dialogs.top().is_none()
+        // The reference leaves a completed alias visible behind a modal dialog.
+        // Help is a screen toggle, so it clears the alias as soon as it opens.
+        if self.dialogs.top().is_none_or(|modal| modal.id == "help")
             && !self.palette.waiting()
             && let Some(id) = self.local_command_session.take()
         {

@@ -118,14 +118,14 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | `toggle-thinking-summary` | `dialogs.clj:9788` | MISSING: no matching shell action | MISSING: `/toggle-thinking-summary` local route |
 | `toggle-all-details` | `dialogs.clj:9793` | DONE: `keys-palette-conversation/palette-fold` | DONE: `keys-palette-conversation/slash-fold` |
 | `toggle-detail-labels` | `dialogs.clj:9797` | MISSING: no matching shell action | MISSING: `/toggle-detail-labels` local route |
-| `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | PARTIAL: `/settings` routes locally; no matching PTY proof |
+| `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | DONE: `keys-palette-aliases/slash-settings` |
 | `session-settings` | `dialogs.clj:9802` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/session-settings` routes locally; no matching PTY proof |
 | `group-settings` | `dialogs.clj:9806` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/group-settings` routes locally; no matching PTY proof |
 | `project-settings` | `dialogs.clj:9810` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/project-settings` routes locally; no matching PTY proof |
 | `providers` | `dialogs.clj:9814` | `shell/runtime.rs::command` → settings | PARTIAL: `/providers` routes locally; no matching PTY proof |
 | `mcp` | `dialogs.clj:9818` | `shell/runtime.rs::command` → settings with MCP focus | PARTIAL: `/mcp` routes locally; no matching PTY proof |
 | `automations` | `dialogs.clj:9819` | MISSING: no matching shell action | MISSING: `/automations` local route |
-| `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | PARTIAL: `/toggle-help` routes locally; no matching PTY proof |
+| `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | DONE: `keys-palette-aliases/slash-help` |
 | `agent-team` | `screen.clj:1603` | PARTIAL: opens the timeline rather than the team inspector | Not a local alias |
 | `agent-parent` | `screen.clj:1609` | `agent_team/model.rs::breadcrumb` | Not a local alias |
 
