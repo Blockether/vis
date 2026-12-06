@@ -50,6 +50,15 @@ pub enum Feature {
         label: String,
     },
     CreateSession,
+    CreateScopedSession(navigator::session::Create),
+    PickSidebarProject {
+        project: String,
+        root: String,
+    },
+    CreateGroupAndMove {
+        mutation: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     SelectModel(String, Option<settings::provider::ModelPick>),
     Activity {
         sid: String,
@@ -99,6 +108,11 @@ pub enum FeatureReply {
         result: Result<Value, String>,
     },
     Created(Result<Value, Error>),
+    SidebarProject {
+        project: String,
+        root: String,
+        result: Result<Option<String>, String>,
+    },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
     Activity {
@@ -163,6 +177,21 @@ impl Feature {
                     .await
                     .map_err(error);
                 FeatureReply::Keybinding { sid, label, result }
+            }
+            Self::CreateScopedSession(options) => FeatureReply::Created(options.run(client).await),
+            Self::PickSidebarProject { project, root } => {
+                let result = navigator::session::pick_project(client, &project)
+                    .await
+                    .map_err(error);
+                FeatureReply::SidebarProject {
+                    project,
+                    root,
+                    result,
+                }
+            }
+            Self::CreateGroupAndMove { mutation, sessions } => {
+                let result = navigator::session::create_and_move(client, &mutation, sessions).await;
+                FeatureReply::Mutated(mutation, result.map_err(error))
             }
             Self::CreateSession => {
                 let request = serde_json::from_value(
@@ -340,7 +369,7 @@ async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message
     messages.send(message).await.is_ok()
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

@@ -304,6 +304,14 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
+        self.create_session_with_options(body).await
+    }
+
+    /// Send launch options supported by the session creation route.
+    pub async fn create_session_with_options(
+        &self,
+        body: &impl serde::Serialize,
+    ) -> Result<SessionCreated, Error> {
         let req = self
             .request(Method::POST, "/v1/sessions?include=resume")
             .json(body);
