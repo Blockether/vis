@@ -3,7 +3,7 @@ use serde_json::Value;
 use vis_tui_text::{Style, ellipsize, width, word_wrap};
 
 use super::{
-    Bubble, Disclosure, Role, Target, activity,
+    Bubble, Disclosure, Role, Target, activity, artifact,
     model::{duration, error_message, error_text, language, list, nonblank, source, text},
     paint::{BUTTON, CODE, PAPER, Row, bold, ink},
     prose::{self, LayoutKind},
@@ -92,6 +92,7 @@ pub(super) fn layout(
             );
         }
     }
+    let header_ink = header.runs.last().map(|(_, run)| run.style.fg);
     rows.push(header);
     if user {
         user_body(&mut rows, bubble, cols, role_ink, queued, folds);
@@ -116,6 +117,12 @@ pub(super) fn layout(
         }
     } else {
         assistant_body(&mut rows, bubble, cols, folds, answer_band, cancelled);
+        for row in rows
+            .iter_mut()
+            .filter(|row| row.activity_ink_carry.is_some())
+        {
+            row.activity_ink_carry = header_ink;
+        }
     }
     if !user && !cancelled && !bubble.meta.is_empty() {
         rows.push(Row::new());
@@ -216,6 +223,9 @@ fn user_body(
     rows.push(pad.clone());
     for row in &mut body {
         if !queued {
+            if row.source_width.is_some() {
+                row.push(1, " ", ink(surface, role));
+            }
             if let Some((x, w, style)) = row.fill.as_mut()
                 && style.bg == surface.bg
             {
@@ -426,11 +436,13 @@ fn assistant_body(
     }
     if has_trace {
         // Lanterna changes only the background on an empty answer pad.
-        let inherited = rows
+        let (inherited, fill_width) = rows
             .last()
-            .and_then(|row| row.fill.map(|(_, _, s)| s.fg))
-            .unwrap_or(CODE.fg);
-        rows.push(Row::band(cols, ink(vis_tui_text::ANSWER, inherited)));
+            .and_then(|row| row.fill)
+            .map_or((CODE.fg, cols), |(_, n, s)| {
+                (s.fg, if s.fg == "turn-separator-fg" { n } else { cols })
+            });
+        rows.push(Row::band(fill_width, ink(vis_tui_text::ANSWER, inherited)));
     }
     if !bubble.text.trim().is_empty() {
         // The reference leaves three more cells beside traced answers.
@@ -651,6 +663,7 @@ fn iteration(
         && !digest_thinking
         && list(step, "errors").is_empty()
     {
+        artifact::files(rows, bubble, step, index, cols, folds);
         return;
     }
     let id = format!("{}:{}:digest", bubble.id, index + 1);
@@ -725,6 +738,7 @@ fn iteration(
     digest.hit(0, cols, Target::Toggle(id.clone()));
     rows.push(digest);
     if !open {
+        artifact::files(rows, bubble, step, index, cols, folds);
         return;
     }
     if !thinking.is_empty() {
@@ -763,6 +777,7 @@ fn iteration(
     for error in list(step, "errors") {
         trace_error(rows, error, 1, cols);
     }
+    artifact::files(rows, bubble, step, index, cols, folds);
 }
 
 fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure, node: &str) {
@@ -879,6 +894,16 @@ fn result_band(
     }
     let mut row = Row::band(cols, style);
     let at = row.push(2, label, bold(style));
+    let at = if !open {
+        let hidden = lines.iter().filter(|line| !line.trim().is_empty()).count();
+        if hidden > 0 {
+            row.push(at, format!("  +{hidden} more"), style)
+        } else {
+            at
+        }
+    } else {
+        at
+    };
     row.push(at, if open { " ▾" } else { " ▸" }, style);
     row.hit(2, cols.saturating_sub(4), Target::Toggle(key));
     rows.push(row);

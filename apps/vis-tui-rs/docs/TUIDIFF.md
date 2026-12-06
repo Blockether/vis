@@ -152,6 +152,20 @@ new protocol or canonical workspace path. The checked-in worlds use
 default workspace. `TUIDIFF_WORKSPACE` can select a different path for
 a new recording and its replay.
 
+The `palette-saved-fork` world uses the `sessions` fixture and
+`keys-palette-saved-fork.tuid`. It records the fork mutation and the new
+session reads. Replace the fixture database path in `/healthz` and the
+`status` of `/v1/clients` with `/tmp/tuidiff-fixture/state.sqlite` before
+check-in. The clients do not use that path. `TUIDIFF_WORLD` selects a record
+without replacing `session.json`.
+
+The `extensions` world uses the `keybindings` fixture and
+`keys-extensions.tuid`. It records the binding catalog and the run result.
+If the release reply from `/v1/clients/:id` reports a database path, replace
+it in the same way. To compare the open notice gap, run
+`bash e2e/check-keys.sh extensions`. The comparison fails until the notice
+matches the reference.
+
 Use a new client state folder, the recorded gateway and `TZ=UTC` for every
 run. Session IDs, timestamps and elapsed times in the finished transcript come
 from the world. The scripts wait for visible markers before capture and let

@@ -745,14 +745,15 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         [Effect::ReadActivity {
             id: id.into(),
             after: 1,
-            revision: Some(4)
+            revision: Some(4),
+            query: None,
         }]
     );
     assert!(update(&mut state, activate(next_target.clone())).is_empty());
-    state.fail_activity_page(id, 1, Some(4));
+    state.fail_activity_page(id, 1, Some(4), None);
     assert_eq!(update(&mut state, activate(next_target)).len(), 1);
-    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1])));
-    assert!(state.apply_activity_page(&next));
+    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1]), None));
+    assert!(state.apply_activity_page(&next, None));
     update(&mut state, replace(bubble.clone()));
     assert_eq!(
         state.messages()[0].iterations[0]["forms"][0]["activity"],
@@ -782,7 +783,7 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         state.messages()[0].iterations[0]["forms"][0]["activity"],
         newer
     );
-    assert!(!state.apply_activity_page(&next));
+    assert!(!state.apply_activity_page(&next, None));
 }
 
 #[test]
@@ -864,4 +865,32 @@ fn image_fences_paint_file_cards_in_text_terminals() {
     assert!(rows[1].text().ends_with("Open  │"));
     assert!(matches!(&rows[1].hits[..], [(_, _, Target::Path(name))] if name == "/tmp/sample.png"));
     assert!(!rows.iter().any(|row| row.text().contains("/tmp/")));
+}
+
+#[test]
+fn only_an_admitted_picture_path_uses_the_picture_opener() {
+    use super::{Effect, Target, saved_picture::Picture};
+
+    let mut state = TranscriptState::default();
+    let admitted = std::path::PathBuf::from("/cache/known/picture.png");
+    state.picture_pending = Some("known".into());
+    assert!(state.save_picture(
+        "known".into(),
+        Some(Picture {
+            path: admitted.clone(),
+            mime: "image/png".into(),
+            dimensions: None,
+            bytes: 72,
+        }),
+    ));
+    let click = |p: &str| TranscriptMsg::Activate(Target::Path(p.into()));
+    assert_eq!(
+        update(&mut state, click(admitted.to_str().unwrap())),
+        vec![Effect::OpenSavedPicture(admitted)],
+    );
+    let other = "/cache/other/picture.png";
+    assert_eq!(
+        update(&mut state, click(other)),
+        vec![Effect::OpenPath(other.into())],
+    );
 }

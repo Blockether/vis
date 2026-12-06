@@ -119,6 +119,10 @@ pub struct QueueState {
 }
 
 impl QueueState {
+    pub fn can_undo(&self, now: u64) -> bool {
+        self.undo.as_ref().is_some_and(|(until, _, _)| now < *until)
+    }
+
     pub fn selected_keys(&self) -> &BTreeSet<String> {
         &self.selected
     }
@@ -569,6 +573,21 @@ impl QueueState {
                         delivery: row.delivery,
                     }];
                 }
+            }
+            QueueMsg::SetFocusedDelivery(delivery) => {
+                let mut commands = Vec::new();
+                for index in self.focused_indices() {
+                    let row = &mut self.rows[index];
+                    if row.markable() && row.delivery != delivery {
+                        row.delivery = delivery;
+                        commands.push(QueueCommand::Deliver {
+                            turn_id: row.turn_id.clone().unwrap(),
+                            delivery,
+                        });
+                    }
+                }
+                self.selected.clear();
+                return commands;
             }
             QueueMsg::SendNow => {
                 if self

@@ -3,6 +3,7 @@
 mod activity;
 mod activity_copy;
 mod activity_pages;
+mod artifact;
 mod bubble;
 mod document;
 mod find;
@@ -14,6 +15,8 @@ pub mod rich;
 mod scroll;
 mod selection;
 mod status;
+
+use crate::media::saved_picture;
 
 pub use find::{Find, render_bar, render_latest};
 pub use scroll::Scroll;
@@ -205,6 +208,9 @@ pub enum Target {
         title: Arc<str>,
         csv: Arc<str>,
     },
+    Artifact(Value),
+    ActivitySearch(String),
+    ClearActivitySearch(String),
     ActivityPage {
         id: String,
         after: u64,
@@ -260,6 +266,10 @@ pub enum TranscriptMsg {
     Clock(u64),
     Settle,
     Activate(Target),
+    SearchActivity {
+        id: String,
+        query: String,
+    },
     SetAll(bool),
     OpenFind,
     FindQuery(String),
@@ -290,10 +300,12 @@ pub enum Effect {
         title: Arc<str>,
         csv: Arc<str>,
     },
+    OpenSavedPicture(std::path::PathBuf),
     ReadActivity {
         id: String,
         after: u64,
         revision: Option<u64>,
+        query: Option<String>,
     },
     Fork {
         session: String,
@@ -307,6 +319,8 @@ pub struct TranscriptState {
     lines: Document,
     session: Option<(String, u64)>,
     pages: activity_pages::ActivityWindows,
+    saved_pictures: BTreeMap<String, Option<saved_picture::Picture>>,
+    picture_pending: Option<String>,
     pub time_offset: Option<time::UtcOffset>,
     pub show_thinking: bool,
     reading_older: bool,
@@ -376,6 +390,51 @@ impl TranscriptState {
     pub fn messages(&self) -> &[Bubble] {
         &self.messages
     }
+    pub fn next_visible_picture(
+        &mut self,
+        session: &SessionState,
+    ) -> Option<saved_picture::Request> {
+        if self.rows == 0 || self.picture_pending.is_some() {
+            return None;
+        }
+        let top = self.scroll.displayed(self.bottom());
+        let (first, _) = self.lines.bubble_at(top)?;
+        let (last, _) = self.lines.bubble_at(top + self.rows - 1)?;
+        let mut requests = self
+            .messages
+            .get(first..=last)?
+            .iter()
+            .rev()
+            .filter_map(|bubble| {
+                let id = bubble.id.strip_suffix(":user")?;
+                session
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id.as_deref() == Some(id))
+                    .map(|turn| (id, &turn.attachments))
+            })
+            .flat_map(|(id, rows)| {
+                rows.iter()
+                    .filter_map(move |row| saved_picture::Request::from_row(&session.id, id, row))
+            });
+        let request = requests.find(|request| !self.saved_pictures.contains_key(&request.id))?;
+        self.picture_pending = Some(request.id.clone());
+        Some(request)
+    }
+
+    pub fn save_picture(&mut self, id: String, picture: Option<saved_picture::Picture>) -> bool {
+        if self.picture_pending.as_deref() != Some(&id) {
+            return false;
+        }
+        self.picture_pending = None;
+        self.saved_pictures.insert(id, picture);
+        true
+    }
+
+    pub(crate) fn saved_picture(&self, id: &str) -> Option<&saved_picture::Picture> {
+        self.saved_pictures.get(id)?.as_ref()
+    }
+
     pub fn line_count(&self) -> usize {
         self.lines.len()
     }
@@ -556,7 +615,9 @@ impl TranscriptState {
             session,
             self.time_offset.unwrap_or(time::UtcOffset::UTC),
             self.show_thinking,
+            &self.saved_pictures,
         );
+        let mut effects = self.pages.walk(&mut bubbles);
         self.pages.overlay(&mut bubbles);
         self.live_body.apply(
             self.clock_ms,
@@ -589,21 +650,56 @@ impl TranscriptState {
         if !self.has_older {
             self.scroll.no_older();
         }
-        self.older().into_iter().collect()
+        effects.extend(self.older());
+        effects
     }
-    /// Apply the requested explicit Activity window and keep the transcript anchor.
-    pub fn apply_activity_page(&mut self, page: &Value) -> bool {
+
+    pub fn continue_activity_walk(&mut self, id: &str, page: &Value) -> Option<Effect> {
+        self.pages.continue_walk(id, page)
+    }
+
+    /// Apply a completed read and keep the transcript anchor.
+    pub fn apply_activity_page(&mut self, page: &Value, query: Option<&str>) -> bool {
         let mut bubbles = self.messages.clone();
-        if !self.pages.replace(page, &mut bubbles) {
+        if !self.pages.replace(page, query, &mut bubbles) {
             return false;
         }
+        self.pages.mark(&mut bubbles);
         self.layout(Some(bubbles), true);
         true
     }
 
     /// Let the same visible page control retry if its read failed.
-    pub fn fail_activity_page(&mut self, id: &str, after: u64, revision: Option<u64>) {
-        self.pages.fail(id, after, revision);
+    pub fn fail_activity_page(
+        &mut self,
+        id: &str,
+        after: u64,
+        revision: Option<u64>,
+        query: Option<&str>,
+    ) -> bool {
+        self.pages.fail(id, after, revision, query)
+    }
+
+    fn read_activity(
+        &mut self,
+        id: String,
+        after: u64,
+        revision: Option<u64>,
+        query: Option<String>,
+    ) -> Option<Effect> {
+        if query.is_none()
+            && let Some(retry) = self.pages.retry(&id, after)
+        {
+            return Some(retry);
+        }
+        self.pages
+            .request(&id, after, revision, query.clone())
+            .then_some(Effect::ReadActivity {
+                id,
+                after,
+                revision,
+                query,
+            })
     }
 
     fn apply_prepend(&mut self, delta: usize) {
@@ -778,6 +874,13 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             state.selection = None;
             state.line_selection = None;
         }
+        TranscriptMsg::ClearSelection => state.selection = None,
+        TranscriptMsg::SearchActivity { id, query } => {
+            let query = query.trim();
+            if !query.is_empty() {
+                effects.extend(state.read_activity(id, 0, None, Some(query.into())));
+            }
+        }
         TranscriptMsg::Activate(target) => match target {
             Target::Toggle(key) => {
                 state.scroll.park(bottom);
@@ -792,20 +895,32 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 }
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
-            Target::Path(path) => effects.push(Effect::OpenPath(path)),
+            Target::Path(path) => {
+                // A downloaded picture is outside the workspace. Only its admitted path
+                // may use the picture opener. Other transcript paths keep the workspace check.
+                let requested = std::path::Path::new(&path);
+                let saved = state
+                    .saved_pictures
+                    .values()
+                    .flatten()
+                    .find(|p| p.path == requested);
+                effects.push(match saved {
+                    Some(picture) => Effect::OpenSavedPicture(picture.path.clone()),
+                    None => Effect::OpenPath(path),
+                });
+            }
+            Target::ActivitySearch(_) | Target::Artifact(_) => {}
+            Target::ClearActivitySearch(id) => {
+                effects.extend(state.read_activity(id, 0, None, None))
+            }
             Target::Table { title, csv } => effects.push(Effect::OpenTable { title, csv }),
             Target::ActivityPage {
                 id,
                 after,
                 revision,
             } => {
-                if state.pages.request(&id, after, revision) {
-                    effects.push(Effect::ReadActivity {
-                        id,
-                        after,
-                        revision,
-                    });
-                }
+                let query = state.pages.query(&id);
+                effects.extend(state.read_activity(id, after, revision, query));
             }
             Target::Fork { session, turn } => effects.push(Effect::Fork { session, turn }),
             Target::Find(action) => state.find_move(action),
@@ -849,7 +964,13 @@ fn render_view(
         painter.fill(usize::from(area.x), y + row, usize::from(area.width), PAPER);
     }
     for (screen, (doc, row)) in visible(state).enumerate() {
-        Painter::new(area, buffer, palette).row_at_time(x, y + screen, row, state.clock_ms);
+        Painter::new(area, buffer, palette).visible_row(
+            x,
+            y + screen,
+            row,
+            state.clock_ms,
+            screen == 0 && doc > 0,
+        );
         if let Some(range) = state.selection_range(doc, usize::from(area.width).saturating_sub(4)) {
             for col in range {
                 if let Some(cell) = buffer.cell_mut((x as u16 + col as u16, area.y + screen as u16))

@@ -138,6 +138,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut runtime = Runtime::default();
     runtime.cell_size = cell;
     let full_frame = terminal::force_full_frame();
+    runtime.set_launch(opts.launch.clone());
     let mut clipboard = Clipboard::default();
     let mut paste_intake = PasteIntake::default();
     let mut painted_ms = clock_ms();
@@ -214,8 +215,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     repaint = true;
                     None
                 }
-                _ = animation.tick(), if scrolling || clock::test_enabled() => {
-                    repaint = clock::test_enabled() && clock_ms() != painted_ms;
+                _ = animation.tick(), if scrolling || clock::test_enabled() || runtime.team.notifications.is_timed() => {
+                    repaint = (clock::test_enabled() && clock_ms() != painted_ms)
+                        || (!clock::test_enabled() && runtime.team.notifications.is_timed());
                     if scrolling && let Some(sid) = sid {
                         runtime.apply_transcript(sid, TranscriptMsg::Tick);
                         repaint = true;
@@ -301,7 +303,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         } else { None }
                     }
                     Some((terminal::InputEvent::Wheel(..), _)) => unreachable!(),
-                    Some((terminal::InputEvent::Terminal(event), wheel_count)) => if let Some(picks) = voice::recording_input(
+                    Some((terminal::InputEvent::Terminal(event), wheel_count)) => if let Some(change) = runtime.detail_label_event(&app, &host.frame.hits, &event, clock_ms()) {
+                        features.extend(change.requests);
+                        inputs.extend(change.messages);
+                        if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
+                        repaint |= change.repaint;
+                        None
+                    } else if let Some(picks) = voice::recording_input(
                         &mut runtime.dialogs,
                         host.frame.dialog,
                         &event,
@@ -333,7 +341,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                     let mut change = match effect {
                                         ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
                                         ShellEffect::Input(Slot::Overlay, event) => {
-                                            runtime.overlay_input_counted(event, wheel_count)
+                                            runtime.overlay_input_counted(event, wheel_count, clock_ms())
                                         },
                                         ShellEffect::Input(slot, event) => {
                                             if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid)
@@ -351,7 +359,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 use vis_tui::navigator::NavigatorMsg;
                                                 let area = host.frame.layout.area(slot);
                                                 runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
-                                                match event {
+                                                let is_key = matches!(event, Event::Key(_));
+                                                let change = match event {
                                                     Event::Key(key) => runtime.navigator_input(NavigatorMsg::Key(key, area.height)),
                                                     Event::Mouse(mouse) => {
                                                         let mut change = FeatureInput::default();
@@ -362,7 +371,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                     },
                                                     Event::Paste(text) => runtime.navigator_input(NavigatorMsg::Paste(text, area.height)),
                                                     _ => FeatureInput::default(),
+                                                };
+                                                if !runtime.navigator.focused || (is_key && change.open.is_some()) {
+                                                    host.focus = shell::Focus::Chat;
                                                 }
+                                                change
+                                            } else if let Some(change) = runtime.queue_event(&app, &event, clock_ms()) {
+                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
@@ -495,7 +510,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             repaint |= voice::sync_recording_modal(&mut runtime.dialogs, app.voice.picker());
             // The state and the terminal must use the same sample for this frame.
             let now = clock_ms();
-            for message in runtime.sync(&app, now) {
+            repaint |= runtime.team.notifications.has_expired(now as i64);
+            let shell_update = runtime.sync(&app, now);
+            for feature in shell_update.requests {
+                if requests.send(network::Request::Feature(feature, reply_out.clone())).await.is_err() { break; }
+            }
+            for message in shell_update.messages {
                 let update = app.reduce(message);
                 repaint |= update.repaint;
                 for effect in update.effects {
@@ -508,6 +528,14 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             if repaint {
                 log.note("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
+                if let Some(session) = app.active_session()
+                    && let Some(state) = runtime.transcript.get_mut(&session.id)
+                    && let Some(picture) = state.next_visible_picture(session)
+                {
+                    let _ = requests.send(network::Request::Feature(
+                        network::Feature::LoadSavedPicture(picture), reply_out.clone(),
+                    )).await;
+                }
                 if now != painted_ms {
                     painted_ms = now;
                     clock::painted(now)?;

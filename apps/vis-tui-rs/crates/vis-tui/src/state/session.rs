@@ -53,6 +53,7 @@ pub struct SessionState {
     pub views: ViewsState,
     pub group_id: Option<String>,
     pub project_id: Option<String>,
+    pub(crate) workspace_root: Option<String>,
     pub archived: bool,
     pub group_archived: bool,
     pub goal: Option<String>,
@@ -107,6 +108,7 @@ impl SessionState {
             views: ViewsState::default(),
             group_id: None,
             project_id: None,
+            workspace_root: None,
             archived: false,
             group_archived: false,
             goal: None,
@@ -177,6 +179,9 @@ impl SessionState {
         }
         if let Some(value) = row.get("project_id") {
             self.project_id = string(value);
+        }
+        if let Some(value) = row.get("workspace") {
+            self.workspace_root = string(&value["root"]);
         }
         if let Some(value) = row.get("goal") {
             self.goal = string(value);
@@ -351,6 +356,10 @@ impl SessionState {
                 }
             }
             SessionMsg::Metadata(data) => self.metadata(&data),
+            SessionMsg::Model(model) => {
+                self.model_revision = self.model_revision.wrapping_add(1);
+                self.model = Some(model);
+            }
             SessionMsg::Queue(msg) => self.queue_action(msg, out),
             SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, None, out),
             SessionMsg::SubmitCommand {
@@ -813,11 +822,22 @@ impl SessionState {
             }
             EventAction::View(msg) => self.view(msg, out),
             EventAction::Model(model) => {
-                self.model_revision = self.model_revision.wrapping_add(1);
-                self.model = model["provider"]
-                    .as_str()
-                    .zip(model["model"].as_str())
-                    .map(|_| model.clone());
+                let current = self.model.as_ref();
+                if current.is_none_or(|current| {
+                    current["provider"] != model["provider"] || current["model"] != model["model"]
+                }) {
+                    self.model_revision = self.model_revision.wrapping_add(1);
+                    self.model = model["provider"]
+                        .as_str()
+                        .zip(model["model"].as_str())
+                        .map(|_| model.clone());
+                    self.send(
+                        out,
+                        SessionRequest::RefreshModel {
+                            revision: self.model_revision,
+                        },
+                    );
+                }
             }
             EventAction::AgentName(name) => self.summary.agent_name = name.unwrap_or_default(),
             EventAction::Goal(goal) => self.goal = goal,
@@ -1537,6 +1557,7 @@ impl SessionState {
                 if self.limits_revision.get(&provider) == Some(&revision)
                     && let Ok(data) = result
                 {
+                    let data = data.get("report").unwrap_or(&data).clone();
                     self.provider_limits.insert(provider, data);
                 }
             }

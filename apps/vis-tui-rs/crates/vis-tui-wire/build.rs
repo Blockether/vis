@@ -144,7 +144,7 @@ fn read(path: &Path) -> Value {
 
 fn main() {
     let schemas = Path::new("../../../../packages/vis-contract/resources/vis-contract/schema");
-    let docs: BTreeMap<_, _> = ["gateway.json", "runtime.json", "runtime-package.json"]
+    let docs: BTreeMap<_, _> = ["gateway.json", "runtime.json", "runtime-package.json", "activity.json"]
         .into_iter()
         .map(|name| (name, read(&schemas.join(name))))
         .collect();
@@ -160,6 +160,10 @@ fn main() {
             &gateway["$defs"]["handshake"]["properties"]["min_gateway"]["const"],
         ),
         ("SSE_FRAME_MAX_BYTES", &gateway["x-vis-sse-frame-max-bytes"]),
+        (
+            "ACTIVITY_PAGE_ROWS",
+            &docs["activity.json"]["$defs"]["projection"]["properties"]["history"]["x-vis-max-page-rows"],
+        ),
         (
             "RUNTIME_ID_MAX",
             &docs["runtime-package.json"]["$defs"]["runtime_id"]["maxLength"],

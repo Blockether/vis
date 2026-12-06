@@ -63,7 +63,12 @@ fi
 
 capture=()
 if [[ ${TUIDIFF_RAW_OUTPUT:-} = 1 ]]; then capture=(--raw "$out/terminal.raw"); fi
+artifact_env=()
+if [[ ${TUIDIFF_SAVE_ARTIFACTS:-0} = 1 ]]; then
+  mkdir -p -- "$out/home"
+  artifact_env=(--env "HOME=$out/home" --env "XDG_CONFIG_HOME=$out/home/.config")
+fi
 TZ=UTC "$tuidiff" run ${capture[@]+"${capture[@]}"} --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
-  --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
+  --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= ${artifact_env[@]+"${artifact_env[@]}"} \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   "$candidate" --gateway "$gateway" --gateway-token fixture ${args[@]+"${args[@]}"}

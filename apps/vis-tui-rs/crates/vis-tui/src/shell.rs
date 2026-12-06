@@ -1,17 +1,22 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
 pub(crate) mod attachments;
+pub(crate) mod attachment_keys;
 pub mod compose;
 pub mod footer;
 mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;
+pub mod labels;
 pub(crate) mod layers;
 pub mod layout;
 pub(crate) mod live_keys;
+pub mod model_keys;
 pub mod paint;
 mod palette;
+pub(crate) mod palette_action;
+pub(crate) mod live_keys;
 pub mod paths;
 mod prefix;
 mod queue;
@@ -19,6 +24,8 @@ pub mod runtime;
 pub(crate) mod session_apps;
 mod settings_editor;
 mod surfaces;
+mod team_keys;
+mod transfer;
 pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};

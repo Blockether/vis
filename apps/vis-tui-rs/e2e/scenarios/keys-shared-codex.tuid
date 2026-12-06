@@ -1,0 +1,12 @@
+# Cycle the session speed for a routed OpenAI Codex model.
+wait-text "gpt-5.3-codex" 120000
+wait-idle 500
+snap codex-normal
+keys C-x m f
+wait-text "speed: fast" 20000
+wait-idle 500
+snap codex-fast
+keys C-x m f
+wait-text "speed: ultrafast" 20000
+wait-idle 500
+snap codex-ultrafast

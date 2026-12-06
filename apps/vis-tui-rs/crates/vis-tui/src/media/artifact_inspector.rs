@@ -34,6 +34,19 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn produced(value: &Value) -> Self {
+        Self {
+            source: Source::Produced,
+            filename: value["filename"].as_str().unwrap_or("artifact").to_owned(),
+            media_type: value["media_type"]
+                .as_str()
+                .unwrap_or("application/octet-stream")
+                .to_owned(),
+            version_count: None,
+            value: value.clone(),
+        }
+    }
+
     pub fn reference(&self) -> bool {
         self.value["storage"] == "reference"
     }
@@ -134,7 +147,10 @@ pub fn inspector_rows(staged: &[Value], sent: &[Value], produced: &[Value]) -> V
     for value in produced.iter().rev() {
         let name = get_name(value, Source::Produced);
         if seen.insert(name.clone()) {
-            rows.push(row(value, Source::Produced, counts.get(&name).copied()));
+            rows.push(Row {
+                version_count: counts.get(&name).copied(),
+                ..Row::produced(value)
+            });
         }
     }
     rows
@@ -179,6 +195,10 @@ pub enum InspectorAction {
 }
 
 impl InspectorState {
+    pub(crate) fn content_height(&self) -> usize {
+        lines(&self.rows).len().max(3)
+    }
+
     pub fn reconcile(&mut self, height: u16) {
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         let lines = lines(&self.rows);

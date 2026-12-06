@@ -15,6 +15,7 @@ pub enum Action {
     InspectAttachment(String),
     Transcript(crate::transcript::Target),
     Dock(crate::agent_team::dock::Action),
+    Queue(crate::composer::queue::Control),
     Background,
     Toast {
         id: String,
@@ -118,9 +119,21 @@ impl HitMap {
 
     pub fn labels(&self) -> impl Iterator<Item = (char, &Region)> {
         let mut seen = HashSet::new();
+        // The reference registers queue controls before painting the transcript.
+        let queued = |r: &&Region| {
+            matches!(
+                r.disclosure,
+                Some(Disclosure::QueueSend { .. } | Disclosure::QueueSendAll { .. })
+            )
+        };
+        let targets = self
+            .current
+            .iter()
+            .filter(queued)
+            .chain(self.current.iter().filter(move |r| !queued(r)));
         "asdfghjklqwertyuiopzxcvbnm"
             .chars()
-            .zip(self.current.iter().filter(move |r| {
+            .zip(targets.filter(move |r| {
                 r.disclosure
                     .as_ref()
                     .is_some_and(|target| seen.insert(target))

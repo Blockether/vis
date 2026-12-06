@@ -32,7 +32,7 @@ pub struct Options {
     pub launch: Launch,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
     pub runtime_id: Option<String>,
     pub sources: Option<Vec<String>>,
