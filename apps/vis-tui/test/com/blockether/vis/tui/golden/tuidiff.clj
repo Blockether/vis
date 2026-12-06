@@ -222,8 +222,14 @@
                                       (long (swap! clock inc)))]
             (seed! (.getCanonicalPath (io/file root))))))
 
-    "groups"
-    (seed-groups! (.getCanonicalPath (io/file root)))
+    ("groups" "group-transfers")
+    (do (when (= world "group-transfers")
+          (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter)))
+        (seed-groups! (.getCanonicalPath (io/file root))))
+
+    "codex"
+    (do ((requiring-resolve 'com.blockether.vis.internal.provider.vendor.openai-codex/register!))
+        (seed! (.getCanonicalPath (io/file root))))
 
     "keybindings"
     (seed-keybindings! (.getCanonicalPath (io/file root)))
@@ -239,7 +245,7 @@
                   providers/picker-fleet (constantly [])]
       (start! port))
 
-    (contains? #{"transfers" "seeded-session"} world)
+    (contains? #{"transfers" "group-transfers" "seeded-session"} world)
     ;; Use a local test router. The fixtures do not send a model request.
     (let [make-router (requiring-resolve 'com.blockether.svar.core/make-router)
           get-router (requiring-resolve 'com.blockether.vis.internal.loop.router/get-router)
