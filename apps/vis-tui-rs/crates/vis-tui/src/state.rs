@@ -90,6 +90,7 @@ pub enum SessionMsg {
 pub enum Effect {
     Subscribe(BTreeMap<String, i64>),
     ReleaseSession(String),
+    MarkSessionRead(String),
     Session {
         id: String,
         epoch: u64,
@@ -360,9 +361,19 @@ impl App {
     }
 
     fn activate(&mut self, id: &str, out: &mut Update) {
-        let summary = self.models.get(id).map(|s| s.summary.clone());
-        out.repaint |= self.opened != summary;
-        self.opened = summary;
+        if let Some(old) = &self.opened
+            && let Some(model) = self.models.get_mut(&old.id)
+        {
+            model.focused = false;
+        }
+        if let Some(model) = self.models.get_mut(id) {
+            model.focused = true;
+            out.repaint |= std::mem::take(&mut model.unread);
+            let summary = Some(model.summary.clone());
+            out.repaint |= self.opened != summary;
+            self.opened = summary;
+            out.effects.push(Effect::MarkSessionRead(id.into()));
+        }
     }
 
     fn sync_opened(&mut self) {
@@ -384,10 +395,18 @@ impl App {
                 out.effects.push(Effect::ReleaseSession(id.into()));
             }
             if self.opened.as_ref().is_some_and(|s| s.id == id) {
-                self.opened = self
+                if let Some(next) = self
                     .tabs
                     .get(pos.min(self.tabs.len().saturating_sub(1)))
-                    .map(|id| self.models[id].summary.clone());
+                    .cloned()
+                {
+                    self.activate(&next, out);
+                } else {
+                    self.opened = None;
+                    if let Some(model) = self.models.get_mut(id) {
+                        model.focused = false;
+                    }
+                }
             }
             self.subscriptions(out);
             out.repaint = true;

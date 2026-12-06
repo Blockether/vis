@@ -875,3 +875,199 @@ fn repaired_trace_keeps_suffix_until_live_tracker_catches_up() {
         Some("Prefix and recovered plus more")
     );
 }
+
+#[test]
+fn only_successful_human_answers_mark_background_tabs_unread() {
+    for (role, kind, event, unread) in [
+        ("leader", "user", "turn.completed", true),
+        ("leader", "council", "turn.completed", false),
+        ("subagent", "user", "turn.completed", false),
+        ("leader", "user", "turn.failed", false),
+        ("leader", "user", "turn.cancelled", false),
+    ] {
+        let mut app = App::new(None);
+        app.reduce(Message::OpenedAt {
+            session: row("s"),
+            cursor: 0,
+            data: json!({"agent":{"role":role}}),
+            now_ms: 0,
+        });
+        app.reduce(Message::Opened(row("foreground")));
+        push(
+            &mut app,
+            json!({"type":"turn.started","turn_id":"t","request":"Work","request_kind":kind}),
+            1,
+        );
+        let out = push(
+            &mut app,
+            json!({"type":event,"turn_id":"t","content":[{"id":"answer","type":"prose","markdown":"Finished"}]}),
+            2,
+        );
+        assert_eq!(session(&app).unread, unread, "{role} {kind} {event}");
+        assert!(!out.effects.contains(&Effect::MarkSessionRead("s".into())));
+        let out = app.reduce(Message::Activate("s".into()));
+        assert!(!session(&app).unread);
+        assert_eq!(out.effects, [Effect::MarkSessionRead("s".into())]);
+    }
+}
+
+#[test]
+fn focused_completion_reports_read_once_without_a_local_dot() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"t","seq":1,"request_kind":"user"}),
+        1,
+    );
+    let frame = json!({"type":"turn.completed","turn_id":"t","seq":2,"content":[{"id":"answer","type":"prose","markdown":"Finished"}]});
+    let first = push(&mut app, frame.clone(), 2);
+    let repeated = push(&mut app, frame, 3);
+    assert_eq!(first.effects, [Effect::MarkSessionRead("s".into())]);
+    assert!(repeated.effects.is_empty());
+    assert!(!session(&app).unread);
+}
+
+#[test]
+fn pushed_team_clock_replaces_the_clock_of_the_same_turn() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"subscription.ready","team_clocks":[{"turn_id":"t","spent_ms":20},{"turn_id":"other","spent_ms":99}]}),
+        1,
+    );
+    push(
+        &mut app,
+        json!({"type":"session.team_updated","team_clocks":[{"turn_id":"t","spent_ms":40}]}),
+        2,
+    );
+    assert_eq!(
+        session(&app).team.clocks,
+        [
+            json!({"turn_id":"t","spent_ms":40}),
+            json!({"turn_id":"other","spent_ms":99})
+        ]
+    );
+}
+
+#[test]
+fn queue_repair_removes_missing_rows_and_respects_authoritative_order() {
+    let mut queue = QueueState::default();
+    for id in ["first", "missing", "second"] {
+        queue.upsert(&json!({"turn_id":id,"request":id}));
+    }
+    let baseline = queue.revision;
+    queue.repair(
+        &[
+            json!({"turn_id":"second","request":"second"}),
+            json!({"turn_id":"first","request":"first"}),
+        ],
+        baseline,
+    );
+    assert_eq!(
+        queue
+            .rows
+            .iter()
+            .filter_map(|row| row.turn_id.as_deref())
+            .collect::<Vec<_>>(),
+        ["second", "first"]
+    );
+}
+
+#[test]
+fn late_history_page_cannot_duplicate_or_overwrite_a_live_turn() {
+    let mut app = App::new(None);
+    let initial = app.reduce(Message::Opened(row("s")));
+    let repair = initial
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"known"}),
+        1,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"known","content":[{"id":"fresh","type":"prose","markdown":"Current answer"}]}),
+        2,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        3,
+    );
+    reply(
+        &mut app,
+        repair,
+        Ok(json!({"history":{"turns":[
+            {"turn_id":"known","status":"completed","content":[{"id":"stale","type":"prose","markdown":"Old answer"}]},
+            {"turn_id":"active","status":"completed","content":[{"id":"premature","type":"prose","markdown":"Not terminal yet"}]},
+            {"turn_id":"historic","status":"completed","request":"History loaded"}
+        ]}})),
+        4,
+    );
+    let turns = session(&app).transcript_turns();
+    assert_eq!(turns.len(), 3);
+    assert_eq!(turns[0].content[0]["markdown"], "Current answer");
+    assert_eq!(turns[1].request, "History loaded");
+    assert_eq!(turns[2].status, TurnStatus::Running);
+}
+
+#[test]
+fn a_rewind_during_bootstrap_discards_the_old_snapshot_and_repairs_again() {
+    let mut app = App::new(None);
+    let initial = app.reduce(Message::Opened(row("s")));
+    let old = initial
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    let rewind = push(
+        &mut app,
+        json!({"type":"subscription.ready","is_repair":true,"cursor":2,"agents":[{"session_id":"new","status":"running"}]}),
+        1,
+    );
+    assert!(rewind.effects.is_empty());
+    let next = reply(
+        &mut app,
+        old,
+        Ok(json!({"ready":{"agents":[{"session_id":"stale","status":"completed"}]}})),
+        2,
+    );
+    assert_eq!(
+        session(&app).team.agents,
+        [json!({"session_id":"new","status":"running"})]
+    );
+    let fresh = request(&next);
+    assert!(matches!(
+        fresh,
+        SessionRequest::Repair(RepairBaseline {
+            cursor: 2,
+            bootstrap: false,
+            ..
+        })
+    ));
+    reply(
+        &mut app,
+        fresh,
+        Ok(json!({"ready":{"agents":[{"session_id":"new","status":"completed"}]}})),
+        3,
+    );
+    assert_eq!(
+        session(&app).team.agents,
+        [json!({"session_id":"new","status":"completed"})]
+    );
+}

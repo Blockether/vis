@@ -13,6 +13,23 @@ pub const AUTO_ID: &str = "auto";
 
 pub trait Palette {
     fn color(&self, role: &str) -> Option<Color>;
+
+    fn legible_ink(&self, ink: Color, bg: Color) -> Color {
+        let text = self.color("text-fg").unwrap_or(Color::Reset);
+        let black = Color::Rgb(0, 0, 0);
+        let white = Color::Rgb(255, 255, 255);
+        let target = if contrast_ratio(text, bg) >= 4.5 {
+            text
+        } else if contrast_ratio(black, bg) > contrast_ratio(white, bg) {
+            black
+        } else {
+            white
+        };
+        (0..20)
+            .map(|step| mix_color(ink, target, 0.05 * f64::from(step)))
+            .find(|color| contrast_ratio(*color, bg) >= 4.5)
+            .unwrap_or(target)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,20 +145,7 @@ impl Theme {
     }
 
     pub fn legible_ink(&self, ink: Color, bg: Color) -> Color {
-        let text = self.color("text-fg");
-        let black = Color::Rgb(0, 0, 0);
-        let white = Color::Rgb(255, 255, 255);
-        let target = if contrast_ratio(text, bg) >= 4.5 {
-            text
-        } else if contrast_ratio(black, bg) > contrast_ratio(white, bg) {
-            black
-        } else {
-            white
-        };
-        (0..20)
-            .map(|step| mix_color(ink, target, 0.05 * f64::from(step)))
-            .find(|color| contrast_ratio(*color, bg) >= 4.5)
-            .unwrap_or(target)
+        Palette::legible_ink(self, ink, bg)
     }
 
     pub fn dirty_fg(&self) -> Color {

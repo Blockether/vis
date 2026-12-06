@@ -62,7 +62,7 @@ impl TeamState {
             if let Some(known) = self
                 .clocks
                 .iter_mut()
-                .find(|r| !r["team_id"].is_null() && r["team_id"] == clock["team_id"])
+                .find(|r| !r["turn_id"].is_null() && r["turn_id"] == clock["turn_id"])
             {
                 *known = clock;
             } else {

@@ -181,6 +181,16 @@ impl Client {
         self.json(req, READ_WAIT).await
     }
 
+    pub async fn state_mark_session_read(&self, id: &str) -> Result<(), Error> {
+        self.send(
+            self.request(Method::PUT, &path(id, "/read"))
+                .json(&serde_json::json!({}))
+                .timeout(READ_WAIT),
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn state_release_session(&self, id: &str) -> Result<(), Error> {
         self.send(
             self.request(Method::POST, &path(id, "/release"))

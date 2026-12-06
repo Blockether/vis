@@ -275,10 +275,10 @@ impl QueueState {
             })
             .map(str::to_owned)
             .collect();
+        let reorder = self.revision == baseline;
         for id in stale {
             self.remove(&id);
         }
-        let reorder = self.revision == baseline;
         for (row, id) in rows.iter().filter_map(|row| {
             let id = row["turn_id"].as_str().or_else(|| row["id"].as_str())?;
             Some((row, id))
