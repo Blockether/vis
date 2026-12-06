@@ -517,3 +517,4 @@ jobs:
   python-package:
     needs: deps
     uses: ./.github/workflows/python-packages.yml
+# Control run of main on the hosted macOS runner. Do not merge.
