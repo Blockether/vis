@@ -25,6 +25,8 @@ pub enum Error {
     Protocol,
     #[error("gateway client registration returned no client_id")]
     NoLease,
+    #[error("No provider is configured.")]
+    NoProvider,
     #[error("{0}")]
     Http(String),
     #[error("invalid gateway JSON response")]
@@ -114,6 +116,9 @@ impl Client {
             return Ok(response);
         }
         let body: serde_json::Value = response.json().await.unwrap_or_default();
+        if body["error"]["type"] == "no-provider" {
+            return Err(Error::NoProvider);
+        }
         let reason = body["message"]
             .as_str()
             .or_else(|| body["error"]["message"].as_str());
