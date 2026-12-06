@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -eq 0 ]]; then set -- groups fork team transfer move metrics import queue model model-settings new; fi
+if [[ $# -eq 0 ]]; then set -- groups fork team transfer move metrics import queue model model-settings new live-panel; fi
 mkdir -p target
 out=$(mktemp -d "target/keys-shared.XXXXXX")
 printf 'Captures: %s\n' "$out"
@@ -24,6 +24,8 @@ for scene in "$@"; do
     model|model-settings|new)
       world="e2e/worlds/keys-shared-${scene%-settings}.json"
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
+    live-panel) world=e2e/worlds/keys-session-apps.json
+      workspace=/tmp/tuidiff-keys-apps/project ;;
     queue) world=e2e/worlds/keys-shared-queue.json
       workspace=${TUIDIFF_TURN_WORKSPACE:-/tmp/tuidiff-turn/project} ;;
     transfer) world=e2e/worlds/keys-shared-transfer.json

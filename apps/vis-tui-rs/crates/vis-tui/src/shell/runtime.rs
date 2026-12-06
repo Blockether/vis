@@ -675,12 +675,16 @@ impl Runtime {
                 Some(TranscriptMsg::SetAll(self.show_details))
             }
             "live-panel" => {
-                if !sid.and_then(|id| self.live.get(id)).is_some_and(|state| {
-                    state
-                        .panes
-                        .iter()
-                        .any(|pane| pane.placement() == "panel" && !pane.dormant())
-                }) {
+                let has_panel = sid.is_some_and(|id| {
+                    self.has_session_app_panel(id)
+                        || self.live.get(id).is_some_and(|state| {
+                            state
+                                .panes
+                                .iter()
+                                .any(|pane| pane.placement() == "panel" && !pane.dormant())
+                        })
+                });
+                if !has_panel {
                     self.info_notice("No view uses the side panel in this session.", 4000);
                     return input;
                 }

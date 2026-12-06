@@ -75,7 +75,7 @@ four states of the disclosure labels.
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
 | `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords/disclosure-labels`, `label-cancel` and `label-selected` in both themes; live cards and notice frames still open |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
-| `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: integration `live-canvas` proves opening a live panel and receiving patches at two sizes in both themes; a selected side app must also pass the guard |
+| `C-x b p` | `live-panel` | `keymap.json:291` | DONE: `keys-shared-live-panel` matches the selected side app before hide and after restore, and the footer while hidden, in both themes; integration `live-canvas` covers live view patches |
 | `C-x b o` | `session-apps` | `keymap.json:299` | DONE: `keys-session-apps` checks this chord, app choices and placements in both themes |
 | `C-x b w` | `switch-project` | `keymap.json:307` | `shell/runtime.rs::command` → `navigator_input` |
 | `C-x b a` | `toggle-agent-dock` | `keymap.json:314` | `agent_team::update` |

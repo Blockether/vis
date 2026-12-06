@@ -414,7 +414,7 @@ pub fn render(
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
-        if !sidebar.is_empty() || !panel.is_empty() {
+        if !sidebar.is_empty() && layout.panel.is_empty() {
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
     } else {
