@@ -15,7 +15,7 @@ use super::{
 use crate::{
     apps::{self, AppsMsg, AppsState, Effect, Placement},
     dialogs::{self, Dialog, DialogResult, DialogsMsg, Item, Modal, Picker, PickerOptions},
-    live_views::Pane,
+    live_views::{self, LiveViewsMsg, Pane},
     network::Feature,
 };
 
@@ -146,6 +146,9 @@ impl Runtime {
         match result {
             Ok(data) => {
                 let view = super::layers::view_value(id, &data, 0);
+                if let Some(live) = self.live.get_mut(sid) {
+                    live_views::update(live, LiveViewsMsg::Open(view.clone()));
+                }
                 apps::update(&mut app.state, AppsMsg::Sync(view));
             }
             Err(_) => app.state.notice = Some("Could not read the app.".into()),
@@ -386,6 +389,18 @@ impl Runtime {
         } else {
             if outcome["is_accepted"] != true {
                 app.state.notice = Some("The app did not accept the action.".into());
+            } else if outcome["action"] == "shortcut"
+                && let Some(view) = &app.state.view
+                && let Some(shortcut) = view["shortcuts"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["key"] == outcome["key"]))
+            {
+                let label = shortcut["label"]
+                    .as_str()
+                    .filter(|label| !label.is_empty())
+                    .or_else(|| shortcut["action"].as_str())
+                    .unwrap_or_default();
+                app.state.notice = Some(format!("{label} ✓"));
             }
             Input {
                 repaint: true,

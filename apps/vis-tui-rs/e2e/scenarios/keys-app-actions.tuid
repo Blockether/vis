@@ -1,0 +1,27 @@
+# Send an app shortcut and activate a nested menu item.
+wait-text "Scratch pad" 120000
+wait-text "2 apps" 15000
+keys C-x b o
+wait-text "Report board" 15000
+wait-text "Opens in the side panel" 15000
+wait-idle 500
+keys Enter
+wait-text "Read sample" 15000
+wait-idle 500
+snap app-actions-ready
+keys k
+wait-text "Report shortcut received." 15000
+wait-idle 500
+snap app-shortcut
+keys Down Down Down
+wait-idle 350
+keys Enter
+wait-text "More choices" 15000
+keys End Enter
+wait-text "Export report" 15000
+keys Enter
+wait-text "Report export received." 15000
+wait-idle 500
+snap app-menu-action
+keys Esc
+wait-text "Scratch pad" 15000

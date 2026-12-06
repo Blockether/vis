@@ -989,6 +989,9 @@ fn key_event(state: &mut AppsState, key: KeyEvent, effects: &mut Vec<Effect>) {
         key_menu_event(state, key, &geom, effects);
         return;
     }
+    if geom.form_id.is_none() {
+        state.notice = None;
+    }
     if key.modifiers.contains(Mod::CONTROL) {
         match key.code {
             KeyCode::Char(c) if c == keymap::prefix() => state.prefix = true,
