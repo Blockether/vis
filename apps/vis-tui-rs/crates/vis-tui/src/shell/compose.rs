@@ -23,6 +23,7 @@ pub struct Prompt {
 pub struct Input {
     pub messages: Vec<Message>,
     pub action: Option<Action>,
+    pub agent_row: Option<usize>,
     pub quit: bool,
 }
 
@@ -125,6 +126,7 @@ impl Prompt {
         for effect in effects {
             match effect {
                 ComposerEffect::Action(action) => output.action = Some(action),
+                ComposerEffect::AgentRow(row) => output.agent_row = Some(row + 1),
                 ComposerEffect::Quit => output.quit = true,
                 ComposerEffect::Cancel => session_action(SessionMsg::Cancel { now_ms }),
                 ComposerEffect::HistoryPrevious => session_action(SessionMsg::HistoryPrevious),

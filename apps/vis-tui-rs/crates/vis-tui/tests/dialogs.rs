@@ -183,8 +183,11 @@ fn paint_component(
                 buf,
                 &sections,
                 case.extra["scroll"].as_u64().unwrap() as usize,
-                false,
-                metrics,
+                HelpChrome {
+                    hovered: false,
+                    metrics,
+                    paper_ink: palette.color("dialog-hint").unwrap(),
+                },
                 palette,
             );
             return json!({"scroll":scroll.start,"max-scroll":scroll.maximum});

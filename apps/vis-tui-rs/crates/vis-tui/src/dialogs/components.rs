@@ -603,24 +603,28 @@ pub fn render_overlay_lines(
     }
 }
 
+pub struct HelpChrome {
+    pub hovered: bool,
+    pub metrics: Metrics,
+    pub paper_ink: Color,
+}
+
 pub fn render_help(
     area: Rect,
     buffer: &mut Buffer,
     sections: &[HelpSection],
     scroll: usize,
-    hovered: bool,
-    metrics: Metrics,
+    chrome: HelpChrome,
     palette: &dyn Palette,
 ) -> (Layout, Scroll) {
-    let ink = overlay_paper_ink(area, buffer);
     let frame = render_host_with_ink(
         area,
         buffer,
         "Keyboard shortcuts",
         HostOptions::default(),
-        metrics,
+        chrome.metrics,
         palette,
-        ink,
+        chrome.paper_ink,
     );
     let key = sections
         .iter()
@@ -631,7 +635,10 @@ pub fn render_help(
     let desc = usize::from(frame.inner()).saturating_sub(key + 9).max(12);
     let lines = help_rows(sections, key, desc);
     let scroll = render_overlay_lines(area, buffer, frame, &lines, scroll, palette);
-    (overlay_close(area, buffer, frame, hovered, palette), scroll)
+    (
+        overlay_close(area, buffer, frame, chrome.hovered, palette),
+        scroll,
+    )
 }
 
 /// The F2 overlay has no live tracking data in the current gateway contract.

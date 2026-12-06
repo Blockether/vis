@@ -10,6 +10,7 @@ pub mod live_views;
 pub mod media;
 pub mod navigator;
 pub mod network;
+pub mod settings;
 pub mod shell;
 pub mod state;
 pub mod terminal;

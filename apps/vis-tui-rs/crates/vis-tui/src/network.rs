@@ -5,6 +5,7 @@ use crate::state::{
 };
 use crate::{
     cli::version,
+    live_views, media, navigator, settings,
     voice::{VoiceEffect, VoiceRuntime},
 };
 use futures::{
@@ -31,6 +32,229 @@ pub enum Request {
     Open(String),
     Effect(Effect),
     Voice(VoiceEffect),
+    Feature(Feature, mpsc::Sender<FeatureReply>),
+}
+
+pub enum Feature {
+    Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
+    BrowserCatalog,
+    Mutate(vis_tui_wire::navigator::Mutation),
+    Settings(settings::Effect, Option<String>),
+    Models(String),
+    CreateSession,
+    SelectModel(String, Option<settings::provider::ModelPick>),
+    Activity {
+        sid: String,
+        id: String,
+        after: u64,
+        revision: Option<u64>,
+    },
+    CancelTask {
+        sid: String,
+        id: String,
+    },
+    TaskLog {
+        sid: String,
+        id: String,
+    },
+    Live {
+        sid: String,
+        effect: live_views::Effect,
+    },
+    ViewAction {
+        sid: String,
+        id: String,
+        body: Value,
+    },
+    OpenTarget(String),
+    OpenMedia {
+        node: Value,
+        before: bool,
+    },
+    Media(media::Effect),
+}
+
+pub enum FeatureReply {
+    Navigation(navigator::Reply, Result<Value, String>),
+    BrowserCatalog(Result<Value, String>),
+    Settings(Result<settings::runtime::Reply, String>),
+    Models(String, Vec<settings::provider::ModelEntry>),
+    Created(Result<Value, Error>),
+    Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
+    Written(Result<Value, String>),
+    Activity {
+        sid: String,
+        id: String,
+        after: u64,
+        revision: Option<u64>,
+        page: Result<Value, String>,
+    },
+    TaskLog(Result<Value, String>),
+    LiveRepair {
+        sid: String,
+        id: String,
+        state: Result<Value, String>,
+    },
+    LogPage {
+        sid: String,
+        id: String,
+        request_id: u64,
+        page: Result<Value, String>,
+    },
+    Media(Option<media::MediaMsg>),
+}
+
+impl Feature {
+    async fn run(self, client: &Client) -> FeatureReply {
+        let error = |e: Error| e.to_string();
+        match self {
+            Self::Navigation(query, reply) => {
+                FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
+            }
+            Self::BrowserCatalog => FeatureReply::BrowserCatalog(
+                client
+                    .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })
+                    .await
+                    .map_err(error),
+            ),
+            Self::Mutate(mutation) => {
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::Mutated(mutation, result)
+            }
+            Self::Settings(effect, session) => FeatureReply::Settings(
+                settings::runtime::run(client, &vis_tui_wire::target::vis_home(), session, effect)
+                    .await
+                    .map_err(error),
+            ),
+            Self::Models(sid) => {
+                let entries = settings::runtime::session_model_entries(client, &sid).await;
+                FeatureReply::Models(sid, entries)
+            }
+            Self::CreateSession => {
+                let request = serde_json::from_value(
+                    json!({"channel":"tui", "root":std::env::current_dir().ok(), "idempotency_key":format!("tui:{}-{}", std::process::id(), now_ms())}),
+                );
+                let created = match request {
+                    Ok(request) => client.create_session(&request).await.and_then(|session| {
+                        serde_json::to_value(session).map_err(|_| Error::Decode)
+                    }),
+                    Err(_) => Err(Error::Decode),
+                };
+                FeatureReply::Created(created)
+            }
+            Self::Activity {
+                sid,
+                id,
+                after,
+                revision,
+            } => {
+                let page = client
+                    .state_activity_page(&sid, &id, after, revision)
+                    .await
+                    .map_err(error);
+                FeatureReply::Activity {
+                    sid,
+                    id,
+                    after,
+                    revision,
+                    page,
+                }
+            }
+            Self::CancelTask { sid, id } => {
+                FeatureReply::Written(client.state_cancel_task(&sid, &id).await.map_err(error))
+            }
+            Self::TaskLog { sid, id } => {
+                FeatureReply::TaskLog(client.state_task_log(&sid, &id).await.map_err(error))
+            }
+            Self::ViewAction { sid, id, body } => FeatureReply::Written(
+                client
+                    .state_view_action(&sid, &id, &body)
+                    .await
+                    .map_err(error),
+            ),
+            Self::Live { sid, effect } => match effect {
+                live_views::Effect::Repair(id) => {
+                    let state = client.state_view(&sid, &id).await.map_err(error);
+                    FeatureReply::LiveRepair { sid, id, state }
+                }
+                live_views::Effect::Stop { id, note } => {
+                    let body = note.map_or_else(
+                        || json!({"action":"interrupt"}),
+                        |note| json!({"action":"interrupt", "note":note}),
+                    );
+                    FeatureReply::Written(
+                        client
+                            .state_view_action(&sid, &id, &body)
+                            .await
+                            .map_err(error),
+                    )
+                }
+                live_views::Effect::Answer { id, answer } => {
+                    let body = match answer {
+                        live_views::form::Answer::Submit(values) => {
+                            json!({"action":"submit", "values":values})
+                        }
+                        live_views::form::Answer::Cancel => json!({"action":"cancel"}),
+                    };
+                    // Do not surface a gateway error that could echo input values.
+                    FeatureReply::Written(
+                        client
+                            .state_view_action(&sid, &id, &body)
+                            .await
+                            .map_err(|_| "The gateway did not accept the form answer.".into()),
+                    )
+                }
+                live_views::Effect::SearchLog {
+                    id,
+                    node,
+                    query,
+                    from,
+                    request_id,
+                } => {
+                    let page = client
+                        .state_view_log(&sid, &id, &node, &query, from)
+                        .await
+                        .map_err(error);
+                    FeatureReply::LogPage {
+                        sid,
+                        id,
+                        request_id,
+                        page,
+                    }
+                }
+            },
+            Self::OpenTarget(url) => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                FeatureReply::Written(
+                    media::external_opener::open(&cwd, &url, false)
+                        .await
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Cannot open the target.".into()),
+                )
+            }
+            Self::OpenMedia { node, before } => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let result = media::open_media(&cwd, &node, before).await;
+                FeatureReply::Written(if matches!(result, media::OpenMedia::Failed) {
+                    Err("Cannot open the media.".into())
+                } else {
+                    Ok(Value::Null)
+                })
+            }
+            Self::Media(effect) => FeatureReply::Media(media::raster_effect(effect).await),
+            Self::SelectModel(sid, choice) => FeatureReply::Written(
+                client
+                    .change_session_model(
+                        &sid,
+                        choice
+                            .as_ref()
+                            .map(|p| (p.provider.as_str(), p.model.as_str())),
+                    )
+                    .await
+                    .map_err(error),
+            ),
+        }
+    }
 }
 
 pub async fn run(
@@ -101,6 +325,7 @@ async fn serve(
         let mut timer = tokio::time::interval(Duration::from_millis(250));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reads = FuturesUnordered::new();
+        let mut features = FuturesUnordered::new();
         let mut writes = FuturesOrdered::new();
         // Only one mutation runs at once. FuturesOrdered orders *outputs*
         // only, so wait to put the next command in it until the last completes.
@@ -164,11 +389,16 @@ async fn serve(
                 },
                 _ = timer.tick() => Some(Message::Tick(now_ms())),
                 message = voice_in.recv() => message.map(Message::Voice),
+                _ = features.next(), if !features.is_empty() => None,
                 result = reads.next(), if !reads.is_empty() => result.flatten(),
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; None }
                     Some(Request::Open(id)) => { selected = Some(id); None }
+                    Some(Request::Feature(feature, out)) => {
+                        features.push(async move { let _ = out.send(feature.run(client).await).await; });
+                        None
+                    }
                     Some(Request::Voice(effect)) => {
                         let out = voice_out.clone();
                         voice.run(effect, client.clone(), move |message| { let _ = out.send(message); });

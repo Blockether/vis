@@ -3,10 +3,17 @@
 pub mod compose;
 pub mod footer;
 pub mod header;
+pub mod help;
 pub mod hit;
+pub(crate) mod layers;
 pub mod layout;
 pub mod paint;
+mod palette;
 pub mod paths;
+pub mod runtime;
+mod settings_editor;
+mod surfaces;
+pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
@@ -37,7 +44,6 @@ pub struct ShellState {
     pub pointer: Option<Position>,
     pub session_picker: bool,
     pub frame: FrameMeta,
-    pub dialogs: crate::dialogs::DialogsState,
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +97,7 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
         }
         ShellMsg::Input(Event::Key(key)) => route_key(state, key),
         ShellMsg::Input(Event::Mouse(mouse)) if state.frame.overlay_active => {
+            state.pointer = Some(Position::new(mouse.column, mouse.row));
             vec![Effect::Input(Slot::Overlay, Event::Mouse(mouse))]
         }
         ShellMsg::Input(Event::Mouse(mouse)) => {
@@ -193,6 +200,15 @@ pub trait Features {
     }
     fn shows(&self, _slot: Slot) -> bool {
         false
+    }
+    fn foreground(
+        &mut self,
+        _layout: &Layout,
+        _buf: &mut Buffer,
+        _hits: &mut HitMap,
+        _palette: &dyn Palette,
+    ) -> Option<Position> {
+        None
     }
     fn paint(
         &mut self,
@@ -341,6 +357,9 @@ pub fn render(
                 }
             }
         }
+        cursor = features
+            .foreground(&layout, buf, &mut hits, palette)
+            .or(cursor);
     } else {
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);
     }
@@ -444,7 +463,8 @@ mod tests {
             update(&mut state, ShellMsg::Input(click.clone())),
             [Effect::Input(Slot::Overlay, click)]
         );
-        assert_eq!(state.pointer, None);
+        assert_eq!(state.pointer, Some(Position::new(0, 0)));
+        assert_eq!(state.focus, Focus::Chat);
         assert_eq!(
             update(&mut state, ShellMsg::Input(Event::Resize(120, 40))),
             [Effect::Resize]

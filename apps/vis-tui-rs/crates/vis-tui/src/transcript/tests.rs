@@ -226,6 +226,59 @@ fn jump_to_latest_gallery() {
 }
 
 #[test]
+fn shell_can_place_its_own_latest_control() {
+    let area = Rect::new(0, 0, 50, 5);
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: area.width.into(),
+            rows: area.height.into(),
+            answer_band: false,
+        },
+    );
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles: (0..3)
+                .map(|i| Bubble::assistant(format!("t{i}"), "A short answer."))
+                .collect(),
+            has_older: false,
+        },
+    );
+    assert_eq!(state.remaining_message_count(), None);
+    update(&mut state, TranscriptMsg::ScrollTo(0));
+    let first_end = state.lines.start(1).unwrap();
+    assert!(first_end < 5 && state.lines.start(2).unwrap() > 5);
+    assert_eq!(state.remaining_message_count(), Some(2));
+    assert_eq!(state.lines.remaining_bubbles(first_end), 2);
+    assert!(
+        hits(area, &state)
+            .iter()
+            .any(|hit| hit.target == Target::Latest)
+    );
+    assert!(
+        !body_hits(area, &state)
+            .iter()
+            .any(|hit| hit.target == Target::Latest)
+    );
+    let theme = vis_tui_theme::Theme::all().next().unwrap();
+    let mut local = Buffer::empty(area);
+    let mut shell = Buffer::empty(area);
+    render(area, &mut local, &state, theme);
+    render_body(area, &mut shell, &state, theme);
+    let symbol_row = |buf: &Buffer| {
+        (0..area.width)
+            .map(|x| buf[(x, area.height - 1)].symbol())
+            .collect::<String>()
+    };
+    assert!(symbol_row(&local).contains("↓ latest"));
+    assert!(!symbol_row(&shell).contains("↓ latest"));
+    update(&mut state, TranscriptMsg::Latest);
+    assert_eq!(state.remaining_message_count(), None);
+}
+
+#[test]
 fn turn_projection_renders_canonical_content_and_ignores_private_reasoning() {
     let turn = json!({"turn_id":"t1","status":"done","position":7,"request":"read this", "content":[
         {"type":"reasoning","text":"not visible"},{"type":"speech","text":"not visible"},

@@ -3,7 +3,7 @@
 use ratatui::layout::{Position, Rect};
 use std::collections::HashSet;
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Action {
     Help,
     CopyId(String),
@@ -13,7 +13,21 @@ pub enum Action {
     ThinkingSummary,
     RemoveAttachment(String),
     InspectAttachment(String),
-    Feature { kind: String, payload: String },
+    Transcript(crate::transcript::Target),
+    Dock(crate::agent_team::dock::Action),
+    Background,
+    Toast {
+        id: String,
+        action: crate::agent_team::toasts::ToastAction,
+    },
+    Live {
+        id: String,
+        action: crate::live_views::paint::Action,
+    },
+    Feature {
+        kind: String,
+        payload: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
