@@ -383,6 +383,10 @@ impl QueueState {
         commands
     }
 
+    pub(crate) fn focused_count(&self) -> usize {
+        self.focused_indices().len()
+    }
+
     fn focused_indices(&self) -> Vec<usize> {
         if self.selected.is_empty() {
             return self
