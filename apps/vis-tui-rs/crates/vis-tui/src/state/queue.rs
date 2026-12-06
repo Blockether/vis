@@ -514,11 +514,12 @@ impl QueueState {
 }
 
 pub fn request_body(row: &QueueRow) -> Value {
-    let mut request = row.draft.text.clone();
-    for (label, body) in &row.draft.pastes {
-        request = request.replace(label, body);
-    }
+    let (request, display) =
+        crate::composer::paste::for_submission(&row.draft.text, &row.draft.pastes);
     let mut body = json!({"request": request});
+    if display != request {
+        body["display_request"] = json!(display);
+    }
     if let Some(id) = row.client_id.as_deref() {
         body["idempotency_key"] = json!(id);
     }

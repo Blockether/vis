@@ -137,6 +137,25 @@ pub fn expand(text: &str, pastes: &BTreeMap<u64, String>) -> String {
     })
 }
 
+/// Build the agent text and the collapsed display text from the same draft.
+pub(crate) fn for_submission(text: &str, pastes: &BTreeMap<String, String>) -> (String, String) {
+    let body = |token: &Token<'_>| pastes.get(token.text);
+    let agent = replace(text, |token| {
+        let payload = body(token)?;
+        Some(if token.kind == Kind::LegacyImage || path_like(payload) {
+            format!("\n{payload}\n")
+        } else {
+            payload.clone()
+        })
+    });
+    let display = replace(text, |token| {
+        let payload = body(token)?;
+        (token.kind == Kind::Paste)
+            .then(|| format!("\n````vis-paste\n{}\n{payload}\n````\n", token.text))
+    });
+    (agent, display)
+}
+
 pub(super) fn replace(
     text: &str,
     mut substitution: impl FnMut(&Token<'_>) -> Option<String>,
