@@ -64,6 +64,7 @@ pub struct Runtime {
     pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
     pub show_details: bool,
     pub detail_labels: Vec<(char, super::hit::Region)>,
+    pub(super) activity_search: Option<(String, String)>,
     pub zen: bool,
 }
 
@@ -95,11 +96,11 @@ impl Runtime {
         self.launch = launch;
     }
 
-    pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
+    pub fn sync(&mut self, app: &App, now: u64) -> Input {
         self.navigator.now_ms = now as i64;
         self.prompt.sync(app);
         self.sync_navigator(app, now);
-        let mut messages = Vec::new();
+        let mut input = Input::default();
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
                 model::wire_rows(&session.team.agents, &session.team.clocks);
@@ -126,12 +127,7 @@ impl Runtime {
             let state = self.transcript.entry(session.id.clone()).or_default();
             transcript::update(state, TranscriptMsg::Clock(now));
             for effect in state.sync(session) {
-                if matches!(effect, TranscriptEffect::ReadBefore { .. }) {
-                    messages.push(Message::Session {
-                        id: session.id.clone(),
-                        action: SessionMsg::ReadOlder,
-                    });
-                }
+                Self::transcript_effect(&mut input, &session.id, effect);
             }
         } else {
             self.agents.clear();
@@ -146,12 +142,12 @@ impl Runtime {
             && let Some(id) = self.local_command_session.take()
         {
             self.prompt.clear_local_command(&id);
-            messages.push(Message::Session {
+            input.messages.push(Message::Session {
                 id,
                 action: SessionMsg::ClearDraft,
             });
         }
-        messages
+        input
     }
 
     pub fn chords(&self) -> Chords {
@@ -386,6 +382,12 @@ impl Runtime {
             ..Input::default()
         };
         for effect in transcript::update(state, msg) {
+            Self::transcript_effect(&mut input, sid, effect);
+        }
+        input
+    }
+
+    pub(super) fn transcript_effect(input: &mut Input, sid: &str, effect: TranscriptEffect) {
             match effect {
                 TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
                     id: sid.into(),
@@ -403,11 +405,13 @@ impl Runtime {
                     id,
                     after,
                     revision,
+                    query,
                 } => input.requests.push(Feature::Activity {
                     sid: sid.into(),
                     id,
                     after,
                     revision,
+                    query,
                 }),
                 TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
                     input.requests.push(Feature::OpenTarget(url))
@@ -419,8 +423,6 @@ impl Runtime {
                     },
                 )),
             }
-        }
-        input
     }
 
     pub fn find_input(&mut self, sid: &str, event: &Event) -> Option<Input> {
@@ -752,6 +754,11 @@ impl Runtime {
             Action::CopyId(id) => input.copy = super::header::marked_session_id(&id),
             Action::RemoveAttachment(id) => {
                 input.messages.extend(self.prompt.remove(id, now).messages)
+            }
+            Action::Transcript(transcript::Target::ActivitySearch(id)) => {
+                if let Some(sid) = sid {
+                    return self.prompt_activity_search(sid, id);
+                }
             }
             Action::Transcript(target) => {
                 if let Some(sid) = sid {

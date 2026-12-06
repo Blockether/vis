@@ -87,6 +87,7 @@ pub enum Feature {
         id: String,
         after: u64,
         revision: Option<u64>,
+        query: Option<String>,
     },
     ExportActivity {
         sid: String,
@@ -175,6 +176,7 @@ pub enum FeatureReply {
         id: String,
         after: u64,
         revision: Option<u64>,
+        query: Option<String>,
         page: Result<Value, String>,
     },
     TaskLog(Result<Value, String>),
@@ -330,9 +332,10 @@ impl Feature {
                 id,
                 after,
                 revision,
+                query,
             } => {
                 let page = client
-                    .state_activity_page(&sid, &id, after, revision)
+                    .state_activity_page(&sid, &id, after, revision, query.as_deref())
                     .await
                     .map_err(error);
                 FeatureReply::Activity {
@@ -340,6 +343,7 @@ impl Feature {
                     id,
                     after,
                     revision,
+                    query,
                     page,
                 }
             }

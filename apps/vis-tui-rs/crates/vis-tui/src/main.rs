@@ -424,7 +424,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             // The state and the terminal must use the same sample for this frame.
             let now = clock_ms();
             repaint |= runtime.team.notifications.has_expired(now as i64);
-            for message in runtime.sync(&app, now) {
+            let shell_update = runtime.sync(&app, now);
+            for feature in shell_update.requests {
+                if requests.send(network::Request::Feature(feature, reply_out.clone())).await.is_err() { break; }
+            }
+            for message in shell_update.messages {
                 let update = app.reduce(message);
                 repaint |= update.repaint;
                 for effect in update.effects {

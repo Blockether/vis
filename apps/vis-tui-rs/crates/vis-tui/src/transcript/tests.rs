@@ -743,14 +743,15 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         [Effect::ReadActivity {
             id: id.into(),
             after: 1,
-            revision: Some(4)
+            revision: Some(4),
+            query: None,
         }]
     );
     assert!(update(&mut state, activate(next_target.clone())).is_empty());
-    state.fail_activity_page(id, 1, Some(4));
+    state.fail_activity_page(id, 1, Some(4), None);
     assert_eq!(update(&mut state, activate(next_target)).len(), 1);
-    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1])));
-    assert!(state.apply_activity_page(&next));
+    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1]), None));
+    assert!(state.apply_activity_page(&next, None));
     update(&mut state, replace(bubble.clone()));
     assert_eq!(
         state.messages()[0].iterations[0]["forms"][0]["activity"],
@@ -780,7 +781,7 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         state.messages()[0].iterations[0]["forms"][0]["activity"],
         newer
     );
-    assert!(!state.apply_activity_page(&next));
+    assert!(!state.apply_activity_page(&next, None));
 }
 
 #[test]

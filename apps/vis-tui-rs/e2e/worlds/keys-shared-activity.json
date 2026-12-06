@@ -1,0 +1,634 @@
+{
+  "format": "tuidiff-world/1",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/healthz"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"7d92b004440b\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"6903d9780603b1f1\",\"require_token\":false,\"pid\":89181,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":61947,\"db\":\"\\/tmp\\/tuidiff-shared-activity\\/private\\/vis.mdb\",\"client_registrations_total\":0}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": "{\"kind\":\"tui-client\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_id\":\"6e71bd83-6a25-4b72-bf0a-d111a30f6a55\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"7d92b004440b\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"6903d9780603b1f1\",\"require_token\":false,\"pid\":89181,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":61947,\"db\":\"\\/tmp\\/tuidiff-shared-activity\\/private\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "scope",
+            "fleet"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 0,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 0,
+            "data": "data: {\"schema\":1,\"type\":\"subscription.ready\",\"scope\":\"fleet\",\"seq\":0,\"ts\":1796536763483}\n"
+          },
+          {
+            "at_ms": 0,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
+        "query": [
+          [
+            "include",
+            "resume"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":\"8107b226-7293-4624-909c-7bc005bb8f4c\",\"turn_count\":1,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796536614792,\"workspace\":{\"root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"server_time_ms\":1796536763491,\"created_at\":1796536613680,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"workspace\":{\"id\":\"ad016f5d-eb5b-43b1-a20f-b94f911c1cd5\",\"root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}},\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":\"8107b226-7293-4624-909c-7bc005bb8f4c\",\"turn_count\":1,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796536614792,\"workspace\":{\"root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"server_time_ms\":1796536763543,\"created_at\":1796536613680,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796536613619,\"workspace\":{\"root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"server_time_ms\":1796536763558,\"created_at\":1796536612910,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/projects",
+        "query": [
+          [
+            "archived",
+            "include"
+          ],
+          [
+            "include",
+            "groups"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"projects\":[{\"workspace_root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"session_count\":2,\"id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796536612882,\"color\":null}],\"session_groups\":[{\"id\":\"8107b226-7293-4624-909c-7bc005bb8f4c\",\"project_id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"name\":\"Sample group\",\"color\":\"blue\",\"active_at\":1796536614795,\"session_count\":1,\"created_at\":1796536614795,\"archived_at\":null}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/apps",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/transcript",
+        "query": [
+          [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "limit",
+            "10"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"79bb3fb1-9b68-47d4-a63b-b7c20b8757a1\",\"input_cache_read_tokens\":0,\"meta_summary\":\"1.1s\",\"iterations\":[{\"input_cache_write_tokens\":0,\"cost_usd\":0.0,\"forms\":[{\"activity\":{\"state\":\"succeeded\",\"counts\":{\"running\":0,\"failed\":0,\"cancelled\":0,\"succeeded\":35},\"rows\":[{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"edf5c6ca-e621-45f9-98fe-e04a2d57c14c\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":1,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 1\",\"content\":[{\"text\":\"Record 1\",\"type\":\"text\"}],\"headline\":\"Read record 1\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"a19e322c-813b-45df-a14b-92b572281928\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":2,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 2\",\"content\":[{\"text\":\"Record 2\",\"type\":\"text\"}],\"headline\":\"Read record 2\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"2974b36f-4ab4-407a-aa60-2e7581c8c53f\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":3,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 3\",\"content\":[{\"text\":\"Record 3\",\"type\":\"text\"}],\"headline\":\"Read record 3\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"3c20e0a9-3223-4e6b-bdee-c40b3ba910c3\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":4,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 4\",\"content\":[{\"text\":\"Record 4\",\"type\":\"text\"}],\"headline\":\"Read record 4\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"91f8c0c4-78df-4111-89d3-3b8224240715\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":5,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 5\",\"content\":[{\"text\":\"Record 5\",\"type\":\"text\"}],\"headline\":\"Read record 5\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"e0fe7819-9a7f-4518-bc40-503b5d56bfb5\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":6,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 6\",\"content\":[{\"text\":\"Record 6\",\"type\":\"text\"}],\"headline\":\"Read record 6\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"4d20bd0b-f9be-42df-a8a2-95270e23f0d3\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":7,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 7\",\"content\":[{\"text\":\"Record 7\",\"type\":\"text\"}],\"headline\":\"Read record 7\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"daa2ac54-28dc-4fc7-a13e-93b004b3ca5a\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":8,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 8\",\"content\":[{\"text\":\"Record 8\",\"type\":\"text\"}],\"headline\":\"Read record 8\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"4cff4294-3fd5-4b97-92e5-4d6f8055239c\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":9,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 9\",\"content\":[{\"text\":\"Record 9\",\"type\":\"text\"}],\"headline\":\"Read record 9\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"f1743b31-7fd4-42ca-a1be-d41843cb1060\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":10,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 10\",\"content\":[{\"text\":\"Record 10\",\"type\":\"text\"}],\"headline\":\"Read record 10\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"109aacbf-81b1-4765-ac61-c9e2069218f0\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":11,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 11\",\"content\":[{\"text\":\"Record 11\",\"type\":\"text\"}],\"headline\":\"Read record 11\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"49cd3ed9-8189-4947-ac7e-de74081f4aaf\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":12,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 12\",\"content\":[{\"text\":\"Record 12\",\"type\":\"text\"}],\"headline\":\"Read record 12\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"b34fd579-fe4a-4dee-be75-ecfdbf882481\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":13,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 13\",\"content\":[{\"text\":\"Record 13\",\"type\":\"text\"}],\"headline\":\"Read record 13\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"47181125-95ae-4285-9744-a204dddd41c2\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":14,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 14\",\"content\":[{\"text\":\"Record 14\",\"type\":\"text\"}],\"headline\":\"Read record 14\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"91cff28e-4d29-44a7-8166-a9b2ff1c6739\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":15,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 15\",\"content\":[{\"text\":\"Record 15\",\"type\":\"text\"}],\"headline\":\"Read record 15\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"4a2050fe-fffe-4264-8290-0f82a385a637\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":16,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 16\",\"content\":[{\"text\":\"Record 16\",\"type\":\"text\"}],\"headline\":\"Read record 16\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"8c53679d-0a1d-42e6-b273-5e1faa9bcb4f\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":17,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 17\",\"content\":[{\"text\":\"Record 17\",\"type\":\"text\"}],\"headline\":\"Read record 17\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"33eee00d-2cfe-4a4f-8aae-5b97ef34b801\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":18,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 18\",\"content\":[{\"text\":\"Record 18\",\"type\":\"text\"}],\"headline\":\"Read record 18\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"646dee51-754d-4f76-ae4a-bc728cb1e662\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":19,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 19\",\"content\":[{\"text\":\"Record 19\",\"type\":\"text\"}],\"headline\":\"Read record 19\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"760ac5ad-3763-4a76-9820-e777a84d4a7f\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":20,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 20\",\"content\":[{\"text\":\"Record 20\",\"type\":\"text\"}],\"headline\":\"Read record 20\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"3bfdb953-edeb-4b96-8f65-0c3126d7b7c4\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":21,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 21\",\"content\":[{\"text\":\"Record 21\",\"type\":\"text\"}],\"headline\":\"Read record 21\"},\"presenter\":\"generic\",\"duration_ms\":1,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"a74743ad-797b-478a-b62d-b36b79973b23\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":22,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 22\",\"content\":[{\"text\":\"Record 22\",\"type\":\"text\"}],\"headline\":\"Read record 22\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"fce9c365-05e9-40f9-8a36-f979267e0ed8\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":23,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 23\",\"content\":[{\"text\":\"Record 23\",\"type\":\"text\"}],\"headline\":\"Read record 23\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"2efe64b3-ee85-4f24-9599-0412eb54bd32\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":24,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 24\",\"content\":[{\"text\":\"Record 24\",\"type\":\"text\"}],\"headline\":\"Read record 24\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"44fd0d96-06f8-4b33-b331-12cf66196887\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":25,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 25\",\"content\":[{\"text\":\"Record 25\",\"type\":\"text\"}],\"headline\":\"Read record 25\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"1d9a9289-e344-47ca-addd-46dc1327bf7f\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":26,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 26\",\"content\":[{\"text\":\"Record 26\",\"type\":\"text\"}],\"headline\":\"Read record 26\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"683c739b-4333-4bb8-a710-cc446df24540\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":27,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 27\",\"content\":[{\"text\":\"Record 27\",\"type\":\"text\"}],\"headline\":\"Read record 27\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"7c43e2a7-2554-4e39-a497-7f549052f4d3\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":28,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 28\",\"content\":[{\"text\":\"Record 28\",\"type\":\"text\"}],\"headline\":\"Read record 28\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"4afebfd0-ee75-4401-ac04-c6c4f1699a49\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":29,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 29\",\"content\":[{\"text\":\"Record 29\",\"type\":\"text\"}],\"headline\":\"Read record 29\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"ba910331-52da-4e52-8c18-c14ba03f81a0\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":30,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 30\",\"content\":[{\"text\":\"Record 30\",\"type\":\"text\"}],\"headline\":\"Read record 30\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"3692032e-f664-4979-a2fb-02633d3baabc\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":31,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 31\",\"content\":[{\"text\":\"Record 31\",\"type\":\"text\"}],\"headline\":\"Read record 31\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"378d30f0-be6a-422c-a6b2-795fd348d8cc\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":32,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 32\",\"content\":[{\"text\":\"Record 32\",\"type\":\"text\"}],\"headline\":\"Read record 32\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]}],\"history\":{\"id\":\"e3a20aed-2c54-4f7e-9cd5-d26ca187376b\",\"revision\":105,\"total\":35,\"after\":0,\"next_after\":32}},\"tag\":\"observation\",\"src\":\"read_records()\"}],\"id\":\"cd8a05a9-df1c-4538-8b0e-b64d76f31e16\",\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"is_llm_fallback\":false,\"status\":\"done\",\"input_tokens\":0,\"type\":\"iteration\",\"llm_full_duration_ms\":0,\"created_at\":1796536614792,\"input_regular_tokens\":0,\"is_returned_empty_code\":false,\"thinking\":null,\"code\":\"read_records()\",\"finished_at\":1796536614792}],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":0,\"status\":\"done\",\"request\":\"Read the records\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"Records are ready.\"}],\"duration_ms\":1105,\"type\":\"turn\",\"created_at\":1796536613687,\"turn_id\":\"b5cd55b1-0f76-4b48-bab5-ce4c919dcd5b\",\"input_regular_tokens\":0}],\"total\":1,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/activity/e3a20aed-2c54-4f7e-9cd5-d26ca187376b",
+        "query": [
+          [
+            "after",
+            "32"
+          ],
+          [
+            "limit",
+            "32"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"state\":\"succeeded\",\"counts\":{\"running\":0,\"failed\":0,\"cancelled\":0,\"succeeded\":35},\"rows\":[{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"b3b727dd-ef2a-41f9-bdf3-7d053ff85ccb\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":33,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 33\",\"content\":[{\"text\":\"Record 33\",\"type\":\"text\"}],\"headline\":\"Read record 33\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"839ae24f-d42e-4212-ac1d-3d6da5e5bba6\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":34,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 34\",\"content\":[{\"text\":\"Record 34\",\"type\":\"text\"}],\"headline\":\"Read record 34\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]},{\"argument_key\":\"3dac311473fd97c0fa6dee15d37e51b2f1d4781f97feaa303af18ce35b36fe0b\",\"id\":\"33bca364-c795-430b-a5f2-47c48290c74d\",\"summary\":\"read-record\",\"signal\":\"generic\",\"sequence\":35,\"operation\":\"read-record\",\"presentation\":{\"summary\":\"Record 35\",\"content\":[{\"text\":\"Record 35\",\"type\":\"text\"}],\"headline\":\"Read record 35\"},\"presenter\":\"generic\",\"duration_ms\":0,\"state\":\"succeeded\",\"evidence\":[],\"resources\":[]}],\"history\":{\"id\":\"e3a20aed-2c54-4f7e-9cd5-d26ca187376b\",\"revision\":105,\"total\":35,\"after\":32,\"next_after\":null}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "sids",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51:0"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 0,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 1,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 2,
+            "data": "data: {\"tasks\":[],\"current_turn_id\":null,\"cursor\":0,\"type\":\"subscription.ready\",\"tasks_seq\":0,\"server_time_ms\":1796536764432,\"agent_name\":\"Vis\",\"audit_after_ms\":300000,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"is_live\":false,\"goal\":null}\n"
+          },
+          {
+            "at_ms": 3,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/projects/actions/ensure",
+        "body": "{\"name\":\"shared-activity-project\",\"root\":\"/tmp/tuidiff-shared-activity/shared-activity-project\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace_root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"session_count\":2,\"id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796536612882,\"color\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "context_session_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ],
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/slashes",
+        "query": [
+          [
+            "channel",
+            "tui"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"},{\"name\":\"\\/test\",\"doc\":\"Run every Python extension test (test_*.py \\/ *_test.py) in a trusted extension session.\"},{\"name\":\"\\/net-probe\",\"doc\":\"Debug network filters: run the host allow\\/deny gate + every registered network_filter over a synthetic request, showing each verdict and any Python traceback.\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":\"8107b226-7293-4624-909c-7bc005bb8f4c\",\"turn_count\":1,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796536614792,\"workspace\":{\"root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"server_time_ms\":1796536764537,\"created_at\":1796536613680,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796536613619,\"workspace\":{\"root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"server_time_ms\":1796536764538,\"created_at\":1796536612910,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/keybindings"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"keybindings\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/projects/5f05bca4-5fef-493c-82ff-cde582385ea3/sessions",
+        "body": "{\"order\":[\"c55b6250-1526-4b99-88a5-45eb99d89f51\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"project_id\":\"5f05bca4-5fef-493c-82ff-cde582385ea3\",\"count\":2}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/subagents",
+        "query": [
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"ad016f5d-eb5b-43b1-a20f-b94f911c1cd5\",\"root\":\"\\/tmp\\/tuidiff-shared-activity\\/shared-activity-project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/clients/6e71bd83-6a25-4b72-bf0a-d111a30f6a55"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"7d92b004440b\"},\"sse_clients\":2,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"6903d9780603b1f1\",\"require_token\":false,\"pid\":89181,\"clients\":2,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":61947,\"db\":\"\\/tmp\\/tuidiff-shared-activity\\/private\\/vis.mdb\",\"client_registrations_total\":1}}"
+      }
+    }
+  ]
+}

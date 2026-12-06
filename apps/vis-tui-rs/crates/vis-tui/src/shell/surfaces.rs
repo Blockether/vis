@@ -392,6 +392,9 @@ impl Runtime {
         if id == super::session_apps::PICKER {
             return self.finish_session_app_picker(result);
         }
+        if id == super::labels::SEARCH_ACTIVITY {
+            return self.finish_activity_search(result);
+        }
         if id == super::live_keys::CONTROLS {
             return self.finish_live_controls(result);
         }
@@ -680,22 +683,24 @@ impl Runtime {
                 id,
                 after,
                 revision,
+                query,
                 page,
             } => {
-                let repaint = self
-                    .transcript
-                    .get_mut(&sid)
-                    .is_some_and(|state| match page {
-                        Ok(page) => state.apply_activity_page(&page),
-                        Err(_) => {
-                            state.fail_activity_page(&id, after, revision);
-                            false
+                let mut input = Input::default();
+                if let Some(state) = self.transcript.get_mut(&sid) {
+                    match page {
+                        Ok(page) => {
+                            if let Some(next) = state.continue_activity_walk(&id, &page) {
+                                Self::transcript_effect(&mut input, &sid, next);
+                            } else {
+                                input.repaint = state.apply_activity_page(&page, query.as_deref())
+                                    || state.fail_activity_page(&id, after, revision, query.as_deref());
+                            }
                         }
-                    });
-                Input {
-                    repaint,
-                    ..Input::default()
+                        Err(_) => input.repaint = state.fail_activity_page(&id, after, revision, query.as_deref()),
+                    }
                 }
+                input
             }
             FeatureReply::SessionAppList { sid, result }
                 if app

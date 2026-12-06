@@ -11,9 +11,12 @@ use super::{
 };
 use crate::{
     composer::queue::Control,
+    dialogs::{self, Dialog, DialogResult, DialogsMsg, Modal, TextInput},
     state::App,
-    transcript::{Hit, Target},
+    transcript::{Hit, Target, TranscriptMsg},
 };
+
+pub(super) const SEARCH_ACTIVITY: &str = "activity/search";
 
 pub fn register_transcript(hits: &mut HitMap, sid: &str, hit: Hit) {
     let disclosure = match &hit.target {
@@ -29,6 +32,15 @@ pub fn register_transcript(hits: &mut HitMap, sid: &str, hit: Hit) {
             session: sid.into(),
             history: id.clone(),
             after: Some(after.to_string()),
+        }),
+        Target::ActivitySearch(id) => Some(Disclosure::ActivitySearch {
+            session: sid.into(),
+            history: id.clone(),
+        }),
+        Target::ClearActivitySearch(id) => Some(Disclosure::ActivityPage {
+            session: sid.into(),
+            history: id.clone(),
+            after: Some("0".into()),
         }),
         _ => None,
     };
@@ -85,6 +97,34 @@ pub fn paint(buf: &mut Buffer, hits: &HitMap, labels: &[(char, Region)], palette
 }
 
 impl Runtime {
+    pub(super) fn prompt_activity_search(&mut self, sid: &str, id: String) -> Input {
+        let mut field = TextInput::new("Text", "");
+        field
+            .body
+            .push("Searches every retained operation of this Activity.".into());
+        self.activity_search = Some((sid.into(), id));
+        dialogs::update(
+            &mut self.dialogs,
+            DialogsMsg::Open(Modal::new(
+                SEARCH_ACTIVITY,
+                "Search Activity",
+                Dialog::Input(field),
+            )),
+        );
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
+    pub(super) fn finish_activity_search(&mut self, result: DialogResult) -> Input {
+        let intent = self.activity_search.take();
+        let (Some((sid, id)), DialogResult::Text(query)) = (intent, result) else {
+            return Input::default();
+        };
+        self.apply_transcript(&sid, TranscriptMsg::SearchActivity { id, query })
+    }
+
     pub(super) fn info_notice(&mut self, text: &str, ttl: i64) {
         self.notice(text, ttl, self.navigator.active_session.clone());
     }
