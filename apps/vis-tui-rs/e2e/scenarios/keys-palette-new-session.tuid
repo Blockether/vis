@@ -12,5 +12,6 @@ release 1
 wait-text "The seed arrived." 25000
 wait-text "Draft while starting." 45000
 wait-text "reasoning: balanced" 45000
-wait-text "Limits" 45000
+wait-text "zai-coding-plan/glm-5.3-flash" 45000
+wait-text "Limits: loading…" 45000
 snap seeded-session
