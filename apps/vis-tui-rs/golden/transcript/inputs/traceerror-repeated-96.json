@@ -1,0 +1,117 @@
+{
+  "id": "traceerror-repeated",
+  "iterations": [
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    },
+    {
+      "error":
+      {
+        "data":
+        {
+          "type": "svar.core/stream-truncated"
+        },
+        "message": "Stream ended before terminal marker."
+      }
+    }],
+  "role": "assistant",
+  "text": "",
+  "width": 96
+}

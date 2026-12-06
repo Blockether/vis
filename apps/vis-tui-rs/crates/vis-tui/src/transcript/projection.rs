@@ -58,7 +58,7 @@ fn form(form: &Form) -> Value {
     Value::Object(row)
 }
 
-fn iteration(entry: &IterationEntry) -> Value {
+pub(super) fn iteration(entry: &IterationEntry) -> Value {
     let status = match entry.status {
         IterationStatus::Ok => "ok",
         IterationStatus::Running => "running",
@@ -79,7 +79,13 @@ fn iteration(entry: &IterationEntry) -> Value {
     let errors: Vec<_> = entry
         .error
         .iter()
-        .filter(|error| !entry.forms.iter().any(|f| f.error.as_ref() == Some(*error)))
+        .filter(|error| {
+            !entry.forms.iter().any(|f| {
+                f.error.as_ref() == Some(*error)
+                    && (f.code.as_deref().and_then(nonblank).is_some()
+                        || f.stdout.as_deref().and_then(nonblank).is_some())
+            })
+        })
         .collect();
     json!({
         "id": entry.id, "position": entry.position, "scope": entry.scope,

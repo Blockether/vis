@@ -94,6 +94,32 @@
   []
   (concat (rich-cases)
           (ticker-cases)
+          (let [stream
+                {:message "Stream ended before terminal marker."
+                 :data {:type :svar.core/stream-truncated}}
+
+                other
+                {:message "Execution failed during the next step."}]
+
+            [{:id "traceerror-repeated"
+              :role :assistant
+              :text ""
+              :iterations (vec (repeat 11 {:error stream}))}
+             {:id "traceerror-separate"
+              :role :assistant
+              :text "The final step succeeded."
+              :iterations [{:error other} {:error stream} {:error other}]}
+             {:id "traceerror-provider"
+              :role :assistant
+              :text ""
+              :iterations [{:error {:message "The provider is not available."
+                                    :provider-error-info
+                                    {:kind :transport
+                                     :explanation "EXPLANATION: The provider connection closed."
+                                     :next-step "NEXT STEP: Retry or use another provider."
+                                     :facts [["Provider" "anthropic"] ["Request" "req_171"]]
+                                     :body "Disconnected during the request."}
+                                    :data {:raw-data "socket closed" :received-type "text"}}}]}])
           (for [[id rows] [["test" [@#'rich/test-receipt]] ["lint" [@#'rich/lint-receipt]]
                            ["both" [@#'rich/test-receipt @#'rich/lint-receipt]]]]
             {:id (str "receipt-" id)
@@ -101,6 +127,11 @@
              :text ""
              :iterations [{:forms [{:activity {:rows rows}}]}]
              :open true})
+          [{:id "receipt-closed"
+            :role :assistant
+            :text ""
+            :iterations [{:forms [{:activity {:rows [@#'rich/test-receipt]}}]}]
+            :digest-open true}]
           (for [[id entry]
                 [["git" #'blocks/git-fence-entry] ["value" #'blocks/plain-value-entry]
                  ["value-error" #'blocks/value-error-entry] ["cancelled" #'blocks/cancelled-entry]
@@ -156,7 +187,7 @@
                             "cases"))))
 
 (defn- paint
-  [{:keys [content iterations text open ticker] :as message} width opts]
+  [{:keys [content iterations text open ticker digest-open] :as message} width opts]
   (let [text
         (if content (chat/content->markdown content) text)
 
@@ -166,7 +197,14 @@
         scope
         {:session-id "golden"
          :session-turn-id (:id message)
-         :detail-expansions (when open {:vis.channel-tui/expand-all-details? true})}
+         :detail-expansions (cond open {:vis.channel-tui/expand-all-details? true}
+                                  digest-open {["golden"
+                                                (#'render/detail-node-id
+                                                 {:session-turn-id (:id message)
+                                                  :iteration-number 1
+                                                  :section :iteration
+                                                  :kind :digest})]
+                                               true})}
 
         settings
         {:show-thinking false :show-iterations true}

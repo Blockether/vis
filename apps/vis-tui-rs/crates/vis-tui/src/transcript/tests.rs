@@ -365,7 +365,15 @@ fn reference_bubble_grids() {
             };
             bubble.request_kind = text(&input, "request_kind").to_owned();
             bubble.council = input["council"].clone();
-            bubble.iterations = list(&input, "iterations").to_vec();
+            let steps = list(&input, "iterations");
+            bubble.iterations = if family == "traceerror" {
+                crate::state::iteration::resume(steps, false)
+                    .iter()
+                    .map(super::projection::iteration)
+                    .collect()
+            } else {
+                steps.to_vec()
+            };
             if let Some(content) = input["content"].as_array() {
                 bubble.text = markdown_content(content);
                 bubble.error = super::model::turn_error(content, None);
@@ -378,6 +386,8 @@ fn reference_bubble_grids() {
             let mut folds = Disclosure::default();
             if input["open"] == true {
                 folds.set_all(true);
+            } else if input["digest_open"] == true {
+                folds.set(format!("{}:1:digest", bubble.id), true);
             }
             let cols = input["width"].as_u64().unwrap() as usize;
             let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
@@ -470,6 +480,59 @@ fn session(id: &str) -> SessionState {
         modified_at: None,
         runtime_id: None,
     })
+}
+
+#[test]
+fn live_and_retained_forms_keep_emission_order_and_show_silent_code() {
+    use crate::state::iteration::{Chunk, Trace, resume};
+
+    let sources = ["(f0)", "(f1-silent)", "(f2)"];
+    let form = |index: usize| {
+        json!({"src": sources[index], "stdout": format!("r{index}"),
+               "silent": index == 1, "duration_ms": 1})
+    };
+    let mut trace = Trace::default();
+    for index in [2, 0, 1] {
+        trace.apply(
+            1,
+            Chunk::FormResult {
+                index,
+                data: form(index),
+            },
+        );
+    }
+    let restored = resume(&[json!({"forms": [form(0), form(1), form(2)]})], false);
+    for steps in [trace.entries(), restored] {
+        let entry = &steps[0];
+        let codes: Vec<_> = entry
+            .forms
+            .iter()
+            .filter_map(|f| f.code.as_deref())
+            .collect();
+        assert_eq!(codes, sources);
+        assert!(entry.forms[1].silent);
+        let mut bubble = Bubble::assistant("silent", "");
+        bubble.iterations = vec![super::projection::iteration(entry)];
+        let mut folds = Disclosure::default();
+        folds.set_all(true);
+        let body = bubble::layout(&bubble, 80, &folds, false)
+            .iter()
+            .map(Row::text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let indices = sources.map(|code| body.find(code).unwrap());
+        assert!(indices.windows(2).all(|pair| pair[0] < pair[1]));
+
+        let mut single = entry.clone();
+        single.forms = vec![entry.forms[1].clone()];
+        bubble.iterations = vec![super::projection::iteration(&single)];
+        assert!(
+            bubble::layout(&bubble, 80, &folds, false)
+                .iter()
+                .map(Row::text)
+                .any(|line| line.contains(sources[1]))
+        );
+    }
 }
 
 #[test]

@@ -292,8 +292,22 @@ fn assistant_body(
     cancelled: bool,
 ) {
     if bubble.show_iterations {
-        for (index, step) in bubble.iterations.iter().enumerate() {
-            iteration(rows, bubble, step, index, cols, folds);
+        let mut steps = bubble.iterations.iter().enumerate().peekable();
+        while let Some((index, step)) = steps.next() {
+            if let Some(error) = isolated_error(step) {
+                let mut count = 1;
+                while steps
+                    .peek()
+                    .and_then(|(_, step)| isolated_error(step))
+                    .is_some_and(|next| error_signature(next) == error_signature(error))
+                {
+                    steps.next();
+                    count += 1;
+                }
+                trace_error(rows, error, count, cols);
+            } else {
+                iteration(rows, bubble, step, index, cols, folds);
+            }
         }
     }
     if let Some(progress) = &bubble.progress {
@@ -343,6 +357,115 @@ fn assistant_body(
     }
     if has_trace && !bubble.text.trim().is_empty() {
         rows.push(Row::band(cols, vis_tui_text::ANSWER));
+    }
+}
+
+fn isolated_error(step: &Value) -> Option<&Value> {
+    if nonblank(text(step, "thinking")).is_some()
+        || nonblank(text(step, "assistant_prose")).is_some()
+        || !list(step, "attachments").is_empty()
+    {
+        return None;
+    }
+    let errors = list(step, "errors");
+    match list(step, "forms") {
+        [] => errors.first(),
+        [form]
+            if source(form).is_empty()
+                && nonblank(text(form, "stdout")).is_none()
+                && form["activity"].is_null()
+                && form["error"].is_object()
+                && (form["result_kind"] == "error" || errors.first() == Some(&form["error"])) =>
+        {
+            errors.first().or(Some(&form["error"]))
+        }
+        _ => None,
+    }
+}
+
+fn error_signature(error: &Value) -> [&Value; 3] {
+    [
+        &error["type"],
+        &error["message"],
+        &error["data"]["raw_data"],
+    ]
+}
+
+fn trace_error(rows: &mut Vec<Row>, error: &Value, repeat: usize, cols: usize) {
+    let pad = Style::new("code-block-fg", "code-err-bg");
+    let style = ink(pad, "code-error-result-fg");
+    rows.push(Row::new());
+    rows.push(Row::band(cols, pad));
+    let data = &error["data"];
+    let info = &error["provider_error_info"];
+    let provider = ["status", "body", "request_id"]
+        .into_iter()
+        .any(|key| !data[key].is_null())
+        || !matches!(text(info, "kind"), "" | "generic");
+    let mut lines = Vec::new();
+    if repeat > 1 || !provider {
+        let message = error_message(error);
+        let headline = message.lines().next().unwrap_or_default().trim();
+        lines.push(if repeat > 1 {
+            format!("ERROR x {repeat}: {headline}")
+        } else {
+            headline.to_owned()
+        });
+    }
+    if provider {
+        lines.extend(["explanation", "next_step"].into_iter().filter_map(|key| {
+            let line = nonblank(text(info, key))?;
+            Some(
+                line.split_once(':')
+                    .map_or(line, |(label, body)| {
+                        if label.chars().all(|c| c.is_ascii_uppercase() || c == ' ') {
+                            body.trim_start()
+                        } else {
+                            line
+                        }
+                    })
+                    .to_owned(),
+            )
+        }));
+        lines.extend(list(info, "facts").iter().filter_map(|fact| {
+            let [label, value] = fact.as_array()?.as_slice() else {
+                return None;
+            };
+            Some(format!(
+                "{}: {}",
+                super::model::display_value(label),
+                super::model::display_value(value)
+            ))
+        }));
+        if let Some(body) = nonblank(text(info, "body")) {
+            lines.extend(["Provider response:".to_owned(), body.to_owned()]);
+        }
+    }
+    if let Some(raw) = nonblank(text(data, "raw_data")).map(str::trim) {
+        append_trace_error_rows(rows, lines, cols, style);
+        rows.push(Row::band(cols, pad));
+        let received = nonblank(text(data, "received_type"));
+        let heading = received.map_or_else(
+            || "provider returned:".into(),
+            |kind| format!("provider returned ({kind}):"),
+        );
+        let body = if raw.chars().nth(600).is_some() {
+            format!("{}...", raw.chars().take(600).collect::<String>())
+        } else {
+            raw.into()
+        };
+        lines = vec![heading, body];
+    }
+    append_trace_error_rows(rows, lines, cols, style);
+    rows.push(Row::band(cols, pad));
+}
+
+fn append_trace_error_rows(rows: &mut Vec<Row>, lines: Vec<String>, cols: usize, style: Style) {
+    let wrap = cols.saturating_sub(4).max(10) - 1;
+    for line in lines.into_iter().flat_map(|line| word_wrap(&line, wrap)) {
+        let mut row = Row::band(cols, style);
+        row.push(0, line, style);
+        rows.push(row);
     }
 }
 
@@ -470,12 +593,12 @@ fn iteration(
             form_rows(rows, form, cols, folds, &node);
         }
     }
+    for error in list(step, "errors") {
+        trace_error(rows, error, 1, cols);
+    }
 }
 
 fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure, node: &str) {
-    if form["silent"].as_bool() == Some(true) {
-        return;
-    }
     let source = source(form);
     let code_id = format!("{node}:code");
     let expanded = folds.open(&code_id, false);
