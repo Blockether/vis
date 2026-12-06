@@ -1,6 +1,6 @@
 # Gateway wire used by the reference TUI
 
-This describes the reference checkout, not the incoming attach-v2 protocol. Put HTTP and SSE in `vis-tui-wire`. In `vis-tui`, put wire ingestion behind one adapter that emits typed reducer actions. Paint code must not parse wire events. After attach-v2 lands, replace the adapter and replay tests, not the state and paint APIs.
+This inventory describes the reference TUI before the attach stream. See [Attach](WIREGAP.md#attach) for the current transport. Keep HTTP and SSE in `vis-tui-wire`. In `vis-tui`, use one adapter to convert wire events to typed reducer actions. Paint code must not parse wire events.
 
 ## Routes
 

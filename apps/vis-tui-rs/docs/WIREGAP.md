@@ -1,6 +1,6 @@
 # Rust TUI wire audit
 
-This audit starts from the inventory in [WIRE.md](WIRE.md). The attach v2
+This audit starts from the inventory in [WIRE.md](WIRE.md). The attach
 port uses Vis protocol 24 and `vis-contract` at
 `1ea43262d71404cad9d53ba274931627ea266af0`.
 The Clojure paths start at `apps/vis-tui/src/com/blockether/vis/tui/`. Rust
@@ -219,7 +219,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | `gateway.connected` | `client.clj:2571` | `events.rs:139` | Fleet connection refreshes the session list and reads the global app list. The safety poll is separate. |
 | `gateway.disconnected` | `client.clj:2448` | `events.rs:75` | Local lost signal marks the team stream down; resume uses the last applied sequence. |
 
-## Attach v2
+## Attach
 
 `vis-tui-wire::events` owns the stream and update requests. The gateway gives
 one stream ID and session limit in `stream.ready`. The client sends the active
@@ -271,7 +271,7 @@ the recorded submit receipt to `queued` and holds the start until the script
 releases it. These are replay overlays, not full gateway recordings.
 
 The empty, saved session, team, live view, and turn worlds use captures of the
-attach v2 gateway. The fleet and error worlds add events or failures to those
+gateway with attach. The fleet and error worlds add events or failures to those
 captures. The replay file uses fixture stream IDs in place of capabilities.
 
 The pinned schema accepts the attach control bodies, results, ready frames,

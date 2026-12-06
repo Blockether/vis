@@ -9,5 +9,5 @@ Facts:
 - Do not change the behavior of apps/vis-tui. A golden exporter or dump script goes under apps/vis-tui/test/com/blockether/vis/tui/golden/<slice>.clj (only your own file).
 - Parity means cell-identical output: same character, foreground, background and style for the same input, size and theme. Goldens come from running the Clojure code, never from hand writing. Never edit a golden to make Rust pass.
 - Tracked prose in Simplified English. Rust: `cargo fmt`, `cargo clippy --all-targets -- -D warnings` clean, no `unsafe`.
-- Another session (bf5a18d7, attach-v2) is redesigning the session event wire (~/handoff/attach-v2/SPEC.md). Keep event ingestion behind one module.
+- Keep event ingestion behind one module. See [Attach](WIREGAP.md#attach) for the session event protocol.
 - Final answer: what you built (paths, crate API), commands that prove it with their real output numbers (tests passed, goldens matched/total), the commit SHA on your branch, and the open gaps. No claims without a command result.
