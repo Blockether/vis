@@ -33,12 +33,12 @@
 
 (def ^:private probe-code
   "E8: a model block has no host door, so both session calls fail before any write."
-  (str "from blockether import vis\n"
+  (str "from blockether import vis as sdk\n"
        "def probe(call):\n" "    try:\n"
        "        call()\n" "    except Exception as error:\n"
        "        return type(error).__name__\n" "    return 'allowed'\n"
-       "print('E8', probe(lambda: vis.Session.create()), "
-       "probe(vis.Session.list))\n"))
+       "print('E8', probe(lambda: sdk.Session.create()), "
+       "probe(sdk.Session.list))\n"))
 
 (defn- tool-result?
   [{:strs [role content]}]
