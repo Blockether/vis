@@ -46,6 +46,9 @@
 
 (def ^:private output-limit (* 64 1024))
 
+;; Same as the block output limit of the package workers.
+(def ^:private block-output-limit (* 8 1024 1024))
+
 (def ^:private startup-ms 10000)
 
 (def ^:private request-ms 5000)
@@ -624,8 +627,15 @@
 
 (defn- save-output!
   [^ByteArrayOutputStream out {:strs [data]}]
-  (let [bytes (util/utf8 data)]
-    (locking out (.write out bytes 0 (min (alength bytes) (- output-limit (.size out)))))))
+  (let [^bytes bytes (util/utf8 data)]
+    (locking out
+      (let [room (max 0 (- block-output-limit (.size out)))
+            ;; Do not keep part of a character.
+            n (loop [n (min (alength bytes) room)]
+                (if (and (< n (alength bytes)) (pos? n) (= 0x80 (bit-and (aget bytes n) 0xC0)))
+                  (recur (dec n))
+                  n))]
+        (.write out bytes 0 (int n))))))
 
 (defn- block-error
   [context cancel-id e]

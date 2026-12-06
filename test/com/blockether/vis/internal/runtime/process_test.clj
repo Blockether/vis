@@ -580,6 +580,10 @@
                                   (mapv #(dissoc % "event" "block") @seen))))
                      (runtime/bind-data! adapter context 'example "visible")
                      (expect (= "visible" (:value (result adapter environment "data")))))))
+  (it "keeps block output above 64 KiB with whole characters"
+      (with-worker (fn [adapter environment _]
+                     (expect (= (apply str "begin" (repeat 16000 "żółw "))
+                                (:stdout (result adapter environment "large-output")))))))
   (it "calls only the bound host tool and passes its result back to the same block"
       (with-worker
         (fn [adapter environment context]

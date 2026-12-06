@@ -635,6 +635,13 @@ public class ToyWorker {
                                     + "\"error\":{\"code\":\"timeout\",\"message\":\"The block exceeded its time limit.\"}}}");
                                 return;
                             case "write-payload": stdout = "large-payload-".repeat(10_000) + "\\n"; break;
+                            case "large-output":
+                                for (int i = 0; i < 8; i++) {
+                                    send(out, "{\"event\":\"output\",\"block\":\"" + block
+                                         + "\",\"stream\":\"stdout\",\"data\":\"" + "żółw ".repeat(2000) + "\"}");
+                                }
+                                stdout = "";
+                                break;
                             case "wrong-block":
                                 send(out, "{\"event\":\"output\",\"block\":\"other\",\"stream\":\"stdout\",\"data\":\"other\"}");
                                 break;
