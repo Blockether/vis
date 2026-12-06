@@ -237,9 +237,10 @@ frame that rewound or names a different current turn. When the retry budget
 ends, the tab that still owns the turn starts a new wait at zero. The session
 mirror continues to receive background events during the wait.
 
-Open: Rust still uses the mirror when the first reply to a direct submit says
-`queued`. The blocking reader acknowledges delivery when its reducer message
-enters the queue, not when the reducer applies it.
+A direct submit that starts queued keeps its answer placeholder and opens the
+same blocking reader at zero. It does not show a second row in the queue.
+Open: the reader acknowledges delivery when its message enters the reducer
+queue, not when the reducer applies it.
 
 Fleet repair refreshes global apps and the open project and session windows.
 The sidebar checks once a second and rereads when it is ready, and either a
@@ -308,6 +309,23 @@ start and closes. Only the retry at `:1` returns the terminal event and lets
 the client read the saved answer. Compare the settled transcript in dark and
 light. Use the fleet replay commands above with `reconnect.json` and
 `reconnect.tuid` in place of the fleet files.
+
+### Direct submit queued before it starts
+
+`turn-queued` uses the recorded turn stream. The POST first returns a queued
+row. The mirror starts at cursor five and receives a queued event but no
+start or completion. The blocking reader starts at zero; a script gate
+holds the start until after the pending snapshot. The final snapshot checks
+the saved answer and its Activity. Compare five snapshots per theme:
+
+```sh
+out=$(mktemp -d)
+for theme in dark light; do
+  e2e/turn.sh reference turn-queued "$theme" "$out/ref-$theme"
+  e2e/turn.sh candidate turn-queued "$theme" "$out/rust-$theme"
+  target/debug/tuidiff compare "$out/ref-$theme" "$out/rust-$theme"
+done
+```
 
 ### Error replays
 

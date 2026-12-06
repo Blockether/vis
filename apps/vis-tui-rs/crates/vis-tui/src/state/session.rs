@@ -1524,7 +1524,7 @@ impl SessionState {
 
     fn submitted(
         &mut self,
-        mut row: QueueRow,
+        row: QueueRow,
         result: Result<Value, String>,
         now: u64,
         out: &mut Update,
@@ -1589,19 +1589,20 @@ impl SessionState {
                     self.watch_turn(id, out);
                 }
             }
-            TurnStatus::Queued => {
-                if direct
-                    && self
+            TurnStatus::Queued if direct => {
+                if let Some(id) = data["turn_id"].as_str() {
+                    let active = self
                         .active_turn
-                        .as_ref()
-                        .is_some_and(|a| a.turn.id.is_none())
-                {
-                    self.active_turn = None;
-                    row.awaiting_ack = true;
-                    self.queue.enqueue_local(row);
+                        .as_mut()
+                        .expect("direct submit has an active turn");
+                    // A direct submit owns the answer placeholder even before the gateway starts it.
+                    if active.turn.id.is_none() {
+                        active.turn.id = Some(id.to_owned());
+                    }
+                    self.watch_turn(id, out);
                 }
-                self.queued(&data, out);
             }
+            TurnStatus::Queued => self.queued(&data, out),
             _ => self.terminal(Turn::from_wire(&data, status), now, out),
         }
     }

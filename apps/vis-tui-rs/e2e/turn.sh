@@ -2,14 +2,14 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s reference|candidate turn-stream|turn-stop|turn-ctrl-c dark|light OUT [GATEWAY_URL]\n' "$0" >&2
+  printf 'Usage: %s reference|candidate turn-stream|turn-stop|turn-ctrl-c|turn-queued dark|light OUT [GATEWAY_URL]\n' "$0" >&2
   exit 2
 }
 [[ $# -ge 4 && $# -le 5 ]] || usage
 case "$1" in reference|candidate) client=$1 ;; *) usage ;; esac
 scene=$2
 case "$scene" in
-  turn-stream|turn-stop) world=$scene ;;
+  turn-stream|turn-stop|turn-queued) world=$scene ;;
   turn-ctrl-c) world=turn-stop ;;
   *) usage ;;
 esac

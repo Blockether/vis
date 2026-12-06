@@ -1386,6 +1386,60 @@ fn replayed_turn_start_keeps_the_first_local_clock() {
 }
 
 #[test]
+fn first_submit_waits_even_when_the_gateway_queues_it() {
+    let mut app = open();
+    draft(&mut app, "send now");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 10,
+        },
+    ));
+    let ack = reply(
+        &mut app,
+        submit,
+        Ok(json!({"turn_id":"t", "status":"queued"})),
+        20,
+    );
+    let watch = ack
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::WatchTurn(watch) => Some(watch),
+            _ => None,
+        })
+        .expect("queued direct submit starts a blocking wait");
+    assert!(watch.direct_submit);
+    push(
+        &mut app,
+        json!({"type":"turn.queued", "turn_id":"t", "request":"send now", "seq":1}),
+        30,
+    );
+    assert!(session(&app).queue.rows.is_empty());
+    assert!(session(&app).is_loading());
+    let start = json!({"session_id":"s", "type":"turn.started", "turn_id":"t", "seq":2,
+        "started_at":20, "ts":30});
+    app.reduce(Message::WatchedFrame {
+        watch: watch.clone(),
+        raw: start,
+        now_ms: 40,
+    });
+    assert_eq!(
+        session(&app).active_turn.as_ref().unwrap().local_started_ms,
+        30
+    );
+    app.reduce(Message::WatchedResult {
+        watch,
+        result: Ok(json!({"turn_id":"t", "status":"completed", "content":[{"type":"prose","markdown":"answer"}]})),
+        now_ms: 50,
+    });
+    assert!(!session(&app).is_loading());
+    assert_eq!(session(&app).turns[0].request, "send now");
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
+}
+
+#[test]
 fn blocking_turn_restarts_only_while_the_same_tab_owns_it() {
     use vis_tui_wire::events::WaitError;
     let mut app = open();
