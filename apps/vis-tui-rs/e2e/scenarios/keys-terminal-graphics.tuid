@@ -1,4 +1,11 @@
-# Load an image in a saved answer, then reflow it to a smaller card.
+# Open the saved answer as recorded, then reflow its image.
+wait-text "Scratch pad" 120000
+keys C-x s s
+wait-text "Sessions"
+keys "Audit"
+wait-text "Sample result"
+keys Enter
+wait-at 2 2 "Audit the sample"
 wait-text "picture.png" 120000
 wait-idle 1200
 snap image-start

@@ -146,6 +146,14 @@ def write_world(scene, path):
     for exchange in world["exchanges"][:]:
         request = exchange["request"]
         response = exchange["response"]
+        if scene == "idle" and request["path"] == "/v1/attach":
+            # The next registration needs a navigation key. Keep the stream
+            # open after the first registration without that key.
+            chunks = response["chunks"]
+            first = next(c["after_request"] for c in chunks if c.get("after_request") is not None)
+            stop = next((i for i, c in enumerate(chunks)
+                         if c.get("after_request") not in (None, first)), len(chunks))
+            response["chunks"] = chunks[:stop]
         if scene == "live" and request["path"] == "/v1/events":
             # Keep the open panel, but stop before the gated progress update.
             chunks = response["chunks"]

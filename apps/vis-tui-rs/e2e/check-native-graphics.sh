@@ -36,13 +36,16 @@ source = Path("e2e/worlds/session.json").read_text().replace(
 data = json.loads(source)
 answer = "The answer is **four**."
 attachment = f"\n\n````vis-image\n[Image: picture.png 48x28]\n{image}\nimage/png\n48x28\n{image.stat().st_size} B\n````"
-count = 0
+# Attach can read the same transcript again after the snapshot. Put the
+# image in every copy of the same turn so both clients see the test data.
+transcripts = set()
 for exchange in data["exchanges"]:
     if exchange["request"]["path"] == "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/transcript":
         response = exchange["response"]
-        count += response["data"].count(answer)
+        assert response["data"].count(answer) == 1
+        transcripts.add(response["data"])
         response["data"] = response["data"].replace(answer, answer + attachment.replace("\n", "\\n"))
-assert count == 1, count
+assert len(transcripts) == 1, len(transcripts)
 world.write_text(json.dumps(data))
 PYTHON
 
@@ -55,9 +58,8 @@ check() {
   local theme=$1 name=$2 protocol=$3
   shift 3
   local path="$out/$theme/$name"
-  local -a flags=("" --session-id 0d3140a1-36fd-4e2f-a014-d0264ca9e0aa)
-  env "$@" e2e/reference.sh session "$theme" "$path/reference" "${flags[@]}"
-  env "$@" e2e/candidate.sh session "$theme" "$path/candidate" "${flags[@]}"
+  env "$@" e2e/reference.sh session "$theme" "$path/reference"
+  env "$@" e2e/candidate.sh session "$theme" "$path/candidate"
   "$tuidiff" compare "$path/reference" "$path/candidate"
   python3 - "$path" "$protocol" "$theme" <<'PYTHON'
 from pathlib import Path

@@ -11,6 +11,7 @@ user and system CPU time from macOS `proc_pidinfo` and divides it by elapsed tim
 ## Workloads
 
 - **Idle:** Open Scratch pad with the `session` world. There is no active turn.
+  Stop before the attach that needs a navigation key. Keep the stream open.
 - **Turn:** Submit the prompt from `turn-stream`. Keep the recorded ready and
   turn-start events, but do not send text deltas or the final result. The cancel
   control must stay visible for the full sample.
