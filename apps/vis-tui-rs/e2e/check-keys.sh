@@ -9,10 +9,14 @@ printf 'Captures: %s\n' "$out"
 tuidiff=${TUIDIFF_BIN:-target/debug/tuidiff}
 for name in "$@"; do
   world=${TUIDIFF_WORLD:-e2e/worlds/session.json}
+  save_artifacts=0
   case "$name" in
     navigation|slash|sidebar|palette-conversation|palette-session|palette-fork-transfer|palette-aliases) ;;
     palette-saved-fork|palette-close-tab) world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-fork.json} ;;
     palette-groups) world=${TUIDIFF_WORLD:-e2e/worlds/palette-groups.json} ;;
+    palette-saved-transfer)
+      world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-transfer.json}
+      save_artifacts=1 ;;
     extensions) world=${TUIDIFF_WORLD:-e2e/worlds/extensions.json} ;;
     *) exit 2 ;;
   esac
@@ -25,8 +29,12 @@ for name in "$@"; do
       TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
       continue
     fi
-    TUIDIFF_WORLD="$world" ./e2e/reference.sh session "$theme" "$ref"
-    TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
+    TUIDIFF_SAVE_ARTIFACTS="$save_artifacts" TUIDIFF_WORLD="$world" ./e2e/reference.sh session "$theme" "$ref"
+    TUIDIFF_SAVE_ARTIFACTS="$save_artifacts" TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
     "$tuidiff" compare "$ref" "$rust"
+    if [[ "$save_artifacts" = 1 ]]; then
+      file="home/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
+      cmp -- "$ref/$file" "$rust/$file"
+    fi
   done
 done
