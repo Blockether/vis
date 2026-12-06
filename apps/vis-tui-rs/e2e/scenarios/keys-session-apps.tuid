@@ -12,14 +12,57 @@ keys Enter
 wait-text "Read sample" 15000
 wait-idle 500
 snap session-chat-app
+keys ?
+wait-text "App keys" 15000
+wait-idle 350
+snap session-app-commands
+keys Down End
+wait-idle 350
+snap session-app-commands-end
+keys Home Down Up
+wait-idle 350
+snap session-app-commands-home
+keys Esc
+wait-text "Read sample" 15000
+wait-idle 350
+snap session-app-commands-closed
 keys F4
 wait-idle 500
 snap session-app-map
+keys +
+wait-idle 500
+snap session-app-map-zoom
+keys Right
+wait-idle 500
+snap session-app-map-pan
+keys Tab
+wait-idle 500
+snap session-app-map-card
+keys Home End
 keys h k j l Right Up Down Left + - = Home End 0 r Tab BackTab
 wait-idle 500
 snap session-app-map-keys
-keys Esc
+keys Home F4
 wait-idle 500
+snap session-app-map-closed
+keys Down Down Down
+wait-idle 350
+snap session-app-node-focus
+keys Enter
+wait-idle 350
+snap session-app-node-menu
+keys End
+wait-idle 350
+snap session-app-node-menu-end
+keys Enter
+wait-idle 350
+snap session-app-node-nested
+keys Left Down
+wait-idle 350
+snap session-app-node-menu-wrap
+keys Esc
+wait-idle 350
+snap session-app-node-menu-escape
 keys l
 wait-text "Read the sample report" 15000
 wait-idle 350

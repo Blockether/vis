@@ -18,7 +18,7 @@ use super::{
     update,
 };
 use crate::{
-    dialogs::{self, Layout},
+    dialogs::{self, Item, Layout, Picker, PickerOptions},
     live_views::{
         layout::{Body, Control, Row as LiveRow},
         paint::{self as live, Surface},
@@ -503,7 +503,11 @@ fn status_line(state: &AppsState) -> (String, bool) {
     (parts.join("  ·  "), warning)
 }
 
-fn enter_label(geom: &Geometry, state: &AppsState, view: &Value) -> Option<&'static str> {
+pub(super) fn enter_label(
+    geom: &Geometry,
+    state: &AppsState,
+    view: &Value,
+) -> Option<&'static str> {
     let row = geom.rows.get(state.selected)?;
     let cell = state
         .focus
@@ -602,10 +606,16 @@ fn footer(geom: &Geometry, state: &AppsState, view: &Value) -> Vec<(String, Stri
     }
     let mut out = Vec::new();
     if geom.auto_keys && !Status::from_wire(view).waits() {
-        for (key, label, _, shortcut) in update::key_menu(state, geom) {
-            if shortcut.is_some() {
-                out.push((key, label));
-            }
+        for shortcut in &geom.shortcut {
+            let key = text(shortcut, "key");
+            let label = text(shortcut, "label");
+            let node_label =
+                find_node(view, text(shortcut, "node_id")).map_or("", |node| text(node, "label"));
+            let label = [label, node_label, text(shortcut, "action")]
+                .into_iter()
+                .find(|label| !label.is_empty())
+                .unwrap_or_default();
+            out.push((key.into(), label.into()));
         }
         out.extend(enter);
         out.push(if canvases {
@@ -811,36 +821,6 @@ fn paint_map(p: &mut Surface<'_>, state: &AppsState, geom: &Geometry, view: &Val
 }
 
 fn overlays(p: &mut Surface<'_>, geom: &Geometry, state: &AppsState, view: &Value) {
-    if let Some(at) = state.key_menu {
-        let entries = update::key_menu(state, geom);
-        let b = geom.layout.bounds;
-        let width = b.width.min(52);
-        let height = b.height.min(entries.len().saturating_add(4) as u16);
-        let box_ = Rect::new(
-            b.x + (b.width - width) / 2,
-            b.y + (b.height - height) / 2,
-            width,
-            height,
-        );
-        pane_chrome(p, box_, "App keys", width.saturating_sub(4), None);
-        let capacity = usize::from(height.saturating_sub(5));
-        let start = (at + 1).saturating_sub(capacity);
-        for (i, (key, label, _, _)) in entries.iter().enumerate().skip(start).take(capacity) {
-            let (x, y) = (usize::from(box_.x) + 2, usize::from(box_.y) + 3 + i - start);
-            let value = format!("{key:<10} {label}");
-            let roles = if i == at {
-                ("header-active-tab-fg", "header-active-tab-bg", B)
-            } else {
-                (FG, BG, NO)
-            };
-            p.write(
-                x,
-                y,
-                &ellipsize(&value, usize::from(width.saturating_sub(4))),
-                roles,
-            );
-        }
-    }
     if let Some((id, at)) = state.menu.last()
         && let Some(node) = find_node(view, id)
     {
@@ -1061,6 +1041,37 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &AppsState, palette: &dyn 
     };
     if state.log.is_some() {
         render_log(area, buffer, state, palette);
+        return;
+    }
+    if let Some(selected) = state.key_menu {
+        let geom = geometry(area, state);
+        let entries = update::key_menu(state, &geom);
+        let items = entries
+            .iter()
+            .map(|entry| {
+                let section = update::menu_section(entry);
+                Item {
+                    label: entry.1.clone(),
+                    hint: (!section).then(|| entry.0.clone()),
+                    section,
+                    ..Item::default()
+                }
+            })
+            .collect();
+        let picker = Picker::new(
+            items,
+            PickerOptions {
+                enter_label: Some("run".into()),
+                min_width: 44,
+                selected,
+                ..PickerOptions::default()
+            },
+        );
+        let host = dialogs::HostOptions {
+            shadow_ink: palette.color(FG),
+            ..dialogs::HostOptions::default()
+        };
+        picker.render(area, buffer, "App keys", host, state.metrics, palette);
         return;
     }
     let geom = geometry(area, state);
