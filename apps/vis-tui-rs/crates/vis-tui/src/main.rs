@@ -207,6 +207,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 },
                 Some(reply) = feature_replies.recv() => {
                     let change = runtime.feature_reply(&app, reply);
+                    if let Some(text) = change.copy { copy_to_terminal(tty.backend_mut(), &text)?; }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
@@ -215,6 +216,27 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
+                    Some(Message::Tick(now)) => {
+                        features.extend(runtime.poll_task_log(false));
+                        let change = runtime.fleet_sidebar_tick(&app, now);
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        Some(Message::Tick(now))
+                    }
+                    Some(Message::FleetGap) => {
+                        let change = runtime.fleet_gap();
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        None
+                    }
+                    Some(Message::SettingsChanged) => {
+                        if runtime.settings.is_open() {
+                            let change = runtime.settings_input(vis_tui::settings::SettingsMsg::Reload);
+                            features.extend(change.requests);
+                            repaint |= change.repaint;
+                        }
+                        None
+                    }
                     Some(Message::Sessions(ref sessions)) if auto_create && sessions.is_empty() && !runtime.attempted_startup => {
                         runtime.attempted_startup = true;
                         features.push(network::Feature::CreateSession);
@@ -323,9 +345,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                     }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
                                     if let Some(text) = change.copy {
-                                        let mux = Multiplexer::detect(std::env::var_os("TMUX").is_some(), std::env::var_os("STY").is_some(), std::env::var("TERM").ok().as_deref());
-                                        tty.backend_mut().write_all(clipboard::osc52(&text, mux).as_bytes())?;
-                                        tty.backend_mut().flush()?;
+                                        copy_to_terminal(tty.backend_mut(), &text)?;
                                     }
                                     features.extend(change.requests);
                                     inputs.extend(change.messages);
@@ -444,4 +464,14 @@ impl Signals {
         let _ = tokio::signal::ctrl_c().await;
         130
     }
+}
+
+fn copy_to_terminal(out: &mut impl Write, text: &str) -> io::Result<()> {
+    let mux = Multiplexer::detect(
+        std::env::var_os("TMUX").is_some(),
+        std::env::var_os("STY").is_some(),
+        std::env::var("TERM").ok().as_deref(),
+    );
+    out.write_all(clipboard::osc52(text, mux).as_bytes())?;
+    out.flush()
 }

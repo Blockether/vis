@@ -2,6 +2,9 @@
 //! client does not depend on the stream endpoint or its cursor rules.
 
 mod activity;
+mod blocking;
+
+pub use blocking::{WaitError, wait_for_turn};
 
 use crate::{Client, Error, model::SSE_FRAME_MAX_BYTES};
 use reqwest::{Method, StatusCode};
@@ -65,8 +68,8 @@ pub async fn run(
             result = one_feed(client, &subscription, &mut cursors, &out) => {
                 if matches!(result, Ok(Stop::OutputClosed)) { return; }
             }
-            changed = subscriptions.changed() => {
-                if changed.is_err() { return; }
+            () = changed_set(&mut subscriptions, &subscription) => {
+                if subscriptions.has_changed().is_err() { return; }
                 attempt = 0;
                 continue;
             }
@@ -86,6 +89,19 @@ pub async fn run(
     }
 }
 
+async fn changed_set(receiver: &mut watch::Receiver<Subscription>, running: &Subscription) {
+    while receiver.changed().await.is_ok() {
+        let requested = receiver.borrow_and_update();
+        let same = match (&*requested, running) {
+            (Subscription::Sessions(a), Subscription::Sessions(b)) => a.keys().eq(b.keys()),
+            (a, b) => a == b,
+        };
+        if !same {
+            break;
+        }
+    }
+}
+
 fn reconnect_delay(attempt: u32) -> Duration {
     Duration::from_millis(u64::from(attempt.saturating_add(1).min(20)) * 250)
 }
@@ -101,28 +117,16 @@ async fn one_feed(
     cursors: &mut BTreeMap<String, i64>,
     out: &mpsc::Sender<Signal>,
 ) -> Result<Stop, Error> {
-    client.ensure_lease().await?;
-    let mut req = client
-        .request(Method::GET, "/v1/events")
-        .header("Accept", "text/event-stream")
-        .query(&[("app_patches", "elided"), ("app_opens", "summary")]);
-    if matches!(subscription, Subscription::Fleet) {
-        req = req.query(&[("scope", "fleet")]);
-    } else {
-        let sids = cursors
+    let session_ids = (!matches!(subscription, Subscription::Fleet)).then(|| {
+        cursors
             .iter()
             .map(|(id, seq)| format!("{id}:{seq}"))
             .collect::<Vec<_>>()
-            .join(",");
-        req = req.query(&[("sids", sids)]);
-    }
-    let Ok(result) = timeout(OPEN_WAIT, client.send(req)).await else {
+            .join(",")
+    });
+    let Some(mut response) = open(client, session_ids.as_deref()).await? else {
         return Ok(Stop::Dropped);
     };
-    let mut response = result?;
-    if response.status() != StatusCode::OK {
-        return Ok(Stop::Dropped);
-    }
     if out.send(Signal::Connected).await.is_err() {
         return Ok(Stop::OutputClosed);
     }
@@ -151,6 +155,23 @@ async fn one_feed(
     Ok(Stop::Dropped)
 }
 
+async fn open(client: &Client, sids: Option<&str>) -> Result<Option<reqwest::Response>, Error> {
+    client.ensure_lease().await?;
+    let req = client
+        .request(Method::GET, "/v1/events")
+        .header("Accept", "text/event-stream")
+        .query(&[("app_patches", "elided"), ("app_opens", "summary")]);
+    let req = match sids {
+        Some(sids) => req.query(&[("sids", sids)]),
+        None => req.query(&[("scope", "fleet")]),
+    };
+    let Ok(result) = timeout(OPEN_WAIT, client.raw(req)).await else {
+        return Ok(None);
+    };
+    let response = result?;
+    Ok((response.status() == StatusCode::OK).then_some(response))
+}
+
 fn next_cursor(current: i64, event: &mut Value) -> i64 {
     let reset = event["type"] == "subscription.ready"
         || event["type"] == "event.elided"
@@ -168,7 +189,7 @@ fn next_cursor(current: i64, event: &mut Value) -> i64 {
 /// Keep partial UTF-8 bytes between chunks. Drop invalid/oversize events and
 /// require a blank line before dispatch, just as the reference reader does.
 #[derive(Default)]
-struct Frames {
+pub(crate) struct Frames {
     line: Vec<u8>,
     data: Vec<u8>,
     skip: bool,
@@ -176,7 +197,7 @@ struct Frames {
 }
 
 impl Frames {
-    fn push(&mut self, byte: u8) -> Option<Value> {
+    pub(crate) fn push(&mut self, byte: u8) -> Option<Value> {
         let after_cr = std::mem::replace(&mut self.after_cr, byte == b'\r');
         if after_cr && byte == b'\n' {
             return None;
@@ -198,7 +219,9 @@ impl Frames {
             self.skip = false;
         } else if let Some(data) = self.line.strip_prefix(b"data:") {
             let data = data.strip_prefix(b" ").unwrap_or(data);
-            if self.data.len() + data.len() > SSE_FRAME_MAX_BYTES {
+            if self.data.len() + usize::from(!self.data.is_empty()) + data.len()
+                > SSE_FRAME_MAX_BYTES
+            {
                 self.skip = true;
             }
             if !self.skip {
@@ -234,5 +257,35 @@ mod tests {
         assert_eq!(event["is_repair"], true);
         assert_eq!(reconnect_delay(0), Duration::from_millis(250));
         assert_eq!(reconnect_delay(25), Duration::from_secs(5));
+    }
+}
+
+#[cfg(test)]
+mod subscription_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_initial_cursor_change_does_not_replace_a_live_session_subscription() {
+        let sessions = |id: &str, seq| Subscription::Sessions([(id.to_owned(), seq)].into());
+        let running = sessions("s", 1);
+        let (control, mut subscriptions) = watch::channel(running.clone());
+        control.send(sessions("s", 10)).unwrap();
+        assert!(
+            timeout(
+                Duration::from_millis(10),
+                changed_set(&mut subscriptions, &running)
+            )
+            .await
+            .is_err()
+        );
+        control.send(sessions("other", 0)).unwrap();
+        assert!(
+            timeout(
+                Duration::from_secs(1),
+                changed_set(&mut subscriptions, &running)
+            )
+            .await
+            .is_ok()
+        );
     }
 }

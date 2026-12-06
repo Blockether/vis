@@ -46,7 +46,7 @@ impl Client {
         let body: Value = self
             .json(self.request(Method::GET, &path), READ_WAIT)
             .await?;
-        body["artifacts"].as_array().cloned().ok_or(Error::Decode)
+        Ok(body["artifacts"].as_array().cloned().unwrap_or_default())
     }
 
     /// Write to a caller-owned sink. A failure can leave a partial output.

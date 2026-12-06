@@ -768,7 +768,10 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
     );
     assert_eq!(
         effects,
-        [Effect::Copy(super::activity_copy::copy_text(&rows[1..]))]
+        [Effect::ExportActivity {
+            id: id.into(),
+            revision: Some(4)
+        }]
     );
     let newer = page(0, Some(1), 5, &rows[0]);
     bubble.iterations[0]["forms"][0]["activity"] = newer.clone();

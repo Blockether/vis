@@ -14,7 +14,10 @@
         total
         (reduce (fn [total ^java.io.File file]
                   (let [filename (.getName file)]
-                    (if (and (str/ends-with? filename ".clj") (not (#{"export.clj" "tuidiff.clj"} filename)))
+                    ;; The tuidiff launchers start the engine to record worlds. They do not export grids.
+                    (if (and (str/ends-with? filename ".clj")
+                             (not= "export.clj" filename)
+                             (not (str/starts-with? filename "tuidiff")))
                       (let [slice (subs filename 0 (- (count filename) 4))
                             ns-sym (symbol (str prefix (str/replace slice "_" "-")))]
 

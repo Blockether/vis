@@ -1,6 +1,7 @@
 //! App surface, review controls and picker projections. The shell runs its effects.
 
 pub mod diff;
+pub mod fleet;
 pub mod log;
 mod map;
 mod model;
