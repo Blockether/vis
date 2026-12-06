@@ -3,6 +3,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.tui.block-fixtures-test :as blocks]
+            [com.blockether.vis.tui.chat :as chat]
             [com.blockether.vis.tui.council-transcript-test :as council]
             [com.blockether.vis.tui.golden.gallery :as gallery]
             [com.blockether.vis.tui.golden.grid :as grid]
@@ -33,12 +34,42 @@
 (defn- cases
   []
   (concat (rich-cases)
+          (for [[id rows] [["test" [@#'rich/test-receipt]] ["lint" [@#'rich/lint-receipt]]
+                           ["both" [@#'rich/test-receipt @#'rich/lint-receipt]]]]
+            {:id (str "receipt-" id)
+             :role :assistant
+             :text ""
+             :iterations [{:forms [{:activity {:rows rows}}]}]
+             :open true})
           (for [[id entry]
                 [["git" #'blocks/git-fence-entry] ["value" #'blocks/plain-value-entry]
                  ["value-error" #'blocks/value-error-entry] ["cancelled" #'blocks/cancelled-entry]
                  ["timeout" #'blocks/timeout-entry] ["merged" #'blocks/merged-fences-entry]]]
             {:id (str "block-" id) :role :assistant :text "" :iterations [(entry)] :open true})
-          [{:id "council-closed"
+          [{:id "error-provider"
+            :role :assistant
+            :content [{"id" "provider-error-167"
+                       "type" "error"
+                       "code" "provider_rate_limit"
+                       "title" "Provider rate-limited"
+                       "explanation" "the provider is throttling new requests."
+                       "next_step" "wait and retry, or switch provider/model."
+                       "message" "Flattened fallback must not be painted."
+                       "status" 429
+                       "provider" "anthropic"
+                       "request_id" "req_167"
+                       "attempts" [{"provider" "anthropic"
+                                    "model" "claude-opus-4"
+                                    "status" 429
+                                    "reason" "rate-limit"}]}]}
+           {:id "error-mixed"
+            :role :assistant
+            :content [{"type" "prose" "markdown" "The first step worked."}
+                      {"type" "error" "code" "runtime_failed" "message" "The next step failed."}]}
+           {:id "error-legacy"
+            :role :assistant
+            :content [{"type" "error" "code" "runtime_failed" "message" "The next step failed."}]}
+           {:id "council-closed"
             :role :user
             :text council/request-text
             :request-kind :council
@@ -65,8 +96,14 @@
                             "cases"))))
 
 (defn- paint
-  [{:keys [iterations text open] :as message} width opts]
-  (let [scope
+  [{:keys [content iterations text open] :as message} width opts]
+  (let [text
+        (if content (chat/content->markdown content) text)
+
+        message
+        (assoc message :text text)
+
+        scope
         {:session-id "golden"
          :session-turn-id (:id message)
          :detail-expansions (when open {:vis.channel-tui/expand-all-details? true})}

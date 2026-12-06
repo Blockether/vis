@@ -18,7 +18,9 @@ pub(super) fn layout(
     let user = bubble.role == Role::User;
     let cancelled = !user && bubble.status == "cancelled";
     let queued = user && bubble.status == "queued";
-    let error = !user && !cancelled && (bubble.status == "failed" || !bubble.error.is_null());
+    let error = !user
+        && !cancelled
+        && (!bubble.error.is_null() || (bubble.status == "failed" && bubble.text.is_empty()));
     let mut header = Row::new();
     let role_ink = if cancelled || queued {
         "dialog-hint"
@@ -97,7 +99,11 @@ pub(super) fn layout(
         } else {
             bubble.error.clone()
         };
-        error_body(&mut rows, &error, cols);
+        if error["type"] == "error" {
+            error_card(&mut rows, &bubble.text, cols);
+        } else {
+            error_body(&mut rows, &error, cols);
+        }
     } else {
         assistant_body(&mut rows, bubble, cols, folds, answer_band, cancelled);
     }
@@ -208,6 +214,20 @@ fn user_body(
     }
     rows.extend(body);
     pad.hits.clear();
+    rows.push(pad);
+}
+
+fn error_card(rows: &mut Vec<Row>, markdown: &str, cols: usize) {
+    let style = Style::new("footer-error-fg", "warning-bg");
+    let rail = ink(style, "warning-border");
+    rows.push(Row::new());
+    let mut pad = Row::band(cols, style);
+    pad.push(0, "│", rail);
+    rows.push(pad.clone());
+    for mut row in prose::rows(markdown, cols, 2, LayoutKind::Error) {
+        row.push(0, "│", rail);
+        rows.push(row);
+    }
     rows.push(pad);
 }
 
@@ -499,6 +519,11 @@ fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure,
             }
             rows.push(Row::band(cols, CODE));
         }
+    }
+    if source.is_empty()
+        && (!list(&form["activity"], "rows").is_empty() || !form["activity"]["history"].is_null())
+    {
+        rows.push(Row::band(cols, CODE));
     }
     activity::band(rows, &form["activity"], cols, folds, node);
     if !form["error"].is_null() {
