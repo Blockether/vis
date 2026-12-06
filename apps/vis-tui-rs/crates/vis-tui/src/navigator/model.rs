@@ -54,7 +54,8 @@ impl LocalTab {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
 pub struct Field {
     pub text: String,
     /// A UTF-8 byte index. Movement always keeps it at a character boundary.
@@ -75,14 +76,16 @@ pub struct RailSearch {
     pub generation: u64,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
 pub struct FolderEntry {
     pub name: String,
     pub path: String,
     pub branch: Option<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
 pub struct Folder {
     pub field: Field,
     pub moving: Option<String>,

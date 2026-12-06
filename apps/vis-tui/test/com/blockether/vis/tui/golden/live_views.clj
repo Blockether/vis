@@ -28,6 +28,10 @@
                                (primitives/fixture))
         complex (live/opened fixture)
         panel (live/opened (assoc fixture :placement :panel))
+        single (fn [id]
+                 (-> (assoc fixture :nodes (filterv #(= id (:id %)) (:nodes fixture)))
+                     live/opened
+                     (assoc :is-following false)))
         form (#'ask-test/otp-form)
         recording (live-test/recorded-ci-source)
         recorded (live/recorded-pane recording "s1")]
@@ -36,6 +40,8 @@
      ["inline" {:surface :inline :pane simple}]
      ["recorded-inline" {:surface :inline :pane recorded :recording recording}]
      ["primitives" {:surface :band :pane complex}]
+     ["canvas" {:surface :band :pane (single "canvas")}]
+     ["picture" {:surface :band :pane (single "logo-change")}]
      ["panel" {:surface :panel :pane panel}]
      ["otp" {:surface :ask :form form}]]))
 

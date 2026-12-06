@@ -6,6 +6,7 @@
             [com.blockether.vis.tui.capture :as cap]
             [com.blockether.vis.tui.golden.grid :as grid]
             [com.blockether.vis.tui.dialogs :as dialogs]
+            [com.blockether.vis.tui.session-export :as transfer]
             [com.blockether.vis.tui.session-metrics-test :as metrics-test]
             [com.blockether.vis.tui.session-navigator-test :as navigator-test]
             [com.blockether.vis.tui.input :as input]
@@ -29,6 +30,9 @@
      :groups (:groups sidebar)
      :pages (:pages sidebar)
      :open true :focused (:focused? sidebar) :index (:index sidebar)
+     :folder (when-let [field (:adding sidebar)]
+               {:field (select-keys field [:text :cursor]) :rows (:rows field)
+                :base (:listing-path field) :index (:index field) :loading (boolean (:loading? field))})
      :expanded (vec (:expanded sidebar))
      :selected (update-vals (:selected sidebar {}) vec)
      :active_session (get-in db [:session :id])
@@ -51,6 +55,7 @@
                 :move (update-in db [:project-sidebar :index]
                                  #(min (count (projects/sidebar-entries db)) (max 1 (+ % a))))
                 :blur (assoc-in db [:project-sidebar :focused?] false)
+                :adding (assoc-in db [:project-sidebar :adding] a)
                 :toggle-project (update-in db [:project-sidebar :expanded]
                                            #(if (contains? % a) (disj % a) (conj % a)))
                 :toggle-session (let [[_ pid sid] (projects/key-action db (cap/key-stroke (if (= k :space) \space k)))]
@@ -74,11 +79,18 @@
                             {:sessions [{"id" "live-session" "title" "Writing tests" "live" true
                                          "turn_count" 12 "favorite_rank" 1}
                                         {"id" "idle-session" "title" "Finished review" "turn_count" 7}]
-                             :grouped []}))]
+                             :grouped []}))
+        listing (fn [text entries]
+                  (assoc-in (tests/fixture-db) [:project-sidebar :adding]
+                            (assoc (projects/add-field-listing {:text text :cursor (count text)}
+                                                               "/work/" entries)
+                              :listing-path "/work")))]
     [["attention" (tests/news-fixture-db) [:down :down]]
      ["saved" saved [:down :down :down :down]]
      ["folded" saved [:left]]
-     ["selected" saved [:down :down :down :down :down :space :escape]]]))
+     ["selected" saved [:down :down :down :down :down :space :escape]]
+     ["folder-choices" (listing "/work/" (get tests/browse-listing "entries")) [:down :down]]
+     ["folder-empty" (listing "/work/zz" []) []]]))
 
 (defn- export-rail!
   "Write sidebar grids and their project, session and key input."
@@ -210,11 +222,68 @@
       (* (count themes) (count sizes) (count cases))
       (finally (theme/apply-theme! before)))))
 
+(defn- workflow-cases []
+  (let [turns [{"turn_id" "turn-1" "position" 1 "request" "Review the changes"}
+               {"turn_id" "turn-42" "position" 42 "request" "Check the change"}]]
+    [["delete-cancel" {:title "Finished review" :keys [:right]}]
+     ["export-format" {:session "0f3f2a1e-1111" :title "Fix a/b" :keys [:down :down]}]
+     ["fork-filter" {:session "current" :turns turns :keys [\c \h \e]}]]))
+
+(defn- workflow-grid [kind input opts]
+  (let [{:keys [cols rows keys title turns]} input
+        {:keys [frames]}
+        (grid/capture!
+          {:cols cols :rows rows :keys (conj keys :escape)
+           :paint! (fn [{:keys [screen]}]
+                     (case kind
+                       "delete-cancel"
+                       (dialogs/confirm-dialog! screen "Delete session"
+                          (str "Permanently delete " title "? This cannot be undone."))
+                       "export-format"
+                       (dialogs/select-dialog! screen "Export session as…"
+                          (mapv #(assoc % :hint (str (:key %))) transfer/formats)
+                          {:height :content :enter-label "export"})
+                       "fork-filter"
+                       (dialogs/searchable-select! screen "Fork session at…"
+                          (dialogs/fork-turn-items
+                            (mapv (fn [t] {:id (get t "turn_id") :position (get t "position")
+                                          :user-request (get t "request")}) turns))
+                          {:placeholder "Filter turns…" :enter-label "fork here"})))}
+          opts)]
+    (nth frames (count keys))))
+
+(defn- export-workflows! [out-dir]
+  (let [before @theme/active-theme-id
+        cases (workflow-cases)
+        sizes [[96 26] [168 50]]
+        themes (shared/available-theme-ids)]
+    (try
+      (doseq [[kind data] cases [cols rows] sizes
+              :let [stem (str kind "-" cols)
+                    input-file (str "inputs/" stem ".json")
+                    input (assoc data :cols cols :rows rows)]]
+        (write-json! (io/file out-dir input-file) (update input :keys (fn [keys] (mapv #(if (keyword? %) (name %) (str %)) keys))))
+        (doseq [id themes]
+          (theme/apply-theme! id)
+          (let [name (str stem "-" id)
+                renderer (case kind
+                           "delete-cancel" "confirm-dialog!"
+                           "export-format" "select-dialog!"
+                           "fork-filter" "searchable-select!")
+                opts {:id (str "navigator/" name) :theme id
+                      :source {:renderer (str "com.blockether.vis.tui.dialogs/" renderer)
+                               :input (str "golden/navigator/" input-file)}
+                      :palette (palettes id)}]
+            (grid/write-grid! (io/file out-dir (str name ".json"))
+                              (workflow-grid kind input opts)))))
+      (* (count themes) (count sizes) (count cases))
+      (finally (theme/apply-theme! before)))))
+
 (defn export!
   "Write project rail, session browser and session metrics grids."
   [out-dir]
   (let [zone (TimeZone/getDefault)]
     (try
       (TimeZone/setDefault (TimeZone/getTimeZone "UTC"))
-      (+ (export-rail! out-dir) (export-dialogs! out-dir))
+      (+ (export-rail! out-dir) (export-dialogs! out-dir) (export-workflows! out-dir))
       (finally (TimeZone/setDefault zone)))))

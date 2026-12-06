@@ -587,19 +587,19 @@ fn draw_folder(p: &mut Paint<'_>, state: &NavigatorState, folder: &Folder, bg: C
     }
     for (offset, (i, row)) in complete {
         let y = 4 + offset;
-        let branch = row.branch.as_deref().map(|s| truncate_columns(s, w / 3));
+        let branch = row
+            .branch
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| truncate_columns(s, w / 3));
         let hint_x = w - 2 - branch.as_deref().map_or(0, width);
         let active = Some(i) == folder.index;
-        let highlight_bg = p.color("header-active-tab-bg");
         let style = if active {
-            bold(plain(
-                legible(p.color("header-active-tab-fg"), highlight_bg, p.theme),
-                highlight_bg,
-            ))
+            plain(fg, bg).add_modifier(Modifier::BOLD | Modifier::REVERSED)
         } else {
             plain(fg, bg)
         };
-        p.fill(1, y, hint_x.saturating_sub(3), style);
+        p.fill(1, y, hint_x.saturating_sub(1), style);
         p.put(
             1,
             y,
@@ -612,15 +612,24 @@ fn draw_folder(p: &mut Paint<'_>, state: &NavigatorState, folder: &Folder, bg: C
     }
     let y = h.saturating_sub(if state.error.is_some() { 5 } else { 4 });
     let label = if folder.saving {
-        " Creating folder… "
+        "Creating folder…"
     } else {
-        " New folder  Ctrl+N "
+        "New folder  Ctrl+N"
     };
-    p.put(
-        2,
-        y,
+    let at = ratatui::layout::Position::new(
+        p.area.x.saturating_add(2),
+        p.area.y.saturating_add(y as u16),
+    );
+    crate::dialogs::components::render_button(
+        p.area,
+        p.buffer,
+        at,
         label,
-        plain(p.color("button-fg"), p.color("button-bg")),
+        crate::dialogs::components::Button {
+            hovered: state.hover == Some(Hit::NewFolder),
+            ..Default::default()
+        },
+        p.theme,
     );
 }
 

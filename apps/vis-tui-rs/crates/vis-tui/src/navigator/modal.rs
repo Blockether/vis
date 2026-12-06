@@ -41,18 +41,11 @@ fn inner(layout: Layout) -> Rect {
 /// The footer, border and back button belong to the host. The body uses the
 /// navigator's query row as its origin and keeps both boundary columns.
 pub fn browser_modal(state: &BrowserState, area: Rect) -> Modal {
-    let mut modal = Modal::new(
-        BROWSER_ID,
-        if state.archived {
-            "Sessions · archived"
-        } else {
-            "Sessions"
-        },
-        dialogs::Dialog::Custom,
-    );
+    let mut modal = Modal::new(BROWSER_ID, state.title(), dialogs::Dialog::Custom);
+    let (width, height) = state.host_size(area.width);
     modal.host = HostOptions {
-        content_width: Some(usize::from(area.width.saturating_sub(4))),
-        content_height: Some((state.rows(false).len().saturating_add(3)).max(24)),
+        content_width: Some(width),
+        content_height: Some(height),
         extra_rows: browser::HOST_EXTRA_ROWS,
         ..HostOptions::default()
     };
@@ -85,6 +78,7 @@ pub fn paint_browser(
 ) -> Option<Position> {
     let body = inner(layout);
     browser::render(body, buffer, state, palette);
+    dialogs::render_hint_bar(layout, buffer, palette, &state.hints());
     let (x, y) = browser::cursor(body, state);
     Some(Position::new(x, y))
 }
@@ -96,6 +90,12 @@ pub fn paint_metrics(
     palette: &dyn Palette,
 ) -> Option<Position> {
     metrics::render(layout.content, buffer, state, palette);
+    dialogs::render_hint_bar(
+        layout,
+        buffer,
+        palette,
+        &[("↑↓", "scroll"), ("b/f", "details"), ("Esc", "close")],
+    );
     None
 }
 
@@ -119,8 +119,8 @@ fn terminal_key(key: Key) -> Option<KeyEvent> {
             return Some(KeyEvent::new(
                 KeyCode::Char(ch),
                 KeyModifiers::from_bits_truncate(
-                    u8::from(ctrl) * KeyModifiers::CONTROL.bits()
-                        | u8::from(alt) * KeyModifiers::ALT.bits(),
+                    (u8::from(ctrl) * KeyModifiers::CONTROL.bits())
+                        | (u8::from(alt) * KeyModifiers::ALT.bits()),
                 ),
             ));
         }
@@ -237,7 +237,7 @@ pub enum Outcome {
         color: Option<String>,
         sessions: Vec<String>,
     },
-    Show(Request),
+    Show(Box<Request>),
     Command(menu::Command),
     Export {
         session: String,
@@ -417,6 +417,7 @@ pub fn fork_points(session: String, data: &Value) -> Option<Request> {
         PickerOptions {
             filter: true,
             placeholder: Some("Filter turns…".into()),
+            content_height: true,
             enter_label: Some("fork here".into()),
             ..Default::default()
         },
@@ -582,7 +583,12 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
         (Intent::Action(Dialog::NewGroup { project, root }), DialogResult::Text(name))
             if !name.is_empty() =>
         {
-            vec![Outcome::Show(group_color(project, root, name, Vec::new()))]
+            vec![Outcome::Show(Box::new(group_color(
+                project,
+                root,
+                name,
+                Vec::new(),
+            )))]
         }
         (
             Intent::Action(Dialog::Recolor {
@@ -627,12 +633,12 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
         (Intent::MoveNewGroup { project, sessions }, DialogResult::Text(name))
             if !name.is_empty() =>
         {
-            vec![Outcome::Show(group_color(
+            vec![Outcome::Show(Box::new(group_color(
                 project,
                 String::new(),
                 name,
                 sessions,
-            ))]
+            )))]
         }
         (
             Intent::Action(Dialog::Move {
@@ -641,7 +647,7 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
             DialogResult::Item(item),
         ) => {
             if item.id == Value::Bool(true) {
-                return vec![Outcome::Show(move_new_group(project, sessions))];
+                return vec![Outcome::Show(Box::new(move_new_group(project, sessions)))];
             }
             sessions
                 .into_iter()

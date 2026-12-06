@@ -21,7 +21,7 @@ pub struct Find {
 }
 
 impl Find {
-    pub(super) fn recompute(&mut self, rows: &[Row]) {
+    pub(super) fn recompute<'a>(&mut self, rows: impl Iterator<Item = &'a Row>) {
         self.matches.clear();
         self.total = 0;
         if self.query.trim().is_empty() {
@@ -33,7 +33,7 @@ impl Find {
         } else {
             self.query.to_lowercase()
         };
-        for (row, line) in rows.iter().enumerate() {
+        for (row, line) in rows.enumerate() {
             let original = line.text();
             // Lowercase mappings can expand a scalar. Convert matching byte offsets
             // back to the original string before counting terminal columns.
@@ -151,18 +151,8 @@ pub fn render_bar(
     let mut at = left + 2 + width(&field);
     p.put(at, y + 1, &count, body);
     at += width(&count);
-    let label = if state.case_sensitive {
-        " ABC "
-    } else {
-        " abc "
-    };
     let mut hits = Vec::new();
-    for (label, action) in [
-        (label, FindAction::Case),
-        (" ← ", FindAction::Previous),
-        (" ▶ ", FindAction::Next),
-        (" ✕ ", FindAction::Close),
-    ] {
+    for (label, action) in buttons(state) {
         p.put(at, y + 1, label, BUTTON);
         if let Some(hit) = Hit::clipped(area, at, y + 1, width(label), Target::Find(action)) {
             hits.push(hit);
@@ -173,6 +163,39 @@ pub fn render_bar(
     }
     p.put(at, y + 1, "│", border);
     hits
+}
+
+fn buttons(state: &Find) -> [(&'static str, FindAction); 4] {
+    [
+        (
+            if state.case_sensitive {
+                " ABC "
+            } else {
+                " abc "
+            },
+            FindAction::Case,
+        ),
+        (" ← ", FindAction::Previous),
+        (" ▶ ", FindAction::Next),
+        (" ✕ ", FindAction::Close),
+    ]
+}
+
+pub(super) fn hits(area: Rect, state: &Find) -> impl Iterator<Item = Hit> {
+    let (left, _, field, count) = find_geometry(state, area);
+    let y = usize::from(area.y) + 1;
+    let active = state.active && area.height >= 3;
+    let mut at = left + 2 + width(&field) + width(&count);
+    buttons(state)
+        .into_iter()
+        .filter_map(move |(label, action)| {
+            let cols = width(label);
+            let hit = active
+                .then(|| Hit::clipped(area, at, y, cols, Target::Find(action)))
+                .flatten();
+            at += cols + 1;
+            hit
+        })
 }
 
 pub fn render_latest(area: Rect, buffer: &mut Buffer, label: &str, palette: &dyn Palette) {

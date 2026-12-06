@@ -718,7 +718,8 @@ pub fn hit(area: Rect, state: &NavigatorState, col: u16, row: u16) -> Option<Hit
         {
             return Some(Hit::Folder(i));
         }
-        if y == h.saturating_sub(if error { 5 } else { 4 }) && (2..22).contains(&x) {
+        let label_columns = if folder.saving { 16 } else { 18 };
+        if y == h.saturating_sub(if error { 5 } else { 4 }) && (2..2 + label_columns).contains(&x) {
             return Some(Hit::NewFolder);
         }
     } else {
@@ -1036,6 +1037,7 @@ fn clear_session(state: &mut NavigatorState, id: &str) {
     }
     if let Some(s) = state.search.as_mut() {
         s.rows.retain(|v| text(search_session(v), "id") != id);
+        s.hits.retain(|v| text(search_session(v), "id") != id);
     }
     state.drafts.remove(id);
     state.tabs.retain(|t| t.session_id != id);
@@ -1097,6 +1099,17 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
                     Mutation::DeleteSession { id } => {
                         clear_session(state, &id);
                         effects.push(Effect::SessionDeleted(id));
+                    }
+                    Mutation::DeleteProject { .. } | Mutation::DeleteGroup { .. } => {
+                        for id in value["deleted_session_ids"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                        {
+                            clear_session(state, id);
+                            effects.push(Effect::SessionDeleted(id.to_owned()));
+                        }
                     }
                     Mutation::CreateProject { .. } | Mutation::EditProject { .. } => {
                         state.folder = None
