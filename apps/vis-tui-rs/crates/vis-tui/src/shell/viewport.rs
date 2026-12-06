@@ -3,8 +3,12 @@
 use ratatui::{buffer::Buffer, layout::Rect};
 use vis_tui_theme::Palette;
 
-use super::paint::{fill, ink};
-use crate::transcript::TranscriptState;
+use super::{
+    header::button,
+    hit::Action,
+    paint::{Chrome, fill, ink},
+};
+use crate::transcript::{Target, TranscriptState};
 
 pub(crate) fn content(area: Rect) -> Rect {
     Rect::new(
@@ -61,6 +65,28 @@ impl Bar {
         let offset = row.saturating_sub(self.track.y).min(last);
         (f64::from(offset) / f64::from(last) * self.bottom as f64).round() as usize
     }
+}
+
+pub(crate) fn jump(area: Rect, buf: &mut Buffer, count: usize, ctx: &mut Chrome<'_>) {
+    if area.height == 0 {
+        return;
+    }
+    let unit = if count == 1 { "message" } else { "messages" };
+    let chord = ctx
+        .keymap
+        .chord("recenter")
+        .unwrap_or_else(|| "Command Palette".into());
+    let label = format!(" ↓ {count} {unit} ({chord}) ");
+    let col = usize::from(area.width).saturating_sub(vis_tui_width::width(&label)) / 2;
+    let row = Rect::new(area.x, area.bottom() - 1, area.width.saturating_sub(2), 1);
+    button(
+        buf,
+        row,
+        col,
+        &label,
+        Action::Transcript(Target::Latest),
+        ctx,
+    );
 }
 
 #[cfg(test)]

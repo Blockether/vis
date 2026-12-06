@@ -145,12 +145,26 @@ impl Features for PromptView<'_> {
                         answer_band: palette.color("answer-bg") != palette.color("terminal-bg"),
                     },
                 );
-                transcript::render(content, buf, state, palette);
+                transcript::render_body(content, buf, state, palette);
                 if let Some(bar) = viewport::Bar::new(area, state) {
                     bar.paint(buf, palette);
                 }
-                for hit in transcript::hits(content, state) {
+                for hit in transcript::body_hits(content, state) {
                     hits.register(hit.bounds, Action::Transcript(hit.target));
+                }
+                if let Some(count) = state.remaining_message_count() {
+                    let keymap = self.runtime.prompt.editor.keymap();
+                    viewport::jump(
+                        area,
+                        buf,
+                        count,
+                        &mut shell::paint::Chrome {
+                            hits,
+                            pointer: self.pointer,
+                            palette,
+                            keymap,
+                        },
+                    );
                 }
                 transcript::find_cursor(content, state)
             }
