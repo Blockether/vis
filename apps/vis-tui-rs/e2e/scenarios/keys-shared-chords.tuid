@@ -27,3 +27,10 @@ snap disclosure-labels
 keys Esc
 wait-idle 500
 snap label-cancel
+# Select the badge on the result. It must fold instead of entering the draft.
+keys C-x b z
+wait-text "Jump to fold" 15000
+keys a
+sleep 4600
+wait-idle 500
+snap label-selected
