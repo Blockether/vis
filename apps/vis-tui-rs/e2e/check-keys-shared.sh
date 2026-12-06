@@ -2,22 +2,43 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -eq 0 ]]; then set -- groups fork; fi
+if [[ $# -eq 0 ]]; then set -- groups fork team transfer; fi
 mkdir -p target
 out=$(mktemp -d "target/keys-shared.XXXXXX")
 printf 'Captures: %s\n' "$out"
 tuidiff=${TUIDIFF_BIN:-$PWD/target/debug/tuidiff}
 for scene in "$@"; do
+  mode=session
+  workspace=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
   case "$scene" in
     groups) world=e2e/worlds/palette-groups.json ;;
     fork) world=e2e/worlds/palette-saved-fork.json ;;
+    team) mode=team-dock; world=e2e/worlds/team-dock.json ;;
+    transfer) world=e2e/worlds/keys-shared-transfer.json
+      workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
     *) printf 'Unknown shared chord scene: %s\n' "$scene" >&2; exit 2 ;;
   esac
   export TUIDIFF_WORLD="$world"
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-shared-$scene.tuid"
   for theme in dark light; do
-    ./e2e/reference.sh session "$theme" "$out/$scene-$theme-reference"
-    ./e2e/candidate.sh session "$theme" "$out/$scene-$theme-candidate"
+    if [[ "$scene" == transfer ]]; then
+      config="$PWD/$out/xdg"
+      mkdir -p -- "$config"
+      printf 'XDG_DOWNLOAD_DIR="%s/downloads"\n' "$config" >"$config/user-dirs.dirs"
+      exported="$config/downloads/Vis Artifacts/audit-the-sample-0d3140a1.vissnap"
+      saved="$out/$scene-$theme-reference.vissnap"
+      XDG_CONFIG_HOME="$config" TUIDIFF_WORKSPACE="$workspace" \
+        ./e2e/reference.sh "$mode" "$theme" "$out/$scene-$theme-reference"
+      test -s "$exported"
+      mv -- "$exported" "$saved"
+      XDG_CONFIG_HOME="$config" TUIDIFF_WORKSPACE="$workspace" \
+        ./e2e/candidate.sh "$mode" "$theme" "$out/$scene-$theme-candidate"
+      cmp -- "$saved" "$exported"
+      mv -- "$exported" "$out/$scene-$theme-candidate.vissnap"
+    else
+      TUIDIFF_WORKSPACE="$workspace" ./e2e/reference.sh "$mode" "$theme" "$out/$scene-$theme-reference"
+      TUIDIFF_WORKSPACE="$workspace" ./e2e/candidate.sh "$mode" "$theme" "$out/$scene-$theme-candidate"
+    fi
     "$tuidiff" compare "$out/$scene-$theme-reference" "$out/$scene-$theme-candidate"
   done
 done

@@ -53,10 +53,10 @@ four states of the disclosure labels.
 | `C-x s d` | `delete-session` | `keymap.json:101` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s a` | `archive-session` | `keymap.json:109` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s f` | `fork-session` | `keymap.json:116` | DONE: `keys-shared-fork/saved-fork` opens the saved fork with the gateway response in both themes |
-| `C-x s t` | `fork-at-turn` | `keymap.json:124` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; test a saved fork from the chord |
+| `C-x s t` | `fork-at-turn` | `keymap.json:124` | DONE: `keys-shared-transfer/fork-turn-picker` and `fork-turn-saved` compare selection and the opened copy in both themes |
 | `C-x s m` | `session-group` | `keymap.json:132` | PARTIAL: fetches groups for the current project and opens a single-session move picker; commit proof is open |
 | `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: `keys-shared-files/metrics` matches the empty metrics dialog in both themes; measured rows still need a replay |
-| `C-x s e` | `export-session` | `keymap.json:147` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; check the exported file from the chord |
+| `C-x s e` | `export-session` | `keymap.json:147` | DONE: `keys-shared-transfer/export-format` and `export-saved` compare the picker and saved result in both themes; the runner compares snapshot bytes |
 | `C-x s i` | `import-session` | `keymap.json:155` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; check a saved import from the chord |
 | `C-x g n` | `group-new` | `keymap.json:162` | DONE: `keys-shared-groups/group-created` checks the saved action in both themes |
 | `C-x g r` | `group-rename` | `keymap.json:170` | DONE: `keys-shared-groups/rename-group` checks the saved action in both themes |
@@ -75,7 +75,7 @@ four states of the disclosure labels.
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
 | `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords/disclosure-labels`, `label-cancel` and `label-selected` in both themes; live cards and notice frames still open |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
-| `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: guard and toggle implemented; keygap4 owns panel input and app routing |
+| `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: integration `live-canvas` proves opening a live panel and receiving patches at two sizes in both themes; a selected side app must also pass the guard |
 | `C-x b o` | `session-apps` | `keymap.json:299` | DONE: `keys-session-apps` checks this chord, app choices and placements in both themes |
 | `C-x b w` | `switch-project` | `keymap.json:307` | `shell/runtime.rs::command` → `navigator_input` |
 | `C-x b a` | `toggle-agent-dock` | `keymap.json:314` | `agent_team::update` |
@@ -91,7 +91,7 @@ four states of the disclosure labels.
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |
 | `C-x q s` | `queue-send-all-now` | `keymap.json:400` | PARTIAL: sends `QueueMsg::SendNow` from the chord; check the delivery mutation and resulting screen |
 | `C-x q e` | `queue-edit` | `keymap.json:408` | DONE: `keys-queue/queue-focus`, `queue-mark` and `queue-blur` compare focus and return in both themes (ae933e4ed and 590aaeecf) |
-| `C-x t t` | `agent-team` | `keymap.json:416` | PARTIAL: `keys-shared-chords/team-inspector` in both themes; child selection and refresh need a populated team |
+| `C-x t t` | `agent-team` | `keymap.json:416` | DONE: `keys-shared-team` compares the populated list, refresh, filter, child and return in both themes |
 | `C-x t b` | `agent-parent` | `keymap.json:425` | `agent_team/model.rs::breadcrumb` |
 
 ## Palette and slash commands
