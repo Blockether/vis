@@ -29,12 +29,10 @@ and release. Keep `apps/vis-tui-rs/` as the Cargo workspace; remove
   `HOME`/`VIS_HOME`, gateway URL and token, session runtime flags, and TLS trust
   for the Rust client. Test custom CA roots, including `VIS_CA_CERT`; Java trust
   flags cannot supply roots to Rust TLS. Do not log tokens.
-- Decide who starts the local gateway. The Rust snapshot has a managed launcher
-  path (`crates/vis-tui/src/main.rs`, `vis-tui-wire/src/target.rs`), but the public
-  contract says direct `vis-tui` only connects. Keep gateway ownership in
-  `vis-agent tui` and test that a spawned child does not start another launcher.
-  Check `--gateway` and `--gateway=…`, token forms and aliases against the old CLI;
-  the snapshot parser has separate-value branches, and the shell detects both forms.
+- `vis-agent tui` starts the local gateway. Direct `vis-tui` only connects.
+  The standalone smoke test checks that the Rust client does not start a launcher.
+  Both `--gateway URL` and `--gateway=URL` work. Keep the token forms and aliases
+  for existing calls.
 
 ## Release and installer inventory
 
