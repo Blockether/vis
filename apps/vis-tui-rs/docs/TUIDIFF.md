@@ -260,3 +260,22 @@ CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
 The proof captures 32 frames per run. It compares both clients with their own
 rerun and with each other. `bin/export-goldens OUT` writes the reference turn
 frames to `OUT/e2e/turn`.
+
+## Queue read failure at reconnect
+
+The probe uses the recorded `reconnect.json` stream. It adds queued rows,
+a refused move, a failed queue GET, and a new queue snapshot. The first
+stream closes after the failed GET. The second stream has the same epoch.
+
+Run this probe on a checkout with the queue key routes (`ae933e4ed`):
+
+```sh
+CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
+python3 e2e/queue-reconnect.py target/queue-reconnect-proof
+```
+
+The probe records the requests from both clients. Rust must omit `after` and
+`epoch` from the second attach control. It then reads the canonical queue and
+shows its new row. The reference sends `after: 1` and does not read the queue
+again. **DIFFERENT by intent: client.clj:2397**. The probe checks wire requests
+and screen text, not equality between the two screens.

@@ -1,0 +1,11 @@
+# A refused move makes the client read the queue again. This read fails too.
+clock 1796527200000
+wait-text "Scratch pad" 120000
+wait-text "Show the sample result" 30000
+wait-text "Original queue B" 30000
+keys C-x q e K
+# The recorded stream also waits for the failed GET before it closes.
+SETTLE
+release 1
+wait-text "RESULT_TEXT" 30000
+snap after-reconnect
