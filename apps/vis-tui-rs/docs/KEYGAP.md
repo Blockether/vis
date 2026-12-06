@@ -99,7 +99,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | `show-sessions` | `dialogs.clj:9711` | `shell/surfaces.rs::open_browser` | PARTIAL: `/show-sessions` routes locally; no matching PTY proof |
 | `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | PARTIAL: `/new-session` routes locally; no matching PTY proof |
 | `rename-session` | `dialogs.clj:9713` | PARTIAL: `keys-palette-session/palette-rename` matches the prompt; test a saved rename. | PARTIAL: `slash-rename` matches the prompt; test a saved rename. |
-| `fork-session` | `dialogs.clj:9719` | PARTIAL: sends the fork mutation; test the new tab. | PARTIAL: local route; test the new tab. |
+| `fork-session` | `dialogs.clj:9719` | PARTIAL: `keys-palette-saved-fork` checks the saved fork and new tab; the notice is not checked. | PARTIAL: local route; test the new tab. |
 | `fork-at-turn` | `dialogs.clj:9724` | PARTIAL: `keys-palette-fork-transfer/palette-fork-at-turn` matches the picker; test a saved fork. | PARTIAL: `slash-fork-at-turn` matches the picker; test a saved fork. |
 | `session-metrics` | `dialogs.clj:9729` | MISSING: no matching shell action | MISSING: `/session-metrics` local route |
 | `export-session` | `dialogs.clj:9733` | PARTIAL: `keys-palette-fork-transfer/palette-export` matches the picker; test the saved file. | Not a local alias |
@@ -135,6 +135,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | Top-level and nested local manifest commands; omit unavailable, hidden and non-leaf entries. | `screen.clj:1386–1446` | MISSING: TUI-local manifest fallback and local metadata merge. Do not copy extension names into the binary. |
 | `/workspace`, `/workspace list`; do not intercept `/workspace new`. | `screen.clj:1638–1657` | MISSING: exact-path navigator intent. |
 | Missing argument prompt, for example `/goal` and `/session-title`; pass explicit arguments to the engine. | `screen.clj:1659–1671` | MISSING: local missing-argument prompt. |
+| Extension run key dispatch | `screen.clj:543–585` | PARTIAL: `keys-extensions` runs the gateway binding and keeps the draft. The prefix hints are absent and the result notice differs in both themes. |
 | Slash filter, PgUp/PgDn, Enter complete and run, Tab completes. | `screen.clj:11579–11610`; `command_suggest.clj:79–89` | `composer/suggest.rs` filters the wire catalog. `composer.rs` handles page movement and completion. `state/session.rs::is_command` handles nested paths. |
 
 ## Sidebar

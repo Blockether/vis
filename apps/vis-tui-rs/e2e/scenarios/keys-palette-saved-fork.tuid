@@ -1,0 +1,19 @@
+# Fork a saved session from the palette and wait for its new tab.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x s s
+wait-text "Audit the sample" 15000
+keys "Audit"
+wait-idle 800
+keys Enter
+wait-text "Sample result" 15000
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Fork Session"
+wait-text "Copy this session into a new one" 15000
+wait-idle 500
+keys Enter
+wait-text "Audit the sample (fork)" 15000
+wait-idle 2000
+snap palette-saved-fork

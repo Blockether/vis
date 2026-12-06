@@ -1,0 +1,9 @@
+# A real extension runs its key handler without sending or clearing the draft.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys "Keep this draft."
+# Check the action result. Prefix hints are a separate open display gap.
+keys C-x e p z
+wait-text "Fixture key ran" 15000
+wait-idle 250
+snap run-extension-binding
