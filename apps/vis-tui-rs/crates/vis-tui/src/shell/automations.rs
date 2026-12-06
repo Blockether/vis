@@ -64,7 +64,18 @@ impl Request {
         } else {
             client.automations().await
         }
-        .map_err(|error| error.to_string());
+        .map_err(|error| {
+            if self
+                .action
+                .as_ref()
+                .and_then(|(_, verb)| secret_kind(*verb))
+                .is_some()
+            {
+                "Could not rotate the automation secret.".into()
+            } else {
+                error.to_string()
+            }
+        });
         Reply {
             request: self,
             result,
@@ -226,10 +237,7 @@ impl Runtime {
                         .get(i as usize)
                         .map(|(verb, _)| *verb)
                 });
-                verb.map_or_else(
-                    || painted(),
-                    |verb| self.automation_action(item.value, verb),
-                )
+                verb.map_or_else(painted, |verb| self.automation_action(item.value, verb))
             }
             (CONFIRM, DialogResult::Confirmed(true)) => {
                 let confirmed = self.automation.confirmation.take();
