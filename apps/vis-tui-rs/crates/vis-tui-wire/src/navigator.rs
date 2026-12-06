@@ -347,6 +347,13 @@ impl Client {
         self.navigator_json(req, WRITE_TIMEOUT).await
     }
 
+    pub async fn navigator_groups_including_archived(&self, project: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, "/v1/session-groups")
+            .query(&[("project", project), ("archived", "include")]);
+        self.navigator_json(req, READ_TIMEOUT).await
+    }
+
     pub async fn navigator_export(
         &self,
         session: &str,
