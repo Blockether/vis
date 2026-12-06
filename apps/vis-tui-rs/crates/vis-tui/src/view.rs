@@ -262,6 +262,18 @@ pub fn draw(
     let breadcrumb = app
         .active_session()
         .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents));
+    let session = app.active_session();
+    let model_row = session.and_then(|session| session.model.as_ref());
+    let model_text = |field: &str| {
+        model_row
+            .and_then(|model| model[field].as_str())
+            .map(str::to_owned)
+    };
+    let provider = model_text("provider");
+    let limits = session
+        .zip(provider.as_deref())
+        .and_then(|(session, provider)| session.provider_limits.get(provider))
+        .cloned();
     let model = Model {
         header: Header {
             title: app
@@ -294,7 +306,13 @@ pub fn draw(
                 .collect(),
         },
         footer: Footer {
-            reasoning: Some("balanced".into()),
+            provider,
+            model: model_text("model"),
+            reasoning: model_text("reasoning_level").or_else(|| Some("balanced".into())),
+            verbosity: model_text("verbosity"),
+            thinking_summary: model_row.and_then(|row| row["thinking_summary"].as_bool()),
+            speed: model_text("speed"),
+            limits,
             background_tasks: runtime.background.rows.len(),
             ..Footer::default()
         },

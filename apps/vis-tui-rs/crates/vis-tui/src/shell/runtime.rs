@@ -6,7 +6,6 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::layout::{Position, Rect};
-use serde_json::Value;
 
 use super::{compose::Prompt, hit::Action};
 use crate::{
@@ -16,7 +15,6 @@ use crate::{
         dock,
         model::{self, Agent, TeamClock},
     },
-    composer::keymap::{Action as Command, Group},
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
     media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
@@ -156,51 +154,14 @@ impl Runtime {
         );
     }
 
-    pub fn open_palette(&mut self, has_turns: bool) {
-        let map = self.prompt.editor.keymap();
-        let mut items: Vec<_> = map
-            .bindings
-            .iter()
-            .filter_map(|binding| {
-                let Command::Verb(verb) = &binding.action else {
-                    return None;
-                };
-                let group = match &binding.group {
-                    Some(Group::BuiltIn(g) | Group::Extension(g)) => Some(g.clone()),
-                    None => None,
-                };
-                let label = if verb == "open-settings" {
-                    "Settings".into()
-                } else {
-                    binding.label.clone()
-                };
-                Some(dialogs::Command {
-                    item: dialogs::Item {
-                        id: Value::String(verb.clone()),
-                        label,
-                        hint: map.chord(verb),
-                        description: Some(binding.description.clone()),
-                        ..Default::default()
-                    },
-                    group,
-                    show_when: match binding.show_when.as_deref() {
-                        Some("has-turns") => dialogs::CommandWhen::HasTurns,
-                        Some("thinking-summary") => dialogs::CommandWhen::ThinkingSummary,
-                        _ => dialogs::CommandWhen::Always,
-                    },
-                })
-            })
-            .collect();
-        items.push(dialogs::Command {
-            item: dialogs::Item {
-                id: Value::String("open-settings".into()),
-                label: "Settings".into(),
-                ..Default::default()
-            },
-            group: None,
-            show_when: dialogs::CommandWhen::Always,
-        });
-        let picker = dialogs::command_palette(items, has_turns, false);
+    pub fn open_palette(&mut self, app: &App) {
+        let session = app.active_session();
+        let picker = super::palette::build(
+            self.prompt.editor.keymap(),
+            session.is_some_and(|s| !s.turns.is_empty()),
+            session.is_some(),
+            session.is_some_and(|s| model::breadcrumb(&s.id, &self.agents).is_some()),
+        );
         dialogs::update(
             &mut self.dialogs,
             DialogsMsg::Open(Modal::new(
@@ -489,7 +450,7 @@ impl Runtime {
                 None
             }
             "show-palette" => {
-                self.open_palette(session.is_some_and(|s| !s.turns.is_empty()));
+                self.open_palette(app);
                 None
             }
             "show-sessions" => return self.open_browser(app),
@@ -510,12 +471,39 @@ impl Runtime {
                 };
                 return self.navigator_input(msg);
             }
-            "open-settings" | "providers" => {
-                return self.open_settings(crate::settings::SettingsMsg::Open {
-                    target: crate::settings::Target::default(),
+            "open-settings" | "providers" | "mcp" | "session-settings" | "group-settings"
+            | "project-settings" => {
+                use crate::settings::{SettingsMsg, Target};
+                let scoped = match verb {
+                    "session-settings" => sid.zip(Some("session")),
+                    "group-settings" => session
+                        .and_then(|s| s.group_id.as_deref())
+                        .zip(Some("group")),
+                    "project-settings" => session
+                        .and_then(|s| s.project_id.as_deref())
+                        .zip(Some("project")),
+                    _ => None,
+                };
+                if scoped.is_none() && verb.ends_with("-settings") && verb != "open-settings" {
+                    return Input::default();
+                }
+                return self.open_settings(SettingsMsg::Open {
+                    target: scoped.map_or_else(Target::default, |(id, scope)| Target {
+                        id: id.into(),
+                        scope: scope.into(),
+                        label: String::new(),
+                    }),
                     session: sid.map(str::to_owned),
-                    focus: (verb == "providers").then(|| "Providers".into()),
+                    focus: match verb {
+                        "providers" => Some("Providers".into()),
+                        "mcp" => Some("MCP servers".into()),
+                        _ => None,
+                    },
                 });
+            }
+            "close-tab" => {
+                input.messages.push(Message::ClosedSession);
+                None
             }
             "new-session" => {
                 input.requests.push(Feature::CreateSession);

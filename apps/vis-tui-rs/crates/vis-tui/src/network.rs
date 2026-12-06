@@ -80,6 +80,7 @@ pub enum FeatureReply {
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
     Created(Result<Value, Error>),
+    Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
     Activity {
         sid: String,
@@ -117,7 +118,8 @@ impl Feature {
                     .map_err(error),
             ),
             Self::Mutate(mutation) => {
-                FeatureReply::Written(client.navigator_mutation(&mutation).await.map_err(error))
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::Mutated(mutation, result)
             }
             Self::Settings(effect, session) => FeatureReply::Settings(
                 settings::runtime::run(client, &vis_tui_wire::target::vis_home(), session, effect)

@@ -128,6 +128,26 @@ impl Runtime {
                 }
                 Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
                 OpenSession(id) => input.open = Some(id),
+                SessionDeleted(id) => input
+                    .messages
+                    .push(crate::state::Message::DeleteSession(id)),
+                Settings(target) => {
+                    use navigator::menu::Target::*;
+                    let (scope, id) = match target {
+                        Project(id) => ("project", id),
+                        Group { id, .. } => ("group", id),
+                        Session { id, .. } => ("session", id),
+                    };
+                    input.merge(self.open_settings(SettingsMsg::Open {
+                        target: settings::Target {
+                            scope: scope.into(),
+                            id,
+                            label: String::new(),
+                        },
+                        session: self.browser.active.clone(),
+                        focus: None,
+                    }));
+                }
                 Copy(text) => input.copy = Some(text),
                 Dialog(intent) => self.open_navigator_modal(modal::action(intent)),
                 ChooseSearchProject(projects) => {
@@ -261,6 +281,21 @@ impl Runtime {
             }),
             FeatureReply::Navigation(reply, result) => {
                 self.navigator_input(navigator::NavigatorMsg::Wire(reply, result))
+            }
+            FeatureReply::Mutated(mutation, result) => {
+                let error = result.as_ref().err().cloned();
+                let input = self.navigator_input(navigator::NavigatorMsg::Mutation(
+                    mutation,
+                    result,
+                    self.dialogs.area.height,
+                ));
+                if let Some(body) = error {
+                    self.settings_editor(settings::Editor::Message {
+                        title: "Cannot change the saved session".into(),
+                        body,
+                    });
+                }
+                input
             }
             FeatureReply::Settings(Ok(settings::runtime::Reply::Inventory(inventory))) => {
                 self.settings_input(*inventory)

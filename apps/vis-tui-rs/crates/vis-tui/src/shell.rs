@@ -8,6 +8,7 @@ pub mod hit;
 pub(crate) mod layers;
 pub mod layout;
 pub mod paint;
+mod palette;
 pub mod paths;
 pub mod runtime;
 mod settings_editor;
@@ -461,7 +462,8 @@ mod tests {
             update(&mut state, ShellMsg::Input(click.clone())),
             [Effect::Input(Slot::Overlay, click)]
         );
-        assert_eq!(state.pointer, None);
+        assert_eq!(state.pointer, Some(Position::new(0, 0)));
+        assert_eq!(state.focus, Focus::Chat);
         assert_eq!(
             update(&mut state, ShellMsg::Input(Event::Resize(120, 40))),
             [Effect::Resize]
