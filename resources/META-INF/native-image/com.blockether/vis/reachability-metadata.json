@@ -246,6 +246,9 @@
       "glob": "db/sqlite/schema.sql"
     },
     {
+      "glob": "db/sqlite/turn-stats-upgrade.sql"
+    },
+    {
       "glob": "sqlite-jdbc.properties"
     },
     {
