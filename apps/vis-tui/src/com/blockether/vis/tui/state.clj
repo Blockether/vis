@@ -158,7 +158,8 @@
    :queue-order-revision :queue-move-echoes :queue-edit-position :pastes :paste-counter :image-counter :attachments
    :attachment-feedback :attachment-focus? :attachment-index :loading? :cancel-token :cancelling?
    :cancelling-at-ms :cancel-awaiting-client-id :gateway-turn-id :live-turn-client-id :progress
-   :turn-start-ms :liveness-probed-at-ms :refused-stop-probe :attach-read
+   :turn-start-ms :liveness-probed-at-ms :refused-stop-probe :attach-read :attach-not-live?
+   :queue-read :queue-submits :turn-recovery :trace-read :unresolved :deferred-transcript
    :detail-expansions :mouse-selection
    :session-model-pref :human-input :human-input-queue :human-input-read :live-views :live-viewer-id
    :live-viewer-search :app-views :live-panel :pane-close-revision
@@ -214,6 +215,13 @@
    ;; Probe stamps throttle gateway checks for each tab's turn.
    :liveness-probed-at-ms nil
    :attach-read nil
+   :attach-not-live? nil
+   :queue-read nil
+   :queue-submits {}
+   :trace-read nil
+   :turn-recovery nil
+   :unresolved {}
+   :deferred-transcript nil
    :refused-stop-probe nil
    :detail-expansions {}
    :mouse-selection nil
@@ -5094,15 +5102,19 @@
                     (update :scroll scroll/settle-owed))
                   db)))
 
+(declare prove-transcript)
+
+(defn- history-insert-shift
+  [db older heights]
+  (let [held (into #{} (keep :session-turn-id) (:messages db))]
+    (transduce (comp (keep :session-turn-id) (remove held) (distinct) (map #(get heights % 0)))
+               + 0 older)))
+
 (reg-event-fx
   :prepend-history
   ;; An OLDER page of the transcript landed (the session opened on its
-  ;; newest turns only). Splice it in ABOVE the current messages and shift
-  ;; the scroll by the page's MEASURED height so the bubble the user is
-  ;; reading stays exactly where it is. Shift the published layout (its
-  ;; height and its semantic anchors) into the same document coordinates:
-  ;; the next frame clamps the scroll to that height, and a stale height
-  ;; threw the view back toward the old top.
+  ;; newest turns only). Keep the order from the gateway. Shift the viewport
+  ;; by the measured height of new rows, not by the full page.
   ;;
   ;; A reader who is still near the new top, or who waits there, gets the
   ;; next page at once: the loader does not wait for another key.
@@ -5115,8 +5127,11 @@
       (let [older
             (vec (:messages page))
 
+            older-ids
+            (into #{} (keep :session-turn-id) older)
+
             shift
-            (long (or shift 0))
+            (long (if (map? shift) (history-insert-shift db older shift) (or shift 0)))
 
             has-more?
             (boolean (:has-more page))
@@ -5128,7 +5143,8 @@
 
             db'
             (-> db
-                (update :messages #(into older (or % [])))
+                (update :messages #(into older (remove (comp older-ids :session-turn-id)) %))
+                (prove-transcript older)
                 ;; Keep the newest 20 prompts and preserve the selected entry.
                 (prepend-input-history older)
                 (update :session assoc
@@ -5710,7 +5726,8 @@
                            (update :messages
                                    conj
                                    (assoc (pending-assistant-for text)
-                                     :client-turn-id client-turn-id))
+                                     :client-turn-id client-turn-id
+                                     :awaiting-turn-id? true))
                            (remember-input full-text)
                            (cond-> (not (:is-bare opts)) (dissoc :queue-edit-position))
                            ;; Sending re-pins to the bottom: one atomic FOLLOW
@@ -5922,6 +5939,9 @@
                            (and (not awaiting-cancel?)
                                 (or (nil? live-client-id)
                                     (= client-id live-client-id)
+                                    (and turn-id (some #(and (= live-client-id (:client-turn-id %))
+                                                             (= turn-id (:session-turn-id %)))
+                                                       (:messages target)))
                                     (and (nil? client-id) (nil? cancel-client-id))))))
 
               ;; If the new submit starts first, FIFO ordering proves the cancelled
@@ -6038,7 +6058,8 @@
                           (and client-id live-client-id (= (str client-id) (str live-client-id))))
 
                       idx
-                      (when matching-turn? (pending-assistant-index (:messages target) client-id))
+                      (when matching-turn?
+                         (pending-assistant-index (:messages target) (or live-client-id client-id)))
 
                       terminal
                       (assoc chunk
@@ -6069,6 +6090,8 @@
                            idx
                            (conj [:settle-turn-terminal-later workspace-id (get-in target [:session :id]) terminal]))}))))
 
+(declare prove-iterations)
+
 (reg-event-fx
   :settle-turn-terminal
   (fn [db [_ workspace-id marker content resolved]]
@@ -6089,6 +6112,8 @@
                                    idx))
                                messages))
 
+          canonical (or (:trace resolved) (not-empty (:traces (get messages idx))))
+          trace (or canonical (:trace terminal))
           options
           (merge (select-keys (get messages idx) [:turn-position :timestamp :session-turn-id])
                  (select-keys resolved [:model :provider :duration-ms :tokens :cost :iteration-count])
@@ -6097,7 +6122,8 @@
                   :request-kind (:request-kind terminal)
                   :subagent (:subagent terminal)
                   :terminal-sync? true
-                  :terminal-trace (:trace terminal)
+                  :terminal-trace canonical
+                  :terminal-trace-full? (:trace-complete? resolved)
                   :slash-turn? (:slash-turn? resolved)})]
 
       (cond (nil? idx) {:db db}
@@ -6106,14 +6132,13 @@
             (:loading? target) {:db (update-tab db
                                                 workspace-id
                                                 (fn [workspace]
-                                                  (assoc workspace
-                                                    :messages (assoc (vec (:messages workspace))
-                                                                idx (completion-response
-                                                                      (terminal-content terminal)
-                                                                      (:trace terminal)
-                                                                      nil
-                                                                      options))
-                                                    :scroll (scroll/settle (:scroll workspace)))))}
+                                                  (-> workspace
+                                                      (assoc :messages (assoc (vec (:messages workspace))
+                                                                         idx (completion-response
+                                                                               (terminal-content terminal) trace nil options))
+                                                             :scroll (scroll/settle (:scroll workspace)))
+                                                      (prove-iterations (:turn-id terminal) canonical
+                                                                        (:trace-complete? resolved)))))}
             :else {:db db
                    :fx [[:dispatch
                          [:message-received workspace-id (terminal-content terminal) options]]]}))))
@@ -6282,6 +6307,34 @@
   [tab turn-id]
   (boolean (some #(= turn-id (chat/settled-turn-id %)) (some-> (:messages tab) rseq))))
 
+(reg-event-db :queue-submit-flight
+              (fn [db [_ tab-id sid client-id started?]]
+                (let [tab (db-for-tab db tab-id)]
+                  (if (and client-id (= sid (get-in tab [:session :id])))
+                    (update-tab db tab-id #(if started?
+                                             (assoc-in % [:queue-submits client-id] {})
+                                             (update % :queue-submits dissoc client-id)))
+                    db))))
+
+(defn- note-queue-binding
+  [tab turn-id client-id]
+  (if (and turn-id (contains? (:queue-submits tab) client-id))
+    (assoc-in tab [:queue-submits client-id :bound] turn-id)
+    tab))
+
+(defn- note-queue-removal
+  [tab turn-id client-id]
+  (let [flights (:queue-submits tab)
+        client-id (if (contains? flights client-id)
+                    client-id
+                    (some (fn [[key flight]] (when (= turn-id (:bound flight)) key)) flights))]
+    (cond
+      client-id (update-in tab [:queue-submits client-id :removed] (fnil conj #{}) turn-id)
+      ;; A deletion can precede the first binding. Only open submits keep it.
+      (and turn-id (seq flights))
+      (update tab :queue-submits update-vals #(update % :removed (fnil conj #{}) turn-id))
+      :else tab)))
+
 (reg-event-fx
   :sync-queued-turn
   ;; Reconcile queue mirrors by gateway turn ID. Adds are idempotent, updates rewrite
@@ -6294,6 +6347,13 @@
          :as chunk}]]
     (let [workspace-id (or workspace-id (current-tab-id db))]
       (cond (not (and workspace-id turn-id)) {:db db}
+            (and (:reply-sid chunk)
+                 (not= (:reply-sid chunk) (get-in (db-for-tab db workspace-id) [:session :id]))) {:db db}
+            (and (:reply-sid chunk)
+                 (contains? (get-in (db-for-tab db workspace-id) [:queue-submits client-id :removed]) turn-id))
+            {:db (update-tab db workspace-id
+                             #(update % :pending-sends
+                                      (fn [rows] (filterv (fn [row] (or (:turn-id row) (not= client-id (:client-id row)))) rows))))}
             (and (contains? #{:add :update} op)
                  (settled-turn? (db-for-tab db workspace-id) turn-id)) {:db db}
             ;; Each local move waits for its own echo. During a quick burst, the echo of an
@@ -6353,7 +6413,12 @@
                            restore?
                            (and (= op :delete) (= reason "cancelled") (some? mirrored) (not live?))
                            w' (update
-                                (cond-> w (= :delete op) (update :queue-delete-revision (fnil inc 0)))
+                                (cond-> w
+                                  (and (#{:add :update} op) (not live?))
+                                  (note-queue-binding turn-id (or client-id (:client-id mirrored)))
+                                  (= :delete op) (update :queue-delete-revision (fnil inc 0))
+                                  (and (= :delete op) (not (:local-reply? chunk)))
+                                  (note-queue-removal turn-id (or (:client-id mirrored) client-id)))
                                 :pending-sends
                                 (fn [q]
                                   (let [q (vec (or q []))
@@ -7276,24 +7341,89 @@
                                           (mapv #(if (= % before) after %) messages)))))
                   db)))
 
+(defn- session-tab?
+  [tab sid]
+  (and sid (= (str sid) (str (get-in tab [:session :id])))))
+
+(declare prove-turn)
+
+(defn- full-trace?
+  [rows iteration-count]
+  (and (seq rows) (not-any? :is-partial rows)
+       (or (nil? iteration-count) (>= (count rows) (long iteration-count)))))
+
+(defn- prove-transcript
+  [tab messages]
+  (reduce (fn [tab message]
+            (if-let [tid (chat/settled-turn-id message)]
+              (let [rows (:traces message)]
+                (-> tab (prove-turn tid :settled)
+                    (prove-iterations tid rows (full-trace? rows (:iteration-count message)))))
+              tab))
+          tab messages))
+
+(defn- bind-direct-pair
+  [tab client-id tid]
+  (update tab :messages
+          (fn [messages]
+            (mapv #(cond-> % (= client-id (:client-turn-id %)) (assoc :session-turn-id tid)) messages))))
+
+(defn- merge-transcript-messages
+  [tab messages]
+  (let [deferred (:deferred-transcript tab)
+        fresh (into #{} (keep :session-turn-id) messages)
+        messages (if (seq deferred)
+                   (into (vec (remove #(fresh (:session-turn-id %)) deferred)) messages)
+                   messages)
+        pending (some #(when (and (pending-assistant-message? %) (:awaiting-turn-id? %)
+                                (nil? (:session-turn-id %))) %)
+                      (:messages tab))
+        client-id (:client-turn-id pending)
+        tid (when client-id
+              (some #(when (= client-id (:client-turn-id %)) (:session-turn-id %)) messages))
+        settled (into {} (keep #(when-let [id (chat/settled-turn-id %)] [id %])) messages)
+        tab (cond-> tab tid (bind-direct-pair client-id tid))
+        tab (prove-transcript tab messages)
+        tab (update tab :messages
+                    (fn [rows]
+                      (mapv (fn [row]
+                              (if-let [stored (and (pending-assistant-message? row) (settled (:session-turn-id row)))]
+                                (cond-> (assoc row :stored-result? true)
+                                  (seq (:traces stored)) (assoc :traces (:traces stored)))
+                                row)) rows)))]
+    (if (and pending (not tid) (some #(and (= :user (:role %)) (not (:client-turn-id %))) messages))
+      ;; Do not paint a second copy of an unbound local prompt.
+      (assoc tab :deferred-transcript messages)
+      (let [owned (into (if-let [tid (:gateway-turn-id tab)] #{tid} #{})
+                        (comp (filter pending-assistant-message?) (keep :session-turn-id))
+                        (:messages tab))
+            incoming (remove #(contains? owned (:session-turn-id %)) messages)
+            ids (into #{} (keep :session-turn-id) incoming)
+            tab (dissoc tab :deferred-transcript)]
+        (if (empty? ids)
+          tab
+          (let [[older tail] (split-with #(not (contains? ids (:session-turn-id %))) (:messages tab))]
+            (assoc tab :messages (into (into (vec older) incoming)
+                                       (remove #(contains? ids (:session-turn-id %)) tail)))))))))
+
+(defn- merge-deferred-transcript
+  [tab]
+  (if-some [messages (:deferred-transcript tab)]
+    (merge-transcript-messages (dissoc tab :deferred-transcript) messages)
+    tab))
+
 (reg-event-db :merge-transcript-tail
               (fn [db [_ tab-id sid messages token]]
-                (if (and (= (str sid) (str (get-in (db-for-tab db tab-id) [:session :id])))
-                         (or (nil? token) (identical? token (get-in (db-for-tab db tab-id) [:attach-read :token]))))
-                  (update-tab db tab-id
-                              (fn [tab]
-                                (let [live-id (:gateway-turn-id tab)
-                                      incoming (if (:loading? tab)
-                                                 (remove #(= live-id (:session-turn-id %)) messages)
-                                                 messages)
-                                      ids (into #{} (keep :session-turn-id) incoming)]
-                                  (if (empty? ids)
-                                    tab
-                                    (let [[older tail] (split-with #(not (contains? ids (:session-turn-id %)))
-                                                                  (:messages tab))]
-                                      (assoc tab :messages
-                                             (into (into (vec older) incoming)
-                                                   (remove #(contains? ids (:session-turn-id %)) tail))))))))
+                (let [tab (db-for-tab db tab-id)]
+                  (if (and (session-tab? tab sid)
+                           (identical? token (get-in tab [:attach-read :token])))
+                    (update-tab db tab-id #(merge-transcript-messages % messages))
+                    db))))
+
+(reg-event-db :merge-deferred-transcript
+              (fn [db [_ tab-id sid]]
+                (if (session-tab? (db-for-tab db tab-id) sid)
+                  (update-tab db tab-id merge-deferred-transcript)
                   db)))
 
 (defn any-background-loading?
@@ -7327,11 +7457,435 @@
                                       show-stream-progress)
                                   tab))))))
 
-(reg-event-fx :check-attached-turn-result
+(defn- stored-turn-seen?
+  [tab tid]
+  (or (settled-turn? tab tid)
+      (some #(or (and (:stored-result? %) (= tid (:session-turn-id %)))
+                 (and (= tid (get-in % [:terminal-pending :turn-id]))
+                      (get-in % [:terminal-pending :status])))
+            (:messages tab))))
+
+(defn- turn-seen?
+  [tab tid]
+  (or (= tid (:gateway-turn-id tab)) (stored-turn-seen? tab tid)))
+
+(defn- queue-event?
+  [{:keys [event-type]}]
+  (or (str/starts-with? (str event-type) "turn.queued") (#{"queue.paused" "queue.resumed"} event-type)))
+
+(defn- start-event?
+  [{:keys [event-type]}]
+  (or (= :accepted event-type) (= "turn.started" event-type)))
+
+(defn- terminal-event?
+  [{:keys [event-type]}]
+  (contains? gateway-contract/turn-terminal-event-types event-type))
+
+(defn- note-unresolved
+  [tab key entry]
+  (let [unresolved (:unresolved tab)]
+    (if (contains? unresolved key)
+      tab
+      (let [tries (if (start-event? entry)
+                    (transduce (comp (filter #(and (start-event? %) (= (:turn-id entry) (:turn-id %))))
+                                     (map #(:tries % 0)))
+                               max 0 (vals unresolved))
+                    0)]
+        (assoc-in tab [:unresolved key] (cond-> entry (pos? (long tries)) (assoc :tries tries)))))))
+
+(defn- can-recover-start?
+  [entry]
+  (and (start-event? entry) (< (long (:tries entry 0)) 2)))
+
+(defn- start-recovery-needed?
+  [{:keys [turn-recovery unresolved]}]
+  (or (some #(contains? unresolved %) (:keys turn-recovery))
+      (some can-recover-start? (vals unresolved))))
+
+(defn- clear-unresolved
+  [tab proof?]
+  (if-let [unresolved (not-empty (:unresolved tab))]
+    (let [tab (assoc tab :unresolved (into {} (remove (comp proof? val)) unresolved))]
+      (cond-> tab (not (start-recovery-needed? tab)) (dissoc :turn-recovery)))
+    tab))
+
+(defn- prove-turn
+  [tab tid proof]
+  (if tid
+    (clear-unresolved tab
+                      #(and (= tid (:turn-id %))
+                            (case proof
+                              :queued (or (= :accepted (:event-type %))
+                                          (#{"turn.queued" "turn.queued.updated"} (:event-type %)))
+                              :started (start-event? %)
+                              :settled (or (start-event? %) (terminal-event? %)))))
+    tab))
+
+(defn- stream-elision-of?
+  [tid entry]
+  (and (= tid (:turn-id entry))
+       (contains? gateway-contract/turn-stream-event-types (:event-type entry))))
+
+(defn- prove-iterations
+  [tab tid rows & [full?]]
+  (if (and tid (seq rows) (seq (:unresolved tab)))
+    (let [iterations (into #{} (comp (remove :is-partial)
+                                    (keep #(when-some [position (:position %)] (inc (long position))))) rows)]
+      (clear-unresolved tab #(and (stream-elision-of? tid %)
+                                (if (nil? (:iteration %)) full? (contains? iterations (:iteration %))))))
+    tab))
+
+(defn- snapshot-covers?
+  [epoch seq {frame-seq :seq frame-epoch :epoch}]
+  (and (number? frame-seq) (number? seq)
+       (or (not= epoch frame-epoch) (<= (long frame-seq) (long seq)))))
+
+(defn- held-transcript-turn?
+  [tab tid]
+  (and tid (some #(and (= tid (:session-turn-id %)) (= :assistant (:role %))) (:messages tab))))
+
+(defn- replace-stored-answer
+  [tab stored]
+  (let [tid (chat/settled-turn-id stored)]
+    (if (held-transcript-turn? tab tid)
+      (-> tab
+          ;; Keep the prompt and the transcript slot. A point read can lack the
+          ;; media and trace that the transcript page already supplied.
+          (update :messages
+                  (fn [rows]
+                    (mapv (fn [row]
+                            (if (and (= tid (:session-turn-id row)) (= :assistant (:role row)))
+                              (let [before (or (not-empty (:traces row)) (get-in row [:terminal-pending :trace]))
+                                    trace (if (seq (:traces stored))
+                                            (retain-activity-reads before (:traces stored))
+                                            before)]
+                                (cond-> (if (and (pending-assistant-message? row) (not (:terminal-pending row)))
+                                          (assoc row :stored-result? true)
+                                          (merge stored (select-keys row [:client-turn-id :turn-position :timestamp])))
+                                  (seq trace) (assoc :traces trace)))
+                              row))
+                          rows)))
+          (prove-transcript [stored]))
+      tab)))
+
+(defn cold-recovery-turns
+  "Find start marks the cold snapshot did not satisfy. Read only held turns."
+  [tab-id sid token epoch seq]
+  (let [tab (db-for-tab @app-db tab-id)]
+    (when (and (session-tab? tab sid) (identical? token (get-in tab [:attach-read :token])))
+      (into #{} (keep (fn [{:keys [turn-id event-type] :as entry}]
+                        (when (and (start-event? entry)
+                                   (or (= :accepted event-type) (snapshot-covers? epoch seq entry))
+                                   (held-transcript-turn? tab turn-id))
+                          turn-id)))
+            (vals (:unresolved tab))))))
+
+(reg-event-db :cold-stored-start-loaded
+              (fn [db [_ tab-id sid token tid messages]]
+                (let [tab (db-for-tab db tab-id)]
+                  (if (and (session-tab? tab sid) (identical? token (get-in tab [:attach-read :token]))
+                           (some #(and (= tid (:turn-id %)) (start-event? %)) (vals (:unresolved tab))))
+                    (if-let [stored (some #(when (= tid (chat/settled-turn-id %)) %) messages)]
+                      (update-tab db tab-id #(replace-stored-answer % stored))
+                      db)
+                    db))))
+
+(def ^:private trace-batch-turn-limit 4)
+(def ^:private trace-read-attempt-limit 3)
+
+(defn- settled-proof-entry?
+  [tab epoch snapshot-seq {:keys [turn-id] :as entry}]
+  (and turn-id (not= turn-id (:gateway-turn-id tab))
+       (or (stream-elision-of? turn-id entry) (terminal-event? entry))
+       (snapshot-covers? epoch snapshot-seq entry)))
+
+(defn- stored-proof-entry?
+  [tab epoch snapshot-seq entry]
+  (and (settled-proof-entry? tab epoch snapshot-seq entry)
+       (held-transcript-turn? tab (:turn-id entry))))
+
+(defn- trace-read-entry?
+  [tab {:keys [epoch seq explicit?]} entry]
+  (and (or explicit? (not (:parked? entry)))
+       (stored-proof-entry? tab epoch seq entry)))
+
+(defn- trace-batch-turns
+  [tab request]
+  (->> (vals (:unresolved tab))
+       (filter #(and (trace-read-entry? tab request %)
+                     (< (long (:trace-tries % 0)) (long trace-read-attempt-limit))))
+       (sort-by (juxt #(:trace-tries % 0) :seq :turn-id))
+       (map :turn-id)
+       distinct
+       (take trace-batch-turn-limit)))
+
+(reg-event-db :begin-stream-trace-read
+              (fn [db [_ tab-id sid token epoch snapshot-seq explicit? claim]]
+                (let [tab (db-for-tab db tab-id)
+                      request {:epoch epoch :seq snapshot-seq :explicit? explicit?}]
+                  (if (and (session-tab? tab sid)
+                           (or (nil? token) (identical? token (get-in tab [:attach-read :token])))
+                           (seq (trace-batch-turns tab request)))
+                    (update-tab db tab-id #(if (:trace-read %)
+                                             (assoc-in % [:trace-read :next] request)
+                                             (assoc % :trace-read (assoc request :claim claim))))
+                    db))))
+
+(reg-event-db :advance-stream-trace-read
+              (fn [db [_ tab-id sid claim]]
+                (let [tab (db-for-tab db tab-id)
+                      read (:trace-read tab)]
+                  (if (and (session-tab? tab sid) (identical? claim (:claim read)))
+                    (update-tab db tab-id #(assoc % :trace-read (some-> (:next read) (assoc :claim claim))))
+                    db))))
+
+(reg-event-db :try-stream-trace-read
+              (fn [db [_ tab-id sid tid claim]]
+                (let [tab (db-for-tab db tab-id)
+                      request (:trace-read tab)]
+                  (if (and (session-tab? tab sid) (identical? claim (get-in tab [:trace-read :claim])))
+                    (update-tab db tab-id
+                                #(update % :unresolved update-vals
+                                         (fn [entry]
+                                           (cond-> entry
+                                             (and (= tid (:turn-id entry)) (trace-read-entry? tab request entry))
+                                             (update :trace-tries (fnil inc 0))))))
+                    db))))
+
+(reg-event-db :merge-stream-trace-read
+              (fn [db [_ tab-id sid tid claim messages]]
+                (let [tab (db-for-tab db tab-id)
+                      stored (some #(when (= tid (chat/settled-turn-id %)) %) messages)]
+                  (if (and (session-tab? tab sid) (identical? claim (get-in tab [:trace-read :claim]))
+                           (not= tid (:gateway-turn-id tab))
+                           stored
+                           (some (fn [entry]
+                                   (and (= tid (:turn-id entry))
+                                        (or (terminal-event? entry)
+                                            (and (stream-elision-of? tid entry)
+                                                 (full-trace? (:traces stored) (:iteration-count stored))))))
+                                 (vals (:unresolved tab))))
+                    (update-tab db tab-id #(replace-stored-answer % stored))
+                    db))))
+
+(defn- read-stream-trace
+  [sid tid needed]
+  (try
+    (when (seq (needed))
+      (let [row (vis/gateway-get-turn sid tid)]
+        (when (and (= tid (get row "turn_id"))
+                   (gateway-contract/turn-settled-statuses (get row "status")))
+          (let [entries (needed)
+                terminal? (some terminal-event? entries)
+                rows (when (some (partial stream-elision-of? tid) entries)
+                       (try (vis/gateway-turn-trace sid tid) (catch Exception _ nil)))
+                n (long (or (get row "iteration_count") (count rows)))
+                full? (and (seq rows) (= (range 1 (inc n)) (map #(get % "position") rows)))]
+            (when (or full? terminal?)
+              (chat/stored-terminal-messages (assoc row "iterations" (when full? rows))))))))
+    (catch Exception _ nil)))
+
+(defn read-cold-stream-traces!
+  "Read at most eight stored resources per batch, with one trailing batch queued."
+  [tab-id sid token epoch snapshot-seq explicit?]
+  (let [claim (Object.)
+        current #(let [tab (db-for-tab @app-db tab-id)
+                       read (:trace-read tab)]
+                   (when (and (session-tab? tab sid) (identical? claim (:claim read))) tab))]
+    (dispatch [:begin-stream-trace-read tab-id sid token epoch snapshot-seq explicit? claim])
+    (loop []
+      (when-let [tab (current)]
+        (let [request (:trace-read tab)
+              needed (fn [tid]
+                       (when-let [tab (current)]
+                         (filter #(and (= tid (:turn-id %)) (trace-read-entry? tab request %))
+                                 (vals (:unresolved tab)))))]
+          (try
+            (doseq [tid (trace-batch-turns tab request) :when (clojure.core/seq (needed tid))]
+              (dispatch [:try-stream-trace-read tab-id sid tid claim])
+              (when-let [messages (read-stream-trace sid tid #(needed tid))]
+                (dispatch [:merge-stream-trace-read tab-id sid tid claim messages])))
+            (finally (dispatch [:advance-stream-trace-read tab-id sid claim]))))
+        (recur)))))
+
+(defn unresolved-elision?
+  "True when a tab has not recovered an elided frame."
+  [sid]
+  (let [db @app-db]
+    (when-let [tab-id (tab-id-for-session db sid)]
+      (boolean (some (comp some? :seq) (vals (:unresolved (db-for-tab db tab-id))))))))
+
+(defn resume-blocked-by-elision?
+  "Check for an elision that can still get proof from a cold snapshot."
+  [sid]
+  (let [db @app-db]
+    (when-let [tab-id (tab-id-for-session db sid)]
+      (boolean (some #(and (:seq %) (not (:parked? %))) (vals (:unresolved (db-for-tab db tab-id))))))))
+
+(reg-event-db :note-attach-elision
+              (fn [db [_ tab-id sid {:keys [seq turn-id] :as entry}]]
+                (let [tab (db-for-tab db tab-id)
+                      epoch (get-in db [:background-tasks (str sid) :epoch])]
+                  (if (and (number? seq) (session-tab? tab sid)
+                           (not (and turn-id
+                                     (or (start-event? entry) (terminal-event? entry))
+                                     (stored-turn-seen? tab turn-id))))
+                    (update-tab db tab-id #(note-unresolved % [epoch seq] (assoc entry :epoch epoch)))
+                    db))))
+
+(reg-event-db :attach-queue-proof
+              (fn [db [_ tab-id sid {:keys [op turn-id]}]]
+                (if (session-tab? (db-for-tab db tab-id) sid)
+                  (update-tab db tab-id
+                              #(case op
+                                 (:add :update) (prove-turn % turn-id :queued)
+                                 :pause (clear-unresolved % (comp #{"queue.paused" "queue.resumed"} :event-type))
+                                 :move (clear-unresolved % (comp #{"turn.queued.moved"} :event-type))
+                                 :delete (clear-unresolved % (fn [entry]
+                                                               (and (queue-event? entry) (= turn-id (:turn-id entry)))))
+                                 %))
+                  db)))
+
+(reg-event-db :attach-turn-proof
+              (fn [db [_ tab-id sid tid proof]]
+                (let [tab (db-for-tab db tab-id)]
+                  (if (session-tab? tab sid)
+                    (case proof
+                      :live-terminal (if (stored-turn-seen? tab tid)
+                                       (update-tab db tab-id #(prove-turn % tid :settled)) db)
+                      (update-tab db tab-id #(prove-turn % tid proof)))
+                    db))))
+
+(defn- covered-view-elision?
+  [view-id seq entry]
+  (and (= view-id (:view-id entry)) (str/starts-with? (str (:event-type entry)) "view.")
+       (or (nil? seq) (<= (long (:seq entry)) (long seq)))))
+
+(defn elided-view-pending?
+  "True when the tab still needs the view body."
+  [tab-id sid view-id seq]
+  (let [tab (db-for-tab @app-db tab-id)]
+    (and (session-tab? tab sid) (some #(covered-view-elision? view-id seq %) (vals (:unresolved tab))))))
+
+(reg-event-fx :read-attach-elided-view
+              (fn [_ [_ tab-id sid view-id seq]]
+                {:fx [[:read-attach-elided-view tab-id sid view-id seq]]}))
+
+(reg-event-db :attach-view-proof
+              (fn [db [_ tab-id sid view-id seq]]
+                (if (session-tab? (db-for-tab db tab-id) sid)
+                  (update-tab db tab-id #(clear-unresolved % (partial covered-view-elision? view-id seq)))
+                  db)))
+
+(defn- start-recovery-keys
+  [tab]
+  (into #{} (keep (fn [[key entry]] (when (can-recover-start? entry) key))) (:unresolved tab)))
+
+(defn- begin-turn-recovery
+  [db tab-id sid tab retry?]
+  (when-let [keys (not-empty (start-recovery-keys tab))]
+    (let [token (Object.)
+          needed? (fn [] (let [tab (db-for-tab @app-db tab-id)]
+                           (and (session-tab? tab sid)
+                                (identical? token (get-in tab [:turn-recovery :token]))
+                                (start-recovery-needed? tab))))]
+      {:db (update-tab db tab-id
+                       (constantly (reduce #(update-in %1 [:unresolved %2 :tries] (fnil inc 0))
+                                           (assoc tab :turn-recovery {:token token :keys keys}) keys)))
+       :fx [[(if retry? :retry-tab-attach :refresh-tab-attach) sid token needed?]]})))
+
+(reg-event-fx :check-accepted-turn
               (fn [db [_ tab-id sid tid]]
                 (let [tab (db-for-tab db tab-id)]
-                  (when (and tid (= tid (:gateway-turn-id tab)))
-                    {:fx [[:probe-turn-liveness tab-id sid tid (:live-turn-client-id tab)]]}))))
+                  (when (and tid (session-tab? tab sid) (not (:turn-recovery tab))
+                             (some #(and (start-event? %) (= tid (:turn-id %))) (vals (:unresolved tab))))
+                    (begin-turn-recovery db tab-id sid tab false)))))
+
+(reg-event-fx :finish-turn-recovery
+              (fn [db [_ tab-id sid token]]
+                (let [tab (db-for-tab db tab-id)]
+                  (when (and token (session-tab? tab sid) (identical? token (get-in tab [:turn-recovery :token])))
+                    (let [tab (dissoc tab :turn-recovery)]
+                      (or (begin-turn-recovery db tab-id sid tab true)
+                          {:db (update-tab db tab-id (constantly tab))}))))))
+
+(reg-fx :refresh-tab-attach vis/refresh-tab-attach!)
+
+(def ^:private turn-recovery-retry-ms 250)
+
+(reg-fx :retry-tab-attach
+        (fn [sid token needed?]
+          (vis/worker-future "tui-retry-turn-attach"
+                             #(do (Thread/sleep (long turn-recovery-retry-ms))
+                                  (when (needed?) (vis/refresh-tab-attach! sid token needed?))))))
+
+(def ^:private turn-frame-grace-ms
+  "Give the start frame time to arrive after a submit or queue drain."
+  500)
+
+(reg-fx :check-accepted-turn-later
+        (fn [tab-id sid tid]
+          (vis/worker-future "tui-accepted-turn"
+                             #(do (Thread/sleep (long turn-frame-grace-ms))
+                                  (dispatch [:check-accepted-turn tab-id sid tid])))))
+
+(defn- expect-turn-frame
+  [tab tid queued?]
+  (if (or (turn-seen? tab tid) (and queued? (some #(= tid (:turn-id %)) (:pending-sends tab))))
+    tab
+    (note-unresolved tab tid {:event-type :accepted :turn-id tid})))
+
+(reg-event-fx :expect-turn-frame
+              (fn [db [_ tab-id sid tid queued?]]
+                (when (and tid (session-tab? (db-for-tab db tab-id) sid))
+                  {:db (update-tab db tab-id #(expect-turn-frame % tid queued?))
+                   :fx [[:check-accepted-turn-later tab-id sid tid]]})))
+
+(reg-event-fx :direct-turn-accepted
+              (fn [db [_ tab-id sid key turn]]
+                (let [tab (db-for-tab db tab-id)
+                      tid (get turn "turn_id")]
+                  (when (and key tid (= sid (get-in tab [:session :id]))
+                             (pending-assistant-index (:messages tab) key))
+                    {:db (update-tab db tab-id
+                                     #(-> %
+                                          (bind-direct-pair key tid)
+                                          merge-deferred-transcript
+                                          (expect-turn-frame tid (= "queued" (get turn "status")))))
+                     :fx [[:check-accepted-turn-later tab-id sid tid]]}))))
+
+(reg-event-db :direct-turn-stored
+              (fn [db [_ tab-id sid key tid]]
+                (let [tab (db-for-tab db tab-id)]
+                  (let [idx (when (and tid key (= sid (get-in tab [:session :id])))
+                              (pending-assistant-index (:messages tab) key))]
+                    (if (and idx (= tid (get-in tab [:messages idx :session-turn-id])))
+                      (update-tab db tab-id #(-> %
+                                                   (assoc-in [:messages idx :stored-result?] true)
+                                                   (prove-turn tid :settled)))
+                      db)))))
+
+(defn- unresolved-terminal?
+  [tab tid]
+  (some #(and (terminal-event? %) (= tid (:turn-id %))) (vals (:unresolved tab))))
+
+(defn- elided-terminal-read-needed?
+  [tab sid tid]
+  (and (session-tab? tab sid) (held-transcript-turn? tab tid) (unresolved-terminal? tab tid)))
+
+(reg-event-fx :check-attached-turn-result
+              (fn [db [_ tab-id sid tid]]
+                (when (elided-terminal-read-needed? (db-for-tab db tab-id) sid tid)
+                  {:fx [[:read-elided-terminal tab-id sid tid]]})))
+
+(reg-event-db :elided-terminal-loaded
+              (fn [db [_ tab-id sid tid messages]]
+                (let [tab (db-for-tab db tab-id)]
+                  (if (elided-terminal-read-needed? tab sid tid)
+                    (if-let [stored (some #(when (= tid (chat/settled-turn-id %)) %) messages)]
+                      (update-tab db tab-id #(replace-stored-answer % stored))
+                      db)
+                    db))))
 
 (defn- apply-stream-chunk
   [tab-id {:keys [tab fx] :as result} {:keys [stream-turn-id phase iteration] :as chunk}]
@@ -7388,9 +7942,10 @@
                     {:db (or next-db db) :fx fx} next-fx)))))
 
 (defn- begin-cold-reads
-  [tab token]
+  [tab token current?]
   (-> tab
-      (assoc :attach-read {:token token}
+      (cond-> (:queue-read tab) (assoc-in [:queue-read :superseded?] true))
+      (assoc :attach-read {:token token :current? current?}
              :human-input nil :human-input-queue [] :human-input-read {:token token :changes {}}
              :queue-paused nil :queue-move-echoes [])
       (update :pending-sends #(filterv (complement :turn-id) %))
@@ -7422,19 +7977,21 @@
 
 (reg-event-fx
   :session-attached
-  (fn [db [_ tab-id sid {:keys [turn reset? epoch]} token missed-events]]
+  (fn [db [_ tab-id sid {:keys [turn reset? epoch current-reset?]} token missed-events]]
     (if-not (= (str sid) (str (get-in (db-for-tab db tab-id) [:session :id])))
       {:db db}
-      (let [db (update-in db [:background-tasks (str sid)]
+      (let [db (update-tab db tab-id #(dissoc % :attach-not-live?))
+            db (update-in db [:background-tasks (str sid)]
                           (fn [tasks]
                             (cond-> (assoc tasks :epoch epoch :awaiting-detail {})
                               (not= epoch (:epoch tasks)) (assoc :seq -1 :rows []))))
             {:keys [db fx]} (if reset?
-                             {:db (update-tab db tab-id #(begin-cold-reads % token)) :fx []}
+                             {:db (update-tab db tab-id #(begin-cold-reads % token current-reset?)) :fx []}
                              (reduce apply-attach-event {:db db :fx []} missed-events))
-            {:keys [id start metadata timeline open-iteration extension-wait truncated?]} turn
+            {:keys [id start metadata timeline open-iteration extension-wait truncated? stream-proof]} turn
             clock (if start
-                    (apply-attach-event {:db db :fx fx} [:sync-turn-clock tab-id start])
+                    (apply-attach-event {:db (update-tab db tab-id #(prove-turn % id :started)) :fx fx}
+                                        [:sync-turn-clock tab-id start])
                     {:db db :fx fx})
             fx (:fx clock)
             displaced (displace-turn (:db clock) tab-id id)
@@ -7465,6 +8022,11 @@
                                                   :truncated-iteration (when truncated? open-iteration)})
                                 (dissoc :deferred-sibling-start)
                                 (stamp-turn-messages metadata)
+                                (cond-> (not truncated?)
+                                  (clear-unresolved (fn [entry]
+                                                      (and (= epoch (:epoch entry))
+                                                           (contains? stream-proof [(:seq entry) (:event-type entry) id])
+                                                           (or (nil? (:turn-id entry)) (= id (:turn-id entry)))))))
                                 show-stream-progress))
            :fx (cond-> (into (into fx (:fx displaced)) (:fx result))
                  (some? before)
@@ -7505,6 +8067,7 @@
                                                     (concat (by-position rows) (by-position old)))
                                         complete? (and partial (contains? prior (dec (long partial))))]
                                     (cond-> (-> tab
+                                                (prove-iterations tid rows)
                                                 (assoc-in [:progress :previous-iterations] (vec (vals prior)))
                                                 (update :progress dissoc (if partial :partial-reading? :earlier-reading?)))
                                       (and (not partial) (= before (get-in tab [:progress :earlier-before]))
@@ -7518,7 +8081,10 @@
 (reg-event-db :attach-read-change
               (fn [db [_ tab-id path value]]
                 (update-tab db tab-id
-                            #(cond-> % (:attach-read %) (assoc-in (into [:attach-read] path) value)))))
+                            #(cond-> % (and (:attach-read %) (= :views (first path)))
+                               (assoc-in (into [:attach-read] path) value)
+                               (and (:queue-read %) (#{:queue :queue-order :pause-changed?} (first path)))
+                               (assoc-in (into [:queue-read] path) value)))))
 
 (defn- cold-queue-row
   [row]
@@ -7526,38 +8092,117 @@
    :text (get row "request") :preview-text (or (get row "request_preview") (get row "request"))
    :queued-at-ms (get row "queued_at") :deliver (get row "deliver")})
 
-(reg-event-fx :cold-queue-loaded
-              (fn [db [_ tab-id token queue]]
+(defn- merge-queue-read
+  [db tab-id tab read queue]
+  (let [held (:pending-sends tab)
+        rows (into []
+                   (comp (map cold-queue-row)
+                         (remove #(or (= :delete (get-in read [:queue (:turn-id %) :op]))
+                                      (settled-turn? tab (:turn-id %))
+                                      (live-turn-mirror? tab (:turn-id %) (:client-id %))
+                                      (submission-retracted? db tab-id (:client-id %))))
+                         (map (fn [{:keys [turn-id client-id] :as row}]
+                                (let [live (some #(when (same-submission? % turn-id client-id) %) held)
+                                      change (get-in read [:queue turn-id])
+                                      have (if change (merge row (into {} (filter (comp some? val)) live))
+                                               (merge live row))]
+                                  (cond-> have
+                                    (contains? change :deliver) (assoc :deliver (:deliver change))
+                                    (our-submission? tab-id client-id) (assoc :mine? true))))))
+                   (get queue "turns"))
+        gateway-ids (into #{} (keep #(get % "turn_id")) (get queue "turns"))
+        absent? (fn [id] (and (not (gateway-ids id))
+                              (not (contains? (:queue read) id))
+                              (not (some #{id} (:queue-order read)))))
+        removed (into {} (filter (comp absent? key)) (:bound read))
+        current (remove (fn [{:keys [turn-id client-id]}]
+                          (or (contains? removed turn-id)
+                              (some #(same-submission? % turn-id client-id) rows))) held)
+        pause (some-> (get queue "queue_paused") wire/->engine)
+        tab (reduce (fn [tab {:keys [turn-id client-id]}] (note-queue-binding tab turn-id client-id)) tab rows)
+        tab (reduce (fn [tab id] (if (absent? id) (note-queue-removal tab id nil) tab)) tab (:deleted read))
+        tab (cond-> (assoc (reduce-kv note-queue-removal tab removed) :pending-sends (into rows current))
+              (:queue-order read) (apply-queue-order (:queue-order read))
+              (not (:pause-changed? read)) (assoc :queue-paused pause))]
+    {:tab tab
+     :fx (when (and (not (:queue-paused tab)) (not (:loading? tab)) (seq rows))
+           [[:drain-idle-queue (get-in tab [:session :id])]])}))
+
+(defn- cold-read-current?
+  [tab token]
+  (let [read (:attach-read tab)]
+    (and token (identical? token (:token read))
+         (if-let [current? (:current? read)] (current?) true))))
+
+(defn- queue-recovery-keys
+  [tab]
+  (into #{} (keep (fn [[key entry]] (when (queue-event? entry) key))) (:unresolved tab)))
+
+(defn- begin-queue-read
+  [tab tab-id sid {:keys [reset-token] :as request}]
+  (let [keys (queue-recovery-keys tab)]
+    (when (if reset-token (identical? reset-token (get-in tab [:attach-read :token])) (seq keys))
+      (let [token (Object.)
+            ;; Do not treat rows bound after the read starts as absent.
+            bound (when (or reset-token
+                             (some #(str/starts-with? (get-in tab [:unresolved % :event-type]) "turn.queued") keys))
+                    (into (into {} (keep (fn [[key {:keys [bound]}]] (when bound [bound key]))) (:queue-submits tab))
+                          (keep (fn [{:keys [turn-id client-id]}] (when turn-id [turn-id client-id])))
+                          (:pending-sends tab)))]
+        {:tab (assoc tab :queue-read
+                     (assoc request :token token :keys keys :bound bound
+                            :deleted (into #{} (keep (fn [key]
+                                                      (let [{:keys [event-type turn-id]} (get-in tab [:unresolved key])]
+                                                        (when (= "turn.queued.deleted" event-type) turn-id)))) keys)))
+         :fx [:read-session-queue tab-id sid token]}))))
+
+(reg-event-fx :request-queue-read
+              (fn [db [_ tab-id sid reset-token after!]]
                 (let [tab (db-for-tab db tab-id)
-                      read (:attach-read tab)]
-                  (if-not (and queue (identical? token (:token read)))
-                    {:db db}
-                    (let [held (:pending-sends tab)
-                          rows (into []
-                                     (comp (map cold-queue-row)
-                                           (remove #(or (= :delete (get-in read [:queue (:turn-id %) :op]))
-                                                        (settled-turn? tab (:turn-id %))
-                                                        (live-turn-mirror? tab (:turn-id %) (:client-id %))
-                                                        (submission-retracted? db tab-id (:client-id %))))
-                                           (map (fn [{:keys [turn-id client-id] :as row}]
-                                                  (let [live (some #(when (same-submission? % turn-id client-id) %) held)
-                                                        change (get-in read [:queue turn-id])
-                                                        have (merge live row)
-                                                        have (if change (merge have (into {} (filter (comp some? val)) live)) have)]
-                                                    (cond-> have
-                                                      (contains? change :deliver) (assoc :deliver (:deliver change))
-                                                      (our-submission? tab-id client-id) (assoc :mine? true))))))
-                                     (get queue "turns"))
-                          current (remove (fn [{:keys [turn-id client-id]}]
-                                            (some #(same-submission? % turn-id client-id) rows)) held)
-                          pause (some-> (get queue "queue_paused") wire/->engine)
-                          result (update-tab db tab-id
-                                             #(cond-> (assoc % :pending-sends (into rows current))
-                                                (:queue-order read) (apply-queue-order (:queue-order read))
-                                                (not (:pause-changed? read)) (assoc :queue-paused pause)))]
-                      {:db result
-                       :fx (when (and (not pause) (not (:loading? tab)) (seq rows))
-                             [[:drain-idle-queue (get-in tab [:session :id])]])})))))
+                      request {:reset-token reset-token :after! after!}]
+                  (when (and (= sid (str (get-in tab [:session :id])))
+                             (if reset-token (identical? reset-token (get-in tab [:attach-read :token]))
+                                 (seq (queue-recovery-keys tab))))
+                    (if-let [read (:queue-read tab)]
+                      {:db (update-tab db tab-id #(assoc-in % [:queue-read :next]
+                                                           (if reset-token request (or (:next read) request))))}
+                      (let [{:keys [tab fx]} (begin-queue-read tab tab-id sid request)]
+                        {:db (update-tab db tab-id (constantly tab)) :fx [fx]}))))))
+
+(reg-event-fx :session-queue-loaded
+              (fn [db [_ tab-id sid token queue]]
+                (let [tab (db-for-tab db tab-id)
+                      {:keys [next after! superseded? keys reset-token] :as read} (:queue-read tab)]
+                  (when (and (= sid (str (get-in tab [:session :id]))) (identical? token (:token read)))
+                    (let [current? (and (sequential? (get queue "turns")) (not superseded?)
+                                         (or (not reset-token) (cold-read-current? tab reset-token)))
+                          {:keys [tab fx]} (if current? (merge-queue-read db tab-id tab read queue) {:tab tab})
+                          tab (if current?
+                                (let [mirrored (into #{} (keep :turn-id) (:pending-sends tab))]
+                                  (clear-unresolved tab #(or (and (= :accepted (:event-type %))
+                                                                   (mirrored (:turn-id %)))
+                                                              (and (queue-event? %)
+                                                                   (contains? keys [(:epoch %) (:seq %)])))))
+                                tab)
+                          again (when next (begin-queue-read tab tab-id sid next))]
+                      {:db (update-tab db tab-id (constantly (or (:tab again) (assoc tab :queue-read nil))))
+                       :fx (cond-> (vec fx)
+                             again (conj (:fx again))
+                             after! (conj [:after-queue-read after! (boolean current?)]))})))))
+
+(reg-fx :read-session-queue
+        (fn [tab-id sid token]
+          (vis/worker-future "tui-read-queue"
+                             #(let [tab (db-for-tab @app-db tab-id)
+                                    read (:queue-read tab)
+                                    queue (when (and (= sid (str (get-in tab [:session :id])))
+                                                     (identical? token (:token read)) (not (:superseded? read))
+                                                     (if-let [reset-token (:reset-token read)] (cold-read-current? tab reset-token)
+                                                          (seq (queue-recovery-keys tab))))
+                                            (try (vis/queued-turns sid) (catch Exception _ nil)))]
+                                (dispatch [:session-queue-loaded tab-id sid token queue])))))
+
+(reg-fx :after-queue-read (fn [after! ok?] (after! ok?)))
 
 (reg-event-db :cold-views-loaded
               (fn [db [_ tab-id token views]]
@@ -7584,14 +8229,53 @@
                                                                                         panes)))))))
                                           tab views)))))))
 
+(defn cold-attach-current?
+  "Check that the cold reads still belong to this tab generation."
+  [tab-id token]
+  (cold-read-current? (db-for-tab @app-db tab-id) token))
+
+(defn- drop-cold-reads
+  [tab]
+  (if-let [token (get-in tab [:attach-read :token])]
+    (cond-> (assoc tab :attach-read nil)
+      (identical? token (get-in tab [:human-input-read :token]))
+      (assoc :human-input-read nil)
+
+      (identical? token (get-in tab [:queue-read :reset-token]))
+      (assoc-in [:queue-read :superseded?] true))
+    tab))
+
+(reg-event-db :abort-cold-reads
+              (fn [db [_ tab-id sid]]
+                (if (session-tab? (db-for-tab db tab-id) sid)
+                  (update-tab db tab-id #(assoc (drop-cold-reads %) :attach-not-live? true))
+                  db)))
+
 (reg-event-db :finish-cold-reads
-              (fn [db [_ tab-id token]]
-                (update-tab db tab-id #(cond-> % (identical? token (get-in % [:attach-read :token]))
-                                         (assoc :attach-read nil)))))
+              (fn [db [_ tab-id token epoch seq complete?]]
+                (update-tab db tab-id
+                            (fn [tab]
+                              (if (identical? token (get-in tab [:attach-read :token]))
+                                (cond-> (drop-cold-reads tab)
+                                  complete?
+                                  (as-> tab (-> tab
+                                                (clear-unresolved
+                                                  #(and (snapshot-covers? epoch seq %)
+                                                        (cond
+                                                          (start-event? %) false
+                                                          (or (terminal-event? %)
+                                                              (stream-elision-of? (:turn-id %) %))
+                                                          (and (settled-proof-entry? tab epoch seq %)
+                                                               (not (held-transcript-turn? tab (:turn-id %))))
+                                                          :else true)))
+                                                (update :unresolved update-vals
+                                                        #(cond-> % (stored-proof-entry? tab epoch seq %)
+                                                           (assoc :parked? true))))))
+                                tab)))))
 
 (defn- settled-trace
-  "The trace a settling bubble KEEPS: the canonical refetch, but only when it carries
-   at least as much of the turn as the trace the human actually watched.
+  "Keep the canonical trace when it proves an elision or carries at least as
+   much of the turn as the live trace.
 
    The refresh exists to swap live rows for durable ones (attachment descriptors),
    never to SHRINK the turn. A terminal event names the turn by the gateway's own id,
@@ -7602,7 +8286,7 @@
 
    Activity reads finished on the live trace carry over too: the canonical trace
    holds only each record's first page, and the band must not shrink back to it."
-  [canonical live]
+  [canonical live prove?]
   (let [weigh
         (fn [trace]
           (let [rows (vec (or trace []))]
@@ -7615,8 +8299,8 @@
         (weigh live)]
 
     (if (and (pos? (long canonical-iterations))
-             (>= (long canonical-iterations) (long live-iterations))
-             (>= (long canonical-forms) (long live-forms)))
+             (or prove? (and (>= (long canonical-iterations) (long live-iterations))
+                             (>= (long canonical-forms) (long live-forms)))))
       (not-empty (retain-activity-reads live canonical))
       (not-empty (vec live)))))
 
@@ -7624,7 +8308,7 @@
   :message-received
   (fn [db [_ a b c :as event]]
     (let [[event-workspace-id answer
-           {:keys [status utilization client-turn-id terminal-trace slash-turn? local-cancel?]
+           {:keys [status utilization client-turn-id terminal-trace terminal-trace-full? slash-turn? local-cancel?]
             :as completion}]
           (if (= 4 (count event)) [a b c] [(current-tab-id db) a b])
 
@@ -7636,6 +8320,9 @@
 
           matching-pending-index
           (when client-turn-id (pending-assistant-index (:messages target) client-turn-id))
+
+          prove-trace? (and terminal-trace-full?
+                            (some (partial stream-elision-of? (:session-turn-id completion)) (vals (:unresolved target))))
 
           request-message
           (last (filter #(and (= :user (:role %))
@@ -7679,11 +8366,11 @@
                                                 (completion-response
                                                   answer
                                                   (when-not slash-turn?
-                                                    (settled-trace terminal-trace
-                                                                   (get-in
-                                                                     (vec (:messages workspace))
-                                                                     [matching-pending-index
-                                                                      :terminal-pending :trace])))
+                                                    (let [pending (get (vec (:messages workspace)) matching-pending-index)]
+                                                      (settled-trace terminal-trace
+                                                                     (or (not-empty (:traces pending))
+                                                                         (get-in pending [:terminal-pending :trace]))
+                                                                     prove-trace?)))
                                                   nil
                                                   completion))
                                     :scroll (scroll/settle (:scroll workspace)))
@@ -7698,12 +8385,12 @@
                       ;; A slash turn's answer is its result; it keeps no step (Vis #363).
                       (when-not slash-turn?
                         (settled-trace terminal-trace
-                                       (or (not-empty (vec (get-in workspace
-                                                                   [:progress :iterations])))
-                                           (let [ms (vec (:messages workspace))]
-                                             (get-in ms
-                                                     [(pending-assistant-index ms client-turn-id)
-                                                      :terminal-pending :trace])))))
+                                       (or (not-empty (vec (get-in workspace [:progress :iterations])))
+                                           (let [ms (vec (:messages workspace))
+                                                 pending (get ms (pending-assistant-index ms client-turn-id))]
+                                             (or (not-empty (:traces pending))
+                                                 (get-in pending [:terminal-pending :trace]))))
+                                       prove-trace?))
 
                       cancelled?
                       (= :cancelled status)
@@ -7785,6 +8472,9 @@
 
           db'
           (cond-> db'
+            (and (seq terminal-trace) (not skip-identified-completion?) (not slash-turn?))
+            (update-tab workspace-id #(prove-iterations % (:session-turn-id completion) terminal-trace terminal-trace-full?))
+
             deferred
             (update-tab workspace-id #(dissoc % :deferred-sibling-start)))
 
@@ -7882,14 +8572,17 @@
   [sid tid]
   (try (let [row (vis/gateway-get-turn sid tid)
              rows (try (vis/gateway-turn-trace sid tid) (catch Exception _ nil))
-             slash? (chat/slash-turn-rows? rows)]
+             slash? (chat/slash-turn-rows? rows)
+             trace (when (seq rows) (chat/iteration-rows->trace rows (boolean (seq (get row "content")))))]
          (cond-> {:status (get row "status")
                   :content (not-empty (get row "content"))
                   :model (get row "model") :provider (get row "provider")
                   :duration-ms (get row "duration_ms") :tokens (get row "tokens")
                   :cost (get row "cost") :iteration-count (get row "iteration_count")
                   :slash-turn? slash?}
-           (seq rows) (assoc :trace (chat/iteration-rows->trace rows (boolean (seq (get row "content")))))))
+           (seq trace) (assoc :trace trace
+                              :trace-complete? (and (gateway-contract/turn-settled-statuses (get row "status"))
+                                                    (full-trace? trace (get row "iteration_count"))))))
        (catch Exception _ nil)))
 
 (reg-fx :settle-displaced-turn
@@ -8068,12 +8761,14 @@
                                           :turn-features turn-features
                                           :workspace workspace
                                           :display-text display-text
-                                          :attachments inline-attachments})
+                                          :attachments inline-attachments
+                                          :on-accepted #(dispatch [:direct-turn-accepted workspace-id sid client-turn-id %])})
                       ;; The progress stream carries stdout but not durable attachment
                       ;; descriptors. Refresh this one completed turn so the live receipt
                       ;; and a later restored receipt render from the same canonical rows.
                       ;; A slash turn's rows give an empty trace and no step (Vis #363).
                       terminal-rows (when-let [turn-id (get result "session_turn_id")]
+                                      (dispatch [:direct-turn-stored workspace-id sid client-turn-id turn-id])
                                       (try (vis/gateway-turn-trace sid turn-id)
                                            (catch Throwable _ nil)))
                       slash-turn? (chat/slash-turn-rows? terminal-rows)
@@ -8081,14 +8776,18 @@
                                        (try (chat/iteration-rows->trace
                                               terminal-rows
                                               (boolean (seq (get result "content"))))
-                                            (catch Throwable _ nil)))]
+                                            (catch Throwable _ nil)))
+                      full? (and (gateway-contract/turn-settled-statuses (get result "status"))
+                                 (full-trace? terminal-trace (get result "iteration_count")))]
 
                   (if (get result "error")
                     (dispatch [:message-received workspace-id (chat/error-content result)
                                {:client-turn-id client-turn-id
                                 :status :failed
+                                :session-turn-id (get result "session_turn_id")
                                 :slash-turn? slash-turn?
-                                :terminal-trace terminal-trace}])
+                                :terminal-trace terminal-trace
+                                :terminal-trace-full? full?}])
                     (do (dispatch
                           [:message-received workspace-id (chat/completion-content result)
                            ;; Field-by-field pick from the canonical string-keyed
@@ -8125,7 +8824,8 @@
                             :slash (get result "slash")
                             :client-turn-id client-turn-id
                             :slash-turn? slash-turn?
-                            :terminal-trace terminal-trace}])
+                            :terminal-trace terminal-trace
+                            :terminal-trace-full? full?}])
                         ;; A turn may have changed the session's workspace (`/cd <path>`).
                         ;; Re-sync so header/footer reflect it. The gateway ws
                         ;; fact already carries the server-resolved :git status,
@@ -8151,7 +8851,8 @@
                     (dispatch [:message-received workspace-id [block]
                                {:client-turn-id client-turn-id
                                 :local-cancel? cancelled?
-                                :status (if cancelled? :cancelled :failed)}]))))))]
+                                :status (if cancelled? :cancelled :failed)}])))
+                (finally (dispatch [:merge-deferred-transcript workspace-id (:id session)])))))]
       (vis/cancellation-set-future! token fut))))
 
 ;; ── Gateway queue I/O ──────────────────────────────────────────────────────
@@ -8287,6 +8988,7 @@
         (stage!)
         (gateway-queue-io!
           (fn []
+            (dispatch [:queue-submit-flight workspace-id sid client-id true])
             (try
               (let [inline-attachments
                     (composer-attachments/inline-payloads (:attachments entry))
@@ -8336,6 +9038,7 @@
                                    {:op :add
                                     :turn-id tid
                                     :client-id client-id
+                                    :reply-sid sid
                                     :text (or (get turn "request") agent-text)
                                     :preview-text (or (get turn "request_preview")
                                                       display-text
@@ -8360,7 +9063,9 @@
                             ;; runs to completion anyway with nothing that ever said it would.
                             (when (retracted?) (retract-queued-turn! sid tid))
                             (dispatch [:sync-queued-turn workspace-id
-                                       {:op :delete :turn-id tid :client-id client-id}]))
+                                       {:op :delete :turn-id tid :client-id client-id :local-reply? true}])
+                            (when-not (retracted?)
+                              (dispatch [:expect-turn-frame workspace-id sid tid false])))
                       :else (stage!)))
               (catch Throwable t
                 (stage!)
@@ -8368,7 +9073,8 @@
                                        (or (ex-message t) (str t)))
                                   :level :warn
                                   :ttl-ms 3000)
-                     (catch Throwable _ nil))))))))))
+                     (catch Throwable _ nil)))
+              (finally (dispatch [:queue-submit-flight workspace-id sid client-id false])))))))))
 
 (reg-fx :gateway-delete-queued
         ;; Drop a gateway queued record. The local row is removed by the caller as a
@@ -8528,6 +9234,21 @@
                      t))
                  (vis/gateway-list-turns sid)))
        (catch Throwable _ nil)))
+
+(reg-fx :read-elided-terminal
+        (fn [tab-id sid tid]
+          (gateway-queue-io!
+            (fn []
+              (let [tab (db-for-tab @app-db tab-id)]
+                (when (elided-terminal-read-needed? tab sid tid)
+                  (when-let [row (try (vis/gateway-get-turn sid tid) (catch Exception _ nil))]
+                    (when-let [messages (not-empty (chat/stored-terminal-messages row))]
+                      (if (= tid (:gateway-turn-id tab))
+                        (do (dispatch [:sync-turn-terminal tab-id
+                                       {:phase :turn-terminal :turn-id tid :client-id (get row "idempotency_key")
+                                        :status (get row "status") :content (vec (get row "content"))}])
+                            (dispatch [:attach-turn-proof tab-id sid tid :settled]))
+                        (dispatch [:elided-terminal-loaded tab-id sid tid messages]))))))))))
 
 (reg-fx :probe-turn-liveness
         ;; Ask the gateway registry whether the turn this tab still paints as live has

@@ -5171,13 +5171,25 @@
               frame {:reset? true :epoch "new"}
               view {:id "pane" :session-id "s1" :placement :panel :seq 1 :nodes []}
               queue {"turns" [{"turn_id" "q1" "request" "question"}]}
-              cold (:db (run :session-attached db :main "s1" frame token []))]
-          (expect (= cold (:db (run :cold-queue-loaded cold :main (Object.) queue))))
-          (let [live (-> (run :attach-read-change cold :main [:queue "q1"] {:op :delete})
+              cold (:db (run :session-attached db :main "s1" frame token []))
+              reading (:db (run :request-queue-read cold :main "s1" token nil))
+              read-token (get-in reading [:queue-read :token])]
+          (expect (nil? (run :session-queue-loaded reading :main "s1" (Object.) queue)))
+          (let [live (-> (run :attach-read-change reading :main [:queue "q1"] {:op :delete})
                          (#(run :attach-read-change % :main [:views "pane"] :closed)))
-                loaded (:db (run :cold-queue-loaded live :main token queue))]
+                loaded (:db (run :session-queue-loaded live :main "s1" read-token queue))]
             (expect (empty? (:pending-sends loaded)))
             (expect (empty? (:live-views (run :cold-views-loaded loaded :main token [view])))))))
+    (it "keeps a stream elision until the stored trace contains its iteration"
+        (let [db {:active-tab-id :main :session {:id "s1"} :gateway-turn-id "t1" :loading? true}
+              note (fn [db seq iteration]
+                     (run :note-attach-elision db :main "s1" {:seq seq :iteration iteration
+                                                              :event-type "block.output" :turn-id "t1"}))
+              gaps (-> db (note 11 1) (note 12 2))
+              failed (run :earlier-iterations-loaded gaps :main "s1" "t1" 3 nil nil)
+              partial (run :earlier-iterations-loaded failed :main "s1" "t1" 3 [{:position 0}] nil)]
+          (expect (= #{11 12} (into #{} (map :seq) (vals (:unresolved failed)))))
+          (expect (= #{12} (into #{} (map :seq) (vals (:unresolved partial)))))))
     (it "does not clear the queue on a complete resume"
         (let [db {:active-tab-id :main :session {:id "s1"}
                   :pending-sends [{:turn-id "q1"}]}
@@ -6601,12 +6613,12 @@
             [{:forms [{:code "1"
                        :activity (assoc (paged-activity 0 32 [{:id "r1"}]) :state "failed")}]}]
 
-            activity
-            (get-in (#'state/settled-trace canonical live) [0 :forms 0 :activity])]
-
-        (expect (= [{:id "r1"} {:id "r2"}] (:rows activity)))
-        (expect (= "failed" (:state activity)))
-        (expect (nil? (:vis.channel-tui/head activity))))))
+            activity (fn [prove?]
+                       (get-in (#'state/settled-trace canonical live prove?) [0 :forms 0 :activity]))]
+        (doseq [receipt [(activity false) (activity true)]]
+          (expect (= [{:id "r1"} {:id "r2"}] (:rows receipt)))
+          (expect (= "failed" (:state receipt)))
+          (expect (nil? (:vis.channel-tui/head receipt)))))))
 
 (defdescribe
   queue-send-now-test

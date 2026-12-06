@@ -192,7 +192,7 @@
                                                                                      #(= 3 (count @requests))}})]
                 (expect (= :parked (:status parked))))
               (publish! "Evidence waiting across restart" false)
-              (#'state/store-resume-row! bid tid {:request "Continue" :engine-opts {}} true)
+              (#'state/store-resume-row! bid tid {:request "Continue" :engine-opts {}} true true)
               (#'state/drop-session! bid)
               (with-redefs-fn {#'state/launch-turn-worker! (fn [_ _ _ opts]
                                                              (swap! launches conj (:engine-opts opts)))}
