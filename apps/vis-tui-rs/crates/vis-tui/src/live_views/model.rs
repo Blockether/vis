@@ -1,0 +1,456 @@
+//! The local materialization of view data accepted by the gateway.
+
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+
+use super::schema;
+
+pub fn items(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+pub fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+pub fn flag(value: &Value) -> bool {
+    value.as_bool().unwrap_or(false)
+}
+pub fn count(value: &Value) -> usize {
+    value.as_u64().unwrap_or(0) as usize
+}
+
+pub fn walk(nodes: &Value) -> impl Iterator<Item = &Value> {
+    let mut pending = vec![items(nodes).iter()];
+    std::iter::from_fn(move || {
+        loop {
+            let next = pending.last_mut()?.next();
+            if let Some(node) = next {
+                let children = items(&node["children"]);
+                if !children.is_empty() {
+                    pending.push(children.iter());
+                }
+                return Some(node);
+            }
+            pending.pop();
+        }
+    })
+}
+
+pub fn node_at<'a>(view: &'a Value, id: &str) -> Option<&'a Value> {
+    walk(&view["nodes"]).find(|n| n["id"] == id)
+}
+
+fn find_slot<'a>(nodes: &'a mut Value, id: &str) -> Option<(&'a mut Vec<Value>, usize)> {
+    let nodes = nodes.as_array_mut()?;
+    if let Some(i) = nodes.iter().position(|v| v["id"] == id) {
+        return Some((nodes, i));
+    }
+    for node in nodes.iter_mut() {
+        if let Some(found) = node.get_mut("children").and_then(|c| find_slot(c, id)) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_node<'a>(root: &'a mut Value, id: &str) -> Option<&'a mut Value> {
+    if root["id"] == id {
+        return Some(root);
+    }
+    let (parent, i) = find_slot(root.get_mut("children")?, id)?;
+    parent.get_mut(i)
+}
+
+pub fn log_total(node: &Value) -> usize {
+    node["total_lines"]
+        .as_u64()
+        .map_or_else(|| items(&node["lines"]).len(), |n| n as usize)
+}
+
+fn stamp(node: &mut Value) {
+    match text(&node["type"]) {
+        "log" if node["total_lines"].is_null() => node["total_lines"] = log_total(node).into(),
+        "button" | "card"
+            if node["clicks"].is_null()
+                && (node["type"] == "button" || flag(&node["is_selectable"])) =>
+        {
+            node["clicks"] = 0.into()
+        }
+        _ => {}
+    }
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            stamp(child);
+        }
+    }
+}
+
+pub fn materialize(mut view: Value) -> Value {
+    if let Some(nodes) = view.get_mut("nodes").and_then(Value::as_array_mut) {
+        for node in nodes {
+            stamp(node);
+        }
+    }
+    view
+}
+
+pub fn remove_key(object: &mut Value, key: &str) {
+    if let Some(map) = object.as_object_mut() {
+        map.remove(key);
+    }
+}
+
+pub fn merge(object: &mut Value, source: &Value, excluded: &[&str]) {
+    if let (Some(a), Some(b)) = (object.as_object_mut(), source.as_object()) {
+        a.extend(
+            b.iter()
+                .filter(|(k, _)| !excluded.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+    }
+}
+
+fn take_array(object: &mut Value, key: &str) -> Vec<Value> {
+    object
+        .get_mut(key)
+        .map(Value::take)
+        .and_then(|v| match v {
+            Value::Array(a) => Some(a),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn upsert(existing: &mut Vec<Value>, incoming: &[Value], retains_fields: bool) {
+    let mut addresses: HashMap<String, usize> = existing
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (text(&v["id"]).to_owned(), i))
+        .collect();
+    for item in incoming {
+        let id = text(&item["id"]);
+        if let Some(&i) = addresses.get(id) {
+            if retains_fields {
+                merge(&mut existing[i], item, &[]);
+            } else {
+                existing[i] = item.clone();
+            }
+        } else {
+            addresses.insert(id.to_owned(), existing.len());
+            existing.push(item.clone());
+        }
+    }
+}
+
+fn prune_selected(node: &mut Value, key: &str) {
+    if node.get("selected_ids").is_some() {
+        let mut selected = take_array(node, "selected_ids");
+        let held: HashSet<_> = items(&node[key]).iter().map(|v| text(&v["id"])).collect();
+        selected.retain(|v| held.contains(text(v)));
+        node["selected_ids"] = selected.into();
+    }
+}
+
+fn append(node: &mut Value, op: &Value) {
+    if node["type"] == "log" {
+        let total = log_total(node);
+        let mut lines = take_array(node, "lines");
+        let new = items(&op["lines"]);
+        if node.get("line_tones").is_some() || op.get("tone").is_some() {
+            let mut tones = take_array(node, "line_tones");
+            tones.resize(lines.len(), Value::Null);
+            tones.resize(lines.len() + new.len(), op["tone"].clone());
+            node["line_tones"] = tones.into();
+        }
+        lines.extend_from_slice(new);
+        node["lines"] = lines.into();
+        node["total_lines"] = total.saturating_add(new.len()).into();
+    } else if let Some(map) = op.as_object() {
+        for (k, v) in map.iter().filter(|(_, v)| v.is_array()) {
+            let mut existing = take_array(node, k);
+            upsert(
+                &mut existing,
+                items(v),
+                matches!(k.as_str(), "groups" | "objects" | "issues"),
+            );
+            node[k] = existing.into();
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PatchError {
+    WrongView,
+    StaleSequence,
+    MissingNode(String),
+    MissingAnchor(String),
+    InvalidOperation(String),
+    InvalidDelta,
+}
+
+fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
+    let kind = text(&node["type"]).to_owned();
+    let key = schema::item_key(&kind);
+    let name = text(&op["op"]);
+    match name {
+        "set" => {
+            merge(node, op, &["op", "node_id"]);
+            if op.get("detail").is_some_and(|v| text(v).trim().is_empty()) {
+                remove_key(node, "detail");
+            }
+            if matches!(kind.as_str(), "canvas" | "board") && op["is_selectable"] == false {
+                remove_key(node, "selected_ids");
+            }
+        }
+        "set-value" => {
+            if op["value"].is_null() {
+                remove_key(node, "value");
+            } else {
+                node["value"] = op["value"].clone();
+            }
+        }
+        "append" => append(node, op),
+        "remove" | "clear" | "replace" => {
+            let key = key.ok_or_else(|| PatchError::InvalidOperation(name.to_owned()))?;
+            match name {
+                "remove" => {
+                    let ids: HashSet<_> = items(&op["item_ids"]).iter().map(text).collect();
+                    let mut collection = take_array(node, key);
+                    collection.retain(|v| !ids.contains(text(&v["id"])));
+                    node[key] = collection.into();
+                    if kind == "canvas" && node.get("threads").is_some() {
+                        let mut threads = take_array(node, "threads");
+                        threads.retain(|v| {
+                            !ids.contains(text(&v["id"]))
+                                && !ids.contains(text(&v["anchor"]["card_id"]))
+                        });
+                        node["threads"] = threads.into();
+                    }
+                }
+                "clear" => {
+                    node[key] = Value::Array(Vec::new());
+                    if kind == "log" {
+                        node["total_lines"] = 0.into();
+                        remove_key(node, "line_tones");
+                    }
+                    if kind == "canvas" && node.get("threads").is_some() {
+                        node["threads"] = Value::Array(Vec::new());
+                    }
+                }
+                _ => {
+                    let mut next = Vec::new();
+                    upsert(&mut next, items(&op[key]), false);
+                    node[key] = next.into();
+                }
+            }
+            prune_selected(node, key);
+        }
+        "thread" => {
+            let mut threads = take_array(node, "threads");
+            upsert(&mut threads, std::slice::from_ref(&op["thread"]), false);
+            node["threads"] = threads.into();
+        }
+        _ => return Err(PatchError::InvalidOperation(name.to_owned())),
+    }
+    Ok(())
+}
+
+fn apply_op(view: &mut Value, op: &Value) -> Result<(), PatchError> {
+    let nodes = || PatchError::InvalidOperation(text(&op["op"]).to_owned());
+    match text(&op["op"]) {
+        "add-node" => {
+            let mut node = op["node_spec"].clone();
+            if !node.is_object() {
+                return Err(nodes());
+            }
+            stamp(&mut node);
+            if let Some(after) = op["after"].as_str() {
+                let (siblings, i) = find_slot(&mut view["nodes"], after)
+                    .ok_or_else(|| PatchError::MissingAnchor(after.to_owned()))?;
+                siblings.insert(i + 1, node);
+            } else {
+                view["nodes"].as_array_mut().ok_or_else(nodes)?.push(node);
+            }
+        }
+        "remove-node" => {
+            if let Some((siblings, i)) = find_slot(&mut view["nodes"], text(&op["node_id"])) {
+                siblings.remove(i);
+            }
+        }
+        "shortcuts" => {
+            if items(&op["shortcuts"]).is_empty() {
+                remove_key(view, "shortcuts");
+            } else {
+                view["shortcuts"] = op["shortcuts"].clone();
+            }
+        }
+        "agent-note" => {
+            if text(&op["text"]).trim().is_empty() {
+                remove_key(view, "agent_note");
+            } else {
+                view["agent_note"] = op["text"].clone();
+            }
+        }
+        "submission" => {
+            let mut rows = take_array(view, "submissions");
+            upsert(&mut rows, std::slice::from_ref(&op["submission"]), false);
+            view["submissions"] = rows.into();
+        }
+        "log" => {
+            let mut entries = take_array(view, "log");
+            let mut entry = serde_json::json!({"at":0,"source":"app"});
+            merge(&mut entry, op, &["op"]);
+            entries.push(entry);
+            view["log"] = entries.into();
+        }
+        _ => {
+            let id = text(&op["node_id"]);
+            let (siblings, i) = find_slot(&mut view["nodes"], id)
+                .ok_or_else(|| PatchError::MissingNode(id.to_owned()))?;
+            apply_node_op(&mut siblings[i], op)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn apply_patch(view: &Value, patch: &Value) -> Result<Value, PatchError> {
+    if view["id"] != patch["view_id"] {
+        return Err(PatchError::WrongView);
+    }
+    if count(&patch["seq"]) <= count(&view["seq"]) {
+        return Err(PatchError::StaleSequence);
+    }
+    let mut next = view.clone();
+    for op in items(&patch["ops"]) {
+        apply_op(&mut next, op)?;
+    }
+    next["seq"] = patch["seq"].clone();
+    Ok(next)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PatchPosition {
+    Held,
+    Next,
+    Read,
+}
+
+pub fn patch_position(view: &Value, first: Option<u64>, last: u64) -> PatchPosition {
+    let held = view["seq"].as_u64().unwrap_or(0);
+    if last <= held {
+        PatchPosition::Held
+    } else if first.unwrap_or(last) == held + 1 {
+        PatchPosition::Next
+    } else {
+        PatchPosition::Read
+    }
+}
+
+fn splice(base: &str, change: &Value) -> Option<String> {
+    let base: Vec<_> = base.encode_utf16().collect();
+    let hash = base
+        .iter()
+        .fold(0_i32, |h, &w| h.wrapping_mul(31).wrapping_add(i32::from(w)));
+    if change["base_hash"].as_i64()? != i64::from(hash) {
+        return None;
+    }
+    let mut result = Vec::new();
+    let mut cursor = 0;
+    for edit in items(&change["edits"]) {
+        let start = usize::try_from(edit["start"].as_u64()?).ok()?;
+        let delete = usize::try_from(edit["delete"].as_u64()?).ok()?;
+        result.extend_from_slice(base.get(cursor..start)?);
+        result.extend(edit["insert"].as_str()?.encode_utf16());
+        cursor = start.checked_add(delete)?;
+    }
+    result.extend_from_slice(base.get(cursor..)?);
+    String::from_utf16(&result).ok()
+}
+
+pub fn caught_up(view: &Value, deltas: &[Value]) -> Result<Value, PatchError> {
+    let mut next = view.clone();
+    for delta in deltas {
+        let patch = &delta["patch"];
+        let last = patch["seq"].as_u64().ok_or(PatchError::InvalidDelta)?;
+        match patch_position(&next, delta["first_seq"].as_u64(), last) {
+            PatchPosition::Held => continue,
+            PatchPosition::Read => return Err(PatchError::InvalidDelta),
+            PatchPosition::Next => {}
+        }
+        if next["id"] != patch["view_id"] {
+            return Err(PatchError::WrongView);
+        }
+        let base = next.clone();
+        for (i, op) in items(&patch["ops"]).iter().enumerate() {
+            let mut op = op.clone();
+            for change in items(&delta["splices"])
+                .iter()
+                .filter(|s| s["op_index"].as_u64() == Some(i as u64))
+            {
+                let key = change["key"].as_str().ok_or(PatchError::InvalidDelta)?;
+                let id = change["node_id"]
+                    .as_str()
+                    .unwrap_or_else(|| text(&op["node_id"]))
+                    .to_owned();
+                let old = node_at(&next, &id)
+                    .or_else(|| node_at(&base, &id))
+                    .and_then(|v| v[key].as_str())
+                    .ok_or(PatchError::InvalidDelta)?;
+                let edited = splice(old, change).ok_or(PatchError::InvalidDelta)?;
+                let target = if op["op"] == "add-node" {
+                    find_node(&mut op["node_spec"], &id).ok_or(PatchError::InvalidDelta)?
+                } else {
+                    &mut op
+                };
+                target[key] = edited.into();
+            }
+            apply_op(&mut next, &op)?;
+        }
+        next["seq"] = last.into();
+    }
+    Ok(next)
+}
+
+pub fn fill_log_head(view: &mut Value, id: &str, lines: &[Value], tones: &[Value]) {
+    let Some((siblings, i)) = find_slot(&mut view["nodes"], id) else {
+        return;
+    };
+    let node = &mut siblings[i];
+    let old_len = items(&node["lines"]).len();
+    let extra = log_total(node).saturating_sub(old_len).min(lines.len());
+    if node["type"] != "log" || extra == 0 {
+        return;
+    }
+    let from = lines.len() - extra;
+    let mut joined = lines[from..].to_vec();
+    joined.append(&mut take_array(node, "lines"));
+    node["lines"] = joined.into();
+    let head: Vec<_> = (from..lines.len())
+        .map(|i| tones.get(i).cloned().unwrap_or(Value::Null))
+        .collect();
+    if node.get("line_tones").is_some() || head.iter().any(|v| !v.is_null()) {
+        let mut joined = head;
+        let mut tail = take_array(node, "line_tones");
+        tail.resize(old_len, Value::Null);
+        joined.append(&mut tail);
+        node["line_tones"] = joined.into();
+    }
+}
+
+pub fn ordered_rows(node: &Value) -> Vec<&Value> {
+    let mut rows: Vec<_> = items(&node["rows"]).iter().collect();
+    match text(&node["order"]) {
+        "newest" => rows.reverse(),
+        "id" => rows.sort_by(|a, b| text(&a["id"]).cmp(text(&b["id"]))),
+        _ => {}
+    }
+    rows
+}
+
+pub fn input_fields(nodes: &Value) -> Vec<&Value> {
+    walk(nodes)
+        .filter(|n| schema::is_input(text(&n["type"])))
+        .collect()
+}
+
+pub type Values = Map<String, Value>;
