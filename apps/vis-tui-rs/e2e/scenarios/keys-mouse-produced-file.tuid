@@ -1,6 +1,5 @@
 wait-text "The note is ready." 120000
-wait-idle 500
-snap file-before
+snap file-before 11 7 "saved.png" 20 5 "note.txt" 26 115 "5ms"
 mouse click 20 113
 wait-idle 850
 snap file-opened
