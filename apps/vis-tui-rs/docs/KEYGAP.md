@@ -89,7 +89,7 @@ four states of the disclosure labels.
 | `C-x a p` | `play-recording` | `keymap.json:376` | `voice::recording_input` |
 | `C-x v v` | `toggle-voice-recording` | `keymap.json:385` | `main.rs` → `App::voice_action` |
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |
-| `C-x q s` | `queue-send-all-now` | `keymap.json:400` | PARTIAL: sends `QueueMsg::SendNow` from the chord; check the delivery mutation and resulting screen |
+| `C-x q s` | `queue-send-all-now` | `keymap.json:400` | DONE: `keys-shared-queue` matches the queued and next-iteration screens in both themes; recorded send-now marks the queued turn |
 | `C-x q e` | `queue-edit` | `keymap.json:408` | DONE: `keys-queue/queue-focus`, `queue-mark` and `queue-blur` compare focus and return in both themes (ae933e4ed and 590aaeecf) |
 | `C-x t t` | `agent-team` | `keymap.json:416` | DONE: `keys-shared-team` compares the populated list, refresh, filter, child and return in both themes |
 | `C-x t b` | `agent-parent` | `keymap.json:425` | `agent_team/model.rs::breadcrumb` |
