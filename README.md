@@ -42,8 +42,8 @@ The installer supports macOS on Apple silicon and Linux on x64 or ARM64. On Wind
 curl -fsSL https://github.com/Blockether/vis/releases/download/installer/install-vis-agent | bash
 ```
 
-Then run `vis-agent tui` for the terminal, `vis-agent web` for the browser, or `vis-agent desktop`
-for the desktop app.
+Then run `vis-agent tui` for the Rust terminal client, `vis-agent web` for the browser, or
+`vis-agent desktop` for the desktop app.
 
 <p>
 <a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v0.10.0/vis-companion-0.10.0-windows-x64.msi"><img src="resources/vis-docs/assets/install-windows.png" alt="Download Vis for Windows x64" height="40"></a>

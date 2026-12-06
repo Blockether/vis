@@ -22,7 +22,9 @@ on each gateway. These are acceptance results, not new runs in this change.
 
 For each directory, sort Git-tracked file names by relative path. For each
 file, hash the UTF-8 relative path, a NUL byte, and the 32-byte SHA-256 of
-the file contents as one stream. The table gives the SHA-256 of that stream.
+the file contents as one stream. The table gives the SHA-256 of that stream at the pin. The current tree adds a
+`.txt` suffix to four lexer inputs that are not valid programs. Their bytes
+are unchanged. The current `bin/export-goldens` applies the same name changes.
 The size, theme, input file, and renderer are in each golden grid. The PTY
 input steps are in `e2e/scenarios` and the replay data is in `e2e/worlds`.
 The PTY count is the number of acceptance scenarios, not a count of the

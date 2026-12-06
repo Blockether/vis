@@ -1,7 +1,7 @@
 # Runtime distributions
 
-Vis ships as a native build for Linux and macOS. You can also run the `dev` track from source on
-the JVM. Both install `vis-agent` for the engine and gateway, and `vis-tui` for the terminal.
+Vis ships as a native build for Linux and macOS. You can also run the engine and gateway on the JVM
+with the `dev` track. Both use the Rust terminal client when you run `vis-agent tui`.
 The [desktop apps](#open-the-desktop-app) connect to the same gateway from Windows, macOS, or Linux.
 
 ## When to use
@@ -34,6 +34,7 @@ To add Java or Clojure code to the engine, read
 | Best for | Daily work and many sessions | Vis development and the latest changes |
 | Version track | `release` (default) or `beta` | `dev` |
 | Java and Git | Not needed | Git and JDK 25+ |
+| Terminal client | Prebuilt Rust binary | Rust binary built with Cargo |
 | Gateway startup | About 0.7 s | About 8.6 s |
 | Gateway RAM | About 122 MiB | About 566 MiB |
 | RAM for each session (light use) | About 60 MiB | About 153 MiB |
@@ -49,8 +50,10 @@ and `tar`:
 curl -fsSL https://github.com/Blockether/vis/releases/download/installer/install-vis-agent | bash
 ```
 
-The installer puts the engine, bundled Python worker, and matching TUI in `~/.local/bin`.
-It adds the directory to your shell profile if needed. Use `--install-dir PATH` to install elsewhere.
+The installer puts the `vis-agent` launcher in `~/.local/bin`. The engine, bundled Python worker,
+and matching terminal client go in a release directory under `~/.local/bin/.vis-native-bundles`.
+On Debian or Ubuntu, install `libasound2` or its `libasound2t64` replacement before you run the TUI.
+The installer adds the command directory to your shell profile if needed. Use `--install-dir PATH` to install elsewhere.
 If the native package is missing or incomplete, the installer stops rather than switching to the JVM.
 
 To install a different track, use the same track names as `vis-agent update`:
@@ -162,7 +165,7 @@ vis-agent update --track dev              # newest main source, always JVM
 |---|---|---|
 | `release` | Latest complete stable GitHub release | Native engine, gateway, workers, and TUI |
 | `beta` | Published `main` commit that passed CI and native checks | Native engine, gateway, workers, and TUI |
-| `dev` | Latest `main` commit | JVM engine, gateway, workers, and TUI |
+| `dev` | Latest `main` commit | JVM engine, gateway, and workers, plus the Rust TUI |
 
 Vis remembers the track after a successful update and leaves it alone after a failed download.
 If no track is set, Vis uses `release`. Dev ignores native binaries left by another track.
@@ -170,11 +173,19 @@ If no track is set, Vis uses `release`. Dev ignores native binaries left by anot
 Run `vis-agent update vX.Y.Z` to pin a stable version on the `release` track. A beta pin fails if Vis cannot find or
 verify the complete bundle. Dev does not accept a version pin.
 
-A native update fetches the engine, Python worker, and TUI from the same immutable release before
-it replaces files. If you select the TUI and its native archive is missing, the update stops without a JVM fallback.
+A native update fetches the engine, Python worker, and TUI from the same release before it replaces files.
+If you select the TUI and its archive is missing, the update stops and keeps the installed build.
 
 Before it replaces files, Vis stops an idle managed gateway unless you pass `--keep-gateway`.
 A busy gateway or one you started yourself keeps running.
+
+### Refresh an old launcher
+
+The `v0.9.2` launcher rejects a Rust-only terminal archive and keeps the installed build.
+If `vis-agent update` reports an incomplete terminal archive, [run the installer again](#install-vis).
+Keep the same install directory and `VIS_HOME`. Keep `--track beta` if you want to follow beta builds.
+A launcher that accepts both archive formats can update directly.
+Run `vis-agent rollback` to select the previous native build, including its terminal client.
 
 ### Managed source
 
@@ -187,7 +198,15 @@ Commit or stash the changes, then retry. A dirty checkout or failed fetch leaves
 native build, and track unchanged.
 
 Dev needs Git and JDK 25+. The launcher can install the Clojure CLI unless you set
-`VIS_NO_AUTO_INSTALL=1`. To run local edits outside the installed tracks, use `clojure -M:vis`
+`VIS_NO_AUTO_INSTALL=1`.
+
+To use the TUI on dev, install Rust with `rustup`.
+On Linux, also install `pkg-config`, `cmake`, a C toolchain, and `libasound2-dev`.
+On macOS, install the Xcode command line tools.
+The launcher builds the TUI from `apps/vis-tui-rs` in the same source checkout with
+`cargo build --locked --release -p vis-tui` if the binary is missing.
+
+To run local edits outside the installed tracks, use `clojure -M:vis`
 in your checkout. To build those edits, use `clojure -T:build native`.
 
 ### How you learn that a newer version is running
@@ -223,7 +242,8 @@ so switching back costs only the download. `--keep-gateway` works as it does for
 
 ## One-launch JVM override
 
-With JDK 25+, pass `--jvm` to run a launch on the JVM without changing tracks:
+With JDK 25+, pass `--jvm` to select the JVM gateway without changing tracks.
+The terminal client still runs as a Rust binary. For example:
 
 ```bash
 vis-agent tui --jvm
@@ -259,8 +279,12 @@ gateway keeps running.
 
 With `--gateway` or `VIS_GATEWAY_URL`, the TUI connects without starting or stopping a local
 gateway. If your shell profile sets `VIS_GATEWAY_URL`, unset it to restore automatic startup.
-`vis-tui` also only connects. Use `vis-agent tui` to manage the local gateway. Help and version
-commands do not start a gateway.
+The standalone `vis-tui` command also only connects. Read the last `bundle=` field in
+`vis-agent-native.build` next to the launcher. With a launcher from a Git checkout, find the record
+in `${VIS_HOME:-$HOME/.vis}/install` instead. Run `vis-tui` from that release directory under
+`.vis-native-bundles`.
+
+Use `vis-agent tui` to manage the local gateway. Help and version commands do not start a gateway.
 
 ## Open the web app
 

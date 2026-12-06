@@ -30,9 +30,9 @@ compliance.
 
 - **Source repository:** <https://github.com/Blockether/vis> — issues, releases, CI and the Security tab.
 - **Primary language:** Clojure 1.12 on the JVM (Java 25 / GraalVM), compiled to a native image.
-- **Direct dependency coordinates:** 52 unique, across 6 `deps.edn` modules (root + siblings).
-- **Total direct jar size:** ~110 MB; most space is used by Python and optional speech components (§8).
-- **Licenses:** dependencies include EPL, MIT, Apache-2.0, BSD and UPL — **copyleft exception(s) flagged in §6.**
+- **Direct dependency coordinates:** 50 unique, across 5 `deps.edn` modules (root + siblings).
+- **Total direct jar size:** ~107 MB (§8).
+- **Licenses:** dependencies include EPL, MIT, Apache-2.0, BSD and UPL — no copyleft exceptions.
 - **Vulnerability scans:** [clj-watson](https://github.com/clj-holmes/clj-watson) runs on dependency changes, weekly and on request. Results are published to GitHub Security (§7).
 
 ---
@@ -65,7 +65,7 @@ property of their respective owners; their use here is descriptive and does
   Foundation (PSF)**; the bundled CPython standard library is under the PSF
   License.
 - **Clojure** is maintained by the Clojure core team / Nubank.
-- All other product, project and company names (clj-watson, Lanterna, ONNX
+- All other product, project and company names (clj-watson, ONNX
   Runtime, SQLite, Jackson, etc.) are trademarks or trade names of their
   respective holders. Per-artifact licenses are inventoried in §5–§6.
 
@@ -112,14 +112,6 @@ separate license review. Model licenses and download sources are listed in
 non-commercial restrictions. Do not infer model permissions from library
 licenses.
 
-### 4.3 Lanterna
-
-The optional TUI uses `com.blockether/lanterna`, a Blockether-maintained fork
-of Lanterna under LGPL-3.0. Maintaining a fork does not remove upstream license
-obligations. Review notice, source and relinking requirements for the chosen
-distribution method, particularly static native-image builds. §6 lists the
-dependency automatically.
-
 ### Redistribution
 
 Vis's first-party code is Apache-2.0. Redistribution must also comply with
@@ -130,6 +122,9 @@ not replace third-party license obligations.
 
 ## 5. Dependency inventory
 
+This inventory covers `deps.edn` files. The Rust terminal client records its dependencies in
+[`Cargo.lock`](../apps/vis-tui-rs/Cargo.lock).
+
 Grouped by the module that declares each dependency; a coordinate shared by
 several modules is listed once, under the first module that declares it. Jar
 sizes are the direct artifact only (not the transitive closure). "Ownership"
@@ -137,7 +132,7 @@ identifies Blockether-maintained libraries and third-party projects.
 
 ### core (deps.edn)
 
-_Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
+_The `vis-agent` CLI, agent loop, HTTP gateway, and sandbox._
 
 | Dependency | Version | License | Jar size | Ownership |
 |---|---|---|---|---|
@@ -187,13 +182,6 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `ring/ring-core` | `1.15.5` | MIT | 34 KB | 3rd-party |
 | `slipset/deps-deploy` | `0.2.5` | EPL-1.0 | 8 KB | 3rd-party |
 
-### `vis-tui` module
-
-| Dependency | Version | License | Jar size | Ownership |
-|---|---|---|---|---|
-| `com.blockether/lanterna` | `3.1.5-vis.65` | LGPL-3.0 | 683 KB | Blockether (in-house) |
-| `org.jcodec/jcodec` | `0.2.5` | BSD | 2.0 MB | 3rd-party |
-
 ### `vis-contract` module
 
 | Dependency | Version | License | Jar size | Ownership |
@@ -225,20 +213,14 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | EPL-1.0 | 17 |
 | MIT | 12 |
 | Apache-2.0 | 11 |
-| BSD-2-Clause | 3 |
 | EPL-2.0 | 3 |
+| BSD-2-Clause | 3 |
 | Bouncy Castle Licence | 2 |
-| (floating) | 1 |
 | Public-Domain | 1 |
-| LGPL-3.0 | 1 |
-| BSD | 1 |
+| (floating) | 1 |
 
 Dependencies use several licenses, listed above. Vis first-party code uses
-Apache-2.0. Review dependency terms for the intended distribution method — **with the copyleft exception(s) below that need legal sign-off:**
-
-> **Copyleft: `com.blockether/lanterna` (`3.1.5-vis.65`) uses LGPL-3.0.** Review source, notice and relinking
-> obligations before distribution, particularly for static native-image builds.
-> Keeping an optional dependency separate may affect those obligations (§4.3).
+Apache-2.0. Review dependency terms for the intended distribution method with no copyleft exceptions.
 
 ### Code ownership
 
@@ -315,7 +297,6 @@ Direct artifacts of at least 1 MB:
 | `org.bouncycastle/bcprov-jdk18on` | `1.85` | 9.8 MB |
 | `com.github.flow-storm/clojure` | `1.12.5-1` | 4.1 MB |
 | `org.clojure/clojure` | `1.12.6` | 4.0 MB |
-| `org.jcodec/jcodec` | `0.2.5` | 2.0 MB |
 | `com.blockether/svar` | `0.7.254` | 1.4 MB |
 | `org.bouncycastle/bcpkix-jdk18on` | `1.85` | 1.3 MB |
 | `org.apache.commons/commons-compress` | `1.28.0` | 1.1 MB |

@@ -1,7 +1,7 @@
 (ns com.blockether.vis.internal.channel.theme
   "Internal, channel-agnostic Vis theme data.
 
-   Keep this namespace pure data: no Lanterna, Swing, browser, or terminal
+   Keep this namespace pure data: no Swing, browser, or terminal
    backend imports. Channels adapt these tokens to their own render types."
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.util :as util]))

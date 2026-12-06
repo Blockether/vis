@@ -27,8 +27,7 @@
 ;; Module dir-name -> one-line blurb for its inventory section. Unknown modules
 ;; still render (just without a blurb), so a new module never breaks the doc.
 (def blurbs
-  {"core" "_Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._"
-   "vis-channel-tui" "_Terminal UI (Lanterna)._"})
+  {"core" "_The `vis-agent` CLI, agent loop, HTTP gateway, and sandbox._"})
 
 ;; Licenses that POMs express oddly / not at all — pin them explicitly so the
 ;; audit never regresses to UNKNOWN on the ones we've already vetted by hand.
@@ -447,7 +446,7 @@ compliance.
         " `deps.edn` modules (root + siblings).
 - **Total direct jar size:** ~"
         (format "%.0f" (/ total-b 1024.0 1024.0))
-        " MB; most space is used by Python and optional speech components (§8).
+        " MB (§8).
 - **Licenses:** dependencies include EPL, MIT, Apache-2.0, BSD and UPL — "
         (if (seq copyleft) "**copyleft exception(s) flagged in §6.**" "no copyleft exceptions.")
         "
@@ -483,7 +482,7 @@ property of their respective owners; their use here is descriptive and does
   Foundation (PSF)**; the bundled CPython standard library is under the PSF
   License.
 - **Clojure** is maintained by the Clojure core team / Nubank.
-- All other product, project and company names (clj-watson, Lanterna, ONNX
+- All other product, project and company names (clj-watson, ONNX
   Runtime, SQLite, Jackson, etc.) are trademarks or trade names of their
   respective holders. Per-artifact licenses are inventoried in §5–§6.
 
@@ -530,14 +529,6 @@ separate license review. Model licenses and download sources are listed in
 non-commercial restrictions. Do not infer model permissions from library
 licenses.
 
-### 4.3 Lanterna
-
-The optional TUI uses `com.blockether/lanterna`, a Blockether-maintained fork
-of Lanterna under LGPL-3.0. Maintaining a fork does not remove upstream license
-obligations. Review notice, source and relinking requirements for the chosen
-distribution method, particularly static native-image builds. §6 lists the
-dependency automatically.
-
 ### Redistribution
 
 Vis's first-party code is Apache-2.0. Redistribution must also comply with
@@ -547,6 +538,9 @@ not replace third-party license obligations.
 ---
 
 ## 5. Dependency inventory
+
+This inventory covers `deps.edn` files. The Rust terminal client records its dependencies in
+[`Cargo.lock`](../apps/vis-tui-rs/Cargo.lock).
 
 Grouped by the module that declares each dependency; a coordinate shared by
 several modules is listed once, under the first module that declares it. Jar

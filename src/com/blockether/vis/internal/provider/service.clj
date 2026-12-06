@@ -6,7 +6,7 @@
    config persistence — WITHOUT any UI. Hoisted from the TUI extension
    (`channel_tui/provider.clj`) so any future surface manages the SAME
    fleet through the SAME primitives; the channels keep only their
-   interaction layer (lanterna dialogs, ...).
+   interaction layer, such as a terminal dialog.
 
    Auth is classified, not implemented, here: `auth-kind` tells a
    channel whether a provider wants an API key, an interactive OAuth

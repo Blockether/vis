@@ -9,8 +9,8 @@ an API key.
 
 ## Run the checks
 
-From `apps/vis-tui-rs`, build the clients. See `TUIDIFF.md` for the Clojure
-classpath setup.
+From `apps/vis-tui-rs`, build the Rust client and replay the recorded worlds.
+Set `VIS_TUI_REFERENCE_ROOT` only if you compare against the [old client](REFERENCE.md).
 
 ```sh
 CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
@@ -19,9 +19,7 @@ for size in 120x40 80x24; do
   for theme in dark light; do
     for scene in turn-stream turn-stop turn-ctrl-c; do
       out=target/turn-checks/$size/$theme/$scene
-      ./e2e/turn.sh reference "$scene" "$theme" "$out/reference"
       ./e2e/turn.sh candidate "$scene" "$theme" "$out/candidate"
-      target/debug/tuidiff compare "$out/reference" "$out/candidate"
     done
   done
 done
@@ -35,7 +33,8 @@ use the system clock. Do not mask them in the comparison.
 
 ## Record a new turn world
 
-Use an empty `VIS_HOME` for each scenario. From the repository root:
+The recorder uses the gateway fixture in the [pinned reference worktree](REFERENCE.md).
+Use an empty `VIS_HOME` for each scenario. Start the fixture from that worktree's root:
 
 ```sh
 export VIS_HOME=$(mktemp -d)

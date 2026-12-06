@@ -436,9 +436,7 @@ export const Chip = forwardRef<
  * used to be a boxed bar wearing an arrow, while the activity band spelled the
  * same promise three other ways — a chevron, a bare `+2 more lines`, a
  * guillemet — so one fact wore four marks and none of them was the shape of a
- * cut. The TUI draws this rule too (`more-rule` in
- * `apps/vis-tui/src/com/blockether/vis/tui/render.clj`), so both surfaces say it
- * the same way.
+ * cut. The terminal client also draws this rule in `apps/vis-tui-rs`.
  *
  * `label` is what a screen reader hears ("Load 12 more artifacts") while the
  * children are what the eye reads. With no `onClick` nothing CAN be loaded —
