@@ -1,6 +1,6 @@
 use super::chrome::{
-    Chord, HostOptions, Layout, Metrics, Paint, footer_content_width, measure_dialog,
-    render_dialog_host, visible_window_start,
+    Chord, HostOptions, Metrics, Paint, footer_content_width, measure_dialog, render_dialog_host,
+    visible_window_start,
 };
 use super::{DialogResult, Key, Pointer, PointerKind};
 use ratatui::{
