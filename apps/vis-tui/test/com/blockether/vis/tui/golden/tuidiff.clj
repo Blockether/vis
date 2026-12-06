@@ -130,6 +130,13 @@
                         :run true
                         :run-fn (fn [_] {"status" "ok" "title" "Fixture key ran"})}]}))
 
+(defn- start!
+  [port]
+  (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
+    (println (str "Gateway ready at http://" host ":" port))
+    (flush)
+    @(promise)))
+
 (defn -main
   "Start the gateway on PORT. Use a new VIS_HOME for each world."
   [port world root]
@@ -148,8 +155,17 @@
     "keybindings"
     (seed-keybindings! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty, sessions, groups or keybindings" {})))
-  (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
-    (println (str "Gateway ready at http://" host ":" port))
-    (flush)
-    @(promise)))
+    "transfers"
+    (do (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
+        (seed! (.getCanonicalPath (io/file root))))
+
+    (throw (ex-info "Use empty, sessions, groups, keybindings or transfers" {})))
+  (if (= "transfers" world)
+    ;; Use a local test router. The scenario does not send a model request.
+    (let [make-router (requiring-resolve 'com.blockether.svar.core/make-router)
+          get-router (requiring-resolve 'com.blockether.vis.internal.loop.router/get-router)
+          router (make-router [{:id :lmstudio :api-key "test"
+                                :base-url "http://127.0.0.1:1234/v1"
+                                :models [{:name "fixture"}]}])]
+      (with-redefs-fn {get-router (constantly router)} #(start! port)))
+    (start! port)))
