@@ -83,7 +83,7 @@ four states of the disclosure labels.
 | `C-x b b` | `background-tasks` | `keymap.json:328` | `shell/surfaces.rs::open_background` |
 | `C-x b s` | `background-stop-all` | `keymap.json:336` | `shell/surfaces.rs::open_background` |
 | `C-x a a` | `pick-file` | `keymap.json:344` | DONE: `keys-shared-files/picker`, `typed-file` and `staged-file` match in both themes |
-| `C-x a i` | `focus-attachments` | `keymap.json:351` | PARTIAL: `keys-shared-files/inspector` and `inspector-removed` match in both themes; sent pictures, produced artifacts and opener effects still need checks |
+| `C-x a i` | `focus-attachments` | `keymap.json:351` | PARTIAL: `keys-shared-files/inspector` and `inspector-removed` match in both themes. `keys-shared-saved-image` matches the sent list, saved transcript preview and return in both themes; each client opens the saved PNG twice per theme. The produced-artifact path still needs a check. |
 | `C-x a v` | `view-images` | `keymap.json:358` | PARTIAL: `keys-shared-images/text-terminal-gallery` matches the text-terminal notice over a completed picture in both themes; native gallery open, zoom and close still need checks |
 | `C-x a o` | `open-newest-image` | `keymap.json:367` | DONE: `keys-shared-images/after-open-newest` compares both themes and checks the local path given to the host opener. `keys-shared-saved-image` checks the saved PNG bytes at both openers in both themes; rendering of the saved picture in the transcript still differs. |
 | `C-x a p` | `play-recording` | `keymap.json:376` | `voice::recording_input` |
