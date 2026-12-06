@@ -1,3 +1,7 @@
+mod media;
+
+pub use media::Attachment;
+
 use crate::{model::*, target::Target};
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header::HeaderValue};
 use serde::de::DeserializeOwned;

@@ -1,6 +1,9 @@
 //! Network effects for the first screen. This module never draws to the TTY.
 
 use crate::cli::version;
+use crate::state::{
+    Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
+};
 use futures::{
     StreamExt,
     stream::{FuturesOrdered, FuturesUnordered},
@@ -13,9 +16,6 @@ use std::{
 use tokio::{
     sync::{mpsc, oneshot, watch},
     time::timeout,
-};
-use vis_tui::state::{
-    Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
 };
 use vis_tui_wire::{
     Client, Error, Target,
