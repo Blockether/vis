@@ -48,6 +48,14 @@ vis-tui-width = { path = "crates/vis-tui-width" }
 vis-tui-syntax = { path = "crates/vis-tui-syntax" }
 vis-tui-mermaid = { path = "crates/vis-tui-mermaid" }
 
+# Small debug builds: the host disk is shared by many worktrees.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
