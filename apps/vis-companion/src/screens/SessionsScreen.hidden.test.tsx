@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { renderApp } from '../app-harness';
@@ -166,6 +166,11 @@ describe('a sessions list that is not on the glass', () => {
     }
   });
   it('is reloaded by the shell on the way back out of a session', async () => {
+    const matchMedia = window.matchMedia.bind(window);
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...matchMedia(query),
+      matches: query === '(prefers-reduced-motion: reduce)',
+    }));
     const view = renderApp({ machines: fleet() });
     const inner = globalThis.fetch;
     let listReads = 0;
@@ -182,15 +187,19 @@ describe('a sessions list that is not on the glass', () => {
       return inner(input, init);
     }) as typeof fetch;
 
-    fireEvent.click(await screen.findByText('A session'));
-    await screen.findByLabelText('Message Vis');
-    await settle(60);
-    const whileReading = listReads;
+    try {
+      fireEvent.click(await screen.findByText('A session'));
+      await screen.findByLabelText('Message Vis');
+      await settle(60);
+      const whileReading = listReads;
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));
 
-    await waitFor(() => expect(listReads).toBeGreaterThan(whileReading));
-    view.unmount();
-    view.restore();
+      await waitFor(() => expect(listReads).toBeGreaterThan(whileReading));
+    } finally {
+      view.unmount();
+      view.restore();
+      media.mockRestore();
+    }
   });
 });

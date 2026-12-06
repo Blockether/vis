@@ -10,7 +10,9 @@ import { render } from '@testing-library/react';
 
 import { SessionScreen } from './SessionScreen';
 import { attachmentCapabilities } from '../lib/attachment-fixtures';
-import type { Session, SseEvent } from '../lib/types';
+import { attached } from '../lib/attach-test-fixture';
+import type { RunningTurn } from '../lib/running-turn';
+import type { Session, SessionAttached, SseEvent } from '../lib/types';
 
 /** The parts of the gateway client and hub this screen touches. */
 type Fake = Record<string, unknown>;
@@ -26,7 +28,10 @@ export function subscriptionHub() {
       };
     },
     emit: (event: SseEvent) => {
-      for (const listener of [...listeners]) listener(event);
+      const missed = event.type === 'session.attached' && event.reset === false ? (event as SessionAttached).missed ?? [] : [];
+      for (const frame of [...missed, event]) {
+        for (const listener of [...listeners]) listener(frame);
+      }
     },
   };
 }
@@ -47,6 +52,8 @@ export function renderSessionScreen({
   onOpenSession = () => {},
   talk,
   fresh,
+  attachIteration,
+  attachFrames = [],
 }: {
   session?: Session;
   client?: Fake;
@@ -57,6 +64,8 @@ export function renderSessionScreen({
   talk?: string;
   /** The session was just made, as after New session. */
   fresh?: boolean;
+  attachIteration?: number;
+  attachFrames?: SseEvent[];
 } = {}) {
   const nothing = () => null;
   const known: Fake = {
@@ -107,11 +116,46 @@ export function renderSessionScreen({
   });
   const subscriptions: Fake = {
     tasks: () => undefined,
-    hasEndedTurn: () => false,
-    resync: () => {},
-    subscribeSession: () => () => {},
+    subscribeSession: (sid: string, listener: (event: SseEvent) => void) => {
+      listener(attached(sid));
+      return () => {};
+    },
     subscribeConnection: () => () => {},
     ...hubOverrides,
+  };
+
+  const subscribe = subscriptions.subscribeSession as (sid: string, listener: (event: SseEvent) => void) => () => void;
+  const opening = (sid: string): SessionAttached => {
+    const held = (known.cachedRunningTurn as ((sid: string) => { turn: RunningTurn } | null) | undefined)?.(sid)?.turn;
+    const tid = session.current_turn_id ?? held?.id;
+    const live = session.live ?? (held?.status === 'running' || session.status === 'running');
+    if (!live || !tid) return attached(sid);
+    const iteration = attachIteration ?? Math.max(0, ...(held?.iterations.map((step) => (step.position ?? 0) + 1) ?? []));
+    const frames: SseEvent[] = [{ type: 'turn.started', session_id: sid, turn_id: tid,
+      request: session.running_request ?? held?.request ?? '',
+      request_kind: session.running_request_kind ?? held?.requestKind, council: session.running_council ?? held?.council,
+      position: session.running_position ?? held?.position, created_at: session.running_created_at ?? held?.createdAt,
+      started_at: session.running_started_at ?? held?.startedAt }];
+    if (held?.answer) frames.push({ type: 'content.block.delta', field: 'markdown', text: held.answer,
+      block_id: 'answer', turn_id: tid, iteration, offset: 0 });
+    return attached(sid, { turn: { turn_id: tid, iteration, is_truncated: false, frames: frames.concat(attachFrames) } });
+  };
+  subscriptions.subscribeOpenSession ??= (sid: string, listener: (event: SseEvent) => void) => {
+    listener(opening(sid));
+    return hubOverrides.subscribeSession ? subscribe(sid, listener) : () => {};
+  };
+  subscriptions.refreshSession ??= (sid: string) => {
+    if (hubOverrides.refreshSession) return;
+    void (known.session as (sid: string) => Promise<Session>)(sid).then((row) => {
+      openListener?.(row.live ? opening(sid) : attached(sid));
+    });
+  };
+  let openListener: ((event: SseEvent) => void) | undefined;
+  const subscribeOpen = subscriptions.subscribeOpenSession as typeof subscribe;
+  subscriptions.subscribeOpenSession = (sid: string, listener: (event: SseEvent) => void) => {
+    openListener = listener;
+    const off = subscribeOpen(sid, listener);
+    return () => { if (openListener === listener) openListener = undefined; off(); };
   };
 
   const screenFor = (sid: string) => (

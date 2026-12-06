@@ -157,12 +157,12 @@ export function useAppView(
   }, [read]);
 
   useEffect(() => {
-    reread();
+    if (!hub || sid === null) reread();
     return () => {
       reading.current?.abort();
       if (echo.current) clearTimeout(echo.current);
     };
-  }, [reread]);
+  }, [hub, sid, reread]);
 
   // A saved app setting changes where the app shows. The engine answers it on a read.
   useEffect(
@@ -173,25 +173,33 @@ export function useAppView(
   useEffect(() => {
     if (!hub) return;
     const fold = (event: SseEvent) => {
+      if (event.type === 'session.attached') {
+        if (event.reset === true) {
+          commit(null);
+          setMissing(false);
+          reread();
+        }
+        return;
+      }
+      if (event.type === 'stream.ready' && sid === null) {
+        rereadAfterEvent(false);
+        return;
+      }
+      if (event.type === 'event.elided' && event.view_id === viewId) {
+        rereadAfterEvent(false);
+        return;
+      }
       const held = viewRef.current;
-      if (!held) return;
+      if (!held) {
+        if (event.view_id === viewId) rereadAfterEvent(false);
+        return;
+      }
       const folded = sid === null ? foldGlobalAppView(held, event) : foldAppEvent(held, event);
       if (folded.view !== held) commit(folded.view);
       if (folded.isReread) rereadAfterEvent(event.type === VIEW_PATCH_EVENT);
     };
-    // A global app lives on the fleet stream, which has no replay.
-    const offEvents = sid === null ? hub.subscribeFleet(fold) : hub.subscribeSession(sid, fold, { replay: false });
-    let wasConnected: boolean | null = null;
-    const onConnection = (connected: boolean) => {
-      if (connected && wasConnected === false) reread();
-      wasConnected = connected;
-    };
-    const offConnection = sid === null ? hub.subscribeFleetState(onConnection) : hub.subscribeConnection(onConnection);
-    return () => {
-      offEvents();
-      offConnection();
-    };
-  }, [hub, sid, commit, reread, rereadAfterEvent]);
+    return sid === null ? hub.subscribeFleet(fold) : hub.subscribeSession(sid, fold);
+  }, [hub, sid, viewId, commit, reread, rereadAfterEvent]);
 
   const act = useCallback(
     async (action: ViewAction) => {

@@ -10,7 +10,6 @@ import { getSpeechPrefs } from './storage';
 import { privateLinkRoute, type PrivateLinkRoute, type ProxyAnswer } from './private-links';
 import {
   activityProjectionFromWire,
-  activityStreamDecoder,
   type ActivityProjection,
 } from './activity';
 import taskSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/task.json';
@@ -186,12 +185,6 @@ export class GatewayOAuthError extends GatewayError {
 
 /** HTTP status a gateway refuses an unsupported client protocol with. */
 export const INCOMPATIBLE_STATUS = 426;
-
-/**
- * A stream cursor that asks for the running turn from its first frame, also when this
- * device remembers a later cursor. A screen without a bubble of that turn needs it whole.
- */
-export const REWIND_CURSOR = -2;
 
 let incompatibleListener: ((error: GatewayError) => void) | null = null;
 
@@ -543,7 +536,33 @@ const SSE_CONNECT_TIMEOUT_MS = 10_000;
  * `patch_event` `is_elided`). Only an opened app needs it, and that app reads its
  * view again. An older gateway ignores the option and sends every patch.
  */
-const ELIDED_APP_PATCHES = 'app_patches=elided';
+export interface StreamReady extends SseEvent {
+  type: 'stream.ready';
+  stream_id: string;
+  epoch: string;
+  max_sessions: number;
+}
+
+export interface AttachRequest {
+  session_id: string;
+  attach_id: number;
+  after?: number;
+  epoch?: string;
+}
+
+export interface AttachControl {
+  attach: AttachRequest[];
+  detach: string[];
+}
+
+export interface AttachControlResult {
+  attached: Pick<AttachRequest, 'session_id' | 'attach_id'>[];
+  detached: string[];
+  missing: string[];
+}
+
+const ATTACH_PATH = '/v1/attach';
+const ATTACH_QUERY = 'fleet=true&app_patches=elided&app_opens=summary';
 const SSE_STALL_TIMEOUT_MS = 45_000;
 
 /**
@@ -559,8 +578,8 @@ const PROBE_TIMEOUT_MS = 5_000;
 /**
  * How many ordinary requests may be in flight to ONE gateway at once.
  *
- * A webview gives an HTTP/1.1 origin about six sockets, and this app holds two
- * of them open for the live session and fleet streams. A resumed screen fires
+ * A webview gives an HTTP/1.1 origin about six sockets. The attach stream and
+ * a voice job can each hold one open. A resumed screen fires
  * its whole poll set at once, so those bursts took every socket and the stream
  * reopening behind them never got its headers inside `SSE_CONNECT_TIMEOUT_MS`:
  * the app painted `Reconnecting` while the gateway was healthy and answering
@@ -710,10 +729,9 @@ const SPEECH_JOB_TIMEOUT_MS = 120_000;
  * Mirror of `com.blockether.vis.contract.gateway/voice-job-event`
  * and of `features.voice.progress_event` in `GET /v1/capabilities`; a
  * cross-channel test pins the two spellings together. It exists because this
- * client reads TWO unrelated SSE resources: a session's ordered event LOG (`id:`
- * cursor, engine event types, replayed from that cursor, open for the session's
- * life) and ONE transcription job's state (no cursor, no replay, this single
- * name, ends on the terminal frame). Keying off the name is what keeps a job
+ * client reads two unrelated streams: one for session and fleet events, and one
+ * for one transcription job. The job stream ends on its terminal frame.
+ * The event name keeps a job
  * frame out of the session reducer, and a session event out of the progress
  * notice.
  */
@@ -725,9 +743,16 @@ const SPEECH_JOB_EVENT =
     ?.const ?? 'speech.job';
 
 /** Session event types that end a turn, from the gateway contract. */
-const TURN_TERMINAL_EVENT_TYPES: ReadonlySet<string> = new Set(
+export const TURN_TERMINAL_EVENT_TYPES: ReadonlySet<string> = new Set(
   gatewaySchema.$defs.session_event_type.oneOf.flatMap((variant) =>
     'x-vis-turn-terminal' in variant && variant['x-vis-turn-terminal'] ? [variant.const] : [],
+  ),
+);
+
+/** Session event types that carry open-step state. */
+export const TURN_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set(
+  gatewaySchema.$defs.session_event_type.oneOf.flatMap((variant) =>
+    'x-vis-turn-stream' in variant && variant['x-vis-turn-stream'] ? [variant.const] : [],
   ),
 );
 
@@ -758,7 +783,7 @@ async function readSseFrames(
   for (;;) {
     const { value, done } = await reader.read();
     // A reader retired during a network handoff can wake after its replacement.
-    // Its bytes belong to the old attempt and must never enter the current cursor.
+    // Its bytes belong to the old attempt and must not reach the current readers.
     if (signal?.aborted) break;
     if (done) break;
     if (value?.byteLength) {
@@ -1277,99 +1302,9 @@ registerMemorySource('gateway snapshots', function* (): Iterable<MemoryCell> {
   }
 });
 
-// ── Replay cursors, one per gateway and session ─────────────────────
-//
-// WHERE THIS DEVICE'S EVENT STREAM GOT TO, kept across launches.
-//
-// A cursor used to live only in the subscription hub's in-memory Map, so a cold
-// start had none and asked for `-1` on every watched session at once. `-1` is
-// NOT a cheap live-only subscribe: the gateway reads it as REWIND
-// (`gateway/server.clj resolve-sse-cursor`) and answers with the running turn's
-// whole `turn.started`-to-now replay. Measured against three running turns on one
-// machine: 6,062,080 bytes on connect, where resuming from an in-range cursor
-// costs 98,304 bytes over the same window — and the app asks for up to
-// `MAX_SUBSCRIBED_SESSIONS` of them, on a phone, every time it is reopened.
-//
-// Remembering the cursors is what turns a relaunch back into a resume. An
-// unusable one needs no check here: the gateway clamps a cursor above its
-// high-water mark or below its ring floor to the same rewind, so a daemon that
-// restarted or a ring that moved past us still heals in one connect.
-const SESSION_CURSORS_KEY = 'vis.sessionCursors.v1';
-
-// One entry per watched session per paired machine, each a small integer. The
-// bound is what stops an install that has opened thousands of sessions from
-// keeping a row for every one of them; eviction costs a single rewind.
-const MAX_PERSISTED_CURSORS = 256;
-
-// Cursors advance on nearly every streamed frame, so the writes are coalesced. A
-// write every 2 seconds added about 1 MB each minute to the storage log of the
-// desktop app. The hide listeners below write the cursors when the app goes to the
-// background. Thus only a crash loses this interval: some replay on the next connect.
-const CURSOR_FLUSH_MS = 30_000;
-
-function hydrateSessionCursors(): Array<[string, number]> {
-  try {
-    const raw = (globalThis.localStorage ?? null)?.getItem(SESSION_CURSORS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
-    return Object.entries(parsed as Record<string, unknown>)
-      .filter(
-        (entry): entry is [string, number] =>
-          Number.isSafeInteger(entry[1]) && (entry[1] as number) >= 0,
-      )
-      .slice(-MAX_PERSISTED_CURSORS);
-  } catch {
-    // Private mode, a blocked store or a corrupt blob: a rewind is slow, never broken.
-    return [];
-  }
-}
-
-const sessionCursors = new Map<string, number>(hydrateSessionCursors());
-
-let cursorFlushTimer: ReturnType<typeof setTimeout> | null = null;
-// The JSON that the last flush wrote. A flush with no change writes nothing.
-let persistedCursors: string | null = null;
-
-/** Write the replay cursors now. Safe to call from a teardown handler. */
-function flushSessionCursors(): void {
-  if (cursorFlushTimer !== null) {
-    clearTimeout(cursorFlushTimer);
-    cursorFlushTimer = null;
-  }
-  try {
-    const store = globalThis.localStorage ?? null;
-    if (!store) return;
-    const json = JSON.stringify(Object.fromEntries(sessionCursors));
-    if (json === persistedCursors) return;
-    store.setItem(SESSION_CURSORS_KEY, json);
-    persistedCursors = json;
-  } catch {
-    // Out of quota or a hostile embedder: persistence is an optimisation.
-  }
-}
-
-function scheduleCursorFlush(): void {
-  if (cursorFlushTimer !== null) return;
-  cursorFlushTimer = setTimeout(() => {
-    cursorFlushTimer = null;
-    flushSessionCursors();
-  }, CURSOR_FLUSH_MS);
-}
-
-// A backgrounded webview can be killed without running another timer. Write the
-// cursors at the last moment the platform gives, as for the snapshots.
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushSessionCursors();
-  });
-  globalThis.addEventListener?.('pagehide', flushSessionCursors);
-}
-
 /** Persist the caches NOW — used when the app is being torn down. */
 export function persistGatewayCaches(): void {
   flushSnapshots(snapshotStores);
-  flushSessionCursors();
 }
 
 function readSnapshot<T>(key: string): T | null {
@@ -1594,7 +1529,7 @@ export function taskFromWire(raw: unknown): BackgroundTask | null {
   };
 }
 
-/** The agent rows of `subscription.ready` or `session.team_updated`, or null when they are not usable. */
+/** The agent rows of `session.detail` or `session.team_updated`, or null when they are not usable. */
 export function teamRowsFromWire(raw: unknown): Subagent[] | null {
   if (!Array.isArray(raw)) return null;
   const text = (value: unknown) => typeof value === 'string' && value.length > 0;
@@ -1606,7 +1541,7 @@ export function teamRowsFromWire(raw: unknown): Subagent[] | null {
   return raw.every(isRow) ? (raw as Subagent[]) : null;
 }
 
-/** The team clocks of `subscription.ready` or `session.team_updated`; an item that is not a clock is left out. */
+/** The team clocks of `session.detail` or `session.team_updated`; an item that is not a clock is left out. */
 export function teamClocksFromWire(raw: unknown): TeamClock[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((item): item is TeamClock => {
@@ -1665,7 +1600,7 @@ export function applyAgentChanges(rows: readonly Subagent[], changes: readonly A
   return next;
 }
 
-function sessionGoalFromWire(raw: unknown): SessionGoal | null {
+export function sessionGoalFromWire(raw: unknown): SessionGoal | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const g = raw as Record<string, unknown>;
   if (
@@ -2063,45 +1998,6 @@ export class GatewayClient {
     }
   }
 
-  /**
-   * The replay cursor this device was last served for one session, or `null`
-   * when it has never streamed that session from this gateway.
-   */
-  cachedSessionCursor(sid: string): number | null {
-    return sessionCursors.get(this.snapshotKey('cursor', sid)) ?? null;
-  }
-
-  /** Remember how far one session's stream has been delivered. */
-  private rememberSessionCursor(sid: string, cursor: number): void {
-    if (!Number.isSafeInteger(cursor) || cursor < 0) return;
-    const key = this.snapshotKey('cursor', sid);
-    if (sessionCursors.get(key) === cursor) return;
-    // Re-insert so Map order IS the LRU order the bound below is applied along.
-    sessionCursors.delete(key);
-    sessionCursors.set(key, cursor);
-    for (const oldest of Array.from(sessionCursors.keys()).slice(
-      0,
-      Math.max(0, sessionCursors.size - MAX_PERSISTED_CURSORS),
-    )) {
-      sessionCursors.delete(oldest);
-    }
-    scheduleCursorFlush();
-  }
-
-  /**
-   * The cursor to ASK this gateway for, for one subscribed session.
-   *
-   * A caller that holds no cursor passes the rewind sentinel, which is the only
-   * honest thing it can say about a session it has not streamed yet. This is
-   * where "I have no cursor" becomes "resume where this device left off": the
-   * remembered cursor, or the sentinel when there is none to use.
-   * `REWIND_CURSOR` always goes to the gateway unchanged.
-   */
-  private resumeCursor(sid: string, requested: number): number {
-    if (requested >= 0 || requested === REWIND_CURSOR) return requested;
-    return this.cachedSessionCursor(sid) ?? requested;
-  }
-
   /** Cache key for one of this gateway's snapshot-able payloads. */
   private snapshotKey(kind: string, sid?: string): string {
     return sid ? `${this.base}\u0000${kind}\u0000${sid}` : `${this.base}\u0000${kind}`;
@@ -2152,7 +2048,7 @@ export class GatewayClient {
     // as a timeout would blame the machine for the app's own burst.
     const release =
       takeGatewaySlot(this.base, urgent) ?? (await awaitGatewaySlot(this.base, urgent));
-    const diagnostic = startRequestDiagnostic(this.base, method, path);
+    const diagnostic = startRequestDiagnostic(this.base, method, path.startsWith(`${ATTACH_PATH}/`) ? `${ATTACH_PATH}/:stream_id` : path);
     let exchangeStatus = 0;
     let exchangeFailure: { cause: unknown } | undefined;
     const headers = this.headers(extraHeaders);
@@ -2224,6 +2120,7 @@ export class GatewayClient {
         // the screen, rather than let one failed request explain it alone.
         if (res.status === INCOMPATIBLE_STATUS) incompatibleListener?.(error);
         if (res.status === 401) for (const listener of unauthorizedListeners) listener(this.base);
+        if (path.startsWith(`${ATTACH_PATH}/`)) throw new GatewayError(res.status, `Attach HTTP ${res.status}`);
         throw error;
       }
       return {
@@ -2233,6 +2130,11 @@ export class GatewayClient {
         headers: res.headers,
       };
     } catch (cause) {
+      if (path.startsWith(`${ATTACH_PATH}/`)) {
+        const error = new GatewayError(cause instanceof GatewayError ? cause.status : 0, 'Attach control failed');
+        exchangeFailure = { cause: error };
+        throw error;
+      }
       exchangeFailure = { cause };
       throw cause;
     } finally {
@@ -4299,32 +4201,19 @@ export class GatewayClient {
     return this.queuePaused.get(sid) ?? null;
   }
 
-  /**
-   * The running-turn bubble of ONE session, as it was last painted.
-   *
-   * MEMORY ONLY, on purpose: this is written on every streamed delta, and
-   * `writeSnapshot` re-serialises the whole store to `localStorage`. It also has
-   * no business surviving a cold start — a turn that was running when the
-   * process died is re-adopted from the gateway, not from a stale cache. It
-   * exists so that LEAVING and RE-ENTERING a session inside one process repaints
-   * the in-flight answer instantly, instead of showing the previous turn's
-   * ending until a replay or a refetch lands on top of it.
-   *
-   * `seq` is the gateway's per-session journal cursor of the newest event folded
-   * into `turn`, so the reader can drop a replay it has already applied.
-   */
-  cachedRunningTurn<T>(sid: string): { turn: T; seq: number } | null {
-    return readSnapshot<{ turn: T; seq: number }>(this.snapshotKey('running-turn', sid));
+  /** The last painted bubble stays in memory until the next snapshot. */
+  cachedRunningTurn<T>(sid: string): { turn: T } | null {
+    return readSnapshot<{ turn: T }>(this.snapshotKey('running-turn', sid));
   }
 
-  rememberRunningTurn(sid: string, turn: unknown, seq: number): void {
+  rememberRunningTurn(sid: string, turn: unknown): void {
     if (this.isSessionDeleted(sid)) return;
     const tid = (turn as { id?: string } | null)?.id;
     if (tid && cachedTerminalTurn(this.base, sid, tid)) return;
     const key = this.snapshotKey('running-turn', sid);
     snapshots.delete(key);
     if (turn === null) return;
-    snapshots.set(key, { turn, seq });
+    snapshots.set(key, { turn });
     trimSnapshotKind(key);
   }
 
@@ -4376,6 +4265,7 @@ export class GatewayClient {
     signal?: AbortSignal,
     metadataOnly = false,
     afterPending = false,
+    includeUnstoredMedia = false,
   ): Promise<TranscriptAttachment[]> {
     if (!tid) return [];
     const cached = this.cachedSentAttachments(sid, tid);
@@ -4386,7 +4276,7 @@ export class GatewayClient {
       if (!afterPending) return inflight;
       await inflight.catch(() => undefined);
       signal?.throwIfAborted();
-      return this.fetchTurnAttachments(sid, tid, signal, metadataOnly, true);
+      return this.fetchTurnAttachments(sid, tid, signal, metadataOnly, true, includeUnstoredMedia);
     }
     const pending = (async () => {
       const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
@@ -4411,11 +4301,10 @@ export class GatewayClient {
               return local?.base64 && !changedRecording ? { ...local, ...row, base64: local.base64 } : row;
             })
           : latest;
-        // An older gateway can omit both the bytes and the id of a path image.
-        // Keep only the bytes of the rows that have no binary route. A recording or
-        // a clip streams through its id when it is played, so its bytes stay there.
+        // A row without an id has no byte route. Read unstored clips and
+        // recordings once to restore a cut start, not on each metadata poll.
         const needsBytes = (row: TranscriptAttachment) =>
-          !row.id && !row.base64 && !/^(audio|video)\//.test(row.media_type ?? '');
+          !row.id && !row.base64 && (includeUnstoredMedia || !/^(audio|video)\//.test(row.media_type ?? ''));
         if (rows.some(needsBytes)) {
           const inline = await read(path);
           rows = rows.map((row, index) => {
@@ -4552,7 +4441,6 @@ export class GatewayClient {
     snapshots.delete(this.snapshotKey('model', sid));
     snapshots.delete(this.snapshotKey('agents', sid));
     // A session nothing holds any more has no stream left to resume either.
-    if (sessionCursors.delete(this.snapshotKey('cursor', sid))) scheduleCursorFlush();
     for (const key of Array.from(this.sentAttachments.keys())) {
       if (key.startsWith(`${sid}\u0000`)) this.sentAttachments.delete(key);
     }
@@ -6842,7 +6730,7 @@ export class GatewayClient {
     sid: string,
     tid: string,
     signal?: AbortSignal,
-  ): Promise<Pick<TranscriptTurn, 'status' | 'content'> | null> {
+  ): Promise<Pick<TranscriptTurn, 'status' | 'content' | 'request' | 'request_kind' | 'council'> | null> {
     try {
       const row = await this.request<Record<string, unknown>>(
         'GET',
@@ -6865,6 +6753,10 @@ export class GatewayClient {
       }
       return {
         status,
+        request: typeof row.display_request === 'string' ? row.display_request
+          : typeof row.request === 'string' ? row.request : undefined,
+        ...(row.request_kind === 'user' || row.request_kind === 'council' ? { request_kind: row.request_kind } : {}),
+        ...(row.council && typeof row.council === 'object' ? { council: row.council as TranscriptTurn['council'] } : {}),
         content: Array.isArray(row.content)
           ? (row.content as TranscriptTurn['content'])
           : undefined,
@@ -6889,22 +6781,6 @@ export class GatewayClient {
     return trace.rows;
   }
 
-  /**
-   * The iterations the gateway has ALREADY PERSISTED for ONE turn — the resume
-   * source for a turn that is still running.
-   *
-   * The running-turn bubble is normally seeded by the `turn.started` frame, and every
-   * later delta is dropped while it is null. That frame is emitted exactly once
-   * and the hub subscribes LIVE-ONLY, so anyone who was not listening at that
-   * instant never gets it: a cold open on a session that is already streaming,
-   * and — the reported bug — an iOS webview whose WebContent process the OS
-   * killed during a long background (Capacitor #7810/#7905), which reloads the
-   * page mid-turn. The stream reconnects fine and then streams into nothing.
-   *
-   * This is the same trace the TUI resumes from, so the adopted bubble starts
-   * with everything that happened while we were away instead of a blank one.
-   * The rows also go to `cachedTurnTrace` for the next visit.
-   */
   /** Read after the close commit, not from a trace warm started before its event. */
   filedViewTrace(sid: string, tid: string, signal: AbortSignal): Promise<TranscriptIteration[]> {
     return this.turnTrace(sid, tid, signal);
@@ -6947,256 +6823,20 @@ export class GatewayClient {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/resume-queue`);
   }
 
-  // ── SSE live stream ─────────────────────────────────────────────
-  //
-  // GET /v1/events?sids=<sid> streams `data: {json}\n\n` frames. We read the
-  // response body as a stream and parse SSE frames by hand so it works in every
-  // Capacitor webview (native EventSource can't attach the bearer header).
-
-  private async repairSessionEvents(sid: string, signal: AbortSignal): Promise<SseEvent> {
-    const path = `/v1/sessions/${encodeURIComponent(sid)}/events-since?snapshot=true`;
-    const page = await this.request<{ events: SseEvent[] }>('GET', path, undefined, signal);
-    const ready = page.events?.[0];
-    if (ready?.type !== 'subscription.ready' || ready.session_id !== sid) {
-      throw new GatewayError(0, 'Unexpected session event snapshot');
-    }
-    return { ...ready, is_repair: true };
+  updateAttach(
+    streamId: string,
+    control: AttachControl,
+    signal?: AbortSignal,
+  ): Promise<AttachControlResult> {
+    return this.request('POST', `${ATTACH_PATH}/${encodeURIComponent(streamId)}`, control, signal, true);
   }
 
-  /**
-   * Multiplex many watched sessions over one SSE connection. Reconnects resume
-   * each session independently from the cursor it carries.
-   *
-   * A NEGATIVE cursor is the gateway's REWIND request, not live-only delivery:
-   * it resolves to the running turn's first frame, so that whole turn replays.
-   * It therefore means "this device has no cursor" — and `resumeCursor` answers
-   * it with the one this gateway last served, so a relaunch resumes in range.
-   * When requested, fleet status shares this connection but never its cursors.
-   */
-  streamSessionEvents(
-    cursors: Map<string, number>,
-    onEvent: (event: SseEvent) => void,
-    opts: {
-      signal?: AbortSignal;
-      includeFleet?: boolean;
-      reason?: GatewayStreamReason;
-      onOpen?: () => void;
-      onError?: (error: unknown) => void;
-      /** Fired once the retry loop has ENDED — the stream is no longer running. */
-      onClosed?: () => void;
-    } = {},
-  ): () => void {
-    const controller = new AbortController();
-    // Released by `controller.abort()` when the subscription closes.
-    const signal = opts.signal
-      ? linkSignals([opts.signal, controller.signal]).signal
-      : controller.signal;
-
-    // A failed snapshot must survive an SSE reconnect after the marker's cursor advanced.
-    const pendingRepairs = new Set<string>();
-    const repair = async (sid: string, signal: AbortSignal) => {
-      if (cursors.has(sid)) {
-        let snapshot: SseEvent | undefined;
-        try {
-          snapshot = await this.repairSessionEvents(sid, signal);
-        } catch (error) {
-          // Reconnect will deliver session.deleted if the session is gone.
-          if (!(error instanceof GatewayError) || error.status !== 404) throw error;
-        }
-        if (signal.aborted) return;
-        if (snapshot && cursors.has(sid)) onEvent(snapshot);
-      }
-      pendingRepairs.delete(sid);
-    };
-
-    void (async () => {
-      let retryMs = 400;
-      let attemptNumber = 0;
-      let reason: GatewayStreamReason = opts.reason ?? 'subscribe';
-      while (!signal.aborted && cursors.size > 0) {
-        // Per-attempt controller: the stall watchdog aborts only THIS
-        // connection attempt, so the outer loop reconnects with up-to-date
-        // cursors instead of dying with the caller's shared signal.
-        const attempt = new AbortController();
-        // Released by `attempt.abort()` when this attempt ends.
-        const attemptSignal = linkSignals([signal, attempt.signal]).signal;
-        const diagnostic = startRequestDiagnostic(this.base, 'GET', '/v1/events', {
-          transport: 'sse',
-          stream: 'sessions',
-          attempt: ++attemptNumber,
-          session_ids: [...cursors.keys()],
-          reason,
-        });
-        const activity = trackSseActivity();
-        let status = 0;
-        let failure: { cause: unknown } | undefined;
-        let stallExpired = false;
-        let closed = false;
-        let retryAfterMs = 0;
-        let stallTimer: ReturnType<typeof setTimeout> | null = null;
-        // One watchdog for both phases of the attempt: a short bound on the
-        // connect, the heartbeat bound once frames are flowing. Either way the
-        // abort hits only THIS attempt and the outer loop reconnects.
-        const armStall = (ms: number) => {
-          if (stallTimer) clearTimeout(stallTimer);
-          stallTimer = setTimeout(() => {
-            stallExpired = true;
-            attempt.abort();
-          }, ms);
-        };
-        try {
-          armStall(SSE_CONNECT_TIMEOUT_MS);
-          for (const sid of pendingRepairs) await repair(sid, attemptSignal);
-          const requested = new Map([...cursors].map(([sid, cursor]) => [sid, this.resumeCursor(sid, cursor)]));
-          const spec = [...requested].map(([sid, cursor]) => `${sid}:${cursor}`).join(',');
-          // An older gateway ignores scope=both and still serves sessions. Fleet
-          // stays unready, so the list keeps its existing polling safety net.
-          const scope = opts.includeFleet ? '&scope=both' : '';
-          const response = await raceAbort(
-            fetch(`${this.base}/v1/events?sids=${encodeURIComponent(spec)}${scope}&${ELIDED_APP_PATCHES}`, {
-              headers: this.headers({ Accept: 'text/event-stream' }),
-              signal: attemptSignal,
-            }),
-            attemptSignal,
-          );
-          status = response.status;
-          if (!response.ok || !response.body) {
-            throw new GatewayError(response.status, `SSE HTTP ${response.status}`);
-          }
-
-          activity.opened();
-          opts.onOpen?.();
-          retryMs = 400;
-          // Stall watchdog: the gateway sends a heartbeat every 15 s. If we
-          // see nothing for 45 s the socket was silently frozen (iOS
-          // backgrounding, dead NAT, half-open TCP) — abort this attempt so
-          // the outer loop reconnects with the up-to-date cursor.
-          armStall(SSE_STALL_TIMEOUT_MS);
-          // Each connection decodes compact Activity receipts with its own state.
-          let decodeActivity = activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES);
-          await raceAbort(
-            readSseFrames(
-              response.body,
-              (json, frameName) => {
-                // The session's own event LOG lives here. A transcription's
-                // progress rides its own job stream under `VOICE_JOB_EVENT`, is
-                // not an engine event, and never enters this reducer.
-                if (frameName === VOICE_JOB_EVENT) return;
-                let event: SseEvent;
-                try {
-                  event = decodeActivity(JSON.parse(json)) as SseEvent;
-                } catch {
-                  // Ignore one malformed frame without ending sibling sessions.
-                  return;
-                }
-                if (event.type === 'event.elided') {
-                  decodeActivity = activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES);
-                }
-                const sid =
-                  typeof event.session_id === 'string'
-                    ? event.session_id
-                    : typeof event.sid === 'string'
-                      ? event.sid
-                      : '';
-                // Deliver FIRST, then advance the cursor: an event whose
-                // handler failed must replay on reconnect, never be skipped.
-                // Fleet frames use an independent sequence, even when they name
-                // a watched session. Only session frames own replay cursors.
-                const rewind = event.type === 'subscription.ready' && event.scope !== 'fleet' &&
-                  cursors.has(sid) && typeof event.cursor === 'number' && event.cursor < (requested.get(sid) ?? -1);
-                if (rewind) {
-                  onEvent({
-                    type: 'event.elided', session_id: sid, cursor: event.cursor,
-                    event_type: 'replay', reason: 'replay_unavailable',
-                  });
-                }
-                onEvent(event);
-                if (event.scope !== 'fleet') {
-                  if (
-                    sid &&
-                    cursors.has(sid) &&
-                    (event.type === 'subscription.ready' ||
-                      event.type === 'event.elided') &&
-                    typeof event.cursor === 'number'
-                  ) {
-                    cursors.set(sid, event.cursor);
-                    this.rememberSessionCursor(sid, event.cursor);
-                  } else if (sid && cursors.has(sid) && typeof event.seq === 'number') {
-                    const advanced = Math.max(cursors.get(sid) ?? -1, event.seq);
-                    cursors.set(sid, advanced);
-                    this.rememberSessionCursor(sid, advanced);
-                  }
-                }
-                if (sid && event.scope !== 'fleet' && (rewind || event.type === 'event.elided')) {
-                  pendingRepairs.add(sid);
-                  return repair(sid, attemptSignal);
-                }
-              },
-              () => {
-                activity.chunk();
-                armStall(SSE_STALL_TIMEOUT_MS);
-              },
-              attemptSignal,
-              activity.heartbeat,
-            ),
-            attemptSignal,
-          );
-          if (!signal.aborted) {
-            closed = true;
-            throw new GatewayError(0, 'event stream closed');
-          }
-        } catch (error) {
-          failure = { cause: error };
-          if (signal.aborted) break;
-          opts.onError?.(error);
-          // A 4xx is NOT a reason to abandon the app's only push channel. A
-          // token refresh racing a request (401), a proxy's 403/404, or the
-          // gateway's own 400 "no valid sids" right after it restarted used to
-          // end this loop FOREVER: the open session screen then sat silent —
-          // no stall watchdog fires, because there is no socket left to stall —
-          // until the user backed out and re-entered. Every failure now backs
-          // off and retries; the hub supervises what is left.
-          retryAfterMs = retryMs;
-          retryMs = Math.min(retryMs * 2, 5_000);
-        } finally {
-          finishRequestDiagnostic(diagnostic, {
-            status,
-            failure,
-            signal,
-            timedOut: stallExpired && !signal.aborted,
-            ...(closed ? { outcome: 'closed' as const } : {}),
-            stream: activity.snapshot(),
-          });
-          if (stallTimer) clearTimeout(stallTimer);
-          attempt.abort();
-        }
-        reason = activity.retryReason(status, stallExpired, closed);
-        if (retryAfterMs > 0) await abortableDelay(retryAfterMs, signal);
-      }
-      opts.onClosed?.();
-    })();
-
-    return () => controller.abort();
-  }
-
-  /**
-   * Watch the WHOLE machine's session status over ONE connection.
-   *
-   * A list learns that a run started, parked on a human or ended by RE-READING its
-   * window on a timer, and every active session invalidates that window's ETag — so
-   * a phone paid the whole payload every few seconds to discover one boolean. This
-   * stream carries the boolean instead: one small `session.status` frame per real
-   * transition, for every session on the machine, visited or not.
-   *
-   * It has no cursor and no replay by design — the gateway holds no fleet ring — so
-   * a gap is repaired by one cold windowed read. `onOpen` is where that read goes.
-   */
-  streamFleetStatus(
+  streamAttach(
     onEvent: (event: SseEvent) => void,
     opts: {
       signal?: AbortSignal;
       reason?: GatewayStreamReason;
-      onOpen?: () => void;
+      onReady?: (ready: StreamReady, signal: AbortSignal) => void;
       onError?: (error: unknown) => void;
       /** Fired once the retry loop has ENDED — the stream is no longer running. */
       onClosed?: () => void;
@@ -7213,14 +6853,12 @@ export class GatewayClient {
       let attemptNumber = 0;
       let reason: GatewayStreamReason = opts.reason ?? 'subscribe';
       while (!signal.aborted) {
-        // Per-attempt controller, exactly as the multiplexed stream: the stall
-        // watchdog aborts only THIS attempt and the outer loop reconnects.
         const attempt = new AbortController();
         // Released by `attempt.abort()` when this attempt ends.
         const attemptSignal = linkSignals([signal, attempt.signal]).signal;
-        const diagnostic = startRequestDiagnostic(this.base, 'GET', '/v1/events', {
+        const diagnostic = startRequestDiagnostic(this.base, 'GET', ATTACH_PATH, {
           transport: 'sse',
-          stream: 'fleet',
+          stream: 'sessions',
           attempt: ++attemptNumber,
           reason,
         });
@@ -7241,7 +6879,7 @@ export class GatewayClient {
         try {
           armStall(SSE_CONNECT_TIMEOUT_MS);
           const response = await raceAbort(
-            fetch(`${this.base}/v1/events?scope=fleet&${ELIDED_APP_PATCHES}`, {
+            fetch(`${this.base}${ATTACH_PATH}?${ATTACH_QUERY}`, {
               headers: this.headers({ Accept: 'text/event-stream' }),
               signal: attemptSignal,
             }),
@@ -7249,30 +6887,39 @@ export class GatewayClient {
           );
           status = response.status;
           if (!response.ok || !response.body) {
-            throw new GatewayError(response.status, `SSE HTTP ${response.status}`);
+            const error = new GatewayError(response.status, `SSE HTTP ${response.status}`);
+            if (response.status === INCOMPATIBLE_STATUS) incompatibleListener?.(error);
+            throw error;
           }
 
           activity.opened();
-          opts.onOpen?.();
-          retryMs = 400;
-          armStall(SSE_STALL_TIMEOUT_MS);
+          let ready = false;
 
           await raceAbort(
             readSseFrames(
               response.body,
               (json, frameName) => {
-                // A transcription's progress rides its own job stream and is not a
-                // fact about any session's status.
-                if (frameName === VOICE_JOB_EVENT) return;
+                if (frameName === VOICE_JOB_EVENT || attemptSignal.aborted) return;
+                let event: SseEvent;
                 try {
-                  onEvent(JSON.parse(json) as SseEvent);
+                  event = JSON.parse(json) as SseEvent;
                 } catch {
-                  // One malformed frame must not end the list's only push channel.
+                  return;
+                }
+                if (!ready) {
+                  if (event?.type !== 'stream.ready' || typeof event.stream_id !== 'string' ||
+                    typeof event.epoch !== 'string' || typeof event.max_sessions !== 'number') return;
+                  ready = true;
+                  retryMs = 400;
+                  armStall(SSE_STALL_TIMEOUT_MS);
+                  opts.onReady?.(event as StreamReady, attemptSignal);
+                } else if (event && typeof event.type === 'string') {
+                  onEvent(event);
                 }
               },
               () => {
                 activity.chunk();
-                armStall(SSE_STALL_TIMEOUT_MS);
+                if (ready) armStall(SSE_STALL_TIMEOUT_MS);
               },
               attemptSignal,
               activity.heartbeat,
@@ -7281,14 +6928,12 @@ export class GatewayClient {
           );
           if (!signal.aborted) {
             closed = true;
-            throw new GatewayError(0, 'fleet stream closed');
+            throw new GatewayError(0, 'attach stream closed');
           }
         } catch (error) {
           failure = { cause: error };
           if (signal.aborted) break;
           opts.onError?.(error);
-          // No status ends this loop: the alternative to a retry is a list that
-          // goes back to re-reading its window forever.
           retryAfterMs = retryMs;
           retryMs = Math.min(retryMs * 2, 5_000);
         } finally {

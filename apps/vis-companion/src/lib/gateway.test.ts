@@ -4,7 +4,6 @@ import { mergeQueueBacklog } from './gateway';
 import { STORY_GOAL } from '../dev/story-data';
 import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
 import councilWake from '../../../../packages/vis-contract/resources/vis-contract/fixtures/council-wake.json';
-import streamCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-stream.json';
 import viewCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/view.json';
 import type { Session } from './types';
 
@@ -131,7 +130,7 @@ describe('GatewayClient event-stream hard deadline', () => {
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
 
-    const stop = client.streamSessionEvents(new Map([['session-1', -1]]), () => {});
+    const stop = client.streamAttach(() => {});
     expect(fetches).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(10_400);
@@ -142,9 +141,15 @@ describe('GatewayClient event-stream hard deadline', () => {
 
   it('retires a suspended body reader that ignores abort', async () => {
     vi.useFakeTimers();
+    let isReady = false;
     const parkedBody = {
       getReader: () => ({
-        read: () => new Promise<ReadableStreamReadResult<Uint8Array>>(() => {}),
+        read: () => {
+          if (isReady) return new Promise<ReadableStreamReadResult<Uint8Array>>(() => {});
+          isReady = true;
+          return Promise.resolve({ done: false, value: new TextEncoder().encode(
+            'data: {"type":"stream.ready","stream_id":"stream","epoch":"e","max_sessions":32}\n\n') });
+        },
       }),
     } as unknown as ReadableStream<Uint8Array>;
     const fetches = vi
@@ -155,7 +160,7 @@ describe('GatewayClient event-stream hard deadline', () => {
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
 
-    const stop = client.streamSessionEvents(new Map([['session-1', -1]]), () => {});
+    const stop = client.streamAttach(() => {});
     await Promise.resolve();
     expect(fetches).toHaveBeenCalledTimes(1);
 
@@ -165,255 +170,26 @@ describe('GatewayClient event-stream hard deadline', () => {
     stop();
   });
 
-  it('does not restore a cursor removed by a deletion handler', async () => {
-    vi.useFakeTimers();
-    const frames = [
-      { type: 'session.deleted', session_id: 's1', seq: 42 },
-      { type: 'subscription.ready', session_id: 's1', cursor: 43 },
-    ];
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          new TextEncoder().encode(
-            frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(''),
-          ),
-        );
-      },
-    });
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(body)));
-    const { GatewayClient } = await import('./gateway');
-    const client = new GatewayClient(conn);
-    const cursors = new Map([
-      ['s1', 41],
-      ['s2', 9],
-    ]);
-    const stop = client.streamSessionEvents(cursors, (event) => {
-      if (event.type === 'session.deleted') cursors.delete('s1');
-    });
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect([...cursors]).toEqual([['s2', 9]]);
-    } finally {
-      stop();
-    }
-  });
-  it('reconnects from the last successful event when a handler throws', async () => {
-    vi.useFakeTimers();
-    const cursors = new Map([['s1', 3]]);
-    const frame = (seq: number) => `data: ${JSON.stringify({ type: 'turn.started', session_id: 's1', seq })}\n\n`;
-    const fetches = vi.fn(async (url: string) => {
-      const spec = new URL(url).searchParams.get('sids');
-      const cursor = Number(spec?.split(':')[1]);
-      return new Response([4, 5, 6].filter((seq) => seq > cursor).map(frame).join(''));
-    });
+  it('delivers live frames without a second HTTP read or a reconnect', async () => {
+    const ready = { type: 'stream.ready', stream_id: 'stream', epoch: 'epoch', max_sessions: 32 };
+    const elided = { type: 'event.elided', session_id: 's1', seq: 2, reason: 'frame_size' };
+    const next = { type: 'turn.started', session_id: 's2', seq: 4 };
+    const wire = [ready, elided, next].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('');
+    const fetches = vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode(wire)); },
+    })));
     vi.stubGlobal('fetch', fetches);
     const { GatewayClient } = await import('./gateway');
-    const client = new GatewayClient(conn);
-    const failure = new Error('handler failed');
-    const onError = vi.fn();
-    const received: number[] = [];
-    let failed = false;
-    const stop = client.streamSessionEvents(cursors, (event) => {
-      if (event.seq === 5 && !failed) {
-        failed = true;
-        throw failure;
-      }
-      if (typeof event.seq === 'number') received.push(event.seq);
-    }, { onError });
+    const onEvent = vi.fn();
+    const stop = new GatewayClient(conn).streamAttach(onEvent);
     try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(received).toEqual([4]);
-      expect(cursors.get('s1')).toBe(4);
-      expect(client.cachedSessionCursor('s1')).toBe(4);
-      expect(onError).toHaveBeenCalledWith(failure);
-      await vi.advanceTimersByTimeAsync(400);
-      expect(new URL(fetches.mock.calls[1]![0]).searchParams.get('sids')).toBe('s1:4');
-      expect(received).toEqual([4, 5, 6]);
-    } finally {
-      stop();
-    }
+      await vi.waitFor(() => expect(onEvent.mock.calls).toEqual([[elided], [next]]));
+      expect(fetches).toHaveBeenCalledOnce();
+      expect(fetches).toHaveBeenCalledWith(
+        `${conn.url}/v1/attach?fleet=true&app_patches=elided&app_opens=summary`, expect.anything());
+    } finally { stop(); }
   });
 
-  it('repairs an elision without skipping the next session event', async () => {
-    vi.useFakeTimers();
-    const frames = [
-      { type: 'event.elided', session_id: 's1', seq: 7, event_type: 'turn.completed', reason: 'frame_size' },
-      { type: 'turn.started', session_id: 's1', seq: 8 },
-    ];
-    const fetches = vi.fn(async (input: string) => {
-      if (input.includes('/events-since?')) {
-        return Response.json({ events: [{ type: 'subscription.ready', session_id: 's1', cursor: 9 }] });
-      }
-      return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(''));
-    });
-    vi.stubGlobal('fetch', fetches);
-    const { GatewayClient } = await import('./gateway');
-    const cursors = new Map([['s1', 6]]);
-    const seen: [string, boolean | undefined][] = [];
-    const stop = new GatewayClient(conn).streamSessionEvents(cursors, (event) => {
-      seen.push([event.type, event.is_repair]);
-    });
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(seen).toEqual([
-        ['event.elided', undefined], ['subscription.ready', true], ['turn.started', undefined],
-      ]);
-      expect(cursors.get('s1')).toBe(8);
-      expect(fetches.mock.calls[1]?.[0]).toContain('/v1/sessions/s1/events-since?snapshot=true');
-    } finally {
-      stop();
-    }
-  });
-
-  it('repairs a ready cursor rewind before delivering lower-sequence frames', async () => {
-    vi.useFakeTimers();
-    const ready = { type: 'subscription.ready', session_id: 's1', cursor: 8 };
-    const frames = [ready, { type: 'turn.started', session_id: 's1', seq: 9 }];
-    const fetches = vi.fn(async (input: string) => input.includes('/events-since?')
-      ? Response.json({ events: [{ ...ready, cursor: 10 }] })
-      : new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')));
-    vi.stubGlobal('fetch', fetches);
-    const { GatewayClient } = await import('./gateway');
-    const cursors = new Map([['s1', 28]]);
-    const seen: [string, number | undefined, boolean | undefined][] = [];
-    const stop = new GatewayClient(conn).streamSessionEvents(cursors, (event) => {
-      seen.push([event.type, typeof event.cursor === 'number' ? event.cursor : event.seq, event.is_repair]);
-    });
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(seen).toEqual([
-        ['event.elided', 8, undefined],
-        ['subscription.ready', 8, undefined],
-        ['subscription.ready', 10, true],
-        ['turn.started', 9, undefined],
-      ]);
-      expect(cursors.get('s1')).toBe(9);
-    } finally {
-      stop();
-    }
-  });
-
-  it('retries a failed snapshot after advancing past the elision', async () => {
-    vi.useFakeTimers();
-    let streams = 0;
-    let snapshots = 0;
-    const fetches = vi.fn(async (input: string) => {
-      if (input.includes('/events-since?')) {
-        if (++snapshots === 1) return new Response('', { status: 500 });
-        return Response.json({ events: [{ type: 'subscription.ready', session_id: 's1', cursor: 8 }] });
-      }
-      const frame = ++streams === 1
-        ? { type: 'event.elided', session_id: 's1', seq: 7, event_type: 'turn.completed', reason: 'frame_size' }
-        : { type: 'turn.started', session_id: 's1', seq: 8 };
-      return new Response(`data: ${JSON.stringify(frame)}\n\n`);
-    });
-    vi.stubGlobal('fetch', fetches);
-    const { GatewayClient } = await import('./gateway');
-    const cursors = new Map([['s1', 6]]);
-    const seen: string[] = [];
-    const stop = new GatewayClient(conn).streamSessionEvents(cursors, (event) => seen.push(event.type));
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(cursors.get('s1')).toBe(7);
-      await vi.advanceTimersByTimeAsync(700);
-      expect(seen).toEqual(['event.elided', 'subscription.ready', 'turn.started']);
-      expect(new URL(fetches.mock.calls[3]![0]).searchParams.get('sids')).toBe('s1:7');
-    } finally {
-      stop();
-    }
-  });
-
-  it('resets a stale cursor when subscription.ready was elided', async () => {
-    vi.useFakeTimers();
-    const frames = [
-      { type: 'event.elided', session_id: 's1', seq: 3, cursor: 3, event_type: 'subscription.ready', reason: 'frame_size' },
-      { type: 'turn.started', session_id: 's1', seq: 4 },
-    ];
-    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-      if (input.includes('/events-since?')) {
-        return Response.json({ events: [{ type: 'subscription.ready', session_id: 's1', cursor: 4 }] });
-      }
-      return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(''));
-    }));
-    const { GatewayClient } = await import('./gateway');
-    const cursors = new Map([['s1', 900]]);
-    const seen: string[] = [];
-    const stop = new GatewayClient(conn).streamSessionEvents(cursors, (event) => seen.push(event.type));
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(cursors.get('s1')).toBe(4);
-      expect(seen).toEqual(['event.elided', 'subscription.ready', 'turn.started']);
-    } finally {
-      stop();
-    }
-  });
-
-  it('keeps fleet frame numbers out of watched-session replay cursors', async () => {
-    vi.useFakeTimers();
-    const frames = [
-      { type: 'subscription.ready', session_id: 's1', cursor: 4, seq: 4 },
-      { type: 'subscription.ready', scope: 'fleet', seq: 0 },
-      { type: 'session.status', scope: 'fleet', session_id: 's1', seq: 900 },
-      { type: 'turn.completed', session_id: 's1', seq: 5 },
-    ];
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          new TextEncoder().encode(
-            frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(''),
-          ),
-        );
-      },
-    });
-    const fetches = vi.fn(async (_input: string) => new Response(body));
-    vi.stubGlobal('fetch', fetches);
-    const { GatewayClient } = await import('./gateway');
-    const client = new GatewayClient(conn);
-    const cursors = new Map([['s1', 3]]);
-    const seen: string[] = [];
-    const stop = client.streamSessionEvents(cursors, (event) => seen.push(event.type), {
-      includeFleet: true,
-    });
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(new URL(fetches.mock.calls[0]![0]).searchParams.get('scope')).toBe('both');
-      // A large app patch stays at the gateway until the app is on screen.
-      expect(new URL(fetches.mock.calls[0]![0]).searchParams.get('app_patches')).toBe('elided');
-      expect(seen).toEqual(frames.map((frame) => frame.type));
-      expect(cursors.get('s1')).toBe(5);
-    } finally {
-      stop();
-    }
-  });
-  it('delivers compact Activity frames as whole receipts', async () => {
-    vi.useFakeTimers();
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          new TextEncoder().encode(
-            streamCases.frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(''),
-          ),
-        );
-      },
-    });
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(body)));
-    const { GatewayClient } = await import('./gateway');
-    const client = new GatewayClient(conn);
-    const seen: unknown[] = [];
-    const stop = client.streamSessionEvents(
-      new Map([
-        ['s1', 0],
-        ['s2', 0],
-      ]),
-      (event) => seen.push(event),
-    );
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(seen).toEqual(streamCases.events);
-    } finally {
-      stop();
-    }
-  });
 });
 
 // Regression: a cold-start client used to re-download the complete session list.
@@ -1562,6 +1338,20 @@ describe('GatewayClient workspace file opening', () => {
 // Regression: the gateway scoped POST /v1/sessions/:sid/cancel-current to the
 // idempotency_key its submitter sent, and the app sent none — so every Stop in the
 // mobile app and the web answered 409 :not-owner and the turn kept running.
+it('reads the full display request from the named turn row', async () => {
+  const fetchMock = vi.fn(async () => Response.json({
+    status: 'streaming', request: 'Expanded engine request', display_request: 'Full visible request',
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { GatewayClient } = await import('./gateway');
+  const client = new GatewayClient(conn);
+
+  await expect(client.turnStatus('session-1', 'turn-1')).resolves.toMatchObject({
+    status: 'streaming', request: 'Full visible request',
+  });
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${conn.url}/v1/sessions/session-1/turns/turn-1`, expect.anything());
+});
+
 describe('GatewayClient turn cancellation', () => {
   it('cancels the current turn under the correlation id it submitted with', async () => {
     const fetchMock = vi

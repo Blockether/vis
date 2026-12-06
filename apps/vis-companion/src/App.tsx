@@ -28,9 +28,7 @@ import {
   loadConnectionsSync,
   saveMachineOrder,
   loadOpenSession,
-  loadSubscribedSessions,
   rememberOpenSession,
-  rememberSubscribedSession,
   setActiveUrl,
   setPrimaryUrl,
   switchConnectionUrl,
@@ -493,6 +491,10 @@ export function App({ launch = null }: AppProps = {}) {
     () => (client ? new SessionSubscriptionHub(client) : null),
     [client],
   );
+  const visibleSid = openTarget?.sid;
+  useEffect(() => {
+    subscriptions?.setOpenSession(visibleSid);
+  }, [subscriptions, visibleSid]);
   // Links to the private domains of the gateway open in the in-app browser.
   usePrivateLinks(client);
   // The apps of the gateway that belong to no session. Only an SDK program opens one.
@@ -606,7 +608,6 @@ export function App({ launch = null }: AppProps = {}) {
         const opener = from ?? (current?.sid === sid && current.conn.url === conn.url ? current.from : undefined);
         return { conn, sid, fresh, ...(talk ? { talk } : {}), ...(opener ? { from: opener } : {}) };
       });
-      void rememberSubscribedSession(conn.url, sid).catch(() => undefined);
       void rememberOpenSession(conn.url, sid).catch(() => undefined);
     },
     [],
@@ -1002,26 +1003,15 @@ export function App({ launch = null }: AppProps = {}) {
       setCompat(null);
       return;
     }
-    let cancelled = false;
     const ctrl = new AbortController();
-    const probe = async () => {
-      try {
-        const h = await client.health(ctrl.signal);
-        if (cancelled) return;
-        setCompat(compatFromHealth(h));
-      } catch {
-        if (!cancelled) {
-          setCompat(null);
-        }
-      } finally {
-        compatRecheckPending.current = false;
-      }
-    };
-    void probe();
-    return () => {
-      cancelled = true;
-      ctrl.abort();
-    };
+    void client.health(ctrl.signal).then((health) => {
+      if (!ctrl.signal.aborted) setCompat(compatFromHealth(health));
+    }).catch(() => {
+      if (!ctrl.signal.aborted) setCompat(null);
+    }).finally(() => {
+      compatRecheckPending.current = false;
+    });
+    return () => ctrl.abort();
   }, [client, connUrl, compatNonce]);
 
   // The verdict above is read at CONNECT time, but a gateway can raise its
@@ -1439,23 +1429,6 @@ export function App({ launch = null }: AppProps = {}) {
       ctrl.abort();
     };
   }, [pairedKey, identityNonce, refresh]);
-
-  // Restore the bounded, per-gateway watch list. One multiplexed SSE stream
-  // keeps every visited session live even while another view is open.
-  useEffect(() => {
-    let cancelled = false;
-    // Nothing to restore without a stream to carry the watch list.
-    if (!subscriptions || !sessionConn) return;
-    void loadSubscribedSessions(sessionConn.url).then((ids) => {
-      if (cancelled) return;
-      const next =
-        openTarget?.sid && !ids.includes(openTarget.sid) ? [openTarget.sid, ...ids] : ids;
-      subscriptions.watchSessions(next);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [openTarget?.sid, sessionConn, subscriptions]);
 
   useEffect(() => () => subscriptions?.dispose(), [subscriptions]);
 

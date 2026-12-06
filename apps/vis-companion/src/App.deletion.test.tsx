@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderApp } from './app-harness';
 import { GatewayClient } from './lib/gateway';
+import { attached } from './lib/attach-test-fixture';
 import { loadOpenSession } from './lib/storage';
 import { draftMessageKey, peekDraftMessage } from './lib/draft-messages';
 import type { SseEvent } from './lib/types';
@@ -21,13 +22,15 @@ afterEach(() => {
 describe('remotely deleted app conversations', () => {
   it('returns to the list without closing an unrelated conversation', async () => {
     let emit: (event: SseEvent) => void = () => {};
-    vi.spyOn(GatewayClient.prototype, 'streamSessionEvents').mockImplementation(
-      (_cursors, listener) => {
-        emit = listener;
-        return vi.fn();
-      },
-    );
-    vi.spyOn(GatewayClient.prototype, 'streamFleetStatus').mockReturnValue(() => {});
+    vi.spyOn(GatewayClient.prototype, 'streamAttach').mockImplementation((listener, opts) => {
+      emit = listener;
+      opts?.onReady?.({ type: 'stream.ready', stream_id: 'test-stream', epoch: 'epoch-1', max_sessions: 32 }, new AbortController().signal);
+      return vi.fn();
+    });
+    vi.spyOn(GatewayClient.prototype, 'updateAttach').mockImplementation(async (_id, control) => {
+      for (const { attach_id, session_id } of control.attach) emit(attached(session_id, { attach_id }));
+      return { attached: control.attach, detached: control.detach, missing: [] };
+    });
     const remove = vi.spyOn(GatewayClient.prototype, 'deleteSession');
     const first = listSession({ id: 's1', title: 'First conversation' });
     const second = listSession({ id: 's2', title: 'Second conversation' });
