@@ -476,6 +476,18 @@
               (fail! :runtime/timeout "The runtime worker did not connect before its deadline.")
               :else (do (Thread/sleep 10) (recur))))))
 
+(defn- worker-pid
+  "Pid of the worker itself. On Linux, Bubblewrap stays the parent of the worker:
+   follow its only child down. A setuid Bubblewrap hides its command."
+  [^Process process]
+  (loop [^java.lang.ProcessHandle handle (.toHandle process)]
+    (let [command (.orElse (.command (.info handle)) "")
+          children (with-open [stream (.children handle)] (vec (.toList stream)))]
+      (if (and (= 1 (count children))
+               (or (str/blank? command) (= "bwrap" (.getName (io/file ^String command)))))
+        (recur (first children))
+        (.pid handle)))))
+
 (defn- launch!
   [{:keys [runtime-dir] :as descriptor} environment]
   (packages/verify! descriptor)
@@ -554,6 +566,7 @@
             ;; Set a finite lifetime even if a worker exits between blocks.
             (.thenRun (.onExit process) ^Runnable #(finish! context :exited))
             (assoc context
+              :worker-pid (worker-pid process)
               :capabilities (set (get reply "capabilities"))
               :read-only-roots (set (get-in limits ["filesystem" "read"]))
               :write-roots (mapv #(Path/of ^String % (make-array String 0))
