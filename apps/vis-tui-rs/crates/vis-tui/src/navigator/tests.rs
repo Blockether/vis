@@ -23,6 +23,7 @@ struct RailInput {
     index: usize,
     projects: Vec<Value>,
     groups: Option<BTreeMap<String, Vec<Value>>>,
+    folder: Option<Folder>,
     pages: Option<BTreeMap<String, ProjectPage>>,
     tabs: Vec<LocalTab>,
     active_session: Option<String>,
@@ -68,6 +69,24 @@ fn key(name: &str) -> KeyEvent {
     )
 }
 
+fn rail_state(input: &RailInput) -> NavigatorState {
+    NavigatorState {
+        open: input.open,
+        focused: input.focused,
+        index: input.index,
+        projects: input.projects.clone(),
+        groups: input.groups.clone().unwrap_or_default(),
+        folder: input.folder.clone(),
+        pages: input.pages.clone(),
+        tabs: input.tabs.clone(),
+        active_session: input.active_session.clone(),
+        active_project: input.active_project.clone(),
+        expanded: input.expanded.clone(),
+        selected_sessions: input.selected.clone(),
+        ..NavigatorState::default()
+    }
+}
+
 fn check_rail(case: &str) {
     let root = golden_root();
     let mut matched = 0;
@@ -80,20 +99,7 @@ fn check_rail(case: &str) {
                 &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
             )
             .unwrap();
-            let mut state = NavigatorState {
-                open: input.open,
-                focused: input.focused,
-                index: input.index,
-                projects: input.projects,
-                groups: input.groups.unwrap_or_default(),
-                pages: input.pages,
-                tabs: input.tabs,
-                active_session: input.active_session,
-                active_project: input.active_project,
-                expanded: input.expanded,
-                selected_sessions: input.selected,
-                ..NavigatorState::default()
-            };
+            let mut state = rail_state(&input);
             for k in input.keys {
                 let effects = update(&mut state, NavigatorMsg::Key(key(&k), input.rows));
                 assert!(effects.is_empty(), "{k}: {effects:?}");
@@ -129,6 +135,14 @@ fn rail_folded() {
 #[test]
 fn rail_selected() {
     check_rail("selected");
+}
+#[test]
+fn rail_folder_choices() {
+    check_rail("folder-choices");
+}
+#[test]
+fn rail_folder_empty() {
+    check_rail("folder-empty");
 }
 
 #[derive(Deserialize)]
@@ -577,7 +591,7 @@ fn export_filename_and_atomic_replace() {
     );
     assert_eq!(import_file("~/Vis Artifacts", Some(&dir)), None);
     assert_eq!(
-        &transfer::ancestor_roots(&path).unwrap()[..2],
+        &workspace::ancestor_roots(&path).unwrap()[..2],
         &[path.canonicalize().unwrap(), target.canonicalize().unwrap()]
     );
     fs::remove_dir_all(&dir).unwrap();
@@ -707,4 +721,224 @@ fn metrics_keeps_the_gateway_accounting_and_scrolls_disclosures() {
             expected
         );
     }
+}
+
+#[derive(Deserialize)]
+struct WorkflowInput {
+    cols: u16,
+    rows: u16,
+    keys: Vec<String>,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    session: String,
+    #[serde(default)]
+    turns: Value,
+}
+
+fn workflow(case: &str) {
+    use crate::dialogs::{self, DialogsMsg, DialogsState, Key};
+    use modal::Outcome;
+    use vis_tui_wire::navigator::ExportFormat;
+    let root = golden_root();
+    let mut matched = 0;
+    for id in vis_tui_theme::Theme::all().map(|theme| theme.name.as_str()) {
+        for cols in [96, 168] {
+            let path = root.join(format!("{case}-{cols}-{id}.json"));
+            let golden: Grid = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let input: WorkflowInput = serde_json::from_slice(
+                &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
+            )
+            .unwrap();
+            let area = Rect::new(0, 0, input.cols, input.rows);
+            let request = match case {
+                "delete-cancel" => modal::action(menu::Dialog::Delete {
+                    targets: vec![menu::Target::Session {
+                        project: "p".into(),
+                        group: None,
+                        id: "idle-session".into(),
+                    }],
+                    label: input.title,
+                }),
+                "export-format" => modal::action(menu::Dialog::Export {
+                    session: input.session,
+                    title: input.title,
+                }),
+                "fork-filter" => {
+                    modal::fork_points(input.session, &serde_json::json!({"turns": input.turns}))
+                        .unwrap()
+                }
+                _ => panic!("Unknown workflow"),
+            };
+            let mut state = DialogsState::default();
+            dialogs::update(&mut state, DialogsMsg::Resize(area));
+            dialogs::update(&mut state, DialogsMsg::Open(request.modal));
+            for k in input.keys {
+                let effects = dialogs::update(
+                    &mut state,
+                    DialogsMsg::Key(Key::from_terminal(key(&k)).unwrap()),
+                );
+                assert!(
+                    effects
+                        .iter()
+                        .all(|effect| matches!(effect, dialogs::Effect::QueryChanged { .. }))
+                );
+            }
+            let palette = GoldenPalette(golden.palette.unwrap());
+            let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    dialogs::render(area, frame.buffer_mut(), &state, &palette);
+                })
+                .unwrap();
+            let mut effects = dialogs::update(&mut state, DialogsMsg::Key(Key::Enter));
+            let Some(dialogs::Effect::Finished { result, .. }) = effects.pop() else {
+                panic!("The workflow did not finish");
+            };
+            let outcomes = modal::finish(request.intent, result);
+            match case {
+                "delete-cancel" => assert!(outcomes.is_empty()),
+                "export-format" => assert_eq!(
+                    outcomes,
+                    vec![Outcome::Export {
+                        session: "0f3f2a1e-1111".into(),
+                        format: ExportFormat::Atif,
+                        file_name: "fix-a-b-0f3f2a1e.json".into(),
+                    }]
+                ),
+                "fork-filter" => assert_eq!(
+                    outcomes,
+                    vec![Outcome::Mutate(Mutation::ForkSession {
+                        id: "current".into(),
+                        through: Some("turn-42".into()),
+                    })]
+                ),
+                _ => unreachable!(),
+            }
+            assert_grid(terminal.backend().buffer(), path);
+            matched += 1;
+        }
+    }
+    assert_eq!(matched, 20);
+    println!("{case} {matched}/20 real grids matched");
+}
+
+#[test]
+fn workflow_delete_cancel() {
+    workflow("delete-cancel");
+}
+#[test]
+fn workflow_export_format() {
+    workflow("export-format");
+}
+#[test]
+fn workflow_fork_filter() {
+    workflow("fork-filter");
+}
+
+#[test]
+fn group_colors_follow_the_contract_order() {
+    let request = modal::action(menu::Dialog::Recolor {
+        target: menu::Target::Group {
+            project: "project".into(),
+            id: "group".into(),
+        },
+    });
+    let crate::dialogs::Dialog::Picker(picker) = request.modal.dialog else {
+        panic!("Expected a group color picker");
+    };
+    assert_eq!(picker.items.len(), 8);
+    assert_eq!(picker.items[0].id, "slate");
+    assert_eq!(picker.items[0].label, "● Slate");
+    assert_eq!(
+        modal::finish(
+            request.intent,
+            crate::dialogs::DialogResult::Item(picker.items[0].clone())
+        ),
+        vec![modal::Outcome::Mutate(Mutation::EditGroup {
+            id: "group".into(),
+            edit: serde_json::json!({"color":"slate"})
+        })]
+    );
+}
+
+#[test]
+fn dark_rail_selection_stays_distinct_and_readable() {
+    use vis_tui_theme::{Scheme, Theme, contrast_ratio};
+    fn check(state: &NavigatorState, cols: u16, index: usize, theme: &Theme) {
+        let area = geometry(Rect::new(0, 0, cols, 36), state).unwrap().rail;
+        let y = (0..area.height)
+            .find(|&y| hit(area, state, 1, y) == Some(Hit::Row(index)))
+            .expect("Selected row is visible");
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        render(area, &mut buffer, state, theme);
+        assert!(
+            contrast_ratio(buffer[(1, y)].bg, theme.color("terminal-bg")) >= 3.0,
+            "{} row {index}",
+            theme.name
+        );
+        for x in 1..area.width - 1 {
+            let cell = &buffer[(x, y)];
+            if !cell.symbol().trim().is_empty() {
+                assert!(
+                    contrast_ratio(cell.fg, cell.bg) >= 4.5,
+                    "{} row {index} column {x}: {}",
+                    theme.name,
+                    cell.symbol()
+                );
+            }
+        }
+    }
+    let root = golden_root();
+    for (case, cols) in [("saved", 96), ("saved", 168), ("attention", 168)] {
+        let input: RailInput = serde_json::from_slice(
+            &fs::read(root.join(format!("inputs/{case}-{cols}.json"))).unwrap(),
+        )
+        .unwrap();
+        let mut state = rail_state(&input);
+        for theme in Theme::all().filter(|theme| theme.mode == Scheme::Dark) {
+            for row in entries(&state) {
+                if matches!(
+                    row.kind,
+                    RowKind::Project
+                        | RowKind::Section(_)
+                        | RowKind::Group { .. }
+                        | RowKind::Session { .. }
+                        | RowKind::LocalAttention { .. }
+                ) {
+                    state.focused = true;
+                    state.index = row.index;
+                    check(&state, cols, row.index, theme);
+                    if let RowKind::Session { id, .. } = row.kind {
+                        state.focused = false;
+                        if state.active_session.as_deref() == Some(&id) {
+                            check(&state, cols, row.index, theme);
+                        }
+                        state
+                            .selected_sessions
+                            .entry(row.project)
+                            .or_default()
+                            .insert(id);
+                        check(&state, cols, row.index, theme);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn workspace_paths_use_explicit_context_and_include_the_leaf() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path();
+    let root = cwd.join("project");
+    assert_eq!(workspace::root(&Value::Null, cwd), cwd);
+    assert_eq!(workspace::root(&json!({"root": root}), cwd), root);
+    assert_eq!(workspace::root(&json!(root), cwd), root);
+    let leaf = root.join("new").join("leaf");
+    let roots = workspace::ancestor_roots(&leaf).unwrap();
+    assert!(roots[0].ends_with("project/new/leaf"));
+    assert!(roots[1].ends_with("project/new"));
+    assert!(roots[2].ends_with("project"));
 }
