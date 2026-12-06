@@ -4,6 +4,7 @@ wait-text "cycle 1/2 C-x m m" 15000
 wait-idle 500
 snap model-default
 keys C-x m m
+release 1
 wait-text "cycle 2/2 C-x m m" 15000
 wait-idle 500
 snap model-next
