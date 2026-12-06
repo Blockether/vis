@@ -1,0 +1,564 @@
+use serde_json::Value;
+use vis_tui_text::{Style, ellipsize, width, word_wrap};
+
+use super::{
+    Bubble, Disclosure, Role, Target, activity,
+    model::{duration, error_message, error_text, language, list, nonblank, source, text},
+    paint::{BUTTON, CODE, PAPER, Row, bold, ink},
+    prose::{self, LayoutKind},
+};
+
+pub(super) fn layout(
+    bubble: &Bubble,
+    cols: usize,
+    folds: &Disclosure,
+    answer_band: bool,
+) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let user = bubble.role == Role::User;
+    let cancelled = !user && bubble.status == "cancelled";
+    let queued = user && bubble.status == "queued";
+    let error = !user && !cancelled && (bubble.status == "failed" || !bubble.error.is_null());
+    let mut header = Row::new();
+    let role_ink = if cancelled || queued {
+        "dialog-hint"
+    } else if error {
+        "footer-error-fg"
+    } else if user {
+        "user-role-fg"
+    } else {
+        "ai-role-fg"
+    };
+    let council_label = bubble.council["thread_id"]
+        .as_u64()
+        .map(|id| format!("Council · Thread #{id}"));
+    let label = if queued {
+        "Queued"
+    } else if user && bubble.request_kind == "council" {
+        council_label.as_deref().unwrap_or("Council")
+    } else if user {
+        "You"
+    } else {
+        &bubble.agent_name
+    };
+    let turn = bubble
+        .position
+        .map_or_else(String::new, |n| format!("T{n}"));
+    let fork = if !user
+        && bubble.session.is_some()
+        && !bubble.status.is_empty()
+        && bubble.status != "running"
+    {
+        if cols.saturating_sub(width(&turn) + 12) >= 21 {
+            " Fork from this turn "
+        } else if cols.saturating_sub(width(&turn) + 12) >= 6 {
+            " Fork "
+        } else {
+            ""
+        }
+    } else {
+        ""
+    };
+    let right = cols.saturating_sub(width(fork));
+    let meta = match (bubble.time.as_deref(), turn.is_empty()) {
+        (Some(t), false) => format!("{t} / {turn}"),
+        (Some(t), true) => t.to_owned(),
+        (None, _) => turn,
+    };
+    let meta = if !meta.is_empty() && !fork.is_empty() {
+        format!("{meta} / ")
+    } else {
+        meta
+    };
+    let room = right.saturating_sub(width(&meta));
+    header.push(0, ellipsize(label, room), bold(ink(PAPER, role_ink)));
+    if !meta.is_empty() {
+        header.push(room, meta, ink(PAPER, "dialog-hint"));
+    }
+    if !fork.is_empty() {
+        header.push(right, fork, BUTTON);
+        if let Some(session) = &bubble.session {
+            header.hit(
+                right,
+                width(fork),
+                Target::Fork {
+                    session: session.clone(),
+                    turn: bubble.id.clone(),
+                },
+            );
+        }
+    }
+    rows.push(header);
+    if user {
+        user_body(&mut rows, bubble, cols, role_ink, queued, folds);
+    } else if error {
+        let error = if bubble.error.is_null() {
+            Value::String(bubble.text.clone())
+        } else {
+            bubble.error.clone()
+        };
+        error_body(&mut rows, &error, cols);
+    } else {
+        assistant_body(&mut rows, bubble, cols, folds, answer_band, cancelled);
+    }
+    if !user && !cancelled && !bubble.meta.is_empty() {
+        rows.push(Row::new());
+        let mut row = Row::new();
+        let body = ellipsize(&bubble.meta, cols);
+        row.push(
+            cols.saturating_sub(width(&body)),
+            body,
+            ink(PAPER, "dialog-hint"),
+        );
+        rows.push(row);
+    }
+    rows.push(Row::new());
+    rows
+}
+
+fn council_body(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Vec<Row> {
+    if let Some(note) = bubble.council["note"].as_str() {
+        let style = Style::new("user-bubble-fg", "user-bubble-bg");
+        let mut row = Row::band(cols, style);
+        row.push(2, ellipsize(note, cols.saturating_sub(4)), style);
+        return vec![row];
+    }
+    let body = bubble.council["content"].as_str().unwrap_or(&bubble.text);
+    let mut rows = prose::rows(body, cols, 2, LayoutKind::Council);
+    if rows.len() > 4 {
+        let id = format!("{}:council", bubble.id);
+        let opened = folds.open(&id, false);
+        if !opened {
+            rows.truncate(4);
+        }
+        let style = Style::new("md-summary-fg", "md-summary-bg");
+        let mut row = Row::band(cols, style);
+        row.fill = Some((1, cols.saturating_sub(1), style));
+        row.push(
+            2,
+            if opened {
+                "▾ Show less"
+            } else {
+                "▸ Show full message"
+            },
+            bold(style),
+        );
+        row.hit(2, cols.saturating_sub(2), Target::Toggle(id));
+        rows.push(row);
+    }
+    rows
+}
+
+fn user_body(
+    rows: &mut Vec<Row>,
+    bubble: &Bubble,
+    cols: usize,
+    role: &'static str,
+    queued: bool,
+    folds: &Disclosure,
+) {
+    let mut body = if queued {
+        word_wrap(&bubble.text, cols.saturating_sub(4))
+            .into_iter()
+            .map(|line| {
+                let mut row = Row::new();
+                row.push(
+                    2,
+                    line,
+                    Style {
+                        italic: true,
+                        ..ink(PAPER, "dialog-hint")
+                    },
+                );
+                row
+            })
+            .collect()
+    } else if bubble.request_kind == "council" {
+        council_body(bubble, cols, folds)
+    } else {
+        prose::rows(&bubble.text, cols, 2, LayoutKind::User)
+    };
+    let surface = Style::new("user-bubble-fg", "user-bubble-bg");
+    let fill = (body
+        .iter()
+        .map(|r| width(&r.text()))
+        .max()
+        .unwrap_or_default()
+        + 3)
+    .max(4)
+    .min(cols);
+    let mut pad = if queued {
+        Row::new()
+    } else {
+        Row::band(fill, ink(surface, role))
+    };
+    rows.push(pad.clone());
+    for row in &mut body {
+        if !queued {
+            if let Some((x, w, style)) = row.fill.as_mut()
+                && style.bg == surface.bg
+            {
+                *w = cols.saturating_sub(*x);
+            }
+            row.push(0, "│", ink(surface, role));
+        }
+    }
+    if body.is_empty() {
+        body.push(pad.clone());
+    }
+    rows.extend(body);
+    pad.hits.clear();
+    rows.push(pad);
+}
+
+fn error_body(rows: &mut Vec<Row>, error: &Value, cols: usize) {
+    let style = Style::new("footer-error-fg", "warning-bg");
+    let rail = ink(style, "warning-border");
+    rows.push(Row::new());
+    let p = &error["provider_error_info"];
+    let generic = error_text(error);
+    let mut lines = Vec::new();
+    if let Some(title) = nonblank(text(p, "title")) {
+        lines.push(title.to_owned());
+        lines.extend(
+            [text(p, "explanation"), text(p, "next_step")]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        );
+        lines.extend(list(p, "facts").iter().filter_map(|f| {
+            f.as_str().map(str::to_owned).or_else(|| {
+                let label = text(f, "label");
+                let value = text(f, "value");
+                (!value.is_empty()).then(|| {
+                    if label.is_empty() {
+                        value.to_owned()
+                    } else {
+                        format!("{label}: {value}")
+                    }
+                })
+            })
+        }));
+    } else {
+        lines.push(generic);
+    }
+    for line in lines {
+        for piece in word_wrap(&line, cols.saturating_sub(4)) {
+            let mut row = Row::band(cols, style);
+            row.push(0, "│", rail);
+            if let Some((label, body)) = piece
+                .split_once(':')
+                .filter(|(label, _)| label.chars().all(|c| c.is_ascii_uppercase() || c == ' '))
+            {
+                let at = row.push(2, format!("{label}:"), bold(style));
+                row.push(at, body, style);
+            } else {
+                row.push(2, piece, style);
+            }
+            rows.push(row);
+        }
+    }
+    let mut bottom = Row::band(cols, style);
+    bottom.push(0, "│", rail);
+    rows.push(bottom);
+}
+
+fn assistant_body(
+    rows: &mut Vec<Row>,
+    bubble: &Bubble,
+    cols: usize,
+    folds: &Disclosure,
+    answer_band: bool,
+    cancelled: bool,
+) {
+    if bubble.show_iterations {
+        for (index, step) in bubble.iterations.iter().enumerate() {
+            iteration(rows, bubble, step, index, cols, folds);
+        }
+    }
+    let has_trace = rows.len() > 1;
+    if cancelled && bubble.text.trim().is_empty() {
+        if answer_band {
+            rows.push(Row::new());
+        }
+        let mut row = Row::new();
+        row.push(
+            0,
+            "Cancelled by user.",
+            Style {
+                italic: true,
+                ..ink(PAPER, "cancelled-fg")
+            },
+        );
+        rows.push(row);
+        return;
+    }
+    if !has_trace || (answer_band && rows.last().is_some_and(|r| r.fill.is_some())) {
+        rows.push(Row::new());
+    }
+    if has_trace {
+        // Lanterna changes only the background on an empty answer pad.
+        let inherited = rows
+            .last()
+            .and_then(|row| row.fill.map(|(_, _, s)| s.fg))
+            .unwrap_or(CODE.fg);
+        rows.push(Row::band(cols, ink(vis_tui_text::ANSWER, inherited)));
+    }
+    if !bubble.text.trim().is_empty() {
+        rows.extend(prose::rows(&bubble.text, cols, 0, LayoutKind::Answer));
+    }
+    if has_trace && !bubble.text.trim().is_empty() {
+        rows.push(Row::band(cols, vis_tui_text::ANSWER));
+    }
+}
+
+fn iteration(
+    rows: &mut Vec<Row>,
+    bubble: &Bubble,
+    step: &Value,
+    index: usize,
+    cols: usize,
+    folds: &Disclosure,
+) {
+    let forms = list(step, "forms");
+    let prose_text = text(step, "assistant_prose");
+    if !prose_text.trim().is_empty() {
+        rows.extend(prose::rows(prose_text, cols, 0, LayoutKind::Answer));
+    }
+    let thinking = if bubble.show_thinking {
+        text(step, "thinking")
+    } else {
+        ""
+    };
+    if forms.is_empty() && thinking.is_empty() && list(step, "errors").is_empty() {
+        return;
+    }
+    let id = format!("{}:{}:digest", bubble.id, index + 1);
+    let open = folds.open(&id, false);
+    let receipts: Vec<_> = forms
+        .iter()
+        .flat_map(|f| list(&f["activity"], "rows"))
+        .cloned()
+        .collect();
+    let mut states = activity::counts(&receipts);
+    states[1] += list(step, "errors").len();
+    for f in forms {
+        if (!f["error"].is_null() || f["is_success"].as_bool() == Some(false))
+            && !list(&f["activity"], "rows")
+                .iter()
+                .any(|a| matches!(text(a, "state"), "failed" | "cancelled"))
+        {
+            states[1] += 1;
+        }
+        if f["is_running"].as_bool() == Some(true)
+            && !list(&f["activity"], "rows")
+                .iter()
+                .any(|a| text(a, "state") == "running")
+        {
+            states[0] += 1;
+        }
+    }
+    let mut parts = activity::cost(&receipts);
+    parts.extend(activity::summary(states));
+    let caption = if parts.is_empty() {
+        if forms.is_empty() {
+            "THINKING".into()
+        } else {
+            "RAW EXECUTION".into()
+        }
+    } else {
+        parts.join(" · ")
+    };
+    let stamp = forms
+        .iter()
+        .filter_map(|f| f["duration_ms"].as_u64())
+        .fold(0, u64::saturating_add);
+    let tail = if stamp > 0 {
+        duration(stamp)
+    } else {
+        String::new()
+    };
+    let style = ink(
+        PAPER,
+        if states[1] > 0 || states[2] > 0 {
+            "status-bad"
+        } else if states[0] > 0 {
+            "warning-fg"
+        } else {
+            "text-fg"
+        },
+    );
+    rows.push(Row::new());
+    let mut digest = Row::band(cols, style);
+    activity::suffix(
+        &mut digest,
+        0,
+        &format!("{} {caption}", if open { "▾" } else { "▸" }),
+        &tail,
+        cols,
+        bold(style),
+    );
+    digest.hit(0, cols, Target::Toggle(id.clone()));
+    rows.push(digest);
+    if !open {
+        return;
+    }
+    if !thinking.is_empty() {
+        rows.extend(prose::rows(thinking, cols, 2, LayoutKind::Thinking));
+    }
+    if !forms.is_empty() {
+        rows.push(Row::new());
+    }
+    if forms.len() > 1 && receipts.is_empty() && forms.iter().all(|f| f["error"].is_null()) {
+        let code = forms
+            .iter()
+            .map(source)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let stdout = forms
+            .iter()
+            .map(|f| text(f, "stdout").trim_end())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let combined = serde_json::json!({"code":code,"stdout":stdout,"duration_ms":stamp,"display_language":language(&forms[0])});
+        form_rows(
+            rows,
+            &combined,
+            cols,
+            folds,
+            &format!("{}:{}:1", bubble.id, index + 1),
+        );
+    } else {
+        for (number, form) in forms.iter().enumerate() {
+            let node = format!("{}:{}:{}", bubble.id, index + 1, number + 1);
+            form_rows(rows, form, cols, folds, &node);
+        }
+    }
+}
+
+fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure, node: &str) {
+    if form["silent"].as_bool() == Some(true) {
+        return;
+    }
+    let source = source(form);
+    let code_id = format!("{node}:code");
+    let expanded = folds.open(&code_id, false);
+    if let Some(comment) = nonblank(text(form, "comment")) {
+        rows.extend(prose::rows(comment, cols, 2, LayoutKind::Thinking));
+    }
+    if !source.is_empty() {
+        let code = prose::code_rows(source, language(form), cols.saturating_sub(9));
+        let header = if expanded {
+            "CODE ▾".to_owned()
+        } else {
+            format!("CODE  +{} more ▸", code.len())
+        };
+        let copy = cols >= 25;
+        let mut tail = form["duration_ms"]
+            .as_u64()
+            .map(duration)
+            .unwrap_or_default();
+        if copy {
+            if !tail.is_empty() {
+                tail.push_str("  ");
+            }
+            tail.push_str(" COPY ");
+        }
+        rows.push(Row::band(cols, CODE));
+        let mut row = Row::band(cols, CODE);
+        activity::suffix(&mut row, 2, &header, &tail, cols, CODE);
+        prose::labelled(&mut row, 2, "CODE", CODE, cols.saturating_sub(2));
+        row.hit(
+            2,
+            cols.saturating_sub(if copy { 10 } else { 2 }),
+            Target::Toggle(code_id),
+        );
+        if copy {
+            row.push(cols - 8, " COPY ", BUTTON);
+            row.hit(cols - 8, 6, Target::Copy(source.to_owned()));
+        }
+        rows.push(row);
+        rows.push(Row::band(cols, CODE));
+        if expanded {
+            let location = &form["error"]["block"];
+            let row = location["row"].as_u64().unwrap_or_default() as usize;
+            let col = location["col"].as_u64().unwrap_or_default() as usize;
+            for (i, line) in code.iter().enumerate() {
+                rows.push(prose::code_line(cols, line, 2));
+                if i + 1 == row && col > 0 {
+                    let mut caret = Row::band(cols, CODE);
+                    caret.push(
+                        col.saturating_add(1).min(cols.saturating_sub(4)),
+                        "^---",
+                        CODE,
+                    );
+                    rows.push(caret);
+                }
+            }
+            rows.push(Row::band(cols, CODE));
+        }
+    }
+    activity::band(rows, &form["activity"], cols, folds, node);
+    if !form["error"].is_null() {
+        let style = Style::new("code-error-result-fg", "code-err-bg");
+        result_band(
+            rows,
+            &error_message(&form["error"]),
+            cols,
+            folds,
+            node,
+            "FAILED",
+            style,
+            2,
+            true,
+        );
+    }
+    let stdout = text(form, "stdout").trim_end();
+    if !stdout.is_empty() && list(&form["activity"], "rows").is_empty() {
+        result_band(rows, stdout, cols, folds, node, "RESULT", CODE, 4, false);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn result_band(
+    rows: &mut Vec<Row>,
+    body: &str,
+    cols: usize,
+    folds: &Disclosure,
+    node: &str,
+    label: &str,
+    style: Style,
+    inset: usize,
+    error: bool,
+) {
+    let key = format!("{node}:{}", if error { "failed" } else { "result" });
+    let lines = prose::code_rows(body, "", cols.saturating_sub(inset + 2));
+    let open = folds.open(&key, false);
+    let fill = ink(style, CODE.fg);
+    if error
+        || rows
+            .last()
+            .is_none_or(|row| row.fill != Some((0, cols, fill)) || !row.runs.is_empty())
+    {
+        rows.push(Row::band(cols, fill));
+    }
+    let mut row = Row::band(cols, style);
+    let at = row.push(2, label, bold(style));
+    row.push(at, if open { " ▾" } else { " ▸" }, style);
+    row.hit(2, cols.saturating_sub(4), Target::Toggle(key));
+    rows.push(row);
+    rows.push(Row::band(cols, fill));
+    if open {
+        for line in lines {
+            let mut row = Row::band(cols, style);
+            let mut at = inset;
+            for run in vis_tui_text::ansi::styled_runs(&line, style, CODE) {
+                at = row.push(at, run.text, run.style);
+            }
+            rows.push(row);
+        }
+        rows.push(Row::band(cols, style));
+    }
+}

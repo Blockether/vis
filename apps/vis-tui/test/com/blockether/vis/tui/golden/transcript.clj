@@ -1,0 +1,134 @@
+(ns com.blockether.vis.tui.golden.transcript
+  "Export transcript bubble grids with their wire inputs."
+  (:require [charred.api :as json]
+            [clojure.java.io :as io]
+            [com.blockether.vis.tui.block-fixtures-test :as blocks]
+            [com.blockether.vis.tui.council-transcript-test :as council]
+            [com.blockether.vis.tui.golden.gallery :as gallery]
+            [com.blockether.vis.tui.golden.grid :as grid]
+            [com.blockether.vis.tui.interactions :as interactions]
+            [com.blockether.vis.tui.render :as render]
+            [com.blockether.vis.tui.shared-theme :as shared-theme]
+            [com.blockether.vis.tui.theme :as theme]
+            [com.blockether.vis.tui.virtual :as virtual])
+  (:import [com.googlecode.lanterna.graphics TextGraphics]))
+
+(defn- cases
+  []
+  (concat (for [[id entry]
+                [["git" #'blocks/git-fence-entry] ["value" #'blocks/plain-value-entry]
+                 ["value-error" #'blocks/value-error-entry] ["cancelled" #'blocks/cancelled-entry]
+                 ["timeout" #'blocks/timeout-entry] ["merged" #'blocks/merged-fences-entry]]]
+            {:id (str "block-" id) :role :assistant :text "" :iterations [(entry)] :open true})
+          [{:id "council-closed"
+            :role :user
+            :text council/request-text
+            :request-kind :council
+            :council council/council-entry}
+           {:id "council-open"
+            :role :user
+            :text council/request-text
+            :request-kind :council
+            :council council/council-entry
+            :open true}
+           {:id "code-python"
+            :role :assistant
+            :text (str "```python\nmessage = \"" (apply str (repeat 60 "ab")) "\"\n```")}
+           {:id "code-plain"
+            :role :assistant
+            :text (str "```\njavascript:(function(){" (apply str (repeat 100 "ab")) "})();\n```")}
+           {:id "code-ansi"
+            :role :assistant
+            :text (str "```clojure\n\u001b[32m" (apply str (repeat 100 "ab")) "\u001b[0m\n```")}]
+          (map-indexed (fn [i data]
+                         {:id (str "link-" i) :role :user :text (get data "text")})
+                       (get (json/read-json (slurp (io/resource
+                                                     "vis-contract/fixtures/message-links.json")))
+                            "cases"))))
+
+(defn- paint
+  [{:keys [iterations text open] :as message} width opts]
+  (let [scope
+        {:session-id "golden"
+         :session-turn-id (:id message)
+         :detail-expansions (when open {:vis.channel-tui/expand-all-details? true})}
+
+        settings
+        {:show-thinking false :show-iterations true}
+
+        rendered
+        (if iterations
+          (let [{:keys [lines line-meta]} (render/format-answer-with-thinking-data* text
+                                                                                    iterations
+                                                                                    width
+                                                                                    settings
+                                                                                    nil
+                                                                                    false
+                                                                                    scope)]
+            (assoc message
+              :prewrapped-lines lines
+              :line-meta line-meta))
+          (virtual/project-message message width settings scope))
+
+        rows
+        35]
+
+    (.beginFrame interactions/hit-map)
+    (try (last (:frames (grid/capture!
+                          {:cols (+ width 4)
+                           :rows rows
+                           :paint!
+                           (fn [{:keys [^TextGraphics g]}]
+                             (doto g
+                               (.setBackgroundColor theme/terminal-bg)
+                               (.setForegroundColor theme/text-fg)
+                               (.fill \space))
+                             (render/draw-chat-bubble! g rendered 2 1 width {:viewport-h rows}))}
+                          opts)))
+         (finally (.reset interactions/hit-map)))))
+
+(defn export!
+  "Write the transcript grids and return their count."
+  [out-dir]
+  (let [previous
+        @theme/active-theme-id
+
+        cases
+        (vec (cases))
+
+        ids
+        (sort (keys shared-theme/built-in-themes))
+
+        widths
+        [36 96]]
+
+    (try (doseq [theme-id
+                 ids
+
+                 :let [colors
+                       (#'gallery/palette (theme/apply-theme! theme-id))]
+                 width
+                 widths
+
+                 {:keys [id] :as case}
+                 cases
+
+                 :let [name
+                       (str id "-" width)
+
+                       input
+                       (str "golden/transcript/inputs/" name ".json")
+
+                       opts
+                       {:id (str theme-id "/" name)
+                        :theme theme-id
+                        :source {:renderer "com.blockether.vis.tui.render/draw-chat-bubble!"
+                                 :input input}
+                        :palette colors}]]
+
+           (#'gallery/write-input!
+            (io/file out-dir "inputs" (str name ".json"))
+            (assoc case :width width))
+           (grid/write-grid! (io/file out-dir theme-id (str name ".json")) (paint case width opts)))
+         (* (count ids) (count widths) (count cases))
+         (finally (theme/apply-theme! previous)))))

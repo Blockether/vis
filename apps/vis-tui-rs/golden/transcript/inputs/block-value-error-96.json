@@ -1,0 +1,33 @@
+{
+  "id": "block-value-error",
+  "iterations": [
+    {
+      "forms": [
+        {
+          "code": "(/ 1 0)",
+          "duration_ms": 1,
+          "error":
+          {
+            "block":
+            {
+              "col": 1,
+              "row": 1,
+              "source": "(/ 1 0)"
+            },
+            "message": "Divide by zero",
+            "trace": "java.lang.ArithmeticException: Divide by zero"
+          },
+          "is_success": false,
+          "render_segments": null,
+          "result_kind": "error",
+          "scope": "t1/i1/f1",
+          "src": "(/ 1 0)",
+          "stdout": null
+        }],
+      "position": 0
+    }],
+  "open": true,
+  "role": "assistant",
+  "text": "",
+  "width": 96
+}

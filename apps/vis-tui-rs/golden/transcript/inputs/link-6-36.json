@@ -1,0 +1,6 @@
+{
+  "id": "link-6",
+  "role": "user",
+  "text": "Check http://localhost:8080/health",
+  "width": 36
+}
