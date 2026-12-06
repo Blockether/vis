@@ -2,18 +2,22 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -eq 0 ]]; then set -- groups fork team transfer; fi
+if [[ $# -eq 0 ]]; then set -- groups fork team transfer move; fi
 mkdir -p target
 out=$(mktemp -d "target/keys-shared.XXXXXX")
 printf 'Captures: %s\n' "$out"
 tuidiff=${TUIDIFF_BIN:-$PWD/target/debug/tuidiff}
 for scene in "$@"; do
   mode=session
+  candidate_world=
   workspace=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
   case "$scene" in
     groups) world=e2e/worlds/palette-groups.json ;;
     fork) world=e2e/worlds/palette-saved-fork.json ;;
     team) mode=team-dock; world=e2e/worlds/team-dock.json ;;
+    move) world=e2e/worlds/keys-shared-move.json
+      candidate_world=e2e/worlds/keys-shared-move-rust.json
+      workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
     transfer) world=e2e/worlds/keys-shared-transfer.json
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
     *) printf 'Unknown shared chord scene: %s\n' "$scene" >&2; exit 2 ;;
@@ -37,7 +41,8 @@ for scene in "$@"; do
       mv -- "$exported" "$out/$scene-$theme-candidate.vissnap"
     else
       TUIDIFF_WORKSPACE="$workspace" ./e2e/reference.sh "$mode" "$theme" "$out/$scene-$theme-reference"
-      TUIDIFF_WORKSPACE="$workspace" ./e2e/candidate.sh "$mode" "$theme" "$out/$scene-$theme-candidate"
+      TUIDIFF_WORLD="${candidate_world:-$world}" TUIDIFF_WORKSPACE="$workspace" \
+        ./e2e/candidate.sh "$mode" "$theme" "$out/$scene-$theme-candidate"
     fi
     "$tuidiff" compare "$out/$scene-$theme-reference" "$out/$scene-$theme-candidate"
   done

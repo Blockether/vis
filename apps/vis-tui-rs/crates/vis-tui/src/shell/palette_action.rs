@@ -420,6 +420,17 @@ impl Runtime {
                     "Unarchived session"
                 })
             }
+            AssignGroup { id, group } => {
+                metadata.push(Message::Session {
+                    id: id.clone(),
+                    action: SessionMsg::Metadata(value.clone()),
+                });
+                Some(if group.is_some() {
+                    "Moved session to group"
+                } else {
+                    "Removed session from group"
+                })
+            }
             DeleteSession { .. } => Some("Deleted session"),
             ForkSession { through, .. } => Some(if through.is_some() {
                 "Forked session at turn"

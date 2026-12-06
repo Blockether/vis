@@ -559,6 +559,24 @@ pub fn assign_group(target: Target, groups: &[Value]) -> Option<Request> {
     }))
 }
 
+/// Move the active session from its chord. The rail has its own layout.
+pub fn move_session(project: String, id: String, groups: &[Value]) -> Request {
+    let target = Target::Session {
+        project,
+        group: None,
+        id,
+    };
+    let mut request = assign_group(target, groups).expect("session target");
+    request.modal.title = "Move session to group…".into();
+    if let crate::dialogs::Dialog::Picker(picker) = &mut request.modal.dialog {
+        picker.options.filter = true;
+        picker.options.content_height = true;
+        picker.options.placeholder = Some("Type to filter groups…".into());
+        picker.options.enter_label = Some("move".into());
+    }
+    request
+}
+
 fn group_color(project: String, root: String, name: String, sessions: Vec<String>) -> Request {
     Request {
         intent: Intent::GroupColor {

@@ -54,7 +54,7 @@ four states of the disclosure labels.
 | `C-x s a` | `archive-session` | `keymap.json:109` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s f` | `fork-session` | `keymap.json:116` | DONE: `keys-shared-fork/saved-fork` opens the saved fork with the gateway response in both themes |
 | `C-x s t` | `fork-at-turn` | `keymap.json:124` | DONE: `keys-shared-transfer/fork-turn-picker` and `fork-turn-saved` compare selection and the opened copy in both themes |
-| `C-x s m` | `session-group` | `keymap.json:132` | PARTIAL: fetches groups for the current project and opens a single-session move picker; commit proof is open |
+| `C-x s m` | `session-group` | `keymap.json:132` | DONE: `keys-shared-move` compares the group list, filter and saved remove and move effects in both themes |
 | `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: `keys-shared-files/metrics` matches the empty metrics dialog in both themes; measured rows still need a replay |
 | `C-x s e` | `export-session` | `keymap.json:147` | DONE: `keys-shared-transfer/export-format` and `export-saved` compare the picker and saved result in both themes; the runner compares snapshot bytes |
 | `C-x s i` | `import-session` | `keymap.json:155` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; check a saved import from the chord |
