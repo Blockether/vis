@@ -29,6 +29,11 @@ for theme in dark light; do
     TUIDIFF_WORLD="$out/world.json" TUIDIFF_COLS=120 TUIDIFF_ROWS=40 \
       TUIDIFF_SCENARIO="$PWD/e2e/scenarios/keys-mouse-activity-retry.tuid" \
       "e2e/$client.sh" session "$theme" "$out/$theme-$client"
+    if grep -Fq 'search every operation' "$out/$theme-$client/activity-retry.txt" \
+      "$out/$theme-$client/activity-recovered.txt"; then
+      printf 'Unexpected Activity search footer in %s (%s).\n' "$client" "$theme" >&2
+      exit 1
+    fi
   done
   "$tuidiff" compare "$out/$theme-reference" "$out/$theme-candidate"
 done
