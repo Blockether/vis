@@ -6,10 +6,13 @@ mkdir -p target
 out=$(mktemp -d "target/keys-slash-focus.XXXXXX")
 printf 'Captures: %s\n' "$out"
 tuidiff=${TUIDIFF_BIN:-$PWD/target/debug/tuidiff}
-export TUIDIFF_SCENARIO=e2e/scenarios/keys-slash-focus.tuid
-for theme in dark light; do
-  for client in reference candidate; do
-    "./e2e/$client.sh" session "$theme" "$out/$theme-$client"
+for scene in keys-slash-focus keys-slash-multiple; do
+  export TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid"
+  for theme in dark light; do
+    prefix="$out/$scene-$theme"
+    for client in reference candidate; do
+      "./e2e/$client.sh" session "$theme" "$prefix-$client"
+    done
+    "$tuidiff" compare "$prefix-reference" "$prefix-candidate"
   done
-  "$tuidiff" compare "$out/$theme-reference" "$out/$theme-candidate"
 done
