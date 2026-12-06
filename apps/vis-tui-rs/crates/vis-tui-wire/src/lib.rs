@@ -5,6 +5,7 @@ pub mod composer;
 pub mod events;
 pub mod navigator;
 mod session_state;
+pub mod settings;
 pub mod target;
 
 pub mod model {
