@@ -286,10 +286,10 @@ mod tests {
                 metrics: Default::default(),
             },
         );
-        runtime.global_app_input(Event::Key(KeyEvent::new(
-            KeyCode::Enter,
-            KeyModifiers::NONE,
-        )));
+        runtime.global_app_input(
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            1,
+        );
         assert_eq!(
             runtime.dialogs.top().unwrap().id,
             crate::shell::app_field::ID
