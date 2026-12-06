@@ -80,6 +80,7 @@ pub struct Runtime {
     pub native_images: bool,
     pub gallery: Option<media::gallery::Gallery>,
     pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
+    pub(super) file_picker_pending: Option<String>,
     pub show_details: bool,
     pub(super) automation: super::automations::State,
     pub(super) now_ms: u64,
@@ -225,6 +226,7 @@ impl Runtime {
         if self.dialogs.top().is_none_or(|modal| modal.id == "help")
             && !self.palette.waiting()
             && !self.automation.waiting()
+            && self.file_picker_pending != self.local_command_session
             && let Some(id) = self.local_command_session.take()
         {
             self.prompt.clear_local_command(&id);

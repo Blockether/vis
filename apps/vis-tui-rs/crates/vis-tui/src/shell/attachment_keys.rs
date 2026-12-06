@@ -96,10 +96,14 @@ fn row(item: PickerItem) -> Item {
 }
 
 impl Runtime {
-    pub(super) fn pick_files(&self, session: Option<&SessionState>) -> Input {
+    pub(super) fn pick_files(&mut self, session: Option<&SessionState>) -> Input {
         let Some(session) = session else {
             return Input::default();
         };
+        if self.file_picker_pending.as_deref() == Some(&session.id) {
+            return Input::default();
+        }
+        self.file_picker_pending = Some(session.id.clone());
         let root = self
             .navigator
             .projects
@@ -126,6 +130,10 @@ impl Runtime {
         sid: &str,
         result: Option<FilePicker>,
     ) -> Input {
+        if self.file_picker_pending.as_deref() != Some(sid) {
+            return Input::default();
+        }
+        self.file_picker_pending = None;
         if self.dialogs.is_active() || app.active_session().is_none_or(|session| session.id != sid)
         {
             return Input::default();
