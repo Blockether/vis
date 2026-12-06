@@ -30,7 +30,7 @@ use ratatui::{
     style::Modifier,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use vis_tui_theme::Palette;
 use vis_tui_wire::model::Session;
 
@@ -194,7 +194,7 @@ pub enum FindAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Toggle(String),
-    Copy(String),
+    Copy(Arc<str>),
     CopyActivity(String),
     Link {
         url: String,
@@ -754,6 +754,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         }
         TranscriptMsg::Activate(target) => match target {
             Target::Toggle(key) => {
+                state.scroll.park(bottom);
                 let value = !state.folds.open(&key, false);
                 state.folds.set(key, value);
                 state.layout(None, true);

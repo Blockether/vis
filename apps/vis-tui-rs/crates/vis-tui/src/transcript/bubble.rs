@@ -1,3 +1,4 @@
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use serde_json::Value;
 use vis_tui_text::{Style, ellipsize, width, word_wrap};
 
@@ -182,12 +183,17 @@ fn user_body(
     } else if bubble.request_kind == "council" {
         council_body(bubble, cols, folds)
     } else {
-        prose::rows(&bubble.text, cols, 2, LayoutKind::User)
+        user_pastes(bubble, cols, folds)
+            .unwrap_or_else(|| prose::rows(&bubble.text, cols, 2, LayoutKind::User))
     };
     let surface = Style::new("user-bubble-fg", "user-bubble-bg");
     let fill = (body
         .iter()
-        .map(|r| width(&r.text()))
+        .map(|r| {
+            // The monochrome code gutter is paint, not part of the bubble's width.
+            let gutter = r.fill.is_some_and(|(x, _, style)| x == 1 && style == CODE);
+            width(&r.text()).saturating_sub(2 * usize::from(gutter))
+        })
         .max()
         .unwrap_or_default()
         + 3)
@@ -215,6 +221,89 @@ fn user_body(
     rows.extend(body);
     pad.hits.clear();
     rows.push(pad);
+}
+
+/// Render top-level paste fences as disclosures, keeping other Markdown intact.
+fn user_pastes(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Option<Vec<Row>> {
+    if !bubble.text.contains("vis-paste") {
+        return None;
+    }
+    let room = cols.saturating_sub(4).max(1);
+    let prose = |text| prose::rows(text, cols, 2, LayoutKind::User);
+    let mut rows = Vec::new();
+    let mut events = Parser::new(&bubble.text).into_offset_iter();
+    let mut start = 0;
+    let mut depth = 0;
+    let mut count = 0;
+    let gap = || Row::band(cols, Style::new("answer-fg", "user-bubble-bg"));
+    while let Some((event, range)) = events.next() {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
+                if depth == 0 && info.as_ref() == "vis-paste" => {}
+            Event::Start(_) => {
+                depth += 1;
+                continue;
+            }
+            Event::End(_) => {
+                depth -= 1;
+                continue;
+            }
+            _ => continue,
+        }
+        let plain = prose(&bubble.text[start..range.start]);
+        if !plain.is_empty() {
+            if !rows.is_empty() {
+                rows.push(gap());
+            }
+            rows.extend(plain);
+            rows.push(gap());
+        }
+        let mut block = String::new();
+        for (event, range) in events.by_ref() {
+            if event == Event::End(TagEnd::CodeBlock) {
+                start = range.end;
+                break;
+            }
+            if let Event::Text(text) = event {
+                block.push_str(&text);
+            }
+        }
+        count += 1;
+        let (summary, payload) = block.split_once('\n').unwrap_or((&block, ""));
+        let key = format!("{}:paste:{count}", bubble.id);
+        let open = folds.open(&key, false);
+        let chevron = if open { "▾" } else { "▸" };
+        let style = Style::new("md-summary-fg", "md-summary-bg");
+        for line in word_wrap(&format!("{chevron} {}", summary.trim()), room) {
+            let mut row = Row::band(cols, style);
+            row.push(2, line, bold(style));
+            row.hit(1, room, Target::Toggle(key.clone()));
+            rows.push(row);
+        }
+        if open {
+            let copy: std::sync::Arc<str> = payload.into();
+            let code = |line: &str| {
+                let mut row = prose::code_line(cols, line, 4);
+                row.fill = Some((1, cols.saturating_sub(1), CODE));
+                row.hit(1, room, Target::Copy(copy.clone()));
+                row
+            };
+            rows.extend([gap(), code("")]);
+            for line in prose::code_rows(payload, "text", room.saturating_sub(2)) {
+                rows.push(code(&line));
+            }
+            rows.extend([code(""), gap()]);
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let tail = prose(&bubble.text[start..]);
+    if !tail.is_empty() {
+        rows.push(gap());
+        rows.extend(tail);
+    }
+    Some(rows)
 }
 
 fn error_card(rows: &mut Vec<Row>, markdown: &str, cols: usize) {
@@ -640,7 +729,7 @@ fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure,
         );
         if copy {
             row.push(cols - 8, " COPY ", BUTTON);
-            row.hit(cols - 8, 6, Target::Copy(source.to_owned()));
+            row.hit(cols - 8, 6, Target::Copy(source.into()));
         }
         rows.push(row);
         rows.push(Row::band(cols, CODE));
