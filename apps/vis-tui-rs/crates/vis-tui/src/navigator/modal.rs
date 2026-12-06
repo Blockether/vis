@@ -462,7 +462,7 @@ pub fn search_project(projects: &[Value]) -> Request {
         .chain(
             projects
                 .iter()
-                .map(|project| item(text(project, "id"), super::project_label(project))),
+                .map(|project| item(text(project, "id"), text(project, "name"))),
         )
         .collect();
     Request {
@@ -471,7 +471,7 @@ pub fn search_project(projects: &[Value]) -> Request {
             "navigator/scope-project",
             "Search project",
             items,
-            content("select"),
+            PickerOptions::default(),
         ),
     }
 }
@@ -479,7 +479,11 @@ pub fn search_project(projects: &[Value]) -> Request {
 pub fn search_groups(groups: &[Value], selected: &BTreeSet<String>) -> Request {
     let items = groups
         .iter()
-        .map(|group| item(text(group, "id"), text(group, "name")))
+        .map(|group| {
+            let id = text(group, "id");
+            let short: String = id.chars().take(8).collect();
+            item(id, format!("{} · {short}", text(group, "name")))
+        })
         .collect();
     let options = PickerOptions {
         mode: PickMode::Check,
@@ -488,7 +492,12 @@ pub fn search_groups(groups: &[Value], selected: &BTreeSet<String>) -> Request {
     };
     Request {
         intent: Intent::SearchGroups,
-        modal: picker("navigator/scope-groups", "Search groups", items, options),
+        modal: picker(
+            "navigator/scope-groups",
+            "Search groups (any selected; empty means all)",
+            items,
+            options,
+        ),
     }
 }
 

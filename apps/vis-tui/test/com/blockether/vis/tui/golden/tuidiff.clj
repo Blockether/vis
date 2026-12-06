@@ -75,6 +75,16 @@
       (db/db-set-session-project! store sid (:id project)))
     project))
 
+(defn- seed-search-scopes!
+  [root]
+  (let [project (seed! root)
+        store (loop/db-info)
+        first-group (db/db-create-session-group! store (:id project) {:name "Analysis"})]
+    (db/db-create-session-group! store (:id project) {:name "Review"})
+    (db/db-set-session-group! store audit-session-id (:id first-group))
+    (db/db-create-project! store {:name "Second project"
+                                  :workspace-root (.getCanonicalPath (io/file root "other"))})))
+
 (defn- seed-key-rules!
   [root]
   (seed! root)
@@ -103,10 +113,13 @@
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
 
+    "search-scopes"
+    (seed-search-scopes! (.getCanonicalPath (io/file root)))
+
     "key-rules"
     (seed-key-rules! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty, sessions or key-rules" {})))
+    (throw (ex-info "Use empty, sessions, search-scopes or key-rules" {})))
   (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
     (println (str "Gateway ready at http://" host ":" port))
     (flush)

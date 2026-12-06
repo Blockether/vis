@@ -416,7 +416,7 @@ impl BrowserState {
         let mut groups: Vec<_> = self
             .groups
             .values()
-            .filter(|g| pid.is_none_or(|p| p == text(g, "project_id")))
+            .filter(|g| pid.is_some_and(|p| p == text(g, "project_id")))
             .collect();
         groups.sort_by_key(|r| (text(r, "name"), text(r, "id")));
         groups

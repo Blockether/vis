@@ -252,7 +252,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     message => message,
                 },
                 event = input.next() => match event?.map(|event| match event {
-                    terminal::InputEvent::Terminal(event) => terminal::InputEvent::Terminal(terminal::normalize_abort(event)),
+                    terminal::InputEvent::Terminal(event)
+                        if !runtime.dialogs.top().is_some_and(|modal| modal.id == vis_tui::navigator::modal::BROWSER_ID) =>
+                        terminal::InputEvent::Terminal(terminal::normalize_abort(event)),
                     event => event,
                 }) {
                     None => break Ok(0),
