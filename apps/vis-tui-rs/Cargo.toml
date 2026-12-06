@@ -24,6 +24,7 @@ serde_json = "1.0.154"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 unicode-width = "0.2.3"
 unicode-segmentation = "1.13.3"
+regex = "1.13.2"
 ratatui-image = "12.0.0"
 arboard = "3.7.0"
 anyhow = "1.0.105"
@@ -38,7 +39,9 @@ tiny_http = "0.12.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 ab_glyph = "0.2.32"
 similar = "3.2.1"
-time = "0.3.55"
+time = { version = "0.3.55", features = ["parsing", "formatting", "macros"] }
+base64 = "0.23.1"
+sha2 = "0.11.0"
 
 vis-tui-grid = { path = "crates/vis-tui-grid" }
 vis-tui-theme = { path = "crates/vis-tui-theme" }
