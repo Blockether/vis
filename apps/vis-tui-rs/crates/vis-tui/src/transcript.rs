@@ -386,6 +386,30 @@ impl TranscriptState {
             col: usize::from(pos.x.saturating_sub(area.x)).saturating_sub(1),
         }
     }
+    /// Copy source text, not the terminal's wrapping or padding.
+    pub fn copy_plain_bubble(&self, point: Point) -> Option<String> {
+        let (index, _) = self.lines.bubble_at(point.row)?;
+        let bubble = self.messages.get(index)?;
+        // The last row is the separator, not part of the bubble.
+        if self.lines.get(point.row + 1).is_none()
+            || self.lines.start(index + 1) == Some(point.row + 1)
+            || self.lines.get(point.row).is_none()
+            || point.col >= self.cols.saturating_sub(4)
+        {
+            return None;
+        }
+        if !bubble.iterations.is_empty() {
+            // Trace export needs expanded disclosures rather than visible rows.
+            return None;
+        }
+        let source = if bubble.role == Role::User {
+            bubble.council["content"].as_str().unwrap_or(&bubble.text)
+        } else {
+            &bubble.text
+        };
+        (!source.trim().is_empty()).then(|| clean_copied_text(source))
+    }
+
     fn select_line(&mut self, point: Point) {
         let Some(hit) = self.lines.get(point.row) else {
             return;
@@ -437,6 +461,10 @@ impl TranscriptState {
 
     fn selection_range(&self, row: usize, columns: usize) -> Option<std::ops::Range<usize>> {
         let mut range = self.selection?.range(row, columns)?;
+        let (left, width) = self.lines.get(row)?.selection;
+        let left = usize::from(left);
+        range.start = range.start.max(left);
+        range.end = range.end.min(left + usize::from(width));
         if let Some(cols) = &self.line_selection {
             range.start = range.start.max(cols.start);
             range.end = range.end.min(cols.end);

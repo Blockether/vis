@@ -16,7 +16,9 @@ mod surfaces;
 pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -45,6 +47,26 @@ pub struct ShellState {
     pub session_picker: bool,
     pub frame: FrameMeta,
     pub drag_origin: Option<Slot>,
+    pub pointer_press: Option<PointerPress>,
+}
+
+#[derive(Debug)]
+pub enum PointerPress {
+    Activated,
+    TranscriptControl(MouseEvent, Action),
+}
+
+fn on_transcript_release(action: &Action) -> bool {
+    use crate::transcript::Target;
+    matches!(
+        action,
+        Action::Transcript(
+            Target::Toggle(_)
+                | Target::Copy(_)
+                | Target::CopyActivity(_)
+                | Target::ActivityPage { .. }
+        )
+    )
 }
 
 #[derive(Debug, Default)]
@@ -90,6 +112,7 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
             }
             if frame.overlay_active {
                 state.drag_origin = None;
+                state.pointer_press = None;
             }
             state.frame = frame;
             Vec::new()
@@ -98,44 +121,84 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
         ShellMsg::Input(Event::FocusLost) => {
             state.pointer = None;
             state.drag_origin = None;
+            state.pointer_press = None;
             vec![Effect::Repaint]
         }
         ShellMsg::Input(Event::Key(key)) => route_key(state, key),
         ShellMsg::Input(Event::Mouse(mouse)) if state.frame.overlay_active => {
-            state.pointer = Some(Position::new(mouse.column, mouse.row));
+            if mouse.kind == MouseEventKind::Moved {
+                state.pointer = Some(Position::new(mouse.column, mouse.row));
+            }
             vec![Effect::Input(Slot::Overlay, Event::Mouse(mouse))]
         }
         ShellMsg::Input(Event::Mouse(mouse)) => {
             let pos = Position::new(mouse.column, mouse.row);
-            let old = state.pointer;
-            state.pointer = Some(pos);
             let slot = state.frame.layout.at(pos).unwrap_or(Slot::Transcript);
             let mut effects = Vec::new();
-            if old != state.pointer
-                && (old.and_then(|p| state.frame.hits.hit(p)) != state.frame.hits.hit(pos))
-            {
-                effects.push(Effect::Repaint);
+            if mouse.kind == MouseEventKind::Moved {
+                let old = state.pointer.replace(pos);
+                if old.and_then(|p| state.frame.hits.hit(p)) != state.frame.hits.hit(pos) {
+                    effects.push(Effect::Repaint);
+                }
             }
-            let left = crossterm::event::MouseButton::Left;
-            if mouse.kind == MouseEventKind::Up(left)
-                && let Some(origin) = state.drag_origin.take()
-            {
-                effects.push(Effect::Input(origin, Event::Mouse(mouse)));
-                return effects;
+            let left = MouseButton::Left;
+            if mouse.kind == MouseEventKind::Up(left) {
+                if let Some(origin) = state.drag_origin.take() {
+                    effects.push(Effect::Input(origin, Event::Mouse(mouse)));
+                    return effects;
+                }
+                match state.pointer_press.take() {
+                    Some(PointerPress::Activated) => return effects,
+                    Some(PointerPress::TranscriptControl(down, action)) => {
+                        if (down.column, down.row) == (mouse.column, mouse.row) {
+                            effects.push(Effect::Activate(action));
+                        } else {
+                            // Some terminals report no intermediate drag event.
+                            effects.push(Effect::Input(Slot::Transcript, Event::Mouse(down)));
+                            effects.push(Effect::Input(Slot::Transcript, Event::Mouse(mouse)));
+                        }
+                        return effects;
+                    }
+                    None => {
+                        if let Some(region) = state.frame.hits.hit(pos) {
+                            if region.enabled {
+                                effects.push(Effect::Activate(region.action.clone()));
+                            }
+                            return effects;
+                        }
+                    }
+                }
             }
-            if mouse.kind == MouseEventKind::Drag(left)
-                && let Some(origin) = state.drag_origin
-            {
-                effects.push(Effect::Input(origin, Event::Mouse(mouse)));
-                return effects;
+            if mouse.kind == MouseEventKind::Drag(left) {
+                if let Some(PointerPress::TranscriptControl(down, _)) = &state.pointer_press {
+                    if (down.column, down.row) == (mouse.column, mouse.row) {
+                        return effects;
+                    }
+                    effects.push(Effect::Input(Slot::Transcript, Event::Mouse(*down)));
+                    state.drag_origin = Some(Slot::Transcript);
+                    state.pointer_press = None;
+                }
+                if let Some(origin) = state.drag_origin {
+                    effects.push(Effect::Input(origin, Event::Mouse(mouse)));
+                    return effects;
+                }
             }
             if matches!(mouse.kind, MouseEventKind::Down(_)) {
                 state.drag_origin = None;
+                state.pointer_press = None;
                 if let Some(region) = state.frame.hits.hit(pos) {
-                    if region.enabled
-                        && mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left)
-                    {
-                        effects.push(Effect::Activate(region.action.clone()));
+                    if mouse.kind == MouseEventKind::Down(left) {
+                        if !region.enabled {
+                            state.pointer_press = Some(PointerPress::Activated);
+                        } else if on_transcript_release(&region.action) {
+                            state.pointer_press = Some(PointerPress::TranscriptControl(
+                                mouse,
+                                region.action.clone(),
+                            ));
+                        } else {
+                            effects.push(Effect::Activate(region.action.clone()));
+                            state.pointer_press = Some(PointerPress::Activated);
+                        }
                     }
                     return effects;
                 }
@@ -514,7 +577,7 @@ mod tests {
             update(&mut state, ShellMsg::Input(click.clone())),
             [Effect::Input(Slot::Overlay, click)]
         );
-        assert_eq!(state.pointer, Some(Position::new(0, 0)));
+        assert_eq!(state.pointer, None);
         assert_eq!(state.focus, Focus::Chat);
         assert_eq!(
             update(&mut state, ShellMsg::Input(Event::Resize(120, 40))),

@@ -45,6 +45,8 @@ pub struct Runtime {
     pub help_prefix: bool,
     pub transcript: BTreeMap<String, TranscriptState>,
     scrollbar_grip: Option<u16>,
+    pub(super) transcript_wheel: WheelMomentum,
+    pub(super) live_wheel: WheelMomentum,
     selection_press: Option<(String, u16, Instant)>,
     selection_line: bool,
     pub team: AgentTeamState,
@@ -81,6 +83,40 @@ impl Input {
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
         self.repaint |= next.repaint;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct WheelMomentum(Option<(i32, Instant)>);
+
+impl WheelMomentum {
+    /// A short sign reversal is a trackpad tail, not a new gesture.
+    pub(super) fn step(&mut self, kind: MouseEventKind, now: Instant) -> Option<i32> {
+        let raw = match kind {
+            MouseEventKind::ScrollUp => -1,
+            MouseEventKind::ScrollDown => 1,
+            _ => return None,
+        };
+        let held = self.0.map_or(0, |(old, last)| {
+            let elapsed = now.duration_since(last).as_millis().min(150) as i32;
+            if elapsed == 150 {
+                0
+            } else {
+                // Match Math.round, including ties towards positive infinity.
+                let scaled = (old * (150 - elapsed) + 75).div_euclid(150);
+                if scaled == 0 { old.signum() } else { scaled }
+            }
+        });
+        let sum = held + raw;
+        let effective = if held == 0 || raw.signum() == held.signum() {
+            raw
+        } else if sum != 0 && sum.signum() != held.signum() {
+            sum
+        } else {
+            return None;
+        };
+        self.0 = Some((sum.clamp(-12, 12), now));
+        Some(effective)
     }
 }
 
@@ -490,7 +526,9 @@ impl Runtime {
         } else {
             self.scrollbar_grip = None;
         }
-        let area = content(area);
+        let track = area;
+        let area = content(track);
+        let pos = Position::new(mouse.column, mouse.row);
         let point = state.document_point(
             area,
             Position::new(
@@ -504,8 +542,17 @@ impl Runtime {
         );
         let wheel = transcript::wheel_step(area.height.into());
         let msg = match mouse.kind {
-            MouseEventKind::ScrollUp => TranscriptMsg::ScrollUp(wheel),
-            MouseEventKind::ScrollDown => TranscriptMsg::ScrollDown(wheel),
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let Some(delta) = self.transcript_wheel.step(mouse.kind, Instant::now()) else {
+                    return Input::default();
+                };
+                let amount = wheel * delta.unsigned_abs() as usize;
+                if delta < 0 {
+                    TranscriptMsg::ScrollUp(amount)
+                } else {
+                    TranscriptMsg::ScrollDown(amount)
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 let now = Instant::now();
                 let control = mouse.modifiers.contains(KeyModifiers::CONTROL);
@@ -533,7 +580,15 @@ impl Runtime {
                 let scroll = state
                     .selection
                     .filter(|s| s.anchor.row != point.row && state.bottom() > 0)
-                    .and_then(|_| drag_edge_scroll(area, mouse.row));
+                    .and_then(|_| {
+                        drag_edge_scroll(
+                            Rect {
+                                height: area.height,
+                                ..track
+                            },
+                            mouse.row,
+                        )
+                    });
                 let mut out = self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
                 if let Some(scroll) = scroll {
                     out.merge(self.apply_transcript(sid, scroll));
@@ -541,10 +596,17 @@ impl Runtime {
                 return out;
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                if !std::mem::take(&mut self.selection_line)
-                    && state.selection.is_some()
-                    && area.contains(Position::new(mouse.column, mouse.row))
-                {
+                let line = std::mem::take(&mut self.selection_line);
+                let simple = state.selection.is_none_or(|s| s.anchor == point);
+                if !line && simple {
+                    let copy = (area.contains(pos) && pos.x > area.x)
+                        .then(|| state.copy_plain_bubble(point))
+                        .flatten();
+                    let mut out = self.apply_transcript(sid, TranscriptMsg::ClearSelection);
+                    out.copy = copy;
+                    return out;
+                }
+                if !line && state.selection.is_some() {
                     self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
                 }
                 TranscriptMsg::EndSelection
@@ -801,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn transcript_mouse_copies_a_drag_but_not_one_cell() {
+    fn transcript_mouse_copies_source_on_click_and_cells_on_drag() {
         let mut runtime = Runtime::default();
         let mut state = TranscriptState::default();
         transcript::update(
@@ -853,10 +915,11 @@ mod tests {
             )
         };
         mouse(MouseEventKind::Down(MouseButton::Left), 2);
-        assert!(
+        assert_eq!(
             mouse(MouseEventKind::Up(MouseButton::Left), 2)
                 .copy
-                .is_none()
+                .as_deref(),
+            Some("words to copy"),
         );
         assert!(mouse(MouseEventKind::Down(MouseButton::Left), 4).repaint);
         mouse(MouseEventKind::Drag(MouseButton::Left), 32);

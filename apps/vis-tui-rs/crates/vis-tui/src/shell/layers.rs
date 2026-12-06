@@ -274,6 +274,18 @@ impl Runtime {
                     .map(|p| p.id())
             }?;
             let id = id.to_owned();
+            let delta = if slot == Slot::Panel {
+                delta
+            } else {
+                let Some(ticks) = self.live_wheel.step(mouse.kind, std::time::Instant::now())
+                else {
+                    return Some(Input::default());
+                };
+                let height = self
+                    .live_band_area
+                    .map_or(0, |area| usize::from(area.height));
+                ticks as isize * crate::transcript::wheel_step(height) as isize
+            };
             return Some(self.live_input(sid, LiveViewsMsg::Scroll { id, delta }));
         }
         if let Some((id, search)) = state
