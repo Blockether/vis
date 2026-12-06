@@ -20,6 +20,14 @@ impl Document {
         self.starts.get(index).copied()
     }
 
+    /// Count bubbles with at least one row after the end-exclusive viewport.
+    pub fn remaining_bubbles(&self, end: usize) -> usize {
+        if end >= self.len {
+            return 0;
+        }
+        self.starts.len() - self.starts[1..].partition_point(|start| *start <= end)
+    }
+
     pub fn bubble_at(&self, row: usize) -> Option<(usize, usize)> {
         let index = self
             .starts

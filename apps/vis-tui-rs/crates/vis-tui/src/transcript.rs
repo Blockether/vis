@@ -320,6 +320,16 @@ impl TranscriptState {
     pub fn bottom(&self) -> usize {
         self.lines.len().saturating_sub(self.rows)
     }
+    /// Number of bubbles below the viewport, including the last visible one if clipped.
+    /// A reader who follows the live bottom has no jump control.
+    pub fn remaining_message_count(&self) -> Option<usize> {
+        let bottom = self.bottom();
+        self.scroll.show_latest(bottom).then(|| {
+            let end = self.scroll.displayed(bottom).saturating_add(self.rows);
+            self.lines.remaining_bubbles(end)
+        })
+    }
+
     pub fn document_point(&self, area: Rect, pos: Position) -> Point {
         Point {
             row: self.scroll.displayed(self.bottom()) + usize::from(pos.y.saturating_sub(area.y)),
@@ -650,6 +660,26 @@ fn visible(state: &TranscriptState) -> impl Iterator<Item = (usize, &Row)> {
 }
 
 pub fn render(area: Rect, buffer: &mut Buffer, state: &TranscriptState, palette: &dyn Palette) {
+    render_view(area, buffer, state, palette, true);
+}
+
+/// Paint the transcript and find bar. The shell can place its own jump control.
+pub fn render_body(
+    area: Rect,
+    buffer: &mut Buffer,
+    state: &TranscriptState,
+    palette: &dyn Palette,
+) {
+    render_view(area, buffer, state, palette, false);
+}
+
+fn render_view(
+    area: Rect,
+    buffer: &mut Buffer,
+    state: &TranscriptState,
+    palette: &dyn Palette,
+    local_latest: bool,
+) {
     let mut painter = Painter::new(area, buffer, palette);
     let x = usize::from(area.x) + 1;
     let y = usize::from(area.y);
@@ -689,7 +719,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &TranscriptState, palette:
             }
         }
     }
-    if let Some((chip, label)) = latest(area, state) {
+    if local_latest && let Some((chip, label)) = latest(area, state) {
         render_latest(chip, buffer, &label, palette);
     }
     render_bar(area, buffer, &state.find, palette);
@@ -715,6 +745,15 @@ pub fn find_cursor(area: Rect, state: &TranscriptState) -> Option<Position> {
 
 /// The last region over a cell wins; this keeps nested copy chips above their band.
 pub fn hits(area: Rect, state: &TranscriptState) -> Vec<Hit> {
+    view_hits(area, state, true)
+}
+
+/// Collect transcript and find hits without the shell's jump control.
+pub fn body_hits(area: Rect, state: &TranscriptState) -> Vec<Hit> {
+    view_hits(area, state, false)
+}
+
+fn view_hits(area: Rect, state: &TranscriptState, local_latest: bool) -> Vec<Hit> {
     let x = usize::from(area.x) + 1;
     let y = usize::from(area.y);
     let mut hits = Vec::new();
@@ -723,7 +762,7 @@ pub fn hits(area: Rect, state: &TranscriptState) -> Vec<Hit> {
             Hit::clipped(area, x + col, y + screen, *w, target.clone())
         }));
     }
-    if let Some((bounds, _)) = latest(area, state) {
+    if local_latest && let Some((bounds, _)) = latest(area, state) {
         hits.push(Hit {
             bounds,
             target: Target::Latest,
