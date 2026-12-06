@@ -1,4 +1,4 @@
-use crate::terminal::Terminal;
+use crate::terminal::{Mark, Terminal};
 use crate::{clock::Clock, grid};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -14,16 +14,17 @@ enum Step {
     Tick(u32),
     Release(u32),
     WaitText(String, bool, Duration),
-    WaitAt(i16, u16, String, Duration),
+    WaitAt(Mark, Duration),
     WaitIdle(Duration),
     WaitExit(u32, Duration),
     Keys(Vec<String>),
     Paste(String),
     Send(Vec<u8>),
     Mouse(String, u16, u16),
+    ClickMarker(char),
     Resize(u16, u16),
     Sleep(Duration),
-    Snap(String),
+    Snap(String, Vec<Mark>),
 }
 
 pub struct Script {
@@ -46,6 +47,17 @@ fn wait_timeout(fields: &[&str]) -> Result<Duration> {
     }
 }
 
+fn mark(row: &str, col: &str, text: &str) -> Result<Mark> {
+    let (row, col) = (row.parse::<i16>()?, col.parse::<u16>()?);
+    ensure!(row != 0 && col != 0, "positions are one-based");
+    ensure!(!text.is_empty(), "a position needs text");
+    Ok(Mark {
+        row,
+        col,
+        text: text.to_owned(),
+    })
+}
+
 fn step(fields: &[&str]) -> Result<Step> {
     Ok(match fields {
         ["clock", millis] => {
@@ -65,10 +77,7 @@ fn step(fields: &[&str]) -> Result<Step> {
             wait_timeout(timeout)?,
         ),
         ["wait-at", row, col, text, timeout @ ..] => {
-            let row = row.parse::<i16>()?;
-            let col = col.parse::<u16>()?;
-            ensure!(row != 0 && col != 0, "positions are one-based");
-            Step::WaitAt(row, col, (*text).to_owned(), wait_timeout(timeout)?)
+            Step::WaitAt(mark(row, col, text)?, wait_timeout(timeout)?)
         }
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
         ["wait-exit", code, ms] => Step::WaitExit(code.parse()?, duration(ms)?),
@@ -82,6 +91,7 @@ fn step(fields: &[&str]) -> Result<Step> {
                 .map(|b| u8::from_str_radix(b, 16))
                 .collect::<Result<_, _>>()?,
         ),
+        ["mouse", "click-marker", glyph] => Step::ClickMarker(glyph.parse()?),
         [
             "mouse",
             op @ ("click" | "press" | "drag" | "release" | "move" | "wheel" | "wheel-up"
@@ -91,13 +101,22 @@ fn step(fields: &[&str]) -> Result<Step> {
         ] => Step::Mouse((*op).to_owned(), row.parse()?, col.parse()?),
         ["resize", cols, rows] => Step::Resize(cols.parse()?, rows.parse()?),
         ["sleep", ms] => Step::Sleep(duration(ms)?),
-        ["snap", name]
+        ["snap", name, markers @ ..]
             if !name.is_empty()
                 && name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
         {
-            Step::Snap((*name).to_owned())
+            let mut triples = markers.chunks_exact(3);
+            let marks = triples
+                .by_ref()
+                .map(|m| mark(m[0], m[1], m[2]))
+                .collect::<Result<_>>()?;
+            ensure!(
+                triples.remainder().is_empty(),
+                "expected ROW COL TEXT for each mark"
+            );
+            Step::Snap((*name).to_owned(), marks)
         }
         _ => bail!("invalid script step"),
     })
@@ -132,7 +151,7 @@ impl Script {
                         clock_epoch = Some(*epoch);
                     }
                     Step::Tick(_) => ensure!(clock_epoch.is_some(), "tick requires a clock"),
-                    Step::Snap(name) => {
+                    Step::Snap(name, _) => {
                         ensure!(snaps.insert(name.clone()), "duplicate snap {name}")
                     }
                     _ => {}
@@ -191,8 +210,8 @@ impl Script {
                 Step::WaitText(text, present, timeout) => {
                     terminal.wait_text(text, *present, *timeout)
                 }
-                Step::WaitAt(row, col, text, timeout) => {
-                    terminal.wait_at(*row, *col, text, *timeout)
+                Step::WaitAt(mark, timeout) => {
+                    terminal.wait_marks(std::slice::from_ref(mark), *timeout)
                 }
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
                 Step::WaitExit(code, timeout) => terminal.wait_exit(*code, *timeout),
@@ -200,11 +219,17 @@ impl Script {
                 Step::Paste(text) => terminal.paste(text),
                 Step::Send(bytes) => terminal.send(bytes),
                 Step::Mouse(op, row, col) => terminal.mouse(op, *row, *col),
+                Step::ClickMarker(ch) => terminal.click_marker(*ch),
                 Step::Resize(cols, rows) => terminal.resize(*cols, *rows),
                 Step::Sleep(time) => terminal.pump_for(*time),
-                Step::Snap(name) => terminal
-                    .pump_for(Duration::ZERO)
-                    .and_then(|()| grid::snapshot(terminal, &self.path, name, out)),
+                Step::Snap(name, marks) => {
+                    let ready = if marks.is_empty() {
+                        terminal.pump_for(Duration::ZERO)
+                    } else {
+                        terminal.wait_marks(marks, Duration::from_secs(60))
+                    };
+                    ready.and_then(|()| grid::snapshot(terminal, &self.path, name, out))
+                }
             };
             if let Err(error) = result {
                 // Preserve diagnostics without producing a golden for a failed step.
@@ -299,6 +324,8 @@ mod tests {
     #[test]
     fn script_checks_arguments_and_snapshot_names() {
         assert!(step(&["snap", "../outside"]).is_err());
+        assert!(step(&["snap", "state", "2", "1"]).is_err());
+        assert!(step(&["wait-at", "0", "1", "title"]).is_err());
         assert!(step(&["wait-idle", "-1"]).is_err());
         assert_eq!(
             step(&["resize", "120", "40"]).unwrap(),

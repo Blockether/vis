@@ -24,9 +24,9 @@ tick 1690
 release 3
 wait-text "1.2k→240" 60000
 keys C-x b
-wait-text "jump to bottom"
+wait-text "C-x b — View"
 keys j
-wait-gone "jump to bottom"
+wait-gone "C-x b — View"
 wait-text "sample.png" 60000
 tick 1
 snap complete

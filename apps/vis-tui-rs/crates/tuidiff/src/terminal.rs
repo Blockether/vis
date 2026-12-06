@@ -171,6 +171,13 @@ impl Screen {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub row: i16,
+    pub col: u16,
+    pub text: String,
+}
+
 pub struct Terminal {
     screen: Screen,
     pty: Box<dyn MasterPty + Send>,
@@ -391,27 +398,35 @@ impl Terminal {
             })
     }
 
-    pub fn wait_at(&mut self, row: i16, col: u16, text: &str, timeout: Duration) -> Result<()> {
-        let index = if row < 0 {
-            i32::from(self.rows()) + i32::from(row)
-        } else {
-            i32::from(row) - 1
-        };
-        ensure!(
-            (0..i32::from(self.rows())).contains(&index) && (1..=self.cols()).contains(&col),
-            "position is outside the viewport"
-        );
+    pub fn wait_marks(&mut self, marks: &[Mark], timeout: Duration) -> Result<()> {
+        let cells = marks
+            .iter()
+            .map(|mark| {
+                let row = if mark.row < 0 {
+                    i32::from(self.rows()) + i32::from(mark.row)
+                } else {
+                    i32::from(mark.row) - 1
+                };
+                ensure!(
+                    (0..i32::from(self.rows())).contains(&row)
+                        && (1..=self.cols()).contains(&mark.col),
+                    "position is outside the viewport: {mark:?}"
+                );
+                Ok((row as u16, mark.col - 1, &mark.text))
+            })
+            .collect::<Result<Vec<_>>>()?;
         self.wait_for(timeout, |term| {
-            let row = index as u16;
-            let col = col - 1;
-            if term.cell(row, col).flags.contains(Flags::WIDE_CHAR_SPACER) {
-                return false;
-            }
             let mut line = String::new();
-            term.append_cells(&mut line, row, col);
-            line.starts_with(text)
+            cells.iter().all(|&(row, col, text)| {
+                if term.cell(row, col).flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    return false;
+                }
+                line.clear();
+                term.append_cells(&mut line, row, col);
+                line.starts_with(text)
+            })
         })
-        .with_context(|| format!("wait for {text:?} at row {row}, column {col}"))
+        .with_context(|| format!("wait for {marks:?}"))
     }
 
     pub fn wait_idle(&mut self, quiet: Duration) -> Result<()> {
@@ -452,6 +467,27 @@ impl Terminal {
         } else {
             self.send(text.replace('\n', "\r").as_bytes())
         }
+    }
+
+    fn marker_position(&self, marker: char) -> Option<(u16, u16)> {
+        let mut positions = (0..self.rows()).flat_map(|row| {
+            (0..self.cols()).filter_map(move |col| {
+                let cell = self.cell(row, col);
+                (cell.c == marker && !cell.flags.contains(Flags::HIDDEN))
+                    .then_some((row + 1, col + 1))
+            })
+        });
+        let first = positions.next()?;
+        positions.next().is_none().then_some(first)
+    }
+
+    pub fn click_marker(&mut self, marker: char) -> Result<()> {
+        self.wait_for(Duration::from_secs(60), |term| {
+            term.marker_position(marker).is_some()
+        })
+        .with_context(|| format!("wait for one {marker:?} marker"))?;
+        let (row, col) = self.marker_position(marker).context("missing marker")?;
+        self.mouse("click", row, col)
     }
 
     pub fn mouse(&mut self, op: &str, row: u16, col: u16) -> Result<()> {
@@ -542,7 +578,6 @@ fn key_bytes(key: &str, application: bool) -> Result<Vec<u8>> {
         _ => match key {
             "Enter" => "\r",
             "Esc" => "\x1b",
-            "Esc-u" => "\x1b[27u",
             "Tab" => "\t",
             "BackTab" => "\x1b[Z",
             "Backspace" => "\x7f",

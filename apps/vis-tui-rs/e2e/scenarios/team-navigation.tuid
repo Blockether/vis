@@ -18,22 +18,28 @@ keys "Review set 01"
 wait-at 7 6 "> Review set 01"
 wait-text "The title matches."
 snap team-session-filter
-keys Esc-u
+mouse click-marker "✕"
 wait-gone "C-s star"
 keys C-x b f
 keys "reports"
 wait-text "reports                   1/2" 15000
 snap team-search
-keys Esc-u C-x h
+mouse click-marker "✕"
+wait-gone "reports                   1/2"
+keys C-x h
 wait-text "Keyboard shortcuts" 15000
 wait-text "Every command (new session,"
 wait-text " / 1"
 snap team-help
-keys Esc-u C-x m c
+mouse click-marker "✕"
+wait-gone "Keyboard shortcuts"
+keys C-x m c
 wait-text "Session model" 15000
 wait-text "Enter choose"
 snap team-model
-keys Esc-u C-x p
+mouse click-marker "✕"
+wait-gone "Session model"
+keys C-x p
 wait-text "Command Palette" 15000
 wait-text "Enter run"
 snap team-palette

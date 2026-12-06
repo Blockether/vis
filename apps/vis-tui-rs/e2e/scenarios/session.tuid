@@ -29,7 +29,9 @@ keys C-x h
 wait-text "Keyboard shortcuts"
 wait-text "1-23 /"
 snap help
-keys Esc-u C-x p
+mouse click-marker "✕"
+wait-gone "Keyboard shortcuts"
+keys C-x p
 wait-text "Command Palette"
 wait-text "Type to search commands"
 keys "Settings"

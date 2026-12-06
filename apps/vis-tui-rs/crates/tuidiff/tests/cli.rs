@@ -249,7 +249,7 @@ fn captures_a_pty_twice_and_reports_real_cell_differences() {
 fn waits_for_a_new_cell_position_and_for_a_prefix_to_close() {
     let scratch = Scratch::new();
     let script = scratch.0.join("state.tuid");
-    fs::write(&script, "wait-text View\nresize 40 6\nkeys Enter\nwait-at -2 5 Ready\nkeys Enter\nwait-gone View\nsnap settled\n").unwrap();
+    fs::write(&script, "wait-text View\nresize 40 6\nkeys Enter\nwait-at -2 5 Ready\nkeys Enter\nwait-gone View\nsnap settled -2 5 Ready 3 1 Closed\nmouse click-marker X\nkeys Enter\nwait-text Clicked\nsnap clicked\n").unwrap();
     let output = cli()
         .args(["run", "--cols", "30", "--rows", "5", "--script"])
         .arg(&script)
@@ -265,7 +265,11 @@ fn waits_for_a_new_cell_position_and_for_a_prefix_to_close() {
             IFS= read -r line
             printf '\033[5;5HReady'
             IFS= read -r line
-            printf '\033[3;1H\033[2K'
+            printf '\033[3;1H\033[2KClosed\033[4;6HX\033[?1000h\033[?1006h'
+            IFS= read -r line
+            if [ "$line" = "$(printf '\033[<0;6;4M\033[<0;6;4m')" ]; then
+                printf '\033[4;1HClicked'
+            fi
             IFS= read -r line
         "#,
         ])

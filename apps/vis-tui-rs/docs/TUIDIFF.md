@@ -54,18 +54,18 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
 | `paste "text"` | Send text in bracketed-paste mode if the app enabled it. |
 | `mouse click ROW COL` | Press and release the left button at one-based coordinates. |
+| `mouse click-marker CHAR` | Wait for one visible copy of the character and click its cell. |
 | `mouse press ROW COL` | Press the left button. Use `drag`, `release`, or `move` to send the other pointer events. |
 | `send-hex 1b 5b` | Send bytes as given. Use separate steps to split a terminal report. |
 | `mouse wheel-up ROW COL` | Send one upward wheel step. Use `wheel-down` or `wheel` for down. |
 | `resize COLS ROWS` | Change the emulator size and the PTY window size. |
 | `sleep MS` | Process terminal output and wait for `MS`. |
-| `snap NAME` | Save `NAME.json` and `NAME.txt`. |
+| `snap NAME [ROW COL "text" ...]` | Save `NAME.json` and `NAME.txt`. If the step has positions, capture when all positions match in the same frame. |
 
-Named keys include `Enter`, `Esc`, `Esc-u`, `Tab`, `BackTab`, `Backspace`, `Insert`,
+Named keys include `Enter`, `Esc`, `Tab`, `BackTab`, `Backspace`, `Insert`,
 `Delete`, the four arrows, `PageUp`, `PageDown`, `Home`, `End`, and `F1` through
 `F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. Use `M-S-Up` or `M-S-Down` for Shift+Meta arrows. For example,
-`keys "Enter" Enter` types the word `Enter` and then presses Enter. Use `Esc-u`
-to send Escape as a CSI u report. Its bytes cannot be mistaken for an Alt key.
+`keys "Enter" Enter` types the word `Enter` and then presses Enter.
 
 ## Gateway worlds
 

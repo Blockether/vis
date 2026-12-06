@@ -24,15 +24,10 @@ wait-text "Find the missing fi…"
 wait-at 34 119 "┘"
 keys C-x b b
 wait-text "Enter output  ·  Esc hide"
-wait-at 38 119 "┘"
-wait-text "The sample reports are ready for review."
-snap team-background-120
+snap team-background-120 13 3 "The sample reports are ready for review." 37 84 "Enter output" 38 119 "┘"
 resize 80 24
 wait-text "Enter output  ·  Esc hide"
-wait-at 22 79 "┘"
-wait-at 2 70 "#a43e2fd6"
-wait-at 23 73 "No git"
-snap team-background-80
+snap team-background-80 2 70 "#a43e2fd6" 21 44 "Enter output" 22 79 "┘" 23 73 "No git"
 resize 120 40
 # Wait for the wide background before the next modal saves it.
 wait-text "Find the missing fi…"
@@ -40,19 +35,13 @@ wait-at 38 119 "┘"
 keys C-x b s
 wait-text "Stop 2 tasks?"
 wait-text "Enter yes"
-wait-at 38 119 "┘"
-wait-text "The sample reports are ready for review."
-snap team-stop-all-120
+snap team-stop-all-120 13 3 "The sample reports are ready for review." 35 77 "Stop 2 tasks?" 38 119 "┘"
 resize 80 24
-wait-at 19 37 "Stop 2 tasks?"
-wait-at 22 79 "┘"
-wait-at 2 70 "#a43e2fd6"
-wait-at 23 73 "No git"
-snap team-stop-all-80
+snap team-stop-all-80 2 70 "#a43e2fd6" 19 37 "Stop 2 tasks?" 22 79 "┘" 23 73 "No git"
 resize 120 40
 wait-at 35 77 "Stop 2 tasks?"
 wait-at 39 113 "No git"
-keys Esc-u
+keys Esc
 wait-text "Enter output  ·  Esc hide"
 keys C-x b b
 wait-gone "Background · 2"
