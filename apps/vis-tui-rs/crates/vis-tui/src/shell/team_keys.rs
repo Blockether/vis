@@ -58,6 +58,7 @@ impl Runtime {
             PickerOptions {
                 filter: true,
                 content_height: true,
+                require_value: true,
                 ..PickerOptions::default()
             },
         );
