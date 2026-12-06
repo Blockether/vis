@@ -44,6 +44,8 @@ const MODELS: &[(&str, &str, &[&str])] = &[
             "status",
             "live",
             "modified_at",
+            "created_at",
+            "favorite_rank",
             "runtime_id",
         ],
     ),
@@ -124,6 +126,7 @@ fn ty(docs: &BTreeMap<&str, Value>, doc: &str, node: &Value) -> (String, bool) {
         "boolean" => "bool".into(),
         "integer" if node["minimum"].as_i64().is_some_and(|min| min >= 0) => "u64".into(),
         "integer" => "i64".into(),
+        "number" => "f64".into(),
         "array" => {
             let (item, nullable) = ty(docs, doc, &node["items"]);
             assert!(!nullable, "array items must not be null");

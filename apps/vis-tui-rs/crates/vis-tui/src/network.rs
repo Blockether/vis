@@ -373,7 +373,8 @@ async fn missing_session(client: &Client, id: &str) -> Message {
 
 fn recent_session(rows: &[vis_tui_wire::model::Session]) -> Option<&str> {
     rows.iter()
-        .find(|row| {
+        .rev()
+        .filter(|row| {
             row.turn_count > 0
                 || !matches!(
                     row.title
@@ -384,6 +385,14 @@ fn recent_session(rows: &[vis_tui_wire::model::Session]) -> Option<&str> {
                         .as_str(),
                     "" | "untitled" | "untitled session"
                 )
+        })
+        .max_by_key(|row| {
+            (
+                row.favorite_rank.map(|rank| std::cmp::Reverse(rank as i64)),
+                row.turn_count > 0,
+                row.modified_at.or(row.created_at).unwrap_or_default(),
+                row.turn_count,
+            )
         })
         .map(|row| row.id.as_str())
 }
@@ -683,8 +692,8 @@ mod launch_tests {
         };
         let rows = [
             row("empty", " Untitled Session ", 0),
-            row("historical", "Untitled", 1),
             row("named", "Notes", 0),
+            row("historical", "Untitled", 1),
         ];
         assert_eq!(recent_session(&rows), Some("historical"));
         assert_eq!(recent_session(&rows[..1]), None);
