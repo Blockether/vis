@@ -198,7 +198,7 @@ impl Runtime {
             for outcome in modal::finish(intent, result) {
                 match outcome {
                     Outcome::Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
-                    Outcome::Show(next) => self.open_navigator_modal(next),
+                    Outcome::Show(next) => self.open_navigator_modal(*next),
                     Outcome::SearchProject(project) => {
                         input.merge(self.browser_input(BrowserMsg::Project(project)))
                     }
