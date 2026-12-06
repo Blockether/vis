@@ -35,6 +35,14 @@
   "Answers recorded from a running gateway. They quote runtime manuals and tool catalogs as data."
   #{"packages/vis-contract/resources/vis-contract/fixtures/sdk-exchanges.json"})
 
+(def ^:private terminal-data-roots
+  "The recorded terminal data and source-language syntax used to paint it.
+   The gallery and grid captures are under golden."
+  #{"apps/vis-tui-rs/golden" "apps/vis-tui-rs/fixtures" "apps/vis-tui-rs/e2e/worlds"
+    "apps/vis-tui-rs/crates/vis-tui-syntax/src" "apps/vis-tui-rs/crates/vis-tui-syntax/tests"})
+
+(defn- terminal-data-path? [path] (some #(str/starts-with? path (str % "/")) terminal-data-roots))
+
 (def ^:private repository-exempt-paths
   #{"runtimes.lock" baseline-file repository-baseline-file history-file})
 
@@ -107,7 +115,10 @@
 (defn- scan-repository
   "The runtime names and word counts in the other tracked files."
   []
-  (record-debt (remove #(or (repository-exempt-paths %) (history-paths %) (in-neutral-roots? %))
+  (record-debt (remove #(or (repository-exempt-paths %)
+                            (history-paths %)
+                            (terminal-data-path? %)
+                            (in-neutral-roots? %))
                  (tracked-paths))
                true))
 
@@ -320,24 +331,44 @@
 
 (defdescribe
   repository-runtime-neutral-ratchet-test
-  (it "no other tracked file adds knowledge of a concrete runtime or has a new runtime name"
-      (let [allowed
-            (baseline repository-baseline-file)
+  (it
+    "no other tracked file adds knowledge of a concrete runtime or has a new runtime name"
+    (let [allowed
+          (baseline repository-baseline-file)
 
-            {:keys [files runtime-files]}
-            (scan-repository)
+          {:keys [files runtime-files]}
+          (scan-repository)
 
-            offenders
-            (higher-counts (:files allowed) files)
+          offenders
+          (higher-counts (:files allowed) files)
 
-            added
-            (new-runtime-files (:runtime-files allowed) runtime-files)
+          added
+          (new-runtime-files (:runtime-files allowed) runtime-files)
 
-            violations
-            (into offenders added)]
+          violations
+          (into offenders added)]
 
-        (expect (= (:total allowed) (reduce + (vals (:files allowed)))))
-        (expect (empty? violations) (failure-message violations)))))
+      (expect (= (:total allowed) (reduce + (vals (:files allowed)))))
+      (expect (empty? violations) (failure-message violations))
+      (doseq [root terminal-data-roots]
+        (expect (.isDirectory (io/file root)) root))
+      (let [source
+            "apps/vis-tui-rs/crates/vis-tui/src/probe.rs"
+
+            neighbor
+            "apps/vis-tui-rs/golden-extra/probe.rs"
+
+            record
+            "apps/vis-tui-rs/golden/probe.json"]
+
+        (with-redefs [tracked-paths
+                      (constantly [source neighbor record])
+
+                      text-content
+                      (constantly "python")]
+
+          (expect (= [(str source ": 1 > 0") (str neighbor ": 1 > 0")]
+                     (higher-counts {} (:files (scan-repository))))))))))
 
 (defdescribe runtime-neutral-history-test
              (it "does not add lines with runtime names to the history files"
