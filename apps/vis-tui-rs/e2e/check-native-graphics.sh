@@ -90,10 +90,8 @@ elif protocol == "iterm2":
     assert raw.count(b"\x1b]1337;File=") == 2
 else:
     assert protocol == "none" and raw == b""
-if protocol != "none":
-    for side in ("reference", "candidate"):
-        capture = (path / side / "terminal.raw").read_bytes()
-        assert b"\x1b[16t\x1b[14t\x1b[18t" in capture
+for capture in captures:
+    assert capture.count(b"\x1b[16t\x1b[14t\x1b[18t") == (0 if protocol == "none" else 1)
 (path / "graphics.raw").write_bytes(raw)
 print(f"{path.name}: {len(actual)} native commands, {len(raw)} raw bytes match")
 PYTHON

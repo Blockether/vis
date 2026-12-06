@@ -139,8 +139,7 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32, win32: bool, full_frame: 
                 resize_at = Some(output.len());
                 continue;
             }
-            let after_resize = &output[resize_at.unwrap()..];
-            if !contains(after_resize, b"\x1b[2J") || !contains(after_resize, GRAPHICS_QUERY) {
+            if !contains(&output[resize_at.unwrap()..], b"\x1b[2J") {
                 continue;
             }
         }
@@ -171,7 +170,14 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32, win32: bool, full_frame: 
         String::from_utf8_lossy(&output[output.len().saturating_sub(1400)..])
     );
     assert_eq!(actual_exit, exit_code);
-    assert!(contains(&output, GRAPHICS_QUERY));
+    // The reference probes once before the input and paint loops start.
+    assert_eq!(
+        output
+            .windows(GRAPHICS_QUERY.len())
+            .filter(|window| *window == GRAPHICS_QUERY)
+            .count(),
+        1
+    );
     for sequence in [
         "\x1b[?1049h",
         "\x1b[?1049l",
