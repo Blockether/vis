@@ -1,0 +1,1 @@
+{"id":"slash","kind":"slash","text":"\/re","commands":[{"id":"reload","label":"Reload the active extension"},{"id":"rename","label":"Rename the session","args":[{"name":"title","kind":"positional","required":true}]},{"id":"reset","label":"Reset the settings"},{"id":"skill:release","label":"Release"}],"selected":1}

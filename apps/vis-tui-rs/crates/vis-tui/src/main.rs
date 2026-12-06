@@ -2,7 +2,7 @@ mod cli;
 mod diagnostic;
 mod navigator;
 mod network;
-mod state;
+use vis_tui::state;
 mod terminal;
 mod transcript;
 mod view;
@@ -180,7 +180,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             };
             if let Some(action) = action { let _ = requests.try_send(action); }
             let old_theme = app.theme().name.as_str();
-            if message.is_some_and(|msg| app.update(msg)) {
+            let update = message.map_or_else(state::Update::default, |msg| app.reduce(msg));
+            for effect in update.effects {
+                if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
+            }
+            if update.repaint {
                 log.note("Update visible state");
                 if old_theme != app.theme().name { terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?; }
                 terminal::paint(&mut tty, |frame| view::draw(frame, &app))?;

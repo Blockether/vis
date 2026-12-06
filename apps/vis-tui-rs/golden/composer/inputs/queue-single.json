@@ -1,0 +1,1 @@
+{"id":"queue-single","kind":"queue","queue":{"pending":[{"text":"first queued message","turn-id":"t1"},{"text":"\/help","turn-id":"t2"}],"running?":true,"session-id":"s1"}}

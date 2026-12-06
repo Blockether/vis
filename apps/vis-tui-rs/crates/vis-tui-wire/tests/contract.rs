@@ -84,6 +84,11 @@ async fn http_uses_bearer_lease_and_protocol_headers_and_sse_resumes_after_rewin
                 );
                 if request.starts_with("get /v1/runtimes ") {
                     fixture["GET /v1/runtimes"].to_string()
+                } else if request.starts_with("put /v1/sessions/session/read ") {
+                    let mut body = [0; 2];
+                    socket.read_exact(&mut body).await.unwrap();
+                    assert_eq!(&body, b"{}");
+                    fixture["PUT /v1/sessions/:sid/read"].to_string()
                 } else if request.starts_with("get /v1/events?") {
                     feed_number += 1;
                     assert!(input.contains("accept: text/event-stream\r\n"));
@@ -128,6 +133,7 @@ async fn http_uses_bearer_lease_and_protocol_headers_and_sse_resumes_after_rewin
     timeout(Duration::from_secs(8), async {
         let client = Client::connect(target, "dev").await.unwrap();
         assert!(!client.runtimes().await.unwrap().runtimes.is_empty());
+        client.state_mark_session_read("session").await.unwrap();
         let (control, subscriptions) =
             watch::channel(Subscription::Sessions([("session".to_owned(), 7)].into()));
         let (out, mut messages) = mpsc::channel(8);
