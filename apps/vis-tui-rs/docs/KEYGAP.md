@@ -52,7 +52,7 @@ four states of the disclosure labels.
 | `C-x s r` | `rename-session` | `keymap.json:94` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s d` | `delete-session` | `keymap.json:101` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s a` | `archive-session` | `keymap.json:109` | `shell/runtime.rs::command` → `session_action` |
-| `C-x s f` | `fork-session` | `keymap.json:116` | PARTIAL: `shell/palette_action.rs` sends the same mutation as the saved palette fork; compare the chord and notice |
+| `C-x s f` | `fork-session` | `keymap.json:116` | DONE: `keys-shared-fork/saved-fork` opens the saved fork with the gateway response in both themes |
 | `C-x s t` | `fork-at-turn` | `keymap.json:124` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; test a saved fork from the chord |
 | `C-x s m` | `session-group` | `keymap.json:132` | PARTIAL: fetches groups for the current project and opens a single-session move picker; commit proof is open |
 | `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: `keys-shared-files/metrics` matches the empty metrics dialog in both themes; measured rows still need a replay |
@@ -76,7 +76,7 @@ four states of the disclosure labels.
 | `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords/disclosure-labels`, `label-cancel` and `label-selected` in both themes; live cards and notice frames still open |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
 | `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: guard and toggle implemented; keygap4 owns panel input and app routing |
-| `C-x b o` | `session-apps` | `keymap.json:299` | PARTIAL: keygap4 routes `session-apps`; compare the picker and its placements after integration |
+| `C-x b o` | `session-apps` | `keymap.json:299` | DONE: `keys-session-apps` checks this chord, app choices and placements in both themes |
 | `C-x b w` | `switch-project` | `keymap.json:307` | `shell/runtime.rs::command` → `navigator_input` |
 | `C-x b a` | `toggle-agent-dock` | `keymap.json:314` | `agent_team::update` |
 | `C-x b l` | `toggle-agent-timeline` | `keymap.json:321` | `agent_team::update` |
