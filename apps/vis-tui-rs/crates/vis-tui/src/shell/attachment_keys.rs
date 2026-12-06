@@ -251,7 +251,8 @@ impl Runtime {
             modal.host.content_width = Some(self.dialogs.metrics.default_width(area.width));
             modal.host.content_height = Some(
                 state
-                    .content_height()
+                    .line_count()
+                    .max(3)
                     .min(usize::from(area.height.saturating_sub(8).max(3))),
             );
             self.inspector_session = Some(sid.into());

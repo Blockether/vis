@@ -179,10 +179,6 @@ pub enum InspectorAction {
 }
 
 impl InspectorState {
-    pub(crate) fn content_height(&self) -> usize {
-        lines(&self.rows).len().max(3)
-    }
-
     pub fn line_count(&self) -> usize {
         lines(&self.rows).len()
     }
