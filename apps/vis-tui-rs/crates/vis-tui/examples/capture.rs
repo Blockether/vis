@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_tui::transcript;
-use vis_tui_grid::{Grid, write_capture_png};
+use vis_tui_grid::{Grid, Source, write_capture_png, write_diff_png};
 use vis_tui_theme::Theme;
 
 #[path = "../tests/support/activity_fixture.rs"]
@@ -16,8 +16,9 @@ mod activity_fixture;
 #[path = "../tests/support/live_fixture.rs"]
 mod live_fixture;
 
-const USAGE: &str = "capture docs|shell|grid --out DIR [--theme ID] [--frame first|last|N|all] [--no-crop] [GRID.json ...]
-       capture compare OLD_DIR NEW_DIR NAME.png ...";
+const USAGE: &str = "capture docs|shell|grid --out DIR [--theme ID] [--frame first|last|N|all] [--no-crop] [--grid-json] [GRID.json ...]
+       capture compare OLD_DIR NEW_DIR NAME.png ...
+       capture review OLD.json NEW.json OUT.png";
 const DOCS: [&str; 5] = [
     "ask",
     "live-running",
@@ -26,6 +27,14 @@ const DOCS: [&str; 5] = [
     "nesting-clear",
 ];
 const SHELL: [&str; 2] = ["shell-activity", "shell-activity-open"];
+
+fn docs_id(name: &str) -> String {
+    if name.starts_with("nesting-") {
+        name.to_owned()
+    } else {
+        format!("docs-{name}")
+    }
+}
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     serde_json::from_slice(&fs::read(path).with_context(|| path.display().to_string())?)
@@ -36,7 +45,7 @@ fn review_frame(mode: &str, name: &str, theme: &Theme) -> Result<Grid> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let inputs = root.join("golden/gallery/inputs");
     let term = if mode == "docs" && !name.starts_with("nesting-") {
-        let input = read_json(&inputs.join(format!("docs-{name}.json")))?;
+        let input = read_json(&inputs.join(format!("{}.json", docs_id(name))))?;
         let term = live_fixture::render_fixture(&input, theme);
         if name == "ask" {
             let text: String = term
@@ -80,7 +89,22 @@ fn review_frame(mode: &str, name: &str, theme: &Theme) -> Result<Grid> {
         })?;
         term
     };
-    Ok(Grid::from_buffer(term.backend().buffer(), &theme.name))
+    let id = if mode == "docs" {
+        docs_id(name)
+    } else {
+        name.to_owned()
+    };
+    let mut grid = Grid::from_buffer(term.backend().buffer(), &theme.name);
+    grid.id = format!("{}/{id}", theme.name);
+    grid.source = Source {
+        renderer: "vis-tui".to_owned(),
+        input: if mode == "docs" {
+            format!("golden/gallery/inputs/{id}.json")
+        } else {
+            "vis-contract/fixtures/activity-shell.json".to_owned()
+        },
+    };
+    Ok(grid)
 }
 
 fn indices(n: usize, selector: &str) -> Result<Vec<usize>> {
@@ -135,7 +159,16 @@ fn main() -> Result<()> {
     if mode == "compare" {
         return compare_pngs(args);
     }
+    if mode == "review" {
+        let [old, new, out] = args else {
+            bail!("{USAGE}")
+        };
+        let old = read_json(Path::new(old))?;
+        let new = read_json(Path::new(new))?;
+        return Ok(write_diff_png(&old, &new, out)?);
+    }
     let (mut out, mut theme_id, mut frame, mut crop) = (None, "blockether-light", "all", true);
+    let mut grid_json = false;
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -148,6 +181,7 @@ fn main() -> Result<()> {
             "--theme" => theme_id = value()?,
             "--frame" => frame = value()?,
             "--no-crop" => crop = false,
+            "--grid-json" => grid_json = true,
             s if s.starts_with('-') => bail!("unknown option: {s}"),
             s => paths.push(PathBuf::from(s)),
         }
@@ -184,6 +218,18 @@ fn main() -> Result<()> {
                     .collect(),
             );
         }
+        if grid_json {
+            grid.validate().map_err(anyhow::Error::msg)?;
+            let id = if mode == "docs" {
+                docs_id(name)
+            } else {
+                name.to_owned()
+            };
+            let file = out.join(format!("{id}.json"));
+            fs::write(&file, serde_json::to_vec_pretty(&grid)?)?;
+            println!("{}", file.display());
+            continue;
+        }
         let file = out.join(format!("{name}.png"));
         write_capture_png(&grid, &file, crop).with_context(|| file.display().to_string())?;
         println!("{}", file.display());
@@ -203,6 +249,34 @@ mod tests {
         assert_eq!(indices(3, "last").unwrap(), [2]);
         assert_eq!(indices(3, "900").unwrap(), [2]);
         assert!(indices(0, "all").is_err());
+    }
+
+    #[test]
+    fn docs_match_the_accepted_gallery() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/gallery");
+        for theme in Theme::all() {
+            let theme_id = &theme.name;
+            for name in DOCS {
+                let expected: Grid =
+                    read_json(&root.join(theme_id).join(format!("{}.json", docs_id(name))))
+                        .unwrap();
+                let actual = review_frame("docs", name, theme).unwrap();
+                // Check the serialized artifact, not only the in-memory buffer.
+                let actual: Grid =
+                    serde_json::from_slice(&serde_json::to_vec(&actual).unwrap()).unwrap();
+                assert_eq!(expected.id, actual.id);
+                assert_eq!(expected.theme, actual.theme);
+                assert_eq!(expected.source.input, actual.source.input);
+                let diff = vis_tui_grid::compare(&expected, &actual);
+                assert!(
+                    diff.is_empty(),
+                    "{theme_id}/{name}: {:?}; {} different cells, first: {:?}",
+                    diff.errors,
+                    diff.cells.len(),
+                    diff.cells.first()
+                );
+            }
+        }
     }
 
     #[test]

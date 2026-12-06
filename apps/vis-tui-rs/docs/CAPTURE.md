@@ -78,23 +78,83 @@ pixels in their overlap. See the [accepted reference](REFERENCE.md) for the
 old export commands. A PNG checks the review raster, not terminal font
 shaping. Use the grid tests to check symbols, colors, and style flags.
 
-## Documentation image comparison
+## Check the five documentation panes against the reference
 
-These Rust images and the tracked images at the accepted pin use the same
-light theme, Noto Sans Mono, and 11 by 25 pixel cells. Each pair has the same
-crop size. Glyph antialiasing and synthetic bold and italic differ because
-Rust uses a different rasterizer. The live panes add the `LIVE` label and
-show a different progress bar, table layout, and interrupt prompt. Nesting
-shows the current Activity summary without a zero-mutation count.
+The accepted gallery already has the five inputs and grids for all ten
+built-in themes. The capture test checks the actual documentation export
+against these grids. It checks the symbols, colors, and style flags after
+a JSON round trip. No changes to the production paint or goldens were
+necessary.
 
-The table compares the Rust output with both the tracked PNGs at the pin
-and fresh PNGs from that commit's Clojure painter. The fresh Clojure PNGs
-also use the `LIVE` label and current Activity summary.
+For a fresh comparison, use the [pinned worktree](REFERENCE.md). Set
+`ref` to its absolute path and start in `apps/vis-tui-rs`. The reference
+script calls the original gallery exporter for these five cases only.
 
-| Image | Size | Changed pixels, tracked PNG | Changed pixels, fresh export |
+```sh
+export TZ=UTC
+capture_script="$PWD/bin/capture-reference.clj"
+proof="$TMPDIR/vis-docs-proof"
+theme=blockether-light
+(
+  cd "$ref/apps/vis-tui"
+  eval "$(../../bin/require-graalvm --export)"
+  clojure -Sdeps '{:aliases {:capture {:main-opts []}}}' -M:test:capture \
+    "$capture_script" export "$proof/clj" "$theme"
+)
+for input in "$proof/clj/inputs/"*.json; do
+  cmp "$input" "golden/gallery/inputs/$(basename "$input")" || exit 1
+done
+cargo run --locked -p vis-tui --example capture -- docs \
+  --theme "$theme" --grid-json --out "$proof/rust/$theme"
+cargo run --locked -p tuidiff -- compare "$proof/clj/$theme" "$proof/rust/$theme"
+```
+
+All five inputs matched byte for byte. All five grids matched cell for cell
+in both Blockether light and Blockether dark.
+
+### Compare pixels with one raster
+
+The verifiers used the same `vis-tui-grid` review raster for both clients.
+You can use it with the two sets of exported grids:
+
+```sh
+for grid in "$proof/clj/$theme/"*.json; do
+  file=$(basename "$grid")
+  cargo run --locked -p vis-tui --example capture -- review \
+    "$grid" "$proof/rust/$theme/$file" "$proof/review/$file.png"
+done
+```
+
+The left and middle panels show the reference and Rust grids. The right
+panel marks different cells. The two panels matched in all five pairs in
+each theme, with no different cells.
+
+For the exact raster of the old manual images, use `cap/shot!` on the Rust
+grids. This uses the old font shaping, antialiasing, and crop rules without
+running the old UI painter. It is an optional check for these five panes,
+not a dependency of the Rust capture command:
+
+```sh
+(
+  cd "$ref/apps/vis-tui"
+  eval "$(../../bin/require-graalvm --export)"
+  clojure -Sdeps '{:aliases {:capture {:main-opts []}}}' -M:test:capture \
+    "$capture_script" raster "$proof/rust-cap" "$proof/rust/$theme/"*.json
+)
+```
+
+Compare this output and the standalone Rust output with a fresh light-theme
+PNG export from the pinned Clojure painter (see [the export commands](REFERENCE.md)).
+All images have the same size within each pair. The CAP raster gives **zero**
+different decoded pixels in every frame. The standalone Rust raster still
+has different glyph coverage and synthetic styles; those pixel differences
+are not UI differences. The old checked-in PNGs at the pin predate some
+of the painter changes and are not the parity reference.
+
+| Image | Size | Changed pixels, shared CAP raster | Changed pixels, standalone Rust raster |
 | --- | --- | ---: | ---: |
-| `ask.png` | 858 × 625 | 9,168 of 536,250 | 9,049 of 536,250 |
-| `live-running.png` | 858 × 700 | 15,160 of 600,600 | 10,580 of 600,600 |
-| `live-stop.png` | 858 × 700 | 19,761 of 600,600 | 13,955 of 600,600 |
-| `nesting-finding.png` | 858 × 425 | 15,688 of 364,650 | 10,436 of 364,650 |
-| `nesting-clear.png` | 858 × 425 | 14,728 of 364,650 | 9,796 of 364,650 |
+| `ask.png` | 858 × 625 | 0 of 536,250 | 9,049 of 536,250 |
+| `live-running.png` | 858 × 700 | 0 of 600,600 | 10,580 of 600,600 |
+| `live-stop.png` | 858 × 700 | 0 of 600,600 | 13,955 of 600,600 |
+| `nesting-finding.png` | 858 × 425 | 0 of 364,650 | 10,436 of 364,650 |
+| `nesting-clear.png` | 858 × 425 | 0 of 364,650 | 9,796 of 364,650 |
