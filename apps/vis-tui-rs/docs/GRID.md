@@ -36,6 +36,20 @@ From `apps/vis-tui-rs`, run `bin/export-goldens`. It finds the exporters on
 the Clojure test path and prints the count from each one. An exporter has a
 public `export!` function. It takes an output directory and returns a count.
 
+Build the PTY harness first with `cargo build -p tuidiff`. Run
+`bin/check-goldens` to export into an empty directory and compare each file
+with `golden/`. Run `TZ=Europe/Warsaw bin/check-goldens` to check that the
+export does not depend on the caller's time zone. The syntax and text source
+fixtures are under `fixtures/` and are copied into each export. The Mermaid
+export in this command writes the checked-in smoke set. See
+`golden/mermaid/NOTES.md` for the full corpus.
+
+The live view patch inputs come from the engine's accepted patches for the
+shared `live-view-checks.json` cases. The engine checks its answer against
+each case before it writes the input. The TUI applies the accepted patch,
+not the raw owner operation. This keeps owner identity and draft rules in
+the engine.
+
 In a Rust test, paint the same input into a buffer and call
 `vis_tui_grid::assert_grid(&buffer, path)`. A failed comparison marks the
 changed columns in the text output. The PNG has the reference, Rust output,

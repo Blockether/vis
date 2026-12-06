@@ -2,16 +2,11 @@
   "Start an isolated real gateway with a finished turn for the PTY scenarios."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
-            [clojure.java.shell :as shell]
-            [clojure.string :as str]
             [com.blockether.vis.contract.activity :as activity]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
-            [com.blockether.vis.internal.session.runtime :as runtime])
-  (:import [java.io File]
-           [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [com.blockether.vis.internal.session.runtime :as runtime]))
 
 (def ^:private audit-session-id "0d3140a1-36fd-4e2f-a014-d0264ca9e0aa")
 
@@ -77,37 +72,6 @@
                                  :session-id scratch-session-id})]
 
       (db/db-set-session-project! store sid (:id project)))))
-
-(defn export!
-  "Capture the production TUI in both themes. Run from the repository root."
-  [out-dir]
-  (transduce
-    (map
-      (fn [theme]
-        (let [staging
-              (.toFile (Files/createTempDirectory "tuidiff-export" (make-array FileAttribute 0)))
-
-              out
-              (io/file out-dir theme)]
-
-          (try (doseq [mode ["empty" "session"]]
-                 (let [{:keys [exit] :as result}
-                       (shell/sh "apps/vis-tui-rs/e2e/reference.sh" mode theme (.getPath staging))]
-                   (when-not (zero? (long exit))
-                     (throw (ex-info "Reference capture failed"
-                                     (assoc result
-                                       :mode mode
-                                       :theme theme))))))
-               (.mkdirs out)
-               (let [captures (filter #(re-find #"\.(json|txt)$" (.getName ^File %))
-                                      (.listFiles staging))]
-                 (doseq [file captures]
-                   (io/copy file (io/file out (.getName file))))
-                 (count (filter #(str/ends-with? (.getName ^File %) ".json") captures)))
-               (finally (doseq [file (reverse (file-seq staging))]
-                          (io/delete-file file true)))))))
-    +
-    ["dark" "light"]))
 
 (defn -main
   "Start the gateway on PORT. Use a new VIS_HOME for each world."
