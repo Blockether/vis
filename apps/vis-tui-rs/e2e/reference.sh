@@ -60,7 +60,7 @@ if [[ ${TUIDIFF_SAVE_ARTIFACTS:-0} = 1 ]]; then
   artifact_env=(--env "HOME=$out/home" --env "XDG_CONFIG_HOME=$out/home/.config")
   java_home=("-Duser.home=$out/home")
 fi
-TZ=UTC "$tuidiff" run --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
+TZ=UTC "$tuidiff" run --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
   --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= ${artifact_env[@]+"${artifact_env[@]}"} \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   java ${java_home[@]+"${java_home[@]}"} -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \

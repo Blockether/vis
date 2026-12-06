@@ -52,7 +52,7 @@ if [[ ${TUIDIFF_SAVE_ARTIFACTS:-0} = 1 ]]; then
   mkdir -p -- "$out/home"
   artifact_env=(--env "HOME=$out/home" --env "XDG_CONFIG_HOME=$out/home/.config")
 fi
-TZ=UTC "$tuidiff" run --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
+TZ=UTC "$tuidiff" run --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
   --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= ${artifact_env[@]+"${artifact_env[@]}"} \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   "$candidate" --gateway "$gateway" --gateway-token fixture ${args[@]+"${args[@]}"}
