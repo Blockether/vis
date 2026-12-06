@@ -1066,7 +1066,7 @@ mod artifact_tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod team_tests {
     use super::*;
     use serde_json::json;
     use vis_tui_wire::{events::Signal, model::Session};
