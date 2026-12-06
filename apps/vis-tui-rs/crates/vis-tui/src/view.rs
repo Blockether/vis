@@ -22,7 +22,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
 };
-use vis_tui_theme::Palette;
+use vis_tui_theme::{Palette, mix_color};
 
 /// Keep gateway text in a screen cell. It must not issue terminal commands.
 pub fn label(text: &str) -> String {
@@ -291,16 +291,12 @@ impl Features for PromptView<'_> {
 
             Slot::Queue => {
                 let session_id = self.queue_tray().session_id;
-                for hit in queue::render(
-                    area,
-                    buf,
-                    self.queue_tray(),
-                    palette,
-                    self.keymap(),
-                    palette
-                        .color("footer-fg-muted")
-                        .unwrap_or(ratatui::style::Color::Reset),
-                ) {
+                let paper = palette.color("terminal-bg").unwrap_or_default();
+                let ink = palette.color("text-fg").unwrap_or_default();
+                let raised = mix_color(mix_color(paper, ink, 0.1), ink, 0.1);
+                for hit in
+                    queue::render(area, buf, self.queue_tray(), palette, self.keymap(), raised)
+                {
                     let action = match hit.action {
                         queue::Control::SendAll { session_id } => Action::QueueSendAll {
                             session: session_id,
