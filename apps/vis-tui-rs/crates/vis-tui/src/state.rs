@@ -92,7 +92,10 @@ pub enum Message {
         now_ms: u64,
     },
     StreamDisconnected,
-    SessionNotLive(vis_tui_wire::events::Watch),
+    SessionNotLive {
+        tab: Watch,
+        missing: bool,
+    },
     AttachFrames(Vec<(Stamp, Value, u64, bool)>),
     Gateway {
         event: Event,
@@ -559,15 +562,20 @@ impl App {
             Message::FleetAppRead { id, view, now_ms } => {
                 out.repaint = self.fleet_apps.finish_read(&id, view, now_ms);
             }
-            Message::SessionNotLive(tab) => {
+            Message::SessionNotLive { tab, missing } => {
                 if let Some(session) = self
                     .models
                     .get_mut(&tab.session)
                     .filter(|m| m.epoch == tab.token)
                 {
-                    out.repaint |= !session.team.stale
-                        && self.opened.as_ref().is_some_and(|s| s.id == tab.session);
-                    session.mark_not_live();
+                    if missing {
+                        // A missing session is gone, not waiting to reconnect.
+                        self.close(&tab.session, true, &mut out);
+                    } else {
+                        out.repaint |= !session.team.stale
+                            && self.opened.as_ref().is_some_and(|s| s.id == tab.session);
+                        session.mark_not_live();
+                    }
                 }
             }
             Message::StreamDisconnected => {

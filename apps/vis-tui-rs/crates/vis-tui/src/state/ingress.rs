@@ -82,16 +82,24 @@ pub enum TextKind {
 }
 
 pub fn refresh_fleet(event: &Value) -> bool {
+    // A status delta does not change the picker head. Read the head on open.
     matches!(
         event["type"].as_str(),
-        Some(
-            "session.status"
-                | "session.title_updated"
-                | "session.created"
-                | "session.deleted"
-                | "event.elided"
-        )
+        Some("session.title_updated" | "session.created" | "session.deleted" | "event.elided")
     )
+}
+
+#[cfg(test)]
+#[test]
+fn fleet_status_does_not_reload_recent_sessions() {
+    assert!(!refresh_fleet(&serde_json::json!({
+        "type": "session.status", "session_id": "other", "is_live": false,
+        "is_awaiting_input": false, "awaiting_input_count": 0
+    })));
+    assert!(refresh_fleet(
+        &serde_json::json!({"type": "session.created"})
+    ));
+    assert!(refresh_fleet(&serde_json::json!({"type": "event.elided"})));
 }
 
 pub fn decode(raw: Value, now_ms: u64) -> Event {

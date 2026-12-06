@@ -240,6 +240,53 @@ fn quiet_live_turn_probes_by_id_after_stream_silence() {
 }
 
 #[test]
+fn missing_attach_removes_the_cached_session_and_stops_its_watchdog() {
+    let mut app = open();
+    app.reduce(Message::Sessions(vec![row("s"), row("other")]));
+    attached(&mut app);
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"t","seq":6,"request":"Work"}),
+        120,
+    );
+    let tab = Watch {
+        session: "s".into(),
+        token: session(&app).epoch,
+    };
+    app.reduce(Message::SessionNotLive {
+        tab: tab.clone(),
+        missing: false,
+    });
+    assert!(find_probe(&app.reduce(Message::Tick(17_000))).is_some());
+
+    app.reduce(Message::SessionNotLive {
+        tab: Watch {
+            token: tab.token - 1,
+            ..tab.clone()
+        },
+        missing: true,
+    });
+    assert!(app.tabs.iter().any(|id| id == "s"));
+
+    let gone = app.reduce(Message::SessionNotLive { tab, missing: true });
+    assert!(find_probe(&app.reduce(Message::Tick(32_000))).is_none());
+    assert!(
+        gone.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Subscribe(watches) if watches.is_empty()))
+    );
+    assert!(app.tabs.is_empty());
+    assert_eq!(
+        app.sessions
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        ["other"]
+    );
+    assert!(!app.models.contains_key("s"));
+}
+
+#[test]
 fn held_start_outside_cold_tail_requests_stored_turn() {
     let mut app = open();
     attached(&mut app);

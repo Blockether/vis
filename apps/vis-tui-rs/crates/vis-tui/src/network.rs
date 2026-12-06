@@ -988,11 +988,16 @@ async fn serve(
                             _ => None,
                         }
                     }
-                    Some(Signal::Missing(tab) | Signal::NotLive(tab)) => {
+                    Some(signal @ (Signal::Missing(_) | Signal::NotLive(_))) => {
+                        let (tab, missing) = match signal {
+                            Signal::Missing(tab) => (tab, true),
+                            Signal::NotLive(tab) => (tab, false),
+                            _ => unreachable!(),
+                        };
                         if let Some(old) = repairs.remove(&tab.session) { old.abort(); }
                         attached.send_modify(|rows| { rows.insert(tab.session.clone(), (tab.token, false)); });
                         if !frames.is_empty() && messages.send(Message::AttachFrames(std::mem::take(&mut frames))).await.is_err() { break; }
-                        Some(Message::SessionNotLive(tab))
+                        Some(Message::SessionNotLive { tab, missing })
                     }
                     Some(Signal::Blocked(message)) => Some(Message::GatewayError(message.into())),
                     Some(Signal::Session { stamp, frame, recovery }) => {
