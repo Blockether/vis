@@ -1224,3 +1224,34 @@ fn a_tab_holds_its_canonical_workspace_before_it_paints() {
     let session = app.active_session().unwrap();
     assert_eq!(session.workspace, workspace);
 }
+
+#[test]
+fn cancel_task_does_not_replace_a_newer_stream_row() {
+    let mut app = open();
+    let row = json!({"id":"t1", "session_id":"s", "state":"running", "name":"Search"});
+    app.models
+        .get_mut("s")
+        .unwrap()
+        .tasks
+        .apply("s", 1, false, row.clone());
+    let update = scoped(&mut app, SessionMsg::CancelTask("t1".into()));
+    let [Effect::Session { request, .. }] = update.effects.as_slice() else {
+        panic!("expected one cancel request")
+    };
+    assert!(session(&app).tasks.pending.contains("t1"));
+    assert!(
+        scoped(&mut app, SessionMsg::CancelTask("t1".into()))
+            .effects
+            .is_empty()
+    );
+    let mut newer = row;
+    newer["cancel_reason"] = json!("stopping");
+    app.models
+        .get_mut("s")
+        .unwrap()
+        .tasks
+        .apply("s", 2, false, newer.clone());
+    reply(&mut app, request.clone(), Ok(json!({"row":null})), 3);
+    assert_eq!(session(&app).tasks.rows, [newer]);
+    assert!(!session(&app).tasks.pending.contains("t1"));
+}

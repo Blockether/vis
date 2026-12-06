@@ -281,6 +281,21 @@ impl SessionState {
         self.send(out, SessionRequest::Slashes);
     }
 
+    fn cancel_task(&mut self, id: String, out: &mut Update) {
+        if let Some(row) = self.tasks.rows.iter().find(|row| row["id"] == id)
+            && row["cancel_reason"].is_null()
+            && self.tasks.pending.insert(id.clone())
+        {
+            self.send(
+                out,
+                SessionRequest::CancelTask {
+                    id,
+                    before: row.clone(),
+                },
+            );
+        }
+    }
+
     pub(crate) fn action(&mut self, action: SessionMsg, out: &mut Update) {
         match action {
             SessionMsg::SetDraft(draft) => {
@@ -316,6 +331,19 @@ impl SessionState {
             SessionMsg::Queue(msg) => self.queue_action(msg, out),
             SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, out),
             SessionMsg::Cancel { now_ms } => self.cancel(now_ms, out),
+            SessionMsg::CancelTask(id) => self.cancel_task(id, out),
+            SessionMsg::StopAllTasks(mut ids) => {
+                ids.extend(
+                    self.tasks
+                        .rows
+                        .iter()
+                        .filter(|row| row["kind"] == "subagent")
+                        .filter_map(|row| row["id"].as_str().map(str::to_owned)),
+                );
+                for id in ids {
+                    self.cancel_task(id, out);
+                }
+            }
             SessionMsg::RestoreOwnedQueue => {
                 let before = self.queue.rows.clone();
                 let commands = self.queue.restore_owned(&mut self.draft);
@@ -1195,6 +1223,30 @@ impl SessionState {
                                     .unwrap_or_else(|| "The turn could not be cancelled.".into()),
                             );
                         }
+                    }
+                }
+            }
+            SessionRequest::CancelTask { id, before } => {
+                if let Some(index) = self.tasks.rows.iter().position(|row| row["id"] == id)
+                    && !result.as_ref().is_ok_and(|value| value["accepted"] == true)
+                {
+                    self.tasks.pending.remove(&id);
+                    let current = &self.tasks.rows[index];
+                    match result {
+                        Ok(value) if *current == before => {
+                            if let Some(row) = value.get("row") {
+                                if row["state"] == "running" {
+                                    self.tasks.rows[index] = row.clone();
+                                } else {
+                                    self.tasks.rows.remove(index);
+                                }
+                            }
+                        }
+                        Err(_) if current["cancel_reason"].is_null() => {
+                            let name = before["name"].as_str().unwrap_or(&id);
+                            self.notice = Some(format!("Could not cancel {name}"));
+                        }
+                        _ => {}
                     }
                 }
             }

@@ -205,6 +205,22 @@ impl Client {
         .await
     }
 
+    /// Reconcile a refused cancel with the current Task row. A failed read does
+    /// not clear the held row; a successful read of a missing task does.
+    pub async fn cancel_background_task(&self, sid: &str, id: &str) -> Result<Value, Error> {
+        match self.state_cancel_task(sid, id).await {
+            Ok(value) if value["requested"] == true => Ok(serde_json::json!({"accepted": true})),
+            Ok(_) => match self.state_task(sid, id).await {
+                Ok(task) => Ok(serde_json::json!({"row": task})),
+                Err(_) => Ok(Value::Null),
+            },
+            Err(Error::Status {
+                code: Some(code), ..
+            }) if code == "task-not-found" => Ok(serde_json::json!({"row": null})),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn state_task_log(&self, sid: &str, id: &str) -> Result<Value, Error> {
         self.json(
             self.request(

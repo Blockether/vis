@@ -96,7 +96,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/iterations/:iid/attachments/:idx` | `client.clj:1186`, `client.clj:1208` | `client/media.rs:24` | Rust streams into a bounded sink; it accepts 206 as well as 200. It does not send signed browser query values. |
 | GET `/v1/sessions/:sid/turns/:tid/attachments` | `client.clj:1477` | `session_state.rs:357` | Sends `transcription_only=true`; neither the current refresh path nor Rust exposes the optional attachment `id` filter. |
 | GET `/v1/sessions/:sid/turns/:tid/attachments/:aid` | `client.clj:1487` | `client/media.rs:33` | Rust accepts 206; reference direct byte read returns data on 200 only. See the iteration download row. |
-| GET `/v1/sessions/:sid/tasks/:task-id` | `client.clj:2136` | `session_state.rs:73` | Transport only. A `task-not-found` answer is not an error. Reference reads task state after a stop; Rust does not make that follow-up read. |
+| GET `/v1/sessions/:sid/tasks/:task-id` | `client.clj:2136` | `session_state.rs:108`, `network.rs`, `state/session.rs` | After a cancel refusal the task dock reads the task, reconciles only an unchanged row, and waits for SSE on acceptance (`state.clj:4229–4272`). |
 | GET `/v1/sessions/:sid/tasks/:task-id/log` | `client.clj:2131` | `session_state.rs:173` | Reads the `lines` payload. Rust opens “Task output” and shows a generic request error on failure. |
 | POST `/v1/sessions/:sid/tasks/:task-id/cancel` | `client.clj:2126` | `session_state.rs:162` | No request body. Rust does not inspect a semantic stop refusal in the shell. |
 | GET `/v1/sessions/:sid/suggest` | `client.clj:2722` | `composer.rs:19` | The file-suggestion client sends `kind`, `q`, and a limit. Composer integration is separate. |

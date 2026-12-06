@@ -18,7 +18,7 @@ use crate::{
     live_views::{self, LiveViewsMsg, form::FormKey, layout::Control, model, paint},
     media::{self, MediaMsg, terminal_image::Pixels},
     network::Feature,
-    state::{App, SessionState},
+    state::{App, Message, SessionMsg, SessionState},
 };
 
 use super::{
@@ -218,13 +218,20 @@ impl Runtime {
             use agent_team::Effect::*;
             match effect {
                 OpenSession { id } => input.open = Some(id),
-                CancelTask { sid, id } => input.requests.push(Feature::CancelTask { sid, id }),
-                StopAll { sid } => input
-                    .requests
-                    .extend(self.background.rows.iter().map(|row| Feature::CancelTask {
-                        sid: sid.clone(),
-                        id: row.id.clone(),
-                    })),
+                CancelTask { sid, id } => input.messages.push(Message::Session {
+                    id: sid,
+                    action: SessionMsg::CancelTask(id),
+                }),
+                StopAll { sid } => input.messages.push(Message::Session {
+                    id: sid,
+                    action: SessionMsg::StopAllTasks(
+                        self.background
+                            .rows
+                            .iter()
+                            .map(|row| row.id.clone())
+                            .collect(),
+                    ),
+                }),
                 OpenTaskLog { sid, row } => {
                     input.requests.push(Feature::TaskLog { sid, id: row.id })
                 }

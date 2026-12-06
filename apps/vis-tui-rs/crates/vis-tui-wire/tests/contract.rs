@@ -532,6 +532,26 @@ async fn history_export_rejects_conflict_and_only_the_terminal_incomplete_marker
 }
 
 #[tokio::test]
+async fn refused_background_cancel_reads_the_task_after_post() {
+    let found = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 0, "");
+    let accepted = Exchange::recorded("POST /v1/sessions/:sid/tasks/:task-id/cancel", 0, "");
+    let sid = found.segment(3);
+    let refused = Exchange::json(&accepted.request, Value::Null, &json!({"requested": false}));
+    let expected = found.value()["task"].clone();
+    mock_calls(vec![accepted, refused, found], async move |client| {
+        assert_eq!(
+            client.cancel_background_task(&sid, "t1").await.unwrap(),
+            json!({"accepted": true})
+        );
+        assert_eq!(
+            client.cancel_background_task(&sid, "t1").await.unwrap(),
+            json!({"row": expected})
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn absent_task_is_not_a_transport_failure() {
     let found = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 0, "");
     let gone = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 1, "");

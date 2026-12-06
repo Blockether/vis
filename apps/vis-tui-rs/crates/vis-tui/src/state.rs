@@ -100,6 +100,8 @@ pub enum SessionMsg {
     Queue(QueueMsg),
     Submit { client_id: String, now_ms: u64 },
     Cancel { now_ms: u64 },
+    CancelTask(String),
+    StopAllTasks(Vec<String>),
     RestoreOwnedQueue,
     ReadOlder,
     View(ViewMsg),
@@ -142,6 +144,10 @@ pub enum SessionRequest {
     CancelCurrent {
         owner_key: String,
         generation: u64,
+    },
+    CancelTask {
+        id: String,
+        before: Value,
     },
     CancelDetached,
     DrainIdle,

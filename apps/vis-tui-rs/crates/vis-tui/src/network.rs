@@ -59,10 +59,6 @@ pub enum Feature {
         kind: FleetAction,
         body: Value,
     },
-    CancelTask {
-        sid: String,
-        id: String,
-    },
     TaskLog {
         sid: String,
         id: String,
@@ -195,9 +191,6 @@ impl Feature {
             Self::FleetAppAction { id, kind, body } => {
                 let outcome = client.app_action(None, &id, &body).await;
                 FeatureReply::FleetAppAction { id, kind, outcome }
-            }
-            Self::CancelTask { sid, id } => {
-                FeatureReply::Written(client.state_cancel_task(&sid, &id).await.map_err(error))
             }
             Self::TaskLog { sid, id } => {
                 FeatureReply::TaskLog(client.state_task_log(&sid, &id).await.map_err(error))
@@ -582,6 +575,9 @@ async fn read_or_write(
         }
         SessionRequest::CancelCurrent { owner_key, .. } => {
             retry_cancel(|| client.state_cancel_current(id, owner_key)).await
+        }
+        SessionRequest::CancelTask { id: task_id, .. } => {
+            client.cancel_background_task(id, task_id).await
         }
         SessionRequest::CancelDetached => {
             let rows = client.state_turns(id).await?;
