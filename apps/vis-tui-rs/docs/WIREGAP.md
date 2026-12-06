@@ -258,8 +258,8 @@ it could not read the output. Form answer failure keeps the form open without
 showing its submitted values.
 
 Open: the settings, media, navigator and startup error surfaces still need a
-reference review. Form field validation and the error toast and inline retry
-screens are not yet proved by replay.
+reference review. Activity export failure matches in both themes. Form field
+validation and the view interrupt and log search errors need replay checks.
 
 ## Attach v2 boundary
 
@@ -335,13 +335,15 @@ shows the gateway text and the composer holds the submitted draft again.
 `error-task-log` returns HTTP 503 after the user opens a background task.
 The full-screen task log shows `Could not read the output: gateway HTTP 503`.
 The log keeps the reference's tail controls and reads again once a second.
+`error-activity-export` opens a retained Activity, refuses the whole-history
+copy with HTTP 503, and checks the error toast without writing the clipboard.
 
 From `apps/vis-tui-rs`, run both clients for all replay scenes:
 
 ```sh
 CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
 out=$(mktemp -d)
-for scene in empty session interaction fleet-global-app reconnect error-submit error-task-log; do
+for scene in empty session interaction fleet-global-app reconnect error-submit error-task-log error-activity-export; do
   mode=session
   world=$scene
   timing=1
@@ -349,6 +351,7 @@ for scene in empty session interaction fleet-global-app reconnect error-submit e
     empty) mode=empty; timing=0 ;;
     session) timing=0 ;;
     interaction) world=session; timing=0 ;;
+    error-activity-export) timing=0 ;;
   esac
   export TUIDIFF_WORLD="e2e/worlds/$world.json"
   export TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid"
