@@ -9,7 +9,7 @@
    JSON fixture the companion's own suite parses is the engine's own projection.
 
    The matching TUI half — one request driving the terminal dialog and this
-   bridge at the same time — is the standalone app suite under `apps/vis-tui/test`."
+   bridge at the same time — is the Rust replay and grid tests in `apps/vis-tui-rs`."
   (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
             [clojure.data.json :as json]
             [clojure.java.io :as io]

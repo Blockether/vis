@@ -1763,8 +1763,8 @@
             (atom [])
 
             path
-            (str "/Users/example/workspace/vis/apps/vis-tui/"
-                 "src/com/example/a_long_but_visible_file.clj")
+            (str "/Users/example/workspace/vis/apps/vis-tui-rs/"
+                 "crates/vis-tui/src/state/ingress.rs")
 
             sym
             (extension/symbol #'activity-success-probe {:tag :mutation :presenter :patch})

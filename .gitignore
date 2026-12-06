@@ -35,7 +35,6 @@ Thumbs.db
 # Project-specific docs (not tracked)
 GOALS.md
 HERMES_ARCHITECTURE.md
-LANTERNA_3X_API_REFERENCE.md
 
 # Test data (large / binary)
 schema-therapy.pdf

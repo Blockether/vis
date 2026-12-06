@@ -1,6 +1,5 @@
 (ns com.blockether.vis.namespace-layering-test
-  (:require [clojure.edn :as edn]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File PushbackReader]))
@@ -65,67 +64,6 @@
                 (str "Internal namespaces loading " facade ": " (str/join ", " offenders))))))
 
 (def ^:private internal-prefix "com.blockether.vis.internal.")
-
-(defn- engine-namespace? [target]
-  (or (= facade target)
-      (= "com.blockether.vis.internal" (str target))
-      (str/starts-with? (str target) internal-prefix)))
-
-(defn- tui-engine-references [form]
-  (into []
-        (filter engine-namespace?)
-        (mapcat (fn [[kind & specs]]
-                  (case kind
-                    (:require :use) (mapcat libspec-names specs)
-                    :import (map #(if (sequential? %) (first %) %) specs)
-                    nil))
-                (filter seq? (rest form)))))
-
-(defn- tui-engine-deps [tui-dir deps]
-  (let [engine-root (.getCanonicalFile (io/file tui-dir "../.."))]
-    (into #{}
-          (comp (mapcat #(select-keys % [:deps :extra-deps :override-deps :replace-deps :default-deps]))
-                (mapcat val)
-                (keep (fn [[lib coord]]
-                        (when (or (= 'com.blockether/vis lib)
-                                  (when-let [root (:local/root coord)]
-                                    (let [file (io/file root)]
-                                      (= engine-root (.getCanonicalFile
-                                                       (if (.isAbsolute file) file (io/file tui-dir root)))))))
-                          lib))))
-          (cons deps (vals (:aliases deps))))))
-
-(defdescribe tui-never-loads-the-engine-test
-  (it "production TUI namespaces do not load the engine"
-      (let [sources (filter #(and (.isFile ^File %) (re-find #"\.cljc?$" (.getName ^File %)))
-                            (file-seq (io/file "apps/vis-tui/src")))
-            offenders (for [^File file (sort sources)
-                            target (tui-engine-references (ns-form file))]
-                        (str (.getPath file) " -> " target))]
-        (expect (seq sources))
-        (expect (empty? offenders) (str "TUI engine references:\n" (str/join "\n" offenders)))))
-  (it "the TUI project and its aliases do not depend on the engine"
-      (let [dir (io/file "apps/vis-tui")
-            offenders (tui-engine-deps dir (edn/read-string (slurp (io/file dir "deps.edn"))))]
-        (expect (empty? offenders) (str "TUI engine dependencies: " (str/join ", " offenders)))))
-  (it "finds direct and grouped engine references but permits shared code"
-      (expect (= '[com.blockether.vis.core com.blockether.vis.internal.gateway.client
-                   com.blockether.vis.internal.foo.Bar com.blockether.vis.internal.foo]
-                 (tui-engine-references
-                   '(ns example
-                      (:require [com.blockether.vis.core :as engine]
-                                (com.blockether.vis.internal [gateway.client :as client])
-                                [com.blockether.vis.contract.wire :as wire])
-                      (:import com.blockether.vis.internal.foo.Bar
-                               (com.blockether.vis.internal.foo Baz)
-                               java.net.URI)))))
-      (expect (empty? (tui-engine-references '(ns example (:require [babashka.http-client :as http]))))))
-  (it "finds both the published engine and a local engine under another name"
-      (expect (= '#{com.blockether/vis local/engine}
-                 (tui-engine-deps "apps/vis-tui"
-                                  '{:deps {com.blockether/vis {:mvn/version "1.0"}
-                                           com.blockether/vis-contract {:local/root "../../packages/vis-contract"}}
-                                    :aliases {:native {:extra-deps {local/engine {:local/root "../.."}}}}})))))
 
 (def ^:private layers
   "Engine layers, lowest first. A namespace belongs to the layer of its longest

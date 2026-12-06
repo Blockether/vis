@@ -1,4 +1,4 @@
-# Allow the gateway start limit (600 s) plus time to load the JVM clients.
+# Allow the gateway start limit (600 s) plus time for the test launcher to load.
 wait-text "No providers yet" 720000
 wait-idle 500
 snap managed-provider-setup

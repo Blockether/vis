@@ -8,6 +8,12 @@ case "$scene" in cascade|move-failure) ;; *) exit 2 ;; esac
 theme=${2:-dark}
 case "$theme" in dark|light) ;; *) exit 2 ;; esac
 app=$PWD
+reference_root=${VIS_TUI_REFERENCE_ROOT:-}
+pin=b300b6221b5b0376515b8cca38e6f85f9dc3dda2
+if [[ -z "$reference_root" || $(git -C "$reference_root" rev-parse HEAD 2>/dev/null) != "$pin" ]]; then
+  printf 'Set VIS_TUI_REFERENCE_ROOT to the worktree in docs/REFERENCE.md.\n' >&2
+  exit 1
+fi
 mkdir -p target
 out=$(mktemp -d "$app/target/sidebar-live.XXXXXX")
 printf 'Captures: %s\n' "$out"
@@ -29,7 +35,7 @@ capture() (
   trap 'exit 143' TERM
   : >"$path/engine.log"
   (
-    cd ../..
+    cd -- "$reference_root"
     env -i HOME="$HOME" PATH="$PATH" JAVA_HOME="${JAVA_HOME:-}" TMPDIR="${TMPDIR:-/tmp}" VIS_HOME="$private" \
       clojure -J-XX:TieredStopAtLevel=1 -J--enable-preview -J--enable-native-access=ALL-UNNAMED \
       -Sdeps '{:paths ["src" "resources" "target/vis-jail" "test" "apps/vis-tui/test"]}' \

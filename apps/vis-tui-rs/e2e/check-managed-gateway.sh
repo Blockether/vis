@@ -11,7 +11,7 @@ out=$(cd -- "$out" && pwd -P)
 printf 'Managed gateway artifacts: %s\n' "$out"
 mkdir -p "$out/bin" "$out/project"
 # Keep frames and failures, not the test gateway databases and credentials.
-cleanup() { rm -rf -- "$out/reference/home" "$out/candidate/home"; }
+cleanup() { rm -rf -- "$out/candidate/home"; }
 trap cleanup EXIT
 
 classpath() {
@@ -26,7 +26,6 @@ classpath() {
   done
 }
 export TUIDIFF_GATEWAY_CP="$(classpath "$repo")"
-ref_cp=$(classpath "$repo/apps/vis-tui")
 export TUIDIFF_TOY_FIXTURE="$repo/test/com/blockether/vis/internal/runtime/toy_fixture.clj"
 export TUIDIFF_LAUNCH_FIXTURE="$out/launcher.clj"
 cat > "$out/bin/vis-agent" <<'SH'
@@ -121,7 +120,7 @@ PYTHON
   isolated=(HOME="$HOME" PATH="$PATH" TZ=UTC VIS_RUNTIME=toy JAVA_HOME="${JAVA_HOME:-}"
     TUIDIFF_GATEWAY_CP="$TUIDIFF_GATEWAY_CP" TUIDIFF_LAUNCH_FIXTURE="$TUIDIFF_LAUNCH_FIXTURE"
     TUIDIFF_TOY_FIXTURE="$TUIDIFF_TOY_FIXTURE" TUIDIFF_GATEWAY_PORT="$port"
-    VIS_HOME="$out/$side/home" VIS_DB_PATH="$out/$side/home/vis.mdb")
+    TMPDIR="${TMPDIR:-/tmp}" VIS_HOME="$out/$side/home" VIS_DB_PATH="$out/$side/home/vis.mdb")
   if env -i "${isolated[@]}" "$tuidiff" run --cols 120 --rows 40 --theme dark --cwd "$out/project" \
     --script e2e/scenarios/keys-cli-managed.tuid --out "$out/$side" -- "$@"; then
     return 0
@@ -132,7 +131,4 @@ PYTHON
     return "$status"
   fi
 }
-check reference "$out/bin/vis-agent" gateway tui -- java -XX:TieredStopAtLevel=1 \
-  --enable-native-access=ALL-UNNAMED -cp "$ref_cp" clojure.main -m com.blockether.vis.tui.main
 check candidate "$out/bin/vis-agent" gateway tui -- "$candidate"
-"$tuidiff" compare "$out/reference" "$out/candidate"

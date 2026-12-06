@@ -99,7 +99,7 @@
   ;; Lint every package's sources, but not package build scripts, which share a namespace.
   :lint {:main-opts ["-m" "clj-kondo.main"
                      "--config" "{:exclude-files \"(?:^|/)packages/[^/]+/(?!src/).*\"}"
-                     "--lint" "src" "test" "dev" "apps/vis-tui/src" "packages"
+                     "--lint" "src" "test" "dev" "packages"
                      "build.clj" "bin"]
          :replace-deps {clj-kondo/clj-kondo {:mvn/version "2026.08.04"}}}
   :native {:extra-deps {com.github.clj-easy/graal-build-time {:mvn/version "1.0.6"}}}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that the packaged client connects to a private HTTPS gateway."""
+"""Check that the packaged client connects to HTTP and private HTTPS gateways."""
 
 import errno
 import fcntl
@@ -53,9 +53,9 @@ def certificates(root):
     return context
 
 
-def check_connection(binary, env, gateway, root_name, expected):
+def check_connection(binary, env, gateway, scheme, root_name, expected):
     gateway.health.clear()
-    endpoint = f"https://127.0.0.1:{gateway.server_port}"
+    endpoint = f"{scheme}://127.0.0.1:{gateway.server_port}"
     token = "fixture-token"
     args = [f"--gateway={endpoint}", f"--gateway-token={token}"] if root_name == "VIS_CA_CERT" else [
         "--gateway", endpoint, "--gateway-token", token
@@ -77,7 +77,7 @@ def check_connection(binary, env, gateway, root_name, expected):
                     if error.errno != errno.EIO:
                         raise
                     break
-        assert gateway.health.is_set() == expected, f"Unexpected TLS result for {root_name}"
+        assert gateway.health.is_set() == expected, f"Unexpected {scheme} connection result for {root_name}"
         assert token.encode() not in output, "The terminal printed a token"
     finally:
         os.close(master)
@@ -111,20 +111,27 @@ def main(binary):
         assert bare.returncode != 0, "Expected the direct client to require a terminal"
         assert not (root / "launcher-started").exists(), "Direct vis-tui started vis-agent"
         context = certificates(root)
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as gateway:
-            gateway.health = threading.Event()
-            gateway.socket = context.wrap_socket(gateway.socket, server_side=True)
-            server = threading.Thread(target=gateway.serve_forever)
-            server.start()
-            try:
-                check_connection(binary, env, gateway, "no override", False)
-                for name in ("VIS_CA_CERT", "VIS_SYSTEM_CA_CERT", "SSL_CERT_FILE"):
-                    check_connection(binary, {**env, name: str(root / "ca.pem")}, gateway, name, True)
-            finally:
-                gateway.shutdown()
-                server.join()
+        for scheme in ("http", "https"):
+            with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as gateway:
+                gateway.health = threading.Event()
+                if scheme == "https":
+                    gateway.socket = context.wrap_socket(gateway.socket, server_side=True)
+                server = threading.Thread(target=gateway.serve_forever)
+                server.start()
+                try:
+                    if scheme == "http":
+                        check_connection(binary, env, gateway, scheme, "no override", True)
+                    else:
+                        check_connection(binary, env, gateway, scheme, "no override", False)
+                        for name in ("VIS_CA_CERT", "VIS_SYSTEM_CA_CERT", "SSL_CERT_FILE"):
+                            check_connection(
+                                binary, {**env, name: str(root / "ca.pem")}, gateway, scheme, name, True
+                            )
+                finally:
+                    gateway.shutdown()
+                    server.join()
         assert not (root / "launcher-started").exists(), "Remote vis-tui started vis-agent"
-    print("Standalone client and three private CA variables passed")
+    print("Standalone HTTP, HTTPS, and three private CA variables passed")
 
 
 if __name__ == "__main__":
