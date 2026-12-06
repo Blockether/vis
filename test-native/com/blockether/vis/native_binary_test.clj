@@ -102,9 +102,36 @@
 
 ;; ── running it ───────────────────────────────────────────────────────────────
 
+(defn- install-bundled-runtimes!
+  "Copies the runtime packages of the release bundle into `<home>/.vis/runtimes`,
+   as the public wrapper does at its first start. The binary finds a session
+   runtime only in that store, so a home without it refuses each session with
+   `Unknown session runtime`. A missing bundle copies nothing."
+  [^File home]
+  (let [packages (io/file (or (not-empty (System/getenv "VIS_NATIVE_RELEASE_BUNDLE"))
+                              "target/release-bundle")
+                          "vis-runtime-packages")]
+    (doseq [^File package (sort (or (.listFiles packages) []))
+            :let [descriptor (io/file package "vis-runtime.json")]
+            :when (.isFile descriptor)]
+      (let [{:strs [id version]} (json/read-json (slurp descriptor))
+            source (.toPath package)
+            target (.toPath (io/file home ".vis" "runtimes" id version))]
+        (with-open [walk (Files/walk source (make-array java.nio.file.FileVisitOption 0))]
+          (doseq [^java.nio.file.Path path (vec (.toArray walk))
+                  :let [copy (.resolve target (str (.relativize source path)))]]
+            (if (Files/isDirectory path (make-array java.nio.file.LinkOption 0))
+              (Files/createDirectories copy (make-array FileAttribute 0))
+              (Files/copy path copy
+                          ^"[Ljava.nio.file.CopyOption;"
+                          (into-array java.nio.file.CopyOption
+                                      [java.nio.file.StandardCopyOption/COPY_ATTRIBUTES])))))))))
+
 (defn- temp-dir
+  "A private home with the bundled runtime packages installed."
   ^File [prefix]
-  (.toFile (Files/createTempDirectory prefix (make-array FileAttribute 0))))
+  (doto (.toFile (Files/createTempDirectory prefix (make-array FileAttribute 0)))
+    install-bundled-runtimes!))
 
 (defn- delete-tree!
   [^File dir]
