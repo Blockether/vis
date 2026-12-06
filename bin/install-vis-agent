@@ -24,7 +24,7 @@ Usage: install-vis-agent [--install-dir PATH] [--track release|beta|dev]
 Installs the latest complete stable release, or the version you name:
   $install_dir/vis-agent          command and native engine
   $install_dir/vis-agent-python   bundled Python runtime
-  $install_dir/vis-tui            native terminal client (component tui)
+  vis-agent tui                  Rust terminal client (component tui)
   $install_dir/vis-web            web app for vis-agent web (component web)
 
 No JDK or Clojure installation is required.
@@ -306,7 +306,7 @@ update_args=(update --track "$track")
 [[ -z "$release_tag" ]] || update_args+=("$release_tag")
 [[ -z "$components" ]] || update_args+=(--components "$components")
 [[ -z "$runtimes" ]] || update_args+=(--runtimes "$runtimes")
-if ! ( VIS_HOME="$vis_home" "$install_dir/vis-agent" "${update_args[@]}" ); then
+if ! ( VIS_HOME="$vis_home" VIS_LAUNCHER_BOOTSTRAP=1 "$install_dir/vis-agent" "${update_args[@]}" ); then
   if (( ! path_configured )); then
     cat >&2 <<EOF
 
