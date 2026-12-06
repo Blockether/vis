@@ -1,7 +1,9 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
+pub(crate) mod attachments;
 pub mod compose;
 pub mod footer;
+mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;
@@ -28,7 +30,7 @@ use ratatui::{
     layout::{Position, Rect},
     style::Color,
 };
-use vis_tui_theme::Palette;
+use vis_tui_theme::{Palette, mix_color};
 use vis_tui_width::width;
 
 use footer::Footer;
@@ -271,19 +273,25 @@ pub fn render(
     let panel_open = features.shows(Slot::Panel);
     let overlay = features.shows(Slot::Overlay);
     let sidebar_overlay = overlay && features.sidebar_overlay();
-    let (sidebar, base_chat, panel) = layout::split_width(
-        area,
-        if side && (!overlay || sidebar_overlay) {
-            features.size(Slot::Sidebar, area)
-        } else {
-            0
-        },
-        if panel_open && !overlay {
-            features.size(Slot::Panel, area)
-        } else {
-            0
-        },
+    let rail = if side && (!overlay || sidebar_overlay) {
+        features.size(Slot::Sidebar, area)
+    } else {
+        0
+    };
+    let available = Rect::new(
+        area.x + rail,
+        area.y,
+        area.width.saturating_sub(rail),
+        area.height,
     );
+    let panel_width = if panel_open && !overlay {
+        features.size(Slot::Panel, available).min(available.width)
+    } else {
+        0
+    };
+    let docked = available.width.saturating_sub(panel_width) >= 60;
+    let (sidebar, base_chat, panel) =
+        layout::split_width(area, rail, if docked { panel_width } else { 0 });
     let chat = if model.zen {
         layout::zen_column(base_chat)
     } else {
@@ -303,22 +311,34 @@ pub fn render(
     } else {
         features.size(Slot::Attachments, chat)
     };
-    let dock_budget = chat
+    let tray_budget = chat
         .height
         .saturating_sub(header + footer + 2 + composer + attachments + 6);
-    let dock = features.size(Slot::Dock, chat).min(dock_budget);
+    let dock = features.size(Slot::Dock, chat).min(tray_budget);
+    let queue = features.size(Slot::Queue, chat).min(tray_budget - dock);
     let mut layout = layout::frame(
         chat,
         Heights {
             header,
             dock,
+            queue,
             attachments,
             composer,
             footer,
         },
     );
     layout.sidebar = sidebar;
-    layout.panel = panel;
+    layout.panel = if docked {
+        panel
+    } else {
+        let transcript = layout.area(Slot::Transcript);
+        Rect::new(
+            available.right() - panel_width,
+            transcript.y,
+            panel_width,
+            transcript.height,
+        )
+    };
     layout.overlay = area;
 
     let mut hits = HitMap::default();
@@ -344,7 +364,7 @@ pub fn render(
             keymap: features.keymap(),
         },
     );
-    for slot in [Slot::Dock, Slot::Attachments, Slot::Composer] {
+    for slot in [Slot::Dock, Slot::Queue, Slot::Attachments, Slot::Composer] {
         if features.shows(slot) {
             let next = features.paint(slot, layout.area(slot), buf, &mut hits, palette);
             if slot == Slot::Composer && cursor.is_none() {
@@ -393,10 +413,13 @@ pub fn render(
                 }
             }
         }
+        if !layout.panel.is_empty() {
+            fade_unfocused(buf, area, &layout, state.focus, palette);
+        }
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
-        if !sidebar.is_empty() {
+        if !sidebar.is_empty() && layout.panel.is_empty() {
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
     }
@@ -412,6 +435,41 @@ pub fn render(
         overlay_active: overlay,
         sidebar_active: side,
         panel_active: panel_open,
+    }
+}
+
+fn fade_unfocused(
+    buf: &mut Buffer,
+    area: Rect,
+    layout: &Layout,
+    focus: Focus,
+    palette: &dyn Palette,
+) {
+    let terminal = palette.color("terminal-bg").unwrap_or_default();
+    let text = palette.color("text-fg").unwrap_or_default();
+    for pos in area.intersection(buf.area).positions() {
+        let owner = if layout.sidebar.contains(pos) {
+            Focus::Sidebar
+        } else if layout.panel.contains(pos) {
+            Focus::Panel
+        } else {
+            Focus::Chat
+        };
+        if owner != focus {
+            let cell = &mut buf[pos];
+            let bg = if cell.bg == Color::Reset {
+                terminal
+            } else {
+                cell.bg
+            };
+            let fg = if cell.fg == Color::Reset {
+                text
+            } else {
+                cell.fg
+            };
+            cell.fg = mix_color(fg, bg, 0.45);
+            cell.bg = mix_color(bg, terminal, 0.25);
+        }
     }
 }
 
@@ -431,51 +489,6 @@ fn render_empty(buf: &mut Buffer, area: Rect, m: &Model<'_>, palette: &dyn Palet
             waiting,
             ink(palette, "dialog-hint"),
         );
-    }
-}
-
-fn fade_unfocused(
-    buf: &mut Buffer,
-    area: Rect,
-    layout: &Layout,
-    focus: Focus,
-    palette: &dyn Palette,
-) {
-    fn mix(a: Color, b: Color, percent: u16) -> Color {
-        let (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) = (a, b) else {
-            return a;
-        };
-        let channel = |a: u8, b: u8| {
-            ((u16::from(a) * (100 - percent) + u16::from(b) * percent + 50) / 100) as u8
-        };
-        Color::Rgb(channel(ar, br), channel(ag, bg), channel(ab, bb))
-    }
-    let paper = palette.color("terminal-bg").unwrap_or(Color::Reset);
-    let ink = palette.color("text-fg").unwrap_or(Color::Reset);
-    for pos in buf.area.intersection(area).positions() {
-        let owner = if layout.sidebar.contains(pos) {
-            Focus::Sidebar
-        } else if layout.panel.contains(pos) {
-            Focus::Panel
-        } else {
-            Focus::Chat
-        };
-        if owner == focus {
-            continue;
-        }
-        let cell = &mut buf[pos];
-        let bg = if cell.bg == Color::Reset {
-            paper
-        } else {
-            cell.bg
-        };
-        let fg = if cell.fg == Color::Reset {
-            ink
-        } else {
-            cell.fg
-        };
-        cell.fg = mix(fg, bg, 45);
-        cell.bg = mix(bg, paper, 25);
     }
 }
 

@@ -1,3 +1,4 @@
+clock 1796534239000
 # Import the saved file into the project of the row without a place picker.
 wait-text "Scratch pad" 120000
 wait-idle 500
@@ -9,9 +10,9 @@ wait-idle 500
 snap export-format
 keys a
 wait-text "Exported as ATIF (.json)" 15000
-wait-idle 500
+tick 500
 snap exported-atif
-sleep 10500
+tick 10500
 keys i
 wait-text "Session file" 15000
 wait-idle 400
@@ -22,6 +23,5 @@ wait-text "Imported session" 15000
 wait-text "In the sessions of the project" 15000
 wait-text "Sample result" 15000
 wait-text "#055e021e" 15000
-sleep 1500
-wait-idle 500
+tick 1500
 snap imported-session

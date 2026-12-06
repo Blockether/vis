@@ -1,6 +1,7 @@
 (ns com.blockether.vis.tui.projects
   "Left-hand project navigation. Geometry, hit targets and keyboard share one model."
   (:require [clojure.string :as str]
+            [com.blockether.vis.tui.clock :as clock]
             [com.blockether.vis.tui.components :as components]
             [com.blockether.vis.tui.dialogs :as dlg]
             [com.blockether.vis.tui.header-model :as model]
@@ -759,7 +760,7 @@
 (defn session-time-label
   "When a session last changed, worded like the companion app: relative inside
    the last day, then the date and time, with the year only when it differs."
-  ([value] (session-time-label value (System/currentTimeMillis) (ZoneId/systemDefault)))
+  ([value] (session-time-label value (clock/now-ms) (ZoneId/systemDefault)))
   ([value now-ms ^ZoneId zone]
    (when-let [ms (dlg/date->millis value)]
      (let [now-ms (long now-ms)

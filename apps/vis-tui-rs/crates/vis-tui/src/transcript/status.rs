@@ -245,7 +245,11 @@ impl LiveProgress {
             .and_then(|m| m.data["extension_wait"]["since_ms"].as_u64())
             .filter(|_| !self.cancelling)
             .or(self.started_ms);
-        let elapsed = started.map_or_else(|| "0ms".into(), |ms| duration(now.saturating_sub(ms)));
+        let elapsed = match started.map(|ms| now.saturating_sub(ms)) {
+            Some(0) => "<1ms".into(),
+            Some(ms) => duration(ms),
+            None => "0ms".into(),
+        };
         let frame = SPINNER[((now / 100) % SPINNER.len() as u64) as usize];
         let mut available = cols;
         let mut take = |s: String| {

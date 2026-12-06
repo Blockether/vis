@@ -160,12 +160,20 @@ impl Turn {
                 .flatten();
             self.content = match (self.status, prose) {
                 (_, Some(text)) => vec![json!({"id":id,"type":"prose","markdown":text})],
-                (TurnStatus::Failed, _) => vec![
-                    json!({"id":id,"type":"error","code":"turn_failed","message":"Turn failed."}),
-                ],
+                (TurnStatus::Failed, _) => {
+                    vec![json!({"id":id,"type":"error","code":"turn_failed",
+                        "message":self.wire["error"].as_str().unwrap_or("turn failed"), "retryable":false})]
+                }
                 (TurnStatus::Cancelled, _) => vec![
                     json!({"id":id,"type":"notice","code":"turn_cancelled","message":"Cancelled by user."}),
                 ],
+                (TurnStatus::Sent, _) => {
+                    let message = self.wire["iteration"].as_u64().map_or_else(
+                        || "Sent into the running turn.".into(),
+                        |n| format!("Sent into the running turn · step {n}"),
+                    );
+                    vec![json!({"id":id,"type":"notice","code":"turn_sent","message":message})]
+                }
                 (TurnStatus::Completed, _) => vec![
                     json!({"id":id,"type":"notice","code":"turn_completed","message":"Turn completed."}),
                 ],
@@ -203,6 +211,9 @@ pub struct ActiveTurn {
     pub turn: Turn,
     pub trace: Trace,
     pub generation: u64,
+    pub(crate) watching: bool,
+    pub(crate) direct_submit: bool,
+    pub(crate) synced_start_ms: Option<u64>,
     pub local_started_ms: u64,
     pub last_probe_ms: Option<u64>,
     pub cancelling_since_ms: Option<u64>,

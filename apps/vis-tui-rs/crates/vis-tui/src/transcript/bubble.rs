@@ -13,6 +13,7 @@ pub(super) fn layout(
     cols: usize,
     folds: &Disclosure,
     answer_band: bool,
+    native: bool,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     let user = bubble.role == Role::User;
@@ -73,8 +74,9 @@ pub(super) fn layout(
         meta
     };
     let room = right.saturating_sub(width(&meta));
+    let has_meta = !meta.is_empty();
     header.push(0, ellipsize(label, room), bold(ink(PAPER, role_ink)));
-    if !meta.is_empty() {
+    if has_meta {
         header.push(room, meta, ink(PAPER, "dialog-hint"));
     }
     if !fork.is_empty() {
@@ -92,7 +94,7 @@ pub(super) fn layout(
     }
     rows.push(header);
     if user {
-        user_body(&mut rows, bubble, cols, role_ink, queued, folds);
+        user_body(&mut rows, bubble, cols, role_ink, queued, folds, native);
     } else if error {
         let error = if bubble.error.is_null() {
             Value::String(bubble.text.clone())
@@ -100,12 +102,28 @@ pub(super) fn layout(
             bubble.error.clone()
         };
         if error["type"] == "error" {
-            error_card(&mut rows, &bubble.text, cols);
+            // The reference sets only the background for the card fill.
+            let pad_fg = if !fork.is_empty() {
+                BUTTON.fg
+            } else if has_meta {
+                "dialog-hint"
+            } else {
+                role_ink
+            };
+            error_card(&mut rows, &bubble.text, cols, pad_fg);
         } else {
             error_body(&mut rows, &error, cols);
         }
     } else {
-        assistant_body(&mut rows, bubble, cols, folds, answer_band, cancelled);
+        assistant_body(
+            &mut rows,
+            bubble,
+            cols,
+            folds,
+            answer_band,
+            cancelled,
+            native,
+        );
     }
     if !user && !cancelled && !bubble.meta.is_empty() {
         rows.push(Row::new());
@@ -162,6 +180,7 @@ fn user_body(
     role: &'static str,
     queued: bool,
     folds: &Disclosure,
+    native: bool,
 ) {
     let mut body = if queued {
         word_wrap(&bubble.text, cols.saturating_sub(4))
@@ -182,7 +201,7 @@ fn user_body(
     } else if bubble.request_kind == "council" {
         council_body(bubble, cols, folds)
     } else {
-        prose::rows(&bubble.text, cols, 2, LayoutKind::User)
+        prose::rows_with_images(&bubble.text, cols, 2, LayoutKind::User, native)
     };
     let surface = Style::new("user-bubble-fg", "user-bubble-bg");
     let fill = (body
@@ -217,8 +236,8 @@ fn user_body(
     rows.push(pad);
 }
 
-fn error_card(rows: &mut Vec<Row>, markdown: &str, cols: usize) {
-    let style = Style::new("footer-error-fg", "warning-bg");
+fn error_card(rows: &mut Vec<Row>, markdown: &str, cols: usize, pad_fg: &'static str) {
+    let style = Style::new(pad_fg, "warning-bg");
     let rail = ink(style, "warning-border");
     rows.push(Row::new());
     let mut pad = Row::band(cols, style);
@@ -290,6 +309,7 @@ fn assistant_body(
     folds: &Disclosure,
     answer_band: bool,
     cancelled: bool,
+    native: bool,
 ) {
     if bubble.show_iterations {
         let mut steps = bubble.iterations.iter().enumerate().peekable();
@@ -353,10 +373,23 @@ fn assistant_body(
         rows.push(Row::band(cols, ink(vis_tui_text::ANSWER, inherited)));
     }
     if !bubble.text.trim().is_empty() {
-        rows.extend(prose::rows(&bubble.text, cols, 0, LayoutKind::Answer));
+        // The reference leaves three more cells beside traced answers.
+        let kind = if bubble.iterations.is_empty() {
+            LayoutKind::Answer
+        } else {
+            LayoutKind::TracedAnswer
+        };
+        rows.extend(prose::rows_with_images(&bubble.text, cols, 0, kind, native));
     }
     if has_trace && !bubble.text.trim().is_empty() {
-        rows.push(Row::band(cols, vis_tui_text::ANSWER));
+        // Lanterna keeps the card's frame ink when it fills the answer pad below it.
+        let style = match rows.last().and_then(|row| row.fill) {
+            Some((_, _, style)) if style.fg == "turn-separator-fg" => {
+                ink(vis_tui_text::ANSWER, style.fg)
+            }
+            _ => vis_tui_text::ANSWER,
+        };
+        rows.push(Row::band(cols, style));
     }
 }
 
@@ -480,6 +513,7 @@ fn iteration(
     let forms = list(step, "forms");
     let prose_text = text(step, "assistant_prose");
     if !prose_text.trim().is_empty() {
+        rows.push(Row::new());
         rows.extend(prose::rows(prose_text, cols, 0, LayoutKind::Answer));
     }
     let thinking = if bubble.show_thinking {
@@ -487,7 +521,13 @@ fn iteration(
     } else {
         ""
     };
-    if forms.is_empty() && thinking.is_empty() && list(step, "errors").is_empty() {
+    let digest_thinking = (bubble.progress.is_some() || bubble.status == "cancelled")
+        && nonblank(text(step, "thinking")).is_some();
+    if forms.is_empty()
+        && thinking.is_empty()
+        && !digest_thinking
+        && list(step, "errors").is_empty()
+    {
         return;
     }
     let id = format!("{}:{}:digest", bubble.id, index + 1);
@@ -508,6 +548,10 @@ fn iteration(
             states[1] += 1;
         }
         if f["is_running"].as_bool() == Some(true)
+            && !matches!(
+                text(&f["activity"], "state"),
+                "succeeded" | "failed" | "cancelled"
+            )
             && !list(&f["activity"], "rows")
                 .iter()
                 .any(|a| text(a, "state") == "running")

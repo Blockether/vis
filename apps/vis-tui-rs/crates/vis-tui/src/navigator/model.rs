@@ -133,6 +133,8 @@ pub struct NavigatorState {
     pub search: Option<RailSearch>,
     pub folder: Option<Folder>,
     pub(super) height: u16,
+    pub(super) local_dirty: Option<Vec<String>>,
+    pub(super) last_safety_poll: Option<(u64, Vec<String>)>,
     pub(super) overview: Option<Value>,
     pub(super) page_generations: BTreeMap<String, u64>,
     pub(super) generation: u64,

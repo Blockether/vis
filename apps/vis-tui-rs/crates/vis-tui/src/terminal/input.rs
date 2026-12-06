@@ -8,6 +8,8 @@ use vis_tui_theme::system::{self, Report};
 pub enum InputEvent {
     Terminal(Event),
     Scheme(Report),
+    Width(super::width::Report),
+    Window(u8, crate::media::terminal_image::Pixels),
 }
 
 #[cfg(unix)]
@@ -71,6 +73,10 @@ mod unix {
                 decoder: Decoder::default(),
                 pending: VecDeque::new(),
             })
+        }
+
+        pub fn width_reports(&mut self, enabled: bool) {
+            self.decoder.width_reports = enabled;
         }
 
         pub fn prepend(&mut self, events: VecDeque<InputEvent>) {
@@ -155,6 +161,7 @@ mod unix {
         output: VecDeque<InputEvent>,
         paste: bool,
         discard_paste: bool,
+        width_reports: bool,
         mouse_button: Option<MouseButton>,
     }
 
@@ -183,7 +190,12 @@ mod unix {
                     self.paste = true;
                     PASTE_START.len()
                 } else {
-                    let (n, event) = decode(buf, flush_escape, &mut self.mouse_button);
+                    let (n, event) = decode(
+                        buf,
+                        flush_escape,
+                        self.width_reports,
+                        &mut self.mouse_button,
+                    );
                     if let Some(event) = event {
                         self.output.push_back(event);
                     }
@@ -201,6 +213,7 @@ mod unix {
     fn decode(
         b: &[u8],
         flush_escape: bool,
+        width_reports: bool,
         mouse: &mut Option<MouseButton>,
     ) -> (usize, Option<InputEvent>) {
         let event = |e| Some(InputEvent::Terminal(e));
@@ -229,10 +242,16 @@ mod unix {
                 let Some(end) = end else {
                     return (if b.len() > SEQUENCE_LIMIT { b.len() } else { 0 }, None);
                 };
-                let report = std::str::from_utf8(&b[..end])
-                    .ok()
-                    .and_then(system::terminal_report);
-                (end, report.map(InputEvent::Scheme))
+                let sequence = std::str::from_utf8(&b[..end]).unwrap_or_default();
+                let report = system::terminal_report(sequence)
+                    .map(InputEvent::Scheme)
+                    .or_else(|| {
+                        width_reports
+                            .then(|| super::super::width::identity_report(sequence))
+                            .flatten()
+                            .map(InputEvent::Width)
+                    });
+                (end, report)
             }
             b'[' | b'O' => {
                 let Some(end) = b[2..]
@@ -245,6 +264,13 @@ mod unix {
                 let sequence = std::str::from_utf8(&b[..=end]).unwrap_or_default();
                 let e = system::terminal_report(sequence)
                     .map(InputEvent::Scheme)
+                    .or_else(|| window_report(sequence))
+                    .or_else(|| {
+                        width_reports
+                            .then(|| super::super::width::width_report(sequence))
+                            .flatten()
+                            .map(InputEvent::Width)
+                    })
                     .or_else(|| csi(&sequence[2..], mouse).and_then(event));
                 (end + 1, e)
             }
@@ -257,6 +283,23 @@ mod unix {
                 }
             }
         }
+    }
+
+    fn window_report(s: &str) -> Option<InputEvent> {
+        use crate::media::terminal_image::Pixels;
+        let mut fields = s.strip_prefix("\x1b[")?.strip_suffix('t')?.split(';');
+        let kind = fields.next()?.parse().ok()?;
+        let height = fields.next()?.parse::<i32>().ok()?;
+        let width = fields.next()?.parse::<i32>().ok()?;
+        (matches!(kind, 4 | 6 | 8) && width > 0 && height > 0 && fields.next().is_none()).then_some(
+            InputEvent::Window(
+                kind,
+                Pixels {
+                    width: width as u32,
+                    height: height as u32,
+                },
+            ),
+        )
     }
 
     fn character(b: &[u8], mods: KeyModifiers) -> (usize, Option<Event>) {
@@ -319,13 +362,6 @@ mod unix {
         let (head, end) = sequence.split_at(sequence.len().checked_sub(1)?);
         if head.starts_with('<') && matches!(end, "M" | "m") {
             return mouse(head, end, last_mouse);
-        }
-        if head.is_empty() {
-            match end {
-                "I" => return Some(Event::FocusGained),
-                "O" => return Some(Event::FocusLost),
-                _ => {}
-            }
         }
         let mut parts = head.split(';');
         let first = parts.next().unwrap_or_default();
@@ -690,6 +726,7 @@ impl Input {
     pub fn new() -> io::Result<Self> {
         Ok(Self(crossterm::event::EventStream::new(), VecDeque::new()))
     }
+    pub fn width_reports(&mut self, _enabled: bool) {}
     pub fn prepend(&mut self, queued: VecDeque<InputEvent>) {
         self.1 = queued;
     }

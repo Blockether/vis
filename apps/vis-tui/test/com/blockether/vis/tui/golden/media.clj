@@ -14,6 +14,8 @@
             [com.blockether.vis.tui.video-test :as video-fixture])
   (:import [com.googlecode.lanterna TerminalSize]
            [com.googlecode.lanterna.screen Screen]
+           [java.nio ByteBuffer]
+           [java.nio.file Files]
            [java.util Base64]))
 
 (defn- write-json! [out x]
@@ -153,6 +155,34 @@
                   :delete (image/kitty-delete-placement 5 17) :free (image/kitty-free-image 5)})
     1))
 
+(defn- zero-mp4-dates!
+  "Set both dates in the version-zero JCodec headers to the MP4 epoch."
+  [^ByteBuffer bytes start end]
+  (loop [at (long start)]
+    (when (< at (long end))
+      (let [size (Integer/toUnsignedLong (.getInt bytes (int at)))
+            tag (.getInt bytes (int (+ at 4)))
+            wide? (= size 1)
+            next (+ at (if wide? (.getLong bytes (int (+ at 8))) size))
+            body (+ at (if wide? 16 8))]
+        (assert (<= body next (long end)) "Invalid atom in the reference clip")
+        (cond
+          ;; moov, trak, mdia
+          (#{0x6d6f6f76 0x7472616b 0x6d646961} tag)
+          (zero-mp4-dates! bytes body next)
+
+          ;; mvhd, tkhd, mdhd: version and flags, creation date, modification date.
+          (#{0x6d766864 0x746b6864 0x6d646864} tag)
+          (do (assert (and (<= (+ body 12) next) (zero? (.get bytes (int body)))))
+              (.putLong bytes (int (+ body 4)) 0)))
+        (recur next)))))
+
+(defn- export-clip! [out]
+  (let [data (Files/readAllBytes (.toPath ^java.io.File (#'video-fixture/reference-clip)))]
+    (zero-mp4-dates! (ByteBuffer/wrap data) 0 (alength data))
+    (with-open [stream (io/output-stream out)]
+      (.write ^java.io.OutputStream stream data))))
+
 (defn export!
   "Write the media grids and escapes. Return the number of outputs."
   [out-dir]
@@ -189,6 +219,6 @@
                                "viewer" (viewer-grid (:input model) (:cols model) (:rows model) opts)
                                "inspector" (inspector-grid (:input model) (:cols model) (:rows model) opts))]]
         (grid/write-grid! (io/file out-dir (str id "-" name ".json")) captured))
-      (io/copy (#'video-fixture/reference-clip) (io/file out-dir "inputs" "moving-bar.mp4"))
+      (export-clip! (io/file out-dir "inputs" "moving-bar.mp4"))
       (+ 1 (* (count ids) (count cases)) (export-escapes! out-dir))
       (finally (theme/apply-theme! previous)))))

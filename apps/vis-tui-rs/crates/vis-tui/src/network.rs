@@ -1,22 +1,24 @@
 //! Network effects for the first screen. This module never draws to the TTY.
 
 use crate::state::{
-    Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
+    Effect, Message, QueueCommand, SessionRequest, TurnRead, TurnWatch, ingress, request_body,
 };
 use crate::{
-    cli::version,
+    cli::{Launch, version},
+    clock::{now_ms, wall_ms},
     live_views, media, navigator, settings,
     voice::{VoiceEffect, VoiceRuntime},
 };
 use futures::{
     StreamExt,
+    future::{AbortHandle, Abortable},
     stream::{FuturesOrdered, FuturesUnordered},
 };
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -30,6 +32,7 @@ use vis_tui_wire::{
 pub enum Request {
     Refresh,
     Open(String),
+    OpenCreated(String),
     Effect(Effect),
     Voice(VoiceEffect),
     Feature(Feature, mpsc::Sender<FeatureReply>),
@@ -39,6 +42,10 @@ pub enum Feature {
     Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
     BrowserCatalog,
     Palette(crate::shell::palette_action::Request),
+    ReorderProjectSession {
+        id: String,
+        delta: isize,
+    },
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
@@ -77,14 +84,12 @@ pub enum Feature {
         id: String,
         revision: Option<u64>,
     },
-    CancelTask {
-        sid: String,
+    FleetAppAction {
         id: String,
+        kind: FleetAction,
+        body: Value,
     },
-    TaskLog {
-        sid: String,
-        id: String,
-    },
+    TaskLog(TaskLog),
     Live {
         sid: String,
         effect: live_views::Effect,
@@ -94,6 +99,24 @@ pub enum Feature {
         id: String,
         body: Value,
     },
+    InspectArtifacts {
+        sid: String,
+        request_id: u64,
+    },
+    OpenArtifact {
+        sid: String,
+        row: media::artifact_inspector::Row,
+    },
+    AttachmentPicker {
+        sid: String,
+        workspace: std::path::PathBuf,
+    },
+    StageAttachments(super::shell::attachments::Stage),
+    OpenMcpApp {
+        sid: String,
+        iteration: String,
+        index: u64,
+    },
     OpenTarget(String),
     OpenMedia {
         node: Value,
@@ -102,7 +125,27 @@ pub enum Feature {
     Media(media::Effect),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskLog {
+    pub sid: String,
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FleetAction {
+    Connect,
+    Run,
+    Save(u64),
+    Send(u64),
+}
+
 pub enum FeatureReply {
+    FleetAppAction {
+        id: String,
+        kind: FleetAction,
+        outcome: Value,
+    },
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
     Palette(crate::shell::palette_action::Reply),
@@ -140,7 +183,14 @@ pub enum FeatureReply {
         revision: Option<u64>,
         page: Result<Value, String>,
     },
-    TaskLog(Result<Value, String>),
+    TaskLog(TaskLog, Vec<String>),
+    FormAnswered {
+        sid: String,
+        id: String,
+        accepted: bool,
+        errors: Option<live_views::form::Values>,
+        notice: Option<&'static str>,
+    },
     ActivityExport(Result<String, String>),
     LiveRepair {
         sid: String,
@@ -153,11 +203,23 @@ pub enum FeatureReply {
         request_id: u64,
         page: Result<Value, String>,
     },
+    Artifacts {
+        sid: String,
+        request_id: u64,
+        result: Result<Vec<Value>, String>,
+    },
+    ArtifactOpened {
+        sid: String,
+        result: Result<Option<(std::path::PathBuf, bool)>, &'static str>,
+    },
+    AttachmentPicker(String, Option<super::shell::attachments::PickerSession>),
+    StagedAttachments(String, crate::composer::attachments::Admission),
+    LocalNotice(Message),
     Media(Option<media::MediaMsg>),
 }
 
 impl Feature {
-    async fn run(self, client: &Client) -> FeatureReply {
+    async fn run(self, client: &Client, launch: &Launch) -> FeatureReply {
         let error = |e: Error| e.to_string();
         match self {
             Self::Navigation(query, reply) => {
@@ -232,16 +294,17 @@ impl Feature {
                 FeatureReply::Mutated(mutation, result.map_err(error))
             }
             Self::CreateSession => {
-                let request = serde_json::from_value(
-                    json!({"channel":"tui", "root":std::env::current_dir().ok(), "idempotency_key":format!("tui:{}-{}", std::process::id(), now_ms())}),
-                );
-                let created = match request {
-                    Ok(request) => client.create_session(&request).await.and_then(|session| {
-                        serde_json::to_value(session).map_err(|_| Error::Decode)
-                    }),
-                    Err(_) => Err(Error::Decode),
-                };
-                FeatureReply::Created(created)
+                let root = std::env::current_dir().ok();
+                let id = create_key();
+                let body = create_body(launch, root.as_deref(), &id);
+                FeatureReply::Created(
+                    client
+                        .create_session_with_options(&body)
+                        .await
+                        .and_then(|session| {
+                            serde_json::to_value(session).map_err(|_| Error::Decode)
+                        }),
+                )
             }
             Self::Activity {
                 sid,
@@ -269,11 +332,23 @@ impl Feature {
                     _ => Err("Could not copy the whole Activity history — press copy again to retry".into()),
                 })
             }
-            Self::CancelTask { sid, id } => {
-                FeatureReply::Written(client.state_cancel_task(&sid, &id).await.map_err(error))
+            Self::FleetAppAction { id, kind, body } => {
+                let outcome = client.app_action(None, &id, &body).await;
+                FeatureReply::FleetAppAction { id, kind, outcome }
             }
-            Self::TaskLog { sid, id } => {
-                FeatureReply::TaskLog(client.state_task_log(&sid, &id).await.map_err(error))
+            Self::TaskLog(log) => {
+                let lines = match client.state_task_log(&log.sid, &log.id).await {
+                    Ok(page) => match page["lines"].as_array() {
+                        None => vec!["This task keeps no output.".into()],
+                        Some(lines) if lines.is_empty() => vec!["No output yet.".into()],
+                        Some(lines) => lines
+                            .iter()
+                            .filter_map(|line| line.as_str().map(str::to_owned))
+                            .collect(),
+                    },
+                    Err(error) => vec![format!("Could not read the output: {error}")],
+                };
+                FeatureReply::TaskLog(log, lines)
             }
             Self::ViewAction { sid, id, body } => FeatureReply::Written(
                 client
@@ -291,27 +366,55 @@ impl Feature {
                         || json!({"action":"interrupt"}),
                         |note| json!({"action":"interrupt", "note":note}),
                     );
-                    FeatureReply::Written(
-                        client
-                            .state_view_action(&sid, &id, &body)
-                            .await
-                            .map_err(error),
-                    )
+                    match client.state_view_action(&sid, &id, &body).await {
+                        Ok(value) => FeatureReply::Written(Ok(value)),
+                        Err(error) => FeatureReply::LocalNotice(Message::TimedNotice {
+                            text: format!("Could not stop the view: {error}"),
+                            level: "error",
+                            ttl_ms: 5000,
+                            now_ms: now_ms(),
+                        }),
+                    }
                 }
                 live_views::Effect::Answer { id, answer } => {
+                    let cancelling = matches!(answer, live_views::form::Answer::Cancel);
                     let body = match answer {
                         live_views::form::Answer::Submit(values) => {
                             json!({"action":"submit", "values":values})
                         }
                         live_views::form::Answer::Cancel => json!({"action":"cancel"}),
                     };
-                    // Do not surface a gateway error that could echo input values.
-                    FeatureReply::Written(
-                        client
-                            .state_view_action(&sid, &id, &body)
-                            .await
-                            .map_err(|_| "The gateway did not accept the form answer.".into()),
-                    )
+                    let outcome = match client.state_view_action(&sid, &id, &body).await {
+                        Ok(value) => Some(value),
+                        Err(Error::Status { status, .. }) if status.as_u16() == 404 => {
+                            Some(json!({"is_accepted":true}))
+                        }
+                        Err(_) => None,
+                    };
+                    let accepted = outcome.as_ref().is_some_and(|o| o["is_accepted"] == true);
+                    // Only the form may display field validation messages. HTTP
+                    // errors can echo input and must not go into a notice.
+                    let errors = (!cancelling).then(|| {
+                        outcome
+                            .as_ref()
+                            .and_then(|o| o["errors"].as_object())
+                            .cloned()
+                            .unwrap_or_default()
+                    });
+                    let notice = if cancelling && !accepted {
+                        Some("Could not cancel the form.")
+                    } else if outcome.is_none() {
+                        Some("Could not submit the form.")
+                    } else {
+                        None
+                    };
+                    FeatureReply::FormAnswered {
+                        sid,
+                        id,
+                        accepted,
+                        errors,
+                        notice,
+                    }
                 }
                 live_views::Effect::SearchLog {
                     id,
@@ -332,6 +435,95 @@ impl Feature {
                     }
                 }
             },
+            Self::InspectArtifacts { sid, request_id } => {
+                let result = client
+                    .session_artifacts(&sid)
+                    .await
+                    .map(|mut rows| {
+                        rows.retain(|row| row["media_type"] != "application/vnd.vis.app+json");
+                        rows
+                    })
+                    .map_err(|_| "Artifact index unavailable".into());
+                FeatureReply::Artifacts {
+                    sid,
+                    request_id,
+                    result,
+                }
+            }
+            Self::OpenArtifact { sid, row } => {
+                let downloads = crate::shell::paths::saved_artifacts_dir();
+                let result = media::open_artifact(client, &sid, &row, downloads).await;
+                FeatureReply::ArtifactOpened { sid, result }
+            }
+            Self::AttachmentPicker { sid, workspace } => {
+                let picker = match client.capabilities().await {
+                    Ok(capabilities) => {
+                        let paths = client
+                            .suggest_files(&sid, "", 1000)
+                            .await
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|row| row.name)
+                            .collect();
+                        let held_sid = sid.clone();
+                        tokio::task::spawn_blocking(move || {
+                            super::shell::attachments::PickerSession::new(
+                                held_sid,
+                                workspace,
+                                &capabilities,
+                                paths,
+                            )
+                        })
+                        .await
+                        .ok()
+                    }
+                    Err(_) => None,
+                };
+                FeatureReply::AttachmentPicker(sid, picker)
+            }
+            Self::StageAttachments(stage) => {
+                let sid = stage.picker.sid.clone();
+                let admission = tokio::task::spawn_blocking(move || stage.run())
+                    .await
+                    .unwrap_or_default();
+                FeatureReply::StagedAttachments(sid, admission)
+            }
+            Self::ReorderProjectSession { id, delta } => {
+                let reordered = client.reorder_project_session(&id, delta).await;
+                if reordered {
+                    FeatureReply::LocalNotice(Message::TimedNotice {
+                        text: "Reordered session".into(),
+                        level: "success",
+                        ttl_ms: 1500,
+                        now_ms: now_ms(),
+                    })
+                } else {
+                    FeatureReply::Written(Ok(Value::Null))
+                }
+            }
+            Self::OpenMcpApp {
+                sid,
+                iteration,
+                index,
+            } => {
+                let (text, level, ttl_ms) = match client.mcp_app_url(&sid, &iteration, index).await
+                {
+                    Ok(url) => {
+                        let cwd = std::env::current_dir().unwrap_or_default();
+                        match media::external_opener::open(&cwd, &url, false).await {
+                            Ok(_) => ("Opened the MCP app in the browser.", "info", 2500),
+                            Err(_) => ("The browser could not open the MCP app.", "warn", 5000),
+                        }
+                    }
+                    Err(_) => ("Artifact could not be opened.", "warn", 5000),
+                };
+                FeatureReply::LocalNotice(Message::TimedNotice {
+                    text: text.into(),
+                    level,
+                    ttl_ms,
+                    now_ms: now_ms(),
+                })
+            }
             Self::OpenTarget(url) => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 FeatureReply::Written(
@@ -369,8 +561,7 @@ impl Feature {
 pub async fn run(
     target: Target,
     connected: Arc<OnceLock<Arc<Client>>>,
-    open: Option<String>,
-    recent: bool,
+    startup: Startup,
     messages: mpsc::Sender<Message>,
     mut requests: mpsc::Receiver<Request>,
     mut shutdown: oneshot::Receiver<()>,
@@ -385,7 +576,7 @@ pub async fn run(
     let client = Arc::new(client);
     let _ = connected.set(Arc::clone(&client));
     {
-        let session_loop = serve(&client, open, recent, &messages, &mut requests);
+        let session_loop = serve(&client, startup, &messages, &mut requests);
         tokio::select! {
             () = session_loop => {},
             _ = &mut shutdown => {},
@@ -394,30 +585,125 @@ pub async fn run(
     let _ = timeout(Duration::from_secs(2), client.release()).await;
 }
 
-async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message>) -> bool {
-    let message = match client.session_detail(id).await {
-        Ok((session, data)) => Message::OpenedAt {
-            session,
-            cursor: data["resume"]["cursor"].as_i64().unwrap_or_default(),
-            data,
-            now_ms: now_ms(),
-        },
-        Err(error) => Message::GatewayError(error.to_string()),
-    };
-    messages.send(message).await.is_ok()
+#[derive(Default)]
+pub struct Startup {
+    pub open: Option<String>,
+    pub recent: bool,
+    pub launch: Launch,
 }
 
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+fn create_key() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "tui:{}-{}-{}",
+        std::process::id(),
+        wall_ms(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn create_body(launch: &Launch, root: Option<&std::path::Path>, key: &str) -> Value {
+    let mut body = json!({"channel":"tui", "idempotency_key":key});
+    if let Some(root) = root {
+        body["root"] = json!(root);
+    }
+    if let Some(id) = &launch.runtime_id {
+        body["runtime_id"] = json!(id);
+    }
+    if let Some(sources) = &launch.sources {
+        body["sources"] = json!(sources);
+    }
+    if let Some(extensions) = &launch.extensions {
+        body["extensions"] = json!(extensions);
+    }
+    if let Some(tools) = &launch.tools {
+        body["tools"] = json!(tools);
+    }
+    body
+}
+
+async fn open_session(
+    client: &Client,
+    id: &str,
+    tools: &mut Option<Vec<String>>,
+) -> Result<Message, Error> {
+    let (session, mut data) = client.session_detail(id).await?;
+    if !data["resume"]["workspace"]["root"].is_string()
+        && let Ok(workspace) = client.session_workspace(&session.id).await
+    {
+        data["workspace"] = workspace;
+    }
+    if let Some(tools) = tools.take()
+        && let Err(error) = client.set_saved_session_tools(&session.id, &tools).await
+    {
+        return Ok(Message::LaunchError(format!("--tools: {error}")));
+    }
+    Ok(Message::OpenedAt {
+        session,
+        cursor: data["resume"]["cursor"].as_i64().unwrap_or_default(),
+        data,
+        now_ms: now_ms(),
+    })
+}
+
+async fn missing_session(client: &Client, id: &str) -> Message {
+    let mut text = format!("Session not found: {id}");
+    let rows = client
+        .sessions(10, None)
+        .await
+        .map(|page| page.sessions)
+        .unwrap_or_default();
+    if rows.is_empty() {
+        text.push_str(
+            "\n\nNo sessions exist yet - run `vis-agent tui` without --session-id first.",
+        );
+    } else {
+        text.push_str("\n\nAvailable sessions (most recent first):");
+        for row in rows {
+            use std::fmt::Write;
+            let short: String = row.id.chars().take(8).collect();
+            let title = row
+                .title
+                .as_deref()
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or("(untitled)");
+            let _ = write!(text, "\n  {short}  {title}");
+        }
+        text.push_str("\n\nUse the 8-char prefix or full UUID with --session-id.");
+    }
+    Message::LaunchError(text)
+}
+
+fn recent_session(rows: &[vis_tui_wire::model::Session]) -> Option<&str> {
+    rows.iter()
+        .rev()
+        .filter(|row| {
+            row.turn_count > 0
+                || !matches!(
+                    row.title
+                        .as_deref()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "" | "untitled" | "untitled session"
+                )
+        })
+        .max_by_key(|row| {
+            (
+                row.favorite_rank.map(|rank| std::cmp::Reverse(rank as i64)),
+                row.turn_count > 0,
+                row.modified_at.or(row.created_at).unwrap_or_default(),
+                row.turn_count,
+            )
+        })
+        .map(|row| row.id.as_str())
 }
 
 async fn serve(
     client: &Arc<Client>,
-    open: Option<String>,
-    recent: bool,
+    startup: Startup,
     messages: &mpsc::Sender<Message>,
     requests: &mut mpsc::Receiver<Request>,
 ) {
@@ -430,12 +716,17 @@ async fn serve(
     let dispatcher = async {
         let voice = VoiceRuntime::default();
         let (voice_out, mut voice_in) = mpsc::unbounded_channel();
-        let mut selected = open;
+        let mut selected: Option<(String, bool)> = None;
         let mut refresh = true;
-        let mut recent = recent;
+        let mut launch = startup.launch;
+        let mut tools = launch.open_tools.take();
+        let mut initial = Some((startup.open, startup.recent));
+        let launch = &launch;
         let mut timer = tokio::time::interval(Duration::from_millis(250));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reads = FuturesUnordered::new();
+        let mut turn_reads = FuturesUnordered::new();
+        let mut watches: BTreeMap<String, (TurnWatch, AbortHandle)> = BTreeMap::new();
         let mut features = FuturesUnordered::new();
         let mut writes = FuturesOrdered::new();
         // Only one mutation runs at once. FuturesOrdered orders *outputs*
@@ -444,32 +735,7 @@ async fn serve(
         while !messages.is_closed() {
             if refresh {
                 let message = match client.state_recent_sessions().await {
-                    Ok(page) => {
-                        if recent && selected.is_none() {
-                            selected = page
-                                .sessions
-                                .iter()
-                                .find(|row| {
-                                    row.channel.as_deref() == Some("tui")
-                                        && (row.turn_count != 0
-                                            || row
-                                                .title
-                                                .as_ref()
-                                                .is_some_and(|s| !s.trim().is_empty()))
-                                })
-                                .map(|row| row.id.clone());
-                        }
-                        recent = false;
-                        if let Some(id) = &mut selected
-                            && let Some(row) = page
-                                .sessions
-                                .iter()
-                                .find(|row| row.id.starts_with(id.as_str()))
-                        {
-                            *id = row.id.clone();
-                        }
-                        Message::Sessions(page.sessions)
-                    }
+                    Ok(page) => Message::Sessions(page.sessions),
                     Err(error) => Message::GatewayError(error.to_string()),
                 };
                 if messages.send(message).await.is_err() {
@@ -477,10 +743,48 @@ async fn serve(
                 }
                 refresh = false;
             }
-            if let Some(id) = selected.take()
-                && !open_session(client, &id, messages).await
-            {
-                break;
+            if let Some((id, recent)) = initial.take() {
+                let event = if let Some(id) = id {
+                    let resolved = client.resolve_saved_session_id(&id).await;
+                    Some(match resolved {
+                        Ok(Some(full)) => match open_session(client, &full, &mut tools).await {
+                            Ok(message) => message,
+                            Err(Error::Http(_)) => missing_session(client, &id).await,
+                            Err(error) => Message::LaunchError(error.to_string()),
+                        },
+                        Ok(None) => missing_session(client, &id).await,
+                        Err(error) => Message::LaunchError(error.to_string()),
+                    })
+                } else if recent {
+                    let page = client.sessions(15, None).await.ok();
+                    let event = if let Some(id) = page
+                        .as_ref()
+                        .and_then(|page| recent_session(&page.sessions))
+                    {
+                        open_session(client, id, &mut tools).await.ok()
+                    } else {
+                        None
+                    };
+                    Some(event.unwrap_or(Message::CreateStartupSession))
+                } else {
+                    None
+                };
+                if let Some(event) = event
+                    && messages.send(event).await.is_err()
+                {
+                    break;
+                }
+            }
+            if let Some((id, created)) = selected.take() {
+                let result = if created {
+                    open_session(client, &id, &mut None).await
+                } else {
+                    open_session(client, &id, &mut tools).await
+                };
+                let event = result.unwrap_or_else(|error| Message::GatewayError(error.to_string()));
+                if messages.send(event).await.is_err() {
+                    break;
+                }
             }
             if writes.is_empty()
                 && let Some(effect) = waiting.pop_front()
@@ -489,10 +793,24 @@ async fn serve(
             }
             let message = tokio::select! {
                 signal = fleet_signals.recv() => match signal {
-                    Some(Signal::Connected) => { refresh = true; None }
+                    Some(Signal::Connected) => {
+                        refresh = true;
+                        reads.push(execute(client, Effect::RefreshFleetApps));
+                        None
+                    }
                     Some(Signal::Event(event)) => {
                         refresh |= ingress::refresh_fleet(&event);
-                        (event["type"] == "settings.changed").then_some(Message::SettingsChanged)
+                        match event["type"].as_str() {
+                            Some("event.elided") => {
+                                if event["scope"] == "fleet" {
+                                    reads.push(execute(client, Effect::RefreshFleetApps));
+                                }
+                                Some(Message::FleetGap)
+                            }
+                            Some("settings.changed") => Some(Message::SettingsChanged),
+                            Some("view.open" | "view.patch" | "view.close") => Some(Message::FleetAppFrame(event)),
+                            _ => None,
+                        }
                     }
                     Some(Signal::Disconnected) => None,
                     None => break,
@@ -505,12 +823,25 @@ async fn serve(
                 message = voice_in.recv() => message.map(Message::Voice),
                 _ = features.next(), if !features.is_empty() => None,
                 result = reads.next(), if !reads.is_empty() => result.flatten(),
+                result = turn_reads.next(), if !turn_reads.is_empty() => {
+                    match result {
+                        Some(Ok((watch, result))) => {
+                            let watch: TurnWatch = watch;
+                            watches.get(&watch.session).is_some_and(|(active, _)| active == &watch).then(|| {
+                                watches.remove(&watch.session);
+                                Message::WatchedResult { watch, result, now_ms: now_ms() }
+                            })
+                        }
+                        _ => None,
+                    }
+                },
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; None }
-                    Some(Request::Open(id)) => { selected = Some(id); None }
+                    Some(Request::Open(id)) => { selected = Some((id, false)); None }
+                    Some(Request::OpenCreated(id)) => { selected = Some((id, true)); None }
                     Some(Request::Feature(feature, out)) => {
-                        features.push(async move { let _ = out.send(feature.run(client).await).await; });
+                        features.push(async move { let _ = out.send(feature.run(client, launch).await).await; });
                         None
                     }
                     Some(Request::Voice(effect)) => {
@@ -518,7 +849,28 @@ async fn serve(
                         voice.run(effect, client.clone(), move |message| { let _ = out.send(message); });
                         None
                     }
+                    Some(Request::Effect(Effect::WatchTurn(watch))) => {
+                        let (stop, registration) = AbortHandle::new_pair();
+                        if let Some((_, previous)) = watches.insert(watch.session.clone(), (watch.clone(), stop)) {
+                            previous.abort();
+                        }
+                        turn_reads.push(Abortable::new(watch_turn(client, messages, watch), registration));
+                        None
+                    }
+                    Some(Request::Effect(Effect::StopWatching(watch))) => {
+                        if watches.get(&watch.session).is_some_and(|(active, _)| active == &watch)
+                            && let Some((_, stop)) = watches.remove(&watch.session)
+                        {
+                            stop.abort();
+                        }
+                        None
+                    }
                     Some(Request::Effect(Effect::Subscribe(ids))) => {
+                        watches.retain(|id, (_, stop)| {
+                            let keep = ids.contains_key(id);
+                            if !keep { stop.abort(); }
+                            keep
+                        });
                         if ids.is_empty() { let _ = sub.send(Subscription::Off); }
                         else { let _ = sub.send(Subscription::Sessions(ids)); }
                         None
@@ -543,9 +895,59 @@ async fn serve(
     tokio::select! { () = dispatcher => {}, () = fleet_listener => {}, () = session_listener => {} }
 }
 
+async fn watch_turn(
+    client: &Client,
+    messages: &mpsc::Sender<Message>,
+    watch: TurnWatch,
+) -> (TurnWatch, Result<Value, events::WaitError>) {
+    let mut result = events::wait_for_turn(client, &watch.session, &watch.turn, |raw| {
+        let watch = watch.clone();
+        async move {
+            let _ = messages
+                .send(Message::WatchedFrame {
+                    watch,
+                    raw,
+                    now_ms: now_ms(),
+                })
+                .await;
+        }
+    })
+    .await;
+    if watch.direct_submit
+        && let Ok(row) = &mut result
+    {
+        read_terminal_trace(client, &watch.session, &watch.turn, row).await;
+    }
+    (watch, result)
+}
+
+async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut Value) {
+    if matches!(
+        row["status"].as_str(),
+        Some("completed" | "failed" | "cancelled")
+    ) && let Ok(trace) = client.state_trace(session, id).await
+        && let Some(entries) = trace.get("iterations")
+    {
+        row["iterations"] = entries.clone();
+    }
+}
+
 async fn execute(client: &Client, effect: Effect) -> Option<Message> {
     match effect {
-        Effect::Subscribe(_) => None,
+        Effect::Subscribe(_) | Effect::WatchTurn(_) | Effect::StopWatching(_) => None,
+        Effect::RefreshFleetApps => client
+            .global_apps()
+            .await
+            .ok()
+            .map(Message::FleetAppsLoaded),
+        Effect::ReadFleetApp { id, held } => {
+            let view = read_fleet_app(client, &id, held.as_ref()).await;
+            Some(Message::FleetAppRead {
+                id,
+                view,
+                now_ms: now_ms(),
+            })
+        }
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
             None
@@ -626,6 +1028,20 @@ async fn read_or_write(
         SessionRequest::CancelCurrent { owner_key, .. } => {
             retry_cancel(|| client.state_cancel_current(id, owner_key)).await
         }
+        SessionRequest::Workspace { .. } => client.session_workspace(id).await,
+        SessionRequest::ProbeOwnedTurn { owner_key, .. } => {
+            let answer = client.state_turns(id).await?;
+            Ok(answer["turns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["idempotency_key"] == owner_key.as_str())
+                .cloned()
+                .unwrap_or_default())
+        }
+        SessionRequest::CancelTask { id: task_id, .. } => {
+            client.cancel_background_task(id, task_id).await
+        }
         SessionRequest::CancelDetached => {
             let rows = client.state_turns(id).await?;
             let turn = rows["turns"]
@@ -647,13 +1063,7 @@ async fn read_or_write(
             TurnRead::Trace { .. } => client.state_trace(id, turn_id).await,
             _ => {
                 let mut row = client.state_turn(id, turn_id).await?;
-                if matches!(
-                    row["status"].as_str(),
-                    Some("completed" | "failed" | "cancelled")
-                ) && let Ok(trace) = client.state_trace(id, turn_id).await
-                {
-                    row["iterations"] = trace["iterations"].clone();
-                }
+                read_terminal_trace(client, id, turn_id, &mut row).await;
                 Ok(row)
             }
         },
@@ -678,8 +1088,90 @@ async fn retry_cancel<F: Future<Output = Result<Value, Error>>>(
     for delay in [200, 400] {
         match send().await {
             Err(Error::Transport { .. }) => tokio::time::sleep(Duration::from_millis(delay)).await,
-            result => return result,
+            result => return cancel_response(result),
         }
     }
-    send().await
+    cancel_response(send().await)
+}
+
+fn cancel_response(result: Result<Value, Error>) -> Result<Value, Error> {
+    match result {
+        Err(Error::Status { code, .. }) => {
+            Ok(json!({"cancel_error": code.unwrap_or_else(|| "gateway-error".into())}))
+        }
+        Err(Error::Transport { .. }) => Ok(json!({"cancel_error": "gateway-unreachable"})),
+        result => result,
+    }
+}
+
+async fn read_fleet_app(client: &Client, id: &str, held: Option<&Value>) -> Option<Value> {
+    if let Some(held) = held.filter(|held| held["is_summary"] != true) {
+        let answer = client
+            .app_read(None, id, Some(held["seq"].as_i64().unwrap_or_default()))
+            .await
+            .ok()?;
+        if let Some(patches) = answer["patches"].as_array() {
+            if let Ok(view) = crate::live_views::model::caught_up(held, patches) {
+                return Some(view);
+            }
+        } else {
+            return answer.get("view").cloned();
+        }
+    }
+    client
+        .app_read(None, id, None)
+        .await
+        .ok()?
+        .get("view")
+        .cloned()
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn session_create_body_matches_reference_launch_keys() {
+        // chat/create-session* and client/create-session!: absent options are absent
+        // on the wire, and explicit empty lists must not turn into absent keys.
+        let root = std::path::Path::new("/work/sample");
+        let key = "tui:fixture";
+        assert_eq!(
+            create_body(&Launch::default(), Some(root), key),
+            json!({
+                "channel":"tui", "root":"/work/sample", "idempotency_key":"tui:fixture"
+            })
+        );
+        let launch = Launch {
+            runtime_id: Some("babashka".into()),
+            sources: Some(vec![]),
+            extensions: Some(vec!["clj".into()]),
+            tools: Some(vec!["-clj.format".into()]),
+            open_tools: Some(vec!["not-for-new-sessions".into()]),
+        };
+        assert_eq!(
+            create_body(&launch, Some(root), key),
+            json!({
+                "channel":"tui", "root":"/work/sample", "idempotency_key":"tui:fixture",
+                "runtime_id":"babashka", "sources":[], "extensions":["clj"], "tools":["-clj.format"]
+            })
+        );
+    }
+
+    #[test]
+    fn continue_skips_untitled_shells_and_keeps_real_turns() {
+        let row = |id, title, count| {
+            serde_json::from_value::<vis_tui_wire::model::Session>(json!({
+            "id": id, "channel": "tui", "title": title, "turn_count": count, "agent_name": "Vis",
+            "status": "idle", "live": false
+        })).unwrap()
+        };
+        let rows = [
+            row("empty", " Untitled Session ", 0),
+            row("named", "Notes", 0),
+            row("historical", "Untitled", 1),
+        ];
+        assert_eq!(recent_session(&rows), Some("historical"));
+        assert_eq!(recent_session(&rows[..1]), None);
+    }
 }

@@ -253,6 +253,7 @@ pub enum BrowserMsg {
         active: Option<String>,
     },
     Close,
+    FleetGap,
     Resize {
         budget: usize,
     },
@@ -432,15 +433,16 @@ impl BrowserState {
             .map(|t| t.session_id.clone())
             .collect();
         dirty.sort();
+        let searching = !self.query.text.trim().is_empty();
         let query = Query::Search(SessionSearch {
             query: self.query.text.clone(),
-            limit: PAGE_SIZE,
+            limit: if searching { 60 } else { PAGE_SIZE },
             after,
             project: self.project_scope.clone(),
             groups: (!self.selected_groups.is_empty())
                 .then(|| self.selected_groups.iter().cloned().collect()),
             dirty,
-            include_archived: false,
+            include_archived: searching,
             only_archived: self.archived,
             ..SessionSearch::default()
         });
@@ -549,7 +551,12 @@ fn group_target(state: &BrowserState, row: &SessionRow) -> Target {
 }
 
 fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
-    if key.kind == KeyEventKind::Release || key.modifiers.contains(KeyModifiers::ALT) {
+    let reorder = matches!(key.code, KeyCode::Up | KeyCode::Down)
+        && key
+            .modifiers
+            .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT);
+    if key.kind == KeyEventKind::Release || (!reorder && key.modifiers.contains(KeyModifiers::ALT))
+    {
         return Vec::new();
     }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -567,13 +574,9 @@ fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
         }
     };
     if let Some(delta) = delta {
-        if key.modifiers.contains(KeyModifiers::SHIFT)
-            && let Some(row) = row
-        {
-            let target = group_target(state, row);
+        if reorder && let Some(row) = row {
             state.close();
             return vec![Effect::ReorderSession {
-                project: target.project().into(),
                 id: row.id.clone(),
                 delta: delta.signum(),
             }];
@@ -698,6 +701,7 @@ pub fn update(state: &mut BrowserState, msg: BrowserMsg) -> Vec<Effect> {
             state.close();
             Vec::new()
         }
+        BrowserMsg::FleetGap => vec![state.request(None, true)],
         BrowserMsg::Key(key) => browser_key(state, key),
         BrowserMsg::Resize { budget } => {
             state.budget = budget;
@@ -845,7 +849,7 @@ pub fn panes(area: Rect) -> Panes {
         list_x: 2,
         list_width: list.saturating_sub(4).max(1),
         preview_x: divider + 2,
-        preview_width: usize::from(area.width).saturating_sub(divider + 5).max(1),
+        preview_width: usize::from(area.width).saturating_sub(divider + 4).max(1),
         budget: usize::from(area.height.saturating_sub(2)).max(1),
     }
 }
@@ -1109,7 +1113,7 @@ fn draw_preview(
         let note = if !query.is_empty() {
             Some(if state.loading {
                 "Searching messages…"
-            } else if text(&row.matches, "kind") == "title" {
+            } else if row.matches["is_in_title"] == true || text(&row.matches, "kind") == "title" {
                 "The title matches. No message matches."
             } else {
                 "No message matches."

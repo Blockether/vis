@@ -102,6 +102,10 @@ pub enum NavigatorMsg {
         height: u16,
     },
     Refresh(u16),
+    SafetyPoll {
+        now: u64,
+        dirty: Vec<String>,
+    },
     RefreshImportedProject {
         project: Option<String>,
         height: u16,
@@ -135,6 +139,9 @@ fn next_generation(state: &mut NavigatorState) -> u64 {
 }
 
 pub(super) fn dirty_ids(state: &NavigatorState) -> Vec<String> {
+    if let Some(dirty) = &state.local_dirty {
+        return dirty.clone();
+    }
     state
         .tabs
         .iter()
@@ -1122,6 +1129,8 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
             state.focused = focused;
             state.index = 0;
             state.folder = None;
+            // Opening already reads these windows. Start the safety interval here.
+            state.last_safety_poll = Some((state.now_ms.max(0) as u64, dirty_ids(state)));
             return refresh_with_windows(state, height);
         }
         NavigatorMsg::Close => {
@@ -1158,6 +1167,29 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
                 effects.extend(page_query(state, &project, height));
             }
             return effects;
+        }
+        NavigatorMsg::SafetyPoll { now, dirty } => {
+            let due = state
+                .last_safety_poll
+                .as_ref()
+                .is_none_or(|(last, previous)| {
+                    now.saturating_sub(*last) >= 60_000 || previous != &dirty
+                });
+            state.local_dirty = Some(dirty);
+            let ready = state.open
+                && !state.loading
+                && state.folder.is_none()
+                && state.search.is_none()
+                && state.removing.is_none()
+                && state
+                    .pages
+                    .iter()
+                    .flat_map(|pages| pages.values())
+                    .all(|page| !page.loading);
+            if ready && due {
+                state.last_safety_poll = Some((now, dirty_ids(state)));
+                return refresh_with_windows(state, state.height);
+            }
         }
         NavigatorMsg::Wire(reply, value) => return apply_reply(state, reply, value),
         NavigatorMsg::Paste(text, height) => {
@@ -1206,7 +1238,6 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
                             clear_session(state, id);
                             effects.push(Effect::SessionDeleted(id.to_owned()));
                         }
-
                     }
                     Mutation::CreateProject { .. }
                     | Mutation::EnsureProject { .. }

@@ -11,7 +11,6 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-arboard.workspace = true
 base64.workspace = true
 image = { workspace = true, features = ["bmp", "gif", "jpeg", "webp"] }
 re_mp4.workspace = true
@@ -32,7 +31,7 @@ vis-tui-width.workspace = true
 vis-tui-text.workspace = true
 vis-tui-syntax.workspace = true
 vis-tui-mermaid.workspace = true
-time = { workspace = true, features = ["parsing"] }
+time = { workspace = true, features = ["parsing", "local-offset"] }
 sha2.workspace = true
 cpal.workspace = true
 symphonia.workspace = true

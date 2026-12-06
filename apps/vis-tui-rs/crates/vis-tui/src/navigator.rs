@@ -70,7 +70,6 @@ pub enum Effect {
         data: Result<Value, String>,
     },
     ReorderSession {
-        project: String,
         id: String,
         delta: isize,
     },

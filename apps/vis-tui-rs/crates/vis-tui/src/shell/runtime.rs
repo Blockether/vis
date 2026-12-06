@@ -1,6 +1,9 @@
 //! Foreground feature state and input adapters.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -42,6 +45,8 @@ pub struct Runtime {
     pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
     pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
+    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
+    pub(super) navigator_tick_ms: Option<u64>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
     pub startup: startup::Phase,
@@ -51,18 +56,26 @@ pub struct Runtime {
     pub help_max: usize,
     pub help_prefix: bool,
     pub transcript: BTreeMap<String, TranscriptState>,
-    pub(super) dragging_scrollbar: bool,
+    scrollbar_grip: Option<u16>,
+    selection_press: Option<(String, u16, Instant)>,
+    selection_line: bool,
     pub team: AgentTeamState,
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
+    pub global_app: crate::apps::AppsState,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
+    pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
+    pub(super) artifact_request_id: u64,
+    inspector_session: Option<String>,
+    pub cell_size: crate::media::terminal_image::Pixels,
+    pub native_images: bool,
     pub show_details: bool,
     pub detail_labels: Vec<(char, super::hit::Region)>,
     pub zen: bool,
@@ -91,25 +104,56 @@ impl Input {
     }
 }
 
+fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
+    const EDGE: u16 = 6;
+    if area.height == 0 {
+        return None;
+    }
+    if row < area.y.saturating_add(EDGE) {
+        Some(TranscriptMsg::ScrollUp(usize::from(
+            EDGE - row.saturating_sub(area.y),
+        )))
+    } else if row >= area.bottom().saturating_sub(EDGE) {
+        Some(TranscriptMsg::ScrollDown(usize::from(
+            EDGE - (area.bottom() - 1).saturating_sub(row),
+        )))
+    } else {
+        None
+    }
+}
+
 impl Runtime {
     pub fn set_launch(&mut self, launch: crate::cli::Launch) {
         self.launch = launch;
     }
 
     pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
+        self.navigator.now_ms = now as i64;
         self.prompt.sync(app);
         self.sync_navigator(app, now);
         let mut messages = Vec::new();
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
                 model::wire_rows(&session.team.agents, &session.team.clocks);
-            self.background = Background::from_wire(
-                &session.id,
-                session.tasks.rows.iter(),
-                self.agents.iter().filter(|a| a.active()).count(),
-                &session.tasks.pending,
-                session.views.live.keys(),
-            );
+            if !self.agents.is_empty() {
+                self.team.docks.entry(session.id.clone()).or_default();
+            }
+            self.background = if model::breadcrumb(&session.id, &self.agents).is_some() {
+                Background::default()
+            } else {
+                Background::from_wire(
+                    &session.id,
+                    session.tasks.shown(now),
+                    session
+                        .tasks
+                        .rows
+                        .iter()
+                        .filter(|task| task["kind"] == "subagent")
+                        .count(),
+                    &session.tasks.pending,
+                    session.views.live.keys(),
+                )
+            };
             // Do not store layout in the application reducer.
             let state = self.transcript.entry(session.id.clone()).or_default();
             transcript::update(state, TranscriptMsg::Clock(now));
@@ -139,6 +183,7 @@ impl Runtime {
                 action: SessionMsg::ClearDraft,
             });
         }
+        messages.extend(self.sync_global_app(app, now));
         messages
     }
 
@@ -239,6 +284,9 @@ impl Runtime {
     }
 
     pub fn overlay_input(&mut self, event: Event) -> Input {
+        if self.global_app.view.is_some() && !self.dialogs.is_active() {
+            return self.global_app_input(event);
+        }
         if self
             .dialogs
             .top()
@@ -262,9 +310,13 @@ impl Runtime {
             .dialogs
             .top()
             .is_some_and(|m| m.id == crate::navigator::modal::BROWSER_ID)
-            && let Event::Key(key) = &event
         {
-            return self.browser_input(crate::navigator::browser::BrowserMsg::Key(*key));
+            use crate::navigator::browser::BrowserMsg;
+            match event {
+                Event::Key(key) => return self.browser_input(BrowserMsg::Key(key)),
+                Event::Paste(text) => return self.browser_input(BrowserMsg::Paste(text)),
+                _ => {}
+            }
         }
         let msg = match event {
             Event::Key(key) => Key::from_terminal(key).map(DialogsMsg::Key),
@@ -294,11 +346,35 @@ impl Runtime {
                     dialogs::Effect::Finished {
                         id,
                         result: dialogs::DialogResult::Item(item),
+                    } if id == super::global_apps::PICKER => {
+                        input.merge(self.choose_global_app(item.value));
+                    }
+                    dialogs::Effect::Finished {
+                        id,
+                        result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
                         input.command = item.id.as_str().map(str::to_owned);
                     }
+                    dialogs::Effect::QueryChanged { id, query }
+                        if id == super::attachments::PICKER =>
+                    {
+                        input.merge(self.attachment_query(query));
+                    }
+                    dialogs::Effect::Finished { id, result }
+                        if id == super::attachments::PICKER =>
+                    {
+                        input.merge(self.attachment_selection(result));
+                    }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
-                    dialogs::Effect::CustomKey { id, key } if id == "media" => self.media_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == "media" => {
+                        input.merge(self.media_key(key))
+                    }
+                    dialogs::Effect::RefreshText { id } if id == "task-log" => {
+                        input.requests.extend(self.poll_task_log(true));
+                    }
+                    dialogs::Effect::Finished { id, .. } if id == "task-log" => {
+                        self.task_log = None;
+                    }
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
                         media::update(&mut self.media, MediaMsg::Close);
                     }
@@ -350,7 +426,25 @@ impl Runtime {
         *scroll = (*scroll).min(self.help_max);
     }
 
-    pub fn inspect(&mut self, app: &App) {
+    pub fn inspect(&mut self, app: &App) -> Input {
+        let Some(session) = app.active_session() else {
+            return Input::default();
+        };
+        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+        Input {
+            requests: vec![Feature::InspectArtifacts {
+                sid: session.id.clone(),
+                request_id: self.artifact_request_id,
+            }],
+            ..Input::default()
+        }
+    }
+
+    pub(super) fn show_inspector(
+        &mut self,
+        app: &App,
+        artifacts: Result<Vec<serde_json::Value>, String>,
+    ) {
         let Some(session) = app.active_session() else {
             return;
         };
@@ -359,22 +453,35 @@ impl Runtime {
             .iter()
             .flat_map(|t| t.attachments.iter().cloned())
             .collect();
+        self.inspector_session = Some(session.id.clone());
+        let (produced, error) = match artifacts {
+            Ok(rows) => (rows, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
         media::update(
             &mut self.media,
             MediaMsg::ShowInspector {
                 staged: session.draft.attachments.clone(),
                 sent,
-                produced: Vec::new(),
-                error: None,
+                produced,
+                error,
             },
         );
-        dialogs::update(
-            &mut self.dialogs,
-            DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
-        );
+        let mut modal = Modal::new("media", "Attachments", Dialog::Custom);
+        if let media::Surface::Inspector(inspector) = &self.media.surface {
+            let area = self.dialogs.area;
+            modal.host.content_width = Some(self.dialogs.metrics.default_width(area.width));
+            modal.host.content_height = Some(
+                inspector
+                    .line_count()
+                    .max(3)
+                    .min(usize::from(area.height.saturating_sub(8).max(3))),
+            );
+        }
+        dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
     }
 
-    fn media_key(&mut self, key: Key) {
+    fn media_key(&mut self, key: Key) -> Input {
         let message = match key {
             Key::Up => InspectorMsg::Up,
             Key::Down => InspectorMsg::Down,
@@ -382,23 +489,82 @@ impl Runtime {
             Key::PageDown => InspectorMsg::PageDown,
             Key::Home => InspectorMsg::Home,
             Key::End => InspectorMsg::End,
+            key @ (Key::Enter
+            | Key::Char {
+                ch: 'o',
+                ctrl: false,
+                alt: false,
+            }) => {
+                if let media::Surface::Inspector(inspector) = &self.media.surface
+                    && let Some(row) = inspector.rows.get(inspector.selected)
+                    && let Some((iteration, index)) = row.mcp_app_locator()
+                    && let Some(sid) = self.inspector_session.take()
+                {
+                    let request = Feature::OpenMcpApp {
+                        sid,
+                        iteration: iteration.into(),
+                        index,
+                    };
+                    dialogs::update(
+                        &mut self.dialogs,
+                        DialogsMsg::Close(dialogs::DialogResult::Closed),
+                    );
+                    media::update(&mut self.media, MediaMsg::Close);
+                    return Input {
+                        requests: vec![request],
+                        repaint: true,
+                        ..Input::default()
+                    };
+                }
+                if matches!(key, Key::Enter) {
+                    InspectorMsg::Read
+                } else {
+                    InspectorMsg::External
+                }
+            }
             Key::Escape => {
                 dialogs::update(
                     &mut self.dialogs,
                     DialogsMsg::Close(dialogs::DialogResult::Closed),
                 );
                 media::update(&mut self.media, MediaMsg::Close);
-                return;
+                self.inspector_session = None;
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
             }
-            _ => return,
+            _ => return Input::default(),
         };
-        media::update(
+        let height = self.dialogs.top().map_or(1, |modal| {
+            dialogs::measure_dialog(self.dialogs.area, modal.host, self.dialogs.metrics)
+                .content
+                .height
+        });
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        for effect in media::update(
             &mut self.media,
             MediaMsg::Inspector {
                 msg: message,
-                height: self.painted.footprint.height,
+                height,
             },
-        );
+        ) {
+            dialogs::update(
+                &mut self.dialogs,
+                DialogsMsg::Close(dialogs::DialogResult::Closed),
+            );
+            if let media::Effect::Inspector(media::artifact_inspector::InspectorAction::Open(row)) =
+                effect
+                && row.source == media::artifact_inspector::Source::Produced
+                && let Some(sid) = self.inspector_session.take()
+            {
+                input.requests.push(Feature::OpenArtifact { sid, row });
+            }
+        }
+        input
     }
 
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
@@ -512,17 +678,18 @@ impl Runtime {
             let row = mouse.row;
             let next = match mouse.kind {
                 MouseEventKind::Down(MouseButton::Left) if bar.owns(mouse.column, row) => {
-                    self.dragging_scrollbar = true;
+                    let grip = bar.grip(row);
+                    self.scrollbar_grip = Some(grip);
+                    self.selection_press = None;
                     if bar.is_thumb(row) {
                         return Input::default();
                     }
-                    Some(bar.position(row))
+                    Some(bar.position(row, grip))
                 }
-                MouseEventKind::Drag(MouseButton::Left) if self.dragging_scrollbar => {
-                    Some(bar.position(row))
+                MouseEventKind::Drag(MouseButton::Left) if self.scrollbar_grip.is_some() => {
+                    self.scrollbar_grip.map(|grip| bar.position(row, grip))
                 }
-                MouseEventKind::Up(MouseButton::Left) if self.dragging_scrollbar => {
-                    self.dragging_scrollbar = false;
+                MouseEventKind::Up(MouseButton::Left) if self.scrollbar_grip.take().is_some() => {
                     return Input::default();
                 }
                 _ => None,
@@ -531,7 +698,7 @@ impl Runtime {
                 return self.apply_transcript(sid, TranscriptMsg::ScrollTo(offset));
             }
         } else {
-            self.dragging_scrollbar = false;
+            self.scrollbar_grip = None;
         }
         let area = content(area);
         let point = state.document_point(
@@ -549,10 +716,43 @@ impl Runtime {
         let msg = match mouse.kind {
             MouseEventKind::ScrollUp => TranscriptMsg::ScrollUp(wheel),
             MouseEventKind::ScrollDown => TranscriptMsg::ScrollDown(wheel),
-            MouseEventKind::Down(MouseButton::Left) => TranscriptMsg::BeginSelection(point),
-            MouseEventKind::Drag(MouseButton::Left) => TranscriptMsg::ExtendSelection(point),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let now = Instant::now();
+                let control = mouse.modifiers.contains(KeyModifiers::CONTROL);
+                let doubled = !control
+                    && self
+                        .selection_press
+                        .take()
+                        .is_some_and(|(previous_sid, row, at)| {
+                            previous_sid == sid
+                                && row == mouse.row
+                                && now.duration_since(at) <= Duration::from_millis(500)
+                        });
+                self.selection_line = doubled;
+                self.selection_press = (!doubled && !control).then(|| (sid.into(), mouse.row, now));
+                if doubled {
+                    TranscriptMsg::SelectLine(point)
+                } else {
+                    TranscriptMsg::BeginSelection(point)
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.selection_line => {
+                return Input::default();
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let scroll = state
+                    .selection
+                    .filter(|s| s.anchor.row != point.row && state.bottom() > 0)
+                    .and_then(|_| drag_edge_scroll(area, mouse.row));
+                let mut out = self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
+                if let Some(scroll) = scroll {
+                    out.merge(self.apply_transcript(sid, scroll));
+                }
+                return out;
+            }
             MouseEventKind::Up(MouseButton::Left) => {
-                if state.selection.is_some()
+                if !std::mem::take(&mut self.selection_line)
+                    && state.selection.is_some()
                     && area.contains(Position::new(mouse.column, mouse.row))
                 {
                     self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
@@ -592,6 +792,7 @@ impl Runtime {
                 None
             }
             "show-sessions" => return self.open_browser(app),
+            "session-apps" => return self.pick_global_app(app, self.global_app.now_ms),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
                 let msg = if self.navigator.open {
@@ -671,10 +872,8 @@ impl Runtime {
                 }
                 None
             }
-            "focus-attachments" | "view-images" | "open-newest-image" => {
-                self.inspect(app);
-                None
-            }
+            "pick-file" => return self.pick_attachments(app),
+            "focus-attachments" | "view-images" | "open-newest-image" => return self.inspect(app),
             "toggle-zen-mode" => {
                 self.zen = !self.zen;
                 None
@@ -757,7 +956,7 @@ impl Runtime {
                     return self.live_click(sid, id, action);
                 }
             }
-            Action::InspectAttachment(_) => self.inspect(app),
+            Action::InspectAttachment(_) => return self.inspect(app),
             Action::Model => input.command = Some("pick-model".into()),
             Action::Reasoning => input.command = Some("pick-reasoning".into()),
             Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),
@@ -790,6 +989,33 @@ fn team_open(effects: Vec<agent_team::Effect>) -> Option<String> {
         agent_team::Effect::OpenSession { id } => Some(id),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod artifact_tests {
+    use super::*;
+    use crate::network::FeatureReply;
+    use serde_json::json;
+
+    #[test]
+    fn inspector_opens_the_selected_mcp_artifact_via_its_server_locator() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(
+            serde_json::from_value(json!({"id":"s", "status":"idle", "agent_name":"Vis", "turn_count":0, "live":false})).unwrap(),
+        ));
+        let mut runtime = Runtime::default();
+        assert!(
+            matches!(runtime.inspect(&app).requests.as_slice(), [Feature::InspectArtifacts { sid, request_id: 1 }] if sid == "s")
+        );
+        runtime.feature_reply(&app, FeatureReply::Artifacts {
+            sid: "s".into(),
+            request_id: 1,
+            result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
+        }, 0);
+        assert!(
+            matches!(runtime.media_key(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
+        );
+    }
 }
 
 #[cfg(test)]
@@ -900,6 +1126,14 @@ mod tests {
                 .copy
                 .is_none()
         );
+        assert!(mouse(MouseEventKind::Down(MouseButton::Left), 4).repaint);
+        mouse(MouseEventKind::Drag(MouseButton::Left), 32);
+        assert!(
+            mouse(MouseEventKind::Up(MouseButton::Left), 32)
+                .copy
+                .unwrap()
+                .contains("words to copy")
+        );
         mouse(MouseEventKind::Down(MouseButton::Left), 2);
         mouse(MouseEventKind::Drag(MouseButton::Left), 32);
         assert!(
@@ -909,5 +1143,39 @@ mod tests {
                 .contains("words to copy")
         );
         assert!(runtime.transcript["sid"].selection.is_none());
+    }
+
+    use serde_json::json;
+    use vis_tui_wire::{events::Signal, model::Session};
+
+    #[test]
+    fn ready_team_gets_a_folded_dock_and_only_task_rows_count_for_stop_all() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(Session {
+            id: "parent".into(),
+            channel: None,
+            title: None,
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            modified_at: None,
+            created_at: None,
+            favorite_rank: None,
+            runtime_id: None,
+        }));
+        let ready = json!({
+            "type": "subscription.ready", "session_id": "parent", "cursor": 1,
+            "agents": [{"session_id":"child", "team_id":"turn", "status":"running"}],
+            "tasks": [
+                {"id":"t1", "session_id":"parent", "state":"running", "kind":"bash", "detached":true},
+                {"id":"t2", "session_id":"parent", "state":"running", "kind":"bash", "started_at":900}
+            ]
+        });
+        app.reduce(crate::state::ingress::message(Signal::Event(ready), 1000));
+        let mut runtime = Runtime::default();
+        runtime.sync(&app, 1000);
+        assert_eq!(runtime.team.docks["parent"].mode, dock::Mode::Folded);
+        assert_eq!(runtime.background.stop_scope(), "Stop 1 task?");
     }
 }

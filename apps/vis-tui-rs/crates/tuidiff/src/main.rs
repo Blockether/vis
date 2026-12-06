@@ -1,3 +1,4 @@
+mod clock;
 mod gateway;
 mod grid;
 mod script;
@@ -8,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::{env, path::Path};
 
 const USAGE: &str = "Usage:
-  tuidiff run --cols C --rows R --script FILE --out DIR [--theme dark|light] [--cwd DIR] [--env K=V]... -- COMMAND...
+  tuidiff run --cols C --rows R --script FILE --out DIR [--theme dark|light] [--cwd DIR] [--raw FILE] [--env K=V]... -- COMMAND...
   tuidiff compare DIR_A DIR_B
   tuidiff gateway record --upstream URL --token TOKEN --out FILE --port P
   tuidiff gateway replay FILE --port P [--timing]";
@@ -45,7 +46,7 @@ fn run(args: Vec<String>) -> Result<()> {
     let opts = options(
         args[..split].iter().cloned().collect(),
         &[
-            "--cols", "--rows", "--script", "--out", "--env", "--theme", "--cwd",
+            "--cols", "--rows", "--script", "--out", "--env", "--theme", "--cwd", "--raw",
         ],
         &["--env"],
     )?;
@@ -56,7 +57,7 @@ fn run(args: Vec<String>) -> Result<()> {
         .context("invalid column count")?;
     let rows = required("--rows")?.parse().context("invalid row count")?;
     let theme = get("--theme").unwrap_or("dark").parse()?;
-    let vars = opts
+    let mut vars = opts
         .get("--env")
         .into_iter()
         .flatten()
@@ -71,9 +72,25 @@ fn run(args: Vec<String>) -> Result<()> {
     let command = &args[split + 1..];
     ensure!(!command.is_empty(), "missing command");
     let script = script::Script::load(path)?;
+    let mut clock = script.clock_epoch().map(clock::Clock::new).transpose()?;
+    if let Some(clock) = clock.as_ref() {
+        ensure!(
+            !vars.iter().any(|(key, _)| *key == "VIS_TUI_CLOCK"),
+            "the script sets VIS_TUI_CLOCK"
+        );
+        vars.push((
+            "VIS_TUI_CLOCK",
+            clock.path().to_str().context("invalid clock path")?,
+        ));
+    }
     let cwd = get("--cwd").map(Path::new);
     let mut terminal = terminal::Terminal::spawn(cols, rows, theme, command, &vars, cwd)?;
-    script.execute(&mut terminal, out)
+    if let Some(path) = get("--raw") {
+        terminal.capture_raw(Path::new(path))?;
+    }
+    let result = script.execute(&mut terminal, out, clock.as_mut());
+    let flush = terminal.flush_raw();
+    result.and(flush)
 }
 
 fn gateway(mut args: VecDeque<String>) -> Result<()> {

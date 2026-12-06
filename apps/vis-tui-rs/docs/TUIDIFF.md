@@ -26,6 +26,10 @@ positions. A missing snap or a cell difference exits nonzero. Use an empty
 output directory for each run. A failed step writes `failure.txt` with the last
 screen, not a golden for that step.
 
+Add `--raw FILE` to save the PTY output bytes read by the scenario. The file
+must not exist. Set `TUIDIFF_RAW_OUTPUT=1` with the replay scripts to write
+`terminal.raw` in the output folder. Do not capture a private session.
+
 The emulator is Alacritty Terminal. `vt100` 0.18 handles indexed and RGB colors,
 wide characters and the alternate screen, but does not keep cell strikeout.
 Alacritty keeps strikeout and the reverse flag. It does not expose a per-cell
@@ -44,9 +48,12 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | --- | --- |
 | `wait-text "text" [timeout-ms]` | Wait for exact visible text. The default timeout is 60 seconds. |
 | `wait-idle MS` | Wait until the PTY gives no output for `MS`, starting at this step. |
+| `wait-exit CODE MS` | At the end of the script, check the child exit code and read all PTY output. |
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
 | `paste "text"` | Send text in bracketed-paste mode if the app enabled it. |
 | `mouse click ROW COL` | Press and release the left button at one-based coordinates. |
+| `mouse press ROW COL` | Press the left button. Use `drag`, `release`, or `move` to send the other pointer events. |
+| `send-hex 1b 5b` | Send bytes as given. Use separate steps to split a terminal report. |
 | `mouse wheel-up ROW COL` | Send one upward wheel step. Use `wheel-down` or `wheel` for down. |
 | `resize COLS ROWS` | Change the emulator size and the PTY window size. |
 | `sleep MS` | Process terminal output and wait for `MS`. |
@@ -110,16 +117,8 @@ for theme in dark light; do
 done
 ```
 
-To export the checked-in JSON and text files, run this from the repository root:
-
-```sh
-clojure -J-XX:TieredStopAtLevel=1 -J--enable-preview -J--enable-native-access=ALL-UNNAMED \
-  -Sdeps '{:paths ["src" "resources" "target/vis-jail" "test" "apps/vis-tui/test"]}' \
-  -M -e "(require 'com.blockether.vis.tui.golden.tuidiff) \
-          (println (com.blockether.vis.tui.golden.tuidiff/export! \
-                     \"apps/vis-tui-rs/golden/e2e\")) \
-          (shutdown-agents)"
-```
+Run `bin/export-goldens` from `apps/vis-tui-rs` to export the checked-in JSON and text files.
+The PTY export uses the replay worlds. It does not start the engine.
 
 The exporter counts 12 screens. Each screen comes from the production TUI
 running in the PTY, not a component mock. The TUI resolves its theme before
@@ -171,3 +170,111 @@ Use a new client state folder, the recorded gateway and `TZ=UTC` for every
 run. Session IDs, timestamps and elapsed times in the finished transcript come
 from the world. The scripts wait for visible markers before capture and let
 redraws finish. No application clock override is necessary for these scenes.
+
+## Set time in a scenario
+
+Add `clock EPOCH_MS` as the first step to give both clients a fixed time.
+Use `tick DELTA_MS` to advance that time and wait for the client to paint.
+For example:
+
+```text
+clock 1796527200000
+wait-text "Vis is thinking"
+snap thinking
+tick 400
+snap thinking-later
+```
+
+Use the gateway world's epoch when the screen shows elapsed time from a
+recorded gateway timestamp. A `sleep` or `wait-text` step does not advance this
+clock. Gateway replay delays, PTY deadlines, and network I/O still use real time. Do not use `tick` while a blocking reference dialog owns the screen.
+
+The harness sets `VIS_TUI_CLOCK` to a private directory. It publishes the
+current epoch milliseconds in `now-ms`; the client writes `painted-ms` after
+the frame goes to the terminal. The variable is not needed in a normal run.
+
+## Team and live view runs
+
+The team fixture has 42 saved sessions, four children, one open child
+question, and two background tasks. The parent receives the question; the
+team dock keeps that child in the running state. The live fixture opens a
+canvas panel and sends two patches on the subscribed session stream. The
+scenarios capture both screen sizes. The navigator opens its dialogs at
+each initial size.
+
+Prepare the clients as above. From `apps/vis-tui-rs`, run:
+
+```sh
+CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
+for theme in dark light; do
+  for scene in team-dock live-canvas live-motion; do
+    for client in reference candidate; do
+      ./e2e/"$client".sh "$scene" "$theme" "target/$client-$scene-$theme"
+    done
+    target/debug/tuidiff compare "target/reference-$scene-$theme" "target/candidate-$scene-$theme"
+    target/debug/tuidiff compare "golden/e2e/$scene/$theme" "target/candidate-$scene-$theme"
+  done
+  for size in 120x40 80x24; do
+    for client in reference candidate; do
+      TUIDIFF_COLS=${size%x*} TUIDIFF_ROWS=${size#*x} ./e2e/"$client".sh \
+        team-navigation "$theme" "target/$client-team-navigation-$theme-$size"
+    done
+    target/debug/tuidiff compare "target/reference-team-navigation-$theme-$size" \
+      "target/candidate-team-navigation-$theme-$size"
+    target/debug/tuidiff compare "golden/e2e/team-navigation/$theme/$size" \
+      "target/candidate-team-navigation-$theme-$size"
+  done
+done
+```
+
+To make a new recording, use the gateway setup above with
+`com.blockether.vis.tui.golden.tuidiff-team` instead of
+`com.blockether.vis.tui.golden.tuidiff`. Pass `team-dock`, `team-navigation`,
+`live-canvas`, or `live-motion` after the port. Start a new gateway for each live recording
+so its canvas opens at the start of the session feed. Record the reference
+run, then add any additional request keys from a candidate recording of the
+same test gateway. Keep the existing responses for duplicate keys. Keep
+the recorded SSE delays.
+
+The motion run captures a running agent at 0 and 2 seconds. It captures
+an active spinner and a canvas card and edge at two phases of the same
+clock. A gateway patch then advances the progress bar from 25% to 75%.
+Run the candidate with the normal clock to check that a quiet panel still
+changes its spinner frame without a key or gateway patch:
+
+```sh
+TUIDIFF_SCENARIO=e2e/scenarios/live-motion-wall.tuid \
+  ./e2e/candidate.sh live-motion dark target/candidate-live-motion-wall
+```
+
+To regenerate the team, navigation, and live view goldens, run the exporter
+from `apps/vis-tui`:
+
+```sh
+clojure -Sdeps '{:paths ["test"]}' -J-XX:TieredStopAtLevel=1 -M -e \
+  "(require 'com.blockether.vis.tui.golden.e2e-team) \
+   (println (com.blockether.vis.tui.golden.e2e-team/export! \
+             \"../vis-tui-rs/golden/e2e_team\")) \
+   (shutdown-agents)"
+```
+
+The exporter writes the frames to the `e2e` directory next to `e2e_team`.
+The navigator records a page-up, a filter, and the transcript search.
+
+## Turn runs
+
+The turn scenes capture a streamed response, a queued prompt, and cancellation
+with `Esc` or `Ctrl-C`. Replay holds each SSE phase until the recorded request
+arrives. For a chunk with `after_step`, the script must also run `release N`.
+The fixed clock lets each client paint a known elapsed time.
+
+From `apps/vis-tui-rs`, run:
+
+```sh
+CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
+./e2e/turn-proof.sh target/turn-proof
+```
+
+The proof captures 32 frames per run. It compares both clients with their own
+rerun and with each other. `bin/export-goldens OUT` writes the reference turn
+frames to `OUT/e2e/turn`.

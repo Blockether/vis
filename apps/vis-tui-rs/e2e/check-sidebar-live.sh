@@ -27,6 +27,7 @@ capture() (
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  : >"$path/engine.log"
   (
     cd ../..
     env -i HOME="$HOME" PATH="$PATH" JAVA_HOME="${JAVA_HOME:-}" TMPDIR="${TMPDIR:-/tmp}" VIS_HOME="$private" \

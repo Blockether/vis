@@ -14,12 +14,15 @@
         total
         (reduce (fn [total ^java.io.File file]
                   (let [filename (.getName file)]
-                    (if (and (str/ends-with? filename ".clj") (not= "export.clj" filename))
+                    ;; The tuidiff launchers start the engine to record worlds. They do not export grids.
+                    (if (and (str/ends-with? filename ".clj")
+                             (not= "export.clj" filename)
+                             (not (str/starts-with? filename "tuidiff")))
                       (let [slice (subs filename 0 (- (count filename) 4))
                             ns-sym (symbol (str prefix (str/replace slice "_" "-")))]
 
                         (require ns-sym)
-                        (if-let [export! (ns-resolve ns-sym 'export!)]
+                        (if-let [export! (ns-resolve ns-sym (if (= slice "mermaid") 'export-smoke! 'export!))]
                           (let [n (export! (str (io/file out-root slice)))]
                             (when-not (nat-int? n)
                               (throw (ex-info "Exporter must return a count"
@@ -31,4 +34,5 @@
                 0
                 (sort (.listFiles dir)))]
 
-    (println (str "Total: " total))))
+    (println (str "Total: " total))
+    (shutdown-agents)))

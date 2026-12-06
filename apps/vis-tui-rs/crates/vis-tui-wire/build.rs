@@ -44,6 +44,8 @@ const MODELS: &[(&str, &str, &[&str])] = &[
             "status",
             "live",
             "modified_at",
+            "created_at",
+            "favorite_rank",
             "runtime_id",
         ],
     ),
@@ -124,6 +126,7 @@ fn ty(docs: &BTreeMap<&str, Value>, doc: &str, node: &Value) -> (String, bool) {
         "boolean" => "bool".into(),
         "integer" if node["minimum"].as_i64().is_some_and(|min| min >= 0) => "u64".into(),
         "integer" => "i64".into(),
+        "number" => "f64".into(),
         "array" => {
             let (item, nullable) = ty(docs, doc, &node["items"]);
             assert!(!nullable, "array items must not be null");
@@ -189,6 +192,53 @@ fn main() {
     writeln!(
         output,
         "pub const TERMINAL_TURN_EVENTS: &[&str] = &{terminals:?};"
+    )
+    .unwrap();
+    let defs = &gateway["$defs"];
+    let variants = defs["session_event_type"]["oneOf"].as_array().unwrap();
+    let waits: Vec<_> = variants
+        .iter()
+        .filter_map(|event| {
+            Some((
+                event["const"].as_str()?,
+                event["x-vis-turn-wait-end"].as_str()?,
+            ))
+        })
+        .collect();
+    let mirrored: Vec<_> = variants
+        .iter()
+        .filter(|event| event["x-vis-queue-mirror"] == true)
+        .filter_map(|event| event["const"].as_str())
+        .collect();
+    let settled: Vec<_> = defs["turn_settled_status"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(std::iter::once(&defs["turn_execution_terminal_status"]))
+        .filter_map(|variant| variant["enum"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let metadata: Vec<_> = defs["turn_metadata"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    writeln!(
+        output,
+        "pub const TURN_WAIT_REASONS: &[(&str, &str)] = &{waits:?};"
+    )
+    .unwrap();
+    for (name, values) in [
+        ("QUEUE_MIRROR_EVENTS", &mirrored),
+        ("TURN_SETTLED_STATUSES", &settled),
+    ] {
+        assert!(!values.is_empty(), "{name}");
+        writeln!(output, "pub const {name}: &[&str] = &{values:?};").unwrap();
+    }
+    writeln!(
+        output,
+        "pub const TURN_METADATA_KEYS: &[&str] = &{metadata:?};"
     )
     .unwrap();
     let routes = gateway["x-vis-routes"].as_array().unwrap();

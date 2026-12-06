@@ -13,6 +13,45 @@ use vis_tui_theme::Palette;
 
 use super::*;
 
+#[test]
+fn fleet_safety_poll_waits_for_a_ready_sidebar_and_reads_on_draft_changes() {
+    let mut rail = NavigatorState::default();
+    let poll = |rail: &mut NavigatorState, now, dirty: &[&str]| {
+        update(
+            rail,
+            NavigatorMsg::SafetyPoll {
+                now,
+                dirty: dirty.iter().map(|id| (*id).into()).collect(),
+            },
+        )
+    };
+    assert!(poll(&mut rail, 0, &[]).is_empty());
+    rail.now_ms = 1_000;
+    assert_eq!(
+        update(
+            &mut rail,
+            NavigatorMsg::Open {
+                focused: true,
+                height: 24,
+            },
+        )
+        .len(),
+        2
+    );
+    rail.loading = false;
+    assert!(poll(&mut rail, 1_500, &[]).is_empty());
+    rail.loading = true;
+    assert!(poll(&mut rail, 2_000, &["s1"]).is_empty());
+    rail.loading = false;
+    let effects = poll(&mut rail, 3_000, &["s1"]);
+    assert!(effects.iter().any(|effect| matches!(effect,
+        Effect::Query { query: vis_tui_wire::navigator::Query::Overview { dirty }, .. }
+            if dirty == &["s1"])));
+    rail.loading = false;
+    assert!(poll(&mut rail, 62_999, &["s1"]).is_empty());
+    assert_eq!(poll(&mut rail, 63_000, &["s1"]).len(), 2);
+}
+
 #[derive(Deserialize)]
 struct RailInput {
     cols: u16,

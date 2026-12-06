@@ -11,6 +11,8 @@ fn row(id: &str) -> Session {
         status: "idle".into(),
         live: false,
         modified_at: None,
+        created_at: None,
+        favorite_rank: None,
         runtime_id: None,
     }
 }
@@ -340,7 +342,7 @@ fn queue_delete_restores_sibling_words_once_into_the_owner_draft() {
     let event = json!({"type":"turn.queued.deleted","turn_id":"q","reason":"cancelled","request":"from sibling","attachments":[{"id":"img"}]});
     push(&mut app, event.clone(), 1);
     push(&mut app, event, 2);
-    assert_eq!(session(&app).draft.text, "typing\nfrom sibling");
+    assert_eq!(session(&app).draft.text, "typing\n\nfrom sibling");
     assert_eq!(session(&app).draft.attachments, [json!({"id":"img"})]);
     assert!(!app.active_session().unwrap().draft.is_dirty());
 }
@@ -459,6 +461,34 @@ fn live_trace_stays_visible_during_terminal_handoff_and_after_resend() {
 }
 
 #[test]
+fn a_completed_reply_reads_saved_usage_without_hiding_the_live_trace() {
+    let mut app = open();
+    push(&mut app, json!({"type":"turn.started", "turn_id":"t"}), 10);
+    push(
+        &mut app,
+        json!({"type":"block.output", "turn_id":"t", "iteration":1, "form_index":0, "stdout":"ok"}),
+        11,
+    );
+    let update = push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t", "content":[{"type":"prose", "markdown":"Done"}]}),
+        12,
+    );
+    assert!(!session(&app).is_loading());
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "Done");
+    reply(
+        &mut app,
+        request(&update),
+        Ok(json!({"turn_id":"t", "status":"completed", "input_tokens":1200})),
+        13,
+    );
+    let turn = &session(&app).turns[0];
+    assert_eq!(turn.content[0]["markdown"], "Done");
+    assert_eq!(turn.trace[0].forms[0].stdout.as_deref(), Some("ok"));
+    assert_eq!(turn.wire["input_tokens"], 1200);
+}
+
+#[test]
 fn terminal_uses_exact_correlation_and_does_not_clear_new_editor_text() {
     let mut app = open();
     draft(&mut app, "local request");
@@ -506,7 +536,13 @@ fn stranded_completion_promotes_streamed_prose_without_painting_it_twice() {
 }
 
 #[test]
-fn cancel_ack_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
+fn cancel_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
+    for event_first in [false, true] {
+        check_cancel_returns_owned_queue(event_first);
+    }
+}
+
+fn check_cancel_returns_owned_queue(event_first: bool) {
     let mut app = open();
     push(
         &mut app,
@@ -539,11 +575,43 @@ fn cancel_ack_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
         .effects
         .is_empty()
     );
-    reply(&mut app, cancel, Ok(json!({"status":"cancelling"})), 5);
-    assert_eq!(session(&app).draft.text, "still typing\nmine");
+    let terminal = json!({"type":"turn.cancelled","turn_id":"active"});
+    if event_first {
+        push(&mut app, terminal.clone(), 5);
+    }
+    reply(&mut app, cancel, Ok(json!({"status":"cancelling"})), 6);
+    if !event_first {
+        push(&mut app, terminal, 7);
+    }
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.notices[0]["text"], "Queue restored to input — not sent");
+    assert_eq!(app.notices[0]["ttl_ms"], 2000);
+    assert_eq!(session(&app).draft.text, "still typing\n\nmine");
     assert_eq!(session(&app).queue.rows.len(), 1);
     assert_eq!(session(&app).turns[0].request, "keep in transcript");
     assert!(!session(&app).is_loading());
+}
+
+#[test]
+fn input_view_events_keep_the_form_out_of_the_live_panes() {
+    let mut app = App::new(None);
+    app.reduce(Message::Opened(row("s")));
+    push(
+        &mut app,
+        json!({"type":"view.open","seq":1,"kind":"input","view_id":"ask","view":{"id":"ask"}}),
+        1,
+    );
+    let views = &app.active_session().unwrap().views;
+    assert!(views.live.is_empty());
+    assert_eq!(views.input[0]["id"], "ask");
+    app.reduce(Message::Session {
+        id: "s".into(),
+        action: SessionMsg::View(ViewMsg::Close {
+            id: "ask".into(),
+            result: Value::Null,
+        }),
+    });
+    assert!(app.active_session().unwrap().views.input.is_empty());
 }
 
 #[test]
@@ -625,6 +693,25 @@ fn liveness_ignores_a_fresh_stream_then_reads_one_turn_after_silence() {
         session(&app).turns[0].content[0]["message"],
         "Provider rejected request"
     );
+}
+
+#[test]
+fn limits_poll_starts_for_the_active_provider_and_keeps_the_report_on_refresh() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"session.model_updated","provider":"p","model":"m"}),
+        0,
+    );
+    let first = request(&app.reduce(Message::Tick(1000)));
+    assert!(
+        matches!(first, SessionRequest::ProviderLimits { ref provider, .. } if provider == "p")
+    );
+    reply(&mut app, first, Ok(json!({"status":"ok"})), 1001);
+    assert!(app.reduce(Message::Tick(60_999)).effects.is_empty());
+    let refresh = request(&app.reduce(Message::Tick(61_000)));
+    reply(&mut app, refresh, Err("offline".into()), 61_001);
+    assert_eq!(session(&app).provider_limits["p"]["status"], "ok");
 }
 
 #[test]
@@ -922,9 +1009,22 @@ fn focused_completion_reports_read_once_without_a_local_dot() {
     let frame = json!({"type":"turn.completed","turn_id":"t","seq":2,"content":[{"id":"answer","type":"prose","markdown":"Finished"}]});
     let first = push(&mut app, frame.clone(), 2);
     let repeated = push(&mut app, frame, 3);
-    assert_eq!(first.effects, [Effect::MarkSessionRead("s".into())]);
+    let request = SessionRequest::Workspace {
+        before: Value::Null,
+    };
+    assert!(matches!(
+        first.effects.as_slice(),
+        [Effect::MarkSessionRead(sid), Effect::Session {
+            request: SessionRequest::Turn { purpose: TurnRead::Terminal { .. }, .. },
+            ..
+        }, Effect::Session { request: refresh, .. }] if sid == "s" && refresh == &request
+    ));
     assert!(repeated.effects.is_empty());
     assert!(!session(&app).unread);
+
+    reply(&mut app, request.clone(), Ok(json!({"root":"/active"})), 4);
+    reply(&mut app, request, Ok(json!({"root":"/stale"})), 5);
+    assert_eq!(session(&app).workspace["root"], "/active");
 }
 
 #[test]
@@ -1236,4 +1336,228 @@ fn bare_keybinding_command_sends_no_draft_attachments_or_pastes() {
     assert!(row.draft.attachments.is_empty());
     assert!(row.draft.pastes.is_empty());
     assert_eq!(session(&app).draft, draft);
+}
+
+#[test]
+fn a_tab_holds_its_canonical_workspace_before_it_paints() {
+    let mut app = App::new(None);
+    let workspace = json!({"id":"ws", "root":"/project", "git":{"is_workspace":false}});
+    app.reduce(Message::OpenedAt {
+        session: row("s"),
+        cursor: 0,
+        data: json!({"workspace":workspace}),
+        now_ms: 0,
+    });
+    let session = app.active_session().unwrap();
+    assert_eq!(session.workspace, workspace);
+}
+
+#[test]
+fn cancel_task_does_not_replace_a_newer_stream_row() {
+    let mut app = open();
+    let row = json!({"id":"t1", "session_id":"s", "state":"running", "name":"Search"});
+    app.models
+        .get_mut("s")
+        .unwrap()
+        .tasks
+        .apply("s", 1, false, row.clone());
+    let update = scoped(&mut app, SessionMsg::CancelTask("t1".into()));
+    let [Effect::Session { request, .. }] = update.effects.as_slice() else {
+        panic!("expected one cancel request")
+    };
+    assert!(session(&app).tasks.pending.contains("t1"));
+    assert!(
+        scoped(&mut app, SessionMsg::CancelTask("t1".into()))
+            .effects
+            .is_empty()
+    );
+    let mut newer = row;
+    newer["cancel_reason"] = json!("stopping");
+    app.models
+        .get_mut("s")
+        .unwrap()
+        .tasks
+        .apply("s", 2, false, newer.clone());
+    reply(&mut app, request.clone(), Ok(json!({"row":null})), 3);
+    assert_eq!(session(&app).tasks.rows, [newer]);
+    assert!(!session(&app).tasks.pending.contains("t1"));
+}
+
+#[test]
+fn terminal_cancel_refusal_probes_without_showing_an_error() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t", "request":"Test"}),
+        0,
+    );
+    let cancel = request(&scoped(&mut app, SessionMsg::Cancel { now_ms: 1 }));
+    let failed = reply(
+        &mut app,
+        cancel.clone(),
+        Ok(json!({"cancel_error":"gateway-unreachable"})),
+        2,
+    );
+    assert!(failed.effects.is_empty());
+    assert!(session(&app).cancelling());
+    let retry = app.reduce(Message::Tick(8001));
+    assert!(matches!(request(&retry), SessionRequest::Cancel { .. }));
+    let refused = reply(
+        &mut app,
+        cancel,
+        Ok(json!({"cancel_error":"not-running"})),
+        8002,
+    );
+    assert!(matches!(
+        request(&refused),
+        SessionRequest::Turn {
+            purpose: TurnRead::Probe { .. },
+            ..
+        }
+    ));
+    assert!(!session(&app).cancelling());
+    assert!(session(&app).notice.is_none());
+}
+
+#[test]
+fn replayed_turn_start_keeps_the_first_local_clock() {
+    let mut app = open();
+    let first = json!({"type":"turn.started", "turn_id":"t", "request":"Test",
+        "started_at":900, "ts":1000, "seq":1});
+    push(&mut app, first.clone(), 1000);
+    push(
+        &mut app,
+        json!({"type":"subscription.ready", "cursor":0,
+        "current_turn_id":"t", "is_live":true, "is_repair":true}),
+        1050,
+    );
+    push(&mut app, first, 1100);
+    let active = session(&app).active_turn.as_ref().unwrap();
+    assert_eq!(active.local_started_ms, 900);
+}
+
+#[test]
+fn first_submit_waits_even_when_the_gateway_queues_it() {
+    let mut app = open();
+    draft(&mut app, "send now");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 10,
+        },
+    ));
+    let ack = reply(
+        &mut app,
+        submit,
+        Ok(json!({"turn_id":"t", "status":"queued"})),
+        20,
+    );
+    let watch = ack
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::WatchTurn(watch) => Some(watch),
+            _ => None,
+        })
+        .expect("queued direct submit starts a blocking wait");
+    assert!(watch.direct_submit);
+    push(
+        &mut app,
+        json!({"type":"turn.queued", "turn_id":"t", "request":"send now", "seq":1}),
+        30,
+    );
+    assert!(session(&app).queue.rows.is_empty());
+    assert!(session(&app).is_loading());
+    let start = json!({"session_id":"s", "type":"turn.started", "turn_id":"t", "seq":2,
+        "started_at":20, "ts":30});
+    app.reduce(Message::WatchedFrame {
+        watch: watch.clone(),
+        raw: start,
+        now_ms: 40,
+    });
+    assert_eq!(
+        session(&app).active_turn.as_ref().unwrap().local_started_ms,
+        30
+    );
+    app.reduce(Message::WatchedResult {
+        watch,
+        result: Ok(json!({"turn_id":"t", "status":"completed", "content":[{"type":"prose","markdown":"answer"}]})),
+        now_ms: 50,
+    });
+    assert!(!session(&app).is_loading());
+    assert_eq!(session(&app).turns[0].request, "send now");
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
+}
+
+#[test]
+fn blocking_turn_restarts_only_while_the_same_tab_owns_it() {
+    use vis_tui_wire::events::WaitError;
+    let mut app = open();
+    draft(&mut app, "send now");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    ));
+    let sent = reply(
+        &mut app,
+        submit,
+        Ok(json!({"turn_id":"t", "status":"streaming"})),
+        2,
+    );
+    let watch = sent
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::WatchTurn(watch) => Some(watch.clone()),
+            _ => None,
+        })
+        .expect("submit owns a blocking turn");
+    push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"t","seq":2}),
+        3,
+    );
+    assert!(
+        session(&app).is_loading(),
+        "the dedicated reader owns this terminal result"
+    );
+    let exhausted = |watch: TurnWatch| Message::WatchedResult {
+        watch,
+        result: Err(WaitError::Disconnected),
+        now_ms: 4,
+    };
+    assert_eq!(
+        app.reduce(exhausted(watch.clone())).effects,
+        vec![Effect::WatchTurn(watch.clone())]
+    );
+    let result = app.reduce(Message::WatchedResult { watch: watch.clone(),
+        result: Ok(json!({"turn_id":"t","status":"completed","content":[{"type":"prose","markdown":"answer"}]})), now_ms: 5 });
+    assert!(result.repaint);
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
+    assert!(app.reduce(exhausted(watch)).effects.is_empty());
+}
+
+#[test]
+fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
+    let mut app = open();
+    draft(&mut app, "send this");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    ));
+    let update = reply(&mut app, submit, Err("Check the selected model.".into()), 2);
+    assert!(update.effects.is_empty());
+    assert!(session(&app).notice.is_none());
+    assert_eq!(session(&app).draft.text, "send this");
+    let turn = session(&app).turns.last().unwrap();
+    assert_eq!(turn.request, "send this");
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert_eq!(turn.content[0]["message"], "Check the selected model.");
 }

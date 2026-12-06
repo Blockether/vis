@@ -147,7 +147,7 @@ pub enum Mutation {
     },
 }
 
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = crate::client::READ_WAIT;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn param(req: RequestBuilder, name: &str, values: &[String]) -> RequestBuilder {
@@ -272,6 +272,57 @@ impl Client {
         } else {
             self.navigator_json(req, READ_TIMEOUT).await
         }
+    }
+
+    /// Move one saved session within its project's authoritative manual order.
+    /// A failed read or a move at either edge has no visible result. The write
+    /// is best effort once a move is found, as in the session picker.
+    pub async fn reorder_project_session(&self, session: &str, delta: isize) -> bool {
+        let Ok(soul) = self
+            .navigator_query(&Query::Inspect {
+                session: session.into(),
+            })
+            .await
+        else {
+            return false;
+        };
+        let Some(id) = soul["project_id"].as_str() else {
+            return false;
+        };
+        let request = self
+            .request(Method::GET, "/v1/sessions")
+            .query(&[("project_id", id)]);
+        let Ok(body) = self.navigator_json(request, READ_TIMEOUT).await else {
+            return false;
+        };
+        let mut rows: Vec<_> = body["sessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                Some((
+                    row["id"].as_str()?,
+                    row["project_position"].as_i64().unwrap_or(i64::MAX),
+                ))
+            })
+            .collect();
+        rows.sort_by_key(|(_, position)| *position);
+        let Some(index) = rows.iter().position(|(id, _)| *id == session) else {
+            return false;
+        };
+        let Some(other) = index.checked_add_signed(delta) else {
+            return false;
+        };
+        if other >= rows.len() || other == index {
+            return false;
+        }
+        rows.swap(index, other);
+        let mutation = Mutation::ReorderProjectSessions {
+            id: id.into(),
+            ordered_ids: rows.into_iter().map(|(id, _)| id.into()).collect(),
+        };
+        let _ = self.navigator_mutation(&mutation).await;
+        true
     }
 
     pub async fn navigator_mutation(&self, mutation: &Mutation) -> Result<Value, Error> {

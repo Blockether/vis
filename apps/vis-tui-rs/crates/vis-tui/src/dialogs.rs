@@ -8,6 +8,8 @@ pub mod components;
 mod generic;
 #[path = "dialogs/picker.rs"]
 mod picker;
+#[path = "dialogs/session_picker.rs"]
+mod session_picker;
 #[path = "dialogs/transient.rs"]
 pub mod transient;
 
@@ -19,6 +21,7 @@ pub use generic::{Confirm, Table, TextInput, TextView};
 pub use picker::{
     Command, CommandWhen, Item, PickMode, Picker, PickerOptions, command_palette, filter_items,
 };
+pub use session_picker::SessionPicker;
 
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -129,6 +132,7 @@ pub enum Dialog {
     Confirm(Confirm),
     Text(TextView),
     Table(Table),
+    Sessions(SessionPicker),
     Transient(transient::Transient),
     /// A feature paints its content and handles its own messages. The host owns the stack.
     Custom,
@@ -355,6 +359,7 @@ fn route_key(state: &mut DialogsState, key: Key) -> Vec<Effect> {
             }
         },
         Dialog::Table(table) => table.key(area, host, metrics, key),
+        Dialog::Sessions(picker) => picker.key(area, host, metrics, key),
         Dialog::Transient(band) => match band.key(key) {
             Ok(result) => result,
             Err(error) => {
@@ -430,6 +435,7 @@ pub fn render_with(
             Dialog::Confirm(confirm) => confirm.render(area, buffer, title, host, metrics, palette),
             Dialog::Text(view) => view.render(area, buffer, title, host, metrics, palette),
             Dialog::Table(table) => table.render(area, buffer, title, host, metrics, palette),
+            Dialog::Sessions(picker) => picker.render(area, buffer, title, host, metrics, palette),
             Dialog::Transient(band) => band.render(area, buffer, title, host, metrics, palette),
             Dialog::Custom => {
                 let layout = render_dialog_host(area, buffer, title, host, metrics, palette);

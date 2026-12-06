@@ -12,12 +12,24 @@ use crate::{
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
-    state::{App, SessionState},
+    state::{App, Message, SessionState},
 };
 
 use super::runtime::{Input, Runtime};
 
 impl Runtime {
+    pub fn poll_task_log(&mut self, force: bool) -> Option<Feature> {
+        if !self.dialogs.top().is_some_and(|m| m.id == "task-log") {
+            return None;
+        }
+        let (log, due) = self.task_log.as_mut()?;
+        if force || due.is_some_and(|due| std::time::Instant::now() >= due) {
+            due.take()?;
+            return Some(Feature::TaskLog(log.clone()));
+        }
+        None
+    }
+
     pub fn open_browser(&mut self, app: &App) -> Input {
         if self.browser.sessions.is_empty() {
             self.browser.sessions = app
@@ -63,6 +75,32 @@ impl Runtime {
         let mut input = self.navigator_effects(effects);
         input.repaint = true;
         input
+    }
+
+    pub fn fleet_sidebar_tick(&mut self, app: &App, now: u64) -> Input {
+        if self
+            .navigator_tick_ms
+            .is_some_and(|last| now.saturating_sub(last) < 1_000)
+        {
+            return Input::default();
+        }
+        self.navigator_tick_ms = Some(now);
+        let dirty = app.dirty_session_ids().map(str::to_owned).collect();
+        let effects = navigator::update(
+            &mut self.navigator,
+            navigator::NavigatorMsg::SafetyPoll { now, dirty },
+        );
+        self.navigator_effects(effects)
+    }
+
+    pub fn fleet_gap(&mut self) -> Input {
+        let mut out = self.browser_input(BrowserMsg::FleetGap);
+        if self.navigator.open {
+            out.merge(
+                self.navigator_input(navigator::NavigatorMsg::Refresh(self.dialogs.area.height)),
+            );
+        }
+        out
     }
 
     pub fn navigator_input(&mut self, msg: navigator::NavigatorMsg) -> Input {
@@ -272,6 +310,9 @@ impl Runtime {
                     input.requests.push(Feature::Navigation(query, reply));
                 }
                 Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
+                ReorderSession { id, delta } => input
+                    .requests
+                    .push(Feature::ReorderProjectSession { id, delta }),
                 MoveSessions {
                     project,
                     sessions,
@@ -633,6 +674,34 @@ impl Runtime {
                     ..Input::default()
                 }
             }
+            FeatureReply::AttachmentPicker(sid, picker) => {
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid)
+                {
+                    self.attachment_picker_reply(picker)
+                } else {
+                    Input::default()
+                }
+            }
+            FeatureReply::StagedAttachments(sid, admission) => {
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid)
+                {
+                    self.attachment_admission(admission)
+                } else {
+                    Input::default()
+                }
+            }
+            FeatureReply::LocalNotice(message) => Input {
+                messages: vec![message],
+                repaint: true,
+                ..Input::default()
+            },
+            FeatureReply::FleetAppAction { id, kind, outcome } => {
+                self.global_action_reply(id, kind, outcome)
+            }
             FeatureReply::BrowserCatalog(Ok(value)) => self.browser_input(BrowserMsg::Catalog {
                 projects: value["projects"].as_array().cloned().unwrap_or_default(),
                 groups: value["session_groups"]
@@ -681,10 +750,7 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::Navigation(
-                Reply::SidebarExport { session, index },
-                result,
-            ) => {
+            FeatureReply::Navigation(Reply::SidebarExport { session, index }, result) => {
                 if self.navigator.open
                     && self.navigator.focused
                     && self.navigator.index == index
@@ -937,26 +1003,97 @@ impl Runtime {
                 id,
                 request_id,
                 page: Err(_),
-            } if self.live.get(&sid).is_some_and(|state| {
-                state.panes.iter().any(|pane| {
-                    pane.id() == id
-                        && pane.log_search.as_ref().and_then(|s| s.requested) == Some(request_id)
-                })
-            }) =>
-            {
-                let mut input =
-                    self.live_input(&sid, crate::live_views::LiveViewsMsg::LogSearchClose(id));
-                if app
-                    .active_session()
-                    .is_some_and(|session| session.id == sid)
-                {
-                    self.settings_editor(settings::Editor::Message {
-                        title: "Cannot search the log".into(),
-                        body: "The gateway did not return a log page.".into(),
+            } => self.live_input(
+                &sid,
+                crate::live_views::LiveViewsMsg::LogSearchFailed { id, request_id },
+            ),
+            FeatureReply::FormAnswered {
+                sid,
+                id,
+                accepted,
+                errors,
+                notice,
+            } => {
+                let mut input = if accepted {
+                    Input {
+                        messages: vec![Message::Session {
+                            id: sid,
+                            action: crate::state::SessionMsg::View(crate::state::ViewMsg::Close {
+                                id,
+                                result: serde_json::Value::Null,
+                            }),
+                        }],
+                        repaint: true,
+                        ..Input::default()
+                    }
+                } else if let Some(errors) = errors {
+                    self.live_input(
+                        &sid,
+                        crate::live_views::LiveViewsMsg::FormErrors { id, errors },
+                    )
+                } else {
+                    Input::default()
+                };
+                if let Some(text) = notice {
+                    input.messages.push(Message::TimedNotice {
+                        text: text.into(),
+                        level: "error",
+                        ttl_ms: 8000,
+                        now_ms: crate::clock::now_ms(),
                     });
                     input.repaint = true;
                 }
                 input
+            }
+            FeatureReply::Artifacts {
+                sid,
+                request_id,
+                result,
+            } if request_id == self.artifact_request_id
+                && app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid) =>
+            {
+                self.show_inspector(app, result);
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::ArtifactOpened { sid, result } => {
+                use crate::agent_team::notifications::{Level, Notice};
+                let (text, level) = match result {
+                    Ok(None) => return Input::default(),
+                    Ok(Some((path, shown))) => {
+                        let path = path.to_string_lossy();
+                        let location =
+                            super::paths::abbreviate_home(&path, &super::paths::user_home());
+                        if shown {
+                            (format!("Saved to {location}"), Level::Info)
+                        } else {
+                            (
+                                format!("Saved to {location}. No file manager could show it."),
+                                Level::Warn,
+                            )
+                        }
+                    }
+                    Err(message) => (message.into(), Level::Warn),
+                };
+                let now = crate::clock::now_ms() as i64;
+                self.team.notifications.push(
+                    Notice {
+                        id: format!("artifact-{now}-{sid}"),
+                        text,
+                        level,
+                        ttl_ms: Some(level.ttl()),
+                        ..Notice::default()
+                    },
+                    now,
+                );
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
             }
             FeatureReply::Media(Some(message)) => {
                 crate::media::update(&mut self.media, message);
@@ -965,21 +1102,30 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::TaskLog(Ok(page)) => {
-                let rows = page["lines"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|line| line.as_str().map(str::to_owned))
-                    .collect();
-                dialogs::update(
-                    &mut self.dialogs,
+            FeatureReply::TaskLog(log, lines)
+                if app.active_session().is_some_and(|s| s.id == log.sid)
+                    && self
+                        .task_log
+                        .as_ref()
+                        .is_some_and(|(current, _)| *current == log) =>
+            {
+                if let Some((_, due)) = &mut self.task_log {
+                    *due = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+                }
+                let id = "task-log";
+                let message = if self.dialogs.top().is_some_and(|m| m.id == id) {
+                    DialogsMsg::RefreshText {
+                        id: id.into(),
+                        lines,
+                    }
+                } else {
                     DialogsMsg::Open(dialogs::Modal::new(
-                        "task-log",
-                        "Task output",
-                        dialogs::Dialog::Text(dialogs::TextView::new(rows, false, true)),
-                    )),
-                );
+                        id,
+                        log.title,
+                        dialogs::Dialog::Text(dialogs::TextView::log(lines, true, true)),
+                    ))
+                };
+                dialogs::update(&mut self.dialogs, message);
                 Input {
                     repaint: true,
                     ..Input::default()
@@ -999,10 +1145,17 @@ impl Runtime {
                 copy: Some(text),
                 ..Input::default()
             },
-            FeatureReply::ActivityExport(Err(message))
-            | FeatureReply::TaskLog(Err(message))
-            | FeatureReply::Written(Err(message))
-            | FeatureReply::Settings(Err(message)) => {
+            FeatureReply::ActivityExport(Err(text)) => Input {
+                messages: vec![crate::state::Message::TimedNotice {
+                    text,
+                    level: "error",
+                    ttl_ms: 5000,
+                    now_ms: crate::clock::now_ms(),
+                }],
+                repaint: true,
+                ..Input::default()
+            },
+            FeatureReply::Written(Err(message)) | FeatureReply::Settings(Err(message)) => {
                 self.settings_editor(settings::Editor::Message {
                     title: "Gateway request failed".into(),
                     body: message,
@@ -1074,6 +1227,8 @@ mod tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         });
         let mut runtime = Runtime::default();

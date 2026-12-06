@@ -4,6 +4,7 @@ use ratatui::layout::{Position, Rect};
 pub struct Heights {
     pub header: u16,
     pub dock: u16,
+    pub queue: u16,
     pub attachments: u16,
     pub composer: u16,
     pub footer: u16,
@@ -15,6 +16,7 @@ pub enum Slot {
     HeaderGap,
     Transcript,
     Dock,
+    Queue,
     Echo,
     Attachments,
     Composer,
@@ -24,11 +26,12 @@ pub enum Slot {
     Overlay,
 }
 
-pub const ORDER: [Slot; 8] = [
+pub const ORDER: [Slot; 9] = [
     Slot::Header,
     Slot::HeaderGap,
     Slot::Transcript,
     Slot::Dock,
+    Slot::Queue,
     Slot::Echo,
     Slot::Attachments,
     Slot::Composer,
@@ -37,7 +40,7 @@ pub const ORDER: [Slot; 8] = [
 
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
-    sections: [Rect; 8],
+    sections: [Rect; 9],
     pub sidebar: Rect,
     pub panel: Rect,
     pub overlay: Rect,
@@ -75,6 +78,7 @@ pub fn frame(area: Rect, h: Heights) -> Layout {
         1,
         0,
         h.dock,
+        h.queue,
         1,
         h.attachments,
         h.composer,
@@ -134,6 +138,7 @@ mod tests {
         let h = Heights {
             header: 3,
             dock: 2,
+            queue: 0,
             attachments: 3,
             composer: 3,
             footer: 2,

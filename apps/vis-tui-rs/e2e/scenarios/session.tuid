@@ -31,6 +31,7 @@ wait-text "Command Palette" 15000
 keys "Settings"
 wait-idle 400
 keys Enter
-wait-text "Providers" 15000
+wait-text "Providers          3" 15000
+wait-text "Tools              1" 15000
 wait-idle 500
 snap settings
