@@ -62,13 +62,29 @@ fn row_runs(runs: Vec<StyledRun>, base: Style) -> PaintRow {
     }
 }
 
+struct Syntax;
+impl markdown::Highlighter for Syntax {
+    fn highlight<'a>(&self, source: &'a str, language: &str) -> std::borrow::Cow<'a, str> {
+        vis_tui_syntax::highlight(source, language)
+    }
+}
+
 fn render(case: &Value, cols: usize) -> Vec<PaintRow> {
     let input = case["input"].as_str().unwrap();
     match case["family"].as_str().unwrap() {
-        "markdown" => markdown::layout(input, cols, Options::default())
-            .iter()
-            .map(markdown::paint_answer)
-            .collect(),
+        "markdown" => markdown::layout(
+            input,
+            cols,
+            Options {
+                highlighter: &Syntax,
+                justify: case["justify"].is_string(),
+                full_justify: case["justify"] == "full",
+                ..Options::default()
+            },
+        )
+        .iter()
+        .map(markdown::paint_answer)
+        .collect(),
         "ansi" => input
             .lines()
             .map(|line| {
@@ -79,41 +95,7 @@ fn render(case: &Value, cols: usize) -> Vec<PaintRow> {
             })
             .collect(),
         "table" => {
-            let input: Value = serde_json::from_str(input).unwrap();
-            let specs = input["columns"].as_array().unwrap();
-            let columns: Vec<_> = specs
-                .iter()
-                .map(|col| Column {
-                    fixed: col["width"].as_u64().map(|n| n as usize),
-                    flex: col["flex"].as_u64().unwrap_or(1) as usize,
-                    align: match col["align"].as_str() {
-                        Some("right") => Align::Right,
-                        Some("center") => Align::Center,
-                        _ => Align::Left,
-                    },
-                })
-                .collect();
-            let widths = table::column_widths(&columns, cols - 2);
-            let aligns: Vec<_> = columns.iter().map(|c| c.align).collect();
-            let headers = specs
-                .iter()
-                .map(|col| col["label"].as_str().unwrap())
-                .collect::<Vec<_>>();
-            let mut rows = vec![
-                table::border(&widths, Border::Top, true),
-                table::boxed_row(&widths, &headers, &aligns),
-                table::border(&widths, Border::Middle, true),
-            ];
-            for row in input["rows"].as_array().unwrap() {
-                let values = row
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|c| c.as_str().unwrap())
-                    .collect::<Vec<_>>();
-                rows.push(table::boxed_row(&widths, &values, &aligns));
-            }
-            rows.push(table::border(&widths, Border::Bottom, true));
+            let rows = table_lines(case, cols);
             rows.into_iter()
                 .enumerate()
                 .map(|(i, row)| {
@@ -131,6 +113,46 @@ fn render(case: &Value, cols: usize) -> Vec<PaintRow> {
         }
         other => panic!("Unknown fixture family {other}"),
     }
+}
+
+fn table_lines(case: &Value, cols: usize) -> Vec<String> {
+    let input = case["input"].as_str().unwrap();
+    let input: Value = serde_json::from_str(input).unwrap();
+    let specs = input["columns"].as_array().unwrap();
+    let columns: Vec<_> = specs
+        .iter()
+        .map(|col| Column {
+            fixed: col["width"].as_u64().map(|n| n as usize),
+            flex: col["flex"].as_u64().unwrap_or(1) as usize,
+            align: match col["align"].as_str() {
+                Some("right") => Align::Right,
+                Some("center") => Align::Center,
+                _ => Align::Left,
+            },
+        })
+        .collect();
+    let widths = table::column_widths(&columns, cols - 2);
+    let aligns: Vec<_> = columns.iter().map(|c| c.align).collect();
+    let headers = specs
+        .iter()
+        .map(|col| col["label"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    let mut rows = vec![
+        table::border(&widths, Border::Top, true),
+        table::boxed_row(&widths, &headers, &aligns),
+        table::border(&widths, Border::Middle, true),
+    ];
+    for row in input["rows"].as_array().unwrap() {
+        let values = row
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap())
+            .collect::<Vec<_>>();
+        rows.push(table::boxed_row(&widths, &values, &aligns));
+    }
+    rows.push(table::border(&widths, Border::Bottom, true));
+    rows
 }
 
 fn cells(s: &str, style: &Value, cols: usize) -> impl Iterator<Item = Cell> {
@@ -232,7 +254,6 @@ fn text_grids_match_reference_cells() {
     let mut count = BTreeMap::<String, (usize, usize)>::new();
     let mut failed = 0;
     let mut diagnostics = BTreeMap::new();
-    let mut syntax_cases = 0;
     for case in &cases {
         let family = case["family"].as_str().unwrap();
         let id = case["id"].as_str().unwrap();
@@ -251,16 +272,17 @@ fn text_grids_match_reference_cells() {
                 10,
                 "Expected every built-in theme for {id} at {cols} columns"
             );
-            if case["needs-syntax"] == true {
-                syntax_cases += variants.len();
-                continue;
-            }
             let rendered = render(case, cols);
             for grid in variants {
                 let grid: Value = serde_json::from_slice(&fs::read(grid.path()).unwrap()).unwrap();
                 let expected = reference(&grid, cols);
                 let actual = paint(rendered.clone(), &grid["palette"], cols);
-                let counts = count.entry(family.into()).or_default();
+                let name = if case["needs-syntax"] == true {
+                    "markdown-syntax"
+                } else {
+                    family
+                };
+                let counts = count.entry(name.into()).or_default();
                 counts.1 += 1;
                 if actual == expected {
                     counts.0 += 1;
@@ -301,6 +323,54 @@ fn text_grids_match_reference_cells() {
     for (family, (pass, total)) in count {
         eprintln!("{family}: {pass}/{total} grids");
     }
-    eprintln!("syntax colors not checked on plain fallback: {syntax_cases} grids");
     assert_eq!(failed, 0, "{:#?}", diagnostics);
+}
+
+#[test]
+#[ignore = "manual benchmark"]
+fn time_text_corpus() {
+    use std::{hint::black_box, time::Instant};
+    let cases: Vec<Value> =
+        serde_json::from_slice(&fs::read(root().join("cases.json")).unwrap()).unwrap();
+    let run = || {
+        let mut rows = 0;
+        for case in &cases {
+            for cols in [30, 60, 100] {
+                let case = black_box(case);
+                let input = case["input"].as_str().unwrap();
+                rows += match case["family"].as_str().unwrap() {
+                    "markdown" => black_box(markdown::layout(
+                        input,
+                        cols,
+                        Options {
+                            highlighter: &Syntax,
+                            justify: case["justify"].is_string(),
+                            full_justify: case["justify"] == "full",
+                            ..Options::default()
+                        },
+                    ))
+                    .len(),
+                    "ansi" => black_box(
+                        input
+                            .lines()
+                            .map(|line| ansi::truncate(line, cols))
+                            .collect::<Vec<_>>(),
+                    )
+                    .len(),
+                    _ => black_box(table_lines(case, cols)).len(),
+                };
+            }
+        }
+        rows
+    };
+    for _ in 0..15 {
+        black_box(run());
+    }
+    let start = Instant::now();
+    let rows: usize = (0..30).map(|_| black_box(run())).sum();
+    eprintln!(
+        "iterations=30 layouts={} rows={rows} elapsed-ms={:.3}",
+        30 * cases.len() * 3,
+        start.elapsed().as_secs_f64() * 1000.0
+    );
 }

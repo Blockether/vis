@@ -1,8 +1,11 @@
 //! Text layout for Vis terminal clients.
 
 pub mod ansi;
+pub mod columns;
+pub mod format;
 pub mod markdown;
 pub mod table;
+pub mod util;
 
 pub use vis_tui_width::*;
 
