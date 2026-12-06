@@ -1,4 +1,5 @@
 # Remove the active session from its group, then put it back.
+clock 1796527200000
 wait-text "Scratch pad" 120000
 wait-idle 500
 keys C-x s m
@@ -7,13 +8,19 @@ wait-idle 500
 snap move-picker
 keys End Enter
 wait-text "Removed session from group" 15000
+# The reference repaints while a notice is active. Wait for a clock frame.
+tick 1
+wait-text "Removed session from group" 15000
 snap move-removed
-sleep 2000
+tick 1600
+wait-gone "Removed session from group" 15000
 keys C-x s m
 wait-text "Move session to group…" 15000
 keys "Sample"
 wait-idle 500
 snap move-filter
 keys Enter
+wait-text "Moved session to group" 15000
+tick 1
 wait-text "Moved session to group" 15000
 snap move-saved

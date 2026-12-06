@@ -20,8 +20,15 @@ use crate::{
     },
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
-    media::{self, MediaMsg, MediaState},
-    navigator::{NavigatorState, browser::BrowserState, modal::Intent},
+    media::{
+        self, MediaMsg, MediaState,
+        artifact_inspector::{InspectorAction, InspectorMsg, Source},
+    },
+    navigator::{
+        NavigatorState,
+        browser::BrowserState,
+        modal::{Intent, SidebarCommand},
+    },
     network::Feature,
     settings::{SettingsState, startup},
     state::{App, Message, SessionMsg},
@@ -31,16 +38,17 @@ use crate::{
 #[derive(Default)]
 pub struct Runtime {
     pub prompt: Prompt,
-    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
-    pub(super) navigator_tick_ms: Option<u64>,
     pub local_command_session: Option<String>,
+    pub(super) refused_keybindings: Vec<(serde_json::Value, &'static str)>,
     pub(super) palette: super::palette_action::State,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
+    pub(super) sidebar_project_tabs: BTreeMap<String, String>,
     pub launch: crate::cli::Launch,
     pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
-    pub navigator_intents: BTreeMap<String, Intent>,
+    pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
+    pub(super) navigator_tick_ms: Option<u64>,
     pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
@@ -61,26 +69,31 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
-    pub global_app: crate::apps::AppsState,
-    pub(super) app_field: Option<super::app_field::Field>,
     pub(crate) session_app: Option<super::session_apps::SessionApp>,
     pub(super) live_control: Option<super::live_keys::LiveControl>,
+    pub global_app: crate::apps::AppsState,
+    pub(super) app_field: Option<super::app_field::Field>,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
-    pub(super) background_agents: Vec<String>,
+    pub(super) background_prefix: Option<Option<crate::composer::keymap::Group>>,
+    pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
-    pub(super) artifact_request_id: u64,
-    pub(super) inspector_session: Option<String>,
+    pub(super) background_agents: Vec<String>,
     pub cell_size: crate::media::terminal_image::Pixels,
+    pub(super) inspector_session: Option<String>,
+    pub(super) artifact_request_id: u64,
     pub native_images: bool,
-    pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
+    pub gallery: Option<media::gallery::Gallery>,
     pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
+    pub(super) file_picker_pending: Option<String>,
     pub show_details: bool,
-    pub detail_labels: Vec<(char, super::hit::Region)>,
+    pub(super) automation: super::automations::State,
+    pub(super) now_ms: u64,
+    pub(super) fold_labels: Option<Vec<(char, super::hit::Disclosure, Action)>>,
     pub(super) activity_search: Option<(String, String)>,
     pub zen: bool,
     pub(super) staged_previews: Vec<tempfile::TempDir>,
@@ -92,7 +105,8 @@ pub struct Input {
     pub requests: Vec<Feature>,
     pub open: Option<String>,
     pub copy: Option<String>,
-    pub command: Option<String>,
+    pub command: Option<(String, bool)>,
+    pub sidebar_command: Option<SidebarCommand>,
     pub focus: Option<super::Focus>,
     pub repaint: bool,
 }
@@ -105,6 +119,7 @@ impl Input {
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
         self.focus = next.focus.or(self.focus.take());
+        self.sidebar_command = next.sidebar_command.or(self.sidebar_command.take());
         self.repaint |= next.repaint;
     }
 }
@@ -114,10 +129,10 @@ pub(super) struct WheelMomentum(Option<(i32, Instant)>);
 
 impl WheelMomentum {
     /// A short sign reversal is a trackpad tail, not a new gesture.
-    pub(super) fn step(&mut self, kind: MouseEventKind, now: Instant) -> Option<i32> {
+    pub(super) fn step(&mut self, kind: MouseEventKind, count: i32, now: Instant) -> Option<i32> {
         let raw = match kind {
-            MouseEventKind::ScrollUp => -1,
-            MouseEventKind::ScrollDown => 1,
+            MouseEventKind::ScrollUp => -count,
+            MouseEventKind::ScrollDown => count,
             _ => return None,
         };
         let held = self.0.map_or(0, |(old, last)| {
@@ -162,12 +177,58 @@ fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
 }
 
 impl Runtime {
+    pub(super) fn command_notice(
+        &mut self,
+        text: String,
+        level: crate::agent_team::notifications::Level,
+    ) -> Input {
+        let now = self.now_ms;
+        self.team.notifications.push(
+            crate::agent_team::notifications::Notice {
+                id: format!("command:{now}"),
+                text,
+                level,
+                ttl_ms: Some(level.ttl()),
+                ..crate::agent_team::notifications::Notice::default()
+            },
+            now as i64,
+        );
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
+    pub(super) fn info_notice(&mut self, text: &str, ttl: i64) {
+        self.keyboard_notice(text, ttl, self.navigator.active_session.clone());
+    }
+
+    pub(super) fn global_info_notice(&mut self, text: &str, ttl: i64) {
+        self.keyboard_notice(text, ttl, None);
+    }
+
+    fn keyboard_notice(&mut self, text: &str, ttl: i64, session_id: Option<String>) {
+        use crate::agent_team::notifications::{Level, Notice};
+        self.team.notifications.push(
+            Notice {
+                id: format!("keyboard:{text}"),
+                text: text.into(),
+                session_id,
+                level: Level::Info,
+                ttl_ms: Some(ttl),
+                ..Notice::default()
+            },
+            self.now_ms as i64,
+        );
+    }
+
     pub fn set_launch(&mut self, launch: crate::cli::Launch) {
         self.launch = launch;
     }
 
     pub fn sync(&mut self, app: &App, now: u64) -> Input {
         self.navigator.now_ms = now as i64;
+        self.now_ms = now;
         self.prompt.sync(app);
         self.sync_navigator(app, now);
         let mut input = Input::default();
@@ -206,7 +267,7 @@ impl Runtime {
             let state = self.transcript.entry(session.id.clone()).or_default();
             transcript::update(state, TranscriptMsg::Clock(now));
             for effect in state.sync(session) {
-                Self::transcript_effect(&mut input, &session.id, effect);
+                self.transcript_effect(&mut input, &session.id, effect);
             }
         } else {
             self.agents.clear();
@@ -215,11 +276,34 @@ impl Runtime {
             self.background_agents.clear();
         }
         self.sync_layers(app, now);
+        let keymap = self.prompt.editor.keymap();
+        if self.refused_keybindings != keymap.refused
+            && let Some(text) = keymap.refusal_notice()
+        {
+            use crate::agent_team::notifications::{Level, Notice};
+            self.refused_keybindings.clone_from(&keymap.refused);
+            self.team.notifications.push(
+                Notice {
+                    id: format!("refused-keybindings:{now}"),
+                    text,
+                    level: Level::Warn,
+                    ttl_ms: Some(3000),
+                    ..Notice::default()
+                },
+                now as i64,
+            );
+            self.team.notifications.show(
+                app.active_session().map(|session| session.id.clone()),
+                now as i64,
+            );
+        }
         input.messages.extend(self.sync_global_app(app, now));
         // The reference leaves a completed alias visible behind a modal dialog.
         // Help is a screen toggle, so it clears the alias as soon as it opens.
         if self.dialogs.top().is_none_or(|modal| modal.id == "help")
             && !self.palette.waiting()
+            && !self.automation.waiting()
+            && self.file_picker_pending != self.local_command_session
             && let Some(id) = self.local_command_session.take()
         {
             self.prompt.clear_local_command(&id);
@@ -269,12 +353,13 @@ impl Runtime {
         &mut self,
         sid: Option<&str>,
         action: crate::composer::keymap::Action,
+        from_key: bool,
         now: u64,
     ) -> Input {
         use crate::composer::keymap::Action;
         let mut input = Input::default();
         match action {
-            Action::Verb(verb) => input.command = Some(verb),
+            Action::Verb(verb) => input.command = Some((verb, from_key)),
             Action::Command(text) => {
                 if let Some(sid) = sid {
                     input.messages.push(Message::Session {
@@ -314,8 +399,9 @@ impl Runtime {
         let picker = super::palette::build(
             self.prompt.editor.keymap(),
             session.is_some_and(|s| !s.turns.is_empty()),
-            session.is_some(),
+            session.is_some_and(|s| s.subagents_enabled),
             session.is_some_and(|s| model::breadcrumb(&s.id, &self.agents).is_some()),
+            session.is_some_and(crate::state::SessionState::thinking_summary_available),
         );
         dialogs::update(
             &mut self.dialogs,
@@ -328,15 +414,26 @@ impl Runtime {
     }
 
     pub fn overlay_input(&mut self, event: Event, now: u64) -> Input {
+        self.overlay_input_counted(event, 1, now)
+    }
+
+    pub fn overlay_input_counted(&mut self, event: Event, count: i32, now: u64) -> Input {
+        if self.global_app.view.is_some() && !self.dialogs.is_active() {
+            return self.global_app_input(event, count);
+        }
         if self
             .dialogs
             .top()
             .is_some_and(|m| m.id == super::session_apps::ID)
         {
-            return self.session_app_input(event);
+            return self.session_app_input(event, count);
         }
-        if self.global_app.view.is_some() && !self.dialogs.is_active() {
-            return self.global_app_input(event);
+        if count > 1 {
+            let mut input = Input::default();
+            for _ in 0..count {
+                input.merge(self.overlay_input(event.clone(), now));
+            }
+            return input;
         }
         if self
             .dialogs
@@ -414,26 +511,29 @@ impl Runtime {
                         id,
                         result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
-                        input.command = item.id.as_str().map(str::to_owned);
+                        if item.id == "focus-attachments" {
+                            crate::composer::update(
+                                &mut self.prompt.editor,
+                                crate::composer::ComposerMsg::FocusAttachments,
+                            );
+                        } else {
+                            input.command = item.id.as_str().map(|verb| (verb.to_owned(), false));
+                        }
                     }
                     dialogs::Effect::QueryChanged { id, query }
                         if id == super::attachment_keys::ID =>
                     {
                         self.file_query(query);
                     }
-                    dialogs::Effect::QueryChanged { id, query }
-                        if id == super::attachments::PICKER =>
-                    {
-                        input.merge(self.attachment_query(query));
-                    }
-                    dialogs::Effect::Finished { id, result }
-                        if id == super::attachments::PICKER =>
-                    {
-                        input.merge(self.attachment_selection(result));
-                    }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == media::gallery::ID => {
+                        input.merge(self.gallery_key(key));
+                    }
+                    dialogs::Effect::Finished { id, .. } if id == media::gallery::ID => {
+                        self.gallery = None;
+                    }
                     dialogs::Effect::CustomKey { id, key } if id == "media" => {
-                        input.merge(self.saved_media_key(key, now))
+                        input.merge(self.media_key(key))
                     }
                     dialogs::Effect::RefreshText { id } if id == "task-log" => {
                         input.requests.extend(self.poll_task_log(true));
@@ -493,6 +593,22 @@ impl Runtime {
         *scroll = (*scroll).min(self.help_max);
     }
 
+    pub fn open_staged_attachment(&self, id: &str) -> Input {
+        let Some(item) = self
+            .prompt
+            .editor
+            .attachments
+            .iter()
+            .find(|item| item.id == id)
+        else {
+            return Input::default();
+        };
+        Input {
+            requests: vec![Feature::OpenStagedFile(item.clone())],
+            ..Input::default()
+        }
+    }
+
     pub fn inspect(&mut self, app: &App) -> Input {
         let Some(session) = app.active_session() else {
             return Input::default();
@@ -511,6 +627,160 @@ impl Runtime {
         }
     }
 
+    pub(super) fn show_inspector(
+        &mut self,
+        app: &App,
+        artifacts: Result<Vec<serde_json::Value>, String>,
+    ) {
+        let Some(session) = app.active_session() else {
+            return;
+        };
+        let sent = super::attachment_keys::session_pictures(
+            session,
+            self.transcript.get(&session.id),
+            true,
+        );
+        self.inspector_session = Some(session.id.clone());
+        let (produced, error) = match artifacts {
+            Ok(rows) => (rows, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
+        media::update(
+            &mut self.media,
+            MediaMsg::ShowInspector {
+                staged: session.draft.attachments.clone(),
+                sent,
+                produced,
+                error,
+            },
+        );
+        let mut modal = Modal::new("media", "Attachments", Dialog::Custom);
+        if let media::Surface::Inspector(inspector) = &self.media.surface {
+            let area = self.dialogs.area;
+            modal.host.content_width = Some(self.dialogs.metrics.default_width(area.width));
+            modal.host.content_height = Some(
+                inspector
+                    .line_count()
+                    .max(3)
+                    .min(usize::from(area.height.saturating_sub(8).max(3))),
+            );
+        }
+        dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
+    }
+
+    fn media_key(&mut self, key: Key) -> Input {
+        let message = match key {
+            Key::Up => InspectorMsg::Up,
+            Key::Down => InspectorMsg::Down,
+            Key::PageUp => InspectorMsg::PageUp,
+            Key::PageDown => InspectorMsg::PageDown,
+            Key::Home => InspectorMsg::Home,
+            Key::End => InspectorMsg::End,
+            Key::Delete | Key::Backspace => InspectorMsg::Remove,
+            key @ (Key::Enter
+            | Key::Char {
+                ch: 'o',
+                ctrl: false,
+                alt: false,
+            }) => {
+                if let media::Surface::Inspector(inspector) = &self.media.surface
+                    && let Some(row) = inspector.rows.get(inspector.selected)
+                    && let Some((iteration, index)) = row.mcp_app_locator()
+                    && let Some(sid) = self.inspector_session.take()
+                {
+                    let request = Feature::OpenMcpApp {
+                        sid,
+                        iteration: iteration.into(),
+                        index,
+                    };
+                    dialogs::update(
+                        &mut self.dialogs,
+                        DialogsMsg::Close(dialogs::DialogResult::Closed),
+                    );
+                    media::update(&mut self.media, MediaMsg::Close);
+                    return Input {
+                        requests: vec![request],
+                        repaint: true,
+                        ..Input::default()
+                    };
+                }
+                if matches!(key, Key::Enter) {
+                    InspectorMsg::Read
+                } else {
+                    InspectorMsg::External
+                }
+            }
+            Key::Escape => {
+                dialogs::update(
+                    &mut self.dialogs,
+                    DialogsMsg::Close(dialogs::DialogResult::Closed),
+                );
+                media::update(&mut self.media, MediaMsg::Close);
+                self.inspector_session = None;
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
+            }
+            _ => return Input::default(),
+        };
+        let height = self.dialogs.top().map_or(1, |modal| {
+            dialogs::measure_dialog(self.dialogs.area, modal.host, self.dialogs.metrics)
+                .content
+                .height
+        });
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        for effect in media::update(
+            &mut self.media,
+            MediaMsg::Inspector {
+                msg: message,
+                height,
+            },
+        ) {
+            dialogs::update(
+                &mut self.dialogs,
+                DialogsMsg::Close(dialogs::DialogResult::Closed),
+            );
+            let media::Effect::Inspector(action) = effect else {
+                continue;
+            };
+            let sid = self.inspector_session.take();
+            match action {
+                InspectorAction::Remove(row) => {
+                    if let Some(id) = row.value["id"].as_str() {
+                        input
+                            .messages
+                            .extend(self.prompt.remove(id.into(), self.now_ms).messages);
+                    }
+                    if let Some(sid) = sid {
+                        input.requests.push(self.inspect_request(sid));
+                    }
+                }
+                InspectorAction::Open(row) if row.source == Source::Produced => {
+                    if let Some(sid) = sid {
+                        input.requests.push(Feature::OpenArtifact { sid, row });
+                    }
+                }
+                InspectorAction::Open(row) if row.source == Source::Staged => {
+                    input.requests.push(Feature::OpenMedia {
+                        node: serde_json::json!({"data": row.value["base64"], "media_type": row.media_type}),
+                        before: false,
+                    });
+                }
+                InspectorAction::View(row) | InspectorAction::Open(row) => {
+                    input
+                        .requests
+                        .extend(super::attachment_keys::picture_request(&row.value));
+                }
+                InspectorAction::Close => {}
+            }
+        }
+        input
+    }
+
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
         let Some(state) = self.transcript.get_mut(sid) else {
             return Input::default();
@@ -520,12 +790,17 @@ impl Runtime {
             ..Input::default()
         };
         for effect in transcript::update(state, msg) {
-            Self::transcript_effect(&mut input, sid, effect);
+            self.transcript_effect(&mut input, sid, effect);
         }
         input
     }
 
-    pub(super) fn transcript_effect(input: &mut Input, sid: &str, effect: TranscriptEffect) {
+    pub(super) fn transcript_effect(
+        &mut self,
+        input: &mut Input,
+        sid: &str,
+        effect: TranscriptEffect,
+    ) {
         match effect {
             TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
                 id: sid.into(),
@@ -553,6 +828,21 @@ impl Runtime {
             }),
             TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
                 input.requests.push(Feature::OpenTarget(url))
+            }
+            TranscriptEffect::OpenTable { title, csv } => {
+                if !self.dialogs.is_active() {
+                    dialogs::update(
+                        &mut self.dialogs,
+                        DialogsMsg::Open(Modal::new(
+                            "transcript-table",
+                            title.as_ref(),
+                            Dialog::Table(dialogs::Table::from_csv(&csv)),
+                        )),
+                    );
+                }
+            }
+            TranscriptEffect::OpenSavedPicture(path) => {
+                input.requests.push(Feature::OpenSessionImage(path))
             }
             TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
                 vis_tui_wire::navigator::Mutation::ForkSession {
@@ -620,7 +910,13 @@ impl Runtime {
         Some(self.apply_transcript(sid, message))
     }
 
-    pub fn transcript_mouse(&mut self, sid: &str, area: Rect, mouse: MouseEvent) -> Input {
+    pub fn transcript_mouse(
+        &mut self,
+        sid: &str,
+        area: Rect,
+        mouse: MouseEvent,
+        wheel_count: i32,
+    ) -> Input {
         let Some(state) = self.transcript.get(sid) else {
             return Input::default();
         };
@@ -668,7 +964,10 @@ impl Runtime {
         let wheel = transcript::wheel_step(area.height.into());
         let msg = match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                let Some(delta) = self.transcript_wheel.step(mouse.kind, Instant::now()) else {
+                let Some(delta) =
+                    self.transcript_wheel
+                        .step(mouse.kind, wheel_count, Instant::now())
+                else {
                     return Input::default();
                 };
                 let amount = wheel * delta.unsigned_abs() as usize;
@@ -741,7 +1040,13 @@ impl Runtime {
         self.apply_transcript(sid, msg)
     }
 
-    pub fn command(&mut self, app: &App, host: &mut super::ShellState, verb: &str) -> Input {
+    pub fn command(
+        &mut self,
+        app: &App,
+        host: &mut super::ShellState,
+        verb: &str,
+        from_key: bool,
+    ) -> Input {
         if let Some(input) = self.palette_action(app, verb) {
             return input;
         }
@@ -769,6 +1074,7 @@ impl Runtime {
                 None
             }
             "show-sessions" => return self.open_browser(app),
+            "automations" => return self.open_automations(),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
                 let msg = if self.navigator.open {
@@ -800,13 +1106,24 @@ impl Runtime {
                     _ => None,
                 };
                 if scoped.is_none() && verb.ends_with("-settings") && verb != "open-settings" {
-                    return Input::default();
+                    let scope = verb.trim_end_matches("-settings");
+                    return self.command_notice(
+                        format!("This session has no {scope}"),
+                        crate::agent_team::notifications::Level::Warn,
+                    );
                 }
                 return self.open_settings(SettingsMsg::Open {
                     target: scoped.map_or_else(Target::default, |(id, scope)| Target {
                         id: id.into(),
                         scope: scope.into(),
-                        label: String::new(),
+                        label: if scope == "session" {
+                            app.opened
+                                .as_ref()
+                                .and_then(|row| row.title.clone())
+                                .unwrap_or_default()
+                        } else {
+                            id.into()
+                        },
                     }),
                     session: sid.map(str::to_owned),
                     focus: match verb {
@@ -817,7 +1134,7 @@ impl Runtime {
                 });
             }
             "session-apps" => {
-                if app.fleet_apps.views().next().is_some()
+                if app.fleet_apps.marker(0).is_some()
                     && sid.is_none_or(|sid| self.session_app_count(sid) == 0)
                 {
                     return self.pick_global_app(app, self.global_app.now_ms);
@@ -827,11 +1144,23 @@ impl Runtime {
                 }
                 return input;
             }
+            "queue-edit" | "queue-send-all-now" => {
+                return sid.map_or(input, |sid| {
+                    super::queue::action(
+                        sid,
+                        if verb == "queue-edit" {
+                            crate::state::QueueMsg::SelectNewest
+                        } else {
+                            crate::state::QueueMsg::SendNow
+                        },
+                    )
+                });
+            }
             "close-tab" => {
                 input.messages.push(Message::ClosedSession);
                 None
             }
-            "new-session" => return self.new_session_here(session),
+            "new-session" => return self.new_session_here(app, None, self.navigator.now_ms as u64),
             "delete-session" | "archive-session" | "session-group" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
             }
@@ -859,10 +1188,9 @@ impl Runtime {
                 }
                 None
             }
-            "pick-file" => return self.pick_attachments(app),
+            "pick-file" => return self.pick_files(session),
             "focus-attachments" => return self.inspect(app),
             "view-images" | "open-newest-image" => return self.image_key(session, verb),
-            "queue-edit" | "queue-send-all-now" => return self.queue_command(app, verb),
             "toggle-zen-mode" => {
                 self.zen = !self.zen;
                 None
@@ -873,7 +1201,23 @@ impl Runtime {
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
             "toggle-detail-labels" => {
-                self.toggle_detail_labels(&host.frame.hits);
+                if !from_key {
+                    self.fold_labels = Some(super::fold_labels::freeze(&host.frame.hits));
+                } else if self.fold_labels.take().is_none() {
+                    let labels = super::fold_labels::freeze(&host.frame.hits);
+                    if labels.is_empty() {
+                        self.global_info_notice(
+                            "No collapsible elements on screen to label.",
+                            2000,
+                        );
+                    } else {
+                        self.fold_labels = Some(labels);
+                        self.global_info_notice(
+                            "Jump to fold: press a highlighted letter · Esc / C-g to cancel",
+                            4000,
+                        );
+                    }
+                }
                 None
             }
             "toggle-all-details" => {
@@ -943,7 +1287,6 @@ impl Runtime {
         match action {
             Action::Help => self.open_help(),
             Action::Background => return self.open_background(false),
-            Action::Queue(action) => return self.queue_click(app, action),
             Action::Toast { id, action } => return self.toast_input(&id, action, now),
             Action::Live { id, action } => {
                 if let Some(sid) = sid {
@@ -963,13 +1306,39 @@ impl Runtime {
                         .push(Feature::OpenStagedAttachment(row.clone()));
                 }
             }
-            Action::Model => input.command = Some("pick-model".into()),
-            Action::Reasoning => input.command = Some("pick-reasoning".into()),
-            Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),
+            Action::QueueSend { session, turn } => {
+                return super::queue::action(
+                    &session,
+                    crate::state::QueueMsg::ToggleDeliveryFor(turn),
+                );
+            }
+            Action::QueueSendAll { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SendNow);
+            }
+            Action::QueueEdit { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SelectNewest);
+            }
+            Action::Model => input.command = Some(("pick-model".into(), false)),
+            Action::Reasoning => input.command = Some(("pick-reasoning".into(), false)),
+            Action::ThinkingSummary => {
+                input.command = Some(("toggle-thinking-summary".into(), false))
+            }
             Action::SwitchSession(id) => input.open = Some(id),
             Action::CopyId(id) => input.copy = super::header::marked_session_id(&id),
             Action::RemoveAttachment(id) => {
                 input.messages.extend(self.prompt.remove(id, now).messages)
+            }
+            Action::Transcript(
+                transcript::Target::Artifact(value)
+                | transcript::Target::LiveArtifact { value, .. },
+            ) => {
+                if let Some(sid) = sid {
+                    let row = crate::media::artifact_inspector::Row::produced(&value);
+                    input.requests.push(Feature::OpenArtifact {
+                        sid: sid.into(),
+                        row,
+                    });
+                }
             }
             Action::Transcript(transcript::Target::ActivitySearch(id)) => {
                 if let Some(sid) = sid {
@@ -1024,7 +1393,7 @@ mod artifact_tests {
             result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
         }, 0);
         assert!(
-            matches!(runtime.saved_media_key(Key::Enter, 0).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
+            matches!(runtime.media_key(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
         );
     }
 }
@@ -1036,9 +1405,8 @@ mod tests {
     #[test]
     fn sidebar_menu_closes_on_its_help_key() {
         let mut runtime = Runtime::default();
-        let area = Rect::new(0, 0, 48, 40);
         runtime.navigator.focused = true;
-        runtime.open_navigator_modal(crate::navigator::modal::sidebar_menu(area, 7));
+        runtime.open_navigator_modal(crate::navigator::modal::sidebar_menu());
         runtime.overlay_input(
             Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL)),
             0,
@@ -1144,6 +1512,7 @@ mod tests {
                     row,
                     modifiers: KeyModifiers::NONE,
                 },
+                1,
             )
         };
         mouse(MouseEventKind::Down(MouseButton::Left), 2);
@@ -1171,6 +1540,7 @@ mod tests {
         );
         assert!(runtime.transcript["sid"].selection.is_none());
     }
+
     use serde_json::json;
     use vis_tui_wire::{events::Signal, model::Session};
 

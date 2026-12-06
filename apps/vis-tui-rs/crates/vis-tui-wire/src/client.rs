@@ -308,6 +308,15 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
+        serde_json::from_value(self.create_session_with_options(body).await?)
+            .map_err(|_| Error::Decode)
+    }
+
+    /// Send launch options supported by the session creation route.
+    pub async fn create_session_with_options(
+        &self,
+        body: &impl serde::Serialize,
+    ) -> Result<Value, Error> {
         let mut body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
         let proposed = body
             .as_object_mut()
@@ -341,19 +350,12 @@ impl Client {
             .cloned()
     }
 
-    pub async fn create_session_with_launch(&self, body: &Value) -> Result<SessionCreated, Error> {
-        self.create_session_with_options(body).await
-    }
-
-    /// Send launch options supported by the session creation route.
-    pub async fn create_session_with_options(
+    pub async fn create_session_with_launch(
         &self,
         body: &impl serde::Serialize,
     ) -> Result<SessionCreated, Error> {
-        let req = self
-            .request(Method::POST, "/v1/sessions?include=resume")
-            .json(body);
-        self.json(req, COLD_WAIT).await
+        serde_json::from_value(self.create_session_with_options(body).await?)
+            .map_err(|_| Error::Decode)
     }
 
     pub async fn runtimes(&self) -> Result<RuntimeList, Error> {

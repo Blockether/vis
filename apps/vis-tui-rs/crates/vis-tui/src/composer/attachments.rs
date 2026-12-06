@@ -27,6 +27,38 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// Archives belong in the file manager, which does not unpack them on open.
+    pub fn reveal_in_file_manager(&self) -> bool {
+        let media = self
+            .media_type
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let filename = self.filename.to_ascii_lowercase();
+        matches!(
+            media.as_str(),
+            "application/octet-stream"
+                | "application/zip"
+                | "application/x-zip"
+                | "application/x-zip-compressed"
+                | "application/gzip"
+                | "application/x-gzip"
+                | "application/x-tar"
+                | "application/x-7z-compressed"
+                | "application/vnd.rar"
+                | "application/x-rar-compressed"
+                | "application/x-bzip2"
+                | "application/x-xz"
+                | "application/zstd"
+        ) || [
+            ".zip", ".gz", ".tgz", ".tar", ".7z", ".rar", ".bz2", ".tbz2", ".xz", ".txz", ".zst",
+        ]
+        .iter()
+        .any(|extension| filename.ends_with(extension))
+    }
+
     pub fn from_wire(v: &Value) -> Self {
         let string = |k| v[k].as_str().unwrap_or_default().to_owned();
         let encoded = v["base64"]
@@ -80,6 +112,19 @@ impl Attachment {
         self.restored_base64 = Some(STANDARD.encode(bytes));
         self.path = None;
         Ok(())
+    }
+
+    pub fn staged_bytes(&self) -> io::Result<Vec<u8>> {
+        if let Some(encoded) = &self.restored_base64 {
+            STANDARD.decode(encoded).map_err(io::Error::other)
+        } else if let Some(path) = &self.path {
+            std::fs::read(path)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Attachment has no bytes",
+            ))
+        }
     }
 
     pub fn inline_payload(&self) -> io::Result<Value> {

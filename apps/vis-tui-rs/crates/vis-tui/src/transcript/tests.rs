@@ -867,3 +867,45 @@ fn image_fences_paint_file_cards_in_text_terminals() {
     assert!(matches!(&rows[1].hits[..], [(_, _, Target::Path(name))] if name == "/tmp/sample.png"));
     assert!(!rows.iter().any(|row| row.text().contains("/tmp/")));
 }
+
+#[test]
+fn text_picture_card_does_not_expand_user_padding() {
+    let source = "Keep this picture and make a note\n\n````vis-image\n[Image #1: saved.png]\n/tmp/saved.png\nimage/png\n3x2\n72B\n````";
+    let bubble = Bubble::user("user", source);
+    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    let top = rows.iter().find(|row| row.text().contains('┌')).unwrap();
+    assert!(matches!(top.fill, Some((2, 60, _))));
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(38));
+
+    let bubble = Bubble::user("user", source.replace(" and make a note", ""));
+    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(31));
+}
+
+#[test]
+fn only_an_admitted_picture_path_uses_the_picture_opener() {
+    use super::{Effect, Target, saved_picture::Picture};
+
+    let mut state = TranscriptState::default();
+    let admitted = std::path::PathBuf::from("/cache/known/picture.png");
+    state.picture_pending = Some("known".into());
+    assert!(state.save_picture(
+        "known".into(),
+        Some(Picture {
+            path: admitted.clone(),
+            mime: "image/png".into(),
+            dimensions: None,
+            bytes: 72,
+        }),
+    ));
+    let click = |p: &str| TranscriptMsg::Activate(Target::Path(p.into()));
+    assert_eq!(
+        update(&mut state, click(admitted.to_str().unwrap())),
+        vec![Effect::OpenSavedPicture(admitted)],
+    );
+    let other = "/cache/other/picture.png";
+    assert_eq!(
+        update(&mut state, click(other)),
+        vec![Effect::OpenPath(other.into())],
+    );
+}

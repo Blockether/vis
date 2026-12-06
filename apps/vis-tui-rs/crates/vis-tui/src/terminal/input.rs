@@ -1,12 +1,13 @@
 //! One tty reader for keys, pointer events, paste, and color reports.
 
-use crossterm::event::Event;
+use crossterm::event::{Event, MouseEvent};
 use std::{collections::VecDeque, io};
 use vis_tui_theme::system::{self, Report};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {
     Terminal(Event),
+    Wheel(MouseEvent, i32),
     Scheme(Report),
     Width(super::width::Report),
     Window(u8, crate::media::terminal_image::Pixels),
@@ -16,7 +17,7 @@ pub enum InputEvent {
 mod unix {
     use super::*;
     use crossterm::event::{
-        KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
     };
     use std::{
         fs::File,
@@ -79,7 +80,8 @@ mod unix {
             self.decoder.width_reports = enabled;
         }
 
-        pub fn prepend(&mut self, events: VecDeque<InputEvent>) {
+        pub fn prepend(&mut self, mut events: VecDeque<InputEvent>) {
+            events.append(&mut self.pending);
             self.pending = events;
         }
 
@@ -89,10 +91,10 @@ mod unix {
             }
             loop {
                 self.decoder.parse(false);
-                if let Some(event) = self.decoder.output.pop_front() {
+                if let Some(event) = coalesce_wheel(&mut self.decoder.output) {
                     return Ok(Some(event));
                 }
-                let escaping = self.decoder.bytes == b"\x1b";
+                let escaping = self.decoder.bytes.as_slice() == b"\x1b";
                 tokio::select! {
                     _ = self.resize.recv() => {
                         let (w,h) = crossterm::terminal::size()?;
@@ -105,6 +107,48 @@ mod unix {
                         None => return Ok(None),
                     },
                 }
+            }
+        }
+    }
+
+    fn wheel_step(kind: MouseEventKind) -> Option<(bool, i32)> {
+        Some(match kind {
+            MouseEventKind::ScrollUp => (true, -1),
+            MouseEventKind::ScrollDown => (true, 1),
+            MouseEventKind::ScrollLeft => (false, -1),
+            MouseEventKind::ScrollRight => (false, 1),
+            _ => return None,
+        })
+    }
+
+    /// Keep a queued wheel burst on one axis, with one set of modifiers.
+    /// A balanced burst emits no event. All surviving steps use the last point.
+    fn coalesce_wheel(events: &mut VecDeque<InputEvent>) -> Option<InputEvent> {
+        loop {
+            let first = events.pop_front()?;
+            let InputEvent::Terminal(Event::Mouse(mut latest)) = first else {
+                return Some(first);
+            };
+            let Some((vertical, mut steps)) = wheel_step(latest.kind) else {
+                return Some(first);
+            };
+            while let Some(InputEvent::Terminal(Event::Mouse(next))) = events.front()
+                && next.modifiers == latest.modifiers
+                && let Some((axis, step)) = wheel_step(next.kind)
+                && axis == vertical
+            {
+                latest = *next;
+                steps += step;
+                events.pop_front();
+            }
+            if steps != 0 {
+                latest.kind = match (vertical, steps < 0) {
+                    (true, true) => MouseEventKind::ScrollUp,
+                    (true, false) => MouseEventKind::ScrollDown,
+                    (false, true) => MouseEventKind::ScrollLeft,
+                    (false, false) => MouseEventKind::ScrollRight,
+                };
+                return Some(InputEvent::Wheel(latest, steps.abs()));
             }
         }
     }
@@ -229,6 +273,8 @@ mod unix {
             };
         }
         match b[1] {
+            // The first Escape is a key. The second can start a key or a report.
+            0x1b => (1, event(key(KeyCode::Esc, KeyModifiers::NONE))),
             b']' | b'P' | b'_' | b'^' | b'X' => {
                 let end = b[2..].iter().enumerate().find_map(|(i, &v)| {
                     if v == 0x07 && b[1] == b']' {
@@ -305,7 +351,8 @@ mod unix {
     fn character(b: &[u8], mods: KeyModifiers) -> (usize, Option<Event>) {
         let (code, mods) = match b[0] {
             0 => (KeyCode::Char(' '), mods | KeyModifiers::CONTROL),
-            8 | 127 => (KeyCode::Backspace, mods),
+            // The reference uses DEL for Backspace and keeps BS as C-h.
+            127 => (KeyCode::Backspace, mods),
             9 => (KeyCode::Tab, mods),
             10 | 13 => (KeyCode::Enter, mods),
             27 => (KeyCode::Esc, mods),
@@ -654,6 +701,37 @@ mod unix {
                     })),
                     InputEvent::Terminal(key(KeyCode::Char('中'), KeyModifiers::NONE)),
                 ]
+            );
+        }
+
+        #[test]
+        fn escape_before_a_terminal_report_does_not_type_the_report() {
+            let mut d = Decoder::default();
+            for b in [b"\x1b\x1b".as_slice(), b"]11;rgb:0000/0000/0000\x1b\\"] {
+                d.bytes.extend(b);
+                d.parse(false);
+            }
+            assert_eq!(
+                d.output.into_iter().collect::<Vec<_>>(),
+                [
+                    InputEvent::Terminal(key(KeyCode::Esc, KeyModifiers::NONE)),
+                    InputEvent::Scheme(Report::Background(Scheme::Dark)),
+                ]
+            );
+        }
+
+        #[test]
+        fn raw_ctrl_h_is_distinct_from_backspace() {
+            let mut d = Decoder::default();
+            d.bytes.extend(b"\x08\x7f");
+            d.parse(false);
+            let events = [
+                key(KeyCode::Char('h'), KeyModifiers::CONTROL),
+                key(KeyCode::Backspace, KeyModifiers::NONE),
+            ];
+            assert_eq!(
+                d.output.into_iter().collect::<Vec<_>>(),
+                events.map(InputEvent::Terminal)
             );
         }
 

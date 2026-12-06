@@ -24,11 +24,12 @@ impl FleetApps {
         self.0.values().map(|held| &held.view)
     }
 
-    pub fn marker(&self) -> Option<String> {
-        let count = self
-            .views()
-            .filter(|view| matches!(Status::from_wire(view), Status::Live | Status::Away))
-            .count();
+    pub fn marker(&self, session_count: usize) -> Option<String> {
+        let count = session_count
+            + self
+                .views()
+                .filter(|view| matches!(Status::from_wire(view), Status::Live | Status::Away))
+                .count();
         match count {
             0 => None,
             1 => Some("1 app C-x b o".into()),
@@ -216,7 +217,8 @@ mod tests {
         assert!(!apps.frame(event("live", json!("child"))));
         assert!(!apps.frame(event("input", Value::Null)));
         assert!(apps.frame(event("live", Value::Null)));
-        assert_eq!(apps.marker().as_deref(), Some("1 app C-x b o"));
+        assert_eq!(apps.marker(0).as_deref(), Some("1 app C-x b o"));
+        assert_eq!(apps.marker(1).as_deref(), Some("2 apps C-x b o"));
         assert!(apps.frame(
             json!({"type":"view.patch", "kind":"live", "patch":{"view_id":id,"seq":2,"ops":[]}})
         ));
@@ -230,7 +232,7 @@ mod tests {
         assert!(apps.needs_read(id));
         assert_eq!(apps.view(id).unwrap()["seq"], 2);
         assert!(apps.frame(json!({"type":"view.close", "kind":"live", "view_id":id})));
-        assert_eq!(apps.marker(), None);
+        assert_eq!(apps.marker(0), None);
         assert_eq!(apps.view(id).unwrap()["is_closed"], true);
     }
 

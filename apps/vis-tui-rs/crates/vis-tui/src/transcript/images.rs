@@ -145,7 +145,11 @@ pub(super) fn layout(
             &mut rows,
             &group,
             inset,
-            cols.saturating_sub(inset * 2),
+            if native && inset == 2 {
+                cols
+            } else {
+                cols.saturating_sub(inset * 2)
+            },
             room,
             native,
         );
@@ -190,6 +194,9 @@ fn frame(x: usize, w: usize, part: (char, char), separator: bool) -> Row {
 }
 
 fn card(out: &mut Vec<Row>, images: &[Image<'_>], x: usize, w: usize, room: usize, native: bool) {
+    // The user rail is painted after every row and supplies the next row's fill ink.
+    let user = native && x == 2;
+    let start = out.len();
     let thumb = (room.saturating_sub(4) / 3).clamp(8, 24);
     let height = ((9 * thumb + 16) / 32).max(4);
     let joint = x + thumb + 3;
@@ -303,4 +310,22 @@ fn card(out: &mut Vec<Row>, images: &[Image<'_>], x: usize, w: usize, room: usiz
         out.push(hint);
     }
     out.push(frame(x, w, ('└', '┘'), false));
+    if user {
+        for row in &mut out[start..] {
+            if let Some((_, _, style)) = &mut row.fill {
+                *style = ink(*style, "user-role-fg");
+            }
+            // Measure the source line for the bubble pad, not the wide card frame.
+            let measured = row
+                .runs
+                .iter()
+                .filter(|(_, run)| matches!(run.style.fg, "text-fg" | "footer-fg-muted"))
+                .map(|(_, run)| width(&run.text))
+                .max()
+                .unwrap_or_default();
+            row.source_width = u16::try_from(measured + 2)
+                .ok()
+                .and_then(std::num::NonZeroU16::new);
+        }
+    }
 }

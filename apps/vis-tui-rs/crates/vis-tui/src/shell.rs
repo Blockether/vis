@@ -2,20 +2,21 @@
 
 pub(crate) mod app_field;
 pub(crate) mod attachment_keys;
-pub(crate) mod attachments;
+pub(crate) mod automations;
 pub mod compose;
+mod fold_labels;
 pub mod footer;
 mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;
-pub mod labels;
 pub(crate) mod layers;
 pub mod layout;
 pub(crate) mod live_keys;
 pub mod model_keys;
 pub mod paint;
 mod palette;
+pub(crate) use fold_labels::{register_queue, register_transcript_hit};
 pub(crate) mod palette_action;
 pub mod paths;
 mod prefix;
@@ -37,7 +38,7 @@ use ratatui::{
     layout::{Position, Rect},
     style::Color,
 };
-use vis_tui_theme::{Palette, mix_color};
+use vis_tui_theme::Palette;
 use vis_tui_width::width;
 
 use footer::Footer;
@@ -202,7 +203,13 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
                 state.pointer_press = None;
                 if let Some(region) = state.frame.hits.hit(pos) {
                     if mouse.kind == MouseEventKind::Down(left) {
-                        if !region.enabled {
+                        // The reference handles table rows only on an unpaired release.
+                        if !region.enabled
+                            || matches!(
+                                region.action,
+                                Action::Transcript(crate::transcript::Target::Table { .. })
+                            )
+                        {
                             state.pointer_press = Some(PointerPress::Activated);
                         } else if on_transcript_release(&region.action) {
                             state.pointer_press = Some(PointerPress::TranscriptControl(
@@ -261,26 +268,29 @@ fn route_key(state: &mut ShellState, key: KeyEvent) -> Vec<Effect> {
         return vec![Effect::Input(Slot::Overlay, Event::Key(key))];
     }
     if (key.code, key.modifiers) == (KeyCode::Char('o'), KeyModifiers::CONTROL) {
-        let available: Vec<_> = [
-            (Focus::Sidebar, state.frame.sidebar_active),
-            (Focus::Chat, true),
-            (Focus::Panel, state.frame.panel_active),
-        ]
-        .into_iter()
-        .filter_map(|(focus, shown)| shown.then_some(focus))
-        .collect();
-        let i = available
-            .iter()
-            .position(|&f| f == state.focus)
-            .unwrap_or(0);
-        let next = available[(i + 1) % available.len()];
-        if next == state.focus {
-            return Vec::new();
-        }
-        state.focus = next;
-        return vec![Effect::Repaint];
+        return cycle_focus(state)
+            .then_some(Effect::Repaint)
+            .into_iter()
+            .collect();
     }
     vec![Effect::Input(focus_slot(state.focus), Event::Key(key))]
+}
+
+fn cycle_focus(state: &mut ShellState) -> bool {
+    let available: Vec<_> = [
+        (Focus::Sidebar, state.frame.sidebar_active),
+        (Focus::Chat, true),
+        (Focus::Panel, state.frame.panel_active),
+    ]
+    .into_iter()
+    .filter_map(|(focus, shown)| shown.then_some(focus))
+    .collect();
+    let i = available
+        .iter()
+        .position(|&f| f == state.focus)
+        .unwrap_or(0);
+    let next = available[(i + 1) % available.len()];
+    next != std::mem::replace(&mut state.focus, next)
 }
 
 #[derive(Default)]
@@ -311,6 +321,14 @@ pub trait Features {
         false
     }
     fn overlay_preserves_panes(&self) -> bool {
+        false
+    }
+
+    fn sidebar_overlay(&self) -> bool {
+        false
+    }
+
+    fn keeps_foreground_under_overlay(&self) -> bool {
         false
     }
     fn foreground(
@@ -347,8 +365,10 @@ pub fn render(
     let side = features.shows(Slot::Sidebar);
     let panel_open = features.shows(Slot::Panel);
     let overlay = features.shows(Slot::Overlay);
-    let show_panes = !overlay || features.overlay_preserves_panes();
-    let rail = if side && show_panes {
+    let preserve_panes = overlay && features.overlay_preserves_panes();
+    let show_panes = !overlay || preserve_panes;
+    let sidebar_overlay = overlay && (preserve_panes || features.sidebar_overlay());
+    let rail = if side && (!overlay || sidebar_overlay) {
         features.size(Slot::Sidebar, area)
     } else {
         0
@@ -476,7 +496,7 @@ pub fn render(
         false,
         &mut chrome,
     );
-    if show_panes {
+    if !overlay || sidebar_overlay {
         for (slot, focused) in [
             (Slot::Sidebar, state.focus == Focus::Sidebar),
             (Slot::Panel, state.focus == Focus::Panel),
@@ -488,15 +508,14 @@ pub fn render(
                 }
             }
         }
-        if !layout.panel.is_empty() {
-            fade_panel_focus(buf, area, &layout, state.focus, palette);
-        }
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
-        if !sidebar.is_empty() && layout.panel.is_empty() {
+        if !layout.sidebar.is_empty() || !layout.panel.is_empty() {
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
+    } else if features.keeps_foreground_under_overlay() {
+        features.foreground(&layout, buf, &mut hits, palette);
     }
     if overlay {
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);
@@ -510,60 +529,6 @@ pub fn render(
         overlay_active: overlay,
         sidebar_active: side,
         panel_active: panel_open,
-    }
-}
-
-fn fade_panel_focus(
-    buf: &mut Buffer,
-    area: Rect,
-    layout: &Layout,
-    focus: Focus,
-    palette: &dyn Palette,
-) {
-    let terminal = palette.color("terminal-bg").unwrap_or_default();
-    let text = palette.color("text-fg").unwrap_or_default();
-    for pos in area.intersection(buf.area).positions() {
-        let owner = if layout.sidebar.contains(pos) {
-            Focus::Sidebar
-        } else if layout.panel.contains(pos) {
-            Focus::Panel
-        } else {
-            Focus::Chat
-        };
-        if owner != focus {
-            let cell = &mut buf[pos];
-            let bg = if cell.bg == Color::Reset {
-                terminal
-            } else {
-                cell.bg
-            };
-            let fg = if cell.fg == Color::Reset {
-                text
-            } else {
-                cell.fg
-            };
-            cell.fg = mix_color(fg, bg, 0.45);
-            cell.bg = mix_color(bg, terminal, 0.25);
-        }
-    }
-}
-
-fn render_empty(buf: &mut Buffer, area: Rect, m: &Model<'_>, palette: &dyn Palette) {
-    let style = ink(palette, "text-fg");
-    if m.loading && !m.building {
-        let frame =
-            ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][(m.now_ms / 100 % 10) as usize];
-        let label = format!("{frame}  Loading session…");
-        let x = usize::from(area.width).saturating_sub(width(&label)) / 2;
-        text(buf, row(area, area.height / 2), x, &label, style);
-    } else if let Some(waiting) = m.waiting {
-        text(
-            buf,
-            row(area, area.height.saturating_sub(2)),
-            2,
-            waiting,
-            ink(palette, "dialog-hint"),
-        );
     }
 }
 
@@ -612,6 +577,25 @@ fn fade_unfocused(
     }
 }
 
+fn render_empty(buf: &mut Buffer, area: Rect, m: &Model<'_>, palette: &dyn Palette) {
+    let style = ink(palette, "text-fg");
+    if m.loading && !m.building {
+        let frame =
+            ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][(m.now_ms / 100 % 10) as usize];
+        let label = format!("{frame}  Loading session…");
+        let x = usize::from(area.width).saturating_sub(width(&label)) / 2;
+        text(buf, row(area, area.height / 2), x, &label, style);
+    } else if let Some(waiting) = m.waiting {
+        text(
+            buf,
+            row(area, area.height.saturating_sub(2)),
+            2,
+            waiting,
+            ink(palette, "dialog-hint"),
+        );
+    }
+}
+
 fn empty_prompt(buf: &mut Buffer, area: Rect, palette: &dyn Palette) -> Option<Position> {
     if area.height < 3 || area.width == 0 {
         return None;
@@ -635,6 +619,7 @@ fn empty_prompt(buf: &mut Buffer, area: Rect, palette: &dyn Palette) -> Option<P
 mod tests {
     use super::*;
     use crossterm::event::{MouseButton, MouseEvent};
+    use ratatui::style::Style;
 
     fn press(state: &mut ShellState, ch: char, modifiers: KeyModifiers) -> Vec<Effect> {
         update(
@@ -658,6 +643,56 @@ mod tests {
         }
         update(&mut state, ShellMsg::Painted(FrameMeta::default()));
         assert_eq!(state.focus, Focus::Chat);
+    }
+
+    #[test]
+    fn panel_focus_fades_the_chat_once_at_each_width() {
+        struct Panel;
+        impl Features for Panel {
+            fn size(&self, slot: Slot, _: Rect) -> u16 {
+                if slot == Slot::Panel { 45 } else { 0 }
+            }
+            fn shows(&self, slot: Slot) -> bool {
+                slot == Slot::Panel
+            }
+            fn paint(
+                &mut self,
+                slot: Slot,
+                area: Rect,
+                buf: &mut Buffer,
+                _: &mut HitMap,
+                _: &dyn Palette,
+            ) -> Option<Position> {
+                if matches!(slot, Slot::Panel | Slot::Transcript) {
+                    fill(
+                        buf,
+                        area,
+                        "x",
+                        Style::default()
+                            .fg(Color::Rgb(200, 200, 200))
+                            .bg(Color::Rgb(0, 0, 0)),
+                    );
+                }
+                None
+            }
+        }
+        let state = ShellState {
+            focus: Focus::Panel,
+            ..ShellState::default()
+        };
+        let theme = vis_tui_theme::Theme::by_id("blockether-dark").unwrap();
+        for cols in [80, 120] {
+            let area = Rect::new(0, 0, cols, 24);
+            let mut buf = Buffer::empty(area);
+            let frame = render(area, &mut buf, &state, &Model::default(), &mut Panel, theme);
+            let transcript = frame.layout.area(Slot::Transcript);
+            let panel = frame.layout.area(Slot::Panel);
+            assert_eq!(
+                buf[(transcript.x, transcript.y)].fg,
+                Color::Rgb(110, 110, 110)
+            );
+            assert_eq!(buf[(panel.x, panel.y)].fg, Color::Rgb(200, 200, 200));
+        }
     }
 
     #[test]

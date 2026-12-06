@@ -8,7 +8,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_tui_theme::{Palette, mix_color};
 use vis_tui_width::{ellipsize, truncate_columns, width};
 use vis_tui_wire::navigator::{Mutation, Query, SessionSearch};
@@ -24,6 +24,7 @@ use super::{
 
 pub const HOST_EXTRA_ROWS: u16 = 4;
 pub const PAGE_SIZE: usize = 50;
+const SEARCH_PAGE_SIZE: usize = 60;
 
 #[derive(Clone, Debug)]
 pub(super) struct SessionRow {
@@ -245,6 +246,7 @@ pub struct BrowserState {
     pending_preview: Option<String>,
     merge_head: bool,
     keep_seed: bool,
+    searched: bool,
     after: Option<String>,
     budget: usize,
     dragging_scrollbar: bool,
@@ -294,7 +296,31 @@ pub enum BrowserMsg {
     PageMore,
 }
 
+fn keep_newer_placement(row: &mut Value, cached: &Value) {
+    if cached["server_time_ms"].as_i64() > row["server_time_ms"].as_i64() {
+        for field in [
+            "server_time_ms",
+            "project_id",
+            "project_name",
+            "project_position",
+            "group_id",
+        ] {
+            if let Some(value) = cached.get(field) {
+                row[field] = value.clone();
+            }
+        }
+    }
+}
+
 impl BrowserState {
+    pub fn remember_placement(&mut self, moved: &Value) {
+        if let Some(id) = moved["id"].as_str()
+            && let Some(row) = self.sessions.iter_mut().find(|row| row["id"] == id)
+        {
+            keep_newer_placement(row, moved);
+        }
+    }
+
     fn rows(&self, query: bool) -> Vec<SessionRow> {
         let needle = self.query.text.trim().to_lowercase();
         let mut sessions: Vec<_> = self
@@ -421,7 +447,7 @@ impl BrowserState {
         let mut groups: Vec<_> = self
             .groups
             .values()
-            .filter(|g| pid.is_none_or(|p| p == text(g, "project_id")))
+            .filter(|g| pid.is_some_and(|p| p == text(g, "project_id")))
             .collect();
         groups.sort_by_key(|r| (text(r, "name"), text(r, "id")));
         groups
@@ -443,7 +469,11 @@ impl BrowserState {
         let searching = !self.query.text.trim().is_empty();
         let query = Query::Search(SessionSearch {
             query: self.query.text.clone(),
-            limit: if searching { 60 } else { PAGE_SIZE },
+            limit: if self.searched {
+                SEARCH_PAGE_SIZE
+            } else {
+                PAGE_SIZE
+            },
             after,
             project: self.project_scope.clone(),
             groups: (!self.selected_groups.is_empty())
@@ -495,6 +525,7 @@ impl BrowserState {
     }
 
     fn reset_query(&mut self) -> Effect {
+        self.searched = true;
         self.index = 0;
         self.scroll = 0;
         self.preferred_selection = self
@@ -634,11 +665,21 @@ fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
                 return vec![state.request(state.after.clone(), state.merge_head)];
             }
             'n' => {
+                let group = state.active.as_deref().and_then(|active| {
+                    let row = state
+                        .sessions
+                        .iter()
+                        .find(|row| text(row, "id") == active)?;
+                    row["group_id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned)
+                });
                 state.close();
                 return vec![Effect::NewSession {
                     project: String::new(),
                     root: String::new(),
-                    group: None,
+                    group,
                 }];
             }
             'f' | 's' | 'd' | 'x' | 'o' | 'b' => {
@@ -650,15 +691,15 @@ fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
                             id: row.id.clone(),
                             through: None,
                         }),
-                        's' => Effect::Mutate(Mutation::EditSession {
+                        's' => Effect::SetBrowserFavorite {
                             id: row.id.clone(),
-                            edit: json!({"is_favorite": !row.favorite}),
-                        }),
-                        'd' => Effect::Dialog(Dialog::Delete {
+                            favorite: !row.favorite,
+                        },
+                        'd' => Effect::BrowserDialog(Dialog::Delete {
                             targets: vec![target],
-                            label: row.title.clone(),
+                            label: "this session".into(),
                         }),
-                        'x' => Effect::Dialog(Dialog::Export {
+                        'x' => Effect::BrowserDialog(Dialog::Export {
                             session: row.id.clone(),
                             title: row.title.clone(),
                         }),
@@ -703,6 +744,7 @@ pub fn update(state: &mut BrowserState, msg: BrowserMsg) -> Vec<Effect> {
             state.selected_groups.clear();
             state.archived = false;
             state.keep_seed = !state.sessions.is_empty();
+            state.searched = false;
             vec![state.request(None, false)]
         }
         BrowserMsg::Close => {
@@ -751,6 +793,16 @@ pub fn update(state: &mut BrowserState, msg: BrowserMsg) -> Vec<Effect> {
             match result {
                 Ok(v) => {
                     let mut sessions = v["sessions"].as_array().cloned().unwrap_or_default();
+                    // A search started before a move must not undo the accepted placement.
+                    for row in &mut sessions {
+                        if let Some(cached) = state
+                            .sessions
+                            .iter()
+                            .find(|cached| cached["id"] == row["id"])
+                        {
+                            keep_newer_placement(row, cached);
+                        }
+                    }
                     if state.after.is_none() && !state.merge_head {
                         if state.project_scope.is_none()
                             && state.query.text.is_empty()
@@ -1180,7 +1232,9 @@ fn draw_preview(
         let note = if !query.is_empty() {
             Some(if state.loading {
                 "Searching messages…"
-            } else if row.matches["is_in_title"] == true || text(&row.matches, "kind") == "title" {
+            } else if row.matches["is_in_title"].as_bool() == Some(true)
+                || text(&row.matches, "kind") == "title"
+            {
                 "The title matches. No message matches."
             } else {
                 "No message matches."

@@ -95,15 +95,22 @@ pub struct Input {
     pub messages: Vec<Message>,
     pub action: Option<Action>,
     pub local_route: bool,
+    pub new_session_seed: Option<String>,
     pub agent_row: Option<usize>,
+    pub inspect_attachment: Option<String>,
     pub quit: bool,
 }
 
 impl Prompt {
     pub fn sync(&mut self, app: &App) {
         let session = app.active_session();
-        let id = session.map(|s| s.id.as_str());
-        let draft = session.map(|s| &s.draft);
+        let local = app.local_tab();
+        let id = session
+            .map(|s| s.id.as_str())
+            .or_else(|| local.map(|t| t.key.as_str()));
+        let draft = session
+            .map(|s| &s.draft)
+            .or_else(|| local.map(|t| &t.draft));
         if id != self.session.as_deref() || draft.is_some_and(|d| d != &self.saved) {
             self.session = id.map(str::to_owned);
             self.saved = draft.cloned().unwrap_or_default();
@@ -136,6 +143,7 @@ impl Prompt {
         self.editor.commands = super::palette::slash_aliases(
             self.editor.keymap(),
             session.is_some_and(|s| !s.turns.is_empty()),
+            session.is_some_and(crate::state::SessionState::thinking_summary_available),
         );
         self.local_commands = self.editor.commands.len();
         if let Some(commands) = session.and_then(|s| s.slashes["commands"].as_array()) {
@@ -218,7 +226,15 @@ impl Prompt {
                 &draft.visible,
                 &self.editor.commands[..self.local_commands],
             )?;
-            command["local_verb"].as_str().map(str::to_owned)
+            let verb = command["local_verb"].as_str()?;
+            // Submitting the alias clears the source draft and its paste registry.
+            let seed = (verb == "new-session")
+                .then(|| composer::suggest::slash_query(&draft.text)?.1)
+                .flatten()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned);
+            Some((verb.to_owned(), seed))
         });
         let text = self.editor.editor.text();
         let attachments_changed = self.editor.attachments.len() != self.saved.attachments.len()
@@ -249,6 +265,7 @@ impl Prompt {
         for effect in effects {
             match effect {
                 ComposerEffect::Action(action) => output.action = Some(action),
+                ComposerEffect::InspectAttachment(id) => output.inspect_attachment = Some(id),
                 ComposerEffect::AgentRow(row) => output.agent_row = Some(row + 1),
                 ComposerEffect::Quit => output.quit = true,
                 ComposerEffect::Cancel => session_action(SessionMsg::Cancel { now_ms }),
@@ -258,8 +275,11 @@ impl Prompt {
                     session_action(SessionMsg::Queue(QueueMsg::ToggleDelivery(Some(row))))
                 }
                 ComposerEffect::Submit(_) if local.is_some() => {
-                    output.action = local.clone().map(Action::Verb);
-                    output.local_route = true;
+                    if let Some((verb, seed)) = local.clone() {
+                        output.action = Some(Action::Verb(verb));
+                        output.new_session_seed = seed;
+                        output.local_route = true;
+                    }
                 }
                 ComposerEffect::Submit(_) if self.saved.is_dirty() => {
                     let client_id = next_client_id(&mut self.serial, now_ms);
@@ -298,6 +318,45 @@ mod tests {
     }
 
     #[test]
+    fn rail_enter_targets_the_staged_item_after_focus_returns() {
+        let mut prompt = Prompt::default();
+        prompt.editor.attachments = ["first", "second"]
+            .map(|id| Attachment {
+                id: id.into(),
+                filename: format!("{id}.ZIP"),
+                restored_base64: Some("YWJj".into()),
+                ..Attachment::default()
+            })
+            .into();
+        press(&mut prompt, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        press(&mut prompt, KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(
+            press(&mut prompt, KeyCode::Char('i'), KeyModifiers::NONE).action,
+            Some(Action::Verb("focus-attachments".into()))
+        );
+        assert_eq!(prompt.editor.attachment_focus, None);
+        composer::update(&mut prompt.editor, ComposerMsg::FocusAttachments);
+        press(&mut prompt, KeyCode::Right, KeyModifiers::NONE);
+        press(&mut prompt, KeyCode::BackTab, KeyModifiers::SHIFT);
+        press(&mut prompt, KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(prompt.editor.attachment_focus, Some(1));
+        press(&mut prompt, KeyCode::Esc, KeyModifiers::NONE);
+        composer::update(&mut prompt.editor, ComposerMsg::FocusAttachments);
+        let id = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE)
+            .inspect_attachment
+            .unwrap();
+        assert_eq!(id, "second");
+        let mut runtime = crate::shell::runtime::Runtime::default();
+        runtime.prompt = prompt;
+        let requests = runtime.open_staged_attachment(&id).requests;
+        assert!(
+            matches!(requests.as_slice(), [crate::network::Feature::OpenStagedFile(item)]
+            if item.id == id && item.reveal_in_file_manager() && item.path.is_none()
+               && item.staged_bytes().unwrap() == b"abc")
+        );
+    }
+
+    #[test]
     fn abort_and_ctrl_c_stop_a_turn_without_clearing_a_dirty_prompt() {
         let mut prompt = Prompt {
             session: Some("current".into()),
@@ -323,6 +382,33 @@ mod tests {
         assert!(!input.quit);
         assert!(prompt.editor.editor.is_empty());
         assert!(press(&mut prompt, KeyCode::Char('c'), KeyModifiers::CONTROL).quit);
+    }
+
+    #[test]
+    fn new_session_seed_expands_paste_from_the_source_draft() {
+        let mut prompt = Prompt {
+            session: Some("source".into()),
+            ..Prompt::default()
+        };
+        prompt.editor.commands =
+            super::super::palette::slash_aliases(prompt.editor.keymap(), true, false);
+        prompt.local_commands = prompt.editor.commands.len();
+        prompt.input(Event::Paste("/new-session ".into()), 1);
+        prompt.input(Event::Paste("first line\nsecond line".into()), 1);
+        let result = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(result.action, Some(Action::Verb("new-session".into())));
+        assert!(result.local_route);
+        assert_eq!(
+            result.new_session_seed.as_deref(),
+            Some("first line\nsecond line")
+        );
+        assert!(!result.messages.iter().any(|message| matches!(
+            message,
+            Message::Session {
+                action: SessionMsg::Submit { .. },
+                ..
+            }
+        )));
     }
 
     #[test]
@@ -411,6 +497,61 @@ mod tests {
             Message::Session { action: SessionMsg::SetDraft(draft), .. },
             Message::Session { action: SessionMsg::Submit { .. }, .. }
         ] if draft.text == "/workspace list "));
+    }
+
+    #[test]
+    fn settings_suggestions_do_not_search_palette_descriptions() {
+        let prompt = Prompt::default();
+        let commands = super::super::palette::slash_aliases(prompt.editor.keymap(), true, false);
+        let rows = crate::composer::suggest::slash("/settings", &commands, 0, usize::MAX);
+        assert_eq!(
+            rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+            [
+                "settings",
+                "group-settings",
+                "session-settings",
+                "project-settings"
+            ]
+        );
+    }
+
+    #[test]
+    fn commands_without_local_intent_keep_the_text_for_gateway_submission() {
+        for text in [
+            "/workspace ",
+            "/workspace list",
+            "/workspace new",
+            "/goal ",
+            "/goal sample",
+            "/session-title ",
+            "/session-title sample",
+        ] {
+            let mut prompt = Prompt {
+                session: Some("current".into()),
+                ..Prompt::default()
+            };
+            prompt.editor.commands =
+                super::super::palette::slash_aliases(prompt.editor.keymap(), false, false);
+            prompt.local_commands = prompt.editor.commands.len();
+            let paste = prompt.input(Event::Paste(text.into()), 1);
+            assert!(matches!(paste.messages.as_slice(), [Message::Session {
+                action: SessionMsg::SetDraft(draft), ..
+            }] if draft.text == text));
+            let enter = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(enter.action.is_none());
+            assert_eq!(prompt.saved.text, text);
+            assert!(
+                enter.messages.iter().any(|message| matches!(
+                    message,
+                    Message::Session {
+                        action: SessionMsg::Submit { .. },
+                        ..
+                    }
+                )),
+                "gateway submission missing for {text}: {:?}",
+                enter.messages
+            );
+        }
     }
 
     #[tokio::test]

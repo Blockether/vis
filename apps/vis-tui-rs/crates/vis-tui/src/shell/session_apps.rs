@@ -1,6 +1,6 @@
 //! Interaction state for the selected session app.
 
-use crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -15,7 +15,7 @@ use super::{
 use crate::{
     apps::{self, AppsMsg, AppsState, Effect, Placement},
     dialogs::{self, Dialog, DialogResult, DialogsMsg, Item, Modal, Picker, PickerOptions},
-    live_views::Pane,
+    live_views::{self, LiveViewsMsg, Pane},
     network::Feature,
 };
 
@@ -52,6 +52,7 @@ fn pane_view(pane: &Pane, transient: bool) -> Value {
 impl Runtime {
     pub(super) fn session_app_list(
         &mut self,
+        app: &crate::state::App,
         sid: &str,
         result: Result<Value, String>,
         now: u64,
@@ -61,6 +62,7 @@ impl Runtime {
         }
         let data = match result {
             Ok(data) => data,
+            Err(_) if app.fleet_apps.marker(0).is_some() => return self.pick_global_app(app, now),
             Err(_) => {
                 self.notify_session_app(sid, "Could not read the apps.", now);
                 return Input {
@@ -70,16 +72,22 @@ impl Runtime {
             }
         };
         let views = data.as_array().map(Vec::as_slice).unwrap_or_default();
-        let items: Vec<_> = apps::picker_items(views, &[])
+        let global: Vec<_> = app.fleet_apps.views().cloned().collect();
+        let items: Vec<_> = apps::picker_items(views, &global)
             .into_iter()
             .filter_map(|row| {
-                let view = views.iter().find(|view| view["id"] == row.id)?;
+                let value = if row.placement == Placement::Global {
+                    serde_json::json!({"view": app.fleet_apps.view(&row.id)?})
+                } else {
+                    let view = views.iter().find(|view| view["id"] == row.id)?;
+                    serde_json::json!({"sid": sid, "view": view})
+                };
                 Some(Item {
                     id: row.id.into(),
                     label: row.label,
                     hint: Some(row.hint),
                     description: Some(row.description.into()),
-                    value: serde_json::json!({"sid": sid, "view": view}),
+                    value,
                     ..Item::default()
                 })
             })
@@ -128,10 +136,12 @@ impl Runtime {
         let DialogResult::Item(item) = result else {
             return Input::default();
         };
-        let Some(sid) = item.value["sid"].as_str() else {
-            return Input::default();
-        };
-        self.open_session_app_view(sid, item.value["view"].clone())
+        let view = item.value["view"].clone();
+        if let Some(sid) = item.value["sid"].as_str() {
+            self.open_session_app_view(sid, view)
+        } else {
+            self.choose_global_app(view)
+        }
     }
 
     pub(super) fn session_app_read(
@@ -146,16 +156,8 @@ impl Runtime {
         match result {
             Ok(data) => {
                 let view = super::layers::view_value(id, &data, 0);
-                // The session mirror can start with a summary. Give its pane
-                // the full view so later node patches have a base.
-                if view["nodes"].is_array()
-                    && let Some(pane) = self
-                        .live
-                        .get_mut(sid)
-                        .and_then(|live| live.panes.iter_mut().find(|pane| pane.id() == id))
-                    && view["seq"].as_i64() >= pane.view["seq"].as_i64()
-                {
-                    pane.view = crate::live_views::model::materialize(view.clone());
+                if let Some(live) = self.live.get_mut(sid) {
+                    live_views::update(live, LiveViewsMsg::Open(view.clone()));
                 }
                 apps::update(&mut app.state, AppsMsg::Sync(view));
             }
@@ -213,11 +215,11 @@ impl Runtime {
             },
         );
         let effects = apps::update(&mut state, AppsMsg::Open { view, placement });
+        state.log_in_chat = placement == Placement::Chat;
         let Some(view) = state.view.as_ref() else {
             return Input::default();
         };
         if placement == Placement::Chat {
-            state.log_in_region = true;
             let title = view["title"].as_str().unwrap_or("App");
             dialogs::update(
                 &mut self.dialogs,
@@ -278,7 +280,12 @@ impl Runtime {
             .is_some_and(|app| app.sid == sid && app.state.placement == Placement::Sidebar)
     }
 
-    pub fn session_app_panel_input(&mut self, sid: &str, event: &Event) -> Option<Input> {
+    pub fn session_app_panel_input_counted(
+        &mut self,
+        sid: &str,
+        event: &Event,
+        count: i32,
+    ) -> Option<Input> {
         if !self.has_session_app_panel(sid)
             || self.live.get(sid).is_some_and(|live| live.form.is_some())
         {
@@ -288,10 +295,10 @@ impl Runtime {
         {
             return None;
         }
-        Some(self.session_app_input(event.clone()))
+        Some(self.session_app_input(event.clone(), count))
     }
 
-    pub(super) fn session_app_input(&mut self, event: Event) -> Input {
+    pub(super) fn session_app_input(&mut self, event: Event, count: i32) -> Input {
         let Some(app) = self.session_app.as_mut() else {
             return Input::default();
         };
@@ -301,14 +308,7 @@ impl Runtime {
         let message = match event {
             Event::Key(key) => AppsMsg::Key(key),
             Event::Paste(text) => AppsMsg::Paste(text),
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    AppsMsg::Click(Position::new(mouse.column, mouse.row))
-                }
-                MouseEventKind::ScrollUp => AppsMsg::Scroll(-3),
-                MouseEventKind::ScrollDown => AppsMsg::Scroll(3),
-                _ => return Input::default(),
-            },
+            Event::Mouse(mouse) => AppsMsg::Pointer(mouse, count),
             _ => return Input::default(),
         };
         let effects = apps::update(&mut app.state, message);
@@ -408,6 +408,18 @@ impl Runtime {
         } else {
             if outcome["is_accepted"] != true {
                 app.state.notice = Some("The app did not accept the action.".into());
+            } else if outcome["action"] == "shortcut"
+                && let Some(view) = &app.state.view
+                && let Some(shortcut) = view["shortcuts"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["key"] == outcome["key"]))
+            {
+                let label = shortcut["label"]
+                    .as_str()
+                    .filter(|label| !label.is_empty())
+                    .or_else(|| shortcut["action"].as_str())
+                    .unwrap_or_default();
+                app.state.notice = Some(format!("{label} ✓"));
             }
             let ahead = outcome["is_accepted"] == true
                 && outcome["seq"].as_u64()
@@ -512,6 +524,27 @@ mod tests {
     }
 
     #[test]
+    fn app_picker_keeps_both_scopes_in_reference_order() {
+        let mut runtime = Runtime::default();
+        let mut app = crate::state::App::new(None);
+        app.fleet_apps
+            .loaded(json!([{"id":"fleet", "title":"A fleet app"}]));
+        runtime.session_app_list(
+            &app,
+            "sid",
+            Ok(json!([{"id":"session", "title":"Z session app"}])),
+            0,
+        );
+        let Dialog::Picker(picker) = &runtime.dialogs.top().unwrap().dialog else {
+            panic!("expected app picker");
+        };
+        assert_eq!(picker.items.len(), 2);
+        assert_eq!(picker.items[0].value["sid"], "sid");
+        assert_eq!(picker.items[1].value["view"]["id"], "fleet");
+        assert!(picker.items[1].value["sid"].is_null());
+    }
+
+    #[test]
     fn selected_app_actions_preserve_session_id_and_refusals() {
         let mut runtime = Runtime::default();
         let view = json!({"id":"app", "title":"Test app", "seq":1, "nodes":[]});
@@ -540,7 +573,10 @@ mod tests {
         );
         let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(
-            runtime.session_app_panel_input("sid", &esc).unwrap().focus,
+            runtime
+                .session_app_panel_input_counted("sid", &esc, 1)
+                .unwrap()
+                .focus,
             Some(Focus::Chat)
         );
         assert!(runtime.has_session_app_panel("sid"));

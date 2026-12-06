@@ -320,7 +320,7 @@ impl Terminal {
             if self.closed {
                 if let Some(status) = self.child.try_wait()? {
                     ensure!(
-                        status.exit_code() == code,
+                        status.exit_code() == code && status.signal().is_none(),
                         "expected exit {code}, got {status}"
                     );
                     return Ok(());
@@ -364,17 +364,20 @@ impl Terminal {
         text
     }
 
-    pub fn wait_text(&mut self, text: &str, timeout: Duration) -> Result<()> {
+    pub fn wait_text(&mut self, text: &str, timeout: Duration, present: bool) -> Result<()> {
         let until = Instant::now() + timeout;
         loop {
-            if self.plain().contains(text) {
+            if self.plain().contains(text) == present {
                 return Ok(());
             }
             if !self.recv(until)? || Instant::now() >= until {
                 break;
             }
         }
-        bail!("did not find {text:?} in {timeout:?}")
+        if present {
+            bail!("did not find {text:?} in {timeout:?}");
+        }
+        bail!("{text:?} did not disappear in {timeout:?}")
     }
 
     pub fn wait_idle(&mut self, quiet: Duration) -> Result<()> {
@@ -474,15 +477,19 @@ fn key_bytes(key: &str, application: bool) -> Result<Vec<u8>> {
         };
     }
     // Shift+Meta arrows use the xterm modifier parameter (1 + Shift + Meta).
-    if let Some(direction) = key.strip_prefix("M-S-") {
+    if let Some((direction, modifier)) = key
+        .strip_prefix("M-S-")
+        .map(|key| (key, 4))
+        .or_else(|| key.strip_prefix("S-").map(|key| (key, 2)))
+    {
         let last = match direction {
             "Up" => 'A',
             "Down" => 'B',
             "Right" => 'C',
             "Left" => 'D',
-            _ => bail!("invalid Shift+Meta arrow {key}"),
+            _ => bail!("invalid modified arrow {key}"),
         };
-        return Ok(format!("\x1b[1;4{last}").into_bytes());
+        return Ok(format!("\x1b[1;{modifier}{last}").into_bytes());
     }
     if let Some(meta) = key.strip_prefix("M-") {
         let mut out = vec![27];

@@ -49,11 +49,12 @@ pub struct SessionState {
     pub queue: QueueState,
     pub active_turn: Option<ActiveTurn>,
     pub team: TeamState,
+    pub subagents_enabled: bool,
     pub tasks: TaskState,
     pub views: ViewsState,
     pub group_id: Option<String>,
     pub project_id: Option<String>,
-    pub(crate) workspace_root: Option<String>,
+    pub workspace_root: Option<String>,
     pub archived: bool,
     pub group_archived: bool,
     pub goal: Option<String>,
@@ -81,6 +82,7 @@ pub struct SessionState {
     limits_revision: BTreeMap<String, u64>,
     limits_poll: Option<(String, u64)>,
     model_revision: u64,
+    subagents_revision: u64,
     extension_revision: u64,
     attachment_words: BTreeMap<String, (i64, Vec<Value>)>,
     attachment_requests: BTreeMap<String, i64>,
@@ -104,6 +106,7 @@ impl SessionState {
             queue: QueueState::default(),
             active_turn: None,
             team: TeamState::default(),
+            subagents_enabled: false,
             tasks: TaskState::default(),
             views: ViewsState::default(),
             group_id: None,
@@ -134,6 +137,7 @@ impl SessionState {
             limits_revision: BTreeMap::new(),
             limits_poll: None,
             model_revision: 0,
+            subagents_revision: 0,
             extension_revision: 0,
             attachment_words: BTreeMap::new(),
             attachment_requests: BTreeMap::new(),
@@ -161,6 +165,9 @@ impl SessionState {
         let Some(row) = data.as_object() else {
             return;
         };
+        if let Some(value) = row.get("workspace") {
+            self.workspace_root = string(&value["root"]);
+        }
         if let Some(value) = row.get("agent") {
             self.agent_is_subagent = value["role"] == "subagent";
         }
@@ -288,7 +295,24 @@ impl SessionState {
             self.send(out, SessionRequest::DrainIdle);
         }
         self.refresh_extensions(out);
+        self.refresh_subagents(out);
         self.read_repair(now, false, data["resume"].is_object(), out);
+    }
+
+    pub(crate) fn refresh_subagents(&mut self, out: &mut Update) {
+        self.subagents_revision = self.subagents_revision.wrapping_add(1);
+        self.send(
+            out,
+            SessionRequest::Subagents {
+                revision: self.subagents_revision,
+            },
+        );
+    }
+
+    pub fn thinking_summary_available(&self) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| model["thinking_summary"].is_boolean())
     }
 
     pub(crate) fn refresh_extensions(&mut self, out: &mut Update) {
@@ -299,8 +323,15 @@ impl SessionState {
                 revision: self.model_revision,
             },
         );
-        self.send(out, SessionRequest::Slashes);
         self.extension_revision = self.extension_revision.wrapping_add(1);
+        self.slashes = Value::Null;
+        self.history.saveable.clear();
+        self.send(
+            out,
+            SessionRequest::Slashes {
+                revision: self.extension_revision,
+            },
+        );
         self.send(
             out,
             SessionRequest::Keybindings {
@@ -326,6 +357,11 @@ impl SessionState {
 
     pub(crate) fn action(&mut self, action: SessionMsg, out: &mut Update) {
         match action {
+            SessionMsg::ToggleThinkingSummary => {
+                if self.thinking_summary_available() {
+                    self.send(out, SessionRequest::ToggleThinkingSummary);
+                }
+            }
             SessionMsg::SetDraft(draft) => {
                 self.draft = draft;
                 self.history.finish_recall();
@@ -421,6 +457,8 @@ impl SessionState {
         let durable = matches!(
             msg,
             QueueMsg::ToggleDelivery(_)
+                | QueueMsg::ToggleDeliveryFor(_)
+                | QueueMsg::DeliverSelected(_)
                 | QueueMsg::SetFocusedDelivery(_)
                 | QueueMsg::SendNow
                 | QueueMsg::Edit(_)
@@ -1567,6 +1605,25 @@ impl SessionState {
                     self.model = present(&data["model"]).or_else(|| present(&data["default"]));
                 }
             }
+            SessionRequest::Subagents { revision } => {
+                if revision == self.subagents_revision
+                    && let Ok(row) = result
+                {
+                    self.subagents_enabled = row["enabled"] == true;
+                }
+            }
+            SessionRequest::ToggleThinkingSummary => {
+                if let Ok(row) = result
+                    && let Some(enabled) =
+                        row["value"].as_bool().or_else(|| row["enabled"].as_bool())
+                    && let Some(model) = self
+                        .model
+                        .as_mut()
+                        .filter(|model| model["thinking_summary"].is_boolean())
+                {
+                    model["thinking_summary"] = Value::Bool(enabled);
+                }
+            }
             SessionRequest::Keybindings { revision } => {
                 if revision == self.extension_revision
                     && let Ok(Value::Array(rows)) = result
@@ -1574,8 +1631,10 @@ impl SessionState {
                     self.keybindings = rows;
                 }
             }
-            SessionRequest::Slashes => {
-                if let Ok(data) = result {
+            SessionRequest::Slashes { revision } => {
+                if revision == self.extension_revision
+                    && let Ok(data) = result
+                {
                     self.history.saveable = array(&data["commands"])
                         .into_iter()
                         .filter(|c| c["is_saveable"] == true || c["saveable"] == true)
@@ -1824,5 +1883,81 @@ fn merge_words(attachments: &mut [Value], words: &[Value]) {
         {
             row.extend(next.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    fn fixture() -> SessionState {
+        SessionState::new(Session {
+            id: "fixture".into(),
+            channel: Some("tui".into()),
+            title: None,
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            created_at: None,
+            modified_at: None,
+            favorite_rank: None,
+            runtime_id: None,
+        })
+    }
+
+    #[test]
+    fn thinking_summary_toggle_uses_the_scoped_value_not_the_settings_catalog() {
+        let mut session = fixture();
+        let mut update = Update::default();
+        session.action(SessionMsg::ToggleThinkingSummary, &mut update);
+        assert!(update.effects.is_empty());
+
+        session.model =
+            Some(json!({"provider":"fixture", "model":"fixture", "thinking_summary":true}));
+        session.action(SessionMsg::ToggleThinkingSummary, &mut update);
+        assert!(matches!(update.effects.as_slice(), [Effect::Session {
+            id, request: SessionRequest::ToggleThinkingSummary, ..
+        }] if id == "fixture"));
+
+        for enabled in [false, true] {
+            let mut painted = Update::default();
+            session.response(
+                SessionRequest::ToggleThinkingSummary,
+                Ok(json!({"id":"thinking_summary", "value":enabled, "enabled":enabled})),
+                1,
+                &mut painted,
+            );
+            assert!(painted.repaint);
+            assert!(session.thinking_summary_available());
+            assert_eq!(session.model.as_ref().unwrap()["thinking_summary"], enabled);
+        }
+    }
+
+    #[test]
+    fn reload_discards_old_catalog_and_ignores_out_of_order_replies() {
+        let mut session = fixture();
+        let mut update = Update::default();
+        let old = json!({"commands":[{"name":"/old", "saveable":true}]});
+        let new = json!({"commands":[{"name":"/fixture inspect", "saveable":true}]});
+        session.refresh_extensions(&mut update);
+        let first = SessionRequest::Slashes { revision: 1 };
+        session.response(first.clone(), Ok(old.clone()), 1, &mut update);
+        assert!(session.is_command("/old argument"));
+        assert!(session.history.saveable.contains("/old"));
+        session.refresh_extensions(&mut update);
+        assert!(!session.is_command("/old"));
+        assert!(session.history.saveable.is_empty());
+        session.response(
+            SessionRequest::Slashes { revision: 2 },
+            Ok(new),
+            2,
+            &mut update,
+        );
+        session.response(first, Ok(old), 3, &mut update);
+        assert!(session.is_command("/fixture inspect explicit argument"));
+        assert!(!session.is_command("/fixture inspector"));
+        assert!(!session.is_command("/old"));
+        assert!(session.history.saveable.contains("/fixture inspect"));
     }
 }

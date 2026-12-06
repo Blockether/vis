@@ -186,6 +186,7 @@ impl Runtime {
     }
 
     pub fn open_background(&mut self, confirm: bool) -> Input {
+        self.background_prefix = None;
         if self.team.popover.open && !confirm {
             return self.background_input(background::Input::Toggle);
         }
@@ -207,19 +208,52 @@ impl Runtime {
             return None;
         }
         let key = match event {
-            Event::Key(key) => match key.code {
-                KeyCode::Up => background::Input::Up,
-                KeyCode::Down => background::Input::Down,
-                KeyCode::Enter => background::Input::Open,
-                KeyCode::Esc => background::Input::Escape,
-                KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    background::Input::Stop
+            Event::Key(key) => {
+                use crate::composer::keymap::{self, Action};
+                let mut prefix = self.background_prefix.take();
+                if key.code == KeyCode::Char(keymap::prefix())
+                    && key.modifiers == KeyModifiers::CONTROL
+                {
+                    self.background_prefix = Some(None);
+                    return Some(Input::default());
                 }
-                KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    background::Input::Escape
+                if let KeyCode::Char(ch) = key.code
+                    && key.modifiers.is_empty()
+                    && let Some(group) = prefix.take()
+                {
+                    let keymap = self.prompt.editor.keymap();
+                    if group.is_none()
+                        && let Some(group) = keymap.group(ch)
+                    {
+                        self.background_prefix = Some(Some(group));
+                        return Some(Input::default());
+                    }
+                    if let Some(binding) = keymap.lookup(group.as_ref(), ch)
+                        && let Action::Verb(verb) = &binding.action
+                    {
+                        if verb == "background-tasks" {
+                            return Some(self.open_background(false));
+                        }
+                        if verb == "background-stop-all" {
+                            return Some(self.open_background(true));
+                        }
+                    }
                 }
-                _ => return None,
-            },
+                match key.code {
+                    KeyCode::Up => background::Input::Up,
+                    KeyCode::Down => background::Input::Down,
+                    KeyCode::Enter => background::Input::Open,
+                    KeyCode::Esc => background::Input::Escape,
+                    KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        background::Input::Stop
+                    }
+                    KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        background::Input::Escape
+                    }
+                    _ => return Some(Input::default()),
+                }
+            }
+            Event::Paste(_) => return Some(Input::default()),
             Event::Mouse(mouse) => match mouse.kind {
                 MouseEventKind::Down(_) => background::Input::Press {
                     x: mouse.column.into(),
@@ -315,7 +349,13 @@ impl Runtime {
         }
     }
 
-    pub fn dock_event(&mut self, app: &App, slot: Slot, event: &Event) -> Option<Input> {
+    pub fn dock_event(
+        &mut self,
+        app: &App,
+        slot: Slot,
+        event: &Event,
+        wheel_count: i32,
+    ) -> Option<Input> {
         if slot != Slot::Dock {
             return None;
         }
@@ -330,7 +370,10 @@ impl Runtime {
         }
         let session = app.active_session()?;
         let mut input = Input::default();
-        if let Some(delta) = self.dock_wheel.step(mouse.kind, std::time::Instant::now()) {
+        if let Some(delta) =
+            self.dock_wheel
+                .step(mouse.kind, wheel_count, std::time::Instant::now())
+        {
             let turn = session
                 .active_turn
                 .as_ref()
@@ -358,7 +401,13 @@ impl Runtime {
         Some(input)
     }
 
-    pub fn live_event(&mut self, sid: &str, slot: Slot, event: &Event) -> Option<Input> {
+    pub fn live_event(
+        &mut self,
+        sid: &str,
+        slot: Slot,
+        event: &Event,
+        wheel_count: i32,
+    ) -> Option<Input> {
         let state = self.live.get(sid)?;
         if let Event::Mouse(mouse) = event {
             if slot != Slot::Panel
@@ -380,9 +429,11 @@ impl Runtime {
             }?;
             let id = id.to_owned();
             let delta = if slot == Slot::Panel {
-                delta
+                delta * wheel_count as isize
             } else {
-                let Some(ticks) = self.live_wheel.step(mouse.kind, std::time::Instant::now())
+                let Some(ticks) =
+                    self.live_wheel
+                        .step(mouse.kind, wheel_count, std::time::Instant::now())
                 else {
                     return Some(Input::default());
                 };
@@ -788,11 +839,18 @@ impl Runtime {
             self.paint_session_app(panel, buf, palette, now);
         }
         let notices = &self.team.notifications;
+        // Match the chat text margin, not the transcript slot's top row.
+        let toast_area = Rect::new(
+            transcript.x,
+            transcript.y.saturating_add(1),
+            transcript.width,
+            transcript.height.saturating_sub(1),
+        );
         for card in toasts::cards(
             notices.pager(Lane::Global, now as i64),
             notices.pager(Lane::Session, now as i64),
             full,
-            transcript,
+            toast_area,
         )
         .iter()
         .flatten()
@@ -921,11 +979,11 @@ mod tests {
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
         assert!(
             runtime
-                .live_event("s", Slot::Composer, &Event::Paste("needle".into()))
+                .live_event("s", Slot::Composer, &Event::Paste("needle".into()), 1)
                 .is_some()
         );
         let enter = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::Enter))
+            .live_event("s", Slot::Composer, &key(KeyCode::Enter), 1)
             .unwrap();
         assert!(matches!(enter.requests.as_slice(), [Feature::Live {
             sid,
@@ -940,7 +998,7 @@ mod tests {
             },
         );
         let next = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::PageDown))
+            .live_event("s", Slot::Composer, &key(KeyCode::PageDown), 1)
             .unwrap();
         assert!(matches!(
             next.requests.as_slice(),
@@ -954,7 +1012,7 @@ mod tests {
             }]
         ));
         let escape = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::Esc))
+            .live_event("s", Slot::Composer, &key(KeyCode::Esc), 1)
             .unwrap();
         assert!(escape.requests.is_empty());
         assert!(runtime.live["s"].panes[0].log_search.is_none());

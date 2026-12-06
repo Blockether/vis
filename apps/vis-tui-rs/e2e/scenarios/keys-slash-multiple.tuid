@@ -1,0 +1,14 @@
+# Move to the next slash result, and then move back with reverse Tab.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys / s e t t i n g s
+wait-text "Slash commands" 15000
+wait-idle 500
+snap slash-first
+keys Down
+wait-idle 500
+snap slash-second
+keys BackTab
+wait-idle 500
+snap slash-return
+keys Esc

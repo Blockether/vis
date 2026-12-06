@@ -14,6 +14,12 @@ use crate::{
 
 use super::palette_action::Reply;
 
+pub struct Imported {
+    pub(super) id: String,
+    pub(super) project: Option<String>,
+    pub(super) notice: Notice,
+}
+
 pub(super) async fn export(
     client: &Client,
     session: &str,
@@ -108,7 +114,7 @@ async fn import_file(
     client: &Client,
     path: PathBuf,
     place: ImportPlace,
-) -> Result<(String, Notice), String> {
+) -> Result<Imported, String> {
     use vis_tui_wire::navigator::Mutation;
 
     let file = tokio::fs::File::open(&path)
@@ -125,7 +131,7 @@ async fn import_file(
         .filter(|id| !id.is_empty())
         .ok_or("Gateway did not return the session ID")?
         .to_owned();
-    if let Some(project) = place.project.filter(|_| group.is_none()) {
+    if let Some(project) = place.project.as_deref().filter(|_| group.is_none()) {
         client
             .navigator_mutation(&Mutation::EditSession {
                 id: id.clone(),
@@ -140,21 +146,29 @@ async fn import_file(
         .or_else(|| path.file_name()?.to_str())
         .unwrap_or_default();
     let location = if group.is_some() {
-        soul["group_name"].as_str().map_or_else(
-            || "In the selected group".into(),
-            |name| format!("In the group {name}"),
-        )
+        place
+            .group_name
+            .as_deref()
+            .or_else(|| soul["group_name"].as_str())
+            .map_or_else(
+                || "In the selected group".into(),
+                |name| format!("In the group {name}"),
+            )
     } else {
         "In the sessions of the project".into()
     };
-    Ok((
+    let project = place
+        .project
+        .or_else(|| soul["project_id"].as_str().map(str::to_owned));
+    Ok(Imported {
         id,
-        Notice {
+        project,
+        notice: Notice {
             text: format!("{title}\n{location}"),
             title: Some("Imported session".into()),
             level: Level::Success,
             ttl_ms: Some(10_000),
             ..Notice::default()
         },
-    ))
+    })
 }

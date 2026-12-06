@@ -46,10 +46,23 @@ pub enum Feature {
         delta: isize,
     },
     Palette(crate::shell::palette_action::Request),
+    Automations(crate::shell::automations::Request),
     Mutate(vis_tui_wire::navigator::Mutation),
+    SetBrowserFavorite {
+        id: String,
+        favorite: bool,
+    },
+    MoveNavigatorSession {
+        mutation: vis_tui_wire::navigator::Mutation,
+        notice: &'static str,
+        reopen: bool,
+    },
+    CreateNavigatorDestination {
+        create: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     Settings(settings::Effect, Option<String>),
     Models(String),
-    TeamEnabled(String),
     PickFiles {
         sid: String,
         root: std::path::PathBuf,
@@ -61,6 +74,7 @@ pub enum Feature {
         source: vis_tui_wire::Attachment,
         filename: String,
     },
+    TeamEnabled(String),
     ModelKey {
         sid: String,
         key: crate::shell::model_keys::ModelKey,
@@ -73,11 +87,12 @@ pub enum Feature {
         label: String,
     },
     CreateSession,
-    CreateScopedSession(navigator::session::Create),
+    CreateScopedSession(navigator::session::Create, Option<String>),
     PickSidebarProject {
         project: String,
         root: String,
     },
+    MoveSidebarSessions(navigator::session::MoveSessions),
     CreateGroupAndMove {
         mutation: vis_tui_wire::navigator::Mutation,
         sessions: Vec<String>,
@@ -100,11 +115,11 @@ pub enum Feature {
         kind: FleetAction,
         body: Value,
     },
+    TaskLog(TaskLog),
     CancelTask {
         sid: String,
         id: String,
     },
-    TaskLog(TaskLog),
     Live {
         sid: String,
         effect: live_views::Effect,
@@ -113,24 +128,6 @@ pub enum Feature {
         sid: String,
         id: String,
         body: Value,
-    },
-    InspectArtifacts {
-        sid: String,
-        request_id: u64,
-    },
-    OpenArtifact {
-        sid: String,
-        row: media::artifact_inspector::Row,
-    },
-    AttachmentPicker {
-        sid: String,
-        workspace: std::path::PathBuf,
-    },
-    StageAttachments(super::shell::attachments::Stage),
-    OpenMcpApp {
-        sid: String,
-        iteration: String,
-        index: u64,
     },
     SessionAppList(String),
     SessionAppRead {
@@ -143,8 +140,22 @@ pub enum Feature {
         body: Value,
         receipt: Option<(u64, bool)>,
     },
+    InspectArtifacts {
+        sid: String,
+        request_id: u64,
+    },
+    OpenArtifact {
+        sid: String,
+        row: media::artifact_inspector::Row,
+    },
+    OpenMcpApp {
+        sid: String,
+        iteration: String,
+        index: u64,
+    },
     OpenTarget(String),
     OpenStagedAttachment(Value),
+    OpenStagedFile(crate::composer::attachments::Attachment),
     OpenMedia {
         node: Value,
         before: bool,
@@ -176,8 +187,10 @@ pub enum FeatureReply {
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
     Palette(crate::shell::palette_action::Reply),
+    Automations(crate::shell::automations::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
+    RecordedView(String, Option<Box<live_views::Pane>>),
     SavedPicture {
         sid: String,
         id: String,
@@ -204,13 +217,28 @@ pub enum FeatureReply {
         label: String,
         result: Result<Value, String>,
     },
-    Created(Result<Value, Error>),
+    Created(Result<Value, Error>, Option<String>),
     SidebarProject {
         project: String,
         root: String,
         result: Result<Option<String>, String>,
     },
+    MovedSidebarSessions {
+        project: String,
+        result: Result<navigator::session::MoveReport, String>,
+    },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
+    BrowserFavorite {
+        mutation: vis_tui_wire::navigator::Mutation,
+        favorite: bool,
+        result: Result<Value, String>,
+    },
+    NavigatorMoved {
+        mutation: vis_tui_wire::navigator::Mutation,
+        result: Result<Value, String>,
+        notice: &'static str,
+        reopen: bool,
+    },
     Written(Result<Value, String>),
     StagedPreview(Option<tempfile::TempDir>),
     Activity {
@@ -246,18 +274,6 @@ pub enum FeatureReply {
         request_id: u64,
         page: Result<Value, String>,
     },
-    Artifacts {
-        sid: String,
-        request_id: u64,
-        result: Result<Vec<Value>, String>,
-    },
-    ArtifactOpened {
-        sid: String,
-        result: Result<Option<(std::path::PathBuf, bool)>, &'static str>,
-    },
-    AttachmentPicker(String, Option<super::shell::attachments::PickerSession>),
-    StagedAttachments(String, crate::composer::attachments::Admission),
-    LocalNotice(Message),
     SessionAppList {
         sid: String,
         result: Result<Value, String>,
@@ -273,7 +289,37 @@ pub enum FeatureReply {
         receipt: Option<(u64, bool)>,
         outcome: Value,
     },
+    Artifacts {
+        sid: String,
+        request_id: u64,
+        result: Result<Vec<Value>, String>,
+    },
+    ArtifactOpened {
+        sid: String,
+        result: Result<Option<(std::path::PathBuf, bool)>, &'static str>,
+    },
+    LocalNotice(Message),
     Media(Option<media::MediaMsg>),
+}
+
+async fn read_recorded_view(
+    client: &Client,
+    sid: &str,
+    row: &media::artifact_inspector::Row,
+) -> Option<live_views::Pane> {
+    // Recorded views can include logs. Bound the fetch before parsing the NDJSON.
+    const MAX_RECORD_BYTES: u64 = 64 * 1024 * 1024;
+    let bytes = client
+        .attachment_bytes(&row.attachment(sid)?, MAX_RECORD_BYTES)
+        .await
+        .ok()?;
+    let sid = sid.to_owned();
+    tokio::task::spawn_blocking(move || {
+        live_views::Pane::recorded(std::str::from_utf8(&bytes).ok()?, &sid).ok()
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 impl Feature {
@@ -284,6 +330,7 @@ impl Feature {
                 FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
             }
             Self::Palette(request) => FeatureReply::Palette(request.run(client).await),
+            Self::Automations(request) => FeatureReply::Automations(request.run(client).await),
             Self::BrowserCatalog => FeatureReply::BrowserCatalog(
                 client
                     .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })
@@ -294,15 +341,74 @@ impl Feature {
                 let result = client.navigator_mutation(&mutation).await.map_err(error);
                 FeatureReply::Mutated(mutation, result)
             }
+            Self::SetBrowserFavorite { id, favorite } => {
+                let mutation = vis_tui_wire::navigator::Mutation::EditSession {
+                    id,
+                    edit: json!({"is_favorite": favorite}),
+                };
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::BrowserFavorite {
+                    mutation,
+                    favorite,
+                    result,
+                }
+            }
+            Self::MoveNavigatorSession {
+                mutation,
+                notice,
+                reopen,
+            } => {
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::NavigatorMoved {
+                    mutation,
+                    result,
+                    notice,
+                    reopen,
+                }
+            }
+            Self::CreateNavigatorDestination { create, sessions } => {
+                use vis_tui_wire::navigator::Mutation;
+                let result = async {
+                    let destination = client.navigator_mutation(&create).await.map_err(error)?;
+                    let id = destination["id"].as_str().ok_or_else(|| {
+                        "The gateway did not return the destination ID".to_owned()
+                    })?;
+                    let mut moved = None;
+                    for session in sessions {
+                        let assign = match &create {
+                            Mutation::CreateProject { .. } => Mutation::EditSession {
+                                id: session,
+                                edit: json!({"project_id": id}),
+                            },
+                            Mutation::CreateGroup { .. } => Mutation::AssignGroup {
+                                id: session,
+                                group: Some(id.to_owned()),
+                            },
+                            _ => return Err("The action does not create a destination".into()),
+                        };
+                        moved = Some(client.navigator_mutation(&assign).await.map_err(error)?);
+                    }
+                    Ok(moved.unwrap_or(destination))
+                }
+                .await;
+                let reopen = matches!(create, Mutation::CreateProject { .. });
+                let notice = if reopen {
+                    "Moved session to project"
+                } else {
+                    "Moved session to group"
+                };
+                FeatureReply::NavigatorMoved {
+                    mutation: create,
+                    result,
+                    notice,
+                    reopen,
+                }
+            }
             Self::Settings(effect, session) => FeatureReply::Settings(
                 settings::runtime::run(client, &vis_tui_wire::target::vis_home(), session, effect)
                     .await
                     .map_err(error),
             ),
-            Self::ModelKey { sid, key } => {
-                let result = key.run(client, &sid).await.map_err(error);
-                FeatureReply::ModelKey { sid, result }
-            }
             Self::PickFiles { sid, root } => {
                 let result = crate::shell::attachment_keys::load(client, &sid, root).await;
                 FeatureReply::FilePicker { sid, result }
@@ -323,6 +429,10 @@ impl Feature {
                 let sid = selection.sid.clone();
                 let result = selection.admit().await;
                 FeatureReply::FilesAttached { sid, result }
+            }
+            Self::ModelKey { sid, key } => {
+                let result = key.run(client, &sid).await.map_err(error);
+                FeatureReply::ModelKey { sid, result }
             }
             Self::TeamEnabled(sid) => {
                 let scope = vis_tui_wire::settings::Scope {
@@ -352,7 +462,9 @@ impl Feature {
                     .map_err(error);
                 FeatureReply::Keybinding { sid, label, result }
             }
-            Self::CreateScopedSession(options) => FeatureReply::Created(options.run(client).await),
+            Self::CreateScopedSession(options, local_tab) => {
+                FeatureReply::Created(options.run(client).await, local_tab)
+            }
             Self::PickSidebarProject { project, root } => {
                 let result = navigator::session::pick_project(client, &project)
                     .await
@@ -363,6 +475,11 @@ impl Feature {
                     result,
                 }
             }
+            Self::MoveSidebarSessions(request) => {
+                let project = request.project.clone();
+                let result = request.run(client).await.map_err(error);
+                FeatureReply::MovedSidebarSessions { project, result }
+            }
             Self::CreateGroupAndMove { mutation, sessions } => {
                 let result = navigator::session::create_and_move(client, &mutation, sessions).await;
                 FeatureReply::Mutated(mutation, result.map_err(error))
@@ -371,14 +488,7 @@ impl Feature {
                 let root = std::env::current_dir().ok();
                 let id = create_key();
                 let body = create_body(launch, root.as_deref(), &id);
-                FeatureReply::Created(
-                    client
-                        .create_session_with_launch(&body)
-                        .await
-                        .and_then(|session| {
-                            serde_json::to_value(session).map_err(|_| Error::Decode)
-                        }),
-                )
+                FeatureReply::Created(client.create_session_with_options(&body).await, None)
             }
             Self::Activity {
                 sid,
@@ -553,42 +663,13 @@ impl Feature {
                 }
             }
             Self::OpenArtifact { sid, row } => {
+                if row.is_live() {
+                    let pane = read_recorded_view(client, &sid, &row).await;
+                    return FeatureReply::RecordedView(sid, pane.map(Box::new));
+                }
                 let downloads = crate::shell::paths::saved_artifacts_dir();
                 let result = media::open_artifact(client, &sid, &row, downloads).await;
                 FeatureReply::ArtifactOpened { sid, result }
-            }
-            Self::AttachmentPicker { sid, workspace } => {
-                let picker = match client.capabilities().await {
-                    Ok(capabilities) => {
-                        let paths = client
-                            .suggest_files(&sid, "", 1000)
-                            .await
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|row| row.name)
-                            .collect();
-                        let held_sid = sid.clone();
-                        tokio::task::spawn_blocking(move || {
-                            super::shell::attachments::PickerSession::new(
-                                held_sid,
-                                workspace,
-                                &capabilities,
-                                paths,
-                            )
-                        })
-                        .await
-                        .ok()
-                    }
-                    Err(_) => None,
-                };
-                FeatureReply::AttachmentPicker(sid, picker)
-            }
-            Self::StageAttachments(stage) => {
-                let sid = stage.picker.sid.clone();
-                let admission = tokio::task::spawn_blocking(move || stage.run())
-                    .await
-                    .unwrap_or_default();
-                FeatureReply::StagedAttachments(sid, admission)
             }
             Self::ReorderProjectSession { id, delta } => {
                 let reordered = client.reorder_project_session(&id, delta).await;
@@ -636,7 +717,23 @@ impl Feature {
                 )
             }
             Self::OpenStagedAttachment(row) => {
-                FeatureReply::StagedPreview(media::open_staged_attachment(row).await)
+                FeatureReply::StagedPreview(media::open_staged_row(row).await)
+            }
+            Self::OpenStagedFile(item) => {
+                let result = async {
+                    media::open_staged_attachment(
+                        &item.filename,
+                        item.staged_bytes()?,
+                        item.reveal_in_file_manager(),
+                    )
+                    .await
+                }
+                .await;
+                FeatureReply::Written(
+                    result
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Cannot open the attachment.".into()),
+                )
             }
             Self::OpenMedia { node, before } => {
                 let cwd = std::env::current_dir().unwrap_or_default();
@@ -982,8 +1079,8 @@ async fn serve(
                         None
                     }
                     Some(Request::Effect(effect)) => {
-                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
-                            request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle, ..
+                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::DeleteUnboundSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
+                            request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle | SessionRequest::ToggleThinkingSummary, ..
                         });
                         if writes_gateway { waiting.push_back(effect); } else { reads.push(execute(client, effect)); }
                         None
@@ -1056,6 +1153,12 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
         }
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
+            None
+        }
+        Effect::DeleteUnboundSession(id) => {
+            let _ = client
+                .navigator_mutation(&vis_tui_wire::navigator::Mutation::DeleteSession { id })
+                .await;
             None
         }
         Effect::MarkSessionRead(id) => {
@@ -1183,7 +1286,21 @@ async fn read_or_write(
         SessionRequest::RefreshModel { .. } => {
             crate::shell::model_keys::refresh_model(client, id).await
         }
-        SessionRequest::Slashes => client.state_slashes(id).await,
+        SessionRequest::Subagents { .. } => {
+            client
+                .setting(settings::runtime::session_scope(id), "subagents")
+                .await
+        }
+        SessionRequest::ToggleThinkingSummary => {
+            client
+                .change_setting(
+                    settings::runtime::session_scope(id),
+                    "thinking_summary",
+                    vis_tui_wire::settings::SettingWrite::Toggle,
+                )
+                .await
+        }
+        SessionRequest::Slashes { .. } => client.state_slashes(id).await,
         SessionRequest::Keybindings { .. } => {
             client.session_keybindings(id).await.map(Value::Array)
         }

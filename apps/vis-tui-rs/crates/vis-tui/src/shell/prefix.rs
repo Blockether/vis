@@ -67,6 +67,15 @@ impl Runtime {
     }
 
     fn prefix_show(&self, app: &App, tag: &str) -> bool {
+        if tag == "has-apps" {
+            return app
+                .fleet_apps
+                .marker(
+                    app.active_session()
+                        .map_or(0, |s| self.session_app_count(&s.id)),
+                )
+                .is_some();
+        }
         let Some(session) = app.active_session() else {
             return false;
         };
@@ -106,7 +115,6 @@ impl Runtime {
                 .live
                 .get(&session.id)
                 .is_some_and(|l| l.panes.iter().any(|p| p.placement() == "panel")),
-            "has-apps" => false,
             "has-background" => !self.background.rows.is_empty() || self.background.agent_count > 0,
             "has-images" => images(),
             "image-viewer" => {
@@ -128,5 +136,24 @@ impl Runtime {
             "child-session" => model::breadcrumb(&session.id, &self.agents).is_some(),
             _ => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prefix_lists_apps_when_the_global_picker_has_a_view() {
+        let runtime = Runtime::default();
+        let mut app = App::new(None);
+        assert!(!runtime.prefix_show(&app, "has-apps"));
+        app.fleet_apps
+            .loaded(json!([{"id":"board", "is_closed":false}]));
+        assert!(runtime.prefix_show(&app, "has-apps"));
+        app.fleet_apps
+            .loaded(json!([{"id":"board", "is_closed":true, "seq":1}]));
+        assert!(!runtime.prefix_show(&app, "has-apps"));
     }
 }

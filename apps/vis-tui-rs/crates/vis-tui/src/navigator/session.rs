@@ -43,21 +43,25 @@ impl Create {
         let key = format!(
             "tui:{}-{}-{}",
             std::process::id(),
-            crate::clock::now_ms(),
+            crate::clock::wall_ms(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
-        let created = client.create_session_with_options(&self.body(&key)).await?;
+        let mut created = client.create_session_with_options(&self.body(&key)).await?;
+        let id = created["id"].as_str().ok_or(Error::Decode)?.to_owned();
         if self.group.is_none()
-            && let Some(project) = self.project
+            && let Some(project) = &self.project
         {
             client
                 .navigator_mutation(&Mutation::EditSession {
-                    id: created.id.clone(),
+                    id,
                     edit: json!({"project_id": project}),
                 })
                 .await?;
         }
-        serde_json::to_value(created).map_err(|_| Error::Decode)
+        if created["project_id"].is_null() {
+            created["project_id"] = json!(self.project);
+        }
+        Ok(created)
     }
 }
 
@@ -75,6 +79,52 @@ pub async fn pick_project(client: &Client, project: &str) -> Result<Option<Strin
     Ok(["sessions", "grouped"]
         .iter()
         .find_map(|&key| page[key].get(0)?.get("id")?.as_str().map(str::to_owned)))
+}
+
+pub enum GroupDestination {
+    Existing(Option<String>),
+    New(Mutation),
+}
+
+pub struct MoveSessions {
+    pub project: String,
+    pub sessions: Vec<String>,
+    pub destination: GroupDestination,
+}
+
+pub struct MoveReport {
+    pub moved: Vec<String>,
+    pub failed: usize,
+    pub grouped: bool,
+}
+
+impl MoveSessions {
+    pub async fn run(self, client: &Client) -> Result<MoveReport, Error> {
+        let group = match self.destination {
+            GroupDestination::Existing(group) => group,
+            GroupDestination::New(mutation) => {
+                let group = client.navigator_mutation(&mutation).await?;
+                Some(group["id"].as_str().ok_or(Error::Decode)?.into())
+            }
+        };
+        let mut report = MoveReport {
+            moved: Vec::new(),
+            failed: 0,
+            grouped: group.is_some(),
+        };
+        for id in self.sessions {
+            let mutation = Mutation::AssignGroup {
+                id: id.clone(),
+                group: group.clone(),
+            };
+            if client.navigator_mutation(&mutation).await.is_ok() {
+                report.moved.push(id);
+            } else {
+                report.failed += 1;
+            }
+        }
+        Ok(report)
+    }
 }
 
 pub async fn create_and_move(

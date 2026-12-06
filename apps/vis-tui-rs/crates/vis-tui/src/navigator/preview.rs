@@ -118,7 +118,6 @@ pub(super) fn recents(value: &Value) -> Vec<Message> {
 }
 
 struct Syntax;
-
 impl Highlighter for Syntax {
     fn highlight<'a>(&self, source: &'a str, language: &str) -> Cow<'a, str> {
         vis_tui_syntax::highlight(source, language)
@@ -272,7 +271,7 @@ pub(super) fn paint(p: &mut Paint<'_>, plan: Plan<'_>) {
             let mut cursor = x;
             for run in line.runs {
                 let mut style = plain(
-                    if run.style.code || run.style.link || run.style.marker {
+                    if run.style.link || run.style.code {
                         p.color("dialog-hint-key")
                     } else if run.style.dim || run.style.quote {
                         hint

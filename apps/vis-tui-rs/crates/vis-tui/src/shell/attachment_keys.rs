@@ -11,8 +11,9 @@ use crate::{
         self, Dialog, DialogResult, DialogsMsg, Item, Key, Modal, PickMode, Picker, PickerOptions,
     },
     media::{
-        self, MediaMsg, Surface,
-        artifact_inspector::{InspectorAction, InspectorMsg, Source},
+        self,
+        artifact_inspector::ViewerAction,
+        gallery::{self, Gallery},
     },
     network::Feature,
     state::{App, SessionState},
@@ -95,12 +96,44 @@ fn row(item: PickerItem) -> Item {
 }
 
 impl Runtime {
+    pub(super) fn pick_files(&mut self, session: Option<&SessionState>) -> Input {
+        let Some(session) = session else {
+            return Input::default();
+        };
+        if self.file_picker_pending.as_deref() == Some(&session.id) {
+            return Input::default();
+        }
+        self.file_picker_pending = Some(session.id.clone());
+        let root = self
+            .navigator
+            .projects
+            .iter()
+            .find_map(|p| {
+                (p["id"].as_str() == session.project_id.as_deref())
+                    .then(|| p["workspace_root"].as_str())
+                    .flatten()
+            })
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        Input {
+            requests: vec![Feature::PickFiles {
+                sid: session.id.clone(),
+                root,
+            }],
+            ..Input::default()
+        }
+    }
+
     pub(super) fn show_file_picker(
         &mut self,
         app: &App,
         sid: &str,
         result: Option<FilePicker>,
     ) -> Input {
+        if self.file_picker_pending.as_deref() != Some(sid) {
+            return Input::default();
+        }
+        self.file_picker_pending = None;
         if self.dialogs.is_active() || app.active_session().is_none_or(|session| session.id != sid)
         {
             return Input::default();
@@ -218,133 +251,26 @@ impl Runtime {
 }
 
 impl Runtime {
-    pub(super) fn show_inspector(
-        &mut self,
-        app: &App,
-        sid: &str,
-        result: Result<Vec<Value>, String>,
-    ) -> Input {
-        let Some(session) = app.active_session().filter(|s| s.id == sid) else {
-            return Input::default();
-        };
-        if self.dialogs.is_active() {
-            return Input::default();
-        }
-        let (mut produced, error) = match result {
-            Ok(rows) => (rows, None),
-            Err(_) => (Vec::new(), Some("Artifact index unavailable".into())),
-        };
-        produced.retain(|row| row["media_type"] != "application/vnd.vis.mcp-app+json");
-        let sent = session_pictures(session, self.transcript.get(sid), true);
-        media::update(
-            &mut self.media,
-            MediaMsg::ShowInspector {
-                staged: session.draft.attachments.clone(),
-                sent,
-                produced,
-                error,
-            },
-        );
-        if let Surface::Inspector(state) = &self.media.surface {
-            let mut modal = Modal::new("media", "Attachments", Dialog::Custom);
-            let area = self.dialogs.area;
-            modal.host.content_width = Some(self.dialogs.metrics.default_width(area.width));
-            modal.host.content_height = Some(
-                state
-                    .line_count()
-                    .max(3)
-                    .min(usize::from(area.height.saturating_sub(8).max(3))),
-            );
-            self.inspector_session = Some(sid.into());
-            dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
-        }
-        Input {
-            repaint: true,
-            ..Input::default()
-        }
-    }
-
-    pub(super) fn saved_media_key(&mut self, key: Key, now: u64) -> Input {
-        let msg = match key {
-            Key::Up => InspectorMsg::Up,
-            Key::Down => InspectorMsg::Down,
-            Key::PageUp => InspectorMsg::PageUp,
-            Key::PageDown => InspectorMsg::PageDown,
-            Key::Home => InspectorMsg::Home,
-            Key::End => InspectorMsg::End,
-            Key::Enter => InspectorMsg::Read,
-            Key::Char {
-                ch: 'o',
-                ctrl: false,
-                alt: false,
-            } => InspectorMsg::External,
-            Key::Delete | Key::Backspace => InspectorMsg::Remove,
-            Key::Escape => InspectorMsg::Close,
-            _ => return Input::default(),
-        };
-        let height = self.painted.footprint.height.saturating_sub(7);
-        let mut input = Input {
-            repaint: true,
-            ..Input::default()
-        };
-        for effect in media::update(&mut self.media, MediaMsg::Inspector { msg, height }) {
-            let media::Effect::Inspector(action) = effect else {
-                continue;
-            };
-            let sid = self.inspector_session.take();
-            dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
-            match action {
-                InspectorAction::Remove(row) => {
-                    if let Some(id) = row.value["id"].as_str() {
-                        input
-                            .messages
-                            .extend(self.prompt.remove(id.into(), now).messages);
-                    }
-                    input
-                        .requests
-                        .extend(sid.map(|sid| self.inspect_request(sid)));
-                }
-                InspectorAction::View(row) | InspectorAction::Open(row)
-                    if row.mcp_app_locator().is_some() =>
-                {
-                    if let Some((sid, (iteration, index))) = sid.zip(row.mcp_app_locator()) {
-                        input.requests.push(Feature::OpenMcpApp {
-                            sid,
-                            iteration: iteration.into(),
-                            index,
-                        });
-                    }
-                }
-                InspectorAction::View(row) | InspectorAction::Open(row)
-                    if row.source == Source::Produced =>
-                {
-                    if let Some(sid) = sid {
-                        input.requests.push(Feature::OpenArtifact { sid, row });
-                    }
-                }
-                InspectorAction::Open(row) if row.source == Source::Staged => {
-                    input.requests.push(Feature::OpenMedia {
-                        node: json!({"data": row.value["base64"], "media_type": row.media_type}),
-                        before: false,
-                    });
-                }
-                InspectorAction::View(row) | InspectorAction::Open(row) => {
-                    input.requests.extend(picture_request(&row.value));
-                }
-                InspectorAction::Close => {}
-            }
-        }
-        input
-    }
-
     pub(super) fn image_key(&mut self, session: Option<&SessionState>, verb: &str) -> Input {
-        let newest = session.and_then(|session| {
-            session_pictures(session, self.transcript.get(&session.id), false).pop()
+        let pictures = session.map_or_else(Vec::new, |session| {
+            session_pictures(session, self.transcript.get(&session.id), false)
         });
-        if let Some(image) = newest {
+        if let Some(image) = pictures.last() {
             if verb == "open-newest-image" {
                 return Input {
-                    requests: picture_request(&image).into_iter().collect(),
+                    requests: picture_request(image).into_iter().collect(),
+                    ..Input::default()
+                };
+            }
+            if self.native_images {
+                let gallery = Gallery::newest(pictures);
+                dialogs::update(
+                    &mut self.dialogs,
+                    DialogsMsg::Open(Modal::new(gallery::ID, gallery.title(), Dialog::Custom)),
+                );
+                self.gallery = Some(gallery);
+                return Input {
+                    repaint: true,
                     ..Input::default()
                 };
             }
@@ -365,6 +291,33 @@ impl Runtime {
             repaint: true,
             ..Input::default()
         }
+    }
+
+    pub(super) fn gallery_key(&mut self, key: Key) -> Input {
+        let Some(gallery) = &mut self.gallery else {
+            return Input::default();
+        };
+        let action = gallery.input(key, self.cell_size);
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        if let Some(action) = action {
+            if let ViewerAction::Open(index) = action
+                && let Some(request) = gallery.images.get(index).and_then(picture_request)
+            {
+                input.requests.push(request);
+            }
+            self.gallery = None;
+            dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
+        } else if let Some(modal) = self
+            .dialogs
+            .top_mut()
+            .filter(|modal| modal.id == gallery::ID)
+        {
+            modal.title = gallery.title();
+        }
+        input
     }
 }
 
@@ -398,7 +351,7 @@ pub(crate) async fn open_saved_picture(
     open_picture(media::saved_picture::file(client, source, filename).await?).await
 }
 
-fn picture_request(image: &Value) -> Option<Feature> {
+pub(super) fn picture_request(image: &Value) -> Option<Feature> {
     if let Some(path) = image["path"].as_str() {
         return Some(Feature::OpenSessionImage(path.into()));
     }
@@ -430,7 +383,7 @@ fn saved_picture(session: &str, turn: &str, row: &Value) -> Option<Value> {
     )
 }
 
-fn session_pictures(
+pub(super) fn session_pictures(
     session: &SessionState,
     transcript: Option<&crate::transcript::TranscriptState>,
     sent_only: bool,
@@ -469,6 +422,10 @@ fn session_pictures(
                         };
                         image["label"] = json!(label);
                         image["path"] = json!(picture.path);
+                        if let Some((width, height)) = picture.dimensions {
+                            image["width"] = json!(width);
+                            image["height"] = json!(height);
+                        }
                     }
                     pictures.push(image);
                 }
@@ -517,8 +474,17 @@ fn markdown_pictures(markdown: &str) -> Vec<Value> {
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    pictures
-                        .push(json!({"path": path, "name": name, "mime": mime, "label": label}));
+                    let mut image =
+                        json!({"path": path, "name": name, "mime": mime, "label": label});
+                    if let Some((w, h)) = lines.get(3).and_then(|line| line.split_once('x'))
+                        && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
+                        && w > 0
+                        && h > 0
+                    {
+                        image["width"] = json!(w);
+                        image["height"] = json!(h);
+                    }
+                    pictures.push(image);
                 }
             } else if line.starts_with("````") {
                 body = None;
@@ -543,7 +509,7 @@ mod tests {
         assert_eq!(
             markdown_pictures(markdown),
             [
-                json!({"path":"/a.png", "name":"a.png", "mime":"image/png", "label":"PNG · 1x1 · 68 B"})
+                json!({"path":"/a.png", "name":"a.png", "mime":"image/png", "width":1, "height":1, "label":"PNG · 1x1 · 68 B"})
             ]
         );
     }

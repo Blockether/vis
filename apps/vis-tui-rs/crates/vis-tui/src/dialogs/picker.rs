@@ -61,6 +61,7 @@ pub struct PickerOptions {
     pub selected: usize,
     pub mode: PickMode,
     pub checked: Vec<Value>,
+    pub require_value: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,7 +245,7 @@ impl Picker {
         self.scroll = scroll;
     }
 
-    pub(super) fn render(
+    pub(crate) fn render(
         &self,
         area: Rect,
         buffer: &mut Buffer,
@@ -387,7 +388,8 @@ impl Picker {
             Some(Display::Item(item)) if !item.section => Some((*item).clone()),
             _ => None,
         };
-        let current = pick(selected);
+        let can_choose = |item: &Item| !self.options.require_value || !item.value.is_null();
+        let current = pick(selected).filter(can_choose);
         let check = self.options.mode == PickMode::Check;
         let mark = self.options.mode == PickMode::Mark;
         match key {
@@ -429,7 +431,7 @@ impl Picker {
                             }
                             PointerKind::Move | PointerKind::Drag => self.selected = index,
                             PointerKind::Up => {
-                                if self.pressed.take() == Some(index) {
+                                if self.pressed.take() == Some(index) && can_choose(&item) {
                                     return Some(DialogResult::Item(item));
                                 }
                             }

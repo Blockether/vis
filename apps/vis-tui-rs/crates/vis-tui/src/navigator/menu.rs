@@ -109,6 +109,7 @@ pub struct ImportPlace {
     pub root: String,
     pub project: Option<String>,
     pub group: Option<String>,
+    pub group_name: Option<String>,
     pub choose: bool,
 }
 
@@ -492,7 +493,7 @@ fn target_wire<'a>(state: &'a NavigatorState, target: &Target) -> Option<&'a Val
     }
 }
 
-pub(super) fn target_label(state: &NavigatorState, target: &Target) -> String {
+pub(crate) fn target_label(state: &NavigatorState, target: &Target) -> String {
     let row = target_wire(state, target).unwrap_or(&Value::Null);
     match target {
         Target::Project(_) => project_label(row).into(),
@@ -535,6 +536,19 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
         }],
         (Verb::Import, _) => vec![Effect::Dialog(Dialog::Import(ImportPlace {
             root,
+            group_name: group
+                .as_deref()
+                .and_then(|id| {
+                    target_wire(
+                        state,
+                        &Target::Group {
+                            project: project.clone(),
+                            id: id.into(),
+                        },
+                    )
+                })
+                .and_then(|row| row["name"].as_str())
+                .map(str::to_owned),
             project: Some(project),
             group,
             choose: false,
@@ -554,10 +568,15 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
             },
             reply: super::Reply::Metrics { session: id },
         }],
-        (Verb::Export, Target::Session { id, .. }) => vec![Effect::Dialog(Dialog::Export {
-            session: id,
-            title: label,
-        })],
+        (Verb::Export, Target::Session { id, .. }) => vec![Effect::Query {
+            query: Query::Inspect {
+                session: id.clone(),
+            },
+            reply: super::Reply::SidebarExport {
+                session: id,
+                index: state.index,
+            },
+        }],
         (Verb::Recolor, target @ Target::Group { .. }) => {
             vec![Effect::Dialog(Dialog::Recolor { target })]
         }
@@ -577,35 +596,26 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
             };
             vec![Effect::Dialog(Dialog::Delete { targets, label })]
         }
-        (Verb::Move, target @ Target::Group { .. }) => selected_sessions(state, &target)
-            .into_iter()
-            .map(|id| {
-                Effect::Mutate(Mutation::AssignGroup {
-                    id,
-                    group: group.clone(),
-                })
-            })
-            .collect(),
-        (Verb::Move, target @ Target::Session { .. }) => {
-            let sessions = selected_sessions(state, &target);
-            let groups = state
-                .groups
-                .get(&project)
-                .into_iter()
-                .flatten()
-                .filter(|g| !present(g, "archived_at"))
-                .map(|r| (text(r, "id").into(), text(r, "name").into()))
-                .collect();
-            vec![Effect::Dialog(Dialog::Move {
+        (Verb::Move, target @ Target::Group { .. }) => vec![Effect::MoveSessions {
+            sessions: selected_sessions(state, &target),
+            project,
+            group,
+        }],
+        (Verb::Move, target @ Target::Session { .. }) => vec![Effect::Query {
+            query: Query::GroupChoices {
+                project: project.clone(),
+            },
+            reply: super::Reply::SidebarMoveGroups {
                 project,
-                sessions,
-                groups,
-            })]
-        }
-        (Verb::Ungroup, target) => selected_sessions(state, &target)
-            .into_iter()
-            .map(|id| Effect::Mutate(Mutation::AssignGroup { id, group: None }))
-            .collect(),
+                sessions: selected_sessions(state, &target),
+                index: state.index,
+            },
+        }],
+        (Verb::Ungroup, target) => vec![Effect::MoveSessions {
+            sessions: selected_sessions(state, &target),
+            project,
+            group: None,
+        }],
         (Verb::Star, Target::Session { id, .. }) => vec![Effect::Mutate(Mutation::EditSession {
             id,
             edit: json!({"is_favorite": !present(wire, "favorite_rank")}),

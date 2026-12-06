@@ -61,6 +61,11 @@ if [[ -z "$gateway" ]]; then
   [[ -n "$gateway" ]] || { cat "$out/replay-$mode.log" >&2; exit 1; }
 fi
 
+artifact_env=()
+if [[ ${TUIDIFF_SAVE_ARTIFACTS:-0} = 1 ]]; then
+  mkdir -p -- "$out/home"
+  artifact_env=(--env "HOME=$out/home" --env "XDG_CONFIG_HOME=$out/home/.config")
+fi
 client_home=${TUIDIFF_VIS_HOME:-$private}
 mkdir -p -- "$client_home"
 gateway_flags=(--gateway "$gateway" --gateway-token fixture)

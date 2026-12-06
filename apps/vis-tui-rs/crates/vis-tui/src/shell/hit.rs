@@ -15,7 +15,6 @@ pub enum Action {
     InspectAttachment(String),
     Transcript(crate::transcript::Target),
     Dock(crate::agent_team::dock::Action),
-    Queue(crate::composer::queue::Control),
     Background,
     Toast {
         id: String,
@@ -29,10 +28,27 @@ pub enum Action {
         kind: String,
         payload: String,
     },
+    QueueSend {
+        session: String,
+        turn: String,
+    },
+    QueueEdit {
+        session: String,
+    },
+    QueueSendAll {
+        session: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum Disclosure {
+    QueueSend {
+        session: String,
+        turn: String,
+    },
+    QueueSendAll {
+        session: String,
+    },
     Details {
         session: String,
         node: String,
@@ -54,13 +70,7 @@ pub enum Disclosure {
         session: String,
         iteration: String,
         index: usize,
-    },
-    QueueSend {
-        session: String,
-        turn: String,
-    },
-    QueueSendAll {
-        session: String,
+        receipt: bool,
     },
 }
 
@@ -114,23 +124,16 @@ impl HitMap {
         &self.current
     }
 
+    pub(super) fn staging(&self) -> &[Region] {
+        &self.staged
+    }
+
     pub fn labels(&self) -> impl Iterator<Item = (char, &Region)> {
         let mut seen = HashSet::new();
-        // The reference registers queue controls before painting the transcript.
-        let queued = |r: &&Region| {
-            matches!(
-                r.disclosure,
-                Some(Disclosure::QueueSend { .. } | Disclosure::QueueSendAll { .. })
-            )
-        };
-        let targets = self
-            .current
-            .iter()
-            .filter(queued)
-            .chain(self.current.iter().filter(move |r| !queued(r)));
+        // Use the committed paint order: transcript disclosures, then queue controls.
         "asdfghjklqwertyuiopzxcvbnm"
             .chars()
-            .zip(targets.filter(move |r| {
+            .zip(self.current.iter().filter(move |r| {
                 r.disclosure
                     .as_ref()
                     .is_some_and(|target| seen.insert(target))

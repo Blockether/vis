@@ -216,8 +216,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     repaint = true;
                     None
                 }
-                _ = team_animation.tick(), if team_moves && !clock::test_enabled() => {
-                    repaint = true;
+                _ = team_animation.tick(), if (team_moves || runtime.team.notifications.is_timed()) && !clock::test_enabled() => {
+                    repaint = team_moves;
                     None
                 }
                 _ = animation.tick(), if scrolling || clock::test_enabled() || runtime.team.notifications.is_timed() => {
@@ -235,7 +235,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     None
                 },
                 Some(reply) = feature_replies.recv() => {
-                    let created = matches!(reply, network::FeatureReply::Created(Ok(_)));
+                    let created = matches!(reply, network::FeatureReply::Created(Ok(_), None));
                     let change = runtime.feature_reply(&app, reply, clock_ms());
                     if let Some(text) = change.copy { copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await; }
                     inputs.extend(change.messages);
@@ -248,12 +248,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
-                    Some(Message::LaunchError(error)) => break Ok((2, Some(error))),
-                    Some(Message::CreateStartupSession) if !runtime.attempted_startup => {
-                        runtime.attempted_startup = true;
-                        features.push(network::Feature::CreateSession);
-                        None
-                    }
                     Some(Message::Tick(now)) => {
                         features.extend(runtime.poll_task_log(false));
                         let change = runtime.fleet_sidebar_tick(&app, now);
@@ -275,6 +269,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         }
                         None
                     }
+                    Some(Message::LaunchError(error)) => break Ok((2, Some(error))),
+                    Some(Message::CreateStartupSession) if !runtime.attempted_startup => {
+                        runtime.attempted_startup = true;
+                        features.push(network::Feature::CreateSession);
+                        None
+                    }
                     Some(Message::Sessions(ref sessions)) if auto_create && (force_create || sessions.is_empty()) && !runtime.attempted_startup => {
                         runtime.attempted_startup = true;
                         features.push(network::Feature::CreateSession);
@@ -283,19 +283,20 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     message => message,
                 },
                 event = input.next() => match event?.map(|event| match event {
-                    terminal::InputEvent::Terminal(event) => terminal::InputEvent::Terminal(terminal::normalize_abort(event)),
-                    event => event,
+                    terminal::InputEvent::Terminal(event) if !runtime.dialogs.top().is_some_and(|modal| modal.id == vis_tui::navigator::modal::BROWSER_ID) => (terminal::InputEvent::Terminal(terminal::normalize_abort(event)), 1),
+                    terminal::InputEvent::Wheel(mouse, count) => (terminal::InputEvent::Terminal(Event::Mouse(mouse)), count),
+                    event => (event, 1),
                 }) {
                     None => break Ok((0, None)),
-                    Some(terminal::InputEvent::Window(kind, value)) => {
+                    Some((terminal::InputEvent::Window(kind, value), _)) => {
                         if let Some(size) = reports.report(kind, value) {
                             repaint |= runtime.cell_size != size;
                             runtime.cell_size = size;
                         }
                         None
                     }
-                    Some(terminal::InputEvent::Width(_)) => None,
-                    Some(terminal::InputEvent::Scheme(new)) => {
+                    Some((terminal::InputEvent::Width(_), _)) => None,
+                    Some((terminal::InputEvent::Scheme(new), _)) => {
                         if auto && (!matches!(report, Some(Report::Dsr(_))) || matches!(new, Report::Dsr(_))) {
                             // The reference keeps the default colors once it starts polling.
                             if matches!(new, Report::Background(_)) && !background_polled {
@@ -306,13 +307,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                             Some(Message::Scheme(new.scheme()))
                         } else { None }
                     }
-                    Some(terminal::InputEvent::Terminal(event)) => if let Some(change) = runtime.detail_label_event(&app, &host.frame.hits, &event, clock_ms()) {
-                        features.extend(change.requests);
-                        inputs.extend(change.messages);
-                        if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
-                        repaint |= change.repaint;
-                        None
-                    } else if let Some(picks) = voice::recording_input(
+                    Some((terminal::InputEvent::Wheel(..), _)) => unreachable!(),
+                    Some((terminal::InputEvent::Terminal(event), wheel_count)) => if let Some(picks) = voice::recording_input(
                         &mut runtime.dialogs,
                         host.frame.dialog,
                         &event,
@@ -337,18 +333,22 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                 effect => {
                                     let mut change = match effect {
                                         ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
-                                        ShellEffect::Input(Slot::Overlay, event) => runtime.overlay_input(event, clock_ms()),
+                                        ShellEffect::Input(Slot::Overlay, event) => {
+                                            runtime.overlay_input_counted(event, wheel_count, clock_ms())
+                                        },
                                         ShellEffect::Input(slot, event) => {
-                                            if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid)
+                                            if let Some(change) = runtime.detail_label_input(&app, &event, clock_ms()) {
+                                                change
+                                            } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid)
                                                 && matches!(mouse.kind, crossterm::event::MouseEventKind::Drag(_) | crossterm::event::MouseEventKind::Up(_))
                                                 && (host.frame.layout.at(ratatui::layout::Position::new(mouse.column, mouse.row)) != Some(slot))
                                             {
-                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
-                                            } else if let Some(change) = runtime.dock_event(&app, slot, &event) {
+                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
+                                            } else if let Some(change) = runtime.dock_event(&app, slot, &event, wheel_count) {
                                                 change
-                                            } else if slot == Slot::Panel && let Some(change) = sid.and_then(|sid| runtime.session_app_panel_input(sid, &event)) {
+                                            } else if slot == Slot::Panel && let Some(change) = sid.and_then(|sid| runtime.session_app_panel_input_counted(sid, &event, wheel_count)) {
                                                 change
-                                            } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
+                                            } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event, wheel_count)) {
                                                 change
                                             } else if slot == Slot::Sidebar && !runtime.prompt.prefix_input(&event) {
                                                 use vis_tui::navigator::NavigatorMsg;
@@ -357,7 +357,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 let is_key = matches!(event, Event::Key(_));
                                                 let change = match event {
                                                     Event::Key(key) => runtime.navigator_input(NavigatorMsg::Key(key, area.height)),
-                                                    Event::Mouse(mouse) => runtime.navigator_input(NavigatorMsg::Pointer(mouse, area)),
+                                                    Event::Mouse(mouse) => {
+                                                        let mut change = FeatureInput::default();
+                                                        for _ in 0..wheel_count {
+                                                            change.merge(runtime.navigator_input(NavigatorMsg::Pointer(mouse, area)));
+                                                        }
+                                                        change
+                                                    },
                                                     Event::Paste(text) => runtime.navigator_input(NavigatorMsg::Paste(text, area.height)),
                                                     _ => FeatureInput::default(),
                                                 };
@@ -365,12 +371,16 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                     host.focus = shell::Focus::Chat;
                                                 }
                                                 change
-                                            } else if let Some(change) = runtime.queue_event(&app, &event, clock_ms()) {
-                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
-                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
+                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
+                                            } else if slot == Slot::Composer && let Some(queue) = {
+                                                let (queue, blur) = runtime.queue_event(&app, &event, clock_ms());
+                                                inputs.extend(blur);
+                                                queue
+                                            } {
+                                                queue
                                             } else if (slot == Slot::Composer || matches!(slot, Slot::Sidebar | Slot::Panel) && runtime.prompt.prefix_input(&event))
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))
@@ -402,12 +412,18 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 if result.quit { return Ok((0, None)); }
                                                 let mut change = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
                                                 change.messages.extend(result.messages);
+                                                if let Some(id) = result.inspect_attachment {
+                                                    change.merge(runtime.open_staged_attachment(&id));
+                                                }
                                                 if result.local_route {
-                                                    runtime.local_command_session = sid.map(str::to_owned);
+                                                    runtime.local_command_session = sid.map(str::to_owned)
+                                                        .or_else(|| Some(app.local_tab()?.key.clone()));
                                                 }
                                                 change.repaint = true;
-                                                if let Some(action) = result.action {
-                                                    change.merge(runtime.composer_action(sid, action, now));
+                                                if let Some(seed) = result.new_session_seed {
+                                                    change.merge(runtime.new_session_here(&app, Some(seed), now));
+                                                } else if let Some(action) = result.action {
+                                                    change.merge(runtime.composer_action(sid, action, !result.local_route, now));
                                                 }
                                                 change
                                             } else {
@@ -434,12 +450,15 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         }
                                         _ => unreachable!(),
                                     };
-                                    if let Some(verb) = change.command.take() {
+                                    if let Some(command) = change.sidebar_command.take() {
+                                        change.merge(runtime.sidebar_menu_command(&mut host, command));
+                                    }
+                                    if let Some((verb, from_key)) = change.command.take() {
                                         let binding = runtime.prompt.editor.keymap().chord(&verb).unwrap_or_default();
                                         if let Some(message) = app.voice_action(&verb, &binding) {
                                             inputs.push(Message::Voice(message));
                                         }
-                                        let outcome = runtime.command(&app, &mut host, &verb);
+                                        let outcome = runtime.command(&app, &mut host, &verb, from_key);
                                         change.merge(outcome);
                                     }
                                     if let Some(focus) = change.focus { host.focus = focus; }
@@ -504,8 +523,20 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             if repaint {
                 log.detail("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
+                if let Some(session) = app.active_session()
+                    && let Some(state) = runtime.transcript.get_mut(&session.id)
+                    && let Some(picture) = state.next_visible_picture(session)
+                {
+                    let _ = requests.send(network::Request::Feature(
+                        network::Feature::LoadSavedPicture(picture), reply_out.clone(),
+                    )).await;
+                }
                 if graphics {
-                    if runtime.dialogs.is_active() {
+                    if let Some(gallery) = runtime.gallery.as_ref().filter(|_| {
+                        runtime.dialogs.top().is_some_and(|modal| modal.id == vis_tui::media::gallery::ID)
+                    }) {
+                        native.paint_gallery(tty.backend_mut(), gallery, runtime.cell_size)?;
+                    } else if runtime.dialogs.is_active() {
                         native.hide_for_modal(tty.backend_mut())?;
                     } else {
                         let (scope, images) = view::native_images(&app, &host, &runtime);

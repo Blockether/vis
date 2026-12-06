@@ -3,7 +3,7 @@ use serde_json::Value;
 use vis_tui_text::{Style, ellipsize, width, word_wrap};
 
 use super::{
-    Bubble, Disclosure, Role, Target, activity,
+    Bubble, Disclosure, Role, Target, activity, artifact,
     model::{duration, error_message, error_text, language, list, nonblank, source, text},
     paint::{BUTTON, CODE, PAPER, Row, bold, ink},
     prose::{self, LayoutKind},
@@ -217,6 +217,9 @@ fn user_body(
     let fill = (body
         .iter()
         .map(|r| {
+            if let Some(width) = r.source_width {
+                return usize::from(width.get());
+            }
             // The monochrome code gutter is paint, not part of the bubble's width.
             let gutter = r.fill.is_some_and(|(x, _, style)| x == 1 && style == CODE);
             width(&r.text()).saturating_sub(2 * usize::from(gutter))
@@ -448,11 +451,20 @@ fn assistant_body(
     }
     if has_trace {
         // Lanterna changes only the background on an empty answer pad.
-        let inherited = rows
-            .last()
-            .and_then(|row| row.fill.map(|(_, _, s)| s.fg))
-            .unwrap_or(CODE.fg);
-        rows.push(Row::band(cols, ink(vis_tui_text::ANSWER, inherited)));
+        let (inherited, fill_width) = match rows.last() {
+            Some(row)
+                if row.hits.iter().any(|(_, _, target)| {
+                    matches!(target, Target::LiveArtifact { receipt: true, .. })
+                }) =>
+            {
+                (BUTTON.fg, cols)
+            }
+            Some(row) => row.fill.map_or((CODE.fg, cols), |(_, n, s)| {
+                (s.fg, if s.fg == "turn-separator-fg" { n } else { cols })
+            }),
+            None => (CODE.fg, cols),
+        };
+        rows.push(Row::band(fill_width, ink(vis_tui_text::ANSWER, inherited)));
     }
     if !bubble.text.trim().is_empty() {
         // The reference leaves three more cells beside traced answers.
@@ -676,6 +688,8 @@ fn iteration(
         && !digest_thinking
         && list(step, "errors").is_empty()
     {
+        artifact::recorded_rows(rows, step, cols);
+        artifact::files(rows, bubble, step, index, cols, folds);
         return;
     }
     let id = format!("{}:{}:digest", bubble.id, index + 1);
@@ -727,6 +741,13 @@ fn iteration(
     } else {
         String::new()
     };
+    let (latest, count) =
+        artifact::recordings(step).fold((None, 0), |(_, count), value| (Some(value), count + 1));
+    let live_label = if count <= 1 {
+        "live".to_owned()
+    } else {
+        format!("{count} live")
+    };
     let style = ink(
         PAPER,
         if states[1] > 0 || states[2] > 0 {
@@ -739,17 +760,28 @@ fn iteration(
     );
     rows.push(Row::new());
     let mut digest = Row::band(cols, style);
-    activity::suffix(
-        &mut digest,
-        0,
-        &format!("{} {caption}", if open { "▾" } else { "▸" }),
-        &tail,
-        cols,
-        bold(style),
-    );
+    let mut summary = format!("{} {caption}", if open { "▾" } else { "▸" });
+    if latest.is_some() {
+        let room = cols.saturating_sub(
+            width(&live_label) + 4 + if tail.is_empty() { 0 } else { width(&tail) + 2 },
+        );
+        summary = format!("{} · {live_label}", ellipsize(&summary, room));
+    }
+    activity::suffix(&mut digest, 0, &summary, &tail, cols, bold(style));
     digest.hit(0, cols, Target::Toggle(id.clone()));
+    if let Some(value) = latest {
+        digest.hit(
+            width(&summary) - width(&live_label),
+            width(&live_label),
+            Target::LiveArtifact {
+                value: value.clone(),
+                receipt: false,
+            },
+        );
+    }
     rows.push(digest);
     if !open {
+        artifact::files(rows, bubble, step, index, cols, folds);
         return;
     }
     if !thinking.is_empty() {
@@ -788,6 +820,8 @@ fn iteration(
     for error in list(step, "errors") {
         trace_error(rows, error, 1, cols);
     }
+    artifact::recorded_rows(rows, step, cols);
+    artifact::files(rows, bubble, step, index, cols, folds);
 }
 
 fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure, node: &str) {
@@ -903,17 +937,13 @@ fn result_band(
         rows.push(Row::band(cols, fill));
     }
     let mut row = Row::band(cols, style);
-    let at = row.push(2, label, bold(style));
-    let at = if !open {
-        let hidden = lines.iter().filter(|line| !line.trim().is_empty()).count();
-        if hidden > 0 {
-            row.push(at, format!("  +{hidden} more"), style)
-        } else {
-            at
+    let mut at = row.push(2, label, bold(style));
+    if !open {
+        let count = lines.iter().filter(|line| !line.trim().is_empty()).count();
+        if count > 0 {
+            at = row.push(at, format!("  +{count} more"), style);
         }
-    } else {
-        at
-    };
+    }
     row.push(at, if open { " ▾" } else { " ▸" }, style);
     row.hit(2, cols.saturating_sub(4), Target::Toggle(key));
     rows.push(row);

@@ -1,0 +1,36 @@
+# Open the Task viewer by keyboard and move the selected issue.
+clock 1796523263000
+wait-text "The report board is ready." 120000
+wait-text "1 background" 15000
+keys C-x b b
+wait-text "Open review board" 15000
+wait-text "Enter open" 15000
+keys Enter
+wait-text "Check the report" 15000
+wait-idle 500
+snap board-open
+keys S-Right
+wait-text "Done  1" 15000
+wait-idle 500
+snap board-moved
+# Escape and C-g close the viewer. Ctrl+C exits if the draft is empty.
+keys Esc
+wait-text "The report board is ready." 15000
+wait-idle 500
+snap board-closed
+keys C-x b b
+wait-text "Enter open" 15000
+keys Enter
+wait-text "Done  1" 15000
+keys C-g
+wait-text "The report board is ready." 15000
+wait-idle 500
+snap board-closed-control-g
+keys C-x b b
+wait-text "Enter open" 15000
+keys Enter
+wait-text "Done  1" 15000
+wait-idle 500
+snap board-before-exit
+keys C-c
+wait-exit 0 15000

@@ -1,0 +1,18 @@
+# A paired click does nothing in the reference. An unpaired release opens the sheet.
+wait-text "fleet.csv" 120000
+wait-idle 500
+keys C-x b j
+wait-idle 500
+snap table-inline
+mouse click 12 20
+wait-idle 400
+snap table-click
+mouse release 12 20
+wait-idle 500
+snap table-open
+keys Enter
+wait-idle 500
+snap table-sorted
+keys Esc
+wait-idle 500
+snap table-closed

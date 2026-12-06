@@ -3,6 +3,7 @@
 mod activity;
 mod activity_copy;
 mod activity_pages;
+mod artifact;
 mod bubble;
 mod document;
 mod find;
@@ -205,6 +206,15 @@ pub enum Target {
         user: bool,
     },
     Path(String),
+    Table {
+        title: Arc<str>,
+        csv: Arc<str>,
+    },
+    Artifact(Value),
+    LiveArtifact {
+        value: Value,
+        receipt: bool,
+    },
     ActivitySearch(String),
     ClearActivitySearch(String),
     ActivityPage {
@@ -292,6 +302,11 @@ pub enum Effect {
         user: bool,
     },
     OpenPath(String),
+    OpenTable {
+        title: Arc<str>,
+        csv: Arc<str>,
+    },
+    OpenSavedPicture(std::path::PathBuf),
     ReadActivity {
         id: String,
         after: u64,
@@ -834,6 +849,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         TranscriptMsg::Clock(now_ms) => state.clock_ms = now_ms,
         TranscriptMsg::Settle => state.scroll.settle(),
         TranscriptMsg::SetAll(value) => {
+            state.scroll.park(bottom);
             state.folds.set_all(value);
             state.layout(None, true);
         }
@@ -894,11 +910,25 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 }
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
-            Target::Path(path) => effects.push(Effect::OpenPath(path)),
-            Target::ActivitySearch(_) => {}
+            Target::Path(path) => {
+                // A downloaded picture is outside the workspace. Only its admitted path
+                // may use the picture opener. Other transcript paths keep the workspace check.
+                let requested = std::path::Path::new(&path);
+                let saved = state
+                    .saved_pictures
+                    .values()
+                    .flatten()
+                    .find(|p| p.path == requested);
+                effects.push(match saved {
+                    Some(picture) => Effect::OpenSavedPicture(picture.path.clone()),
+                    None => Effect::OpenPath(path),
+                });
+            }
+            Target::ActivitySearch(_) | Target::Artifact(_) | Target::LiveArtifact { .. } => {}
             Target::ClearActivitySearch(id) => {
                 effects.extend(state.read_activity(id, 0, None, None))
             }
+            Target::Table { title, csv } => effects.push(Effect::OpenTable { title, csv }),
             Target::ActivityPage {
                 id,
                 after,
@@ -997,27 +1027,29 @@ fn render_view(
     }
     if state.find.active {
         let top = state.scroll.displayed(state.bottom());
-        let current = state
+        let active = state
             .find
             .matches
             .get(state.find.index)
-            .and_then(|(point, _)| state.lines.bubble_at(point.row))
-            .map(|(index, _)| index);
-        let accent = palette
-            .color("header-active-tab-accent")
-            .unwrap_or_default();
-        let ink = palette.color("dialog-bg").unwrap_or_default();
+            .and_then(|(point, _)| state.lines.bubble_at(point.row).map(|(bubble, _)| bubble));
         for (point, w) in &state.find.matches {
             if point.row < top || point.row - top >= usize::from(area.height) {
                 continue;
             }
-            let active = state.lines.bubble_at(point.row).map(|(index, _)| index) == current;
+            let current = state
+                .lines
+                .bubble_at(point.row)
+                .is_some_and(|(bubble, _)| active == Some(bubble));
             for c in point.col..point.col.saturating_add(*w) {
                 if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + point.row - top) as u16))
                 {
-                    if active {
-                        cell.fg = ink;
-                        cell.bg = accent;
+                    if current {
+                        if let Some(bg) = palette.color("header-active-tab-accent") {
+                            cell.bg = bg;
+                        }
+                        if let Some(fg) = palette.color("dialog-bg") {
+                            cell.fg = fg;
+                        }
                     } else {
                         cell.modifier.insert(Modifier::REVERSED);
                     }

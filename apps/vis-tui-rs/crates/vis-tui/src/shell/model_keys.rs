@@ -146,7 +146,7 @@ pub(crate) async fn refresh_model(client: &Client, sid: &str) -> Result<Value, E
                 };
                 if let Ok(row) = client.setting(scope, "thinking_summary").await
                     && let Some(enabled) =
-                        row["enabled"].as_bool().or_else(|| row["value"].as_bool())
+                        row["value"].as_bool().or_else(|| row["enabled"].as_bool())
                 {
                     answer[field]["thinking_summary"] = json!(enabled);
                 }
