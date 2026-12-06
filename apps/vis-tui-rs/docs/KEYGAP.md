@@ -234,14 +234,14 @@ resolve outside the shared verb registry.
 | Feature | Reference | Rust route |
 |---|---|---|
 | Raw input, private screen, cursor, resize and repaint | `screen.clj:11804`; `tty.clj:41` frame output | DONE: `terminal_restores_modes_after_quit_and_signals` checks raw PTY output and cleanup. `term-paste-resize.tuid` checks the visible small and restored frames. |
-| Resize reflow, stable scroll position, fresh hit map; image replacement | `screen.clj:11673–11682,11804` | PARTIAL: `term-paste-resize.tuid` matches a draft across both sizes. Stable transcript scroll and hit targets during resize are not proved. Raw probes cover image replacement only in the renderer. |
-| CSI modified keys, Kitty keyboard, Win32 mode; plain VT fallback | `screen.clj:9601–9625` | PARTIAL: `term-modified-keys.tuid` matches a Kitty printable key and CSI Ctrl-Left. Rust tests check Win32 mode bytes and AltGr decoding. Person decides: no native Win32 console on this host. |
+| Resize reflow, stable scroll position, fresh hit map; image replacement | `screen.clj:11673–11682,11804` | DONE: `term-paste-resize.tuid` preserves the draft. `keys-terminal-resize.tuid` matches four frames: the open turn stays visible through reflow, and a drag uses the new scrollbar position. `keys-terminal-graphics.tuid` checks image replacement. |
+| CSI modified keys, Kitty keyboard, Win32 mode; plain VT fallback | `screen.clj:9601–9625` | PERSON DECIDES: `term-modified-keys.tuid` matches a Kitty printable key and CSI Ctrl-Left. Rust tests check Win32 mode bytes and AltGr decoding. A native Windows console is required to certify Win32 input. |
 | Terminal focus reports | `screen.clj:9606–9625` | DIFFERENT on injected reports: neither client enables focus mode. In `term-focus-reports.tuid`, the reference inserts literal I and O and Rust discards both reports. |
-| Truecolor and wide glyph policy | `screen.clj:9617–9624`; Lanterna `TerminalCapabilities` | PARTIAL: Rust paints RGB and uses the reference width tables; no equivalent runtime truecolor / wide-glyph probe or OSC 66 branch. |
-| Cell size and terminal size probe | `screen.clj:9717` | PARTIAL: Rust requests dimensions and measures cell size in tests. Production measurement and its effect on a graphics placement still need a reference PTY case. |
-| Kitty, iTerm2, iTerm2 3.6+ Kitty preference; no Sixel selected in reference | `terminal_image.clj:25–76,401–416,499–529`; `screen.clj:2475–2672,2704–2751,2845` | PARTIAL: `e2e/check-graphics.sh` matches all native bytes for the same PNG and capability settings (5/5, including no bytes for Sixel or tmux). It uses the two graphics emitters. The Rust shell still does not place or delete graphics. |
+| Truecolor and wide glyph policy | `screen.clj:9617–9624`; Lanterna `TerminalCapabilities` | PARTIAL: `keys-terminal-wide.tuid` matches two grids with CJK, a combining mark and emoji, with `COLORTERM` empty. Both emit RGB. The Lanterna width probe, forced width modes and OSC 66 output are not ported. |
+| Cell size and terminal size probe | `screen.clj:9717` | DONE: `e2e/check-native-graphics.sh` checks the startup window queries. With 12×15 pixel cells instead of 8×16, both clients change the PNGs from 48×28 and 48×27 to 48×18 and 48×17. |
+| Kitty, iTerm2, iTerm2 3.6+ Kitty preference; no Sixel selected in reference | `terminal_image.clj:25–76,401–416,499–529`; `screen.clj:2475–2672,2704–2751,2845` | DONE for transcript thumbnails: `e2e/check-native-graphics.sh` matches 12 PTY grids, the complete graphics commands and their cursor addresses across six cases. The cases include Kitty, iTerm2, iTerm2 3.6+, tmux, Sixel TERM and non-default cell size. Neither shell selects Sixel. The modal viewer and other media surfaces still use separate paths. |
 | System colors, OSC 11/111, OSC 12/112 and mode 2031 | `screen.clj:9648–9715`; `state.clj:956–979` | DONE: `term-system-theme.tuid` matches both theme-report frames. Both clients query OSC 11, enable mode 2031, and retain emulator background and cursor defaults after the OSC-polled start. |
-| DEC 2026 buffered frame updates | `tty.clj:41`; `screen.clj:11804` | DONE for text repaint: `term-system-theme.tuid` checks the draft is inside one DEC 2026 pair in each client. Image operations are not wired into the Rust shell. |
+| DEC 2026 buffered frame updates | `tty.clj:41`; `screen.clj:11804` | DONE: `term-system-theme.tuid` checks that the draft is inside one DEC 2026 pair in each client. Both clients emit the native transcript graphics after the cell refresh. |
 | HTML terminal option | `screen.clj:9598–9599` | PERSON DECIDES: Rust has no HTML terminal. The release owner must decide if this review surface stays. |
 
 ## CLI flags and environment
@@ -250,8 +250,8 @@ resolve outside the shared verb registry.
 |---|---|---|
 | `--gateway`, `--gateway-token` | `main.clj:121–126`; `client.clj:145–154` | DONE: `default_port_scheme_and_prefix_follow_reference` and `explicit_remote_never_reads_local_token` check the target and token policy. Both terminal and CLI PTY cases use explicit gateway flags. |
 | `--help`, `-h`, `help`; `--version`, `-V`, `version` | `main.clj:128–132,147–149` | DONE: `help_aliases_emit_the_reference_bytes_to_stdout` and `version_aliases_work_without_a_tty` check every alias. |
-| `--check-audio` | `main.clj:80–91,134–135` | PARTIAL: Rust uses native devices. JVM provider counts are not a Rust diagnostic. Person decides: physical input and output checks need the cutover host and its audio devices. |
-| `--debug`, `--verbose`, `-v` | `screen.clj:12756–12821,12885–12907,12923–12927` | PARTIAL: Rust opens `diagnostic::Log`. The log split and startup aliases need an end-to-end check. |
+| `--check-audio` | `main.clj:80–91,134–135` | PERSON DECIDES: Rust uses native devices and does not report JVM provider counts. Certify the replacement diagnostic on a cutover host with physical input and output devices. |
+| `--debug`, `--verbose`, `-v` | `screen.clj:12756–12821,12885–12907,12923–12927` | DONE: `e2e/check-cli-environment.sh` matches four startup grids with no flag, `--debug`, `--verbose` and `-v`. Both clients write a private TUI log under `VIS_HOME`. Rust logs frame updates only when a debug flag is present. |
 | `--session-id ID` | `screen.clj:9821–9822,12756–12821`; `chat.clj:1929–1948` | DONE: Full UUID and `cli-saved-prefix.tuid` match the opened session. `cli-missing-prefix.tuid` checks exit 2 and the same missing-session diagnostic. |
 | `--continue`, `-c` | `screen.clj:7519–7553,9823–9828,12756–12821` | DIFFERENT by intent: line 9827 reads `:id` from a row with string keys. `cli-continue-saved.tuid` proves Rust opens the saved turn; the reference attempts a fresh create. `cli-continue.tuid` matches provider setup with no saved rows. |
 | `--resume`, `-r` | `screen.clj:9829–9830,12756–12821` | DONE: `cli-resume.tuid` matches the fresh session with the picker open and the frame after Escape. |
@@ -262,18 +262,18 @@ resolve outside the shared verb registry.
 
 | Environment | Reference | Rust route |
 |---|---|---|
-| `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, `VIS_TUI_LOCAL_GATEWAY` | `client.clj:32,34,145–154` | PARTIAL: `vis-tui-wire/src/target.rs` has environment target selection. The PTY clients use flags; environment-only and managed gateway paths are not proved. |
+| `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, `VIS_TUI_LOCAL_GATEWAY` | `client.clj:32,34,145–154` | PARTIAL: `e2e/check-cli-environment.sh` opens the saved session with only `VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN`. Replay does not check authentication. Managed launch and `VIS_TUI_LOCAL_GATEWAY` need a check with the cutover launcher. |
 | `VIS_RUNTIME`, `VIS_SOURCES`, `VIS_EXTENSIONS`, `VIS_TOOLS` | `screen.clj:12855–12866` | DONE: `cli-new-env` matches the fresh-session body from the four variables, including an empty extension list. `cli-new-options` checks the flag values override them. |
 | `VIS_HOME` | `paths.clj:84` | DONE: `vis_home_expands_only_a_complete_tilde_and_resolves_relative_paths` checks absolute and relative paths, the fallback, and home expansion. Both PTY scenarios set `VIS_HOME`. |
-| `XDG_CONFIG_HOME` | `paths.clj:105–134`; `artifact_inspector.clj:934` | PARTIAL: Rust has a user-dirs parser. The download action has no PTY check with a custom XDG directory. |
+| `XDG_CONFIG_HOME` | `paths.clj:105–134`; `artifact_inspector.clj:934` | PARTIAL: `desktop_downloads_dir_and_fallback` checks `user-dirs.dirs` parsing. The shell inspector does not route downloads to that directory yet. |
 | `VIS_FORCE_FULL_FRAME` | `screen.clj:6208` | DONE: The shell clears within DEC 2026 brackets when the variable is present. `terminal_restores_modes_after_quit_and_signals` checks the emitted clear on an ordinary theme repaint. |
 | `VIS_LIVE_BODY_THROTTLE_MS` | `render.clj:196` | PARTIAL: The shell applies the configured quiet period and still updates the spinner. `live_body_throttle_keeps_the_spinner_fresh_and_expires` checks row-cache behavior; no streaming PTY proof yet. |
 | `WT_SESSION` | `screen.clj:9604` | DONE: `terminal_restores_modes_after_quit_and_signals` uses `WT_SESSION` and checks Win32 report mode instead of Kitty report mode. |
-| `TMUX`, `TERM`, `STY` | `input.clj:332–352`; `state.clj:969` | PARTIAL: `e2e/check-clipboard.sh` matches all OSC data for tmux and screen settings. The tmux-specific auto-theme branch is not separately proved. |
-| `COLORFGBG`, `SSH_CONNECTION`, `SSH_TTY`, `SSH_CLIENT` | `system_theme.clj:100–101` | PARTIAL: `vis-tui-theme/src/system.rs` has the environment fallback. It is not proved through a replay with no OSC or DSR reply. |
+| `TMUX`, `TERM`, `STY` | `input.clj:332–352`; `state.clj:969` | DONE: `e2e/check-clipboard.sh` compares the clipboard data for tmux and screen. The CLI environment case checks tmux auto-theme without a terminal color reply. The native graphics check confirms that tmux and `TERM=xterm-sixel` do not enable inline graphics. |
+| `COLORFGBG`, `SSH_CONNECTION`, `SSH_TTY`, `SSH_CLIENT` | `system_theme.clj:100–101` | DONE: `e2e/check-cli-environment.sh` checks the SSH light default and the dark `COLORFGBG` override with no terminal color reply. `ssh_uses_only_terminal_hint` checks the other SSH markers. |
 | `WSL_DISTRO_NAME`, `WSL_INTEROP` | `external_opener.clj:178–182` | PERSON DECIDES: No WSL host is available. The WSL desktop opener has no parity proof. |
-| `PATH` | `voice_recorder.clj:55`; `voice_output.clj:122` | PARTIAL: Clipboard helper lookup is proved with a controlled PATH. Voice capture and playback still need a native check. |
-| Image/width variables through Lanterna | `screen.clj:9624,9717`; `terminal_image.clj:25–76` | PARTIAL: The graphics probes match protocol choices for five capability sets. The shell still lacks native placement and the Lanterna width policy probe. |
+| `PATH` | `voice_recorder.clj:55`; `voice_output.clj:122` | PERSON DECIDES: Clipboard helper lookup is proved with a controlled PATH. Certify voice capture and playback on the cutover host with its recorder, player and audio devices. |
+| Image/width variables through Lanterna | `screen.clj:9624,9717`; `terminal_image.clj:25–76` | PARTIAL: The native shell matches image placement for six capability sets. `OPENTUI_FORCE_WCWIDTH`, `OPENTUI_FORCE_UNICODE`, `OPENTUI_FORCE_NOZWJ` and `OPENTUI_FORCE_EXPLICIT_WIDTH` have no equivalent shell route. |
 
 ### Reproduce terminal and CLI proof
 
@@ -283,16 +283,20 @@ Run from `apps/vis-tui-rs`:
 CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
 CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p vis-tui --examples
 e2e/check-term-cli.sh
+e2e/check-term-cli.sh keys-terminal-resize keys-terminal-wide
+e2e/check-cli-environment.sh
+e2e/check-native-graphics.sh
 e2e/check-attachment-paste.sh
 e2e/check-clipboard.sh
 e2e/check-graphics.sh
 ```
 
-The scripts print the directory with the PTY results. The graphics check compares
-raw PTY bytes, not pixels. It uses the reference screen emitters and the Rust
-graphics component, not the Rust chat screen. The default CLI check tests the
-known `--continue` difference. Run `e2e/check-term-cli.sh term-focus-reports` to
-reproduce the difference with unsolicited reports; that comparison must fail.
+The scripts print the directory with the PTY results. The native graphics check
+compares the full chat cell grids and raw graphics commands from both shells.
+The component check compares the two graphics emitters separately. Neither
+check compares pixels drawn by a real terminal. The default CLI check tests the
+known `--continue` difference. `e2e/check-term-cli.sh term-focus-reports`
+reproduces the difference with unsolicited reports; that comparison must fail.
 
 ## Open work and proof
 
