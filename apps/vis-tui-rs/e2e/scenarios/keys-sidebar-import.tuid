@@ -22,6 +22,6 @@ keys Enter
 wait-text "Imported session" 15000
 wait-text "In the sessions of the project" 15000
 wait-text "Sample result" 15000
-wait-text "#055e021e" 15000
+wait-text "#ecb19d8c" 15000
 tick 1500
 snap imported-session

@@ -10,6 +10,8 @@
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.loop.router :as loop-router]
+            [com.blockether.vis.internal.persistance.codec :as codec]
+            [com.blockether.vis.internal.persistance.core :as store]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
             [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -98,6 +100,43 @@
 
     (db/db-set-session-group! store scratch-session-id (:id group))))
 
+(defn- seed-sidebar-projects!
+  [root]
+  (let [sample
+        (seed! root)
+
+        store
+        (loop/db-info)
+
+        saved-root
+        (str root "-saved")
+
+        empty-root
+        (str root "-empty")
+
+        _
+        (doseq [path [saved-root empty-root]]
+          (.mkdirs (io/file path)))
+
+        saved
+        (db/db-create-project! store {:name "Saved project" :workspace-root saved-root})
+
+        workspace
+        (db/db-workspace-insert! store
+                                 {:repo-id "tuidiff-fixture-saved" :root saved-root :state :active})
+
+        sid
+        (db/db-store-session! store
+                              {:channel :tui
+                               :workspace-id (:id workspace)
+                               :title "Stored note"
+                               :runtime-id "python"
+                               :session-id "d56b6250-1526-4b99-88a5-45eb99d89f51"})]
+
+    (db/db-set-session-project! store sid (:id saved))
+    (db/db-create-project! store {:name "Empty project" :workspace-root empty-root})
+    (db/db-create-session-group! store sample {:name "Review group"})))
+
 (defn export!
   "Capture the production TUI in both themes. Run from the repository root."
   [out-dir]
@@ -162,6 +201,41 @@
     (flush)
     @(promise)))
 
+(defn- start-sidebar-import!
+  [port]
+  (let [import-tree
+        store/db-import-session-tree!
+
+        new-uuid
+        codec/new-uuid]
+
+    (with-redefs [store/db-import-session-tree!
+                  (fn [db-info tree opts]
+                    ;; The footer shows the new session ID. Give both clients the same ID.
+                    (let [id (atom (parse-uuid "ecb19d8c-10d9-4654-95c2-c8c8d2b479bc"))]
+                      (with-redefs [codec/new-uuid (fn []
+                                                     (or (first (reset-vals! id nil)) (new-uuid)))]
+                        (import-tree db-info tree opts))))]
+      (start! port))))
+
+(defn- start-sidebar-projects!
+  [port]
+  (let [store-session
+        store/db-store-session!
+
+        ids
+        (atom ["9619e200-a152-4da9-be8a-a77611567121" "104276bc-7843-49d8-9925-988d15c343c2"])]
+
+    (with-redefs [store/db-store-session!
+                  (fn [db-info opts]
+                    (let [id (when (and (= :tui (:channel opts)) (not (:session-id opts)))
+                               (ffirst (swap-vals! ids #(if (seq %) (subvec % 1) %))))]
+                      (store-session db-info
+                                     (cond-> opts
+                                       id
+                                       (assoc :session-id id)))))]
+      (start! port))))
+
 (defn- seed-search-scopes!
   [root]
   (let [project (seed! root)
@@ -213,14 +287,15 @@
     "key-rules"
     (seed-key-rules! (.getCanonicalPath (io/file root)))
 
-    ("sidebar" "sidebar-transfer")
+    ("sidebar" "sidebar-transfer" "sidebar-import" "sidebar-projects")
     ;; The reference and candidate start at different times. Keep the saved row dates the same.
-    (do (when (= world "sidebar-transfer")
+    (do (when (not= world "sidebar")
           (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter)))
         (let [clock (atom 1700000000000)]
           (with-redefs [util/now-ms (fn ^long []
                                       (long (swap! clock inc)))]
-            (seed! (.getCanonicalPath (io/file root))))))
+            ((if (= world "sidebar-projects") seed-sidebar-projects! seed!)
+              (.getCanonicalPath (io/file root))))))
 
     ("groups" "group-transfers")
     (do (when (= world "group-transfers")
@@ -240,6 +315,9 @@
 
     (throw (ex-info "Unknown TUI fixture" {:fixture world})))
   (cond
+    (= "sidebar-import" world) (start-sidebar-import! port)
+    (= "sidebar-projects" world) (start-sidebar-projects! port)
+
     (= "search-actions" world)
     (with-redefs [loop-router/get-router (constantly {:providers [{:id :fixture :models [{:id :fixture-model}]}]})
                   providers/picker-fleet (constantly [])]
