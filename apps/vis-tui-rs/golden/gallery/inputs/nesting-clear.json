@@ -1,0 +1,70 @@
+{
+  "bubble":
+  {
+    "options":
+    {
+      "viewport_h": 18
+    },
+    "role": "assistant",
+    "width": 76,
+    "x": 2,
+    "y": 1
+  },
+  "format_activity_args": ["",[
+      {
+        "forms": [
+          {
+            "activity":
+            {
+              "counts":
+              {
+                "cancelled": 0,
+                "failed": 0,
+                "running": 0,
+                "succeeded": 1
+              },
+              "rows": [
+                {
+                  "duration_ms": 12,
+                  "evidence": [],
+                  "id": "nesting-check",
+                  "operation": "check_nesting",
+                  "presentation":
+                  {
+                    "content": [
+                      {
+                        "text": "Scope: src/**/*.py \u00b7 Nesting limit: 3",
+                        "type": "text"
+                      },
+                      {
+                        "text": "No nesting findings.",
+                        "type": "text"
+                      }],
+                    "headline": "Check code nesting",
+                    "summary": "4 files checked \u00b7 0 findings"
+                  },
+                  "presenter": "generic",
+                  "resources": [],
+                  "sequence": 1,
+                  "signal": "observation",
+                  "state": "succeeded"
+                }],
+              "state": "succeeded"
+            },
+            "code": "print(check_nesting())",
+            "duration_ms": 12,
+            "stdout": ""
+          }]
+      }],76,
+    {
+      "show_iterations": true,
+      "show_thinking": false
+    },null,false,
+    {
+      "detail_expansions":
+      {
+        "is_expand_all_details": true
+      },
+      "session_id": "docs-nesting"
+    }]
+}

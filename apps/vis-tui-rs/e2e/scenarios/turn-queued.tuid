@@ -1,0 +1,36 @@
+# The gateway queues the direct submit. Only its blocking reader sees the run.
+clock 1796527199999
+wait-text "Scratch pad" 240000
+wait-text "No git" 60000
+tick 1
+keys "Show the sample result"
+wait-text "Show the sample result" 60000
+keys Enter
+wait-text "C-g / Esc cancel" 60000
+wait-text "Vis is calling the provider..."
+snap pending
+release 1
+wait-text "THINKING" 60000
+# Wait for the gateway start clock, not the optimistic placeholder.
+wait-text "79ms" 60000
+tick 210
+snap thinking
+release 2
+wait-text "The sample adds two and two." 60000
+tick 3100
+snap prose
+release 3
+wait-text "RAW EXECUTION" 60000
+wait-text "C-g / Esc cancel" 60000
+tick 3400
+snap tool
+tick 1690
+release 4
+wait-text "1.2k→240" 60000
+keys C-x b
+wait-text "C-x b — View"
+keys j
+wait-gone "C-x b — View"
+wait-text "sample.png" 60000
+tick 1
+snap complete

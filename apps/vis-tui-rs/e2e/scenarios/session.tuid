@@ -1,0 +1,44 @@
+# Start in the saved scratch session. Open the finished turn from the navigator.
+wait-text "Scratch pad" 120000
+wait-at 2 2 "Scratch pad"
+wait-at -2 4 "reasoning: balanced"
+wait-at -1 3 "Limits"
+snap startup-sessions
+keys C-x s s
+wait-text "Sessions"
+wait-text "Audit the sample"
+wait-text "No messages yet."
+wait-gone " · Project:"
+snap navigator
+keys "Audit"
+wait-text "Sample result"
+keys Enter
+wait-at 2 2 "Audit the sample"
+wait-text "Sample result"
+keys C-x Tab
+wait-text "ACTIVITY"
+keys C-x b
+wait-text "jump to bottom"
+keys j
+wait-gone "jump to bottom"
+wait-text "print(2 + 2)"
+wait-text "wc -l"
+wait-at 6 5 "RESULT ▾"
+snap transcript
+keys C-x h
+wait-text "Keyboard shortcuts"
+wait-text "1-23 /"
+snap help
+mouse click-marker "✕"
+wait-gone "Keyboard shortcuts"
+keys C-x p
+wait-text "Command Palette"
+wait-text "Type to search commands"
+keys "Settings"
+wait-gone "Type to search commands"
+wait-text "Open all settings"
+keys Enter
+wait-text "Providers          3"
+wait-text "Tools              1"
+wait-text "Esc clear/close"
+snap settings

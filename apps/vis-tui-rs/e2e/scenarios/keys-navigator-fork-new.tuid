@@ -1,0 +1,24 @@
+# Fork the selected saved row, then start a new session from the navigator.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys M-S-Down
+wait-text "Audit the sample" 15000
+wait-text "No messages yet."
+wait-idle 500
+keys Down
+wait-text "Show the sample result." 15000
+keys C-f
+wait-text "Audit the sample (fork)" 15000
+wait-text "Sample result" 15000
+sleep 1800
+wait-idle 500
+snap row-forked
+sleep 1800
+keys M-S-Down
+wait-text "Sessions" 15000
+wait-text "C-n new" 15000
+keys C-n
+wait-text "#541ee4ea" 30000
+wait-gone "Starting session"
+wait-idle 1200
+snap row-new

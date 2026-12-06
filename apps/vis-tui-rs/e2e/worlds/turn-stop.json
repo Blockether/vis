@@ -1,0 +1,1208 @@
+{
+  "format": "tuidiff-world/1",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/healthz"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"42c77c6aa5a2\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"7ef0e1d61ea30feb\",\"require_token\":false,\"pid\":25097,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17458,\"db\":\"/private/tmp/tuidiff-attach/target/attach-proof/engine.iuiDAP/vis.mdb\",\"client_registrations_total\":0}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": "{\"kind\":\"tui-client\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_id\":\"f91b7cda-5c6f-44bb-83ce-4f748563e890\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"42c77c6aa5a2\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"7ef0e1d61ea30feb\",\"require_token\":false,\"pid\":25097,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":17458,\"db\":\"/private/tmp/tuidiff-attach/target/attach-proof/engine.iuiDAP/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/attach",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "fleet",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 0,
+            "data": "event: stream.ready\n"
+          },
+          {
+            "at_ms": 5,
+            "data": "data: {\"epoch\":\"b6f383ed-04c8-4eb3-9f10-2ba1bdaa73f9\",\"max_sessions\":32,\"server_time_ms\":1796527197751,\"stream_id\":\"fixture-stream-4\",\"type\":\"stream.ready\"}\n"
+          },
+          {
+            "at_ms": 5,
+            "data": "\n"
+          },
+          {
+            "at_ms": 44,
+            "after_request": 1,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 45,
+            "after_request": 1,
+            "data": "event: session.attached\n"
+          },
+          {
+            "at_ms": 46,
+            "after_request": 1,
+            "data": "data: {\"seq\":0,\"epoch\":\"b6f383ed-04c8-4eb3-9f10-2ba1bdaa73f9\",\"attach_id\":1,\"reset\":true,\"type\":\"session.attached\",\"server_time_ms\":1796527199655,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn\":null,\"is_live\":false}\n"
+          },
+          {
+            "at_ms": 48,
+            "after_request": 1,
+            "data": "\n"
+          },
+          {
+            "at_ms": 77,
+            "after_request": 1,
+            "data": "event: session.detail\n"
+          },
+          {
+            "at_ms": 79,
+            "after_request": 1,
+            "data": "data: {\"attach_id\":1,\"tasks\":[],\"agents\":[],\"team_clocks\":[],\"type\":\"session.detail\",\"tasks_seq\":0,\"agent_name\":\"Vis\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"goal\":null}\n"
+          },
+          {
+            "at_ms": 80,
+            "after_request": 1,
+            "data": "\n"
+          },
+          {
+            "at_ms": 71,
+            "after_request": 2,
+            "data": "id: 1\n"
+          },
+          {
+            "at_ms": 72,
+            "after_request": 2,
+            "data": "event: turn.started\n"
+          },
+          {
+            "at_ms": 73,
+            "after_request": 2,
+            "data": "data: {\"seq\":1,\"ts\":1796527199871,\"schema\":1,\"started_at\":1796527199856,\"idempotency_key\":\"48578dac-f7bf-41c8-81c0-ffb3b82b66d8\",\"council\":null,\"request\":\"Wait for a stop\",\"request_kind\":\"user\",\"display_request\":\"Wait for a stop\",\"type\":\"turn.started\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe\"}\n"
+          },
+          {
+            "at_ms": 73,
+            "after_request": 2,
+            "data": "\n"
+          },
+          {
+            "at_ms": 186,
+            "after_request": 2,
+            "data": "id: 2\n"
+          },
+          {
+            "at_ms": 187,
+            "after_request": 2,
+            "data": "event: content.block.started\n"
+          },
+          {
+            "at_ms": 189,
+            "after_request": 2,
+            "data": "data: {\"seq\":2,\"ts\":1796527199991,\"schema\":1,\"block\":{\"id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe:reasoning:1\",\"type\":\"reasoning\",\"text\":\"\",\"visibility\":\"private\"},\"position\":1,\"iteration\":1,\"type\":\"content.block.started\",\"created_at\":1796527199918,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe\"}\n"
+          },
+          {
+            "at_ms": 190,
+            "after_request": 2,
+            "data": "\n"
+          },
+          {
+            "at_ms": 219,
+            "after_request": 2,
+            "data": "id: 3\n"
+          },
+          {
+            "at_ms": 221,
+            "after_request": 2,
+            "data": "event: content.block.delta\n"
+          },
+          {
+            "at_ms": 221,
+            "after_request": 2,
+            "data": "data: {\"seq\":3,\"block_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe:reasoning:1\",\"ts\":1796527200025,\"offset\":0,\"schema\":1,\"position\":1,\"field\":\"text\",\"text\":\"Waiting for a stop.\",\"iteration\":1,\"type\":\"content.block.delta\",\"created_at\":1796527199918,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe\"}\n"
+          },
+          {
+            "at_ms": 222,
+            "after_request": 2,
+            "data": "\n"
+          },
+          {
+            "at_ms": 29,
+            "after_request": 3,
+            "data": "id: 4\n"
+          },
+          {
+            "at_ms": 34,
+            "after_request": 3,
+            "data": "event: turn.queued\n"
+          },
+          {
+            "at_ms": 35,
+            "after_request": 3,
+            "data": "data: {\"seq\":4,\"ts\":1796527200108,\"schema\":1,\"idempotency_key\":\"tui:f9cf773e-564c-4e40-bb95-de2925de6b36/tab-1:af80b801-2619-4eb0-9950-80c50cf87205\",\"request_preview\":\"Save this for later\",\"request\":\"Save this for later\",\"type\":\"turn.queued\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"70c4e27a-d0db-4084-9d4c-1134edb8ebc8\",\"deliver\":\"turn_end\"}\n"
+          },
+          {
+            "at_ms": 36,
+            "after_request": 3,
+            "data": "\n"
+          },
+          {
+            "at_ms": 8,
+            "after_request": 4,
+            "data": "id: 5\n",
+            "after_step": 1
+          },
+          {
+            "at_ms": 17,
+            "after_request": 4,
+            "data": "event: turn.queued.deleted\n"
+          },
+          {
+            "at_ms": 20,
+            "after_request": 4,
+            "data": "data: {\"turn_id\":\"70c4e27a-d0db-4084-9d4c-1134edb8ebc8\",\"request\":\"Save this for later\",\"reason\":\"cancelled\",\"schema\":1,\"seq\":5,\"ts\":1796527200264,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"type\":\"turn.queued.deleted\"}\n"
+          },
+          {
+            "at_ms": 21,
+            "after_request": 4,
+            "data": "\n"
+          },
+          {
+            "at_ms": 27,
+            "after_request": 4,
+            "data": "id: 6\n"
+          },
+          {
+            "at_ms": 32,
+            "after_request": 4,
+            "data": "event: content.block.completed\n"
+          },
+          {
+            "at_ms": 34,
+            "after_request": 4,
+            "data": "data: {\"seq\":6,\"block_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe:reasoning:1\",\"ts\":1796527200283,\"schema\":1,\"position\":1,\"iteration\":1,\"type\":\"content.block.completed\",\"created_at\":1796527199918,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe\"}\n"
+          },
+          {
+            "at_ms": 35,
+            "after_request": 4,
+            "data": "\n"
+          },
+          {
+            "at_ms": 40,
+            "after_request": 4,
+            "data": "id: 7\n"
+          },
+          {
+            "at_ms": 42,
+            "after_request": 4,
+            "data": "event: turn.cancelled\n"
+          },
+          {
+            "at_ms": 43,
+            "after_request": 4,
+            "data": "data: {\"seq\":7,\"ts\":1796527200294,\"schema\":1,\"idempotency_key\":\"48578dac-f7bf-41c8-81c0-ffb3b82b66d8\",\"position\":1,\"status\":\"cancelled\",\"request_kind\":\"user\",\"type\":\"turn.cancelled\",\"subagent\":false,\"created_at\":1796527199918,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe\"}\n"
+          },
+          {
+            "at_ms": 45,
+            "after_request": 4,
+            "data": "\n"
+          },
+          {
+            "at_ms": 15051,
+            "after_request": 4,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 15053,
+            "after_request": 4,
+            "data": "\n"
+          },
+          {
+            "at_ms": 30063,
+            "after_request": 4,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 30070,
+            "after_request": 4,
+            "data": "\n"
+          },
+          {
+            "at_ms": 45067,
+            "after_request": 4,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 45071,
+            "after_request": 4,
+            "data": "\n"
+          },
+          {
+            "at_ms": 60077,
+            "after_request": 4,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 60079,
+            "after_request": 4,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
+        "query": [
+          [
+            "include",
+            "resume"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"/private/tmp/tuidiff-turn/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"server_time_ms\":1796527197689,\"created_at\":1796527132757,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}},\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/transcript",
+        "query": [
+          [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "limit",
+            "10"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[],\"total\":0,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"/private/tmp/tuidiff-turn/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"server_time_ms\":1796527197932,\"created_at\":1796527132757,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796527132739,\"workspace\":{\"root\":\"/private/tmp/tuidiff-turn/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"server_time_ms\":1796527197942,\"created_at\":1796527132513,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/apps",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/projects",
+        "query": [
+          [
+            "archived",
+            "include"
+          ],
+          [
+            "include",
+            "groups"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"projects\":[{\"workspace_root\":\"/private/tmp/tuidiff-turn/project\",\"session_count\":2,\"id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796527132505,\"color\":null}],\"session_groups\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/projects/actions/ensure",
+        "body": "{\"name\":\"project\",\"root\":\"/private/tmp/tuidiff-turn/project\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace_root\":\"/private/tmp/tuidiff-turn/project\",\"session_count\":2,\"id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796527132505,\"color\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "context_session_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ],
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/slashes",
+        "query": [
+          [
+            "channel",
+            "tui"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"commands\":[{\"name\":\"/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"},{\"name\":\"/test\",\"doc\":\"Run every Python extension test (test_*.py / *_test.py) in a trusted extension session.\"},{\"name\":\"/net-probe\",\"doc\":\"Debug network filters: run the host allow/deny gate + every registered network_filter over a synthetic request, showing each verdict and any Python traceback.\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/attach/fixture-stream-4",
+        "body": "{\"attach\":[{\"attach_id\":1,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\"}],\"detach\":[]}"
+      },
+      "trigger": 1,
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"attached\":[{\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"attach_id\":1}],\"detached\":[],\"missing\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/projects/be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf/sessions",
+        "body": "{\"order\":[\"c55b6250-1526-4b99-88a5-45eb99d89f51\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"project_id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"count\":2}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/keybindings"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"keybindings\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns",
+        "query": [
+          [
+            "status",
+            "queued"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[],\"queue_paused\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/transcript",
+        "query": [
+          [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "limit",
+            "10"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[],\"total\":0,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":null,\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"/private/tmp/tuidiff-turn/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"server_time_ms\":1796527199739,\"created_at\":1796527132757,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796527132739,\"workspace\":{\"root\":\"/private/tmp/tuidiff-turn/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"server_time_ms\":1796527199740,\"created_at\":1796527132513,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns",
+        "body": "{\"display_request\":\"Wait for a stop\",\"idempotency_key\":\"48578dac-f7bf-41c8-81c0-ffb3b82b66d8\",\"request\":\"Wait for a stop\",\"turn_features\":{},\"workspace\":{\"agent_name\":\"Vis\",\"git\":{\"is_workspace\":false},\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"label\":null,\"root\":\"/private/tmp/tuidiff-turn/project\"}}"
+      },
+      "trigger": 2,
+      "response": {
+        "status": 202,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"role\":\"assistant\",\"started_at\":1796527199856,\"idempotency_key\":\"48578dac-f7bf-41c8-81c0-ffb3b82b66d8\",\"request_preview\":\"Wait for a stop\",\"status\":\"streaming\",\"request\":\"Wait for a stop\",\"request_kind\":\"user\",\"display_request\":\"Wait for a stop\",\"content\":[],\"created_at\":1796527199856,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns/16292638-ab01-48c5-9a02-d6a007cda0fe"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"role\":\"assistant\",\"started_at\":1796527199856,\"idempotency_key\":\"48578dac-f7bf-41c8-81c0-ffb3b82b66d8\",\"request_preview\":\"Wait for a stop\",\"position\":1,\"status\":\"streaming\",\"request\":\"Wait for a stop\",\"request_kind\":\"user\",\"display_request\":\"Wait for a stop\",\"content\":[],\"created_at\":1796527199918,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"16292638-ab01-48c5-9a02-d6a007cda0fe\",\"event_start_seq\":1}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/subagents",
+        "query": [
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns",
+        "body": "{\"idempotency_key\":\"tui:f9cf773e-564c-4e40-bb95-de2925de6b36/tab-1:af80b801-2619-4eb0-9950-80c50cf87205\",\"request\":\"Save this for later\",\"workspace\":{\"agent_name\":\"Vis\",\"git\":{\"is_workspace\":false},\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"label\":null,\"root\":\"/private/tmp/tuidiff-turn/project\"}}"
+      },
+      "trigger": 3,
+      "response": {
+        "status": 202,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"role\":\"assistant\",\"idempotency_key\":\"tui:f9cf773e-564c-4e40-bb95-de2925de6b36/tab-1:af80b801-2619-4eb0-9950-80c50cf87205\",\"request_preview\":\"Save this for later\",\"workspace\":{\"label\":null,\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"git\":{\"is_workspace\":false},\"agent_name\":\"Vis\"},\"status\":\"queued\",\"request\":\"Save this for later\",\"request_kind\":\"user\",\"content\":[],\"created_at\":1796527200104,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"turn_id\":\"70c4e27a-d0db-4084-9d4c-1134edb8ebc8\",\"deliver\":\"turn_end\",\"queued_at\":1796527200104}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns/16292638-ab01-48c5-9a02-d6a007cda0fe/cancel"
+      },
+      "trigger": 4,
+      "response": {
+        "status": 202,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"status\":\"cancelling\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "dirty",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ],
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":true,\"unread_answers\":1,\"project_position\":0,\"group_id\":null,\"turn_count\":1,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":true,\"current_turn_id\":null,\"workspace\":{\"root\":\"/private/tmp/tuidiff-turn/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"server_time_ms\":1796527200764,\"created_at\":1796527132757,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796527132739,\"workspace\":{\"root\":\"/private/tmp/tuidiff-turn/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"be3a5d6a-bd6a-4b75-b3da-0e6ddfcccddf\",\"server_time_ms\":1796527200764,\"created_at\":1796527132513,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "context_session_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ],
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"beaba2f5-3879-4492-ad8b-1d21ef5ee5c9\",\"root\":\"/private/tmp/tuidiff-turn/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/clients/f91b7cda-5c6f-44bb-83ce-4f748563e890"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":24,\"min_client\":24,\"min_gateway\":24,\"version\":\"dev\",\"build\":\"42c77c6aa5a2\"},\"sse_clients\":1,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"7ef0e1d61ea30feb\",\"require_token\":false,\"pid\":25097,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":17458,\"db\":\"/private/tmp/tuidiff-attach/target/attach-proof/engine.iuiDAP/vis.mdb\",\"client_registrations_total\":1}}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns/70c4e27a-d0db-4084-9d4c-1134edb8ebc8"
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"error\":{\"message\":\"unknown turn\",\"turn_id\":\"70c4e27a-d0db-4084-9d4c-1134edb8ebc8\",\"type\":\"turn-not-found\"}}"
+      }
+    }
+  ]
+}

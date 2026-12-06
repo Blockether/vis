@@ -1,0 +1,20 @@
+//! Terminal client views and foreground state.
+
+pub mod agent_team;
+pub mod apps;
+pub mod cli;
+pub mod clock;
+pub mod composer;
+pub mod diagnostic;
+pub mod dialogs;
+pub mod live_views;
+pub mod media;
+pub mod navigator;
+pub mod network;
+pub mod settings;
+pub mod shell;
+pub mod state;
+pub mod terminal;
+pub mod transcript;
+pub mod view;
+pub mod voice;

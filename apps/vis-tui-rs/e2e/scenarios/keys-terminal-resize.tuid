@@ -1,0 +1,21 @@
+# Keep the transcript at the same turn while the geometry changes.
+wait-text "Sample result" 120000
+wait-idle 700
+resize 120 17
+wait-idle 750
+snap before-scroll
+mouse click 5 119
+wait-text "Show the sample result." 15000
+wait-idle 750
+snap before-reflow
+resize 80 17
+wait-text "Show the sample result." 15000
+wait-idle 750
+snap after-reflow
+mouse press 5 79
+sleep 75
+mouse drag 11 79
+sleep 75
+mouse release 11 79
+wait-idle 750
+snap bar-at-new-edge

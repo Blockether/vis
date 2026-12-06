@@ -3,6 +3,7 @@
    Single app-db atom, pure event handlers, side effects via reg-fx."
   (:require [clojure.string :as str]
             [com.blockether.vis.tui.client :as vis]
+            [com.blockether.vis.tui.clock :as clock]
             [com.blockether.vis.tui.app-model :as app-model]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.document :as contract-document]
@@ -611,7 +612,7 @@
            duration-ms tokens tokens-per-second cost confidence session-turn-id turn-position
            timestamp status client-turn-id slash]}]
   (->
-    (chat/assistant-message (vec (or answer [])) (or timestamp (java.util.Date.)))
+    (chat/assistant-message (vec (or answer [])) (or timestamp (java.util.Date. (clock/now-ms))))
     (cond->
       session-turn-id
       (assoc :session-turn-id session-turn-id)
@@ -3014,7 +3015,7 @@
         (assoc :title nil
                :loading? true
                :progress {:iterations []}
-               :turn-start-ms (System/currentTimeMillis)))))
+               :turn-start-ms (clock/now-ms)))))
 
 (reg-event-db :init-building-tab
               ;; Bootstrap has only a synthetic base tab. Replace it so the first real frame
@@ -3600,7 +3601,7 @@
                                 (assoc w
                                   :loading? true
                                   :progress (or (:progress w) {:iterations []})
-                                  :turn-start-ms (or (:turn-start-ms w) (System/currentTimeMillis)))
+                                  :turn-start-ms (or (:turn-start-ms w) (clock/now-ms)))
                                 (clear-active-turn-state w))))))
 
 (reg-event-db :tab-hydration-failed
@@ -5741,7 +5742,7 @@
                                   ;; cancel/resubmit must retain the old submit's identity until
                                   ;; its delayed turn.started either arrives or is proven absent.
                                   :progress {:iterations []}
-                                  :turn-start-ms (System/currentTimeMillis)
+                                  :turn-start-ms (clock/now-ms)
                                   ;; Identity of the turn this tab launched DIRECTLY: the
                                   ;; correlation id we sent as the gateway idempotency key. A
                                   ;; queue event echoing OUR OWN submit back (the gateway was
@@ -5912,7 +5913,7 @@
           local-started-at-ms
           (when (nat-int? started-at-ms)
             (if (nat-int? server-at-ms)
-              (- (System/currentTimeMillis) (max 0 (- (long server-at-ms) (long started-at-ms))))
+              (- (clock/now-ms) (max 0 (- (long server-at-ms) (long started-at-ms))))
               started-at-ms))]
 
       (if-not workspace-id
@@ -6998,7 +6999,7 @@
                               :cancelling? false
                               :progress {:iterations []}
                               :turn-start-ms (or (:running-started-at session)
-                                                 (System/currentTimeMillis))
+                                                 (clock/now-ms))
                               :input-history-index nil
                               :input-history-draft nil)
                        (stamp-turn-messages {:turn-id tid
@@ -7214,7 +7215,7 @@
                           (contains? gateway-terminal-cancel-errors (:error result)))
                       (let [tid (or (:gateway-turn-id tab) (get result "turn_id"))
                             client-id (:live-turn-client-id tab)
-                            now (System/currentTimeMillis)]
+                            now (clock/now-ms)]
                         {:db (update-tab db tab-id #(assoc % :cancelling? false :cancelling-at-ms nil
                                                            :refused-stop-probe {:tid tid :client-id client-id :at now}))
                          :fx [[:probe-turn-liveness tab-id (get-in tab [:session :id]) tid client-id]]})
@@ -7309,7 +7310,7 @@
   :turn-liveness-tick
   ;; Settle missed completions when a tab goes quiet.
   (fn [db [_ now-ms]]
-    (let [now (long (or now-ms (System/currentTimeMillis)))]
+    (let [now (long (or now-ms (clock/now-ms)))]
       (reduce (fn [{:keys [db fx] :as acc} tab-id]
                 (let [tab (db-for-tab db tab-id)
                       sid (get-in tab [:session :id])
@@ -8406,7 +8407,7 @@
                       (:turn-start-ms workspace)
 
                       wall-ms
-                      (when start (- (System/currentTimeMillis) (long start)))
+                      (when start (- (clock/now-ms) (long start)))
 
                       content
                       (vec (or answer []))

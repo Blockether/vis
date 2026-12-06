@@ -1,0 +1,25 @@
+{
+  "block":
+  {
+    "segments": [
+      {
+        "count": 41,
+        "label": "passed",
+        "tone": "ok"
+      },
+      {
+        "count": 1,
+        "label": "failed",
+        "tone": "error"
+      },
+      {
+        "count": 0,
+        "label": "skipped",
+        "tone": "idle"
+      }],
+    "total": 44,
+    "type": "tally"
+  },
+  "id": "rich-tally",
+  "width": 96
+}

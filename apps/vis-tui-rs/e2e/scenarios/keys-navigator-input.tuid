@@ -1,0 +1,28 @@
+# Toggle the archive scope, filter session rows, then open a row command.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys M-S-Down
+wait-text "Audit the sample" 15000
+wait-idle 500
+keys C-a
+wait-text "Sessions · archived" 15000
+wait-idle 500
+snap archive-scope
+keys C-a
+wait-text "Audit the sample" 15000
+wait-idle 500
+keys C-u
+wait-idle 500
+snap empty-scope
+keys "Audit"
+wait-idle 500
+snap filtered-row
+keys Backspace PageUp PageDown
+wait-idle 500
+snap row-navigation
+keys C-d
+wait-text "Delete" 15000
+wait-idle 500
+snap delete-selected
+keys Esc
+wait-text "Scratch pad" 15000

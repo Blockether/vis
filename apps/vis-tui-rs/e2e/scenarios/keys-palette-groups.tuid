@@ -1,0 +1,53 @@
+# Use the palette for a new group and the slash aliases for the current group.
+clock 1796527200000
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 15000
+keys "New Group"
+wait-gone "Rename Group" 15000
+wait-text "Create a group in this session's project" 15000
+keys Enter
+wait-text "Group name" 15000
+snap new-group-name
+keys "Second group"
+keys Enter
+wait-text "Group colour" 15000
+snap new-group-colour
+keys Enter
+wait-text "Created group" 15000
+tick 250
+snap group-created
+tick 1600
+wait-gone "Created group" 15000
+paste "/group-rename "
+keys Enter
+wait-text "Rename group" 15000
+wait-text "Sample group" 15000
+snap rename-group
+keys End Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace
+keys "Renamed group"
+keys Enter
+wait-idle 1000
+paste "/group-recolour "
+keys Enter
+wait-text "Group colour" 15000
+snap recolour-group
+keys Down Enter
+wait-idle 750
+paste "/group-archive "
+keys Enter
+wait-idle 950
+snap archive-group
+paste "/group-archive "
+keys Enter
+wait-idle 950
+snap restore-group
+paste "/group-delete "
+keys Enter
+wait-text "Delete group · Renamed group" 15000
+snap delete-group
+keys Enter
+wait-text "Deleted group" 15000
+tick 250
+snap group-deleted

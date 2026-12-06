@@ -1,0 +1,26 @@
+{
+  "id": "traceerror-provider",
+  "iterations": [
+    {
+      "error":
+      {
+        "data":
+        {
+          "raw_data": "socket closed",
+          "received_type": "text"
+        },
+        "message": "The provider is not available.",
+        "provider_error_info":
+        {
+          "body": "Disconnected during the request.",
+          "explanation": "EXPLANATION: The provider connection closed.",
+          "facts": [["Provider","anthropic"],["Request","req_171"]],
+          "kind": "transport",
+          "next_step": "NEXT STEP: Retry or use another provider."
+        }
+      }
+    }],
+  "role": "assistant",
+  "text": "",
+  "width": 36
+}

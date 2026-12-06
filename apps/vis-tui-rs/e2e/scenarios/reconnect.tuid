@@ -1,0 +1,7 @@
+# Attach to a running turn. Its own stream closes before the next content block.
+wait-text "Scratch pad" 120000
+wait-text "Show the sample result" 30000
+release 1
+wait-text "The answer is four." 30000
+wait-idle 500
+snap after-resume

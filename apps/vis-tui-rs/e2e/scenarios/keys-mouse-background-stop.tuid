@@ -1,0 +1,22 @@
+# Stop the second task, then stop what remains.
+wait-text "Report review" 240000
+wait-text "The sample reports are ready for review."
+keys C-x b a
+wait-text "Read the records" 15000
+keys C-x b b
+wait-text "Background · 2" 15000
+mouse move 31 70
+sleep 500
+wait-text "Enter output  ·  Esc hide" 15000
+mouse click 33 109
+sleep 500
+mouse move 31 71
+sleep 500
+wait-text "stopping…" 15000
+snap background-stop-one
+mouse click 35 77
+wait-text "Stop 2 tasks" 15000
+keys Enter
+sleep 500
+wait-idle 500
+snap background-stop-all

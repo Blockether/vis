@@ -1,0 +1,27 @@
+# Fold the project, give keys to chat, and return focus by wheel on the rail.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x b w
+wait-text "Audit the sample" 15000
+wait-idle 500
+mouse click 4 15
+wait-idle 500
+snap sidebar-folded
+mouse click 4 15
+wait-text "Audit the sample" 15000
+mouse click 38 64
+wait-idle 500
+snap sidebar-chat-focus
+mouse wheel-down 4 15
+wait-idle 500
+snap sidebar-wheel
+# SGR right-button press and release on a saved session.
+send-hex 1b 5b 3c 32 3b 31 35 3b 38 4d 1b 5b 3c 32 3b 31 35 3b 38 6d
+wait-text "Sidebar menu" 15000
+wait-idle 500
+snap sidebar-row-menu
+mouse click 20 15
+wait-idle 500
+mouse click 38 64
+wait-idle 500
+snap sidebar-selected

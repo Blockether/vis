@@ -1,0 +1,15 @@
+# At wide width the header has a Help button. Limits is a plain label.
+wait-text "Scratch pad" 120000
+wait-idle 500
+snap chrome-initial
+mouse click 2 119
+wait-text "Keyboard shortcuts" 15000
+mouse move 34 1
+wait-idle 500
+snap chrome-help
+keys Esc
+wait-idle 500
+mouse click 40 6
+mouse move 34 1
+wait-idle 500
+snap chrome-limits

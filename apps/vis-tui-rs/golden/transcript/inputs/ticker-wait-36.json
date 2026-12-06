@@ -1,0 +1,22 @@
+{
+  "id": "ticker-wait",
+  "role": "assistant",
+  "ticker":
+  {
+    "now_ms": 1700000005500,
+    "received_ms": 1700000000000,
+    "turn_start_ms": 1700000000000,
+    "wire":
+    {
+      "awaiting_output": true,
+      "connection": "alive",
+      "deadline_action": "retry",
+      "deadline_in_ms": 215000,
+      "iteration": 1,
+      "model": "Claude",
+      "progress": "provider-wait",
+      "silent_ms": 25000
+    }
+  },
+  "width": 36
+}

@@ -1,0 +1,1 @@
+{"router":{"providers":[{"id":"test-provider","label":"Test provider","models":["model-alpha","model-beta"]}]},"answer":{"model":null},"keys":["b","e","t","a"],"finish":"enter","offset":24,"cursor":[38,12],"choice":{"provider":"test-provider","model":"model-beta"}}

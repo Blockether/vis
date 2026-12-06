@@ -1,0 +1,24 @@
+{
+  "block":
+  {
+    "rows": [
+      {
+        "label": "form",
+        "language": "clojure",
+        "text": "(= :success (:status result))"
+      },
+      {
+        "label": "expected",
+        "text": ":success",
+        "tone": "ok"
+      },
+      {
+        "label": "actual",
+        "text": "nil",
+        "tone": "error"
+      }],
+    "type": "compare"
+  },
+  "id": "rich-compare",
+  "width": 96
+}

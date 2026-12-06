@@ -1,0 +1,25 @@
+# Jump on the track and drag the thumb in an overflowing session browser.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x s s
+wait-text "Saved report 01" 15000
+wait-idle 500
+snap browser-track-rest
+mouse press 9 69
+wait-idle 500
+snap browser-track-press
+mouse drag 18 69
+wait-idle 750
+snap browser-track-drag
+mouse release 18 69
+wait-idle 750
+snap browser-track-release
+mouse drag 11 69
+wait-idle 500
+snap browser-track-unarmed
+mouse press 33 68
+wait-idle 500
+snap browser-track-jump
+mouse release 33 68
+wait-idle 500
+snap browser-track-jump-release

@@ -1,0 +1,55 @@
+# Sample the same animation phase in both clients and at both sizes.
+clock 1800000000000
+wait-text "The report board is ready." 240000
+wait-text "TEAM"
+keys C-x b a
+wait-text "Check the samples"
+wait-at 34 119 "┘"
+snap team-running-start-120
+resize 80 24
+wait-at 17 4 "Check the samples"
+wait-at 18 79 "┘"
+snap team-running-start-80
+resize 120 40
+wait-at 34 119 "┘"
+tick 2300
+wait-text "2s │ RUNNING"
+snap team-running-later-120
+resize 80 24
+wait-text "2s  RUNNING"
+wait-at 18 79 "┘"
+snap team-running-later-80
+resize 120 40
+wait-at 34 119 "┘"
+keys C-x b a
+wait-text "▸ TEAM"
+keys C-x b
+wait-text "side panel"
+keys p
+wait-gone "side panel"
+wait-at 1 61 "│ ▾ Sample progress"
+wait-text "⠸"
+wait-text "25%"
+wait-text "▸← Plan (next)"
+snap live-motion-first-120
+resize 80 24
+wait-at 5 33 "│ ▾ Sample progress"
+wait-at 24 3 "Limits"
+snap live-motion-first-80
+resize 120 40
+wait-at 1 61 "│ ▾ Sample progress"
+tick 400
+wait-text "⠧"
+wait-text "▹← Plan (next)"
+snap live-motion-next-120
+resize 80 24
+wait-at 5 33 "│ ▾ Sample progress"
+wait-at 24 3 "Limits"
+snap live-motion-next-80
+release 1
+wait-text "75%  ·  3/4 done"
+snap live-motion-progress-80
+resize 120 40
+wait-at 1 61 "│ ▾ Sample progress"
+wait-at 40 3 "Limits"
+snap live-motion-progress-120

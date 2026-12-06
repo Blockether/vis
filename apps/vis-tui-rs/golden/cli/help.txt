@@ -1,0 +1,24 @@
+vis-agent [--runtime ID] tui [--gateway HOST[:PORT]] [--gateway-token TOKEN] [--session-id ID | --resume | --continue | --check-audio] [--no-global] [--no-project] [--vanilla] [--extensions LIST] [--debug]
+
+The Vis terminal application. It talks to a Vis gateway over HTTP and SSE;
+vis-agent tui automatically manages a local gateway unless --gateway is supplied.
+
+  --gateway HOST[:PORT]  gateway address (env VIS_GATEWAY_URL)
+  --gateway-token TOKEN  gateway token (env VIS_GATEWAY_TOKEN)
+                        no gateway/token supplied: use ~/.vis/gateway.token
+  --runtime ID           select the runtime for new sessions
+  --session-id ID        open one existing session
+  --resume, -r           pick a session to resume
+  --continue, -c         reopen the most recent session
+  --check-audio          check audio devices and recorder paths without opening a microphone
+  --no-global            new sessions skip ~/.vis config, extensions, AGENTS.md and skills
+  --no-project           new sessions skip the project config, extensions, AGENTS.md and skills
+  --vanilla              both --no-global and --no-project; providers and sign-in stay
+  --extensions LIST      new sessions use only these extensions (gh,clj), all but these
+                        (-spel,-uplink) or none (env VIS_EXTENSIONS; VIS_SOURCES=project|global|none)
+  --tools LIST           new sessions keep only these tools of their extensions (py.lint_code,py.repl_*)
+                        or turn these off (-py.repl_stop) (env VIS_TOOLS); with --session-id, --resume
+                        or --continue, also the first saved session that you open
+  --debug, --verbose, -v write debug signals to the log file under ~/.vis/logs
+  --version, -V          print the version
+  --help, -h             print this help

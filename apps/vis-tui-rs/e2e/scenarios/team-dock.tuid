@@ -1,0 +1,42 @@
+# Review the team and its background work without sending a turn.
+wait-text "Report review" 240000
+snap team-folded-120 13 3 "The sample reports are ready for review." 33 76 "details (C-x b a)" 39 84 "■ 2 background" 40 3 "Limits"
+resize 80 24
+snap team-folded-80 10 3 "The sample reports are ready for review." 17 36 "details (C-x b a)" 23 44 "■ 2 background" 24 3 "Limits"
+resize 120 40
+wait-at 33 76 "details (C-x b a)"
+keys C-x b a
+snap team-open-120 13 3 "The sample reports are ready for review." 33 16 "Find the missing fi…" 34 119 "┘" 40 3 "Limits"
+resize 80 24
+snap team-open-80 6 3 "The sample reports are ready for review." 17 4 "+3 more" 18 79 "┘" 24 3 "Limits"
+resize 120 40
+# Wait for the wide footer before the modal saves its background.
+wait-at 33 16 "Find the missing fi…"
+wait-at 40 3 "Limits"
+keys C-x b b
+snap team-background-120 13 3 "The sample reports are ready for review." 28 4 "▾ TEAM" 37 84 "Enter output" 38 119 "┘" 40 3 "Limits"
+resize 80 24
+snap team-background-80 2 70 "#a43e2fd6" 6 3 "The sample reports are ready for review." 17 4 "+3 m" 21 44 "Enter output" 22 79 "┘" 23 73 "No git" 24 3 "Limits"
+resize 120 40
+# Wait for the wide footer and popover before asking for confirmation.
+wait-at 40 3 "Limits"
+wait-at 38 119 "┘"
+keys C-x b s
+snap team-stop-all-120 13 3 "The sample reports are ready for review." 28 4 "▾ TEAM" 35 77 "Stop 2 tasks?" 37 74 "Enter yes" 38 119 "┘" 40 3 "Limits"
+resize 80 24
+snap team-stop-all-80 2 70 "#a43e2fd6" 6 3 "The sample reports are ready for review." 17 4 "+3 m" 19 37 "Stop 2 tasks?" 21 34 "Enter yes" 22 79 "┘" 23 73 "No git" 24 3 "Limits"
+resize 120 40
+wait-at 35 77 "Stop 2 tasks?"
+wait-at 39 113 "No git"
+keys Esc
+wait-text "Enter output  ·  Esc hide"
+keys C-x b b
+wait-gone "Background · 2"
+keys C-x t 1
+snap team-child-120 13 3 "The record list has three rows." 36 76 "details (C-x b a)" 40 3 "Limits"
+resize 80 24
+snap team-child-80 13 3 "The record list has three rows." 20 36 "details (C-x b a)" 24 3 "Limits"
+resize 120 40
+wait-at 36 76 "details (C-x b a)"
+keys C-x t b
+wait-text "Report review"

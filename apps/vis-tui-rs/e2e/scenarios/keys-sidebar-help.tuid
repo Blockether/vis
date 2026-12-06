@@ -1,0 +1,25 @@
+# The sidebar menu has the same commands on the project and session rows.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x b w
+wait-text "Sample project" 15000
+wait-idle 500
+keys Home ?
+wait-text "Sidebar menu" 15000
+wait-idle 500
+snap help-project
+keys End
+wait-text "PgUp PgDn" 15000
+wait-idle 500
+snap help-end
+keys ?
+wait-idle 500
+snap help-closed
+keys End C-h
+wait-text "Sidebar menu" 15000
+wait-idle 500
+snap help-session
+keys G
+wait-text "New group" 15000
+wait-idle 500
+snap help-command

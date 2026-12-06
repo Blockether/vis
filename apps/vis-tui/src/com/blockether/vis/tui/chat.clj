@@ -9,6 +9,7 @@
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as vis]
+            [com.blockether.vis.tui.clock :as clock]
             [com.blockether.vis.tui.content :as content]
             [com.blockether.vis.tui.composer-attachment-rail :as attachment-rail]
             [com.blockether.vis.tui.composer-attachments :as composer-attachments]
@@ -422,7 +423,7 @@
 
 (defn user-message
   "Create a canonical user message."
-  ([text] (user-message text (java.util.Date.)))
+  ([text] (user-message text (java.util.Date. (clock/now-ms))))
   ([text timestamp]
    (let [markdown (or text "")]
      {:role :user
@@ -583,7 +584,7 @@
 
 (defn assistant-message
   "Create a canonical assistant message from typed content blocks."
-  ([blocks] (assistant-message blocks (java.util.Date.)))
+  ([blocks] (assistant-message blocks (java.util.Date. (clock/now-ms))))
   ([blocks timestamp]
    (let [blocks (vec (or blocks []))]
      {:role :assistant :content blocks :text (content->markdown blocks) :timestamp timestamp})))
@@ -1251,7 +1252,7 @@
 (def ^:dynamic ^:private *stream-blocks* nil)
 (def ^:dynamic ^:private *received-at* nil)
 
-(defn- received-at [] (or *received-at* (System/currentTimeMillis)))
+(defn- received-at [] (or *received-at* (clock/now-ms)))
 
 (defn- apply-block-delta
   "The block `span` after one delta. An offset in the span, including either
@@ -1979,7 +1980,7 @@
                     :running-created-at (get soul "running_created_at")
                     :running-started-at (when (nat-int? started)
                                           (if (nat-int? now)
-                                            (- (System/currentTimeMillis) (max 0 (- (long now) (long started))))
+                                            (- (clock/now-ms) (max 0 (- (long now) (long started))))
                                             started))
                     :queue-paused (some-> (or (get resume "queue_paused") (get soul "queue_paused"))
                                           wire/->engine)

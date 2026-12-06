@@ -1,0 +1,27 @@
+clock 1796534239000
+# Import the saved file into the project of the row without a place picker.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x b w
+wait-text "Audit the sample" 15000
+keys End e
+wait-text "Export session as…" 15000
+wait-idle 500
+snap export-format
+keys a
+wait-text "Exported as ATIF (.json)" 15000
+tick 500
+snap exported-atif
+tick 10500
+keys i
+wait-text "Session file" 15000
+wait-idle 400
+snap import-field
+paste "~/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
+keys Enter
+wait-text "Imported session" 15000
+wait-text "In the sessions of the project" 15000
+wait-text "Sample result" 15000
+wait-text "#ecb19d8c" 15000
+tick 1500
+snap imported-session

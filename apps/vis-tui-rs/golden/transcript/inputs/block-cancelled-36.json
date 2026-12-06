@@ -1,0 +1,25 @@
+{
+  "id": "block-cancelled",
+  "iterations": [
+    {
+      "code": "(git/status)\n(git/add \".\")",
+      "forms": [
+        {
+          "code": "(git/status)\n(git/add \".\")",
+          "duration_ms": 100,
+          "error": null,
+          "is_success": true,
+          "position": 0,
+          "scope": "t4/i1/f1",
+          "src": "(git/status)\n(git/add \".\")",
+          "stdout": "STATUS  3 files",
+          "tag": "observation"
+        }],
+      "position": 0,
+      "status": "cancelled"
+    }],
+  "open": true,
+  "role": "assistant",
+  "text": "",
+  "width": 36
+}

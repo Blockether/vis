@@ -1,0 +1,44 @@
+{
+  "live_view":
+  {
+    "cols": 80,
+    "content_top": 1,
+    "now_ms": 12000,
+    "panes": [
+      {
+        "disclosures":
+        {},
+        "expanded": [],
+        "fresh":
+        {
+          "items":
+          {},
+          "nodes": []
+        },
+        "is_following": true,
+        "offset": 0,
+        "total": 0,
+        "view":
+        {
+          "created_at": 0,
+          "description": "Blockether/vis \u00b7 32062760734",
+          "id": "view-1",
+          "nodes": [
+            {
+              "done": 15,
+              "id": "done",
+              "label": "Finished",
+              "total": 18,
+              "type": "progress"
+            }],
+          "seq": 0,
+          "title": "CI \u00b7 fix(loop): move the session pick"
+        },
+        "visible": 0,
+        "widths":
+        {}
+      }],
+    "prompt_h": 3,
+    "rows": 20
+  }
+}

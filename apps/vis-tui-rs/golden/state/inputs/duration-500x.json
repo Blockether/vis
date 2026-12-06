@@ -1,0 +1,1 @@
+{"events":[{"code":"operation_0()","duration_ms":500,"type":"block.output","iteration":1,"form_index":0},{"code":"operation_1()","type":"block.output","iteration":1,"form_index":1}],"row":{"id":"it-durations","position":1,"forms":[{"code":"operation_0()","duration_ms":500},{"code":"operation_1()"}]}}
