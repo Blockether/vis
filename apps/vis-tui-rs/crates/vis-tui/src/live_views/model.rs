@@ -231,10 +231,26 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
             }
         }
         "set-value" => {
-            if op["value"].is_null() {
+            let value = &op["value"];
+            if value.is_null() {
                 remove_key(node, "value");
+            } else if kind == "select"
+                && flag(&node["is_multiple"])
+                && let Some(picked) = value.as_array()
+            {
+                let ordered: Vec<_> = items(&node["options"])
+                    .iter()
+                    .map(|option| &option["value"])
+                    .filter(|option| picked.contains(option))
+                    .cloned()
+                    .collect();
+                node["value"] = if ordered.len() == picked.len() {
+                    ordered.into()
+                } else {
+                    value.clone()
+                };
             } else {
-                node["value"] = op["value"].clone();
+                node["value"] = value.clone();
             }
         }
         "append" => append(node, op),
