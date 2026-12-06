@@ -23,6 +23,7 @@ pub(super) const fn ink(base: Style, fg: &'static str) -> Style {
 #[derive(Clone, Debug)]
 pub(super) struct Row {
     pub fill: Option<(usize, usize, Style)>,
+    pub source_width: Option<std::num::NonZeroU16>,
     pub runs: Vec<(usize, StyledRun)>,
     pub hits: Vec<(usize, usize, Target)>,
     pub component: Option<(usize, super::rich::ComponentRow)>,
@@ -33,6 +34,7 @@ impl Row {
     pub fn new() -> Self {
         Self {
             fill: None,
+            source_width: None,
             runs: Vec::new(),
             hits: Vec::new(),
             component: None,

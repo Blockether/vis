@@ -437,6 +437,14 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             if repaint {
                 log.note("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, now)?;
+                if let Some(session) = app.active_session()
+                    && let Some(state) = runtime.transcript.get_mut(&session.id)
+                    && let Some(picture) = state.next_visible_picture(session)
+                {
+                    let _ = requests.send(network::Request::Feature(
+                        network::Feature::LoadSavedPicture(picture), reply_out.clone(),
+                    )).await;
+                }
                 if now != painted_ms {
                     painted_ms = now;
                     clock::painted(now)?;

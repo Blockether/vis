@@ -54,6 +54,7 @@ pub enum Feature {
         sid: String,
         row: media::artifact_inspector::Row,
     },
+    LoadSavedPicture(media::saved_picture::Request),
     OpenSessionImage(std::path::PathBuf),
     OpenSavedImage {
         source: vis_tui_wire::Attachment,
@@ -135,6 +136,11 @@ pub enum FeatureReply {
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
     AttachmentIndex(String, Result<Vec<Value>, String>),
+    SavedPicture {
+        sid: String,
+        id: String,
+        picture: Option<media::saved_picture::Picture>,
+    },
     FilePicker {
         sid: String,
         result: Option<crate::shell::attachment_keys::FilePicker>,
@@ -242,6 +248,12 @@ impl Feature {
                     Err(_) => Err("Cannot read the artifact.".into()),
                 };
                 FeatureReply::Written(result)
+            }
+            Self::LoadSavedPicture(request) => {
+                let sid = request.session.clone();
+                let id = request.id.clone();
+                let picture = media::saved_picture::load(client, request).await;
+                FeatureReply::SavedPicture { sid, id, picture }
             }
             Self::OpenSessionImage(path) => {
                 FeatureReply::Written(crate::shell::attachment_keys::open_picture(path).await)

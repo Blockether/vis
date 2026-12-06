@@ -56,7 +56,7 @@ if [ "$VIS_TEST_SCENE" = local ]; then
   [ "$1" = "$VIS_TEST_PICTURE" ]
 fi
 cmp "$VIS_TEST_EXPECTED" "$1"
-printf '%s\n' "$1" >"$VIS_TEST_OPENED"
+printf '%s\n' "$1" >>"$VIS_TEST_OPENED"
 OPEN
 chmod +x "$out/bin/open"
 for cmd in xdg-open wslview gio kde-open5 gnome-open explorer.exe; do
@@ -74,12 +74,11 @@ for theme in dark light; do
     mkdir -p "$TUIDIFF_GATE_DIR"
     export VIS_TEST_OPENED="$out/$client-$theme.opened"
     "./e2e/$client.sh" session "$theme" "$out/$client-$theme"
-    test -s "$VIS_TEST_OPENED"
+    if [ "$scene" = local ]; then
+      test "$(wc -l <"$VIS_TEST_OPENED")" -eq 1
+    else
+      test "$(wc -l <"$VIS_TEST_OPENED")" -eq 2
+    fi
   done
-  if [ "$scene" = local ]; then
     "$tuidiff" compare "$out/reference-$theme" "$out/candidate-$theme"
-  else
-    # The saved user picture has a separate transcript rendering gap.
-    printf '%s: both openers received the saved PNG bytes\n' "$theme"
-  fi
 done

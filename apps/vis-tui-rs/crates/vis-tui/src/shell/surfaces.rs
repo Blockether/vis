@@ -601,6 +601,13 @@ impl Runtime {
             FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
             FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
             FeatureReply::AttachmentIndex(sid, result) => self.show_inspector(app, &sid, result),
+            FeatureReply::SavedPicture { sid, id, picture } => Input {
+                repaint: self
+                    .transcript
+                    .get_mut(&sid)
+                    .is_some_and(|state| state.save_picture(id, picture)),
+                ..Input::default()
+            },
             FeatureReply::FilePicker { sid, result } => self.show_file_picker(app, &sid, result),
             FeatureReply::FilesAttached { sid, result } => {
                 self.files_attached(app, &sid, result, now)

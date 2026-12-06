@@ -269,7 +269,7 @@ impl Runtime {
             Err(_) => (Vec::new(), Some("Artifact index unavailable".into())),
         };
         produced.retain(|row| row["media_type"] != "application/vnd.vis.mcp-app+json");
-        let sent = session_pictures(session, true);
+        let sent = session_pictures(session, self.transcript.get(sid), true);
         media::update(
             &mut self.media,
             MediaMsg::ShowInspector {
@@ -355,7 +355,9 @@ impl Runtime {
     }
 
     pub(super) fn image_key(&mut self, session: Option<&SessionState>, verb: &str) -> Input {
-        let newest = session.and_then(|session| session_pictures(session, false).pop());
+        let newest = session.and_then(|session| {
+            session_pictures(session, self.transcript.get(&session.id), false).pop()
+        });
         if let Some(image) = newest {
             if verb == "open-newest-image" {
                 return Input {
@@ -410,35 +412,7 @@ pub(crate) async fn open_saved_picture(
     source: vis_tui_wire::Attachment,
     filename: &str,
 ) -> Result<Value, String> {
-    let vis_tui_wire::Attachment::Turn { id, .. } = &source else {
-        return Err("Picture file is unavailable.".into());
-    };
-    if id.is_empty()
-        || id.len() > 128
-        || !id
-            .bytes()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
-    {
-        return Err("Picture file is unavailable.".into());
-    }
-    let name = filename
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|s| !matches!(*s, "" | "." | "..") && !s.contains(':'))
-        .unwrap_or("picture");
-    let path = vis_tui_wire::target::vis_home()
-        .join("cache/tui-attachments")
-        .join(id)
-        .join(name);
-    if !path.is_file()
-        && media::download(client, &source, path.clone(), Some(32 * 1024 * 1024))
-            .await
-            .is_err()
-        && !path.is_file()
-    {
-        return Err("Could not download the picture.".into());
-    }
-    open_picture(path).await
+    open_picture(media::saved_picture::file(client, source, filename).await?).await
 }
 
 fn picture_request(image: &Value) -> Option<Feature> {
@@ -473,7 +447,11 @@ fn saved_picture(session: &str, turn: &str, row: &Value) -> Option<Value> {
     )
 }
 
-fn session_pictures(session: &SessionState, sent_only: bool) -> Vec<Value> {
+fn session_pictures(
+    session: &SessionState,
+    transcript: Option<&crate::transcript::TranscriptState>,
+    sent_only: bool,
+) -> Vec<Value> {
     let mut paths = HashSet::new();
     let mut saved = HashSet::new();
     let mut pictures = Vec::new();
@@ -487,10 +465,28 @@ fn session_pictures(session: &SessionState, sent_only: bool) -> Vec<Value> {
             .collect::<Vec<_>>();
         if let Some(turn_id) = &turn.id {
             for row in &turn.attachments {
-                if let Some(image) = saved_picture(&session.id, turn_id, row)
+                if let Some(mut image) = saved_picture(&session.id, turn_id, row)
                     && !local.iter().any(|local| local["name"] == image["name"])
                     && saved.insert(image["id"].clone())
                 {
+                    if let Some(picture) = image["id"]
+                        .as_str()
+                        .and_then(|id| transcript?.saved_picture(id))
+                    {
+                        let geometry = picture.geometry();
+                        let size = media::attachments::format_bytes(picture.bytes);
+                        let kind = picture
+                            .mime
+                            .trim_start_matches("image/")
+                            .to_ascii_uppercase();
+                        let label = if geometry.is_empty() {
+                            format!("{kind} · {size}")
+                        } else {
+                            format!("{kind} · {geometry} · {size}")
+                        };
+                        image["label"] = json!(label);
+                        image["path"] = json!(picture.path);
+                    }
                     pictures.push(image);
                 }
             }

@@ -15,6 +15,8 @@ mod scroll;
 mod selection;
 mod status;
 
+use crate::media::saved_picture;
+
 pub use find::{Find, render_bar, render_latest};
 pub use scroll::Scroll;
 
@@ -299,6 +301,8 @@ pub struct TranscriptState {
     lines: Document,
     session: Option<(String, u64)>,
     pages: activity_pages::ActivityWindows,
+    saved_pictures: BTreeMap<String, Option<saved_picture::Picture>>,
+    picture_pending: Option<String>,
     pub time_offset: Option<time::UtcOffset>,
     pub show_thinking: bool,
     reading_older: bool,
@@ -318,6 +322,51 @@ impl TranscriptState {
     pub fn messages(&self) -> &[Bubble] {
         &self.messages
     }
+    pub fn next_visible_picture(
+        &mut self,
+        session: &SessionState,
+    ) -> Option<saved_picture::Request> {
+        if self.rows == 0 || self.picture_pending.is_some() {
+            return None;
+        }
+        let top = self.scroll.displayed(self.bottom());
+        let (first, _) = self.lines.bubble_at(top)?;
+        let (last, _) = self.lines.bubble_at(top + self.rows - 1)?;
+        let mut requests = self
+            .messages
+            .get(first..=last)?
+            .iter()
+            .rev()
+            .filter_map(|bubble| {
+                let id = bubble.id.strip_suffix(":user")?;
+                session
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id.as_deref() == Some(id))
+                    .map(|turn| (id, &turn.attachments))
+            })
+            .flat_map(|(id, rows)| {
+                rows.iter()
+                    .filter_map(move |row| saved_picture::Request::from_row(&session.id, id, row))
+            });
+        let request = requests.find(|request| !self.saved_pictures.contains_key(&request.id))?;
+        self.picture_pending = Some(request.id.clone());
+        Some(request)
+    }
+
+    pub fn save_picture(&mut self, id: String, picture: Option<saved_picture::Picture>) -> bool {
+        if self.picture_pending.as_deref() != Some(&id) {
+            return false;
+        }
+        self.picture_pending = None;
+        self.saved_pictures.insert(id, picture);
+        true
+    }
+
+    pub(crate) fn saved_picture(&self, id: &str) -> Option<&saved_picture::Picture> {
+        self.saved_pictures.get(id)?.as_ref()
+    }
+
     pub fn line_count(&self) -> usize {
         self.lines.len()
     }
@@ -412,6 +461,7 @@ impl TranscriptState {
             session,
             self.time_offset.unwrap_or(time::UtcOffset::UTC),
             self.show_thinking,
+            &self.saved_pictures,
         );
         self.pages.overlay(&mut bubbles);
         let previous = self.messages.first().map(|b| b.id.as_str());
