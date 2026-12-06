@@ -237,12 +237,13 @@ fn card(out: &mut Vec<Row>, images: &[Image<'_>], x: usize, w: usize, room: usiz
             let room = (x + w - 2).saturating_sub(at);
             for index in 0..if image.size.is_some() { height } else { 4 } {
                 let mut row = frame(x, w, ('│', '│'), false);
-                // The card background fill uses the preceding row's text ink.
+                // The fill uses the last foreground color of the preceding row.
                 let fill = match index {
-                    1 if source.is_some() => LABEL,
-                    4 if !image.path.is_empty() && room >= width(OPEN) => LABEL,
-                    1 | 2 => MUTED,
-                    _ => BORDER,
+                    0 if i == 0 => BORDER,
+                    1 => LABEL,
+                    2 => MUTED,
+                    4 if !image.path.is_empty() && room >= width(OPEN) => ink(CODE, "button-fg"),
+                    _ => RULE,
                 };
                 row.fill = Some((x, w, fill));
                 row.push(joint, "│", RULE);
@@ -299,6 +300,7 @@ fn card(out: &mut Vec<Row>, images: &[Image<'_>], x: usize, w: usize, room: usiz
         rule.push(joint, "┴", RULE);
         out.push(rule);
         let mut hint = frame(x, w, ('│', '│'), false);
+        hint.fill = Some((x, w, RULE));
         hint.push(
             x + 2,
             ellipsize(

@@ -52,33 +52,38 @@ unset TMUX KITTY_WINDOW_ID GHOSTTY_RESOURCES_DIR WEZTERM_PANE WARP_SESSION_ID \
   TERM_PROGRAM TERM_PROGRAM_VERSION TUIDIFF_TERM TUIDIFF_CELL_PIXELS
 
 check() {
-  local name=$1 protocol=$2
-  shift 2
-  local -a start=(session dark)
+  local theme=$1 name=$2 protocol=$3
+  shift 3
+  local path="$out/$theme/$name"
   local -a flags=("" --session-id 0d3140a1-36fd-4e2f-a014-d0264ca9e0aa)
-  env "$@" e2e/reference.sh "${start[@]}" "$out/$name/reference" "${flags[@]}"
-  env "$@" e2e/candidate.sh "${start[@]}" "$out/$name/candidate" "${flags[@]}"
-  "$tuidiff" compare "$out/$name/reference" "$out/$name/candidate"
-  python3 - "$out/$name" "$protocol" <<'PYTHON'
+  env "$@" e2e/reference.sh session "$theme" "$path/reference" "${flags[@]}"
+  env "$@" e2e/candidate.sh session "$theme" "$path/candidate" "${flags[@]}"
+  "$tuidiff" compare "$path/reference" "$path/candidate"
+  python3 - "$path" "$protocol" "$theme" <<'PYTHON'
 from pathlib import Path
 import base64
+import json
 import re
 import struct
 import sys
 
 path = Path(sys.argv[1])
-protocol = sys.argv[2]
+protocol, theme = sys.argv[2:]
+probe = f"{theme}/{path.name}"
+palette = json.loads(Path(f"golden/theme/blockether-{theme}.json").read_text())["palette"]
+card_bg = b";".join(str(n).encode() for n in bytes.fromhex(palette["code-block-bg"][1:]))
+background = rb"\x1b\[(?:[0-9]+;)*48;2;" + card_bg + rb"(?:;[0-9]+)*m"
 # Include each native command in full, and the cursor address immediately before it.
 pattern = rb"(?:\x1b\[\d+;\d+H)?(?:\x1b_G.*?\x1b\\|\x1b\]1337;File=.*?(?:\x07|\x1b\\)|\x1bP[0-9;]*q.*?\x1b\\)"
 captures = [(path / side / "terminal.raw").read_bytes() for side in ("reference", "candidate")]
 expected, actual = [re.findall(pattern, capture, re.S) for capture in captures]
-assert expected == actual, (path.name, list(map(len, expected)), list(map(len, actual)))
+assert expected == actual, (probe, list(map(len, expected)), list(map(len, actual)))
 # Compare the cursor save and restore, and the grouping of native commands as well.
 def graphics_frames(capture):
     return [frame for frame in re.findall(rb"\x1b7.*?\x1b8", capture, re.S)
             if re.search(pattern, frame, re.S)]
 
-assert graphics_frames(captures[0]) == graphics_frames(captures[1]), path.name
+assert graphics_frames(captures[0]) == graphics_frames(captures[1]), probe
 raw = b"".join(actual)
 if protocol == "kitty":
     assert raw.count(b"\x1b_Ga=t,") == 2 and raw.count(b"\x1b_Ga=p,") == 2
@@ -91,29 +96,32 @@ elif protocol == "iterm2":
 else:
     assert protocol == "none" and raw == b""
 for capture in captures:
+    assert re.search(background, capture), (probe, palette["code-block-bg"])
     assert capture.count(b"\x1b[16t\x1b[14t\x1b[18t") == (0 if protocol == "none" else 1)
 (path / "graphics.raw").write_bytes(raw)
-print(f"{path.name}: {len(actual)} native commands, {len(raw)} raw bytes match")
+print(f"{probe}: {len(actual)} native commands, {len(raw)} raw bytes match")
 PYTHON
 }
 
 if (($# == 0)); then
   set -- kitty iterm2 iterm2-kitty sixel-term tmux cell-pixels
 fi
-for name in "$@"; do
+for theme in dark light; do
+  for name in "$@"; do
     case "$name" in
-      kitty) check kitty kitty TERM_PROGRAM=kitty ;;
-      iterm2) check iterm2 iterm2 TERM_PROGRAM=iTerm.app TERM_PROGRAM_VERSION=3.5.0 ;;
-      iterm2-kitty) check iterm2-kitty kitty TERM_PROGRAM=iTerm.app TERM_PROGRAM_VERSION=3.6.0 ;;
-      sixel-term) check sixel-term none TUIDIFF_TERM=xterm-sixel ;;
-      tmux) check tmux none TERM_PROGRAM=kitty TMUX=fixture ;;
-      cell-pixels) check cell-pixels kitty TERM_PROGRAM=kitty TUIDIFF_CELL_PIXELS=12x15 ;;
+      kitty) check "$theme" "$name" kitty TERM_PROGRAM=kitty ;;
+      iterm2) check "$theme" "$name" iterm2 TERM_PROGRAM=iTerm.app TERM_PROGRAM_VERSION=3.5.0 ;;
+      iterm2-kitty) check "$theme" "$name" kitty TERM_PROGRAM=iTerm.app TERM_PROGRAM_VERSION=3.6.0 ;;
+      sixel-term) check "$theme" "$name" none TUIDIFF_TERM=xterm-sixel ;;
+      tmux) check "$theme" "$name" none TERM_PROGRAM=kitty TMUX=fixture ;;
+      cell-pixels) check "$theme" "$name" kitty TERM_PROGRAM=kitty TUIDIFF_CELL_PIXELS=12x15 ;;
       *) printf 'Unknown probe: %s\n' "$name" >&2; exit 2 ;;
     esac
-done
-if [[ -f "$out/kitty/graphics.raw" && -f "$out/cell-pixels/graphics.raw" ]]; then
-  if cmp -s "$out/kitty/graphics.raw" "$out/cell-pixels/graphics.raw"; then
-    printf 'The reported cell size did not change the prepared PNG.\n' >&2
+  done
+  kitty="$out/$theme/kitty/graphics.raw"
+  cell_pixels="$out/$theme/cell-pixels/graphics.raw"
+  if [[ -f "$kitty" && -f "$cell_pixels" ]] && cmp -s "$kitty" "$cell_pixels"; then
+    printf '%s: The reported cell size did not change the prepared PNG.\n' "$theme" >&2
     exit 1
   fi
-fi
+done
