@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod sample;
+mod picker;
 mod playback;
 pub mod recorder;
 pub mod recordings;
@@ -13,6 +14,7 @@ mod tests;
 #[cfg(test)]
 mod wire_tests;
 
+pub use picker::{RECORDINGS_DIALOG, recording_modal, recording_selection};
 pub use runtime::VoiceRuntime;
 pub use state::{
     Level, RecordingPicker, Status, VoiceEffect, VoiceMsg, VoiceOwner, VoiceState, update,

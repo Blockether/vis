@@ -6,7 +6,7 @@ use vis_tui::state;
 mod terminal;
 mod transcript;
 mod view;
-pub mod voice;
+use vis_tui::voice;
 
 use anyhow::Result;
 use cli::{Command, Options};

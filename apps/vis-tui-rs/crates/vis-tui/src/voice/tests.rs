@@ -399,3 +399,71 @@ fn extracts_the_same_speakable_paragraphs_as_reference() {
         assert_eq!(super::speech_text(markdown), expected, "{markdown:?}");
     }
 }
+
+#[test]
+fn recording_picker_grids_match_reference_for_every_theme_and_width() {
+    use crate::dialogs::{self, DialogsMsg, DialogsState, Key};
+    use ratatui::layout::Rect;
+    let root = golden_root();
+    let mut matched = 0;
+    for theme in Theme::all() {
+        for (cols, rows) in [(24, 10), (92, 20)] {
+            for selected in 0..=1 {
+                let path = root
+                    .join(&theme.name)
+                    .join(format!("picker-{selected}-{cols}.json"));
+                let grid: Grid = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                let input: Value = serde_json::from_slice(
+                    &fs::read(root.join("../..").join(&grid.source.input)).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(input["selected"], selected);
+                let cache = tempfile::tempdir().unwrap();
+                let entries = recordings::session_recordings(
+                    input["turns"].as_array().unwrap(),
+                    &RecordingCache::new(cache.path().into()),
+                );
+                let mut voice = VoiceState::default();
+                let binding = "C-x a p";
+                update(
+                    &mut voice,
+                    VoiceMsg::PlayRecordings {
+                        session_id: "s1".into(),
+                        oldest_first: entries,
+                        binding: binding.into(),
+                    },
+                );
+                let mut dialogs = DialogsState::default();
+                dialogs::update(
+                    &mut dialogs,
+                    DialogsMsg::Resize(Rect::new(0, 0, cols, rows)),
+                );
+                dialogs::update(
+                    &mut dialogs,
+                    DialogsMsg::Open(recording_modal(voice.picker().unwrap())),
+                );
+                for _ in 0..selected {
+                    dialogs::update(&mut dialogs, DialogsMsg::Key(Key::Down));
+                }
+                let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+                terminal
+                    .draw(|frame| {
+                        dialogs::render(frame.area(), frame.buffer_mut(), &dialogs, theme);
+                    })
+                    .unwrap();
+                assert_grid(terminal.backend().buffer(), path);
+                let effects = dialogs::update(&mut dialogs, DialogsMsg::Key(Key::Enter));
+                assert_eq!(effects.len(), 1);
+                let message = recording_selection(&effects[0], binding).unwrap();
+                let effects = update(&mut voice, message);
+                assert!(
+                    matches!(effects.as_slice(), [VoiceEffect::Play { entry, .. }]
+                    if entry.filename == if selected == 0 { "answer.mp3" } else { "memo.m4a" })
+                );
+                matched += 1;
+            }
+        }
+    }
+    assert_eq!(matched, 40);
+    eprintln!("{matched}/{matched} recording picker grids matched");
+}
