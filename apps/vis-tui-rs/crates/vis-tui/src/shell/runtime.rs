@@ -71,6 +71,9 @@ pub struct Runtime {
     pub cell_size: crate::media::terminal_image::Pixels,
     pub native_images: bool,
     pub show_details: bool,
+    pub(super) automation: super::automations::State,
+    pub(super) now_ms: u64,
+    pub(super) fold_labels: Option<Vec<(char, super::hit::Disclosure, Action)>>,
     pub zen: bool,
 }
 
@@ -114,12 +117,35 @@ fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
 }
 
 impl Runtime {
+    pub(super) fn command_notice(
+        &mut self,
+        text: String,
+        level: crate::agent_team::notifications::Level,
+    ) -> Input {
+        let now = self.now_ms;
+        self.team.notifications.push(
+            crate::agent_team::notifications::Notice {
+                id: format!("command:{now}"),
+                text,
+                level,
+                ttl_ms: Some(level.ttl()),
+                ..crate::agent_team::notifications::Notice::default()
+            },
+            now as i64,
+        );
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
     pub fn set_launch(&mut self, launch: crate::cli::Launch) {
         self.launch = launch;
     }
 
     pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
         self.navigator.now_ms = now as i64;
+        self.now_ms = now;
         self.prompt.sync(app);
         self.sync_navigator(app, now);
         let mut messages = Vec::new();
@@ -167,6 +193,7 @@ impl Runtime {
         // Help is a screen toggle, so it clears the alias as soon as it opens.
         if self.dialogs.top().is_none_or(|modal| modal.id == "help")
             && !self.palette.waiting()
+            && !self.automation.waiting()
             && let Some(id) = self.local_command_session.take()
         {
             self.prompt.clear_local_command(&id);
@@ -261,8 +288,9 @@ impl Runtime {
         let picker = super::palette::build(
             self.prompt.editor.keymap(),
             session.is_some_and(|s| !s.turns.is_empty()),
-            session.is_some(),
+            session.is_some_and(|s| s.subagents_enabled),
             session.is_some_and(|s| model::breadcrumb(&s.id, &self.agents).is_some()),
+            session.is_some_and(crate::state::SessionState::thinking_summary_available),
         );
         dialogs::update(
             &mut self.dialogs,
@@ -784,6 +812,7 @@ impl Runtime {
             }
             "show-sessions" => return self.open_browser(app),
             "session-apps" => return self.pick_global_app(app, self.global_app.now_ms),
+            "automations" => return self.open_automations(),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
                 let msg = if self.navigator.open {
@@ -815,13 +844,24 @@ impl Runtime {
                     _ => None,
                 };
                 if scoped.is_none() && verb.ends_with("-settings") && verb != "open-settings" {
-                    return Input::default();
+                    let scope = verb.trim_end_matches("-settings");
+                    return self.command_notice(
+                        format!("This session has no {scope}"),
+                        crate::agent_team::notifications::Level::Warn,
+                    );
                 }
                 return self.open_settings(SettingsMsg::Open {
                     target: scoped.map_or_else(Target::default, |(id, scope)| Target {
                         id: id.into(),
                         scope: scope.into(),
-                        label: String::new(),
+                        label: if scope == "session" {
+                            app.opened
+                                .as_ref()
+                                .and_then(|row| row.title.clone())
+                                .unwrap_or_default()
+                        } else {
+                            id.into()
+                        },
                     }),
                     session: sid.map(str::to_owned),
                     focus: match verb {
@@ -869,6 +909,19 @@ impl Runtime {
             "scroll-to-top" => Some(TranscriptMsg::Top),
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
+            "toggle-thinking-summary" => {
+                if let Some(id) = sid {
+                    input.messages.push(Message::Session {
+                        id: id.into(),
+                        action: SessionMsg::ToggleThinkingSummary,
+                    });
+                }
+                None
+            }
+            "toggle-detail-labels" => {
+                self.fold_labels = Some(super::fold_labels::freeze(&host.frame.hits));
+                None
+            }
             "toggle-all-details" => {
                 self.show_details = !self.show_details;
                 Some(TranscriptMsg::SetAll(self.show_details))
@@ -891,7 +944,13 @@ impl Runtime {
                     .map(|b| b.parent_id);
                 None
             }
-            "toggle-agent-dock" | "toggle-agent-timeline" | "agent-team" => {
+            "agent-team" => {
+                return self.open_agent_team(
+                    app,
+                    host.frame.layout.area(super::layout::Slot::Overlay).width,
+                );
+            }
+            "toggle-agent-dock" | "toggle-agent-timeline" => {
                 if let Some(sid) = sid {
                     let msg = if verb == "toggle-agent-dock" {
                         AgentTeamMsg::ToggleDock { sid }

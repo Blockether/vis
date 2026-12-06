@@ -142,6 +142,7 @@ impl Prompt {
         self.editor.commands = super::palette::slash_aliases(
             self.editor.keymap(),
             session.is_some_and(|s| !s.turns.is_empty()),
+            session.is_some_and(crate::state::SessionState::thinking_summary_available),
         );
         self.local_commands = self.editor.commands.len();
         if let Some(commands) = session.and_then(|s| s.slashes["commands"].as_array()) {
@@ -454,6 +455,45 @@ mod tests {
             Message::Session { action: SessionMsg::SetDraft(draft), .. },
             Message::Session { action: SessionMsg::Submit { .. }, .. }
         ] if draft.text == "/workspace list "));
+    }
+
+    #[test]
+    fn commands_without_local_intent_keep_the_text_for_gateway_submission() {
+        for text in [
+            "/workspace ",
+            "/workspace list",
+            "/workspace new",
+            "/goal ",
+            "/goal sample",
+            "/session-title ",
+            "/session-title sample",
+        ] {
+            let mut prompt = Prompt {
+                session: Some("current".into()),
+                ..Prompt::default()
+            };
+            prompt.editor.commands =
+                super::super::palette::slash_aliases(prompt.editor.keymap(), false, false);
+            prompt.local_commands = prompt.editor.commands.len();
+            let paste = prompt.input(Event::Paste(text.into()), 1);
+            assert!(matches!(paste.messages.as_slice(), [Message::Session {
+                action: SessionMsg::SetDraft(draft), ..
+            }] if draft.text == text));
+            let enter = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(enter.action.is_none());
+            assert_eq!(prompt.saved.text, text);
+            assert!(
+                enter.messages.iter().any(|message| matches!(
+                    message,
+                    Message::Session {
+                        action: SessionMsg::Submit { .. },
+                        ..
+                    }
+                )),
+                "gateway submission missing for {text}: {:?}",
+                enter.messages
+            );
+        }
     }
 
     #[tokio::test]

@@ -332,7 +332,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
                                         ShellEffect::Input(Slot::Overlay, event) => runtime.overlay_input(event),
                                         ShellEffect::Input(slot, event) => {
-                                            if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid)
+                                            if let Some(change) = runtime.detail_label_input(&app, &event, clock_ms()) {
+                                                change
+                                            } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid)
                                                 && matches!(mouse.kind, crossterm::event::MouseEventKind::Drag(_) | crossterm::event::MouseEventKind::Up(_))
                                                 && (host.frame.layout.at(ratatui::layout::Position::new(mouse.column, mouse.row)) != Some(slot))
                                             {

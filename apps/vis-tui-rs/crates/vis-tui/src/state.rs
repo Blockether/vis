@@ -146,6 +146,7 @@ pub enum SessionMsg {
     StopAllTasks(Vec<String>),
     RestoreOwnedQueue,
     ReadOlder,
+    ToggleThinkingSummary,
     View(ViewMsg),
     RequestRepair {
         now_ms: u64,
@@ -233,10 +234,16 @@ pub enum SessionRequest {
     RefreshModel {
         revision: u64,
     },
-    Slashes,
+    Slashes {
+        revision: u64,
+    },
     Keybindings {
         revision: u64,
     },
+    Subagents {
+        revision: u64,
+    },
+    ToggleThinkingSummary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -486,7 +493,14 @@ impl App {
                 self.selected = target;
             }
             Message::Resize => out.repaint = true,
-            Message::SettingsChanged | Message::StreamConnected | Message::FleetGap => {}
+            Message::SettingsChanged => {
+                for id in &self.tabs {
+                    if let Some(session) = self.models.get_mut(id) {
+                        session.refresh_subagents(&mut out);
+                    }
+                }
+            }
+            Message::StreamConnected | Message::FleetGap => {}
             Message::FleetAppsLoaded(views) => {
                 self.fleet_apps.loaded(views);
                 out.repaint = true;

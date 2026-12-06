@@ -7,7 +7,13 @@ use crate::{
     dialogs::{Command, CommandWhen, Item, Picker, command_palette},
 };
 
-pub(super) fn build(map: &Keymap, has_turns: bool, team: bool, parent: bool) -> Picker {
+pub(super) fn build(
+    map: &Keymap,
+    has_turns: bool,
+    team: bool,
+    parent: bool,
+    thinking_summary: bool,
+) -> Picker {
     let mut items = Vec::new();
     let mut add = |group: &str, verb: &str, label: &str, description: &str, when| {
         let hint = match verb {
@@ -220,12 +226,12 @@ pub(super) fn build(map: &Keymap, has_turns: bool, team: bool, parent: bool) -> 
         "Show every key binding",
         Always,
     );
-    command_palette(items, has_turns, false)
+    command_palette(items, has_turns, thinking_summary)
 }
 
 /// Return aliases with a live local handler. Keep their labels in the palette.
-pub(super) fn slash_aliases(map: &Keymap, has_turns: bool) -> Vec<Value> {
-    build(map, has_turns, false, false)
+pub(super) fn slash_aliases(map: &Keymap, has_turns: bool, thinking_summary: bool) -> Vec<Value> {
+    build(map, has_turns, false, false, thinking_summary)
         .items
         .into_iter()
         .filter_map(|item| {
@@ -233,9 +239,9 @@ pub(super) fn slash_aliases(map: &Keymap, has_turns: bool) -> Vec<Value> {
             let name = match verb {
                 "open-settings" => "settings",
                 "show-sessions" | "new-session" | "rename-session" | "archive-session"
-                | "delete-session" | "close-tab" | "search-open" | "toggle-voice-recording"
-                | "toggle-all-details" | "session-settings" | "group-settings"
-                | "project-settings" | "providers" | "mcp" | "toggle-help"
+                | "delete-session" | "close-tab" | "search-open" | "pick-file" | "toggle-voice-recording"
+                | "toggle-all-details" | "toggle-detail-labels" | "toggle-thinking-summary" | "session-settings" | "group-settings"
+                | "project-settings" | "providers" | "mcp" | "automations" | "toggle-help"
                 | "fork-session" | "fork-at-turn" | "session-metrics" | "group-new" | "group-rename"
                 | "group-recolour" | "group-archive" | "group-delete" => verb,
                 _ => return None,

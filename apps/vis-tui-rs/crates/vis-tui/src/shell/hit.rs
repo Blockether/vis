@@ -113,6 +113,10 @@ impl HitMap {
         &self.current
     }
 
+    pub(super) fn staging(&self) -> &[Region] {
+        &self.staged
+    }
+
     pub fn labels(&self) -> impl Iterator<Item = (char, &Region)> {
         let mut seen = HashSet::new();
         "asdfghjklqwertyuiopzxcvbnm"

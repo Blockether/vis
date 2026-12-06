@@ -157,6 +157,53 @@ async fn load_inventory(client: &Client, target: Target, session: Option<String>
     }
 }
 
+pub(crate) fn session_scope(id: &str) -> Scope<'_> {
+    Scope {
+        name: "session",
+        target_id: Some(id),
+    }
+}
+
+/// Resolve the capability from the wire model, not from its provider name.
+pub(crate) async fn read_session_model(client: &Client, id: &str) -> Result<Value, Error> {
+    let mut answer = client.state_session_model(id).await?;
+    let Some(choice) = provider::session_choice(&answer) else {
+        return Ok(answer);
+    };
+    let fleet = client
+        .settings_router(Some(id), false)
+        .await
+        .unwrap_or_default();
+    let supports = fleet["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"] == choice.provider)
+        .is_some_and(|provider| {
+            provider["model_details"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|row| {
+                    row["name"] == choice.model
+                        && row["thinking_display_style"].as_str() == Some("anthropic-display")
+                })
+        });
+    if supports && let Ok(row) = client.setting(session_scope(id), "thinking_summary").await {
+        let key = if answer["model"].is_object() {
+            "model"
+        } else {
+            "default"
+        };
+        let enabled = row["value"]
+            .as_bool()
+            .or_else(|| row["enabled"].as_bool())
+            .unwrap_or(true);
+        answer[key]["thinking_summary"] = Value::Bool(enabled);
+    }
+    Ok(answer)
+}
+
 /// Get the current pin and the configured fleet for the owning session pane.
 pub async fn session_model_entries(client: &Client, session: &str) -> Vec<provider::ModelEntry> {
     let (fleet, answer) = tokio::join!(

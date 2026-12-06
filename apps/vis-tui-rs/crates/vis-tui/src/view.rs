@@ -153,6 +153,7 @@ impl Features for PromptView<'_> {
                 );
             }
         }
+        self.runtime.paint_fold_labels(buf, hits, palette);
         cursor
     }
     fn paint(
@@ -201,7 +202,7 @@ impl Features for PromptView<'_> {
                     bar.paint(buf, palette);
                 }
                 for hit in transcript::body_hits(content, state) {
-                    hits.register(hit.bounds, Action::Transcript(hit.target));
+                    shell::register_transcript_hit(hits, &session.id, hit);
                 }
                 if let Some(count) = state.remaining_message_count() {
                     let keymap = self.runtime.prompt.editor.keymap();
