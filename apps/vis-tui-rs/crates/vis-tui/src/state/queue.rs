@@ -65,10 +65,17 @@ impl QueueRow {
     }
 
     pub fn key(&self) -> Option<&str> {
-        self.client_id.as_deref().or(self.turn_id.as_deref())
+        self.turn_id.as_deref().or(self.client_id.as_deref())
     }
     pub fn markable(&self) -> bool {
-        self.turn_id.is_some() && !self.command
+        let request = self.draft.text.trim_start();
+        let slash = request
+            .strip_prefix('/')
+            .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()));
+        let bang = request
+            .strip_prefix('!')
+            .is_some_and(|s| !s.trim().is_empty());
+        self.turn_id.is_some() && !self.command && !slash && !bang
     }
     pub fn matches(&self, turn_id: Option<&str>, client_id: Option<&str>) -> bool {
         turn_id.is_some_and(|id| self.turn_id.as_deref() == Some(id))
@@ -80,6 +87,7 @@ impl QueueRow {
 pub enum QueueMsg {
     SelectNewest,
     FocusBy(isize),
+    Select(usize),
     ToggleSelection,
     Unfocus,
     Edit(Option<usize>),
@@ -88,6 +96,7 @@ pub enum QueueMsg {
     Undo { now_ms: u64, client_id: String },
     MoveSelected(isize),
     ToggleDelivery(Option<usize>),
+    SetFocusedDelivery(Delivery),
     SendNow,
 }
 
@@ -116,6 +125,10 @@ pub struct QueueState {
 }
 
 impl QueueState {
+    pub fn can_undo(&self, now: u64) -> bool {
+        self.undo.as_ref().is_some_and(|(until, _, _)| now < *until)
+    }
+
     pub fn selected_keys(&self) -> &BTreeSet<String> {
         &self.selected
     }
@@ -391,7 +404,15 @@ impl QueueState {
 
     pub fn update(&mut self, msg: QueueMsg, draft: &mut Draft) -> Vec<QueueCommand> {
         match msg {
-            QueueMsg::SelectNewest => self.focus = self.rows.len().checked_sub(1),
+            QueueMsg::SelectNewest => {
+                self.focus = self.rows.len().checked_sub(1);
+                self.selected.clear();
+            }
+            QueueMsg::Select(index) => {
+                if self.focus.is_some() && index < self.rows.len() {
+                    self.focus = Some(index);
+                }
+            }
             QueueMsg::FocusBy(by) => {
                 self.focus = self.rows.len().checked_sub(1).map(|last| {
                     self.focus
@@ -493,6 +514,21 @@ impl QueueState {
                         delivery: row.delivery,
                     }];
                 }
+            }
+            QueueMsg::SetFocusedDelivery(delivery) => {
+                let mut commands = Vec::new();
+                for index in self.focused_indices() {
+                    let row = &mut self.rows[index];
+                    if row.markable() && row.delivery != delivery {
+                        row.delivery = delivery;
+                        commands.push(QueueCommand::Deliver {
+                            turn_id: row.turn_id.clone().unwrap(),
+                            delivery,
+                        });
+                    }
+                }
+                self.selected.clear();
+                return commands;
             }
             QueueMsg::SendNow => {
                 if self

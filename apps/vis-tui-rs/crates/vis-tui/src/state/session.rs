@@ -365,6 +365,7 @@ impl SessionState {
         let durable = matches!(
             msg,
             QueueMsg::ToggleDelivery(_)
+                | QueueMsg::SetFocusedDelivery(_)
                 | QueueMsg::SendNow
                 | QueueMsg::Edit(_)
                 | QueueMsg::EditSelected

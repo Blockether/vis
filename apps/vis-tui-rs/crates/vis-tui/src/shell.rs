@@ -13,6 +13,7 @@ pub mod paint;
 mod palette;
 pub mod paths;
 pub mod runtime;
+pub(crate) mod queue;
 mod settings_editor;
 mod surfaces;
 mod team_keys;

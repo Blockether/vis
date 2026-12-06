@@ -61,20 +61,23 @@ impl Features for PromptView<'_> {
                 let Some(session) = self.app.active_session() else {
                     return 0;
                 };
-                let Some(state) = self.runtime.team.docks.get(&session.id) else {
-                    return 0;
-                };
-                let chords = self.runtime.chords();
-                let input = self.runtime.team_input(
-                    &session.id,
-                    session
-                        .active_turn
-                        .as_ref()
-                        .and_then(|a| a.turn.id.as_deref()),
-                    &chords,
-                    self.now_ms,
-                );
-                dock::height(area.width, state, &input.dock) as u16
+                let queue = shell::queue::View::new(session, self.now_ms);
+                let mut team = 0;
+                if let Some(state) = self.runtime.team.docks.get(&session.id) {
+                    let chords = self.runtime.chords();
+                    let input = self.runtime.team_input(
+                        &session.id,
+                        session
+                            .active_turn
+                            .as_ref()
+                            .and_then(|a| a.turn.id.as_deref()),
+                        &chords,
+                        self.now_ms,
+                    );
+                    team = dock::height(area.width, state, &input.dock);
+                }
+                u16::try_from(team + composer::queue::height(queue.tray(session, team > 0)))
+                    .unwrap_or(u16::MAX)
             }
             Slot::Attachments => {
                 composer::attachment_height(self.runtime.prompt.editor.attachments.len()) as u16
@@ -87,10 +90,9 @@ impl Features for PromptView<'_> {
             Slot::Overlay => self.runtime.dialogs.is_active(),
             Slot::Sidebar => self.runtime.navigator.open,
             Slot::Panel => self.runtime.live_panel,
-            Slot::Dock => self
-                .app
-                .active_session()
-                .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id)),
+            Slot::Dock => self.app.active_session().is_some_and(|s| {
+                !s.queue.rows.is_empty() || self.runtime.team.docks.contains_key(&s.id)
+            }),
             Slot::Composer => self.shown,
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
             _ => false,
@@ -180,8 +182,37 @@ impl Features for PromptView<'_> {
                     &chords,
                     self.now_ms,
                 );
-                for hit in agent_team::render(area, buf, &self.runtime.team, &input, palette) {
+                let queue = shell::queue::View::new(session, self.now_ms);
+                let reserved = composer::queue::height(queue.tray(session, true))
+                    .min(area.height as usize) as u16;
+                let mut input = input;
+                input.dock.max_lines = Some(area.height.saturating_sub(reserved).into());
+                let team_height = self
+                    .runtime
+                    .team
+                    .docks
+                    .get(&session.id)
+                    .map_or(0, |state| dock::height(area.width, state, &input.dock))
+                    .min(area.height as usize) as u16;
+                let team_area = Rect::new(area.x, area.y, area.width, team_height);
+                for hit in agent_team::render(team_area, buf, &self.runtime.team, &input, palette) {
                     hits.register(hit.bounds, Action::Dock(hit.action));
+                }
+                let queue_area = Rect::new(
+                    area.x,
+                    area.y.saturating_add(team_height),
+                    area.width,
+                    area.height.saturating_sub(team_height),
+                );
+                for hit in composer::queue::render(
+                    queue_area,
+                    buf,
+                    queue.tray(session, team_height > 0),
+                    palette,
+                    self.keymap(),
+                    palette.color("dialog-hint").unwrap_or_default(),
+                ) {
+                    hits.register(hit.bounds, Action::Queue(hit.action));
                 }
                 None
             }

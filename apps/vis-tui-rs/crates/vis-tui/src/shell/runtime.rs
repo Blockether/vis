@@ -669,6 +669,7 @@ impl Runtime {
             "search-open" => Some(TranscriptMsg::OpenFind),
             "recenter" | "scroll-to-bottom" => Some(TranscriptMsg::Latest),
             "scroll-to-top" => Some(TranscriptMsg::Top),
+            "queue-edit" | "queue-send-all-now" => return self.queue_command(app, verb),
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
             "toggle-detail-labels" => {
@@ -745,6 +746,7 @@ impl Runtime {
                 }
             }
             Action::InspectAttachment(_) => self.inspect(app),
+            Action::Queue(action) => return self.queue_click(app, action),
             Action::Model => input.command = Some("pick-model".into()),
             Action::Reasoning => input.command = Some("pick-reasoning".into()),
             Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),

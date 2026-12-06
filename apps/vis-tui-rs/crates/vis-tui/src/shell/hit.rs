@@ -15,6 +15,7 @@ pub enum Action {
     InspectAttachment(String),
     Transcript(crate::transcript::Target),
     Dock(crate::agent_team::dock::Action),
+    Queue(crate::composer::queue::Control),
     Background,
     Toast {
         id: String,
