@@ -9952,11 +9952,12 @@
   (let [agent-name
         (or agent-name "Vis")
 
-        n
-        (count iterations)
-
         last-iteration
         (last iterations)
+
+        ;; A cold attach holds only the open step: count from its position.
+        n
+        (max (count iterations) (inc (long (or (:position last-iteration) -1))))
 
         err
         (:error last-iteration)
