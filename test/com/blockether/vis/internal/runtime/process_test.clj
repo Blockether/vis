@@ -1,11 +1,14 @@
 (ns com.blockether.vis.internal.runtime.process-test
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
+            [com.blockether.vis.internal.loop.compaction :as compaction]
             [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
@@ -84,6 +87,73 @@
       (try (f environment)
            (finally (loop-env/dispose-environment! environment)
                     (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id environment))))))))
+
+(defdescribe
+  package-fold-accounting
+  (it "counts a successful fold made by a package host call"
+      (with-environment
+        (fn [environment]
+          (let [adapter (runtime/adapter environment)
+                context (runtime/context environment)
+                ctx (:ctx-atom environment)
+                fold (get (compaction/compaction-verbs ctx) 'fold-session)]
+            (swap! ctx assoc
+              "session_turn" 1
+              "engine_iter_universe" ["t1/i1" "t1/i2"]
+              "engine_iter_weights" {"t1/i1" 100 "t1/i2" 50})
+            (runtime/bind-tools! adapter context
+                                 [{:id "probe" :handler (fn [_] (fold "t1/i1" "Evidence kept."))}]
+                                 [])
+            (let [result (execution/run-block! environment "tool" {})]
+              (expect (:settled result))
+              (expect (= 1 (:vis/fold-count result)))))))))
+
+(defdescribe
+  package-display-source
+  (it "uses the package formatter in the block start event without changing the source"
+      (with-environment
+        (fn [environment]
+          (let [events (atom [])
+                requests (atom 0)
+                source " format "]
+            (with-redefs [svar/ask-code! (fn [_ _]
+                                          (if (= 1 (swap! requests inc))
+                                            {:stop-reason :tool-calls
+                                             :tool-calls [{:id "display" :name "toy_block"
+                                                           :input {:source source}}]}
+                                            {:stop-reason :end :content "Done"}))]
+              (turn/run-turn! environment "Run the supplied block."
+                              {:hooks {:on-chunk #(swap! events conj %)}}))
+            (let [started (first (filter #(= :form-start (:phase %)) @events))]
+              (expect (= source (:code started)))
+              (expect (= "formatted" (:display-code started)))))))))
+
+(defdescribe
+  package-worker-logging
+  (it "writes private process output while the session worker is active"
+      (when-not (fs/windows?)
+        (let [logs (fs/create-temp-dir {:prefix "vis-worker-logs-"})]
+          (try
+            (with-redefs [paths/log-date-dir (fn [& _] (str logs))]
+              (with-worker
+                (fn [adapter environment context]
+                  (runtime/bind-tools! adapter context
+                    [{:id "probe"
+                      :handler (fn [_]
+                                 (loop [tries 100]
+                                   (let [file (first (filter #(= "worker.log" (fs/file-name %))
+                                                             (file-seq (fs/file logs))))]
+                                     (cond
+                                       (and file (re-find #"Worker stderr marker" (slurp file)))
+                                       (java.nio.file.attribute.PosixFilePermissions/toString
+                                         (fs/posix-file-permissions file))
+
+                                       (pos? tries) (do (Thread/sleep 20) (recur (dec tries)))
+
+                                       :else "No live worker log."))))}]
+                    [])
+                  (expect (= "rw-------" (:value (result adapter environment "worker-log")))))))
+            (finally (fs/delete-tree logs)))))))
 
 (defdescribe worker-lifecycle
   (it "keeps a package worker alive after its launch thread exits"
@@ -193,7 +263,13 @@
                 (expect (= {:id "toy" :version "1.0.0"
                             :digest (get-in environment [:runtime/artifact :digest])}
                            (:package-pin fresh))))
-              (finally (fs/delete-tree next-root))))))))
+              (finally (fs/delete-tree next-root)))))))
+  (it "records the pid of the worker, not of its jail launcher"
+      ;; On Linux, the jail launcher and Bubblewrap stay the parents of the worker.
+      (with-environment
+        (fn [environment]
+          (expect (= (str (:worker-pid (runtime/context environment)))
+                     (:value (execution/run-block! environment "pid" {}))))))))
 
 (defn- with-park-worker
   [capable? handler f]
@@ -510,6 +586,10 @@
                                   (mapv #(dissoc % "event" "block") @seen))))
                      (runtime/bind-data! adapter context 'example "visible")
                      (expect (= "visible" (:value (result adapter environment "data")))))))
+  (it "keeps block output above 64 KiB with whole characters"
+      (with-worker (fn [adapter environment _]
+                     (expect (= (apply str "begin" (repeat 16000 "żółw "))
+                                (:stdout (result adapter environment "large-output")))))))
   (it "calls only the bound host tool and passes its result back to the same block"
       (with-worker
         (fn [adapter environment context]
@@ -597,6 +677,8 @@
             (let [repaired (run! "repair")]
               (expect (= {:display-code "repair" :repaired-source "set" :auto-repaired true}
                          (select-keys repaired [:display-code :repaired-source :auto-repaired])))
+              (expect (str/starts-with? (str (:stdout repaired))
+                                        "Vis repaired this block before running it.\n"))
               (expect (nil? (:error repaired))))
             (expect (= "ChQe" (:value (run! "get"))))))))
   (it

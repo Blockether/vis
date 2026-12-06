@@ -9,6 +9,7 @@
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.block-execution :as block-execution]
             [com.blockether.vis.internal.runtime.checkpoint-bundle :as bundle]
             [com.blockether.vis.internal.runtime.eval-park :as eval-park]
@@ -16,6 +17,7 @@
             [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.runtime.state-transfer :as state-transfer]
             [com.blockether.vis.internal.runtime.worker-lifecycle :as lifecycle]
+            [com.blockether.vis.internal.runtime.worker-settings :as worker-settings]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.sandbox.package-process :as package-process]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -35,7 +37,7 @@
            (java.nio.channels Channels ServerSocketChannel SocketChannel)
            (java.nio.charset StandardCharsets)
            (java.nio.file Path)
-           (java.util Base64)
+           (java.util Arrays Base64)
            (java.util.concurrent ExecutionException Future)))
 
 (set! *warn-on-reflection* true)
@@ -43,6 +45,9 @@
 (def ^:private frame-limit (bundle/limit "worker_frame_bytes"))
 
 (def ^:private output-limit (* 64 1024))
+
+;; Same as the block output limit of the package workers.
+(def ^:private block-output-limit (* 8 1024 1024))
 
 (def ^:private startup-ms 10000)
 
@@ -53,6 +58,8 @@
 (def ^:private transfer-ms 120000)
 
 (def ^:private cancel-ms 250)
+
+(def ^:private hang-evidence-ms 500)
 
 (def ^:private source-file "helpers.txt")
 
@@ -138,25 +145,84 @@
                                    (close-channel! (.getErrorStream process))
                                    (close!)))))))))
 
-(defn- cancel-block!
-  [{:keys [active serial stop-reason] :as context}]
-  (if-let [{:keys [block sent worker-ready cancel-id pending]} @active]
-    (locking cancel-id
-      (when-not @stop-reason
-        (let [id (reset! cancel-id (swap! serial inc))
-              unwind (cancellation/worker-future
-                       "runtime-cancel"
-                       #(do @sent
-                            (send! context "cancel_request" {"id" id "op" "cancel" "call" block})
-                            @@worker-ready))]
+(defn- capture-hang!
+  [{:keys [capabilities serial logs worker-pid package-pin] :as context}
+   {:keys [sent diagnostic request-id]}]
+  (when (contains? capabilities "stack_diagnostics")
+    (let [id
+          (swap! serial inc)
 
-          ;; Give in-flight host calls time to reply before retiring the worker.
-          (try (wait-for! unwind (if (some #(not (.isDone ^Future %)) @pending) 1000 cancel-ms))
-               (catch InterruptedException _ (.interrupt (Thread/currentThread)))
-               (catch Exception _ nil)
-               ;; Even a settled cancel can have changed globals. Retire the worker.
-               (finally (.cancel ^Future unwind true) (finish! context :cancelled block))))))
-    (finish! context :cancelled)))
+          result
+          (promise)
+
+          _
+          (reset! diagnostic {:id id :result result})
+
+          capture
+          (cancellation/worker-future
+            "runtime-hang-diagnostic"
+            (fn []
+              @sent
+              (send! context "dump_stacks_request" {"id" id "op" "dump_stacks"})
+              (let [sample
+                    (get (deref result (quot hang-evidence-ms 2) nil) "sample")
+
+                    stacks
+                    (io/file logs "runtime-stacks.txt")
+
+                    threads
+                    (Thread/getAllStackTraces)]
+
+                (when sample (paths/spit-private! stacks sample :fsync? false))
+                (paths/spit-private! (io/file logs "hang.json")
+                                     (wire/json-str
+                                       {:schema-version 1
+                                        :recorded-ms (util/now-ms)
+                                        :pid worker-pid
+                                        :runtime (:id package-pin)
+                                        :reason "eval-timeout"
+                                        :rpc {:outbound {:active [{:id request-id :op "eval"}]}}
+                                        :runtime-stacks (if sample
+                                                          {:status "written"
+                                                           :path (.getAbsolutePath stacks)}
+                                                          {:status "unavailable"})
+                                        :jvm-threads (mapv (fn [[^Thread thread frames]]
+                                                             {:id (.threadId thread)
+                                                              :name (.getName thread)
+                                                              :state (str (.getState thread))
+                                                              :stack (mapv str (take 64 frames))})
+                                                           (take 128 threads))})
+                                     :fsync?
+                                     false)))
+            {:platform? true})]
+
+      (try (deref capture hang-evidence-ms nil)
+           (catch InterruptedException _ (.interrupt (Thread/currentThread)))
+           (catch Exception _ nil)
+           (finally (.cancel ^Future capture true))))))
+
+(defn- cancel-block!
+  ([context] (cancel-block! context :cancelled))
+  ([{:keys [active serial stop-reason] :as context} reason]
+   (if-let [{:keys [block sent worker-ready cancel-id pending] :as evaluation} @active]
+     (locking cancel-id
+       (when-not @stop-reason
+         (let [id (reset! cancel-id (swap! serial inc))
+               unwind (cancellation/worker-future
+                        "runtime-cancel"
+                        #(do @sent
+                             (send! context "cancel_request" {"id" id "op" "cancel" "call" block})
+                             @@worker-ready))]
+
+           ;; Give in-flight host calls time to reply before retiring the worker.
+           (try (wait-for! unwind (if (some #(not (.isDone ^Future %)) @pending) 1000 cancel-ms))
+                (catch InterruptedException _ (.interrupt (Thread/currentThread)))
+                (catch Exception e
+                  (when (and (= :timeout reason) (= :runtime/timeout (:type (ex-data e))))
+                    (capture-hang! context evaluation)))
+                ;; Even a settled cancel can have changed globals. Retire the worker.
+                (finally (.cancel ^Future unwind true) (finish! context reason block))))))
+     (finish! context reason))))
 
 (defn- host-result
   [{:keys [active stop-reason tools task-owner task-admission]}
@@ -226,11 +292,14 @@
 
 (defn- reply!
   [{:keys [in reverse-id] :as context} id result-definition
-   {:keys [block output! cancel-id park] :as evaluation}]
+   {:keys [block output! cancel-id park diagnostic] :as evaluation}]
   (loop [messages 0]
     (when (= 4096 messages)
       (fail! :runtime/protocol "The runtime sent too many frames for one request."))
-    (let [frame (read-frame! in)]
+    (let [frame (read-frame! in)
+          {diagnostic-id :id diagnostic-result :result} (some-> diagnostic
+                                                                deref)]
+
       (cond (contains? frame "event")
             (do (validate! "output_event" frame)
                 (when-not (= block (get frame "block"))
@@ -246,6 +315,12 @@
               (dispatch-host-call! context evaluation call)
               (recur (inc messages)))
             (eval-park/acknowledge! park frame) (recur (inc messages))
+            (and diagnostic-id (= diagnostic-id (get frame "id")))
+            (do (if (contains? frame "error")
+                  (do (validate! "error" frame) (deliver diagnostic-result nil))
+                  (do (validate! "reply" (update frame "value" (constantly nil)))
+                      (deliver diagnostic-result (validate! "dump_stacks_result" (get frame "value")))))
+                (recur (inc messages)))
             (and cancel-id (= @cancel-id (get frame "id")) (some? @cancel-id))
             (do (validate! (if (contains? frame "error") "error" "reply") frame)
                 (recur (inc messages)))
@@ -285,6 +360,8 @@
               :pending (atom [])
               :serial-call (when (:park evaluation) (atom nil))
               :sent sent
+              :request-id id
+              :diagnostic (atom nil)
               :worker-ready worker-ready))
 
           _
@@ -363,12 +440,29 @@
       proxy-port
       (update :allow-read (fnil into []) (keep base [:ca-file :java-trust-store])))))
 
+(defn- copy-worker-log!
+  [^InputStream in file]
+  (let [buffer (byte-array 4096)
+        n (.read in buffer)]
+    (when (pos? n)
+      (paths/spit-private! file (Arrays/copyOf buffer n) :fsync? false)
+      (with-open [out (io/output-stream file :append true)]
+        (loop [left (- output-limit n)]
+          (when (pos? left)
+            (let [n (.read in buffer 0 (int (min left (alength buffer))))]
+              (when (pos? n)
+                (.write out buffer 0 n)
+                (recur (- left n))))))))))
+
 (defn- drain!
-  [^InputStream stream]
-  (cancellation/worker-future "runtime-drain"
-                              #(with-open [in stream] (.transferTo in
-                                                                   (OutputStream/nullOutputStream)))
-                              {:platform? true}))
+  [^InputStream stream file]
+  (cancellation/worker-future
+    "runtime-drain"
+    #(with-open [in stream]
+       (try (copy-worker-log! in file) (catch Exception _ nil))
+       ;; Drain after the cap or a log write failure so the worker can still reply.
+       (try (.transferTo in (OutputStream/nullOutputStream)) (catch IOException _ nil)))
+    {:platform? true}))
 
 (defn- accept!
   ^SocketChannel [^ServerSocketChannel listener ^Process process deadline]
@@ -381,6 +475,25 @@
               (>= (System/nanoTime) (long deadline))
               (fail! :runtime/timeout "The runtime worker did not connect before its deadline.")
               :else (do (Thread/sleep 10) (recur))))))
+
+(defn- worker-pid
+  "Pid of the worker itself. On Linux, the jail launcher and Bubblewrap stay the
+   parents of the worker: find the descendant that runs the `executable` file."
+  [^Process process executable]
+  (let [name (.getName (io/file (str executable)))
+        ;; A jailed child can hide its executable; its command line stays readable.
+        named? (fn [^java.lang.ProcessHandle handle]
+                 (let [info (.info handle)
+                       line (first (str/split (.orElse (.commandLine info) "") #" " 2))]
+                   (some #(= name (.getName (io/file ^String %)))
+                         [(.orElse (.command info) "") line])))]
+    (or (when-not (named? (.toHandle process))
+          (with-open [stream (.descendants process)]
+            (some-> (.orElse (.findFirst (.filter stream (reify java.util.function.Predicate
+                                                           (test [_ handle] (named? handle)))))
+                             nil)
+                    (.pid))))
+        (.pid process))))
 
 (defn- launch!
   [{:keys [runtime-dir] :as descriptor} environment]
@@ -418,8 +531,10 @@
               ^Process process (package-process/spawn! prepared argv {:work? true})
               deadline (+ (System/nanoTime) (* startup-ms 1000000))
               _ (when task-owner (session-tasks/own-tasks! task-owner (:session-id environment)))
+              logs (io/file (paths/log-date-dir) (str "runtime-" (random-uuid)))
               context (vreset! resources
                                {:process process
+                                :logs logs
                                 :worker-pid (.pid process)
                                 :package-pin {:id (get descriptor "id")
                                               :version (get descriptor "version")
@@ -440,15 +555,17 @@
 
           (lifecycle/track-process! process)
           (close-channel! (.getOutputStream process))
-          (drain! (.getInputStream process))
-          (drain! (.getErrorStream process))
+          (drain! (.getInputStream process) (io/file logs "worker-stdout.log"))
+          (drain! (.getErrorStream process) (io/file logs "worker.log"))
           (let [socket (accept! listener process deadline)
                 context (vreset! resources (assoc context :socket socket))
                 in (FrameReader. (Channels/newInputStream socket) (int frame-limit))
                 context (assoc context :in in)
                 reply (request! context
                                 "hello"
-                                {"protocol_version" 1 "role" "session" "limits" limits}
+                                {"protocol_version" 1
+                                 "role" "session"
+                                 "limits" (worker-settings/hello-limits limits descriptor)}
                                 "hello_result"
                                 (max 0 (quot (- deadline (System/nanoTime)) 1000000))
                                 nil)]
@@ -456,6 +573,7 @@
             ;; Set a finite lifetime even if a worker exits between blocks.
             (.thenRun (.onExit process) ^Runnable #(finish! context :exited))
             (assoc context
+              :worker-pid (worker-pid process (first argv))
               :capabilities (set (get reply "capabilities"))
               :read-only-roots (set (get-in limits ["filesystem" "read"]))
               :write-roots (mapv #(Path/of ^String % (make-array String 0))
@@ -529,8 +647,15 @@
 
 (defn- save-output!
   [^ByteArrayOutputStream out {:strs [data]}]
-  (let [bytes (util/utf8 data)]
-    (locking out (.write out bytes 0 (min (alength bytes) (- output-limit (.size out)))))))
+  (let [^bytes bytes (util/utf8 data)]
+    (locking out
+      (let [room (max 0 (- block-output-limit (.size out)))
+            ;; Do not keep part of a character.
+            n (loop [n (min (alength bytes) room)]
+                (if (and (< n (alength bytes)) (pos? n) (= 0x80 (bit-and (aget bytes n) 0xC0)))
+                  (recur (dec n))
+                  n))]
+        (.write out bytes 0 (int n))))))
 
 (defn- block-error
   [context cancel-id e]
@@ -649,6 +774,15 @@
       (and (not settled) (not error) (not @cancel-id))
       (assoc :error {:message "The runtime did not settle the block."}))))
 
+(defn- repair-note
+  "The line that opens the output of a block the runtime repaired, so the model
+   knows that other source ran and can write complete code next time."
+  [source replacement]
+  (str "Vis repaired this block before running it."
+       (when (str/starts-with? replacement source)
+         (str " It added `" (str/trim (subs replacement (count source))) "` at the end."))
+       "\n"))
+
 (defn- prepare-source!
   [context environment source timeout]
   (bind-context! context environment)
@@ -751,16 +885,15 @@
                  (assoc :display-code source)
 
                  (and replacement (not= source replacement))
-                 (assoc :auto-repaired
-                   true :repaired-source
-                   replacement))))
+                 (-> (assoc :auto-repaired true :repaired-source replacement)
+                     (update :stdout #(str (repair-note source replacement) %))))))
            :on-error (fn [_ cause]
                        ;; The request already stops on protocol faults. A wait interrupted
                        ;; by the turn must unwind the running evaluation instead.
                        (when (instance? InterruptedException cause) (cancel-block! context))
                        (failure cause))
            :on-timeout (fn [_]
-                         (finish! context :failed block)
+                         (cancel-block! context :timeout)
                          (failure (ex-info "The runtime block timed out."
                                            {:type :runtime/timeout})))}))
       (catch Exception e
@@ -844,6 +977,16 @@
 
 (defn- alive? [{:keys [stop-reason ^Process process]}] (and (not @stop-reason) (.isAlive process)))
 
+(defn- format-display!
+  [context source]
+  (let [maximum (get-in (document/schema-document "runtime-protocol") ["$defs" "source" "maxLength"])]
+    (if (and (contains? (:capabilities context) "format_source")
+             (string? source)
+             (<= (count source) maximum))
+      (get (request-default! context "format_source" {"source" source} "format_source_result")
+           "source")
+      source)))
+
 (defn make-adapter
   "Make a session adapter from one registered package descriptor."
   [{:strs [id roles display_name language version protocol_version session] :as descriptor}]
@@ -915,15 +1058,8 @@
         ;; Check on the admitted connection, immediately before eval.
         (check-source [_ _ _] nil)
         (format-source [adapter source]
-          ;; Display formatting has no session argument. Run it with no session grants.
           (try (let [context (runtime/start! adapter {})]
-                 (try (if (contains? (:capabilities context) "format_source")
-                        (get (request-default! context
-                                               "format_source"
-                                               {"source" source}
-                                               "format_source_result")
-                             "source")
-                        source)
+                 (try (format-display! context source)
                       (finally (finish! context :closed))))
                (catch Exception _ source)))
         (snapshot [_] format)
@@ -946,6 +1082,12 @@
                     :additionalProperties false}})
       runtime/SessionPresentation
         (presentation [_] presentation)
+      runtime/SessionSourceFormatting
+        (format-block-source [_ environment source]
+          ;; The turn already admitted its worker. Do not start a formatter process.
+          (try (format-display! (runtime/context-if-built environment) source)
+               (catch InterruptedException e (throw e))
+               (catch Exception _ source)))
       runtime/StagedCheckpoint
         (stage-checkpoint! [_ context sid previous legacy!]
           (if (chunked? context) (stage-state! context sid previous format) (legacy!)))

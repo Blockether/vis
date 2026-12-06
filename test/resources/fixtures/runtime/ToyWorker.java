@@ -635,6 +635,13 @@ public class ToyWorker {
                                     + "\"error\":{\"code\":\"timeout\",\"message\":\"The block exceeded its time limit.\"}}}");
                                 return;
                             case "write-payload": stdout = "large-payload-".repeat(10_000) + "\\n"; break;
+                            case "large-output":
+                                for (int i = 0; i < 8; i++) {
+                                    send(out, "{\"event\":\"output\",\"block\":\"" + block
+                                         + "\",\"stream\":\"stdout\",\"data\":\"" + "żółw ".repeat(2000) + "\"}");
+                                }
+                                stdout = "";
+                                break;
                             case "wrong-block":
                                 send(out, "{\"event\":\"output\",\"block\":\"other\",\"stream\":\"stdout\",\"data\":\"other\"}");
                                 break;
@@ -669,6 +676,9 @@ public class ToyWorker {
                                 }
                                 break;
                             case "public-contract": result = "\"" + publicDescription + "\""; break;
+                            case "worker-log":
+                                System.err.println("Worker stderr marker");
+                                // The host checks the log before this call returns.
                             case "tool-error":
                             case "tool":
                             case "unbound":
@@ -686,6 +696,7 @@ public class ToyWorker {
                             case "set": saved = "ChQe"; break;
                             case "set-large": saved = "QUFB".repeat(350_000); break;
                             case "get": result = "\"" + saved + "\""; break;
+                            case "pid": result = "\"" + ProcessHandle.current().pid() + "\""; break;
                         }
                         if (source.startsWith("host-call:")) {
                             var parts = source.split(":", 3);

@@ -1,6 +1,6 @@
 """Phase 8 fixture for #405: extension calls into Council and Session."""
 
-import concurrent.futures
+import asyncio
 import dataclasses
 import hashlib
 import threading
@@ -9,11 +9,6 @@ from contextvars import copy_context
 
 from blockether import vis
 from blockether.vis.errors import GatewayError, PermissionDenied
-
-
-def _settled(child):
-    concurrent.futures.wait([child], timeout=240)
-    return child.result()
 
 
 def _record(value):
@@ -79,10 +74,10 @@ class Sessions:
         return {"ids": ids, "child_count": _child_count()}
 
     @ext.method(tag="mutation", activity=_activity("Run a child"))
-    def run_child(self, task: str, first: str) -> dict:
+    async def run_child(self, task: str, first: str) -> dict:
         """Read a keyed child and wait for a separate Task."""
-        (child,) = vis.Council().run([task])
-        record = _settled(child)
+        (child,) = await vis.aio.Council().run([task])
+        record = await asyncio.wait_for(child, timeout=240)
         deadline = time.monotonic() + 30
         while True:
             agent = vis.Session.get(first).read().agent
@@ -93,7 +88,7 @@ class Sessions:
                     "child_count": _child_count(),
                     "statuses": sorted([status, record.status]),
                 }
-            time.sleep(0.1)
+            await asyncio.sleep(0.1)
 
     @ext.method(tag="mutation", activity=_activity("Extend a child", slow=False))
     def extend(self, session_id: str, iterations: int) -> dict:
@@ -101,10 +96,10 @@ class Sessions:
         return _record(vis.Council().extend(session_id, iterations))
 
     @ext.method(tag="mutation", activity=_activity("Resume a child"))
-    def resume(self, session_id: str, task: str) -> dict:
+    async def resume(self, session_id: str, task: str) -> dict:
         """Give a finished child a follow-up task and wait for it."""
-        (child,) = vis.Council().run([{"child": session_id, "task": task}])
-        return _record(_settled(child))
+        (child,) = await vis.aio.Council().run([{"child": session_id, "task": task}])
+        return _record(await asyncio.wait_for(child, timeout=240))
 
     @ext.method(tag="mutation", activity=_activity("Deny a request", slow=False))
     def deny(self, session_id: str, reason: str) -> dict:

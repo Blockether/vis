@@ -22,6 +22,7 @@
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.packages :as packages]
+            [com.blockether.vis.internal.runtime.worker-settings :as worker-settings]
             [com.blockether.vis.internal.extension.worker-transport :as transport]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.util :as util]
@@ -405,11 +406,13 @@
            (try
              (let [{:strs [capabilities]}
                    (expect-value! "hello"
-                                  (exchange!
-                                    process
-                                    {:op "hello" :role "extension" :protocol-version 1 :limits {}}
-                                    nil
-                                    startup-ms))]
+                                  (exchange! process
+                                             {:op "hello"
+                                              :role "extension"
+                                              :protocol-version 1
+                                              :limits (worker-settings/hello-limits {} descriptor)}
+                                             nil
+                                             startup-ms))]
                (when-not (some #{"discover"} capabilities)
                  (throw (ex-info "The extension runtime does not support discovery." {})))
                (let [reply (expect-value! "discover"
@@ -488,7 +491,10 @@
                     (expect-value! "hello"
                                    (exchange!
                                      process
-                                     {:op "hello" :role "extension" :protocol-version 1 :limits {}}
+                                     {:op "hello"
+                                      :role "extension"
+                                      :protocol-version 1
+                                      :limits (worker-settings/hello-limits {} (:descriptor entry))}
                                      nil
                                      startup-timeout-ms))
 
@@ -586,7 +592,7 @@
                                                 (select-keys process [:subscriptions :inputs :active
                                                                        :call-owned-bus? :call-owned-input?
                                                                         :input-validators?]))
-                                    :view-owner process :worker-scratch (str (:dir process)))
+                                    :view-owner process :worker-scratch (str (:scratch process)))
                                   environment
                                   call
                                   dir
@@ -761,6 +767,9 @@
                                               :result
                                               "Data that satisfies the declared result schema."
                                               :on-error-fn extension/tool-failure-on-error}
+                                       (get tool "contract")
+                                       (assoc :contract (get tool "contract"))
+
                                        activity
                                        (assoc :presenter
                                          (keyword (get activity "presenter")) :activity

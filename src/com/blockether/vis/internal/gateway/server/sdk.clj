@@ -29,7 +29,8 @@
   "The extension identity from the host exchange, or the owner of a live named lease."
   [request]
   (if-let [owner (:vis.host/owner request)]
-    {:owner owner :identity [:extension owner] :store-owner owner :session (:vis.host/session request)}
+    {:owner owner :identity [:extension owner] :store-owner owner :session (:vis.host/session request)
+     :worker-scratch (:vis.host/worker-scratch request)}
     (let [id (get-in request [:headers "x-vis-client-id"])
           owner (get-in @instance/server-state [:clients id :name])]
       (when (and owner (instance/live-client? id))
@@ -339,6 +340,9 @@
       (refuse! 403 :permission-denied))
     (let [roots (into [] (keep canonical-absolute-path)
                       (concat (when-let [scratch (:session/scratch env)] [scratch])
+                               (when-let [scratch (and (= (:session caller) (str (:session-id env)))
+                                                      (:worker-scratch caller))]
+                                 [scratch])
                               (keep #(when (= :read-write (:mode %)) (:path %)) declared)))]
       (mapv (fn [path]
               (let [child (canonical-absolute-path path)]

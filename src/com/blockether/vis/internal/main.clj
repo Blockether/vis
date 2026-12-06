@@ -2196,9 +2196,11 @@
         is-dry-run
         (boolean (get parsed "dry-run"))]
 
-    (cond (not is-purge) (let [msgs (doctor/run-checks (cond-> {:db-info (or db-info db-spec)}
-                                                         days
-                                                         (assoc :housekeeping-days days)))]
+    (cond (not is-purge) (let [msgs (try (doctor/run-checks (cond-> {:db-info (or db-info db-spec)
+                                                                     :extension-checks? true}
+                                                              days
+                                                              (assoc :housekeeping-days days)))
+                                         (finally (package-catalog/close!)))]
                            (commandline/stdout! (doctor/format-output msgs))
                            (System/exit (int (doctor/exit-code msgs))))
           ;; Without rows every snapshot would look orphaned.

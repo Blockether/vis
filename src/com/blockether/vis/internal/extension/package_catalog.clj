@@ -127,7 +127,7 @@
                     (assoc opts :scope [::host root]
                            :environment {:runtime-id runtime-id :workspace/root root})))
 
-(defn- catalog
+(defn- catalog-report
   [tier ids root]
   (let [{:keys [rows failures]}
         (loose/resolve-rows (loose/scan tier ids) (generation))
@@ -135,22 +135,25 @@
         packages
         (merge rows (installed-packages tier ids))
 
-        {:keys [bound failed]}
-        (reduce-kv
-          (fn [acc name opts]
-            (try (update acc :bound conj [name opts (:spec (host-entry! root opts))])
-                 (catch Exception t
-                   (if-let [path (get-in opts [:source :path])]
-                     (update acc
-                             :failed
-                             conj
-                             {:file path :extension name :project-root root :error (ex-message t)})
-                     (do (tel/log! {:level :warn
-                                    :id ::package-failed
-                                    :data {:package name :error (ex-message t)}})
-                         acc)))))
-          {:bound [] :failed failures}
-          packages)]
+        {:keys [bound failed package-failed]}
+        (reduce-kv (fn [acc name opts]
+                     (try (update acc :bound conj [name opts (:spec (host-entry! root opts))])
+                          (catch Exception t
+                            (let [source
+                                  (get-in opts [:source :path])
+
+                                  failure
+                                  {:file (or source (:package-root opts))
+                                   :extension name
+                                   :project-root root
+                                   :error (ex-message t)}]
+
+                              (if source
+                                (update acc :failed conj failure)
+                                (do (tel/log! {:level :warn :id ::package-failed :data failure})
+                                    (update acc :package-failed conj failure)))))))
+                   {:bound [] :failed failures :package-failed []}
+                   packages)]
 
     (when tier
       (loose/publish-status! root
@@ -166,8 +169,18 @@
                                                                    (:runtime-id opts))
                                                                  (:source opts)
                                                                  (:declaration opts))}])))
-                                   bound)))
-    bound))
+                                   {:bound bound :failed (into failed package-failed)})))
+    {:bound bound :failed (into failed package-failed)}))
+
+(defn- catalog [tier ids root] (:bound (catalog-report tier ids root)))
+
+(defn diagnose!
+  "Check which extensions the selected runtime can bind in this workspace."
+  [id]
+  (runtime-packages/discover-installed!)
+  (when (extension-runtime? id)
+    (let [{:keys [bound failed]} (catalog-report nil [id] (workspace/cwd-root))]
+      {:loaded (mapv first bound) :failed failed})))
 
 (defn app-catalog
   "List the bound app shortcuts of the workspace or the gateway."
@@ -282,21 +295,41 @@
   "Build a named session binding for an installed package tool. Keep its host call wrapper."
   [extension entry target invoke]
   (when (and (::package extension) (:extension/tool-contract entry))
-    (let [parameters (get-in entry [:extension/tool-contract "parameters"])
-          names (mapv #(get % "name") (filter #(get % "required") parameters))
-          expected (into #{} (map #(get % "name")) parameters)]
+    (let [parameters
+          (get-in entry [:extension/tool-contract "parameters"])
+
+          names
+          (mapv #(get % "name") (filter #(get % "required") parameters))
+
+          expected
+          (into #{} (map #(get % "name")) parameters)
+
+          declared
+          (when (= :discovered (:ext/origin extension)) (:ext.symbol/contract entry))]
+
       {:id (str target)
        :summary (:ext.symbol/description entry)
        :public-contract (extension/public-callable-contract entry)
-       :contract {"parameters" (mapv #(cond-> (select-keys % ["name" "required" "aliases"])
-                                        (not (get % "required")) (assoc "kind" "keyword_only"))
-                                     parameters)}
+       :contract (if declared
+                   {"declared_signature" true
+                    "parameters" (mapv #(select-keys %
+                                                     ["name" "required" "kind" "has_default"
+                                                      "default_is_none"])
+                                       (get declared "parameters"))}
+                   {"parameters" (mapv #(cond-> (select-keys % ["name" "required" "aliases"])
+                                          (not (get % "required")) (assoc "kind" "keyword_only"))
+                                       parameters)})
        :handler (fn [arguments]
-                  (when-not (and (map? arguments) (every? expected (keys arguments))
+                  (when-not (and (map? arguments)
+                                 (every? expected (keys arguments))
                                  (every? #(contains? arguments %) names))
-                    (throw (ex-info "Give the declared parameter names." {:type :tool/invalid-arguments})))
+                    (throw (ex-info "Give the declared parameter names."
+                                    {:type :tool/invalid-arguments})))
                   (let [options (not-empty (apply dissoc arguments names))]
-                    (apply invoke (cond-> (mapv arguments names) options (conj options)))))})))
+                    (apply invoke
+                      (cond-> (mapv arguments names)
+                        options
+                        (conj options)))))})))
 
 (defn stop!
   "Stop the package workers that `environment` owns."

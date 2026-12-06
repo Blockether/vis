@@ -59,13 +59,13 @@
           "assert session.get('clojure_syntax_repairs')\n"
           "formatted = project_root_path / 'formatted.clj'\n"
           "formatted.write_text('(def formatted [1 2])  \\n')\n"
-          "layout = await clj.format_code(paths=[str(formatted)], cwd=str(project_root_path),"
-          " is_written=True)\n" "assert layout.is_written and layout.changed, layout\n"
+          "layout = clj_format_code(paths=[str(formatted)], cwd=str(project_root_path),"
+          " is_written=True)\n" "assert layout['is_written'] and layout['changed'], layout\n"
           "assert formatted.read_text() == '(def formatted [1 2])\\n', formatted.read_text()\n"
           "broken = project_root_path / 'format.clj'\n"
           "broken.write_text('(def broken [1\\n')\n" "before = broken.read_text()\n"
           "try:\n"
-          "    await clj.format_code(paths=[str(broken)], cwd=str(project_root_path), is_written=True)\n"
+          "    clj_format_code(paths=[str(broken)], cwd=str(project_root_path), is_written=True)\n"
           "except Exception:\n" "    pass\n"
           "assert broken.read_text() == before\n"
           "print('Native file repair and reader validation verified')")
@@ -124,7 +124,7 @@
                                         "Native block repair verified" "Native write repair queued"
                                         "failure after writes"
                                         "Native file repair and reader validation verified"
-                                        "line 1, column 5: '(' is never closed"]]
+                                        "error: '(' was never closed"]]
                           (expect (some #(str/includes? % marker) tools)
                                   (str marker "\n" output "\nTool results: " (pr-str tools)))))
                       (finally (.stop ^HttpServer server 0))))))

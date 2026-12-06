@@ -33,12 +33,12 @@
 
 (def ^:private probe-code
   "E8: a model block has no host door, so both session calls fail before any write."
-  (str "from blockether import vis\n"
+  (str "from blockether import vis as sdk\n"
        "def probe(call):\n" "    try:\n"
        "        call()\n" "    except Exception as error:\n"
        "        return type(error).__name__\n" "    return 'allowed'\n"
-       "print('E8', probe(lambda: vis.Session.create()), "
-       "probe(vis.Session.list))\n"))
+       "print('E8', probe(lambda: sdk.Session.create()), "
+       "probe(sdk.Session.list))\n"))
 
 (defn- tool-result?
   [{:strs [role content]}]
@@ -373,7 +373,7 @@
               (expect (str/includes? output "E3 1 1") log)
               ;; E12 needs two finished children; E7 adds none.
               (expect (str/includes? output "E12 2 ['completed', 'completed']") output)
-              (expect (str/includes? output "E7 True PermissionDenied 2") output)
+              (expect (str/includes? output "E7 True NoCall 2") output)
               (expect (= 2 (count (children sid))))
               ;; E8: a model block cannot create or list a session through the SDK.
               (let [before

@@ -2,6 +2,10 @@
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.doctor :as doctor]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.runtime.packages :as runtime]
+            [com.blockether.vis.internal.extension.worker :as worker]
+            [com.blockether.vis.internal.extension.loose-catalog :as loose]
+            [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.speech.cli :as speech-cli]
@@ -26,6 +30,37 @@
                      (expect (= "vis" (:ext (first (filter #(= ::voice (:check-id %)) msgs)))))
                      (expect (= "sample" (:ext (last msgs))))
                      (expect (= ::sample (:check-id (last msgs))))))))
+
+(defdescribe
+  doctor-package-checks-test
+  (it "reports package load results only for an explicit doctor check"
+      (let [binds (atom [])]
+        (with-redefs [config/effective-runtime (constantly "fixture")
+                      config/extension-package-scopes (constantly [])
+                      runtime/discover-installed! (constantly nil)
+                      runtime/descriptor (constantly {"roles" ["extension"]})
+                      loose/scan (constantly [])
+                      loose/resolve-rows
+                      (fn [_ _]
+                        {:rows {"good" {:runtime-id "fixture" :source {:path "good.ext"}}
+                                "bad" {:runtime-id "fixture" :source {:path "bad.ext"}}}
+                         :failures [{:file "unreadable.ext" :error "Cannot read source."}]})
+                      worker/register! (fn [_ {:keys [source]}]
+                                         (let [path (:path source)]
+                                           (swap! binds conj path)
+                                           (if (= "bad.ext" path)
+                                             (throw (ex-info "Cannot bind tool." {}))
+                                             {:spec {:ext/name "good"}})))]
+
+          (doctor/run-checks {})
+          (expect (empty? @binds))
+          (let [msgs (filter #(= "extensions" (:ext %))
+                             (doctor/run-checks {:extension-checks? true}))]
+            (expect (= #{"good.ext" "bad.ext"} (set @binds)))
+            (expect (= #{[:info "Extension \"good\" loaded."]
+                         [:warn "Extension \"unreadable.ext\" did not load: Cannot read source."]
+                         [:warn "Extension \"bad\" did not load: Cannot bind tool."]}
+                       (set (map (juxt :level :message) msgs)))))))))
 
 (defdescribe
   doctor-sandbox-deps-test

@@ -189,9 +189,12 @@ launcher_parent="$(cd -P "$bin_dir/.." && pwd)"
 # What RUNS is decided by what is installed — here as everywhere else.
 launcher_is_git_owned=0
 if [[ -f "$launcher_parent/deps.edn" ]]; then launcher_is_git_owned=1; fi
+# The installer must run the launcher it just verified, not the old selection.
+bootstrap_launcher="${VIS_LAUNCHER_BOOTSTRAP:-0}"
+unset VIS_LAUNCHER_BOOTSTRAP
 installed_bundle="$(native_bundle_dir "$bin_dir")"
 state_bundle="$(native_bundle_dir "$vis_install_dir")"
-if (( ! launcher_is_git_owned )) && [[ -z "$paired_bundle" && "$installed_bundle" != "$bin_dir" ]] &&
+if [[ "$bootstrap_launcher" != 1 ]] && (( ! launcher_is_git_owned )) && [[ -z "$paired_bundle" && "$installed_bundle" != "$bin_dir" ]] &&
    [[ "$(read_state "$vis_track_file")" != dev && -x "$installed_bundle/vis-agent" ]] &&
    grep -Fxq '# VIS_NATIVE_BUNDLE_V1' "$installed_bundle/vis-agent"; then
   VIS_NATIVE_BUNDLE_LAUNCHER="$launcher_path" VIS_NATIVE_BUNDLE_INVOKED="$launcher_invoked" \
@@ -1240,18 +1243,55 @@ vis_install_bundled_runtimes() (
   done
 )
 
+# Old archives have a platform Java Sound file. The engine stamp marks new
+# releases so a damaged old archive cannot look like a complete Rust archive.
+native_tui_format() {
+  local stamp="$1" word format=legacy
+  local -a fields
+  if [[ -f "$stamp" ]]; then
+    read -r -a fields < "$stamp" || return 1
+    for word in "${fields[@]:3}"; do
+      case "$word" in
+        tui=rust) [[ "$format" == legacy ]] || return 1; format=rust ;;
+        tui=*) return 1 ;;
+      esac
+    done
+  fi
+  printf '%s\n' "$format"
+}
+
+legacy_tui_library() {
+  case "$(uname -s)" in
+    Darwin) printf '%s\n' libjsound.dylib ;;
+    Linux) printf '%s\n' libjsound.so ;;
+    *) return 1 ;;
+  esac
+}
+
+native_tui_complete() {
+  local dir="$1" format="$2" library
+  [[ -f "$dir/vis-tui" && -x "$dir/vis-tui" && ! -L "$dir/vis-tui" ]] || return 1
+  if [[ "$format" == rust ]]; then
+    [[ ! -e "$dir/libjsound.dylib" && ! -L "$dir/libjsound.dylib" &&
+       ! -e "$dir/libjsound.so" && ! -L "$dir/libjsound.so" ]]
+  else
+    library="$(legacy_tui_library)" || return 1
+    [[ -f "$dir/$library" && -s "$dir/$library" && ! -L "$dir/$library" ]]
+  fi
+}
+
 # Published release tags identify versions; immutable beta tags identify commits.
 # Only a complete installation with matching source can skip bundle acquisition.
 native_install_current() {
-  local native_dir="$1" tag="$2" track="$3" web_dl="$4" tui_library="$5" runtimes="${6:-all}"
-  local version commit build_track metadata installed_tag changes
+  local native_dir="$1" tag="$2" track="$3" web_dl="$4" want_tui="$5" runtimes="${6:-all}"
+  local version commit build_track metadata installed_tag changes tui_format
   [[ -x "$native_dir/vis-agent" && -x "$native_dir/vis-agent-native" \
      && -s "$native_dir/vis-agent-native.build" && -d "$native_dir/vis-agent-python/python" ]] || return 1
   [[ "$(read_state "$native_dir/vis-runtime-selection" || true)" == "$runtimes" ||
      ( ! -e "$native_dir/vis-runtime-selection" && "$runtimes" == all ) ]] || return 1
-  # An empty TUI library name means that the TUI is not a selected component.
-  if [[ -n "$tui_library" ]]; then
-    [[ -x "$native_dir/vis-tui" && -s "$native_dir/$tui_library" ]] || return 1
+  tui_format="$(native_tui_format "$native_dir/vis-agent-native.build")" || return 1
+  if (( want_tui )); then
+    native_tui_complete "$native_dir" "$tui_format" || return 1
   else
     [[ ! -e "$native_dir/vis-tui" && ! -e "$native_dir/libjsound.dylib" && ! -e "$native_dir/libjsound.so" ]] || return 1
   fi
@@ -1282,13 +1322,13 @@ native_install_current() {
 # Releases replace the launcher and its native runtime together.
 update_native() {
   local target="${1:-latest}" track="${2:-release}" keep_gateway="${3:-0}"
-  local components="${4:-$vis_default_components}" want_tui=0 want_web=0 tui_check=""
+  local components="${4:-$vis_default_components}" want_tui=0 want_web=0
   local runtimes="${5:-all}"
   require_cmd curl "the native runtime"
   require_cmd tar "the native runtime"
   if vis_gh_ready; then say "downloading through the GitHub CLI (gh); VIS_NO_GH=1 uses curl"; fi
   local asset dl release_url downloads archive unpack native_root native_dir tui_asset tui_dl tui_archive tui_unpack web_dl web_archive web_unpack
-  local native_version native_commit native_track _native_metadata release_tag tui_library cleanup
+  local native_version native_commit native_track _native_metadata release_tag tui_format tui_library tui_members cleanup
   asset="$(vis_platform_asset)"
   local sums sums_dl checked="" named=0 pinned_beta=0
   if [[ -n "$target" && "$target" != latest ]]; then named=1; fi
@@ -1346,15 +1386,9 @@ update_native() {
     native_root="$bin_dir"
   fi
   native_dir="$(native_bundle_dir "$native_root")"
-  case "$(uname -s)" in
-    Darwin) tui_library=libjsound.dylib ;;
-    Linux) tui_library=libjsound.so ;;
-    *) die "update: unsupported terminal client platform: $(uname -s)" ;;
-  esac
-  if (( want_tui )); then tui_check="$tui_library"; fi
   release_tag="${dl%/*}"
   release_tag="${release_tag##*/}"
-  if native_install_current "$native_dir" "$release_tag" "$track" "$web_dl" "$tui_check" "$runtimes"; then
+  if native_install_current "$native_dir" "$release_tag" "$track" "$web_dl" "$want_tui" "$runtimes"; then
     # Switching from source still releases the old JVM gateway before selecting native.
     if (( ! keep_gateway )) && [[ "$(runtime_effective)" != native ]]; then
       release_stale_gateway
@@ -1369,8 +1403,6 @@ update_native() {
           "Re-run with the permissions used for that directory."
   fi
   mkdir -p "$native_root/.vis-native-bundles"
-  # Use the old executable only when an installation actually needs replacing.
-  (( keep_gateway )) || release_stale_gateway
 
   downloads="$(mktemp -d "${TMPDIR:-/tmp}/vis-native-download.XXXXXX")"
   printf -v cleanup 'rm -rf -- %q' "$downloads"
@@ -1405,11 +1437,27 @@ update_native() {
   if [[ -d "$unpack/vis-runtime-packages" && -z "$checked" ]]; then
     die "update: a bundle with runtime packages requires SHA256SUMS" "Installation unchanged."
   fi
+  tui_format="$(native_tui_format "$unpack/vis-agent-native.build")" ||
+    die "update: unknown terminal client format in the build stamp" "Installation unchanged."
+  if [[ "$tui_format" == rust && -z "$checked" ]]; then
+    die "update: a release with a Rust terminal client requires SHA256SUMS" "Installation unchanged."
+  fi
   if (( want_tui )); then
     say "downloading $tui_dl"
     vis_github_get "$tui_dl" "$tui_archive" -fSL || exit 1
     vis_verify_asset "$checked" "$tui_asset" "$tui_archive"
+    tui_members="$(tar -tzf "$tui_archive")" || exit 1
+    if [[ "$tui_format" == rust ]]; then
+      [[ "$tui_members" == vis-tui ]] || die "update: the Rust terminal archive must contain only vis-tui"
+    else
+      tui_library="$(legacy_tui_library)" || die "update: unsupported terminal client platform"
+      # Old tarballs can include a root directory entry from `tar -C DIR .`.
+      tui_members="$(printf '%s\n' "$tui_members" | sed -e 's|^\./||' -e '/^$/d' | LC_ALL=C sort)"
+      [[ "$tui_members" == "$tui_library"$'\n'vis-tui ]] ||
+        die "update: the legacy terminal archive must contain vis-tui and $tui_library"
+    fi
     tar -xzf "$tui_archive" -C "$tui_unpack" || exit 1
+    native_tui_complete "$tui_unpack" "$tui_format" || die "update: the terminal archive is incomplete"
   fi
   if [[ -n "$web_dl" ]]; then
     say "downloading $web_dl"
@@ -1422,10 +1470,6 @@ update_native() {
   if [[ ! -d "$unpack/vis-agent-python/python" ]] || ! compgen -G "$unpack/vis-agent-python/libvispython.*" >/dev/null; then
     die "update: the release bundle is missing its Python runtime"
   fi
-  if (( want_tui )); then
-    [[ -x "$tui_unpack/vis-tui" ]] || die "update: the release bundle is missing its terminal client"
-    [[ -s "$tui_unpack/$tui_library" ]] || die "update: the release bundle is missing its Java Sound library"
-  fi
   [[ -z "$web_dl" || -f "$web_unpack/vis-web/index.html" ]] || die "update: the release web app bundle is missing its index.html"
   read -r native_version native_commit native_track _native_metadata < "$unpack/vis-agent-native.build" || \
     die "update: invalid build stamp; native installation unchanged."
@@ -1433,6 +1477,20 @@ update_native() {
   if [[ "$track" == beta && ( "$native_track" != beta || "beta-$native_commit" != "$target" ) ]]; then
     die "update: $target contains the $native_track build $native_commit, not that beta" \
       "Installation unchanged."
+  fi
+  if (( want_tui )); then
+    mv -f "$tui_unpack/vis-tui" "$unpack/"
+    if [[ "$tui_format" == legacy ]]; then mv -f "$tui_unpack/$tui_library" "$unpack/"; fi
+  fi
+  [[ -z "$web_dl" ]] || mv -f "$web_unpack/vis-web" "$unpack/"
+
+  # Run both executables before changing the selection. This also warms the
+  # first-launch checks on macOS, where Gatekeeper can take a few seconds.
+  "$unpack/vis-agent-native" --version </dev/null >/dev/null 2>&1 ||
+    die "update: the new native runtime did not start with --version" "Installation unchanged."
+  if (( want_tui )); then
+    "$unpack/vis-tui" --version </dev/null >/dev/null 2>&1 ||
+      die "update: the new terminal client did not start with --version" "Installation unchanged."
   fi
   say "selected native $native_version revision $native_commit ($track)"
   if [[ -e "$managed_src" ]]; then
@@ -1450,14 +1508,13 @@ update_native() {
   else
     say "no managed source checkout; native-only update"
   fi
-  if (( want_tui )); then
-    mv -f "$tui_unpack/$tui_library" "$tui_unpack/vis-tui" "$unpack/"
-  fi
-  [[ -z "$web_dl" ]] || mv -f "$web_unpack/vis-web" "$unpack/"
 
   # Keep the package selection with this release for subsequent launches.
   vis_install_bundled_runtimes "$unpack" "$runtimes" || exit 1
   printf '%s\n' "$runtimes" > "$unpack/vis-runtime-selection"
+
+  # Keep the running build until the new archives and runtime packages pass checks.
+  (( keep_gateway )) || release_stale_gateway
 
   # Publish the complete release and the rollback ref with one rename. After
   # handing off to the writer, failure must not remove a published directory.
@@ -1466,23 +1523,12 @@ update_native() {
   unpack=""
   trap - EXIT
   native_bundle_commit "$native_root" "${publish_dir##*/}"
-  if (( ! want_tui )) && [[ -e "$native_dir/vis-tui" || -e "$native_dir/$tui_library" ]]; then
+  if (( ! want_tui )) && [[ -e "$native_dir/vis-tui" || -e "$native_dir/libjsound.dylib" || -e "$native_dir/libjsound.so" ]]; then
     say "removed the terminal client (not a selected component)"
   fi
   if (( ! want_web )) && [[ -e "$native_dir/vis-web" ]]; then
     say "removed the web app (not a selected component)"
   fi
-  native_dir="$publish_dir"
-  # macOS checks a new executable on its first run: about 2 s for the native
-  # runtime and 1 s for the TUI. Run each new binary once here, so the first
-  # gateway or TUI start after the update does not wait for that check.
-  "$native_dir/vis-agent-native" --version >/dev/null 2>&1 || \
-    warn "update: the new native runtime did not start with --version"
-  if (( want_tui )); then
-    "$native_dir/vis-tui" --version </dev/null >/dev/null 2>&1 || \
-      warn "update: the new terminal client did not start with --version"
-  fi
-  trap - EXIT
   local installed_parts="launcher + native runtime + Python"
   if (( want_tui )); then installed_parts="$installed_parts + TUI"; fi
   say "installed $installed_parts${web_dl:+ + web app}: $native_version revision $native_commit ($track)"

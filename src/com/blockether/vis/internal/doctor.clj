@@ -22,6 +22,7 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.extension.package-catalog :as packages]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.speech.cli :as speech-cli]
@@ -389,6 +390,18 @@
               [["default" "default_provider" "default_model"]
                ["fallback" "fallback_provider" "fallback_model"]])))))
 
+(defn- package-messages
+  [_environment]
+  (let [{:keys [loaded failed]} (packages/diagnose! (config/effective-runtime))]
+    (concat (map (fn [name]
+                   {:level :info :message (str "Extension " (wire/json-str name) " loaded.")})
+                 loaded)
+            (map (fn [{:keys [extension file error]}]
+                   {:level :warn
+                    :message (str "Extension " (wire/json-str (or extension file))
+                                  " did not load: " error)})
+                 failed))))
+
 (defn run-checks
   "Run host-owned diagnostics, including speech, then every registered extension's checks."
   [environment]
@@ -397,6 +410,8 @@
                (provider-selection-messages environment)
                (sandbox-shim-messages environment)
                (run-doctor-fn "vis" speech-cli/doctor-fn environment)
+               (when (:extension-checks? environment)
+                 (run-doctor-fn "extensions" package-messages environment))
                (mapcat (fn [ext]
                          (when-let [doctor-fn (:ext/doctor-fn ext)]
                            (run-doctor-fn (:ext/name ext) doctor-fn environment)))

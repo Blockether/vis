@@ -44,7 +44,9 @@
           (fn []
             (doseq [strict [nil true false]]
               (with-redefs [config/load-config-raw
-                            (constantly (if (nil? strict) {} {"python" {"tls_strict" strict}}))]
+                            (constantly (if (nil? strict)
+                                          {}
+                                          {"runtime_settings" {"python" {"tls_strict" strict}}}))]
                 (let [made (env/create-python-context
                              {}
                              (constantly [project])

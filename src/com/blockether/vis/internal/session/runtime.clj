@@ -33,6 +33,10 @@
 (defprotocol SessionPresentation
   (presentation [adapter] "Optional model-facing presentation from the pinned runtime."))
 
+(defprotocol SessionSourceFormatting
+  (format-block-source [adapter environment source]
+    "Format a display copy on the active session worker, if supported."))
+
 (defprotocol DirectBlockExecution
   (prepare-direct-environment [adapter environment request]
     "Add a lazy guest for a compatibility adapter that owns its own block lifecycle.")
@@ -111,6 +115,13 @@
 
 (defn direct-block? [environment]
   (satisfies? DirectBlockExecution (adapter environment)))
+
+(defn display-source
+  "Format a display copy without starting a session worker."
+  [environment source]
+  (let [guest (adapter environment)]
+    (cond (satisfies? SessionSourceFormatting guest) (format-block-source guest environment source)
+          (satisfies? DirectBlockExecution guest) (format-source guest source))))
 
 (defn detach-guest!
   "Stop the guest of an abandoned turn without disposing its environment."

@@ -18,7 +18,9 @@ for as_list in (False, True):
         _ = r.methods
     except AttributeError as error:
         assert "PageList has no field 'methods'" in str(error), str(error)
-        assert "Shape: {results: list[2], total: int}" in str(error), str(error)
+        _, marker, shape = str(error).partition("Shape: {")
+        assert marker and shape.endswith("}"), str(error)
+        assert set(shape[:-1].split(", ")) == {"results: list[2]", "total: int"}, str(error)
     else:
         raise AssertionError("Unknown attribute allowed")
     try:
@@ -47,7 +49,11 @@ for kind in ("none", "mapping", "text", "set", "lazy", "subclass"):
     try:
         await sequence_probe_invalid(kind)
     except (TypeError, RuntimeError) as error:
-        assert "must contain a built-in list or tuple" in str(error), str(error)
+        # A package call does not disclose private messages from its extension worker.
+        if "code" in (getattr(error, "vis_data", None) or {}):
+            assert error.vis_data["code"] == "tool_failed", str(error)
+        else:
+            assert "must contain a built-in list or tuple" in str(error), str(error)
     else:
         raise AssertionError("Invalid sequence field accepted")
 

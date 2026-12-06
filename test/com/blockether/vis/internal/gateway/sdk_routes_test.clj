@@ -221,6 +221,27 @@
                   (expect (= "ready" (slurp (io/file scratch "ready"))))))
               (finally (release!))))))))
 
+(defdescribe sdk-shell-worker-write-paths
+  (it "gives a package shell access only to its own worker scratch"
+      (with-gateway
+        (fn [app base root]
+          (let [route (str base "/bash")
+                sid (last (str/split base #"/"))
+                scratch (doto (io/file root "worker" "scratch") .mkdirs)
+                path (.getCanonicalPath scratch)
+                host #(app (assoc % :vis.host/exchange true :vis.host/owner "language"
+                                    :vis.host/session sid :vis.host/worker-scratch path))
+                opts {"command" "printf ready > ready" "cwd" path
+                      "is_jailed" true "allow_read_write" [path]}]
+            (expect (= 403 (first (call! app :post route "a" opts))))
+            (expect (= 403 (first (call! host :post route "a"
+                                        (assoc opts "allow_read_write" [(.getParent scratch)])))))
+            (let [[status shell] (call! host :post route "a" opts)]
+              (expect (= 200 status) (pr-str shell))
+              (expect (= 0 (get-in (call! host :get (str route "/" (get shell "id"))
+                                      "a" nil "wait_ms=5000") [1 "exit"]))))
+            (expect (= "ready" (slurp (io/file scratch "ready")))))))))
+
 (defdescribe sdk-shell-deadline
   (it "stops a running shell at its deadline without waiting for the caller"
       (with-gateway
