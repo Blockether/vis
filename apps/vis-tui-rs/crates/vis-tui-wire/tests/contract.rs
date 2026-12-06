@@ -427,6 +427,23 @@ async fn repeated_create_takes_the_unanswered_key_once() {
 }
 
 #[tokio::test]
+async fn group_session_create_sends_the_group_in_the_request() {
+    let mut created = Exchange::recorded("POST /v1/sessions", 0, "?include=resume");
+    let group = "e16dc963-9bfe-4fd8-86c7-180c7b1ea135";
+    let options = serde_json::from_value(created.body.clone()).unwrap();
+    created.body["group_id"] = json!(group);
+    let id = created.value()["id"].as_str().unwrap().to_owned();
+    mock_calls(vec![created], async |client| {
+        let session = client
+            .create_session_in_group(&options, Some(group))
+            .await
+            .unwrap();
+        assert_eq!(session.id, id);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn runtimes_hides_unavailable_entries_and_accepts_a_missing_catalog() {
     let mut catalog = answers()["GET /v1/runtimes"].clone();
     let mut unavailable = catalog["runtimes"][0].clone();

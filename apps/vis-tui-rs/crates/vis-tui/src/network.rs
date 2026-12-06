@@ -45,6 +45,19 @@ pub enum Feature {
         delta: isize,
     },
     Mutate(vis_tui_wire::navigator::Mutation),
+    SetBrowserFavorite {
+        id: String,
+        favorite: bool,
+    },
+    MoveNavigatorSession {
+        mutation: vis_tui_wire::navigator::Mutation,
+        notice: &'static str,
+        reopen: bool,
+    },
+    CreateNavigatorDestination {
+        create: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     Settings(settings::Effect, Option<String>),
     Models(String),
     RunKeybinding {
@@ -55,6 +68,7 @@ pub enum Feature {
         label: String,
     },
     CreateSession,
+    CreateSessionInGroup(String),
     SelectModel(String, Option<settings::provider::ModelPick>),
     Activity {
         sid: String,
@@ -143,8 +157,19 @@ pub enum FeatureReply {
         label: String,
         result: Result<Value, String>,
     },
-    Created(Result<Value, Error>),
+    Created(Result<vis_tui_wire::model::SessionCreated, Error>),
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
+    BrowserFavorite {
+        mutation: vis_tui_wire::navigator::Mutation,
+        favorite: bool,
+        result: Result<Value, String>,
+    },
+    NavigatorMoved {
+        mutation: vis_tui_wire::navigator::Mutation,
+        result: Result<Value, String>,
+        notice: &'static str,
+        reopen: bool,
+    },
     Written(Result<Value, String>),
     Activity {
         sid: String,
@@ -215,6 +240,69 @@ impl Feature {
                 let result = client.navigator_mutation(&mutation).await.map_err(error);
                 FeatureReply::Mutated(mutation, result)
             }
+            Self::SetBrowserFavorite { id, favorite } => {
+                let mutation = vis_tui_wire::navigator::Mutation::EditSession {
+                    id,
+                    edit: json!({"is_favorite": favorite}),
+                };
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::BrowserFavorite {
+                    mutation,
+                    favorite,
+                    result,
+                }
+            }
+            Self::MoveNavigatorSession {
+                mutation,
+                notice,
+                reopen,
+            } => {
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::NavigatorMoved {
+                    mutation,
+                    result,
+                    notice,
+                    reopen,
+                }
+            }
+            Self::CreateNavigatorDestination { create, sessions } => {
+                use vis_tui_wire::navigator::Mutation;
+                let result = async {
+                    let destination = client.navigator_mutation(&create).await.map_err(error)?;
+                    let id = destination["id"].as_str().ok_or_else(|| {
+                        "The gateway did not return the destination ID".to_owned()
+                    })?;
+                    let mut moved = None;
+                    for session in sessions {
+                        let assign = match &create {
+                            Mutation::CreateProject { .. } => Mutation::EditSession {
+                                id: session,
+                                edit: json!({"project_id": id}),
+                            },
+                            Mutation::CreateGroup { .. } => Mutation::AssignGroup {
+                                id: session,
+                                group: Some(id.to_owned()),
+                            },
+                            _ => return Err("The action does not create a destination".into()),
+                        };
+                        moved = Some(client.navigator_mutation(&assign).await.map_err(error)?);
+                    }
+                    Ok(moved.unwrap_or(destination))
+                }
+                .await;
+                let reopen = matches!(create, Mutation::CreateProject { .. });
+                let notice = if reopen {
+                    "Moved session to project"
+                } else {
+                    "Moved session to group"
+                };
+                FeatureReply::NavigatorMoved {
+                    mutation: create,
+                    result,
+                    notice,
+                    reopen,
+                }
+            }
             Self::Settings(effect, session) => FeatureReply::Settings(
                 settings::runtime::run(client, &vis_tui_wire::target::vis_home(), session, effect)
                     .await
@@ -237,16 +325,20 @@ impl Feature {
                     .map_err(error);
                 FeatureReply::Keybinding { sid, label, result }
             }
-            Self::CreateSession => {
-                let request = serde_json::from_value(
-                    json!({"channel":"tui", "root":std::env::current_dir().ok(), "idempotency_key":format!("tui:{}-{}", std::process::id(), wall_ms())}),
-                );
-                let created = match request {
-                    Ok(request) => client.create_session(&request).await.and_then(|session| {
-                        serde_json::to_value(session).map_err(|_| Error::Decode)
-                    }),
-                    Err(_) => Err(Error::Decode),
+            Self::CreateSession | Self::CreateSessionInGroup(_) => {
+                let group = match &self {
+                    Self::CreateSessionInGroup(group) => Some(group.as_str()),
+                    _ => None,
                 };
+                let request = vis_tui_wire::model::SessionCreateRequest {
+                    channel: Some("tui".into()),
+                    root: std::env::current_dir()
+                        .ok()
+                        .and_then(|path| path.into_os_string().into_string().ok()),
+                    idempotency_key: Some(format!("tui:{}-{}", std::process::id(), wall_ms())),
+                    ..Default::default()
+                };
+                let created = client.create_session_in_group(&request, group).await;
                 FeatureReply::Created(created)
             }
             Self::Activity {

@@ -129,10 +129,19 @@ impl Features for PromptView<'_> {
         }
     }
     fn keeps_foreground_under_overlay(&self) -> bool {
-        self.runtime
-            .dialogs
-            .top()
-            .is_some_and(|modal| modal.id == "live-controls")
+        self.runtime.dialogs.top().is_some_and(|modal| {
+            modal.id == "live-controls"
+                || (modal.id == navigator::modal::BROWSER_ID
+                    && self
+                        .runtime
+                        .team
+                        .notifications
+                        .pager(
+                            crate::agent_team::notifications::Lane::Global,
+                            self.now_ms as i64,
+                        )
+                        .is_some())
+        })
     }
     fn foreground(
         &mut self,

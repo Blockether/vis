@@ -69,6 +69,10 @@ pub enum Effect {
         groups: Vec<Value>,
         selected: std::collections::BTreeSet<String>,
     },
+    SetBrowserFavorite {
+        id: String,
+        favorite: bool,
+    },
     ChooseSessionGroup(menu::Target),
     ChooseSessionProject(menu::Target),
 }
