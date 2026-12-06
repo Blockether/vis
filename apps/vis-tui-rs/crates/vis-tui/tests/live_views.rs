@@ -311,7 +311,84 @@ fn width_matches_lanterna_on_the_live_corpus() {
 }
 
 #[test]
-#[ignore = "Report materialization of accepted engine fixture operations"]
+fn accepted_thread_updates_and_canvas_remove() {
+    let mut pane = Pane::opened(json!({"id":"v", "seq":0, "nodes":[
+        {"id":"diff", "type":"diff"},
+        {"id":"single", "type":"thread", "draft":"old", "is_resolved":true},
+        {"id":"canvas", "type":"canvas", "cards":[{"id":"a"},{"id":"b"}],
+         "threads":[{"id":"discussion-a", "item_id":"a"},{"id":"discussion-b", "item_id":"b"}]}
+    ]}));
+    let message = json!({"id":"m", "author":{"kind":"agent"}, "body":"Hi", "created_at":5});
+    let anchor = json!({"path":"a.py", "side":"new", "start_line":2, "line":4});
+    pane.patch(&json!({"view_id":"v", "seq":1, "ops":[
+        {"op":"thread", "node_id":"diff", "thread":{"id":"t", "anchor":anchor, "messages":[message]}},
+        {"op":"thread", "node_id":"single", "thread":{"id":"single", "messages":[message]}},
+        {"op":"remove", "node_id":"canvas", "item_ids":["a"]}
+    ]})).unwrap();
+    let nodes = items(&pane.view["nodes"]);
+    assert_eq!(nodes[0]["threads"][0]["anchor"], anchor);
+    assert_eq!(
+        nodes[1],
+        json!({"id":"single", "type":"thread", "messages":[message]})
+    );
+    assert_eq!(
+        nodes[2]["threads"],
+        json!([{"id":"discussion-b", "item_id":"b"}])
+    );
+    pane.patch(&json!({"view_id":"v", "seq":2, "ops":[
+        {"op":"remove", "node_id":"diff", "item_ids":["t"]}
+    ]}))
+    .unwrap();
+    assert_eq!(pane.view["nodes"][0]["threads"], json!([]));
+}
+
+#[test]
+fn live_scene_paint_samples_the_held_pose_between_updates() {
+    let mut state = live_views::LiveViewsState::default();
+    let scene = json!({"id":"scene", "type":"scene", "width":10, "height":10, "fov":0, "tick_ms":100,
+        "objects":[{"id":"box", "mesh":"box", "scale":2, "x":2, "y":5, "color":"#ff0000", "is_emissive":true}]});
+    let send = live_views::update;
+    use live_views::{LiveViewsMsg as Msg, layout::Body};
+    send(&mut state, Msg::Tick(1000));
+    send(
+        &mut state,
+        Msg::Open(json!({"id":"v", "seq":0, "nodes":[scene]})),
+    );
+    send(&mut state, Msg::Tick(1100));
+    assert!(
+        send(
+            &mut state,
+            Msg::Patch(json!({"view_id":"v", "seq":1, "ops":[
+                {"op":"append", "node_id":"scene", "objects":[{"id":"box", "x":8}]}
+            ]}))
+        )
+        .is_empty()
+    );
+    let pane = &state.panes[0];
+    let pixels = |at| {
+        live_views::layout::plan(pane, 20, at)
+            .rows
+            .into_iter()
+            .filter_map(|row| {
+                if let Body::Scene(pixels) = row.body {
+                    Some(pixels)
+                } else {
+                    None
+                }
+            })
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    assert!(pane.scene_is_moving(1150));
+    assert!(!pane.scene_is_moving(1250));
+    assert_eq!(pixels(1099), pixels(1100));
+    assert_ne!(pixels(1100), pixels(1150));
+    assert_ne!(pixels(1150), pixels(1250));
+    assert_eq!(pane.view["nodes"][0]["objects"][0]["x"], 8);
+}
+
+#[test]
+#[ignore = "Audit raw contract patches before gateway normalization"]
 fn patch_materializer_report() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../../../packages/vis-contract/resources/vis-contract/fixtures/live-view-checks.json",
@@ -346,5 +423,5 @@ fn patch_materializer_report() {
             println!("{}: {:?}, {} != {}", case["name"], result, actual, expected);
         }
     }
-    println!("{good}/{total} accepted patch checks matched");
+    println!("{good}/{total} raw patch checks matched");
 }

@@ -1203,7 +1203,17 @@ fn leaves(
         "list" | "chart" | "board" | "canvas" | "thread" => {
             super::primitives::layout(pane, node, id, cols)
         }
-        "scene" => super::scene_raster::rows(id, node, cols),
+        "scene" => {
+            if let Some(motion) = pane
+                .scene_motion
+                .get(id)
+                .filter(|m| m.is_moving(now as f64))
+            {
+                super::scene_raster::rows(id, &motion.drawn(node, now as f64), cols)
+            } else {
+                super::scene_raster::rows(id, node, cols)
+            }
+        }
         "image" => super::pictures::rows(node, id, cols),
         "media" => crate::media::media_rows(node, cols as u16)
             .into_iter()

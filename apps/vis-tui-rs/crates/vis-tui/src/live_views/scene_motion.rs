@@ -96,6 +96,11 @@ pub struct Motion {
 impl Motion {
     /// Update the held motion; return the scene to draw and whether the clock should keep ticking.
     pub fn step(&mut self, scene: &Value, now: f64) -> (Value, bool) {
+        self.retarget(scene, now);
+        (self.drawn(scene, now), self.is_moving(now))
+    }
+
+    pub(crate) fn retarget(&mut self, scene: &Value, now: f64) {
         let tick = scene["tick_ms"]
             .as_f64()
             .or_else(|| schema::number("scene", "tick_ms"))
@@ -127,6 +132,13 @@ impl Motion {
                 })
                 .collect();
         }
+    }
+
+    pub fn is_moving(&self, now: f64) -> bool {
+        self.eases.values().any(|e| now - e.start < e.duration)
+    }
+
+    pub fn drawn(&self, scene: &Value, now: f64) -> Value {
         let mut drawn = scene.clone();
         if let Some(objects) = drawn["objects"].as_array_mut() {
             for object in objects {
@@ -137,9 +149,6 @@ impl Motion {
                 }
             }
         }
-        (
-            drawn,
-            self.eases.values().any(|e| now - e.start < e.duration),
-        )
+        drawn
     }
 }
