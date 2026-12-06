@@ -68,7 +68,7 @@ four states of the disclosure labels.
 | `C-x m c` | `pick-model` | `keymap.json:217` | `network.rs::Feature::Models` |
 | `C-x m r` | `pick-reasoning` | `keymap.json:224` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-model-settings` checks that the Rust chip reflects the saved simplified level in both themes; the detailed picker still needs a replay |
 | `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | PARTIAL: writes speed at session scope for Codex; requires a provider replay |
-| `C-x m l` | `cycle-verbosity` | `keymap.json:240` | PARTIAL: writes verbosity at session scope only when the model supports it; requires a provider replay |
+| `C-x m l` | `cycle-verbosity` | `keymap.json:240` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-verbosity` checks low and the saved medium chip in both themes; the reference keeps showing low |
 | `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-model-settings` checks the Rust chip changes from summarized to omitted after a saved toggle in both themes |
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
 | `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |

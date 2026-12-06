@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -eq 0 ]]; then set -- groups fork team transfer move metrics import queue model model-settings new live-panel; fi
+if [[ $# -eq 0 ]]; then set -- groups fork team transfer move metrics import queue model model-settings verbosity new live-panel; fi
 mkdir -p target
 out=$(mktemp -d "target/keys-shared.XXXXXX")
 printf 'Captures: %s\n' "$out"
@@ -21,7 +21,7 @@ for scene in "$@"; do
     metrics) world=e2e/worlds/keys-shared-metrics.json
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
     import) world=e2e/worlds/palette-import.json ;;
-    model|model-settings|new)
+    model|model-settings|verbosity|new)
       world="e2e/worlds/keys-shared-${scene%-settings}.json"
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
     live-panel) world=e2e/worlds/keys-session-apps.json
@@ -35,9 +35,9 @@ for scene in "$@"; do
   export TUIDIFF_WORLD="$world"
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-shared-$scene.tuid"
   for theme in dark light; do
-    if [[ "$scene" == model-settings ]]; then
+    if [[ "$scene" == model-settings || "$scene" == verbosity ]]; then
       for client in reference candidate; do
-        TUIDIFF_COLS=160 TUIDIFF_SCENARIO="e2e/scenarios/keys-shared-model-settings-$client.tuid" \
+        TUIDIFF_COLS=160 TUIDIFF_SCENARIO="e2e/scenarios/keys-shared-$scene-$client.tuid" \
           TUIDIFF_WORKSPACE="$workspace" "./e2e/$client.sh" "$mode" "$theme" "$out/$scene-$theme-$client"
       done
       # The reference does not refresh these chips after the settings change.
