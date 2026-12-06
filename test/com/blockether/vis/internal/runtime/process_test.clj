@@ -263,7 +263,13 @@
                 (expect (= {:id "toy" :version "1.0.0"
                             :digest (get-in environment [:runtime/artifact :digest])}
                            (:package-pin fresh))))
-              (finally (fs/delete-tree next-root))))))))
+              (finally (fs/delete-tree next-root)))))))
+  (it "records the pid of the worker, not of its jail launcher"
+      ;; On Linux, the jail launcher and Bubblewrap stay the parents of the worker.
+      (with-environment
+        (fn [environment]
+          (expect (= (str (:worker-pid (runtime/context environment)))
+                     (:value (execution/run-block! environment "pid" {}))))))))
 
 (defn- with-park-worker
   [capable? handler f]

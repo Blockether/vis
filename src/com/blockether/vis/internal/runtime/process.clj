@@ -477,16 +477,23 @@
               :else (do (Thread/sleep 10) (recur))))))
 
 (defn- worker-pid
-  "Pid of the worker itself. On Linux, Bubblewrap stays the parent of the worker:
-   follow its only child down. A setuid Bubblewrap hides its command."
-  [^Process process]
-  (loop [^java.lang.ProcessHandle handle (.toHandle process)]
-    (let [command (.orElse (.command (.info handle)) "")
-          children (with-open [stream (.children handle)] (vec (.toList stream)))]
-      (if (and (= 1 (count children))
-               (or (str/blank? command) (= "bwrap" (.getName (io/file ^String command)))))
-        (recur (first children))
-        (.pid handle)))))
+  "Pid of the worker itself. On Linux, the jail launcher and Bubblewrap stay the
+   parents of the worker: find the descendant that runs the `executable` file."
+  [^Process process executable]
+  (let [name (.getName (io/file (str executable)))
+        ;; A jailed child can hide its executable; its command line stays readable.
+        named? (fn [^java.lang.ProcessHandle handle]
+                 (let [info (.info handle)
+                       line (first (str/split (.orElse (.commandLine info) "") #" " 2))]
+                   (some #(= name (.getName (io/file ^String %)))
+                         [(.orElse (.command info) "") line])))]
+    (or (when-not (named? (.toHandle process))
+          (with-open [stream (.descendants process)]
+            (some-> (.orElse (.findFirst (.filter stream (reify java.util.function.Predicate
+                                                           (test [_ handle] (named? handle)))))
+                             nil)
+                    (.pid))))
+        (.pid process))))
 
 (defn- launch!
   [{:keys [runtime-dir] :as descriptor} environment]
@@ -566,7 +573,7 @@
             ;; Set a finite lifetime even if a worker exits between blocks.
             (.thenRun (.onExit process) ^Runnable #(finish! context :exited))
             (assoc context
-              :worker-pid (worker-pid process)
+              :worker-pid (worker-pid process (first argv))
               :capabilities (set (get reply "capabilities"))
               :read-only-roots (set (get-in limits ["filesystem" "read"]))
               :write-roots (mapv #(Path/of ^String % (make-array String 0))

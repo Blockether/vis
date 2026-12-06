@@ -696,6 +696,7 @@ public class ToyWorker {
                             case "set": saved = "ChQe"; break;
                             case "set-large": saved = "QUFB".repeat(350_000); break;
                             case "get": result = "\"" + saved + "\""; break;
+                            case "pid": result = "\"" + ProcessHandle.current().pid() + "\""; break;
                         }
                         if (source.startsWith("host-call:")) {
                             var parts = source.split(":", 3);
