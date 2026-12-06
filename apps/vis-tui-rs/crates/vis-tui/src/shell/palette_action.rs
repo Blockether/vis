@@ -162,14 +162,24 @@ impl Runtime {
                 .active_session()
                 .and_then(|s| s.project_id.as_deref())
                 .or(self.navigator.active_project.as_deref());
-            let root = self
-                .navigator
-                .projects
-                .iter()
-                .find(|row| row["id"].as_str() == project)
+            let root = project
+                .and_then(|id| {
+                    self.navigator
+                        .projects
+                        .iter()
+                        .chain(&self.browser.projects)
+                        .find(|row| row["id"].as_str() == Some(id))
+                })
                 .and_then(|row| row["workspace_root"].as_str())
-                .unwrap_or_default()
-                .into();
+                .filter(|root| !root.is_empty())
+                .or_else(|| app.active_session()?.workspace_root.as_deref())
+                .map(str::to_owned)
+                .or_else(|| {
+                    std::env::current_dir()
+                        .ok()
+                        .map(|dir| dir.to_string_lossy().into_owned())
+                })
+                .unwrap_or_default();
             self.open_navigator_modal(modal::action(Dialog::Import(ImportPlace {
                 root,
                 project: project.map(str::to_owned),

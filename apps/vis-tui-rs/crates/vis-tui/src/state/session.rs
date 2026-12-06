@@ -51,6 +51,7 @@ pub struct SessionState {
     pub views: ViewsState,
     pub group_id: Option<String>,
     pub project_id: Option<String>,
+    pub(crate) workspace_root: Option<String>,
     pub archived: bool,
     pub group_archived: bool,
     pub goal: Option<String>,
@@ -103,6 +104,7 @@ impl SessionState {
             views: ViewsState::default(),
             group_id: None,
             project_id: None,
+            workspace_root: None,
             archived: false,
             group_archived: false,
             goal: None,
@@ -171,6 +173,9 @@ impl SessionState {
         }
         if let Some(value) = row.get("project_id") {
             self.project_id = string(value);
+        }
+        if let Some(value) = row.get("workspace") {
+            self.workspace_root = string(&value["root"]);
         }
         if let Some(value) = row.get("goal") {
             self.goal = string(value);
