@@ -55,6 +55,36 @@ async fn queued_recovery_effect_rechecks_proof_before_http_dispatch() {
         700,
     );
     assert!(status(&proof, ResumeStatus::Ready));
+    assert_no_dispatch(effect).await;
+}
+
+#[tokio::test]
+async fn queued_view_effect_does_not_dispatch_after_live_close() {
+    let mut app = open();
+    attached(&mut app);
+    let effect = view_mark(&mut app, 6)
+        .effects
+        .into_iter()
+        .find(|e| {
+            matches!(
+                e,
+                Effect::Session {
+                    request: SessionRequest::RecoverView { .. },
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let proof = push(
+        &mut app,
+        json!({"type":"view.close","view_id":"v","seq":7}),
+        701,
+    );
+    assert!(status(&proof, ResumeStatus::Ready));
+    assert_no_dispatch(effect).await;
+}
+
+async fn assert_no_dispatch(effect: Effect) {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = Target::resolve(
         Some(&server.local_addr().unwrap().to_string()),
@@ -90,6 +120,6 @@ async fn queued_recovery_effect_rechecks_proof_before_http_dispatch() {
     };
     assert!(
         request.is_none(),
-        "already proved queue work still dispatched HTTP: {request:?}"
+        "already proved recovery work still dispatched HTTP: {request:?}"
     );
 }

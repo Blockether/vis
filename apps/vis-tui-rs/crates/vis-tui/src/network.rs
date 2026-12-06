@@ -1222,8 +1222,10 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
             None
         }
         Effect::Session { id, epoch, request } => {
-            if matches!(&request, SessionRequest::Repair(base) if !base.needed()) {
-                return None;
+            match &request {
+                SessionRequest::Repair(base) if !base.needed() => return None,
+                SessionRequest::RecoverView { permit, .. } if !permit.needed() => return None,
+                _ => {}
             }
             let result = read_or_write(client, &id, &request)
                 .await

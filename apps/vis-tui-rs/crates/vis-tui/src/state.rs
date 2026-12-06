@@ -13,7 +13,7 @@ mod voice;
 pub use draft::{Draft, HISTORY_LIMIT, History};
 pub use mirror::{TaskState, TeamState, ViewMsg, ViewRecord, ViewsState};
 pub use queue::{Delivery, QueueCommand, QueueMsg, QueueRow, QueueState};
-pub use session::{RepairBaseline, RepairPart, SessionState};
+pub use session::{ReadPermit, RepairBaseline, RepairPart, SessionState};
 pub use turn::{ActiveTurn, Turn, TurnStatus};
 
 pub use queue::request_body;
@@ -219,6 +219,7 @@ pub enum SessionRequest {
         stamp: Stamp,
         epoch: u64,
         through: u64,
+        permit: ReadPermit,
     },
     ProviderLimits {
         provider: String,

@@ -270,5 +270,186 @@ fn held_start_outside_cold_tail_requests_stored_turn() {
     assert_eq!(rows[0].content[0]["markdown"], "Recovered answer");
 }
 
+fn find_repair(out: &Update) -> Option<SessionRequest> {
+    out.effects.iter().find_map(|e| match e {
+        Effect::Session {
+            request: r @ SessionRequest::Repair(_),
+            ..
+        } => Some(r.clone()),
+        _ => None,
+    })
+}
+fn recover_view(out: &Update) -> Option<SessionRequest> {
+    out.effects.iter().find_map(|e| match e {
+        Effect::Session {
+            request: r @ SessionRequest::RecoverView { .. },
+            ..
+        } => Some(r.clone()),
+        _ => None,
+    })
+}
+fn view_mark(app: &mut App, seq: u64) -> Update {
+    push(
+        app,
+        json!({"type":"event.elided","reason":"frame_size","event_type":"view.patch","view_id":"v","seq":seq}),
+        seq * 100,
+    )
+}
+
+fn repair_flights_after_epoch_change(fail: bool) -> usize {
+    let mut app = open();
+    attached(&mut app);
+    let old = repair(&stub(&mut app, "queue.paused", "q", 6));
+    let out = reply(&mut app, old, Err("500".into()), 601);
+    assert!(!status(&out, ResumeStatus::Ready));
+    app.reduce(Message::StreamDisconnected);
+    let frame = json!({"epoch":"new","seq":1,"reset":true,"turn":null});
+    let r = repair(&snapshot(&mut app, 2, frame));
+    let good = baseline(json!([]));
+    let mut requests = 1;
+    reply(
+        &mut app,
+        r,
+        if fail {
+            Err("500".into())
+        } else {
+            Ok(good.clone())
+        },
+        1000,
+    );
+    for now in (1001..=601000).step_by(100) {
+        let out = app.reduce(Message::Tick(now));
+        if let Some(r) = find_repair(&out) {
+            requests += 1;
+            let good = if matches!(&r,SessionRequest::Repair(b) if b.queue_only) {
+                good["queue"].clone()
+            } else {
+                good.clone()
+            };
+            reply(
+                &mut app,
+                r,
+                if fail { Err("500".into()) } else { Ok(good) },
+                now,
+            );
+        }
+    }
+    requests
+}
+#[test]
+fn old_epoch_queue_marks_cannot_keep_repair_alive() {
+    assert_eq!(repair_flights_after_epoch_change(false), 1);
+    assert_eq!(repair_flights_after_epoch_change(true), 3);
+}
+
+#[test]
+fn slow_parked_read_is_not_dispatched_again_by_explicit_reattach() {
+    let mut app = open();
+    attached(&mut app);
+    history_rows(&mut app, json!([{"turn_id":"a","status":"completed"}]));
+    stub(&mut app, "iteration.completed", "a", 6);
+    let r = repair(&snapshot(&mut app, 2, cold(7)));
+    let out = reply(&mut app, r, Ok(baseline(json!([]))), 701);
+    let [first] = reads(&out).try_into().expect("one parked read");
+    let out = warm(&mut app, 3, 8);
+    assert!(
+        reads(&out).is_empty(),
+        "first read has not finished, but another issued for same ID"
+    );
+    let late = reply(&mut app, first, Err("500".into()), 801);
+    assert!(reads(&late).is_empty());
+    assert_eq!(reads(&warm(&mut app, 4, 9)).len(), 1);
+}
+
+fn find_probe(out: &Update) -> Option<SessionRequest> {
+    out.effects.iter().find_map(|e| match e {
+        Effect::Session {
+            request:
+                r @ SessionRequest::Turn {
+                    purpose: TurnRead::Probe { .. },
+                    ..
+                },
+            ..
+        } => Some(r.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn input_view_proof_from_canonical_inputs_does_not_need_a_live_view_get() {
+    let mut app = open();
+    attached(&mut app);
+    let out = push(
+        &mut app,
+        json!({"type":"event.elided","reason":"frame_size","event_type":"view.open","view_id":"v","seq":6}),
+        600,
+    );
+    let r = recover_view(&out).unwrap();
+    reply(
+        &mut app,
+        r,
+        Err("404 view-not-found: input is not a live view".into()),
+        601,
+    );
+    let r = repair(&attach_snapshot(&mut app, 2, cold(7), true));
+    let mut data = baseline(json!([]));
+    data["input"] = json!([{"request_id":"v","kind":"input","nodes":[{"id":"n","type":"plaintext","text":"Question"}]}]);
+    let out = reply(&mut app, r, Ok(data), 701);
+    assert_eq!(session(&app).views.input[0]["request_id"], "v");
+    assert!(recover_view(&out).is_none());
+    assert!(
+        status(&out, ResumeStatus::Ready),
+        "the recovered input body is in the mirror but the mark did not clear"
+    );
+}
+
+#[test]
+fn a_view_followup_does_not_dispatch_while_detached() {
+    let mut app = open();
+    attached(&mut app);
+    let r = recover_view(&view_mark(&mut app, 6)).unwrap();
+    assert!(recover_view(&view_mark(&mut app, 7)).is_none());
+    app.reduce(Message::StreamDisconnected);
+    let out = reply(&mut app, r, Err("500".into()), 701);
+    assert!(
+        recover_view(&out).is_none(),
+        "old response started a trailing view GET after stream disconnect"
+    );
+}
+
+#[test]
+fn cold_history_settles_missed_terminal_even_if_one_by_id_read_failed() {
+    let mut app = open();
+    attached(&mut app);
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"t","seq":6,"request":"Work"}),
+        120,
+    );
+    app.reduce(Message::StreamDisconnected);
+    let out = snapshot(&mut app, 2, cold(7));
+    reply(&mut app, find_probe(&out).unwrap(), Err("500".into()), 701);
+    let terminal = json!({"turn_id":"t","status":"completed","request":"Work","content":[{"type":"prose","markdown":"Stored answer"}]});
+    let turns = json!([
+        {"turn_id":"prev","status":"completed","request":"Earlier"},
+        terminal,
+        {"turn_id":"next","status":"completed","request":"Later"}
+    ]);
+    reply(&mut app, repair(&out), Ok(baseline(turns)), 702);
+    assert!(find_probe(&app.reduce(Message::Tick(600_000))).is_none());
+    assert!(
+        session(&app).active_turn.is_none(),
+        "canonical cold transcript shows terminal but UI never leaves running"
+    );
+    let rows = session(&app).transcript_turns();
+    assert_eq!(
+        rows.iter()
+            .filter_map(|row| row.id.as_deref())
+            .collect::<Vec<_>>(),
+        ["prev", "t", "next"]
+    );
+    assert_eq!(rows[1].content[0]["markdown"], "Stored answer");
+}
+
 #[path = "attach_dispatch_tests.rs"]
 mod dispatch;

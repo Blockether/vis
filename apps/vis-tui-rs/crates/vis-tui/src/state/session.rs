@@ -22,7 +22,10 @@ use vis_tui_wire::{
 };
 
 fn view_id(data: &Value) -> Option<&str> {
-    data["view_id"].as_str().or_else(|| data["id"].as_str())
+    data["view_id"]
+        .as_str()
+        .or_else(|| data["request_id"].as_str())
+        .or_else(|| data["id"].as_str())
 }
 
 fn full_view(data: &Value) -> bool {
@@ -52,11 +55,12 @@ struct ColdViews {
     live: Vec<Value>,
     apps: Vec<Value>,
     input: Vec<Value>,
+    input_seen: Option<u64>,
 }
 
 /// Shared with the queued request so proof can retire a read before it starts.
 #[derive(Clone, Debug, Default)]
-struct ReadPermit(Arc<AtomicBool>);
+pub struct ReadPermit(Arc<AtomicBool>);
 
 impl PartialEq for ReadPermit {
     fn eq(&self, other: &Self) -> bool {
@@ -65,6 +69,16 @@ impl PartialEq for ReadPermit {
 }
 
 impl Eq for ReadPermit {}
+
+impl ReadPermit {
+    pub(crate) fn needed(&self) -> bool {
+        !self.0.load(Ordering::Acquire)
+    }
+
+    fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepairBaseline {
@@ -83,11 +97,11 @@ impl RepairBaseline {
     }
 
     pub fn needed(&self) -> bool {
-        !self.permit.0.load(Ordering::Acquire)
+        self.permit.needed()
     }
 
     fn cancel(&self) {
-        self.permit.0.store(true, Ordering::Release);
+        self.permit.cancel();
     }
 }
 
@@ -171,7 +185,7 @@ pub struct SessionState {
     cold_remaining: u8,
     cold_views: ColdViews,
     trace_reads: BTreeSet<String>,
-    view_reads: BTreeSet<String>,
+    view_reads: BTreeMap<String, ReadPermit>,
     stamp: Option<Stamp>,
     attach_epoch: Option<String>,
     cold_pending: bool,
@@ -245,7 +259,7 @@ impl SessionState {
             cold_remaining: 0,
             cold_views: ColdViews::default(),
             trace_reads: BTreeSet::new(),
-            view_reads: BTreeSet::new(),
+            view_reads: BTreeMap::new(),
             stamp: None,
             attach_epoch: None,
             cold_pending: false,
@@ -807,6 +821,7 @@ impl SessionState {
         self.attach_not_live = true;
         self.team.stale = true;
         self.cancel_repair();
+        self.cancel_view_reads();
         self.repair_retry = None;
     }
 
@@ -835,11 +850,12 @@ impl SessionState {
         self.repair_failures = 0;
         self.cancel_repair();
         self.repair_retry = None;
-        self.trace_reads.clear();
-        self.view_reads.clear();
+        self.cancel_view_reads();
         if changed_epoch {
             self.cursor = -1;
-            // Sequence numbers from the previous epoch are not comparable.
+            // The new cold queue is the baseline; old pause and order changes
+            // cannot be compared to sequence numbers in this epoch.
+            self.gaps.retain(|_, gap| !gap.queue());
             self.gap_epoch = self.gap_epoch.wrapping_add(1);
         }
         if self.cold_pending {
@@ -1280,11 +1296,29 @@ impl SessionState {
         self.gaps.retain(|&(at_epoch, seq), gap| {
             gap.view.as_deref() != Some(id) || at_epoch == epoch && seq > through
         });
+        self.retire_view_read(id);
+    }
+
+    fn retire_view_read(&mut self, id: &str) {
+        if !self
+            .gaps
+            .values()
+            .any(|gap| gap.view.as_deref() == Some(id))
+            && let Some(permit) = self.view_reads.remove(id)
+        {
+            permit.cancel();
+        }
+    }
+
+    fn cancel_view_reads(&mut self) {
+        for permit in std::mem::take(&mut self.view_reads).values() {
+            permit.cancel();
+        }
     }
 
     fn read_view_gap(&mut self, id: &str, through: u64, out: &mut Update) {
         let Some(stamp) = self.stamp else { return };
-        if self.view_reads.contains(id) {
+        if self.attach_not_live || self.view_reads.contains_key(id) {
             return;
         }
         let epoch = self.gap_epoch;
@@ -1299,7 +1333,8 @@ impl SessionState {
             }
         }
         if needed {
-            self.view_reads.insert(id.into());
+            let permit = ReadPermit::default();
+            self.view_reads.insert(id.into(), permit.clone());
             self.send(
                 out,
                 SessionRequest::RecoverView {
@@ -1307,6 +1342,7 @@ impl SessionState {
                     stamp,
                     epoch,
                     through,
+                    permit,
                 },
             );
         }
@@ -1570,7 +1606,7 @@ impl SessionState {
         self.send(out, SessionRequest::Repair(base));
     }
 
-    fn read_history(&mut self, page: &Value, older: bool, out: &mut Update) {
+    fn read_history(&mut self, page: &Value, older: bool, now: u64, out: &mut Update) {
         if !page["turns"].is_array() {
             return;
         }
@@ -1612,8 +1648,15 @@ impl SessionState {
                 .active_turn
                 .as_ref()
                 .is_some_and(|a| a.turn.matches(id, client_id))
-                || self.pending.iter().any(|p| p.turn.matches(id, client_id))
             {
+                if older || !self.cold_pending {
+                    continue;
+                }
+                // A cold transcript can prove a missed terminal even if the
+                // snapshot's stored-turn probe failed. Keep its window order.
+                self.settle(turn.clone(), now, false, out);
+            }
+            if self.pending.iter().any(|p| p.turn.matches(id, client_id)) {
                 continue;
             }
             if let Some(index) = self.turns.iter().position(|t| t.matches(id, client_id)) {
@@ -1653,7 +1696,7 @@ impl SessionState {
         let data = result.unwrap_or_default();
         let mut failed = base.parts;
         if base.needs(RepairPart::History) && data["history"]["turns"].is_array() {
-            self.read_history(&data["history"], false, out);
+            self.read_history(&data["history"], false, now, out);
             failed &= !(RepairPart::History as u8);
         }
         for (part, key, saved) in [
@@ -1667,6 +1710,9 @@ impl SessionState {
                 saved.clone_from(rows);
                 failed &= !(part as u8);
             }
+        }
+        if base.needs(RepairPart::Input) && data["input"].is_array() {
+            self.cold_views.input_seen = u64::try_from(base.seen).ok();
         }
         let queue = if base.queue_only {
             &data
@@ -1730,6 +1776,9 @@ impl SessionState {
                 let mut views = std::mem::take(&mut self.cold_views);
                 views.live.append(&mut views.apps);
                 self.views.repair(&views.live, &views.input, views.revision);
+                if let Some(through) = views.input_seen {
+                    self.prove_input_opens(&views.input, through);
+                }
             }
             if self.cold_remaining == 0 {
                 self.finish_cold_baseline(out);
@@ -1739,7 +1788,8 @@ impl SessionState {
         // trailing read even if the earlier marks used all their attempts.
         let trailing = self.gaps.iter().any(|(&(epoch, seq), gap)| {
             gap.queue()
-                && (epoch != base.epoch || i64::try_from(seq).is_ok_and(|seq| seq > base.seen))
+                && epoch == base.epoch
+                && i64::try_from(seq).is_ok_and(|seq| seq > base.seen)
         });
         if (failed != 0 || self.needs_queue_repair()) && (self.repair_failures < 2 || trailing) {
             self.repair_failures = self.repair_failures.saturating_add(1).min(2);
@@ -1761,6 +1811,18 @@ impl SessionState {
             }
         }
         out.repaint = true;
+    }
+
+    fn prove_input_opens(&mut self, rows: &[Value], through: u64) {
+        let ids = rows.iter().filter_map(view_id).collect::<BTreeSet<_>>();
+        self.gaps.retain(|&(epoch, seq), gap| {
+            gap.kind != "view.open"
+                || (epoch == self.gap_epoch && seq > through)
+                || gap.view.as_deref().is_none_or(|id| !ids.contains(id))
+        });
+        for id in ids {
+            self.retire_view_read(id);
+        }
     }
 
     fn finish_cold_baseline(&mut self, out: &mut Update) {
@@ -2004,7 +2066,7 @@ impl SessionState {
             SessionRequest::History { .. } => {
                 self.reading_older = false;
                 if let Ok(page) = result {
-                    self.read_history(&page, true, out);
+                    self.read_history(&page, true, now, out);
                 }
             }
             SessionRequest::Submit { row } => self.submitted(*row, result, now, out),
@@ -2140,10 +2202,12 @@ impl SessionState {
                 stamp,
                 epoch,
                 through,
+                permit,
             } => {
-                if self.stamp != Some(stamp) || !self.view_reads.remove(&id) {
+                if self.stamp != Some(stamp) || self.view_reads.get(&id) != Some(&permit) {
                     return;
                 }
+                self.view_reads.remove(&id);
                 let still_needed = self.gaps.iter().any(|(&(e, seq), gap)| {
                     gap.view.as_deref() == Some(id.as_str()) && (e != epoch || seq <= through)
                 });
@@ -2443,7 +2507,9 @@ impl SessionState {
         out: &mut Update,
     ) {
         if let TurnRead::Recovery { stamp, .. } = purpose {
-            if self.stamp != Some(stamp) || !self.trace_reads.remove(id) {
+            // Keep the slot until its result arrives, also across attach changes.
+            // Stale data must not replace the current generation.
+            if !self.trace_reads.remove(id) || self.stamp != Some(stamp) || self.attach_not_live {
                 return;
             }
             let Ok(data) = result else { return };
