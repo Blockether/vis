@@ -227,6 +227,13 @@ pub enum Intent {
     AssignProject {
         target: Target,
     },
+    AssignGroup {
+        project: String,
+        session: String,
+    },
+    AssignNewProject {
+        session: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -238,6 +245,16 @@ pub struct Request {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Mutate(Mutation),
+    MoveSession {
+        mutation: Mutation,
+        notice: &'static str,
+        reopen: bool,
+    },
+    ReopenBrowser,
+    CreateProjectAndAssign {
+        name: String,
+        session: String,
+    },
     MoveSidebarSessions {
         project: String,
         sessions: Vec<String>,
@@ -326,22 +343,33 @@ fn colors() -> Vec<Item> {
         .clone()
 }
 
-pub fn sidebar_move(project: String, sessions: Vec<String>, wire: &Value) -> Request {
-    let groups = wire["groups"]
+fn move_groups(wire: &Value) -> Vec<(String, String)> {
+    wire["groups"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|group| {
-            (
-                text(group, "id").into(),
+        .filter_map(|group| {
+            Some((
+                group["id"].as_str()?.into(),
                 format!("{}  ({})", text(group, "name"), num(group, "session_count")),
-            )
+            ))
         })
-        .collect();
+        .collect()
+}
+
+pub fn sidebar_move(project: String, sessions: Vec<String>, wire: &Value) -> Request {
     sidebar_action(Dialog::Move {
         project,
         sessions,
-        groups,
+        groups: move_groups(wire),
+    })
+}
+
+pub fn move_session(project: String, session: String, wire: &Value) -> Request {
+    action(Dialog::Move {
+        project,
+        sessions: vec![session],
+        groups: move_groups(wire),
     })
 }
 
@@ -618,7 +646,7 @@ pub fn search_project(projects: &[Value]) -> Request {
         .chain(
             projects
                 .iter()
-                .map(|project| item(text(project, "id"), super::project_label(project))),
+                .map(|project| item(text(project, "id"), text(project, "name"))),
         )
         .collect();
     Request {
@@ -627,7 +655,7 @@ pub fn search_project(projects: &[Value]) -> Request {
             "navigator/scope-project",
             "Search project",
             items,
-            content("select"),
+            PickerOptions::default(),
         ),
     }
 }
@@ -635,7 +663,11 @@ pub fn search_project(projects: &[Value]) -> Request {
 pub fn search_groups(groups: &[Value], selected: &BTreeSet<String>) -> Request {
     let items = groups
         .iter()
-        .map(|group| item(text(group, "id"), text(group, "name")))
+        .map(|group| {
+            let id = text(group, "id");
+            let short: String = id.chars().take(8).collect();
+            item(id, format!("{} · {short}", text(group, "name")))
+        })
         .collect();
     let options = PickerOptions {
         mode: PickMode::Check,
@@ -644,14 +676,40 @@ pub fn search_groups(groups: &[Value], selected: &BTreeSet<String>) -> Request {
     };
     Request {
         intent: Intent::SearchGroups,
-        modal: picker("navigator/scope-groups", "Search groups", items, options),
+        modal: picker(
+            "navigator/scope-groups",
+            "Search groups (any selected; empty means all)",
+            items,
+            options,
+        ),
+    }
+}
+
+fn move_picker_options(placeholder: &str) -> PickerOptions {
+    PickerOptions {
+        filter: true,
+        placeholder: Some(placeholder.into()),
+        ..content("move")
     }
 }
 
 pub fn assign_project(target: Target, projects: &[Value]) -> Request {
     let items = projects
         .iter()
-        .map(|project| item(text(project, "id"), super::project_label(project)))
+        .map(|project| {
+            item(
+                text(project, "id"),
+                format!(
+                    "{}  ({})",
+                    super::project_label(project),
+                    num(project, "session_count")
+                ),
+            )
+        })
+        .chain([
+            item(Value::Bool(true), "New project…"),
+            item(Value::Null, "Remove from project"),
+        ])
         .collect();
     Request {
         intent: Intent::AssignProject { target },
@@ -659,7 +717,7 @@ pub fn assign_project(target: Target, projects: &[Value]) -> Request {
             "navigator/assign-project",
             "Move session to project…",
             items,
-            content("move"),
+            move_picker_options("Type to filter projects…"),
         ),
     }
 }
@@ -668,37 +726,31 @@ pub fn assign_group(target: Target, groups: &[Value]) -> Option<Request> {
     let Target::Session { project, id, .. } = target else {
         return None;
     };
-    Some(action(Dialog::Move {
-        project,
-        sessions: vec![id],
-        groups: groups
-            .iter()
-            .map(|group| {
-                (
-                    text(group, "id").into(),
-                    format!("{}  ({})", text(group, "name"), num(group, "session_count")),
-                )
-            })
-            .collect(),
-    }))
-}
-
-/// Move the active session from its chord. The rail has its own layout.
-pub fn move_session(project: String, id: String, groups: &[Value]) -> Request {
-    let target = Target::Session {
-        project,
-        group: None,
-        id,
-    };
-    let mut request = assign_group(target, groups).expect("session target");
-    request.modal.title = "Move session to group…".into();
-    if let crate::dialogs::Dialog::Picker(picker) = &mut request.modal.dialog {
-        picker.options.filter = true;
-        picker.options.content_height = true;
-        picker.options.placeholder = Some("Type to filter groups…".into());
-        picker.options.enter_label = Some("move".into());
-    }
-    request
+    let items = groups
+        .iter()
+        .map(|group| {
+            item(
+                text(group, "id"),
+                format!("{}  ({})", text(group, "name"), num(group, "session_count")),
+            )
+        })
+        .chain([
+            item(Value::Bool(true), "New group…"),
+            item(Value::Null, "Remove from group"),
+        ])
+        .collect();
+    Some(Request {
+        intent: Intent::AssignGroup {
+            project,
+            session: id,
+        },
+        modal: picker(
+            "navigator/assign-group",
+            "Move session to group…",
+            items,
+            move_picker_options("Type to filter groups…"),
+        ),
+    })
 }
 
 fn group_color(project: String, root: String, name: String, sessions: Vec<String>) -> Request {
@@ -844,6 +896,25 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
                 })
                 .collect()
         }
+        (Intent::AssignGroup { project, session }, DialogResult::Item(item)) => {
+            if item.id == Value::Bool(true) {
+                return vec![Outcome::Show(Box::new(move_new_group(
+                    project,
+                    vec![session],
+                )))];
+            }
+            let group = item.id.as_str().map(str::to_owned);
+            let notice = if group.is_some() {
+                "Moved session to group"
+            } else {
+                "Removed session from group"
+            };
+            vec![Outcome::MoveSession {
+                mutation: Mutation::AssignGroup { id: session, group },
+                notice,
+                reopen: false,
+            }]
+        }
         (Intent::Action(Dialog::Export { session, title }), DialogResult::Item(item)) => {
             let Some(format) = item
                 .id
@@ -906,10 +977,40 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
                 target: Target::Session { id, .. },
             },
             DialogResult::Item(item),
-        ) => vec![Outcome::Mutate(Mutation::EditSession {
-            id,
-            edit: json!({"project_id": item.id}),
-        })],
+        ) => {
+            if item.id == Value::Bool(true) {
+                return vec![Outcome::Show(Box::new(Request {
+                    intent: Intent::AssignNewProject { session: id },
+                    modal: input(
+                        "navigator/assign-new-project",
+                        "New project",
+                        "Project name",
+                        "",
+                        &[],
+                    ),
+                }))];
+            }
+            let notice = if item.id.is_null() {
+                "Removed session from project"
+            } else {
+                "Moved session to project"
+            };
+            vec![Outcome::MoveSession {
+                mutation: Mutation::EditSession {
+                    id,
+                    edit: json!({"project_id": item.id}),
+                },
+                notice,
+                reopen: true,
+            }]
+        }
+        (Intent::AssignProject { .. }, DialogResult::Cancelled) => vec![Outcome::ReopenBrowser],
+        (Intent::AssignNewProject { session }, DialogResult::Text(name))
+            if !name.trim().is_empty() =>
+        {
+            vec![Outcome::CreateProjectAndAssign { name, session }]
+        }
+        (Intent::AssignNewProject { .. }, _) => vec![Outcome::ReopenBrowser],
         _ => Vec::new(),
     }
 }

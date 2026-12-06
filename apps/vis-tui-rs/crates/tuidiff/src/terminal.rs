@@ -320,7 +320,7 @@ impl Terminal {
             if self.closed {
                 if let Some(status) = self.child.try_wait()? {
                     ensure!(
-                        status.exit_code() == code,
+                        status.exit_code() == code && status.signal().is_none(),
                         "expected exit {code}, got {status}"
                     );
                     return Ok(());
@@ -364,17 +364,20 @@ impl Terminal {
         text
     }
 
-    pub fn wait_text(&mut self, text: &str, timeout: Duration) -> Result<()> {
+    pub fn wait_text(&mut self, text: &str, timeout: Duration, present: bool) -> Result<()> {
         let until = Instant::now() + timeout;
         loop {
-            if self.plain().contains(text) {
+            if self.plain().contains(text) == present {
                 return Ok(());
             }
             if !self.recv(until)? || Instant::now() >= until {
                 break;
             }
         }
-        bail!("did not find {text:?} in {timeout:?}")
+        if present {
+            bail!("did not find {text:?} in {timeout:?}");
+        }
+        bail!("{text:?} did not disappear in {timeout:?}")
     }
 
     pub fn wait_idle(&mut self, quiet: Duration) -> Result<()> {

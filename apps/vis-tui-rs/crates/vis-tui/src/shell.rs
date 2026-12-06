@@ -1,20 +1,21 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
 pub(crate) mod attachment_keys;
-pub(crate) mod attachments;
+pub(crate) mod automations;
 pub mod compose;
+mod fold_labels;
 pub mod footer;
 mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;
-pub mod labels;
 pub(crate) mod layers;
 pub mod layout;
 pub(crate) mod live_keys;
 pub mod model_keys;
 pub mod paint;
 mod palette;
+pub(crate) use fold_labels::{register_queue, register_transcript_hit};
 pub(crate) mod palette_action;
 pub mod paths;
 mod prefix;
@@ -308,10 +309,11 @@ pub trait Features {
     fn shows(&self, _slot: Slot) -> bool {
         false
     }
-    fn keeps_foreground_under_overlay(&self) -> bool {
+    fn sidebar_overlay(&self) -> bool {
         false
     }
-    fn sidebar_overlay(&self) -> bool {
+
+    fn keeps_foreground_under_overlay(&self) -> bool {
         false
     }
     fn foreground(
@@ -495,10 +497,8 @@ pub fn render(
         if !layout.sidebar.is_empty() || !layout.panel.is_empty() {
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
-    } else {
-        if features.keeps_foreground_under_overlay() {
-            features.foreground(&layout, buf, &mut hits, palette);
-        }
+    } else if features.keeps_foreground_under_overlay() {
+        features.foreground(&layout, buf, &mut hits, palette);
     }
     if overlay {
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);

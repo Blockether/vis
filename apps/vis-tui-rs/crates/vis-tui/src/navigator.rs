@@ -55,9 +55,9 @@ pub enum Effect {
     },
     Copy(String),
     Warn(&'static str),
-    BrowserDialog(menu::Dialog),
     Dialog(menu::Dialog),
     UnanchoredDialog(menu::Dialog),
+    BrowserDialog(menu::Dialog),
     Help {
         open: bool,
     },
@@ -78,6 +78,10 @@ pub enum Effect {
     ChooseSearchGroups {
         groups: Vec<Value>,
         selected: std::collections::BTreeSet<String>,
+    },
+    SetBrowserFavorite {
+        id: String,
+        favorite: bool,
     },
     ChooseSessionGroup(menu::Target),
     ChooseSessionProject(menu::Target),

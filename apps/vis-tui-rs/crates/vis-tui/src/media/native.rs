@@ -9,6 +9,7 @@ use std::{
 
 use tokio::task::JoinSet;
 
+use super::gallery::Gallery;
 use super::terminal_image::{
     self as wire, Crop, Pixels, Placement, Prepare, PreparedImage, Protocol, Region, TerminalImages,
 };
@@ -35,7 +36,7 @@ pub struct InlineImage {
 
 struct Visible {
     key: String,
-    crop: Crop,
+    crop: Option<Crop>,
     image: InlineImage,
     placement: Placement,
 }
@@ -49,6 +50,7 @@ pub struct NativeGraphics {
     order: VecDeque<String>,
     terminal: TerminalImages,
     signature: Vec<(String, u16, u16, Placement)>,
+    gallery: bool,
 }
 
 impl NativeGraphics {
@@ -68,6 +70,7 @@ impl NativeGraphics {
             order: VecDeque::new(),
             terminal: TerminalImages::default(),
             signature: Vec::new(),
+            gallery: false,
         }
     }
 
@@ -122,7 +125,7 @@ impl NativeGraphics {
         );
         Some(Visible {
             key,
-            crop,
+            crop: Some(crop),
             image,
             placement,
         })
@@ -139,12 +142,70 @@ impl NativeGraphics {
         if !self.enabled() {
             return Ok(());
         }
+        if self.gallery {
+            self.hide_for_modal(out)?;
+        }
         // Bound both the worker queue and the amount of prepared data kept for one frame.
         let visible: Vec<_> = images
             .into_iter()
             .take(32)
             .filter_map(|image| self.visible(image, scope, cell))
             .collect();
+        self.paint_visible(out, &visible, cell)
+    }
+
+    pub fn paint_gallery(
+        &mut self,
+        out: &mut impl Write,
+        gallery: &Gallery,
+        cell: Pixels,
+    ) -> io::Result<()> {
+        if !self.gallery {
+            self.hide_for_modal(out)?;
+            self.gallery = true;
+        }
+        let visible = gallery.frame(cell).and_then(|(picture, frame)| {
+            let path = picture["path"].as_str()?;
+            let mime = picture["mime"].as_str()?;
+            let (cols, rows) = (frame.area.width, frame.area.height);
+            let crop = (gallery.viewer.zoom > 1.0).then_some(frame.crop);
+            Some(Visible {
+                key: format!("gallery/{path:?}/{mime}/{crop:?}/{cell:?}/{cols}x{rows}"),
+                crop,
+                image: InlineImage {
+                    source: Arc::new(ImageSource {
+                        path: path.into(),
+                        mime: mime.into(),
+                        size: Pixels {
+                            width: frame.crop.width,
+                            height: frame.crop.height,
+                        },
+                        offset: 0,
+                        cols,
+                        rows,
+                    }),
+                    col: frame.area.x,
+                    row: frame.area.y,
+                    top: 0,
+                    rows,
+                    bubble: String::new(),
+                },
+                placement: Placement {
+                    cols,
+                    rows,
+                    ..Placement::default()
+                },
+            })
+        });
+        self.paint_visible(out, visible.as_slice(), cell)
+    }
+
+    fn paint_visible(
+        &mut self,
+        out: &mut impl Write,
+        visible: &[Visible],
+        cell: Pixels,
+    ) -> io::Result<()> {
         if self.jobs.is_empty()
             && let Some(v) = visible
                 .iter()
@@ -159,7 +220,7 @@ impl NativeGraphics {
                 rows: v.placement.rows,
                 cell,
                 protocol: self.protocol,
-                crop: Some(v.crop),
+                crop: v.crop,
             };
             self.jobs.spawn(async move {
                 // A fence can come from an agent response or a remote gateway. Never read arbitrary paths.
@@ -176,6 +237,14 @@ impl NativeGraphics {
                 };
                 (key, prepared)
             });
+        }
+        // Keep the old image until the next gallery crop is ready to place.
+        if self.gallery
+            && visible
+                .iter()
+                .any(|region| !self.cache.contains_key(&region.key))
+        {
+            return Ok(());
         }
         let regions: Vec<_> = visible
             .iter()
@@ -211,6 +280,7 @@ impl NativeGraphics {
             out.write_all(b"\x1b_Ga=d,d=A,q=2\x1b\\")?;
             out.flush()?;
         }
+        self.gallery = false;
         self.signature.clear();
         self.terminal = TerminalImages::default();
         Ok(())

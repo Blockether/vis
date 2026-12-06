@@ -32,5 +32,6 @@ wait-idle 600
 snap palette-fold
 paste "/toggle-all-details "
 keys Enter
+wait-gone "wc -l" 15000
 wait-idle 500
 snap slash-fold

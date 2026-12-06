@@ -10,7 +10,9 @@ wait-text "Send (C-x q 1)" 15000
 keys "Second queued report" Enter
 release 3
 wait-text "Send (C-x q 2)" 15000
-keys C-x q 2
+keys C-x q
+wait-text "send row 1-9" 15000
+keys 2
 wait-text "Unsend (C-x q 2)" 15000
 sleep 500
 tick 100

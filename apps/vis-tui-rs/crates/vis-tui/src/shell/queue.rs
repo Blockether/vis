@@ -43,7 +43,23 @@ impl Runtime {
             QueueInput::Reorder(delta) => QueueMsg::MoveSelected(delta),
             QueueInput::Select(index) => QueueMsg::FocusIndex(index),
             QueueInput::Edit => QueueMsg::EditSelected,
-            QueueInput::Remove => QueueMsg::DeleteSelected { now_ms: now },
+            QueueInput::Remove => {
+                let count = session.queue.focused_count();
+                if count > 0 {
+                    use crate::agent_team::notifications::Notice;
+                    let plural = if count == 1 { "" } else { "s" };
+                    self.team.notifications.push(
+                        Notice {
+                            id: format!("queue-remove:{now}"),
+                            text: format!("Removed {count} queued message{plural} · u undo"),
+                            ttl_ms: Some(3000),
+                            ..Notice::default()
+                        },
+                        now as i64,
+                    );
+                }
+                QueueMsg::DeleteSelected { now_ms: now }
+            }
             QueueInput::Mark => QueueMsg::ToggleSelection,
             QueueInput::Deliver(queue::Delivery::NextIteration) => {
                 QueueMsg::DeliverSelected(Delivery::NextIteration)

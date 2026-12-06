@@ -157,6 +157,13 @@ async fn load_inventory(client: &Client, target: Target, session: Option<String>
     }
 }
 
+pub(crate) fn session_scope(id: &str) -> Scope<'_> {
+    Scope {
+        name: "session",
+        target_id: Some(id),
+    }
+}
+
 /// Get the current pin and the configured fleet for the owning session pane.
 pub async fn session_model_entries(client: &Client, session: &str) -> Vec<provider::ModelEntry> {
     let (fleet, answer) = tokio::join!(

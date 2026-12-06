@@ -44,6 +44,7 @@ wait-text "Archived sessions" 15000
 wait-idle 500
 snap archived-sessions
 keys Home v V
-wait-text "Archived groups" 15000
+wait-text "No archived groups" 15000
+wait-text "Audit the sample" 15000
 wait-idle 500
 snap archived-groups

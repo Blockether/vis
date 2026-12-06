@@ -14,6 +14,7 @@ wait-idle 500
 snap team-session-scroll
 keys "Review set 01"
 wait-text "Review set 01" 15000
+wait-text "The title matches." 15000
 wait-idle 700
 snap team-session-filter
 keys Esc

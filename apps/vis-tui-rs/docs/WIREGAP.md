@@ -285,18 +285,15 @@ notice. Keep the table open until those callers and end-to-end cases are in plac
 ### Fleet app replay
 
 The fleet world uses the recorded session world and the app view from the SDK
-exchange fixture. The three timed events open, patch, and close a global app.
+exchange fixture. The script releases the three events that open, patch, and close a global app.
 The scenario compares the footer count, app picker, changed button and final
 footer. Run from `apps/vis-tui-rs` after you build `vis-tui` and `tuidiff`:
 
 ```sh
-export TUIDIFF_TIMING=1
-export TUIDIFF_WORLD=e2e/worlds/fleet-global-app.json
-export TUIDIFF_SCENARIO=e2e/scenarios/fleet-global-app.tuid
 out=$(mktemp -d)
 for theme in dark light; do
-  ./e2e/reference.sh session "$theme" "$out/ref-$theme"
-  ./e2e/candidate.sh session "$theme" "$out/rust-$theme"
+  ./e2e/turn.sh reference fleet-global-app "$theme" "$out/ref-$theme"
+  ./e2e/turn.sh candidate fleet-global-app "$theme" "$out/rust-$theme"
   target/debug/tuidiff compare "$out/ref-$theme" "$out/rust-$theme"
 done
 ```
@@ -308,8 +305,7 @@ stream. The tab opens during the turn. The mirror stays open at `:5` and does
 not send a terminal event. The separate stream starts at `:0`, returns a
 start and closes. Only the retry at `:1` returns the terminal event and lets
 the client read the saved answer. Compare the settled transcript in dark and
-light. Use the fleet replay commands above with `reconnect.json` and
-`reconnect.tuid` in place of the fleet files.
+light. The replay loop below includes this case.
 
 ### Direct submit queued before it starts
 
@@ -364,8 +360,13 @@ for scene in empty session interaction fleet-global-app reconnect error-submit \
   export TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid"
   export TUIDIFF_TIMING=$timing
   for theme in dark light; do
-    bash e2e/reference.sh "$mode" "$theme" "$out/ref-$scene-$theme"
-    bash e2e/candidate.sh "$mode" "$theme" "$out/rust-$scene-$theme"
+    if [[ $scene == fleet-global-app ]]; then
+      bash e2e/turn.sh reference "$scene" "$theme" "$out/ref-$scene-$theme"
+      bash e2e/turn.sh candidate "$scene" "$theme" "$out/rust-$scene-$theme"
+    else
+      bash e2e/reference.sh "$mode" "$theme" "$out/ref-$scene-$theme"
+      bash e2e/candidate.sh "$mode" "$theme" "$out/rust-$scene-$theme"
+    fi
     target/debug/tuidiff compare "$out/ref-$scene-$theme" "$out/rust-$scene-$theme"
   done
 done

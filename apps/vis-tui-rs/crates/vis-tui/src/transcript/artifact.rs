@@ -1,6 +1,6 @@
 //! Durable file attachment cards from iteration descriptors.
 use serde_json::Value;
-use vis_tui_text::{ellipsize, width};
+use vis_tui_text::{Style, ellipsize, width};
 
 use super::{
     Bubble, Disclosure, Target,
@@ -82,6 +82,47 @@ fn file_card_row(
         row.hit(button_col, width(button), target);
     }
     row
+}
+
+pub(super) fn recordings(step: &Value) -> impl Iterator<Item = &Value> {
+    list(step, "attachments").iter().filter(|value| {
+        text(value, "media_type")
+            .split(';')
+            .next()
+            .is_some_and(|mime| {
+                mime.trim()
+                    .eq_ignore_ascii_case("application/vnd.vis.live+ndjson")
+            })
+    })
+}
+
+pub(super) fn recorded_rows(rows: &mut Vec<Row>, step: &Value, cols: usize) {
+    for value in recordings(step) {
+        let title = text(value, "filename").trim_end_matches(".live.ndjson");
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let style = Style::new("code-result-fg", "result-bg");
+        let button = " Recorded ";
+        let button_col = cols.saturating_sub(width(button) + 2);
+        let mut row = Row::band(cols, bold(style));
+        row.push(
+            0,
+            ellipsize(&format!("LIVE {title}"), button_col.saturating_sub(1)),
+            bold(style),
+        );
+        if button_col > 0 {
+            row.push(button_col, button, BUTTON);
+            row.hit(
+                button_col,
+                width(button),
+                Target::LiveArtifact {
+                    value: value.clone(),
+                    receipt: true,
+                },
+            );
+        }
+        rows.push(Row::new());
+        rows.push(row);
+    }
 }
 
 fn standalone_file(value: &Value) -> bool {
