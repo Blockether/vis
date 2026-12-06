@@ -250,7 +250,7 @@ mod tests {
         app.reduce(Message::FleetAppFrame(
             json!({"kind":"live", "type":"view.open", "view":view}),
         ));
-        runtime.command(&app, &mut Default::default(), "session-apps");
+        runtime.command(&app, &mut Default::default(), "session-apps", false);
         assert_eq!(runtime.dialogs.top().unwrap().id, PICKER);
         let input = runtime.overlay_input(Event::Key(KeyEvent::new(
             KeyCode::Enter,

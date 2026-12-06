@@ -50,6 +50,7 @@ impl<'a> Scope<'a> {
 #[derive(Clone, Copy)]
 pub enum SettingWrite<'a> {
     Toggle,
+    Cycle,
     Value(&'a Value),
     Inherit,
 }
@@ -252,6 +253,7 @@ impl Client {
     ) -> Result<Value, Error> {
         let body = match change {
             SettingWrite::Toggle => json!({"id":id,"action":"toggle"}),
+            SettingWrite::Cycle => json!({"id":id,"action":"cycle"}),
             SettingWrite::Value(value) => json!({"id":id,"action":"value","value":value}),
             SettingWrite::Inherit => json!({"id":id,"action":"inherit"}),
         };

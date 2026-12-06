@@ -1,0 +1,23 @@
+# Choose a saved turn and open the fork from the palette.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x s s
+wait-text "Audit the sample" 15000
+keys "Audit"
+wait-idle 800
+keys Enter
+wait-text "Sample result" 15000
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 45000
+keys "Fork Session at Turn"
+wait-text "Copy this session up to a turn" 45000
+wait-idle 500
+keys Enter
+wait-text "Fork session at…" 45000
+wait-idle 500
+snap fork-turn-picker
+keys Enter
+wait-text "Audit the sample (fork)" 45000
+wait-idle 1500
+snap fork-turn-saved

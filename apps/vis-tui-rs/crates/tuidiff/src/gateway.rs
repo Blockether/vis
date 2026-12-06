@@ -197,6 +197,8 @@ struct Exchange {
     request: Key,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trigger: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_step: Option<u32>,
     response: Reply,
 }
 
@@ -525,6 +527,7 @@ fn forward(
             record.world.exchanges.push(Exchange {
                 request: incoming.key,
                 trigger,
+                after_step: None,
                 response: reply.clone(),
             })
         })?;
@@ -544,6 +547,7 @@ fn forward(
         record.world.exchanges.push(Exchange {
             request: incoming.key,
             trigger,
+            after_step: None,
             response: reply.clone(),
         });
     })?;
@@ -716,6 +720,7 @@ impl Read for SseReplay {
 struct Captured {
     reply: Reply,
     trigger: Option<u64>,
+    after_step: Option<u32>,
     retry_key: Option<String>,
 }
 
@@ -737,6 +742,16 @@ impl Replies {
     }
 }
 
+fn wait_reply_step(root: &Path, step: u32) -> Result<()> {
+    let path = root.join(step.to_string());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !path.is_file() {
+        ensure!(Instant::now() < deadline, "waiting for replay step {step}");
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
 pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let World { exchanges, .. } =
         World::read(path).with_context(|| format!("read {}", path.display()))?;
@@ -744,9 +759,10 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
         std::env::var_os("TUIDIFF_GATE_DIR").map(|path| Arc::<Path>::from(PathBuf::from(path)));
     ensure!(
         gates.is_some()
-            || !exchanges.iter().any(|e| matches!(&e.response.body,
-                Body::Sse { chunks, .. } if chunks.iter().any(|c| c.after_step.is_some())
-            )),
+            || !exchanges.iter().any(|e| e.after_step.is_some()
+                || matches!(&e.response.body,
+                    Body::Sse { chunks, .. } if chunks.iter().any(|c| c.after_step.is_some())
+                )),
         "this replay world needs TUIDIFF_GATE_DIR"
     );
     let workspaces = exchanges
@@ -772,6 +788,7 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
             .push(Captured {
                 reply: exchange.response,
                 trigger: exchange.trigger,
+                after_step: exchange.after_step,
                 retry_key,
             });
     }
@@ -784,6 +801,7 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
             let Captured {
                 mut reply,
                 trigger,
+                after_step,
                 retry_key,
             } = map
                 .lock()
@@ -791,6 +809,9 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
                 .get_mut(&key)
                 .and_then(|item| item.next(&key.method))
                 .with_context(|| format!("not recorded: {} {}", key.method, key.path))?;
+            if let Some(step) = after_step {
+                wait_reply_step(gates.as_deref().context("missing TUIDIFF_GATE_DIR")?, step)?;
+            }
             if let Some(id) = trigger {
                 timeline.trigger(id, retry_key, live_key);
             }

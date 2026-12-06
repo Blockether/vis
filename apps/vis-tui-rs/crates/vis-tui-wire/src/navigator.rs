@@ -64,6 +64,9 @@ pub enum Query {
     },
     Sessions(SessionWindow),
     Search(SessionSearch),
+    GroupChoices {
+        project: String,
+    },
     Groups {
         project: String,
         archived: bool,
@@ -237,6 +240,9 @@ impl Client {
                 let req = optional(req, "group_ids", q.groups.as_ref().map(|ids| ids.join(",")));
                 param(req, "dirty", &q.dirty)
             }
+            Query::GroupChoices { project } => {
+                get("/v1/session-groups").query(&[("project", project)])
+            }
             Query::Groups {
                 project,
                 archived,
@@ -352,8 +358,7 @@ impl Client {
                 let mut body = json!({"name": name});
                 if !project.is_empty() {
                     body["project_id"] = project.clone().into();
-                }
-                if !root.is_empty() {
+                } else if !root.is_empty() {
                     body["root"] = root.clone().into();
                 }
                 if let Some(color) = color {
@@ -398,6 +403,13 @@ impl Client {
         self.navigator_json(req, WRITE_TIMEOUT).await
     }
 
+    pub async fn navigator_groups_including_archived(&self, project: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, "/v1/session-groups")
+            .query(&[("project", project), ("archived", "include")]);
+        self.navigator_json(req, READ_TIMEOUT).await
+    }
+
     pub async fn navigator_export(
         &self,
         session: &str,
@@ -421,12 +433,13 @@ impl Client {
         root: Option<&str>,
         group: Option<&str>,
         key: Option<&str>,
-        data: Vec<u8>,
+        file: tokio::fs::File,
     ) -> Result<Value, Error> {
+        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
         let req = self
             .request(Method::POST, "/v1/sessions/actions/import")
             .header("Content-Type", "application/octet-stream")
-            .body(data);
+            .body(body);
         self.navigator_json(
             optional(
                 optional(optional(req, "root", root), "group_id", group),

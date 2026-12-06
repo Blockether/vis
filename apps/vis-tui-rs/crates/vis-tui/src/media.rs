@@ -8,10 +8,14 @@ mod clipboard;
 pub use clipboard::clipboard_png;
 #[path = "media/external_opener.rs"]
 pub mod external_opener;
+#[path = "media/gallery.rs"]
+pub mod gallery;
 #[path = "media/native.rs"]
 pub mod native;
 #[path = "media/picture.rs"]
 pub mod picture;
+#[path = "media/saved_picture.rs"]
+pub mod saved_picture;
 #[path = "media/terminal_image.rs"]
 pub mod terminal_image;
 #[path = "media/video.rs"]

@@ -28,11 +28,33 @@ impl Runtime {
         let Some(group) = self.prompt.editor.prefix_group() else {
             return Rect::ZERO;
         };
-        let spec = self
+        let hints = self
             .prompt
             .editor
             .keymap()
-            .prefix_spec(group, |tag| self.prefix_show(app, tag));
+            .prefix_hints(group, |tag| self.prefix_show(app, tag));
+        let spec = transient::Spec {
+            title: Some(hints.title),
+            groups: vec![transient::Group {
+                title: hints.heading,
+                items: hints
+                    .items
+                    .into_iter()
+                    .map(|hint| transient::Item {
+                        key: hint.key,
+                        kind: transient::Kind::Action,
+                        id: hint.key.to_string(),
+                        label: hint.label,
+                        description: hint.description,
+                        arg: None,
+                        prompt: None,
+                        mask: None,
+                        secret: None,
+                    })
+                    .collect(),
+            }],
+            ..transient::Spec::default()
+        };
         let body = layout.area(Slot::Transcript);
         let window = layout.area(Slot::Overlay);
         let area = Rect::new(body.x, window.y, body.width, window.height);
@@ -114,5 +136,24 @@ impl Runtime {
             "child-session" => model::breadcrumb(&session.id, &self.agents).is_some(),
             _ => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prefix_lists_apps_when_the_global_picker_has_a_view() {
+        let runtime = Runtime::default();
+        let mut app = App::new(None);
+        assert!(!runtime.prefix_show(&app, "has-apps"));
+        app.fleet_apps
+            .loaded(json!([{"id":"board", "is_closed":false}]));
+        assert!(runtime.prefix_show(&app, "has-apps"));
+        app.fleet_apps
+            .loaded(json!([{"id":"board", "is_closed":true, "seq":1}]));
+        assert!(!runtime.prefix_show(&app, "has-apps"));
     }
 }

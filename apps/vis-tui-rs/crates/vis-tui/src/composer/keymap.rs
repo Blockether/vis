@@ -38,6 +38,18 @@ pub struct Keymap {
     pub refused: Vec<(Value, &'static str)>,
 }
 
+pub(crate) struct PrefixHint {
+    pub key: char,
+    pub label: String,
+    pub description: Option<String>,
+}
+
+pub(crate) struct PrefixHints {
+    pub title: String,
+    pub heading: Option<String>,
+    pub items: Vec<PrefixHint>,
+}
+
 fn prop<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
@@ -238,23 +250,16 @@ impl Keymap {
     }
 
     /// Display the keys that the same live map resolves.
-    pub(crate) fn prefix_spec(
+    pub(crate) fn prefix_hints(
         &self,
         group: Option<&Group>,
         enabled: impl Fn(&str) -> bool,
-    ) -> crate::dialogs::transient::Spec {
-        use crate::dialogs::transient::{Group as Pane, Item, Kind, Spec};
-        fn row(key: char, label: String, description: &str) -> Item {
-            Item {
+    ) -> PrefixHints {
+        fn row(key: char, label: String, description: &str) -> PrefixHint {
+            PrefixHint {
                 key,
-                kind: Kind::Action,
-                id: key.to_string(),
                 label,
                 description: (!description.trim().is_empty()).then(|| description.to_owned()),
-                arg: None,
-                prompt: None,
-                mask: None,
-                secret: None,
             }
         }
         let prefix = prop(&SCHEMA, "x-vis-prefix");
@@ -348,13 +353,10 @@ impl Keymap {
                 (format!("{prefix} {keys} — {title}"), Some(title))
             }
         };
-        Spec {
-            title: Some(title),
-            groups: vec![Pane {
-                title: heading,
-                items,
-            }],
-            ..Spec::default()
+        PrefixHints {
+            title,
+            heading,
+            items,
         }
     }
 

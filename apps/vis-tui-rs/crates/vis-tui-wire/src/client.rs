@@ -308,13 +308,16 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
-        let body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
-        self.create_session_with_launch(&body).await
+        serde_json::from_value(self.create_session_with_options(body).await?)
+            .map_err(|_| Error::Decode)
     }
 
-    /// The reference sends launch filters and group IDs before the shared request type declares them.
-    pub async fn create_session_with_launch(&self, body: &Value) -> Result<SessionCreated, Error> {
-        let mut body = body.clone();
+    /// Send launch options supported by the session creation route.
+    pub async fn create_session_with_options(
+        &self,
+        body: &impl serde::Serialize,
+    ) -> Result<Value, Error> {
+        let mut body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
         let proposed = body
             .as_object_mut()
             .and_then(|object| object.remove("idempotency_key"));
@@ -345,6 +348,14 @@ impl Client {
             .get_or_try_init(|| self.json(self.request(Method::GET, "/v1/capabilities"), READ_WAIT))
             .await
             .cloned()
+    }
+
+    pub async fn create_session_with_launch(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<SessionCreated, Error> {
+        serde_json::from_value(self.create_session_with_options(body).await?)
+            .map_err(|_| Error::Decode)
     }
 
     pub async fn runtimes(&self) -> Result<RuntimeList, Error> {

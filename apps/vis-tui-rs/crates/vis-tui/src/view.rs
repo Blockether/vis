@@ -41,6 +41,7 @@ struct PromptView<'a> {
     queued: Vec<queue::Row>,
     queue_focus: Option<queue::Focus>,
     queue_pause: Option<queue::Pause>,
+    starting_queue: Vec<queue::Row>,
 }
 
 fn queue_status(session: &SessionState, now: u64) -> (Option<queue::Focus>, Option<queue::Pause>) {
@@ -68,6 +69,14 @@ impl PromptView<'_> {
             pause: self.queue_pause.as_ref(),
         }
     }
+
+    fn starting_tray(&self) -> queue::Tray<'_> {
+        queue::Tray {
+            rows: &self.starting_queue,
+            running: true,
+            ..queue::Tray::default()
+        }
+    }
 }
 
 impl Features for PromptView<'_> {
@@ -86,6 +95,9 @@ impl Features for PromptView<'_> {
                 &self.runtime.prompt.editor,
             ),
             Slot::Dock => {
+                if !self.starting_queue.is_empty() {
+                    return queue::height(self.starting_tray()) as u16;
+                }
                 let Some(session) = self.app.active_session() else {
                     return 0;
                 };
@@ -118,10 +130,13 @@ impl Features for PromptView<'_> {
             }
             Slot::Sidebar => self.runtime.navigator.open,
             Slot::Panel => self.runtime.live_panel,
-            Slot::Dock => self
-                .app
-                .active_session()
-                .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id)),
+            Slot::Dock => {
+                !self.starting_queue.is_empty()
+                    || self
+                        .app
+                        .active_session()
+                        .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id))
+            }
             Slot::Composer => self.shown,
             Slot::Queue => self.shown && !self.queued.is_empty(),
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
@@ -142,6 +157,14 @@ impl Features for PromptView<'_> {
                         )
                         .is_some())
         })
+    }
+
+    fn sidebar_overlay(&self) -> bool {
+        let dialogs = &self.runtime.dialogs;
+        dialogs.layers().any(|modal| modal.keep_sidebar)
+            || dialogs
+                .top()
+                .is_some_and(|modal| modal.host.region.is_some())
     }
     fn foreground(
         &mut self,
@@ -180,6 +203,7 @@ impl Features for PromptView<'_> {
                 );
             }
         }
+        self.runtime.paint_fold_labels(buf, hits, palette);
         cursor
     }
     fn paint(
@@ -233,7 +257,7 @@ impl Features for PromptView<'_> {
                     bar.paint(buf, palette);
                 }
                 for hit in transcript::body_hits(content, state) {
-                    hits.register(hit.bounds, Action::Transcript(hit.target));
+                    shell::register_transcript_hit(hits, &session.id, hit);
                 }
                 if let Some(count) = state.remaining_message_count() {
                     let keymap = self.runtime.prompt.editor.keymap();
@@ -252,6 +276,17 @@ impl Features for PromptView<'_> {
                 transcript::find_cursor(content, state)
             }
             Slot::Dock => {
+                if !self.starting_queue.is_empty() {
+                    queue::render(
+                        area,
+                        buf,
+                        self.starting_tray(),
+                        palette,
+                        self.keymap(),
+                        palette.color("queue-button-bg").unwrap_or_default(),
+                    );
+                    return None;
+                }
                 let session = self.app.active_session()?;
                 let chords = self.runtime.chords();
                 let mut input = self.runtime.team_input(
@@ -321,6 +356,15 @@ impl Features for PromptView<'_> {
                         &runtime.dialogs,
                         palette,
                         |modal, layout, buf, palette| match modal.id.as_str() {
+                            navigator::modal::METRICS_ID => {
+                                runtime.metrics.as_ref().and_then(|(_, state)| {
+                                    let columns =
+                                        navigator::metrics::text_width(modal.area(area).width);
+                                    navigator::modal::paint_metrics(
+                                        layout, buf, state, columns, palette,
+                                    )
+                                })
+                            }
                             navigator::modal::BROWSER_ID => {
                                 let cursor = navigator::modal::paint_browser(
                                     layout,
@@ -339,11 +383,37 @@ impl Features for PromptView<'_> {
                             settings::dialog::SETTINGS_ID => {
                                 settings::dialog::paint(layout, buf, &runtime.settings, palette)
                             }
+                            media::gallery::ID => {
+                                if let Some(gallery) = &mut runtime.gallery {
+                                    gallery.area = layout.content;
+                                    media::artifact_inspector::render_viewer(
+                                        layout.content,
+                                        buf,
+                                        &gallery.images,
+                                        &gallery.viewer,
+                                        palette,
+                                    );
+                                    let hints = if gallery.viewer.zoom > 1.0 {
+                                        [
+                                            ("Arrows/drag", "move"),
+                                            ("+/-", "zoom"),
+                                            ("0", "fit"),
+                                            ("Esc", "close"),
+                                        ]
+                                    } else {
+                                        [
+                                            ("←/→", "picture"),
+                                            ("+/-", "zoom"),
+                                            ("Enter", "open"),
+                                            ("Esc", "close"),
+                                        ]
+                                    };
+                                    dialogs::render_hint_bar(layout, buf, palette, &hints);
+                                }
+                                None
+                            }
                             "media" => {
-                                media::render(layout.content, buf, &runtime.media, palette);
-                                if modal.host.content_height.is_some()
-                                    && let media::Surface::Inspector(inspector) =
-                                        &runtime.media.surface
+                                if let media::Surface::Inspector(inspector) = &runtime.media.surface
                                 {
                                     let mut hints =
                                         vec![("↑/↓", "move"), ("Enter", "read"), ("o", "external")];
@@ -355,6 +425,7 @@ impl Features for PromptView<'_> {
                                     hints.push(("Esc", "close"));
                                     dialogs::render_hint_bar(layout, buf, palette, &hints);
                                 }
+                                media::render(layout.content, buf, &runtime.media, palette);
                                 None
                             }
                             _ => None,
@@ -445,6 +516,7 @@ pub fn draw(
     now_ms: u64,
 ) -> FrameMeta {
     let theme = app.theme();
+    runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
     runtime.dialogs.metrics = dialogs::Metrics::from(theme);
     dialogs::update(
         &mut runtime.dialogs,
@@ -455,17 +527,41 @@ pub fn draw(
         .active_session()
         .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents));
     let session = app.active_session();
+    let local = app.local_tab();
+    let chat = session.is_some() || local.is_some();
+    let starting = local.is_some_and(|tab| tab.starting());
+    let starting_queue = local
+        .into_iter()
+        .flat_map(|tab| tab.pending_drafts())
+        .map(|draft| queue::Row {
+            text: draft.text.clone(),
+            ..queue::Row::default()
+        })
+        .collect();
     let model_row = session.and_then(|session| session.model.as_ref());
     let model_text = |field: &str| {
         model_row
             .and_then(|model| model[field].as_str())
             .map(str::to_owned)
     };
+    let model_settings = session.and_then(|s| runtime.model_settings.get(&s.id));
+    let model_setting = |key| model_settings.and_then(|settings| settings.get(key));
+    let setting_text = |key| {
+        model_setting(key)
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+    };
     let provider = model_text("provider");
     let limits = session
         .zip(provider.as_deref())
         .and_then(|(session, provider)| session.provider_limits.get(provider))
+        .or_else(|| model_row.and_then(|row| row.get("limits")))
         .cloned();
+    let supports = |control: &str, fallback| {
+        model_row
+            .and_then(|row| row["controls"][control].as_bool())
+            .unwrap_or(fallback)
+    };
     let model = Model {
         header: Header {
             title: app
@@ -473,7 +569,10 @@ pub fn draw(
                 .as_ref()
                 .and_then(|s| s.title.as_deref())
                 .map(label)
-                .or_else(|| runtime.attempted_startup.then(|| "Untitled session".into())),
+                .or_else(|| {
+                    (local.is_some() || runtime.attempted_startup)
+                        .then(|| "Untitled session".into())
+                }),
             session_id: app.opened.as_ref().map(|s| s.id.clone()),
             breadcrumb: breadcrumb.as_ref().map(|b| shell::header::Breadcrumb {
                 text: b.text.clone(),
@@ -500,10 +599,23 @@ pub fn draw(
         footer: Footer {
             provider,
             model: model_text("model"),
-            reasoning: model_text("reasoning_level").or_else(|| Some("balanced".into())),
-            verbosity: model_text("verbosity"),
-            thinking_summary: model_row.and_then(|row| row["thinking_summary"].as_bool()),
-            speed: model_text("speed"),
+            cycle: model_row.and_then(|row| serde_json::from_value(row["cycle"].clone()).ok()),
+            reasoning: supports("reasoning", true).then(|| {
+                setting_text("reasoning_effort")
+                    .or_else(|| setting_text("reasoning_level"))
+                    .or_else(|| model_text("reasoning_level"))
+                    .unwrap_or_else(|| "balanced".into())
+            }),
+            verbosity: setting_text("verbosity")
+                .or_else(|| model_text("verbosity"))
+                .filter(|_| supports("verbosity", true))
+                .or_else(|| supports("verbosity", false).then(|| "low".into())),
+            thinking_summary: model_setting("thinking_summary")
+                .and_then(|v| v.as_bool())
+                .or_else(|| model_row.and_then(|row| row["thinking_summary"].as_bool()))
+                .filter(|_| supports("thinking_summary", true))
+                .or_else(|| supports("thinking_summary", false).then_some(true)),
+            speed: setting_text("codex_fast_mode").or_else(|| model_text("speed")),
             limits,
             git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),
@@ -519,7 +631,7 @@ pub fn draw(
         empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0)
             && session.is_none_or(|s| s.latest_turn().is_none()),
         subagent: breadcrumb.is_some(),
-        building: app.opened.is_none() && runtime.attempted_startup,
+        building: starting || (!chat && runtime.attempted_startup),
         loading: session.is_some_and(|session| session.is_loading()),
         cancelling: session.is_some_and(|session| session.cancelling()),
         zen: runtime.zen,
@@ -538,7 +650,7 @@ pub fn draw(
             now_ms,
             pointer: host.pointer,
             panel_focused: host.focus == shell::Focus::Panel,
-            shown: app.opened.is_some() && !host.session_picker,
+            shown: chat && !host.session_picker,
             queue_focus,
             queue_pause,
             queued: session
@@ -553,12 +665,13 @@ pub fn draw(
                     deliver: queue::Delivery::from_wire(row.delivery.wire()),
                 })
                 .collect(),
+            starting_queue,
         },
         theme,
     );
     geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
     let body = geometry.layout.area(Slot::Transcript);
-    if (host.session_picker || app.opened.is_none())
+    if (host.session_picker || !chat)
         && !runtime.dialogs.is_active()
         && runtime.global_app.view.is_none()
     {

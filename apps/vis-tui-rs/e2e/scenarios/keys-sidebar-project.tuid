@@ -1,0 +1,26 @@
+# Use retained, saved, and empty projects, then start a session in a group.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x b w
+wait-text "Empty project" 15000
+keys Home p
+wait-idle 750
+snap retained-project
+keys Home
+wait-idle 300
+keys Left Down p
+wait-text "#d56b6250" 15000
+wait-idle 750
+snap saved-project
+keys Home Down Down p
+wait-text "Untitled" 15000
+sleep 4500
+wait-idle 500
+snap empty-project
+keys Home Right
+wait-text "Review group" 15000
+keys Home Down Down n
+wait-text "Untitled" 15000
+sleep 4500
+wait-idle 500
+snap new-in-group
