@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::Value;
 use vis_tui_text::{
-    DIALOG, ansi,
+    ansi,
     markdown::{Highlighter, Line, Options, justify_runs, layout},
 };
 use vis_tui_width::{ellipsize, truncate_columns};
@@ -298,30 +298,6 @@ pub(super) fn paint(p: &mut Paint<'_>, plan: Plan<'_>) {
                     }
                 } else {
                     cursor = put_run(p, cursor, y, x + cols, &visible, query, (style, mark));
-                }
-                let text = ansi::strip_sgr(&run.text);
-                if text == run.text
-                    || (!query.is_empty()
-                        && text
-                            .to_ascii_lowercase()
-                            .contains(&query.to_ascii_lowercase()))
-                {
-                    cursor = put_run(p, cursor, y, x + cols, &text, query, (style, mark));
-                } else {
-                    let base = if run.style.code {
-                        vis_tui_text::Style::new("dialog-hint-key", "dialog-bg")
-                    } else {
-                        DIALOG
-                    };
-                    for token in ansi::styled_runs(&run.text, base, base) {
-                        let ink = p.color(token.style.fg);
-                        cursor = p.put(
-                            cursor,
-                            y,
-                            &truncate_columns(&token.text, (x + cols).saturating_sub(cursor)),
-                            style.fg(ink),
-                        );
-                    }
                 }
             }
             y += 1;
