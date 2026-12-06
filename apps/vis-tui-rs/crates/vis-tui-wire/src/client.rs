@@ -5,8 +5,8 @@ use std::time::Duration;
 use tokio::sync::OnceCell;
 
 const HEALTH_WAIT: Duration = Duration::from_secs(3);
-const READ_WAIT: Duration = Duration::from_secs(5);
-const COLD_WAIT: Duration = Duration::from_secs(120);
+pub(crate) const READ_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const COLD_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -61,7 +61,7 @@ impl Client {
         &self.target
     }
 
-    fn transport(&self, error: reqwest::Error) -> Error {
+    pub(crate) fn transport(&self, error: reqwest::Error) -> Error {
         let reason = if error.is_timeout() {
             "The gateway request timed out."
         } else if error.is_connect() {
@@ -122,7 +122,7 @@ impl Client {
         )))
     }
 
-    async fn json<T: DeserializeOwned>(
+    pub(crate) async fn json<T: DeserializeOwned>(
         &self,
         req: RequestBuilder,
         wait: Duration,

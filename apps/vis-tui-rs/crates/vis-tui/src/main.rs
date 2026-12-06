@@ -6,7 +6,7 @@ mod state;
 mod terminal;
 mod transcript;
 mod view;
-mod voice;
+pub mod voice;
 
 use anyhow::Result;
 use cli::{Command, Options};

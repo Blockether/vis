@@ -42,6 +42,10 @@ similar = "3.2.1"
 time = { version = "0.3.55", features = ["parsing", "formatting", "macros"] }
 base64 = "0.23.1"
 sha2 = "0.11.0"
+cpal = "0.18.2"
+symphonia = { version = "0.6.1", default-features = false, features = ["aiff", "pcm", "wav"] }
+tempfile = "3.27.0"
+tokio-util = { version = "0.7.20", features = ["io"] }
 
 vis-tui-grid = { path = "crates/vis-tui-grid" }
 vis-tui-theme = { path = "crates/vis-tui-theme" }
