@@ -553,7 +553,8 @@ pub fn draw(
             background_tasks: runtime.background.rows.len(),
             apps_marker: session.and_then(|session| {
                 let count = runtime.session_app_count(&session.id);
-                (count > 0 && !runtime.has_session_app_panel(&session.id)).then(|| {
+                let app_visible = runtime.live_panel && runtime.has_session_app_panel(&session.id);
+                (count > 0 && !app_visible).then(|| {
                     let noun = if count == 1 { "app" } else { "apps" };
                     format!("{count} {noun} C-x b o")
                 })
