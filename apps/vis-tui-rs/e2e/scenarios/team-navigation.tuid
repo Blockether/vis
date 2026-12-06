@@ -1,0 +1,49 @@
+# Run this scenario at each size. Open each dialog at the initial size.
+wait-text "Report review" 240000
+wait-text "The sample reports are ready for review." 15000
+wait-text "details" 15000
+wait-idle 500
+keys C-x s s
+wait-text "Sessions" 15000
+wait-text "Review se" 15000
+wait-idle 600
+snap team-many-sessions
+keys PageUp
+wait-text "No messages yet." 15000
+wait-idle 500
+snap team-session-scroll
+keys "Review set 01"
+wait-text "Review set 01" 15000
+wait-idle 700
+snap team-session-filter
+keys Esc
+wait-idle 300
+keys C-x b f
+keys "reports"
+wait-text "1/2" 15000
+wait-idle 500
+snap team-search
+keys Esc
+wait-idle 500
+keys C-x h
+wait-text "Keyboard shortcuts" 15000
+wait-idle 500
+snap team-help
+keys Esc
+wait-idle 500
+keys C-x m c
+wait-text "Session model" 15000
+wait-idle 500
+snap team-model
+keys Esc
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 15000
+wait-idle 500
+snap team-palette
+keys "Settings"
+wait-idle 400
+keys Enter
+wait-text "Subagent models" 15000
+wait-idle 500
+snap team-settings

@@ -2,13 +2,14 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s empty|session dark|light OUT [GATEWAY_URL]\n' "$0" >&2
+  printf 'Usage: %s empty|session|team-dock|team-navigation|live-canvas|live-motion dark|light OUT [GATEWAY_URL]\n' "$0" >&2
   exit 2
 }
 [[ $# -ge 3 && $# -le 4 ]] || usage
 case "$1" in
   empty) mode=empty; args=() ;;
   session) mode=session; args=(--session-id c55b6250-1526-4b99-88a5-45eb99d89f51) ;;
+  team-dock|team-navigation|live-canvas|live-motion) mode=$1; args=(--session-id a43e2fd6-ecf0-4202-8aca-dbfc0e447496) ;;
   *) usage ;;
 esac
 case "$2" in dark|light) theme=$2 ;; *) usage ;; esac
@@ -32,6 +33,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# These scenarios test the chosen palette, not terminal theme reports.
+if [[ "$mode" == team-navigation || "$mode" == live-motion ]]; then
+  mkdir -p -- "$private/tui"
+  printf '{"theme_name":"blockether-%s"}\n' "$theme" >"$private/tui/config.json"
+fi
+
 # Resolve classpath entries before the child changes to the fixture workspace.
 classpath=$(cd -- "$ref" && clojure -Spath)
 IFS=: read -r -a items <<< "$classpath"
@@ -43,7 +50,9 @@ done
 
 cd -- "$app"
 if [[ -z "$gateway" ]]; then
-  "$tuidiff" gateway replay "e2e/worlds/$mode.json" --port 0 >"$out/replay-$mode.log" 2>&1 &
+  timing=()
+  case "$mode" in team-*|live-canvas|live-motion) timing=(--timing) ;; esac
+  "$tuidiff" gateway replay "e2e/worlds/$mode.json" --port 0 ${timing[@]+"${timing[@]}"} >"$out/replay-$mode.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
     if [[ -s "$out/replay-$mode.log" ]] && read -r marker gateway <"$out/replay-$mode.log" && [[ "$marker" = Gateway: ]]; then break; fi
@@ -54,7 +63,7 @@ if [[ -z "$gateway" ]]; then
   [[ -n "$gateway" ]] || { cat "$out/replay-$mode.log" >&2; exit 1; }
 fi
 
-TZ=UTC "$tuidiff" run --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
+TZ=UTC "$tuidiff" run --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
   --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   java -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \

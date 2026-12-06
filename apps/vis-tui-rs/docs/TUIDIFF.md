@@ -149,3 +149,93 @@ Use a new client state folder, the recorded gateway and `TZ=UTC` for every
 run. Session IDs, timestamps and elapsed times in the finished transcript come
 from the world. The scripts wait for visible markers before capture and let
 redraws finish. No application clock override is necessary for these scenes.
+
+## Set time in a scenario
+
+Add `clock EPOCH_MS` as the first step to give both clients a fixed time.
+Use `tick DELTA_MS` to advance that time and wait for the client to paint.
+For example:
+
+```text
+clock 1796527200000
+wait-text "Vis is thinking"
+snap thinking
+tick 400
+snap thinking-later
+```
+
+Use the gateway world's epoch when the screen shows elapsed time from a
+recorded gateway timestamp. A `sleep` or `wait-text` step does not advance this
+clock. Gateway replay delays, PTY deadlines, and network I/O still use real time. Do not use `tick` while a blocking reference dialog owns the screen.
+
+The harness sets `VIS_TUI_CLOCK` to a private directory. It publishes the
+current epoch milliseconds in `now-ms`; the client writes `painted-ms` after
+the frame goes to the terminal. The variable is not needed in a normal run.
+
+## Team and live view runs
+
+The team fixture has 42 saved sessions, four children, one open child
+question, and two background tasks. The parent receives the question; the
+team dock keeps that child in the running state. The live fixture opens a
+canvas panel and sends two patches on the subscribed session stream. The
+scenarios capture both screen sizes. The navigator opens its dialogs at
+each initial size.
+
+Prepare the clients as above. From `apps/vis-tui-rs`, run:
+
+```sh
+CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
+for theme in dark light; do
+  for scene in team-dock live-canvas live-motion; do
+    for client in reference candidate; do
+      ./e2e/"$client".sh "$scene" "$theme" "target/$client-$scene-$theme"
+    done
+    target/debug/tuidiff compare "target/reference-$scene-$theme" "target/candidate-$scene-$theme"
+    target/debug/tuidiff compare "golden/e2e/$scene/$theme" "target/candidate-$scene-$theme"
+  done
+  for size in 120x40 80x24; do
+    for client in reference candidate; do
+      TUIDIFF_COLS=${size%x*} TUIDIFF_ROWS=${size#*x} ./e2e/"$client".sh \
+        team-navigation "$theme" "target/$client-team-navigation-$theme-$size"
+    done
+    target/debug/tuidiff compare "target/reference-team-navigation-$theme-$size" \
+      "target/candidate-team-navigation-$theme-$size"
+    target/debug/tuidiff compare "golden/e2e/team-navigation/$theme/$size" \
+      "target/candidate-team-navigation-$theme-$size"
+  done
+done
+```
+
+To make a new recording, use the gateway setup above with
+`com.blockether.vis.tui.golden.tuidiff-team` instead of
+`com.blockether.vis.tui.golden.tuidiff`. Pass `team-dock`, `team-navigation`,
+`live-canvas`, or `live-motion` after the port. Start a new gateway for each live recording
+so its canvas opens at the start of the session feed. Record the reference
+run, then add any additional request keys from a candidate recording of the
+same test gateway. Keep the existing responses for duplicate keys. Keep
+the recorded SSE delays.
+
+The motion run captures a running agent at 0 and 2 seconds. It captures
+an active spinner and a canvas card and edge at two phases of the same
+clock. A gateway patch then advances the progress bar from 25% to 75%.
+Run the candidate with the normal clock to check that a quiet panel still
+changes its spinner frame without a key or gateway patch:
+
+```sh
+TUIDIFF_SCENARIO=e2e/scenarios/live-motion-wall.tuid \
+  ./e2e/candidate.sh live-motion dark target/candidate-live-motion-wall
+```
+
+To regenerate the team, navigation, and live view goldens, run the exporter
+from `apps/vis-tui`:
+
+```sh
+clojure -Sdeps '{:paths ["test"]}' -J-XX:TieredStopAtLevel=1 -M -e \
+  "(require 'com.blockether.vis.tui.golden.e2e-team) \
+   (println (com.blockether.vis.tui.golden.e2e-team/export! \
+             \"../vis-tui-rs/golden/e2e_team\")) \
+   (shutdown-agents)"
+```
+
+The exporter writes the frames to the `e2e` directory next to `e2e_team`.
+The navigator records a page-up, a filter, and the transcript search.
