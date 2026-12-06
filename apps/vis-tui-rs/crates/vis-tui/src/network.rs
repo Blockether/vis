@@ -517,9 +517,11 @@ async fn serve(
                     Some(Signal::Event(event)) => {
                         refresh |= ingress::refresh_fleet(&event);
                         match event["type"].as_str() {
-                            Some("event.elided") if event["scope"] == "fleet" => {
-                                reads.push(execute(client, Effect::RefreshFleetApps));
-                                None
+                            Some("event.elided") => {
+                                if event["scope"] == "fleet" {
+                                    reads.push(execute(client, Effect::RefreshFleetApps));
+                                }
+                                Some(Message::FleetGap)
                             }
                             Some("settings.changed") => Some(Message::SettingsChanged),
                             Some("view.open" | "view.patch" | "view.close") => Some(Message::FleetAppFrame(event)),

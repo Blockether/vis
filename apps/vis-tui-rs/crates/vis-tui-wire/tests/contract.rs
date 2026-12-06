@@ -648,6 +648,24 @@ async fn absent_task_is_not_a_transport_failure() {
 }
 
 #[tokio::test]
+async fn reads_provider_limits_report_without_the_envelope() {
+    let step = Exchange::recorded(
+        "GET /v1/providers/:provider-id/limits",
+        0,
+        "?context_session_id=s1",
+    );
+    let provider = step.segment(3);
+    let report = step.value()["report"].clone();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(
+            client.state_provider_limits("s1", &provider).await.unwrap(),
+            report
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn list_global_app_summaries() {
     let step = Exchange::recorded("GET /v1/apps", 0, "?summary=true");
     let expected = step.value()["views"].clone();

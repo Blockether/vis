@@ -628,6 +628,25 @@ fn liveness_ignores_a_fresh_stream_then_reads_one_turn_after_silence() {
 }
 
 #[test]
+fn limits_poll_starts_for_the_active_provider_and_keeps_the_report_on_refresh() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"session.model_updated","provider":"p","model":"m"}),
+        0,
+    );
+    let first = request(&app.reduce(Message::Tick(1000)));
+    assert!(
+        matches!(first, SessionRequest::ProviderLimits { ref provider, .. } if provider == "p")
+    );
+    reply(&mut app, first, Ok(json!({"status":"ok"})), 1001);
+    assert!(app.reduce(Message::Tick(60_999)).effects.is_empty());
+    let refresh = request(&app.reduce(Message::Tick(61_000)));
+    reply(&mut app, refresh, Err("offline".into()), 61_001);
+    assert_eq!(session(&app).provider_limits["p"]["status"], "ok");
+}
+
+#[test]
 fn provider_limits_invalidate_on_an_idle_tab_and_ignore_stale_result() {
     let mut app = open();
     let changed = json!({"type":"provider.limits_changed","provider_id":"provider"});

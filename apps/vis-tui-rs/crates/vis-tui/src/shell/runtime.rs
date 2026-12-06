@@ -32,6 +32,7 @@ pub struct Runtime {
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
+    pub(super) navigator_tick_ms: Option<u64>,
     pub navigator_intents: BTreeMap<String, Intent>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,

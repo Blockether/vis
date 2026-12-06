@@ -51,6 +51,7 @@ pub enum Message {
     Move(i32),
     Resize,
     SettingsChanged,
+    FleetGap,
     StreamConnected,
     FleetAppsLoaded(Value),
     FleetAppFrame(Value),
@@ -325,7 +326,7 @@ impl App {
                 self.selected = target;
             }
             Message::Resize => out.repaint = true,
-            Message::SettingsChanged | Message::StreamConnected => {}
+            Message::SettingsChanged | Message::StreamConnected | Message::FleetGap => {}
             Message::FleetAppsLoaded(views) => {
                 self.fleet_apps.loaded(views);
                 out.repaint = true;

@@ -194,6 +194,18 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
+                    Some(Message::Tick(now)) => {
+                        let change = runtime.fleet_sidebar_tick(&app, now);
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        Some(Message::Tick(now))
+                    }
+                    Some(Message::FleetGap) => {
+                        let change = runtime.fleet_gap();
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        None
+                    }
                     Some(Message::SettingsChanged) => {
                         if runtime.settings.is_open() {
                             let change = runtime.settings_input(vis_tui::settings::SettingsMsg::Reload);

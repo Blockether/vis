@@ -14,6 +14,7 @@ use vis_tui_wire::model::Session;
 
 const HISTORY_PAGE_SIZE: u64 = 10;
 const REPAIR_RETRY_MS: u64 = 500;
+const LIMITS_REFRESH_MS: u64 = 60_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepairBaseline {
@@ -75,6 +76,7 @@ pub struct SessionState {
     offset: u64,
     history_loaded: bool,
     limits_revision: BTreeMap<String, u64>,
+    limits_poll: Option<(String, u64)>,
     model_revision: u64,
     attachment_words: BTreeMap<String, (i64, Vec<Value>)>,
     attachment_requests: BTreeMap<String, i64>,
@@ -124,6 +126,7 @@ impl SessionState {
             offset: 0,
             history_loaded: false,
             limits_revision: BTreeMap::new(),
+            limits_poll: None,
             model_revision: 0,
             attachment_words: BTreeMap::new(),
             attachment_requests: BTreeMap::new(),
@@ -692,11 +695,7 @@ impl SessionState {
                 let provider =
                     provider.or_else(|| self.model.as_ref().and_then(|m| string(&m["provider"])));
                 if let Some(provider) = provider {
-                    self.provider_limits.remove(&provider);
-                    let revision = self.limits_revision.entry(provider.clone()).or_default();
-                    *revision = revision.wrapping_add(1);
-                    let revision = *revision;
-                    self.send(out, SessionRequest::ProviderLimits { provider, revision });
+                    self.read_provider_limits(provider, now, out);
                 }
             }
             EventAction::Metadata(data) => self.turn_metadata(&data),
@@ -1088,7 +1087,25 @@ impl SessionState {
         out.repaint = true;
     }
 
+    fn read_provider_limits(&mut self, provider: String, now: u64, out: &mut Update) {
+        let revision = self.limits_revision.entry(provider.clone()).or_default();
+        *revision = revision.wrapping_add(1);
+        let revision = *revision;
+        if self.model.as_ref().and_then(|m| m["provider"].as_str()) == Some(provider.as_str()) {
+            self.limits_poll = Some((provider.clone(), now));
+        }
+        self.send(out, SessionRequest::ProviderLimits { provider, revision });
+    }
+
     pub(crate) fn tick(&mut self, now: u64, out: &mut Update) {
+        if self.focused
+            && let Some(provider) = self.model.as_ref().and_then(|m| string(&m["provider"]))
+            && self.limits_poll.as_ref().is_none_or(|(last, when)| {
+                last != &provider || now.saturating_sub(*when) >= LIMITS_REFRESH_MS
+            })
+        {
+            self.read_provider_limits(provider, now, out);
+        }
         if self.repair_requested_at.is_some_and(|at| now >= at) && self.repair_in_flight.is_none() {
             self.request_repair(now, false, out);
         }

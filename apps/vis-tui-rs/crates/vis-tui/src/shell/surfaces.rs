@@ -64,6 +64,32 @@ impl Runtime {
         input
     }
 
+    pub fn fleet_sidebar_tick(&mut self, app: &App, now: u64) -> Input {
+        if self
+            .navigator_tick_ms
+            .is_some_and(|last| now.saturating_sub(last) < 1_000)
+        {
+            return Input::default();
+        }
+        self.navigator_tick_ms = Some(now);
+        let dirty = app.dirty_session_ids().map(str::to_owned).collect();
+        let effects = navigator::update(
+            &mut self.navigator,
+            navigator::NavigatorMsg::SafetyPoll { now, dirty },
+        );
+        self.navigator_effects(effects)
+    }
+
+    pub fn fleet_gap(&mut self) -> Input {
+        let mut out = self.browser_input(BrowserMsg::FleetGap);
+        if self.navigator.open {
+            out.merge(
+                self.navigator_input(navigator::NavigatorMsg::Refresh(self.dialogs.area.height)),
+            );
+        }
+        out
+    }
+
     pub fn navigator_input(&mut self, msg: navigator::NavigatorMsg) -> Input {
         let effects = navigator::update(&mut self.navigator, msg);
         let mut input = self.navigator_effects(effects);

@@ -419,7 +419,8 @@ impl Client {
                 &format!("/v1/providers/{}/limits", encoded(provider)),
             )
             .query(&[("context_session_id", id)]);
-        self.json(req, READ_WAIT).await
+        let answer: Value = self.json(req, READ_WAIT).await?;
+        Ok(answer["report"].clone())
     }
 
     pub async fn state_session_model(&self, id: &str) -> Result<Value, Error> {

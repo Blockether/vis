@@ -41,7 +41,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/healthz` | `client.clj:333` | `client.rs:225` | Compatible newer releases do not trigger the reference 60-second update notice in Rust. Transport errors in Rust omit the diagnostic log path and group DNS and TLS with other network errors. |
 | POST `/v1/clients` | `client.clj:368` | `client.rs:247` | Lease body matches; Rust also sends `X-Vis-Client-Id` on later calls, as required by the contract. |
 | DELETE `/v1/clients/:cid` | `client.clj:294` | `client.rs:273` | Both ignore failure on shutdown. Rust waits at most two seconds in the network task. |
-| GET `/v1/capabilities` | `client.clj:452` | `client.rs`, `network.rs`, `shell/attachments.rs` | C-x a a reads and holds successful capabilities, filters the Attach Files list and checks selection against the advertised limits (`screen.clj:3333–3338`, `:3394–3425`). Paste/drop remains a separate input path. |
+| GET `/v1/capabilities` | `client.clj:452` | `client.rs`, `network.rs`, `shell/attachments.rs` | C-x a a reads and holds successful capabilities, filters the Attach Files list and checks selection against the advertised limits (`screen.clj:3333–3338`, `:3394–3425`). Paste and drop input parity: keygap2 (a29). |
 | GET `/v1/runtimes` | `client.clj:617` | `client.rs:318` | Treat a 404 as an empty catalog. Omit unavailable runtimes. |
 | GET `/v1/events` | `client.clj:1978`, `client.clj:2393`, `client.clj:2530` | `events.rs:119` | See [Stream differences](#stream-differences). |
 | GET `/v1/sessions` | `client.clj:729`, `client.clj:742` | `navigator.rs:202` | Rust revalidates the page using an ETag. Its window query has no `id_prefix`; startup prefix resolution only searches the returned first window. |
@@ -67,7 +67,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | POST `/v1/projects/actions/ensure` | `client.clj:875` | `navigator.rs:276` | The folder picker ensures a root-bound project with `root`; the transport supports an optional `name`. Automatic launch-directory ensure is not connected. |
 | PATCH `/v1/projects/:pid` | `client.clj:887` | `navigator.rs:287` | Rust sends the edit map; the navigator displays a write failure. |
 | DELETE `/v1/projects/:pid` | `client.clj:889` | `navigator.rs:290` | Sends `is_recursive=true` only when requested. An empty successful response is valid. |
-| PATCH `/v1/projects/:pid/sessions` | `client.clj:928` | `navigator.rs`, `shell/surfaces.rs`, `network.rs` | Shift/Alt+Up or Down in Sessions reads the project and order, swaps one neighbor and writes the full order (`screen.clj:7884–7889`, `:12421–12452`). Tab-strip drag is not wired. |
+| PATCH `/v1/projects/:pid/sessions` | `client.clj:928` | `navigator.rs`, `shell/surfaces.rs`, `network.rs` | Shift/Alt+Up or Down in Sessions reads the project and order, swaps one neighbor and writes the full order (`screen.clj:7884–7889`, `:12421–12452`). Tab-strip drag assessment: keygap2 (a29). |
 | GET `/v1/session-groups` | `client.clj:936`, `client.clj:954` | `navigator.rs:240` | Revalidates the URL. Rust paginates by project ID and archived filter; workspace root and owner queries are not exposed. |
 | POST `/v1/session-groups` | `client.clj:971` | `navigator.rs:295` | Uses `name`, project ID or root, and optional color. The Rust group form does not supply all optional group fields. |
 | PATCH `/v1/session-groups/:gid` | `client.clj:988` | `navigator.rs:313` | Sends the group edit map; the navigator shows a write failure. |
@@ -103,7 +103,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/fs` | `client.clj:2730` | `navigator.rs:255` | Sends `path`. The folder picker handles a missing listing as a read failure. |
 | POST `/v1/fs/actions/mkdir` | `client.clj:2737` | `navigator.rs:343` | Sends `path` and `name`. |
 | GET `/v1/sessions/:sid/views/input` | `client.clj:1520` | `session_state.rs:276` | Uses the `requests` array. Failed bootstrap reads do not abort the transcript load. |
-| GET `/v1/sessions/:sid/views/live` | `client.clj:1528`, `client.clj:1537`, `client.clj:1547` | `session_state.rs:212` | Rust bootstrap asks for summaries. It does not query `placement=attachment` or include archived app attachments. |
+| GET `/v1/sessions/:sid/views/live` | `client.clj:1528`, `client.clj:1537`, `client.clj:1547` | `session_state.rs:212` | Rust bootstrap asks for summaries. The session Apps picker and its `placement=attachment` read belong to keygap4 (a31). |
 | GET `/v1/sessions/:sid/views/live/:view-id` | `client.clj:1556` | `apps.rs:20` | Wire API supports `since`; production repair still requests the whole view and does not apply the delta envelope here. |
 | GET `/v1/sessions/:sid/views/live/:view-id/log` | `client.clj:1626` | `session_state.rs:201` | Rust sends `node`, `from`, and `query`, but does not send the reference page `limit`. It shows “Cannot search the log” on failure. |
 | POST `/v1/sessions/:sid/views/:view-id/actions` | `client.clj:1610`, `client.clj:1640` | `session_state.rs:184` | The normal view action sends the operator action map. The separate app action API preserves a refused body but is not connected to attached app editors. |
@@ -124,7 +124,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | POST `/v1/providers` | `client.clj:3332` | `settings.rs:346` | Rust accepts `base_url` and preset ID. The reference can also set optional label, endpoint and API fields. |
 | DELETE `/v1/providers/:provider-id` | `client.clj:1312` | `settings.rs:359` | Sends no body. A gateway rejection is not retried. |
 | GET `/v1/providers/:provider-id/status` | `client.clj:1692` | `settings.rs:374` | GET uses the context query when present. Rust returns canonical JSON rather than the reference status display projection. |
-| GET `/v1/providers/:provider-id/limits` | `client.clj:1867` | `settings.rs:375` | Uses context and provider ID. The reducer refreshes on a limits event; limits footer projection differs from the reference mapper. |
+| GET `/v1/providers/:provider-id/limits` | `client.clj:1867` | `session_state.rs:415` | Reads the report with the current session context. The footer reads its canonical ranked cells or legacy quota rows. The active tab refreshes on provider change or after 60 seconds; a limits event also refreshes it. |
 | GET `/v1/providers/:provider-id/models` | `client.clj:1879` | `settings.rs:376` | Rust sends explicit `show_all=false` when it does not request all models. Reference omits the false value. |
 | POST `/v1/providers/:provider-id/reset-credits/consume` | `client.clj:1769` | `settings.rs:393` | Sends an account and retry key. Test of the full credit confirmation interaction is still open. |
 | POST `/v1/providers/:provider-id/auth/start` | `client.clj:1268` | `settings.rs:461` | POST with no body and optional context session. OAuth flow tests do not prove a live browser interaction. |
@@ -193,7 +193,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | `session.title_updated` | `chat.clj:1456` | `ingress.rs:106` | Updates the open tab title and refreshes the list. |
 | `settings.changed` | `screen.clj:8278` | `network.rs:398` | Rereads an open settings inventory. The reference also invalidates its settings cache when settings are closed. |
 | `subscription.ready` | `chat.clj:1559` | `ingress.rs:130` | Seeds queue, task and team state and repairs a gap or inconsistent turn with bounded reads. |
-| `event.elided` | `chat.clj:1555` | `ingress.rs:109` | Clears the Activity decode cache and asks for session repair. Fleet gaps refresh the session list, not the global app list. |
+| `event.elided` | `chat.clj:1555` | `ingress.rs:109` | Clears the Activity decode cache and asks for session repair. Fleet gaps refresh the session list and the global app list. |
 | `task.started` | `chat.clj:1496` | `ingress.rs:178` | Adds the active task row. |
 | `task.updated` | `chat.clj:1496` | `ingress.rs:178` | Updates the task row by sequence. |
 | `task.ended` | `chat.clj:1496` | `ingress.rs:178` | Removes the active task row. |
@@ -233,7 +233,9 @@ Rust does not run the reference's separate blocking turn stream. It watches the
 shared stream, repairs through a session snapshot and reads the stored turn on
 quiet or inconsistent state. This does not yet prove the reference behavior on
 five consecutive failures or its terminal disconnect message. Fleet repair also
-needs app and project window invalidation and the reference safety poll.
+refreshes global apps and the open project and session windows. The sidebar
+checks once a second and rereads when it is ready, and either a minute passed
+since the last full poll or the set of sessions with drafts changed.
 
 ## Attach v2 boundary
 

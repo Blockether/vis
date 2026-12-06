@@ -253,6 +253,7 @@ pub enum BrowserMsg {
         active: Option<String>,
     },
     Close,
+    FleetGap,
     Resize {
         budget: usize,
     },
@@ -699,6 +700,7 @@ pub fn update(state: &mut BrowserState, msg: BrowserMsg) -> Vec<Effect> {
             state.close();
             Vec::new()
         }
+        BrowserMsg::FleetGap => vec![state.request(None, true)],
         BrowserMsg::Key(key) => browser_key(state, key),
         BrowserMsg::Resize { budget } => {
             state.budget = budget;
