@@ -1,6 +1,6 @@
 # Stop the second task, then stop what remains.
 wait-text "Report review" 240000
-wait-text "The sample reports are ready for review." 15000
+wait-text "The sample reports are ready for review."
 keys C-x b a
 wait-text "Read the records" 15000
 keys C-x b b
