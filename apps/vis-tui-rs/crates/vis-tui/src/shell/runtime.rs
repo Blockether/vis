@@ -340,6 +340,22 @@ impl Runtime {
         *scroll = (*scroll).min(self.help_max);
     }
 
+    pub fn open_staged_attachment(&self, id: &str) -> Input {
+        let Some(item) = self
+            .prompt
+            .editor
+            .attachments
+            .iter()
+            .find(|item| item.id == id)
+        else {
+            return Input::default();
+        };
+        Input {
+            requests: vec![Feature::OpenStagedFile(item.clone())],
+            ..Input::default()
+        }
+    }
+
     pub fn inspect(&mut self, app: &App) {
         let Some(session) = app.active_session() else {
             return;
@@ -727,7 +743,7 @@ impl Runtime {
                     return self.live_click(sid, id, action);
                 }
             }
-            Action::InspectAttachment(_) => self.inspect(app),
+            Action::InspectAttachment(id) => return self.open_staged_attachment(&id),
             Action::QueueSend { session, turn } => {
                 return super::queue::action(
                     &session,

@@ -79,6 +79,7 @@ pub enum Feature {
         body: Value,
     },
     OpenTarget(String),
+    OpenStagedFile(crate::composer::attachments::Attachment),
     OpenMedia {
         node: Value,
         before: bool,
@@ -271,6 +272,12 @@ impl Feature {
                         .map_err(|_| "Cannot open the target.".into()),
                 )
             }
+            Self::OpenStagedFile(item) => FeatureReply::Written(
+                media::open_staged_attachment(&item)
+                    .await
+                    .map(|_| Value::Null)
+                    .map_err(|_| "Cannot open the attachment.".into()),
+            ),
             Self::OpenMedia { node, before } => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 let result = media::open_media(&cwd, &node, before).await;

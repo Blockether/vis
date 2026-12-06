@@ -315,6 +315,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 if result.quit { return Ok(0); }
                                                 let mut change = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
                                                 change.messages.extend(result.messages);
+                                                if let Some(id) = result.inspect_attachment {
+                                                    change.merge(runtime.open_staged_attachment(&id));
+                                                }
                                                 if result.local_route {
                                                     runtime.local_command_session = sid.map(str::to_owned);
                                                 }

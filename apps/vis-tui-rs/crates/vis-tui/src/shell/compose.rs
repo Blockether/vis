@@ -96,6 +96,7 @@ pub struct Input {
     pub action: Option<Action>,
     pub local_route: bool,
     pub agent_row: Option<usize>,
+    pub inspect_attachment: Option<String>,
     pub quit: bool,
 }
 
@@ -249,6 +250,7 @@ impl Prompt {
         for effect in effects {
             match effect {
                 ComposerEffect::Action(action) => output.action = Some(action),
+                ComposerEffect::InspectAttachment(id) => output.inspect_attachment = Some(id),
                 ComposerEffect::AgentRow(row) => output.agent_row = Some(row + 1),
                 ComposerEffect::Quit => output.quit = true,
                 ComposerEffect::Cancel => session_action(SessionMsg::Cancel { now_ms }),
@@ -295,6 +297,42 @@ mod tests {
 
     fn press(prompt: &mut Prompt, code: KeyCode, modifiers: KeyModifiers) -> Input {
         prompt.input(Event::Key(KeyEvent::new(code, modifiers)), 1)
+    }
+
+    #[test]
+    fn rail_enter_targets_the_staged_item_after_focus_returns() {
+        let mut prompt = Prompt::default();
+        prompt.editor.attachments = ["first", "second"]
+            .map(|id| Attachment {
+                id: id.into(),
+                filename: format!("{id}.ZIP"),
+                restored_base64: Some("YWJj".into()),
+                ..Attachment::default()
+            })
+            .into();
+        press(&mut prompt, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        press(&mut prompt, KeyCode::Char('i'), KeyModifiers::NONE);
+        press(&mut prompt, KeyCode::Right, KeyModifiers::NONE);
+        press(&mut prompt, KeyCode::BackTab, KeyModifiers::SHIFT);
+        press(&mut prompt, KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(prompt.editor.attachment_focus, Some(1));
+        press(&mut prompt, KeyCode::Esc, KeyModifiers::NONE);
+        press(&mut prompt, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        press(&mut prompt, KeyCode::Char('i'), KeyModifiers::NONE);
+        let id = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE)
+            .inspect_attachment
+            .unwrap();
+        assert_eq!(id, "second");
+        let runtime = crate::shell::runtime::Runtime {
+            prompt,
+            ..Default::default()
+        };
+        let requests = runtime.open_staged_attachment(&id).requests;
+        assert!(
+            matches!(requests.as_slice(), [crate::network::Feature::OpenStagedFile(item)]
+            if item.id == id && item.reveal_in_file_manager() && item.path.is_none()
+               && item.inline_payload().unwrap()["base64"] == "YWJj")
+        );
     }
 
     #[test]
