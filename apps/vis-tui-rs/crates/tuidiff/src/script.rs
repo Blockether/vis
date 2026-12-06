@@ -1,0 +1,191 @@
+use crate::grid;
+use crate::terminal::Terminal;
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    WaitText(String, Duration),
+    WaitIdle(Duration),
+    Keys(Vec<String>),
+    Paste(String),
+    Mouse(String, u16, u16),
+    Resize(u16, u16),
+    Sleep(Duration),
+    Snap(String),
+}
+
+pub struct Script {
+    path: PathBuf,
+    steps: Vec<(usize, Step)>,
+}
+
+fn duration(value: &str) -> Result<Duration> {
+    Ok(Duration::from_millis(
+        value.parse::<u32>().context("invalid milliseconds")?.into(),
+    ))
+}
+
+fn step(fields: &[&str]) -> Result<Step> {
+    Ok(match fields {
+        ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
+        ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
+        ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
+        ["keys", more @ ..] if !more.is_empty() => {
+            Step::Keys(more.iter().map(|s| (*s).into()).collect())
+        }
+        ["paste", text] => Step::Paste((*text).to_owned()),
+        [
+            "mouse",
+            op @ ("click" | "wheel" | "wheel-up" | "wheel-down"),
+            row,
+            col,
+        ] => Step::Mouse((*op).to_owned(), row.parse()?, col.parse()?),
+        ["resize", cols, rows] => Step::Resize(cols.parse()?, rows.parse()?),
+        ["sleep", ms] => Step::Sleep(duration(ms)?),
+        ["snap", name]
+            if !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
+        {
+            Step::Snap((*name).to_owned())
+        }
+        _ => bail!("invalid script step"),
+    })
+}
+
+impl Script {
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        let mut steps = Vec::new();
+        let mut snaps = BTreeSet::new();
+        for (index, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let next = (|| {
+                let mut fields = shell_words::split(line)?;
+                // Preserve the distinction between a literal named key and a named key.
+                if let Some(keys) = line
+                    .strip_prefix("keys")
+                    .filter(|s| s.starts_with(char::is_whitespace))
+                {
+                    fields = vec!["keys".into()];
+                    fields.extend(key_fields(keys)?);
+                }
+                let parts: Vec<_> = fields.iter().map(String::as_str).collect();
+                let next = step(&parts)?;
+                if let Step::Snap(name) = &next {
+                    ensure!(snaps.insert(name.clone()), "duplicate snap {name}");
+                }
+                Ok::<_, anyhow::Error>(next)
+            })()
+            .with_context(|| format!("{}:{}", path.display(), index + 1))?;
+            steps.push((index + 1, next));
+        }
+        ensure!(!snaps.is_empty(), "{} has no snapshots", path.display());
+        Ok(Self {
+            path: path.to_owned(),
+            steps,
+        })
+    }
+
+    pub fn execute(&self, terminal: &mut Terminal, out: &Path) -> Result<()> {
+        fs::create_dir_all(out)?;
+        for (line, step) in &self.steps {
+            let result = match step {
+                Step::WaitText(text, timeout) => terminal.wait_text(text, *timeout),
+                Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
+                Step::Keys(keys) => terminal.keys(keys),
+                Step::Paste(text) => terminal.paste(text),
+                Step::Mouse(op, row, col) => terminal.mouse(op, *row, *col),
+                Step::Resize(cols, rows) => terminal.resize(*cols, *rows),
+                Step::Sleep(time) => terminal.pump_for(*time),
+                Step::Snap(name) => terminal
+                    .pump_for(Duration::ZERO)
+                    .and_then(|()| grid::snapshot(terminal, &self.path, name, out)),
+            };
+            if let Err(error) = result {
+                // Preserve diagnostics without producing a golden for a failed step.
+                let _ = fs::write(out.join("failure.txt"), terminal.plain());
+                return Err(error).with_context(|| format!("{}:{}", self.path.display(), line));
+            }
+        }
+        Ok(())
+    }
+}
+
+// A quoted token is always literal. A prefixed NUL is internal and never sent to the PTY.
+fn key_fields(mut text: &str) -> Result<Vec<String>> {
+    let mut keys = Vec::new();
+    while !text.trim_start().is_empty() {
+        text = text.trim_start();
+        let mut quote = None;
+        let mut escape = false;
+        let mut end = text.len();
+        for (i, ch) in text.char_indices() {
+            if escape {
+                escape = false;
+                continue;
+            }
+            if ch == '\\' && quote != Some('\'') {
+                escape = true;
+                continue;
+            }
+            match (quote, ch) {
+                (Some(q), c) if q == c => quote = None,
+                (None, '\'' | '"') => quote = Some(ch),
+                (None, c) if c.is_whitespace() => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let token = &text[..end];
+        if token.starts_with('#') {
+            break;
+        }
+        let mut fields = shell_words::split(token)?;
+        let mut value = fields.pop().context("missing key")?;
+        if token.starts_with(['"', '\'']) {
+            value.insert(0, '\0');
+        }
+        keys.push(value);
+        text = &text[end..];
+    }
+    Ok(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_keys_are_literal() {
+        assert_eq!(
+            key_fields(
+                r#"Up \"Enter\" \"C-s hello\" C-x 'a b' # comment"#.replace("\\\"", "\"").as_str()
+            )
+            .unwrap(),
+            ["Up", "\0Enter", "\0C-s hello", "C-x", "\0a b"]
+        );
+    }
+
+    #[test]
+    fn script_checks_arguments_and_snapshot_names() {
+        assert!(step(&["snap", "../outside"]).is_err());
+        assert!(step(&["wait-idle", "-1"]).is_err());
+        assert_eq!(
+            step(&["resize", "120", "40"]).unwrap(),
+            Step::Resize(120, 40)
+        );
+    }
+}

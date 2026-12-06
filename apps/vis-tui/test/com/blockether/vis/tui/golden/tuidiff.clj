@@ -1,0 +1,128 @@
+(ns com.blockether.vis.tui.golden.tuidiff
+  "Start an isolated real gateway with a finished turn for the PTY scenarios."
+  (:require [charred.api :as json]
+            [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [clojure.string :as str]
+            [com.blockether.vis.contract.activity :as activity]
+            [com.blockether.vis.internal.gateway.server :as gateway]
+            [com.blockether.vis.internal.loop :as loop]
+            [com.blockether.vis.internal.persistance.sqlite.core :as db]
+            [com.blockether.vis.internal.session.runtime :as runtime])
+  (:import [java.io File]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(def ^:private audit-session-id "0d3140a1-36fd-4e2f-a014-d0264ca9e0aa")
+
+(def ^:private scratch-session-id "c55b6250-1526-4b99-88a5-45eb99d89f51")
+
+(defn- seed!
+  [root]
+  (let [store
+        (loop/db-info)
+
+        workspace
+        (db/db-workspace-insert! store {:repo-id "tuidiff-fixture" :root root :state :active})
+
+        project
+        (db/db-create-project! store {:name "Sample project" :workspace-root root})
+
+        sid
+        (str (db/db-store-session! store
+                                   {:channel :tui
+                                    :workspace-id (:id workspace)
+                                    :title "Audit the sample"
+                                    :runtime-id "python"
+                                    :session-id audit-session-id}))
+
+        tid
+        (db/db-store-session-turn! store
+                                   {:parent-session-id sid :user-request "Show the sample result."})
+
+        fixture
+        (json/read-json (slurp (io/resource "vis-contract/fixtures/activity-shell.json")))
+
+        projection
+        (activity/from-wire (get (nth fixture 5) "projection"))
+
+        code
+        "print(2 + 2)"
+
+        answer
+        [{:type "prose"
+          :markdown "## Sample result\n\nThe answer is **four**.\n\n```python\nprint(2 + 2)\n```"}]]
+
+    (db/db-store-iteration! store
+                            {:session-turn-id tid
+                             :code code
+                             :duration-ms 1200
+                             :forms
+                             [{:tag :observation :src code :stdout "4" :activity projection}]})
+    (db/db-update-session-turn!
+      store
+      tid
+      {:status :done :content answer :iteration-count 1 :duration-ms 1250})
+    (db/db-set-session-project! store sid (:id project))
+    (let [workspace
+          (db/db-workspace-insert! store
+                                   {:repo-id "tuidiff-fixture-scratch" :root root :state :active})
+
+          sid
+          (db/db-store-session! store
+                                {:channel :tui
+                                 :workspace-id (:id workspace)
+                                 :title "Scratch pad"
+                                 :runtime-id "python"
+                                 :session-id scratch-session-id})]
+
+      (db/db-set-session-project! store sid (:id project)))))
+
+(defn export!
+  "Capture the production TUI in both themes. Run from the repository root."
+  [out-dir]
+  (transduce
+    (map
+      (fn [theme]
+        (let [staging
+              (.toFile (Files/createTempDirectory "tuidiff-export" (make-array FileAttribute 0)))
+
+              out
+              (io/file out-dir theme)]
+
+          (try (doseq [mode ["empty" "session"]]
+                 (let [{:keys [exit] :as result}
+                       (shell/sh "apps/vis-tui-rs/e2e/reference.sh" mode theme (.getPath staging))]
+                   (when-not (zero? (long exit))
+                     (throw (ex-info "Reference capture failed"
+                                     (assoc result
+                                       :mode mode
+                                       :theme theme))))))
+               (.mkdirs out)
+               (let [captures (filter #(re-find #"\.(json|txt)$" (.getName ^File %))
+                                      (.listFiles staging))]
+                 (doseq [file captures]
+                   (io/copy file (io/file out (.getName file))))
+                 (count (filter #(str/ends-with? (.getName ^File %) ".json") captures)))
+               (finally (doseq [file (reverse (file-seq staging))]
+                          (io/delete-file file true)))))))
+    +
+    ["dark" "light"]))
+
+(defn -main
+  "Start the gateway on PORT. Use a new VIS_HOME for each world."
+  [port world root]
+  (when-not (seq (System/getenv "VIS_HOME"))
+    (throw (ex-info "Set VIS_HOME to an empty temporary folder" {})))
+  (case world
+    "empty"
+    (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
+
+    "sessions"
+    (seed! (.getCanonicalPath (io/file root)))
+
+    (throw (ex-info "Use empty or sessions" {})))
+  (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
+    (println (str "Gateway ready at http://" host ":" port))
+    (flush)
+    @(promise)))
