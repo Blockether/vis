@@ -26,6 +26,7 @@ pub(super) struct Row {
     pub runs: Vec<(usize, StyledRun)>,
     pub hits: Vec<(usize, usize, Target)>,
     pub component: Option<(usize, super::rich::ComponentRow)>,
+    pub spinner: Option<(usize, std::sync::Arc<super::status::LiveProgress>)>,
 }
 
 impl Row {
@@ -35,6 +36,7 @@ impl Row {
             runs: Vec::new(),
             hits: Vec::new(),
             component: None,
+            spinner: None,
         }
     }
 
@@ -73,6 +75,9 @@ impl Row {
                 cells[col] = g;
                 col += w;
             }
+        }
+        if let Some((cols, spinner)) = &self.spinner {
+            return spinner.runs(0, *cols).map(|(s, _)| s).concat();
         }
         if let Some((col, component)) = &self.component {
             format!("{}{}", " ".repeat(*col), component.text().trim_end())
@@ -167,12 +172,24 @@ impl<'a> Painter<'a> {
         );
     }
 
+    #[cfg(test)]
     pub fn row(&mut self, x: usize, y: usize, row: &Row) {
+        self.row_at_time(x, y, row, 0);
+    }
+
+    pub fn row_at_time(&mut self, x: usize, y: usize, row: &Row, now: u64) {
         if let Some((col, cols, style)) = row.fill {
             self.fill(x + col, y, cols, style);
         }
         for (col, run) in &row.runs {
             self.put(x + col, y, &run.text, run.style);
+        }
+        if let Some((cols, spinner)) = &row.spinner {
+            let mut start = x;
+            for (s, role) in spinner.runs(now, *cols) {
+                self.put(start, y, &s, ink(PAPER, role));
+                start += width(&s);
+            }
         }
         if let Some((col, component)) = &row.component {
             component.paint(self, x + col, y, self.palette);

@@ -1,0 +1,20 @@
+{
+  "id": "ticker-busy",
+  "role": "assistant",
+  "ticker":
+  {
+    "now_ms": 1700000005500,
+    "received_ms": 1700000000000,
+    "turn_start_ms": 1700000000000,
+    "wire":
+    {
+      "busy_ms": 72000,
+      "cpu_percent": 99,
+      "deadline_in_ms": 228000,
+      "display_language": "Python",
+      "iteration": 1,
+      "progress": "running-block"
+    }
+  },
+  "width": 96
+}

@@ -296,6 +296,20 @@ fn assistant_body(
             iteration(rows, bubble, step, index, cols, folds);
         }
     }
+    if let Some(progress) = &bubble.progress {
+        while rows.len() > 1
+            && rows
+                .last()
+                .is_some_and(|r| r.fill.is_none() && r.runs.is_empty())
+        {
+            rows.pop();
+        }
+        rows.push(Row::new());
+        let mut row = Row::new();
+        row.spinner = Some((cols.saturating_sub(4), progress.clone()));
+        rows.push(row);
+        return;
+    }
     let has_trace = rows.len() > 1;
     if cancelled && bubble.text.trim().is_empty() {
         if answer_band {

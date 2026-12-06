@@ -306,6 +306,35 @@ fn find_checks_case_and_links_keep_their_user_origin() {
     ));
 }
 
+fn ticker_fixture(fixture: &Value) -> status::LiveProgress {
+    use crate::state::{
+        Turn, TurnStatus,
+        ingress::{self, EventAction, IterationDelta},
+        iteration::{Chunk, IterationEntry},
+    };
+    let mut turn = Turn::from_wire(
+        &json!({"started_at":fixture["turn_start_ms"]}),
+        TurnStatus::Running,
+    );
+    if fixture["wire"].is_object() {
+        let mut raw = fixture["wire"].clone();
+        raw["type"] = json!("turn.progress");
+        let received = fixture["received_ms"].as_u64().unwrap();
+        let EventAction::Activity {
+            delta: IterationDelta::Chunk(Chunk::Progress(progress)),
+            ..
+        } = ingress::decode(raw, received).action
+        else {
+            panic!("expected a progress marker: {fixture}");
+        };
+        turn.trace.push(IterationEntry {
+            progress: Some(progress),
+            ..Default::default()
+        });
+    }
+    status::LiveProgress::turn(&turn, "Vis", false)
+}
+
 #[test]
 fn reference_bubble_grids() {
     let root = path("../../golden/transcript");
@@ -341,6 +370,11 @@ fn reference_bubble_grids() {
                 bubble.text = markdown_content(content);
                 bubble.error = super::model::turn_error(content, None);
             }
+            let now = input["ticker"]["now_ms"].as_u64().unwrap_or_default();
+            if input["ticker"].is_object() {
+                bubble.status = "running".to_owned();
+                bubble.progress = Some(std::sync::Arc::new(ticker_fixture(&input["ticker"])));
+            }
             let mut folds = Disclosure::default();
             if input["open"] == true {
                 folds.set_all(true);
@@ -371,7 +405,7 @@ fn reference_bubble_grids() {
                     } else {
                         let rows = bubble::layout(&bubble, cols, &folds, answer_band);
                         for (i, row) in rows.iter().enumerate() {
-                            p.row(1, i + 2, row);
+                            p.row_at_time(1, i + 2, row, now);
                         }
                     }
                 })
@@ -628,4 +662,37 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         newer
     );
     assert!(!state.apply_activity_page(&next));
+}
+
+#[test]
+fn progress_clock_changes_the_last_row_without_rebuilding_the_trace() {
+    let fixture = read_value(&path("../../golden/transcript/inputs/ticker-wait-96.json"));
+    let now = fixture["ticker"]["now_ms"].as_u64().unwrap();
+    let ticker = ticker_fixture(&fixture["ticker"]);
+    let mut bubble = Bubble::assistant("live", "");
+    bubble.progress = Some(std::sync::Arc::new(ticker.clone()));
+    bubble.iterations = vec![json!({"assistant_prose":"Working on it."})];
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 160,
+            rows: 10,
+            answer_band: false,
+        },
+    );
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles: vec![bubble],
+            has_older: false,
+        },
+    );
+    let first = state.lines.get(0).unwrap() as *const Row;
+    let at = |ms| ticker.runs(ms, 170).map(|(s, _)| s).concat();
+    assert!(at(now).contains("no response for 30s · connection alive · retry in 3m 29s"));
+    assert!(at(now + 5100).contains("no response for 35s · connection alive · retry in 3m 24s"));
+    assert_ne!(at(now).chars().next(), at(now + 5100).chars().next());
+    assert!(update(&mut state, TranscriptMsg::Clock(now + 5100)).is_empty());
+    assert_eq!(first, state.lines.get(0).unwrap() as *const Row);
 }

@@ -13,6 +13,7 @@ mod prose;
 pub mod rich;
 mod scroll;
 mod selection;
+mod status;
 
 pub use find::{Find, render_bar, render_latest};
 pub use scroll::Scroll;
@@ -63,6 +64,7 @@ pub struct Bubble {
     pub council: Value,
     pub show_thinking: bool,
     pub show_iterations: bool,
+    progress: Option<std::sync::Arc<status::LiveProgress>>,
 }
 
 impl Bubble {
@@ -90,6 +92,7 @@ impl Bubble {
             council: Value::Null,
             show_thinking: false,
             show_iterations: true,
+            progress: None,
         }
     }
 
@@ -250,6 +253,7 @@ pub enum TranscriptMsg {
     Top,
     Latest,
     Tick,
+    Clock(u64),
     Settle,
     Activate(Target),
     SetAll(bool),
@@ -297,6 +301,7 @@ pub struct TranscriptState {
     cols: usize,
     rows: usize,
     answer_band: bool,
+    clock_ms: u64,
     has_older: bool,
     read_in_flight: bool,
     folds: Disclosure,
@@ -383,6 +388,7 @@ impl TranscriptState {
                 cols: self.cols,
                 rows: self.rows,
                 answer_band: self.answer_band,
+                clock_ms: self.clock_ms,
                 time_offset: self.time_offset,
                 show_thinking: self.show_thinking,
                 ..Self::default()
@@ -551,6 +557,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         TranscriptMsg::Top => state.scroll.top(state.has_older),
         TranscriptMsg::Latest => state.scroll.latest(bottom),
         TranscriptMsg::Tick => state.scroll.tick(bottom),
+        TranscriptMsg::Clock(now_ms) => state.clock_ms = now_ms,
         TranscriptMsg::Settle => state.scroll.settle(),
         TranscriptMsg::SetAll(value) => {
             state.folds.set_all(value);
@@ -650,7 +657,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &TranscriptState, palette:
         painter.fill(usize::from(area.x), y + row, usize::from(area.width), PAPER);
     }
     for (screen, (doc, row)) in visible(state).enumerate() {
-        Painter::new(area, buffer, palette).row(x, y + screen, row);
+        Painter::new(area, buffer, palette).row_at_time(x, y + screen, row, state.clock_ms);
         if let Some(range) = state
             .selection
             .and_then(|s| s.range(doc, usize::from(area.width).saturating_sub(4)))

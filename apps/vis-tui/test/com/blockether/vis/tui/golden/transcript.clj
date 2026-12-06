@@ -8,6 +8,7 @@
             [com.blockether.vis.tui.golden.gallery :as gallery]
             [com.blockether.vis.tui.golden.grid :as grid]
             [com.blockether.vis.tui.interactions :as interactions]
+            [com.blockether.vis.tui.progress :as progress]
             [com.blockether.vis.tui.render :as render]
             [com.blockether.vis.tui.rich-activity-test :as rich]
             [com.blockether.vis.tui.shared-theme :as shared-theme]
@@ -31,9 +32,68 @@
            :marks [10]
            :text (str "one\n" (apply str (repeat 120 "x")) "\nlast"))]]))
 
+(defn- ticker-cases
+  []
+  (let [received
+        1700000000000
+
+        now
+        (+ received 5500)]
+
+    (map (fn [[id wire]]
+           {:id (str "ticker-" id)
+            :role :assistant
+            :ticker {:wire (when wire (assoc wire :iteration 1))
+                     :received-ms received
+                     :now-ms now
+                     :turn-start-ms received}})
+         [["empty" nil] ["call" {:progress "provider-call" :reason "user-submit" :model "Claude"}]
+          ["wait"
+           {:progress "provider-wait"
+            :model "Claude"
+            :silent-ms 25000
+            :awaiting-output true
+            :connection "alive"
+            :deadline-action "retry"
+            :deadline-in-ms 215000}]
+          ["busy"
+           {:progress "running-block"
+            :display-language "Python"
+            :busy-ms 72000
+            :cpu-percent 99
+            :deadline-in-ms 228000}]
+          ["words"
+           {:progress "attachment-transcription"
+            :transcription {:recording 2 :recordings 3 :percent 42}}]
+          ["bash" {:progress "bash-run" :cmd "npm test\nnext"}]])))
+
+(defn- ticker-layout
+  [{:keys [wire received-ms now-ms turn-start-ms]} width settings]
+  (let [{:keys [on-chunk get-timeline]} (progress/make-progress-tracker)]
+    (when wire
+      (let [phase (keyword (:progress wire))]
+        (when (= :provider-wait phase)
+          (on-chunk {:phase :provider-call :iteration 1 :model (:model wire)}))
+        (on-chunk (assoc wire
+                    :phase phase
+                    :received-ms received-ms
+                    :awaiting-output? (:awaiting-output wire)
+                    :connection (some-> (:connection wire)
+                                        keyword)
+                    :deadline-action (some-> (:deadline-action wire)
+                                             keyword)
+                    :reason (some-> (:reason wire)
+                                    keyword)
+                    :bash/cmd (:cmd wire)))))
+    (render/progress->lines-data {:iterations (get-timeline)}
+                                 width
+                                 settings
+                                 {:now-ms now-ms :turn-start-ms turn-start-ms})))
+
 (defn- cases
   []
   (concat (rich-cases)
+          (ticker-cases)
           (for [[id rows] [["test" [@#'rich/test-receipt]] ["lint" [@#'rich/lint-receipt]]
                            ["both" [@#'rich/test-receipt @#'rich/lint-receipt]]]]
             {:id (str "receipt-" id)
@@ -96,7 +156,7 @@
                             "cases"))))
 
 (defn- paint
-  [{:keys [content iterations text open] :as message} width opts]
+  [{:keys [content iterations text open ticker] :as message} width opts]
   (let [text
         (if content (chat/content->markdown content) text)
 
@@ -112,18 +172,23 @@
         {:show-thinking false :show-iterations true}
 
         rendered
-        (if iterations
-          (let [{:keys [lines line-meta]} (render/format-answer-with-thinking-data* text
-                                                                                    iterations
-                                                                                    width
-                                                                                    settings
-                                                                                    nil
-                                                                                    false
-                                                                                    scope)]
-            (assoc message
-              :prewrapped-lines lines
-              :line-meta line-meta))
-          (virtual/project-message message width settings scope))
+        (cond ticker (let [{:keys [lines line-meta]} (ticker-layout ticker width settings)]
+                       (assoc message
+                         :prewrapped-lines lines
+                         :line-meta line-meta
+                         :status :running))
+              iterations (let [{:keys [lines line-meta]} (render/format-answer-with-thinking-data*
+                                                           text
+                                                           iterations
+                                                           width
+                                                           settings
+                                                           nil
+                                                           false
+                                                           scope)]
+                           (assoc message
+                             :prewrapped-lines lines
+                             :line-meta line-meta))
+              :else (virtual/project-message message width settings scope))
 
         rows
         35]

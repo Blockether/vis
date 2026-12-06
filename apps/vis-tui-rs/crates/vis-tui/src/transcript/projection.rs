@@ -30,6 +30,7 @@ pub(super) fn session_bubbles(
                 &session.summary.agent_name,
                 offset,
                 thinking,
+                turn.status == TurnStatus::Running && session.cancelling(),
                 i,
             )
         })
@@ -140,6 +141,7 @@ fn turn_bubbles(
     agent: &str,
     offset: UtcOffset,
     thinking: bool,
+    cancelling: bool,
     index: usize,
 ) -> Vec<Bubble> {
     let id = turn
@@ -175,6 +177,13 @@ fn turn_bubbles(
     assistant.show_thinking = thinking;
     assistant.iterations = turn.trace.iter().map(iteration).collect();
     assistant.error = super::model::turn_error(&turn.content, turn.wire.get("error"));
+    if status == TurnStatus::Running {
+        assistant.progress = Some(std::sync::Arc::new(super::status::LiveProgress::turn(
+            turn,
+            &assistant.agent_name,
+            cancelling,
+        )));
+    }
     if status == TurnStatus::Cancelled {
         assistant.error = Value::Null;
     } else if status.is_terminal() && !turn.is_command() {
@@ -182,11 +191,6 @@ fn turn_bubbles(
     }
     if status == TurnStatus::Queued {
         user.status = "queued".to_owned();
-        vec![user]
-    } else if status == TurnStatus::Running
-        && assistant.text.is_empty()
-        && assistant.iterations.is_empty()
-    {
         vec![user]
     } else {
         vec![user, assistant]
