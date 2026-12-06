@@ -25,6 +25,13 @@ its chords. In Rust, `composer/keymap.rs` resolves the same contract.
 The table checks that a resolved action reaches a handler. The band openers
 are separate from the actions within the bands.
 
+Run `bash e2e/check-keys-shared-files.sh` to compare six frames per theme:
+empty session metrics, the file picker, an explicit path, the staged file,
+the attachment inspector, and removal. The gateway world comes from a test
+gateway. The script does not open a system file viewer. The `keys-shared-chords`
+scenario compares five more frames per theme: the empty team inspector and
+four states of the disclosure labels.
+
 | Band | Clojure contract | Rust route |
 |---|---|---|
 | `C-x s` (session) | `keymap.json:14` | `composer/keymap.rs` prefix band |
@@ -35,7 +42,7 @@ are separate from the actions within the bands.
 | `C-x v` (voice) | `keymap.json:44` | `composer/keymap.rs` prefix band |
 | `C-x q` (queue) | `keymap.json:50` | `composer/keymap.rs` prefix band |
 | `C-x t` (agents) | `keymap.json:56` | `composer/keymap.rs` prefix band |
-| `C-x e` (extensions) | `keymap.json:62` | PARTIAL: the shell loads session bindings; test the extension band with a recorded session |
+| `C-x e` (extensions) | `keymap.json:62` | DONE: `keys-extensions` checks the extension band, a request, and the notice in both themes (68dcbd932) |
 
 | Key | Action | Clojure contract | Rust route |
 |---|---|---|---|
@@ -45,18 +52,18 @@ are separate from the actions within the bands.
 | `C-x s r` | `rename-session` | `keymap.json:94` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s d` | `delete-session` | `keymap.json:101` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s a` | `archive-session` | `keymap.json:109` | `shell/runtime.rs::command` → `session_action` |
-| `C-x s f` | `fork-session` | `keymap.json:116` | MISSING: no matching shell action |
-| `C-x s t` | `fork-at-turn` | `keymap.json:124` | MISSING: no matching shell action |
+| `C-x s f` | `fork-session` | `keymap.json:116` | PARTIAL: `shell/palette_action.rs` sends the same mutation as the saved palette fork; compare the chord and notice |
+| `C-x s t` | `fork-at-turn` | `keymap.json:124` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; test a saved fork from the chord |
 | `C-x s m` | `session-group` | `keymap.json:132` | PARTIAL: fetches groups for the current project and opens a single-session move picker; commit proof is open |
-| `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: uses the sidebar metrics route and queries the current session; compare metric rows |
-| `C-x s e` | `export-session` | `keymap.json:147` | MISSING: no matching shell action |
-| `C-x s i` | `import-session` | `keymap.json:155` | MISSING: no matching shell action |
-| `C-x g n` | `group-new` | `keymap.json:162` | MISSING: no matching shell action |
-| `C-x g r` | `group-rename` | `keymap.json:170` | MISSING: no matching shell action |
-| `C-x g c` | `group-recolour` | `keymap.json:178` | MISSING: no matching shell action |
+| `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: `keys-shared-files/metrics` matches the empty metrics dialog in both themes; measured rows still need a replay |
+| `C-x s e` | `export-session` | `keymap.json:147` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; check the exported file from the chord |
+| `C-x s i` | `import-session` | `keymap.json:155` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; check a saved import from the chord |
+| `C-x g n` | `group-new` | `keymap.json:162` | PARTIAL: `shell/palette_action.rs` opens the group dialog; compare a saved create from the chord |
+| `C-x g r` | `group-rename` | `keymap.json:170` | PARTIAL: `shell/palette_action.rs` opens the group dialog; compare a saved rename from the chord |
+| `C-x g c` | `group-recolour` | `keymap.json:178` | PARTIAL: `shell/palette_action.rs` opens the colour picker; compare a saved colour from the chord |
 | `C-x g s` | `group-settings` | `keymap.json:186` | `shell/runtime.rs::command` → scoped settings |
-| `C-x g a` | `group-archive` | `keymap.json:194` | MISSING: no matching shell action |
-| `C-x g d` | `group-delete` | `keymap.json:202` | MISSING: no matching shell action |
+| `C-x g a` | `group-archive` | `keymap.json:194` | PARTIAL: `shell/palette_action.rs` opens the confirmation; compare a saved archive from the chord |
+| `C-x g d` | `group-delete` | `keymap.json:202` | PARTIAL: `shell/palette_action.rs` opens the confirmation; compare a saved delete from the chord |
 | `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: reads the session route and cycles its configured models; requires a provider replay |
 | `C-x m c` | `pick-model` | `keymap.json:217` | `network.rs::Feature::Models` |
 | `C-x m r` | `pick-reasoning` | `keymap.json:224` | PARTIAL: cycles simplified levels or opens the detailed choices; requires a provider replay |
@@ -75,15 +82,15 @@ are separate from the actions within the bands.
 | `C-x b l` | `toggle-agent-timeline` | `keymap.json:321` | `agent_team::update` |
 | `C-x b b` | `background-tasks` | `keymap.json:328` | `shell/surfaces.rs::open_background` |
 | `C-x b s` | `background-stop-all` | `keymap.json:336` | `shell/surfaces.rs::open_background` |
-| `C-x a a` | `pick-file` | `keymap.json:344` | MISSING: no matching shell action |
-| `C-x a i` | `focus-attachments` | `keymap.json:351` | `composer.rs::prefix_key` focuses the staged attachment list |
-| `C-x a v` | `view-images` | `keymap.json:358` | PARTIAL: opens the inspector, not the image viewer |
-| `C-x a o` | `open-newest-image` | `keymap.json:367` | PARTIAL: opens the inspector, not the newest image |
+| `C-x a a` | `pick-file` | `keymap.json:344` | DONE: `keys-shared-files/picker`, `typed-file` and `staged-file` match in both themes |
+| `C-x a i` | `focus-attachments` | `keymap.json:351` | PARTIAL: `keys-shared-files/inspector` and `inspector-removed` match in both themes; sent pictures, produced artifacts and opener effects still need checks |
+| `C-x a v` | `view-images` | `keymap.json:358` | PARTIAL: `shell/attachment_keys.rs` finds picture paths and shows a notice on a text terminal; the native picture viewer is not connected |
+| `C-x a o` | `open-newest-image` | `keymap.json:367` | PARTIAL: `shell/attachment_keys.rs` opens the newest available local picture; downloaded history images and the host opener still need checks |
 | `C-x a p` | `play-recording` | `keymap.json:376` | `voice::recording_input` |
 | `C-x v v` | `toggle-voice-recording` | `keymap.json:385` | `main.rs` → `App::voice_action` |
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |
-| `C-x q s` | `queue-send-all-now` | `keymap.json:400` | MISSING: `QueueMsg::SendNow` exists but `C-x q s` does not dispatch it |
-| `C-x q e` | `queue-edit` | `keymap.json:408` | MISSING: `C-x q e` does not enter queue focus; numbered chords route separately |
+| `C-x q s` | `queue-send-all-now` | `keymap.json:400` | PARTIAL: sends `QueueMsg::SendNow` from the chord; check the delivery mutation and resulting screen |
+| `C-x q e` | `queue-edit` | `keymap.json:408` | DONE: `keys-queue/queue-focus`, `queue-mark` and `queue-blur` compare focus and return in both themes (ae933e4ed and 590aaeecf) |
 | `C-x t t` | `agent-team` | `keymap.json:416` | PARTIAL: `keys-shared-chords/team-inspector` in both themes; child selection and refresh need a populated team |
 | `C-x t b` | `agent-parent` | `keymap.json:425` | `agent_team/model.rs::breadcrumb` |
 
