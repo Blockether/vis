@@ -1,4 +1,5 @@
 # Use the palette for a new group and the slash aliases for the current group.
+clock 1796527200000
 wait-text "Scratch pad" 120000
 wait-idle 500
 keys C-x p
@@ -14,8 +15,10 @@ wait-text "Group colour" 15000
 snap new-group-colour
 keys Enter
 wait-text "Created group" 15000
+tick 250
 snap group-created
-wait-idle 1800
+tick 1600
+wait-gone "Created group" 15000
 paste "/group-rename "
 keys Enter
 wait-text "Rename group" 15000
@@ -45,4 +48,5 @@ wait-text "Delete group · Renamed group" 15000
 snap delete-group
 keys Enter
 wait-text "Deleted group" 15000
+tick 250
 snap group-deleted
