@@ -41,18 +41,11 @@ fn inner(layout: Layout) -> Rect {
 /// The footer, border and back button belong to the host. The body uses the
 /// navigator's query row as its origin and keeps both boundary columns.
 pub fn browser_modal(state: &BrowserState, area: Rect) -> Modal {
-    let mut modal = Modal::new(
-        BROWSER_ID,
-        if state.archived {
-            "Sessions · archived"
-        } else {
-            "Sessions"
-        },
-        dialogs::Dialog::Custom,
-    );
+    let mut modal = Modal::new(BROWSER_ID, state.title(), dialogs::Dialog::Custom);
+    let (width, height) = state.host_size(area.width);
     modal.host = HostOptions {
-        content_width: Some(usize::from(area.width.saturating_sub(4))),
-        content_height: Some((state.rows(false).len().saturating_add(3)).max(24)),
+        content_width: Some(width),
+        content_height: Some(height),
         extra_rows: browser::HOST_EXTRA_ROWS,
         ..HostOptions::default()
     };

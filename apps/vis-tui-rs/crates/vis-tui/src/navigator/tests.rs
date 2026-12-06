@@ -591,7 +591,7 @@ fn export_filename_and_atomic_replace() {
     );
     assert_eq!(import_file("~/Vis Artifacts", Some(&dir)), None);
     assert_eq!(
-        &transfer::ancestor_roots(&path).unwrap()[..2],
+        &workspace::ancestor_roots(&path).unwrap()[..2],
         &[path.canonicalize().unwrap(), target.canonicalize().unwrap()]
     );
     fs::remove_dir_all(&dir).unwrap();
