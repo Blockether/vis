@@ -41,6 +41,7 @@ pub struct Runtime {
     pub help_max: usize,
     pub help_prefix: bool,
     pub transcript: BTreeMap<String, TranscriptState>,
+    pub(super) dragging_scrollbar: bool,
     pub team: AgentTeamState,
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
@@ -52,7 +53,6 @@ pub struct Runtime {
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
     pub show_details: bool,
-    pub hide_answer_band: bool,
     pub zen: bool,
 }
 
@@ -417,6 +417,33 @@ impl Runtime {
         let Some(state) = self.transcript.get(sid) else {
             return Input::default();
         };
+        use super::viewport::{Bar, content};
+        if let Some(bar) = Bar::new(area, state) {
+            let row = mouse.row;
+            let next = match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) if bar.owns(mouse.column, row) => {
+                    self.dragging_scrollbar = true;
+                    if bar.is_thumb(row) {
+                        return Input::default();
+                    }
+                    Some(bar.position(row))
+                }
+                MouseEventKind::Drag(MouseButton::Left) if self.dragging_scrollbar => {
+                    Some(bar.position(row))
+                }
+                MouseEventKind::Up(MouseButton::Left) if self.dragging_scrollbar => {
+                    self.dragging_scrollbar = false;
+                    return Input::default();
+                }
+                _ => None,
+            };
+            if let Some(offset) = next {
+                return self.apply_transcript(sid, TranscriptMsg::ScrollTo(offset));
+            }
+        } else {
+            self.dragging_scrollbar = false;
+        }
+        let area = content(area);
         let point = state.document_point(area, Position::new(mouse.column, mouse.row));
         let wheel = transcript::wheel_step(area.height.into());
         let msg = match mouse.kind {

@@ -13,6 +13,7 @@ pub mod paths;
 pub mod runtime;
 mod settings_editor;
 mod surfaces;
+pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};

@@ -4,6 +4,7 @@ use crate::{
     agent_team::{self, dock, model as team_model},
     composer::{self, keymap::Keymap},
     dialogs, live_views, media, navigator, settings,
+    shell::viewport,
     shell::{
         self, Features, FrameMeta, Model, ShellState,
         footer::Footer,
@@ -135,19 +136,23 @@ impl Features for PromptView<'_> {
             Slot::Transcript => {
                 let session = self.app.active_session()?;
                 let state = self.runtime.transcript.get_mut(&session.id)?;
+                let content = viewport::content(area);
                 transcript::update(
                     state,
                     TranscriptMsg::Resize {
-                        columns: area.width.into(),
-                        rows: area.height.into(),
-                        answer_band: !self.runtime.hide_answer_band,
+                        columns: content.width.into(),
+                        rows: content.height.into(),
+                        answer_band: palette.color("answer-bg") != palette.color("terminal-bg"),
                     },
                 );
-                transcript::render(area, buf, state, palette);
-                for hit in transcript::hits(area, state) {
+                transcript::render(content, buf, state, palette);
+                if let Some(bar) = viewport::Bar::new(area, state) {
+                    bar.paint(buf, palette);
+                }
+                for hit in transcript::hits(content, state) {
                     hits.register(hit.bounds, Action::Transcript(hit.target));
                 }
-                transcript::find_cursor(area, state)
+                transcript::find_cursor(content, state)
             }
             Slot::Dock => {
                 let session = self.app.active_session()?;
@@ -180,8 +185,11 @@ impl Features for PromptView<'_> {
                         buf,
                         &sections,
                         runtime.help_scroll,
-                        hovered,
-                        metrics,
+                        dialogs::components::HelpChrome {
+                            hovered,
+                            metrics,
+                            paper_ink: palette.color("text-fg").unwrap_or_default(),
+                        },
                         palette,
                     );
                     runtime.help_max = scroll.maximum;

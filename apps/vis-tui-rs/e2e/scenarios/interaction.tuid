@@ -7,6 +7,7 @@ keys "Audit"
 wait-idle 800
 keys Enter
 wait-text "Sample result" 15000
+wait-idle 500
 keys C-x Tab
 wait-text "ACTIVITY" 15000
 keys C-x b j
