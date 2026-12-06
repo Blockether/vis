@@ -1171,28 +1171,32 @@
                   :vis/keys [preflight-error]
                   form-repaired? :repaired?
                   :as entry}]
-              (log-stage! :code-exec
-                          iteration
-                          {:idx (inc (long idx)) :total total-blocks :code expr})
-              (when (and on-chunk (not suppress-form-start?))
-                (perf/timed :exec/form-start-chunk
-                            (on-chunk (assoc block-display
-                                        :phase :form-start
-                                        :iteration iteration-position
-                                        :position idx
-                                        :count total-blocks
-                                        :vis/tool-name (:vis/tool-name entry)
-                                        :scope (form-scope idx)
-                                        :code expr
-                                        :render-segments render-segments
-                                        :started-at-ms (util/now-ms))))
-                (on-chunk {:phase :running-block :iteration iteration-position
-                           :display-language block-language}))
-              ;; Stamp form-idx BEFORE eval so the
-              ;; executing block's position is recorded
-              ;; on the turn-state atom.
-              (swap! turn-state-atom assoc :form-idx idx)
               (let [scope (form-scope idx)
+                    formatted-source (when-not preflight-error
+                                       (runtime/display-source environment expr))
+                    started-display (cond-> block-display
+                                      (and (not (str/blank? formatted-source))
+                                           (not= expr formatted-source))
+                                      (assoc :display-code formatted-source))
+                    _ (log-stage! :code-exec
+                                  iteration
+                                  {:idx (inc (long idx)) :total total-blocks :code expr})
+                    _ (when (and on-chunk (not suppress-form-start?))
+                        (perf/timed :exec/form-start-chunk
+                                    (on-chunk (assoc started-display
+                                                :phase :form-start
+                                                :iteration iteration-position
+                                                :position idx
+                                                :count total-blocks
+                                                :vis/tool-name (:vis/tool-name entry)
+                                                :scope scope
+                                                :code expr
+                                                :render-segments render-segments
+                                                :started-at-ms (util/now-ms))))
+                        (on-chunk {:phase :running-block :iteration iteration-position
+                                   :display-language block-language}))
+                    ;; Record the block position before executing its source.
+                    _ (swap! turn-state-atom assoc :form-idx idx)
                     emit-activity! (when (and on-chunk (not suppress-form-start?))
                                      (fn [snapshot settled?]
                                        (on-chunk (cond-> {:phase :form-activity
@@ -1320,10 +1324,8 @@
                     execution* (assoc execution
                                  :envelope envelope
                                  :role block-role)
-                    formatted (or (:display-code execution)
-                                   (when (runtime/direct-block? environment)
-                                     (runtime/format-source (runtime/adapter environment) expr)))
-                    display (cond-> block-display
+                    formatted (:display-code execution)
+                    display (cond-> started-display
                               (and (not (str/blank? formatted)) (not= expr formatted))
                               (assoc :display-code formatted))
                     _ (when emit-activity!

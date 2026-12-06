@@ -6,7 +6,9 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.runtime-settings :as settings]
+            [com.blockether.vis.internal.loop.compaction :as compaction]
             [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
@@ -85,6 +87,73 @@
       (try (f environment)
            (finally (loop-env/dispose-environment! environment)
                     (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id environment))))))))
+
+(defdescribe
+  package-fold-accounting
+  (it "counts a successful fold made by a package host call"
+      (with-environment
+        (fn [environment]
+          (let [adapter (runtime/adapter environment)
+                context (runtime/context environment)
+                ctx (:ctx-atom environment)
+                fold (get (compaction/compaction-verbs ctx) 'fold-session)]
+            (swap! ctx assoc
+              "session_turn" 1
+              "engine_iter_universe" ["t1/i1" "t1/i2"]
+              "engine_iter_weights" {"t1/i1" 100 "t1/i2" 50})
+            (runtime/bind-tools! adapter context
+                                 [{:id "probe" :handler (fn [_] (fold "t1/i1" "Evidence kept."))}]
+                                 [])
+            (let [result (execution/run-block! environment "tool" {})]
+              (expect (:settled result))
+              (expect (= 1 (:vis/fold-count result)))))))))
+
+(defdescribe
+  package-display-source
+  (it "uses the package formatter in the block start event without changing the source"
+      (with-environment
+        (fn [environment]
+          (let [events (atom [])
+                requests (atom 0)
+                source " format "]
+            (with-redefs [svar/ask-code! (fn [_ _]
+                                          (if (= 1 (swap! requests inc))
+                                            {:stop-reason :tool-calls
+                                             :tool-calls [{:id "display" :name "toy_block"
+                                                           :input {:source source}}]}
+                                            {:stop-reason :end :content "Done"}))]
+              (turn/run-turn! environment "Run the supplied block."
+                              {:hooks {:on-chunk #(swap! events conj %)}}))
+            (let [started (first (filter #(= :form-start (:phase %)) @events))]
+              (expect (= source (:code started)))
+              (expect (= "formatted" (:display-code started)))))))))
+
+(defdescribe
+  package-worker-logging
+  (it "writes private process output while the session worker is active"
+      (when-not (fs/windows?)
+        (let [logs (fs/create-temp-dir {:prefix "vis-worker-logs-"})]
+          (try
+            (with-redefs [paths/log-date-dir (fn [& _] (str logs))]
+              (with-worker
+                (fn [adapter environment context]
+                  (runtime/bind-tools! adapter context
+                    [{:id "probe"
+                      :handler (fn [_]
+                                 (loop [tries 100]
+                                   (let [file (first (filter #(= "worker.log" (fs/file-name %))
+                                                             (file-seq (fs/file logs))))]
+                                     (cond
+                                       (and file (re-find #"Worker stderr marker" (slurp file)))
+                                       (java.nio.file.attribute.PosixFilePermissions/toString
+                                         (fs/posix-file-permissions file))
+
+                                       (pos? tries) (do (Thread/sleep 20) (recur (dec tries)))
+
+                                       :else "No live worker log."))))}]
+                    [])
+                  (expect (= "rw-------" (:value (result adapter environment "worker-log")))))))
+            (finally (fs/delete-tree logs)))))))
 
 (defdescribe worker-lifecycle
   (it "keeps a package worker alive after its launch thread exits"

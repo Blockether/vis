@@ -669,6 +669,9 @@ public class ToyWorker {
                                 }
                                 break;
                             case "public-contract": result = "\"" + publicDescription + "\""; break;
+                            case "worker-log":
+                                System.err.println("Worker stderr marker");
+                                // The host checks the log before this call returns.
                             case "tool-error":
                             case "tool":
                             case "unbound":

@@ -59,10 +59,13 @@
                 (checkpoint/begin-snapshot! sid (or (:gateway-turn-id environment) turn-id) generation))
         unregister! (when context (cancellation/on-cancel! token #(runtime/cancel! adapter context true)))]
     (try
-      (let [result (if (cancellation/cancelled? token)
+      (let [ctx (:ctx-atom environment)
+            folds-before (long (get (some-> ctx deref) "engine_fold_count" 0))
+            result (if (cancellation/cancelled? token)
                      {:error block-execution/interrupted-error}
                      (runtime/eval-block! adapter environment source
                                           (assoc options :runtime/context context :runtime/rss-breached? breached?)))
+            folds (- (long (get (some-> ctx deref) "engine_fold_count" 0)) folds-before)
             discard? (or (:timeout? result)
                          (false? (:settled result))
                          (and (:error result) (not (:settled result)))
@@ -87,6 +90,7 @@
                   (str turn-id))
             8))
         (cond-> result
+          (pos? folds) (assoc :vis/fold-count folds)
           (cancellation/cancelled? token)
           (assoc :error block-execution/interrupted-error)
           (and discard? context (not (cancellation/cancelled? token)))

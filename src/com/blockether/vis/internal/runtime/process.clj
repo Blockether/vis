@@ -9,6 +9,7 @@
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.runtime.block-execution :as block-execution]
             [com.blockether.vis.internal.runtime.checkpoint-bundle :as bundle]
             [com.blockether.vis.internal.runtime.eval-park :as eval-park]
@@ -35,7 +36,7 @@
            (java.nio.channels Channels ServerSocketChannel SocketChannel)
            (java.nio.charset StandardCharsets)
            (java.nio.file Path)
-           (java.util Base64)
+           (java.util Arrays Base64)
            (java.util.concurrent ExecutionException Future)))
 
 (set! *warn-on-reflection* true)
@@ -363,12 +364,29 @@
       proxy-port
       (update :allow-read (fnil into []) (keep base [:ca-file :java-trust-store])))))
 
+(defn- copy-worker-log!
+  [^InputStream in file]
+  (let [buffer (byte-array 4096)
+        n (.read in buffer)]
+    (when (pos? n)
+      (paths/spit-private! file (Arrays/copyOf buffer n) :fsync? false)
+      (with-open [out (io/output-stream file :append true)]
+        (loop [left (- output-limit n)]
+          (when (pos? left)
+            (let [n (.read in buffer 0 (int (min left (alength buffer))))]
+              (when (pos? n)
+                (.write out buffer 0 n)
+                (recur (- left n))))))))))
+
 (defn- drain!
-  [^InputStream stream]
-  (cancellation/worker-future "runtime-drain"
-                              #(with-open [in stream] (.transferTo in
-                                                                   (OutputStream/nullOutputStream)))
-                              {:platform? true}))
+  [^InputStream stream file]
+  (cancellation/worker-future
+    "runtime-drain"
+    #(with-open [in stream]
+       (try (copy-worker-log! in file) (catch Exception _ nil))
+       ;; Drain after the cap or a log write failure so the worker can still reply.
+       (try (.transferTo in (OutputStream/nullOutputStream)) (catch IOException _ nil)))
+    {:platform? true}))
 
 (defn- accept!
   ^SocketChannel [^ServerSocketChannel listener ^Process process deadline]
@@ -440,8 +458,9 @@
 
           (lifecycle/track-process! process)
           (close-channel! (.getOutputStream process))
-          (drain! (.getInputStream process))
-          (drain! (.getErrorStream process))
+          (let [logs (io/file (paths/log-date-dir) (str "runtime-" (random-uuid)))]
+            (drain! (.getInputStream process) (io/file logs "worker-stdout.log"))
+            (drain! (.getErrorStream process) (io/file logs "worker.log")))
           (let [socket (accept! listener process deadline)
                 context (vreset! resources (assoc context :socket socket))
                 in (FrameReader. (Channels/newInputStream socket) (int frame-limit))
@@ -852,6 +871,16 @@
 
 (defn- alive? [{:keys [stop-reason ^Process process]}] (and (not @stop-reason) (.isAlive process)))
 
+(defn- format-display!
+  [context source]
+  (let [maximum (get-in (document/schema-document "runtime-protocol") ["$defs" "source" "maxLength"])]
+    (if (and (contains? (:capabilities context) "format_source")
+             (string? source)
+             (<= (count source) maximum))
+      (get (request-default! context "format_source" {"source" source} "format_source_result")
+           "source")
+      source)))
+
 (defn make-adapter
   "Make a session adapter from one registered package descriptor."
   [{:strs [id roles display_name language version protocol_version session] :as descriptor}]
@@ -923,15 +952,8 @@
         ;; Check on the admitted connection, immediately before eval.
         (check-source [_ _ _] nil)
         (format-source [adapter source]
-          ;; Display formatting has no session argument. Run it with no session grants.
           (try (let [context (runtime/start! adapter {})]
-                 (try (if (contains? (:capabilities context) "format_source")
-                        (get (request-default! context
-                                               "format_source"
-                                               {"source" source}
-                                               "format_source_result")
-                             "source")
-                        source)
+                 (try (format-display! context source)
                       (finally (finish! context :closed))))
                (catch Exception _ source)))
         (snapshot [_] format)
@@ -954,6 +976,12 @@
                     :additionalProperties false}})
       runtime/SessionPresentation
         (presentation [_] presentation)
+      runtime/SessionSourceFormatting
+        (format-block-source [_ environment source]
+          ;; The turn already admitted its worker. Do not start a formatter process.
+          (try (format-display! (runtime/context-if-built environment) source)
+               (catch InterruptedException e (throw e))
+               (catch Exception _ source)))
       runtime/StagedCheckpoint
         (stage-checkpoint! [_ context sid previous legacy!]
           (if (chunked? context) (stage-state! context sid previous format) (legacy!)))

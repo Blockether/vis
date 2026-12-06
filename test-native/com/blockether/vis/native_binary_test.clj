@@ -1036,7 +1036,7 @@
                (pr-str (.getAbsolutePath (io/file dir ".vis" "logs")))
                ")\n"
                "for attempt in range(200):\n"
-               "    matches = [p for p in logs.glob('????-??-??/pyext-*/worker.log')\n"
+               "    matches = [p for p in logs.glob('????-??-??/runtime-*/worker.log')\n"
                "               if 'native-worker-log-fixture' in p.read_text()]\n"
                "    if matches:\n        break\n    time.sleep(0.01)\n"
                "assert len(matches) == 1, 'Worker output must be readable before exit'\n"
@@ -1059,10 +1059,7 @@
                                          (.getAbsolutePath (io/file dir "sessions")) "-p" "--raw"
                                          "Run the supplied Python fixture and finish."]
                                         180)
-                            tools (->> @asked
-                                       (mapcat #(get (json/read-json (:body %)) "messages"))
-                                       (filter #(= "tool" (get % "role")))
-                                       (map #(str (get % "content"))))]
+                            tools (provider-result-messages @asked)]
 
                         (expect finished? output)
                         (expect (= 0 exit) output)
@@ -1093,7 +1090,7 @@
 (defdescribe
   native-python-interrupt-control-test
   (it
-    "unwinds a timed-out Python block and discards its changes through the linked control plane"
+    "restarts the worker after a timed-out block and discards its changes"
     (let [dir
           (temp-dir "vis-native-interrupt")
 
@@ -1121,8 +1118,7 @@
              (fn []
                (let [{:keys [server asked port]} (start-stub-provider! "NATIVE_INTERRUPT_COMPLETE")]
                  (try (overlay! dir port)
-                      ;; The CLI uses the production five-minute eval budget. This slow
-                      ;; native-only proof must execute interrupt!, not just link it.
+                      ;; Use the CLI's production five-minute block deadline.
                       (let [{:keys [finished? exit output]}
                             (run-binary dir
                                         [(.getAbsolutePath (require-binary))
@@ -1134,7 +1130,7 @@
 
                         (expect finished? "A Python timeout must not wedge the linked agent")
                         (expect (= 0 exit) output)
-                        (expect (some #(and (str/includes? % "Time limit reached")
+                        (expect (some #(and (re-find #"(?i)time limit|timed out" %)
                                             (str/includes? % "Vis discarded the changes of this block"))
                                       tools)
                                 (pr-str tools))
@@ -1163,8 +1159,10 @@
           (atom 0)
 
           fixtures
-          [(str "for name in ('photo.heic', 'grid.avif'):\n"
-                "    with open(name, 'rb') as f:\n" "        a = attach(f.read(), filename=name)\n"
+          [(str "from pathlib import Path\n"
+                "fixture_dir = Path(" (pr-str (.getCanonicalPath ^File dir)) ")\n"
+                "for name in ('photo.heic', 'grid.avif'):\n"
+                "    with (fixture_dir / name).open('rb') as f:\n" "        a = attach(f.read(), filename=name)\n"
                 "    print('NATIVE_HEIF', name, a['media_type'])\n" "    show_attachment(a)\n")]
 
           reply
@@ -1246,7 +1244,7 @@
           fixture
           (str "import os\nfrom pathlib import Path\n" "def native_hang_fixture():\n"
                "    private_value = 'native-hang-private-payload'\n"
-               "    Path('fixture-worker.pid').write_text(str(os.getpid()))\n"
+               "    Path(" (pr-str (.getCanonicalPath ^File pid-file)) ").write_text(str(os.getpid()))\n"
                "    sum(range(1000000000000000000))\n" "native_hang_fixture()")
 
           reply
@@ -1270,9 +1268,7 @@
                                    (.getAbsolutePath (io/file dir "sessions")) "-p" "--raw"
                                    "Run the supplied Python fixture and finish after its timeout."]
                                   420)
-                      ;; A worker's run directory IS its diagnostic log directory,
-                      ;; `~/.vis/logs/<UTC date>/pyext-*`, and the hang report is written
-                      ;; beside that worker's own log.
+                      ;; The report must stay in the dated log directory when the worker stops.
                       reports (->> (file-seq (io/file dir ".vis/logs"))
                                    (filter #(= "hang.json" (.getName ^File %))))
                       tools (provider-result-messages @asked)]
@@ -1280,7 +1276,7 @@
                   (expect finished? "A GIL-held worker must not wedge the linked agent")
                   (expect (= 0 exit) output)
                   (expect (.isFile pid-file) "The fixture must enter its native GIL-holding call")
-                  (expect (some #(str/includes? % "Vis restarted Python") tools) (pr-str tools))
+                  (expect (some #(str/includes? % "and restarted Python.") tools) (pr-str tools))
                   (expect (= 2 @calls) "The turn must go on once, without replaying the block")
                   (expect (str/includes? output "NATIVE_HANG_RESTART_COMPLETE") output)
                   (expect (= 1 (count reports)) "Retirement must preserve one diagnostic report")
