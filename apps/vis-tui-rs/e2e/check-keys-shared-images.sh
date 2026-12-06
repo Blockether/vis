@@ -7,9 +7,16 @@ out=$(mktemp -d "$PWD/target/shared-images.XXXXXX")
 printf 'Captures: %s\n' "$out"
 scene=${1:-local}
 case "$scene" in
-  local) project=project; world=turn-stream; scenario=images ;;
-  saved) project=shared-history-project; world=keys-shared-saved-image; scenario=saved-image ;;
-  *) printf 'Expected local or saved\n' >&2; exit 2 ;;
+  local) project=project; world=turn-stream; scenario=keys-shared-images; count=1 ;;
+  saved|saved-mouse)
+    project=shared-history-project
+    world=keys-shared-saved-image
+    if [[ "$scene" == saved ]]; then
+      scenario=keys-shared-saved-image; count=2
+    else
+      scenario=keys-mouse-saved-image; count=1
+    fi ;;
+  *) printf 'Expected local, saved or saved-mouse\n' >&2; exit 2 ;;
 esac
 mkdir -p "$out/bin" "$out/$project"
 tuidiff=${TUIDIFF_BIN:-$PWD/target/debug/tuidiff}
@@ -67,18 +74,14 @@ export VIS_TEST_PICTURE="$out/$project/sample.png"
 export VIS_TEST_SCENE="$scene" VIS_TEST_EXPECTED="$out/expected.png"
 export TUIDIFF_WORKSPACE="$out/$project"
 export TUIDIFF_WORLD="$out/world.json"
-export TUIDIFF_SCENARIO="e2e/scenarios/keys-shared-$scenario.tuid"
+export TUIDIFF_SCENARIO="e2e/scenarios/$scenario.tuid"
 for theme in dark light; do
   for client in reference candidate; do
     export TUIDIFF_GATE_DIR="$out/gates-$client-$theme"
     mkdir -p "$TUIDIFF_GATE_DIR"
     export VIS_TEST_OPENED="$out/$client-$theme.opened"
     "./e2e/$client.sh" session "$theme" "$out/$client-$theme"
-    if [ "$scene" = local ]; then
-      test "$(wc -l <"$VIS_TEST_OPENED")" -eq 1
-    else
-      test "$(wc -l <"$VIS_TEST_OPENED")" -eq 2
-    fi
+    test "$(wc -l <"$VIS_TEST_OPENED")" -eq "$count"
   done
   "$tuidiff" compare "$out/reference-$theme" "$out/candidate-$theme"
 done

@@ -416,6 +416,9 @@ impl Runtime {
                 TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
                     input.requests.push(Feature::OpenTarget(url))
                 }
+                TranscriptEffect::OpenSavedPicture(path) => {
+                    input.requests.push(Feature::OpenSessionImage(path))
+                }
                 TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
                     vis_tui_wire::navigator::Mutation::ForkSession {
                         id: session,

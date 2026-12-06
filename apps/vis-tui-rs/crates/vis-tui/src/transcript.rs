@@ -292,6 +292,7 @@ pub enum Effect {
         user: bool,
     },
     OpenPath(String),
+    OpenSavedPicture(std::path::PathBuf),
     ReadActivity {
         id: String,
         after: u64,
@@ -752,7 +753,20 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 }
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
-            Target::Path(path) => effects.push(Effect::OpenPath(path)),
+            Target::Path(path) => {
+                // A downloaded picture is outside the workspace. Only its admitted path
+                // may use the picture opener. Other transcript paths keep the workspace check.
+                let requested = std::path::Path::new(&path);
+                let saved = state
+                    .saved_pictures
+                    .values()
+                    .flatten()
+                    .find(|p| p.path == requested);
+                effects.push(match saved {
+                    Some(picture) => Effect::OpenSavedPicture(picture.path.clone()),
+                    None => Effect::OpenPath(path),
+                });
+            }
             Target::ActivitySearch(_) | Target::Artifact(_) => {}
             Target::ClearActivitySearch(id) => {
                 effects.extend(state.read_activity(id, 0, None, None))
