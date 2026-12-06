@@ -181,6 +181,15 @@ PY
         return 1
       fi
       cmp "$rust/track-at-bottom.txt" "$rust/thumb-drag.txt"
+    elif [[ "$scenario" = keys-terminal-wide ]]; then
+      python3 - "$ref/terminal.raw" "$rust/terminal.raw" <<'PY'
+from pathlib import Path
+import sys
+
+for path in sys.argv[1:]:
+    body = Path(path).read_bytes()
+    assert b";2;15;17;23m" in body and all(c.encode() in body for c in "北海道"), path
+PY
     elif [[ "$scenario" = term-system-theme ]]; then
       python3 - "$ref/terminal.raw" "$rust/terminal.raw" <<'PY'
 from pathlib import Path
@@ -218,7 +227,8 @@ for scenario in "$@"; do
       chmod +x "$out/mouse-helpers/pbcopy"
       PATH="$out/mouse-helpers:$PATH" check session "$scenario" --session-id 0d3140a1-36fd-4e2f-a014-d0264ca9e0aa
       ;;
-    term-scrollbar) check session "$scenario" --session-id 0d3140a1-36fd-4e2f-a014-d0264ca9e0aa ;;
+    keys-terminal-wide) TUIDIFF_COLORTERM= check session "$scenario" ;;
+    term-scrollbar|keys-terminal-resize) check session "$scenario" --session-id 0d3140a1-36fd-4e2f-a014-d0264ca9e0aa ;;
     cli-continue) check empty "$scenario" --continue ;;
     cli-saved-prefix) check session "$scenario" --session-id c55b6250 ;;
     cli-missing-prefix) check session "$scenario" --session-id missing ;;
