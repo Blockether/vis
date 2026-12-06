@@ -1,0 +1,8 @@
+# Allow the gateway start limit (600 s) plus time to load the JVM clients.
+wait-text "No providers yet" 720000
+wait-idle 500
+snap managed-provider-setup
+keys Esc
+sleep 750
+keys C-c
+wait-exit 0 120000

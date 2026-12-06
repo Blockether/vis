@@ -6,6 +6,8 @@ mod activity_pages;
 mod bubble;
 mod document;
 mod find;
+mod images;
+use crate::media::native::InlineImage;
 mod model;
 mod paint;
 mod projection;
@@ -260,7 +262,10 @@ pub enum TranscriptMsg {
     Clock(u64),
     Settle,
     Activate(Target),
-    SearchActivity { id: String, query: String },
+    SearchActivity {
+        id: String,
+        query: String,
+    },
     SetAll(bool),
     OpenFind,
     FindQuery(String),
@@ -313,6 +318,7 @@ pub struct TranscriptState {
     cols: usize,
     rows: usize,
     answer_band: bool,
+    native: bool,
     clock_ms: u64,
     has_older: bool,
     read_in_flight: bool,
@@ -373,6 +379,13 @@ fn live_body_throttle() -> u64 {
 }
 
 impl TranscriptState {
+    pub fn set_native_images(&mut self, native: bool) {
+        if self.native != native {
+            self.native = native;
+            self.layout(None, true);
+        }
+    }
+
     pub fn messages(&self) -> &[Bubble] {
         &self.messages
     }
@@ -560,6 +573,7 @@ impl TranscriptState {
             self.cols,
             &self.folds,
             self.answer_band,
+            self.native,
         );
         if self.find.active {
             self.find.recompute(self.lines.rows());
@@ -591,6 +605,7 @@ impl TranscriptState {
                 cols: self.cols,
                 rows: self.rows,
                 answer_band: self.answer_band,
+                native: self.native,
                 clock_ms: self.clock_ms,
                 time_offset: self.time_offset,
                 show_thinking: self.show_thinking,
@@ -673,7 +688,9 @@ impl TranscriptState {
         revision: Option<u64>,
         query: Option<String>,
     ) -> Option<Effect> {
-        if query.is_none() && let Some(retry) = self.pages.retry(&id, after, revision) {
+        if query.is_none()
+            && let Some(retry) = self.pages.retry(&id, after, revision)
+        {
             return Some(retry);
         }
         self.pages
@@ -904,6 +921,36 @@ fn visible(state: &TranscriptState) -> impl Iterator<Item = (usize, &Row)> {
     state.lines.window(top..top.saturating_add(state.rows))
 }
 
+/// Use the same row window and left margin as the cell painter.
+pub fn inline_images(area: Rect, state: &TranscriptState) -> Vec<InlineImage> {
+    let mut images: Vec<InlineImage> = Vec::new();
+    for (screen, (doc, entry)) in visible(state).take(usize::from(area.height)).enumerate() {
+        let Some(row) = &entry.image else { continue };
+        let col = area.x + 1 + row.col as u16;
+        if col.saturating_add(row.image.cols) > area.right() {
+            continue;
+        }
+        if let Some(last) = images.last_mut()
+            && std::sync::Arc::ptr_eq(&last.source, &row.image)
+        {
+            last.rows += 1;
+        } else {
+            let Some((at, _)) = state.lines.bubble_at(doc) else {
+                continue;
+            };
+            images.push(InlineImage {
+                source: row.image.clone(),
+                col,
+                row: area.y + screen as u16,
+                top: row.index,
+                rows: 1,
+                bubble: state.messages[at].id.clone(),
+            });
+        }
+    }
+    images
+}
+
 pub fn render(area: Rect, buffer: &mut Buffer, state: &TranscriptState, palette: &dyn Palette) {
     render_view(area, buffer, state, palette, true);
 }
@@ -932,7 +979,13 @@ fn render_view(
         painter.fill(usize::from(area.x), y + row, usize::from(area.width), PAPER);
     }
     for (screen, (doc, row)) in visible(state).enumerate() {
-        Painter::new(area, buffer, palette).visible_row(x, y + screen, row, state.clock_ms, screen == 0 && doc > 0);
+        Painter::new(area, buffer, palette).visible_row(
+            x,
+            y + screen,
+            row,
+            state.clock_ms,
+            screen == 0 && doc > 0,
+        );
         if let Some(range) = state.selection_range(doc, usize::from(area.width).saturating_sub(4)) {
             for col in range {
                 if let Some(cell) = buffer.cell_mut((x as u16 + col as u16, area.y + screen as u16))

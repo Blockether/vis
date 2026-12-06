@@ -1,8 +1,8 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
 pub(crate) mod app_field;
-pub(crate) mod attachments;
 pub(crate) mod attachment_keys;
+pub(crate) mod attachments;
 pub mod compose;
 pub mod footer;
 mod global_apps;
@@ -12,15 +12,15 @@ pub mod hit;
 pub mod labels;
 pub(crate) mod layers;
 pub mod layout;
+pub(crate) mod live_keys;
 pub mod model_keys;
 pub mod paint;
 mod palette;
 pub(crate) mod palette_action;
-pub(crate) mod live_keys;
 pub mod paths;
 mod prefix;
-pub mod runtime;
 pub(crate) mod queue;
+pub mod runtime;
 pub(crate) mod session_apps;
 mod settings_editor;
 mod surfaces;
@@ -230,7 +230,10 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
                 }
             }
             if slot == Slot::Sidebar
-                && matches!(mouse.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown)
+                && matches!(
+                    mouse.kind,
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                )
                 && state.focus != Focus::Sidebar
             {
                 state.focus = Focus::Sidebar;

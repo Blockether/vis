@@ -20,7 +20,7 @@ use crate::{
     },
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
-    media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
+    media::{self, MediaMsg, MediaState},
     navigator::{NavigatorState, browser::BrowserState, modal::Intent},
     network::Feature,
     settings::{SettingsState, startup},
@@ -73,10 +73,11 @@ pub struct Runtime {
     pub(super) background_agents: Vec<String>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
-    pub cell_size: crate::media::terminal_image::Pixels,
-    pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
-    pub(super) inspector_sid: Option<String>,
+    pub(super) artifact_request_id: u64,
     pub(super) inspector_session: Option<String>,
+    pub cell_size: crate::media::terminal_image::Pixels,
+    pub native_images: bool,
+    pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
     pub show_details: bool,
     pub detail_labels: Vec<(char, super::hit::Region)>,
@@ -422,8 +423,7 @@ impl Runtime {
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
                     dialogs::Effect::CustomKey { id, key } if id == "media" => {
-                        let change = if self.inspector_session.is_some() || !matches!(self.media.surface, media::Surface::Inspector(_)) { self.saved_media_key(key, now) } else { self.media_key(key) };
-                        input.merge(change)
+                        input.merge(self.saved_media_key(key, now))
                     }
                     dialogs::Effect::RefreshText { id } if id == "task-log" => {
                         input.requests.extend(self.poll_task_log(true));
@@ -487,92 +487,17 @@ impl Runtime {
         let Some(session) = app.active_session() else {
             return Input::default();
         };
-        self.inspector_sid = Some(session.id.clone());
-        let sent = session
-            .turns
-            .iter()
-            .flat_map(|t| t.attachments.iter().cloned())
-            .collect();
-        media::update(
-            &mut self.media,
-            MediaMsg::ShowInspector {
-                staged: session.draft.attachments.clone(),
-                sent,
-                produced: Vec::new(),
-                error: None,
-            },
-        );
-        dialogs::update(
-            &mut self.dialogs,
-            DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
-        );
         Input {
-            requests: vec![Feature::SessionArtifacts(session.id.clone())],
-            repaint: true,
+            requests: vec![self.inspect_request(session.id.clone())],
             ..Input::default()
         }
     }
 
-    fn media_key(&mut self, key: Key) -> Input {
-        let message = match key {
-            Key::Up => InspectorMsg::Up,
-            Key::Down => InspectorMsg::Down,
-            Key::PageUp => InspectorMsg::PageUp,
-            Key::PageDown => InspectorMsg::PageDown,
-            Key::Home => InspectorMsg::Home,
-            Key::End => InspectorMsg::End,
-            Key::Enter
-            | Key::Char {
-                ch: 'o',
-                ctrl: false,
-                alt: false,
-            } => {
-                if let media::Surface::Inspector(inspector) = &self.media.surface
-                    && let Some(row) = inspector.rows.get(inspector.selected)
-                    && let Some((iteration, index)) = row.mcp_app_locator()
-                    && let Some(sid) = self.inspector_sid.clone()
-                {
-                    let request = Feature::OpenMcpApp {
-                        sid,
-                        iteration: iteration.into(),
-                        index,
-                    };
-                    dialogs::update(
-                        &mut self.dialogs,
-                        DialogsMsg::Close(dialogs::DialogResult::Closed),
-                    );
-                    media::update(&mut self.media, MediaMsg::Close);
-                    return Input {
-                        requests: vec![request],
-                        repaint: true,
-                        ..Input::default()
-                    };
-                }
-                return Input::default();
-            }
-            Key::Escape => {
-                dialogs::update(
-                    &mut self.dialogs,
-                    DialogsMsg::Close(dialogs::DialogResult::Closed),
-                );
-                media::update(&mut self.media, MediaMsg::Close);
-                return Input {
-                    repaint: true,
-                    ..Input::default()
-                };
-            }
-            _ => return Input::default(),
-        };
-        media::update(
-            &mut self.media,
-            MediaMsg::Inspector {
-                msg: message,
-                height: self.painted.footprint.height,
-            },
-        );
-        Input {
-            repaint: true,
-            ..Input::default()
+    pub(super) fn inspect_request(&mut self, sid: String) -> Feature {
+        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+        Feature::InspectArtifacts {
+            sid,
+            request_id: self.artifact_request_id,
         }
     }
 
@@ -591,41 +516,41 @@ impl Runtime {
     }
 
     pub(super) fn transcript_effect(input: &mut Input, sid: &str, effect: TranscriptEffect) {
-            match effect {
-                TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
-                    id: sid.into(),
-                    action: SessionMsg::ReadOlder,
-                }),
-                TranscriptEffect::Copy(text) => input.copy = Some(text),
-                TranscriptEffect::ExportActivity { id, revision } => {
-                    input.requests.push(Feature::ExportActivity {
-                        sid: sid.into(),
-                        id,
-                        revision,
-                    })
-                }
-                TranscriptEffect::ReadActivity {
-                    id,
-                    after,
-                    revision,
-                    query,
-                } => input.requests.push(Feature::Activity {
+        match effect {
+            TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
+                id: sid.into(),
+                action: SessionMsg::ReadOlder,
+            }),
+            TranscriptEffect::Copy(text) => input.copy = Some(text),
+            TranscriptEffect::ExportActivity { id, revision } => {
+                input.requests.push(Feature::ExportActivity {
                     sid: sid.into(),
                     id,
-                    after,
                     revision,
-                    query,
-                }),
-                TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
-                    input.requests.push(Feature::OpenTarget(url))
-                }
-                TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
-                    vis_tui_wire::navigator::Mutation::ForkSession {
-                        id: session,
-                        through: Some(turn),
-                    },
-                )),
+                })
             }
+            TranscriptEffect::ReadActivity {
+                id,
+                after,
+                revision,
+                query,
+            } => input.requests.push(Feature::Activity {
+                sid: sid.into(),
+                id,
+                after,
+                revision,
+                query,
+            }),
+            TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
+                input.requests.push(Feature::OpenTarget(url))
+            }
+            TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
+                vis_tui_wire::navigator::Mutation::ForkSession {
+                    id: session,
+                    through: Some(turn),
+                },
+            )),
+        }
     }
 
     pub fn find_input(&mut self, sid: &str, event: &Event) -> Option<Input> {
@@ -1081,14 +1006,15 @@ mod artifact_tests {
         ));
         let mut runtime = Runtime::default();
         assert!(
-            matches!(runtime.inspect(&app).requests.as_slice(), [Feature::SessionArtifacts(sid)] if sid == "s")
+            matches!(runtime.inspect(&app).requests.as_slice(), [Feature::InspectArtifacts { sid, request_id: 1 }] if sid == "s")
         );
-        runtime.feature_reply(&app, FeatureReply::SessionArtifacts {
+        runtime.feature_reply(&app, FeatureReply::Artifacts {
             sid: "s".into(),
+            request_id: 1,
             result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
         }, 0);
         assert!(
-            matches!(runtime.media_key(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
+            matches!(runtime.saved_media_key(Key::Enter, 0).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
         );
     }
 }

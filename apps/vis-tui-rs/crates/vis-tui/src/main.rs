@@ -14,7 +14,9 @@ use vis_tui::{
     cli::{self, Command, Options},
     clock::{self, now_ms as clock_ms},
     composer::clipboard::Clipboard,
-    diagnostic, network,
+    diagnostic,
+    media::native::NativeGraphics,
+    network,
     shell::{
         self, Effect as ShellEffect, ShellMsg, ShellState,
         compose::PasteIntake,
@@ -123,7 +125,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut app = App::new(Some(theme_preference()));
     let auto = Theme::follows_system(app.theme_id.as_deref());
     let mut input = terminal::Input::new()?;
-    let graphics = terminal::image_protocol() != vis_tui::media::terminal_image::Protocol::Text;
+    let mut native = NativeGraphics::new(terminal::image_protocol());
+    let graphics = native.enabled();
     let mut reports = terminal::CellReports::default();
     let mut cell = vis_tui::media::terminal_image::Pixels::default();
     let mut report =
@@ -137,6 +140,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut host = ShellState::default();
     let mut runtime = Runtime::default();
     runtime.cell_size = cell;
+    runtime.native_images = graphics;
     let full_frame = terminal::force_full_frame();
     runtime.set_launch(opts.launch.clone());
     let mut clipboard = Clipboard::default();
@@ -207,6 +211,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 runtime.visible_motion(id, clock::wall_ms())
             });
             let message = tokio::select! {
+                _ = native.ready(), if native.preparing() => { repaint = true; None }
                 _ = live_animation.tick(), if live_moves && !clock::test_enabled() => {
                     repaint = true;
                     None
@@ -232,13 +237,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 Some(reply) = feature_replies.recv() => {
                     let created = matches!(reply, network::FeatureReply::Created(Ok(_)));
                     let change = runtime.feature_reply(&app, reply, clock_ms());
-                    if let Some(text) = change.copy {
-                        if clipboard.copy(tty.backend_mut(), &text).await.is_err() {
-                            log.note("Could not write to the clipboard");
-                        } else if clipboard.large_fallback(&text) {
-                            log.note("Large OSC 52 copy: the terminal may truncate the clipboard data");
-                        }
-                    }
+                    if let Some(text) = change.copy { copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await; }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
                     if let Some(id) = change.open {
@@ -249,6 +248,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
+                    Some(Message::LaunchError(error)) => break Ok((2, Some(error))),
+                    Some(Message::CreateStartupSession) if !runtime.attempted_startup => {
+                        runtime.attempted_startup = true;
+                        features.push(network::Feature::CreateSession);
+                        None
+                    }
                     Some(Message::Tick(now)) => {
                         features.extend(runtime.poll_task_log(false));
                         let change = runtime.fleet_sidebar_tick(&app, now);
@@ -270,12 +275,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         }
                         None
                     }
-                    Some(Message::LaunchError(error)) => break Ok((2, Some(error))),
-                    Some(Message::CreateStartupSession) if !runtime.attempted_startup => {
-                        runtime.attempted_startup = true;
-                        features.push(network::Feature::CreateSession);
-                        None
-                    }
                     Some(Message::Sessions(ref sessions)) if auto_create && (force_create || sessions.is_empty()) && !runtime.attempted_startup => {
                         runtime.attempted_startup = true;
                         features.push(network::Feature::CreateSession);
@@ -289,9 +288,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }) {
                     None => break Ok((0, None)),
                     Some(terminal::InputEvent::Window(kind, value)) => {
-                        if let Some(size) = reports.report(kind, value) { runtime.cell_size = size; }
+                        if let Some(size) = reports.report(kind, value) {
+                            repaint |= runtime.cell_size != size;
+                            runtime.cell_size = size;
+                        }
                         None
                     }
+                    Some(terminal::InputEvent::Width(_)) => None,
                     Some(terminal::InputEvent::Scheme(new)) => {
                         if auto && (!matches!(report, Some(Report::Dsr(_))) || matches!(new, Report::Dsr(_))) {
                             // The reference keeps the default colors once it starts polling.
@@ -329,13 +332,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         let mut message = None;
                         for effect in effects {
                             match effect {
-                                ShellEffect::Resize => {
-                                    if graphics {
-                                        reports = terminal::CellReports::default();
-                                        terminal::query_cell_size(&mut tty)?;
-                                    }
-                                    message = Some(Message::Resize);
-                                }
+                                ShellEffect::Resize => message = Some(Message::Resize),
                                 ShellEffect::Repaint => repaint = true,
                                 effect => {
                                     let mut change = match effect {
@@ -448,11 +445,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                     if let Some(focus) = change.focus { host.focus = focus; }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
                                     if let Some(text) = change.copy {
-                                        if clipboard.copy(tty.backend_mut(), &text).await.is_err() {
-                                            log.note("Could not write to the clipboard");
-                                        } else if clipboard.large_fallback(&text) {
-                                            log.note("Large OSC 52 copy: the terminal may truncate the clipboard data");
-                                        }
+                                        copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await;
                                     }
                                     features.extend(change.requests);
                                     inputs.extend(change.messages);
@@ -509,8 +502,16 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
             }
             if repaint {
-                log.note("Update visible state");
+                log.detail("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
+                if graphics {
+                    if runtime.dialogs.is_active() {
+                        native.hide_for_modal(tty.backend_mut())?;
+                    } else {
+                        let (scope, images) = view::native_images(&app, &host, &runtime);
+                        native.paint(tty.backend_mut(), scope, images, runtime.cell_size)?;
+                    }
+                }
                 if let Some(session) = app.active_session()
                     && let Some(state) = runtime.transcript.get_mut(&session.id)
                     && let Some(picture) = state.next_visible_picture(session)
@@ -527,6 +528,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
         }
     }.await;
     drop(input);
+    drop(native);
     drop(tty);
     drop(surface);
     log.note("Restore terminal modes");
@@ -599,5 +601,18 @@ impl Signals {
     async fn recv(&mut self) -> u8 {
         let _ = tokio::signal::ctrl_c().await;
         130
+    }
+}
+
+async fn copy_to_terminal(
+    clipboard: &mut Clipboard,
+    out: &mut impl Write,
+    text: &str,
+    log: &diagnostic::Log,
+) {
+    if clipboard.copy(out, text).await.is_err() {
+        log.note("Could not write to the clipboard");
+    } else if clipboard.large_fallback(text) {
+        log.note("Large OSC 52 copy: the terminal may truncate the clipboard data");
     }
 }

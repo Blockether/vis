@@ -278,6 +278,7 @@ impl Runtime {
                 alt: false,
             } => InspectorMsg::External,
             Key::Delete | Key::Backspace => InspectorMsg::Remove,
+            Key::Escape => InspectorMsg::Close,
             _ => return Input::default(),
         };
         let height = self.painted.footprint.height.saturating_sub(7);
@@ -298,9 +299,24 @@ impl Runtime {
                             .messages
                             .extend(self.prompt.remove(id.into(), now).messages);
                     }
-                    input.requests.extend(sid.map(Feature::AttachmentIndex));
+                    input
+                        .requests
+                        .extend(sid.map(|sid| self.inspect_request(sid)));
                 }
-                InspectorAction::Open(row) if row.source == Source::Produced => {
+                InspectorAction::View(row) | InspectorAction::Open(row)
+                    if row.mcp_app_locator().is_some() =>
+                {
+                    if let Some((sid, (iteration, index))) = sid.zip(row.mcp_app_locator()) {
+                        input.requests.push(Feature::OpenMcpApp {
+                            sid,
+                            iteration: iteration.into(),
+                            index,
+                        });
+                    }
+                }
+                InspectorAction::View(row) | InspectorAction::Open(row)
+                    if row.source == Source::Produced =>
+                {
                     if let Some(sid) = sid {
                         input.requests.push(Feature::OpenArtifact { sid, row });
                     }

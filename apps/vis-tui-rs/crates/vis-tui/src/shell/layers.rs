@@ -276,7 +276,8 @@ impl Runtime {
                         .rows
                         .iter()
                         .filter(|row| {
-                            row.cancel_reason.is_none() && !self.background.pending.contains(&row.id)
+                            row.cancel_reason.is_none()
+                                && !self.background.pending.contains(&row.id)
                         })
                         .map(|row| &row.id)
                         .chain(&self.background_agents)

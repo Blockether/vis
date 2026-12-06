@@ -58,8 +58,18 @@ impl ActivityWindows {
                 continue;
             }
             let refresh = current.is_some_and(|page| complete(&page["history"]));
-            self.walks.insert(id.into(), Walk { page: activity.clone(), refresh });
-            let read = Read { after, revision: None, query: None };
+            self.walks.insert(
+                id.into(),
+                Walk {
+                    page: activity.clone(),
+                    refresh,
+                },
+            );
+            let read = Read {
+                after,
+                revision: None,
+                query: None,
+            };
             self.pending.insert(id.into(), read.clone());
             effects.push(read.effect(id));
         }
@@ -75,7 +85,11 @@ impl ActivityWindows {
             return None;
         }
         merge_page(&mut walk.page, page);
-        let next = Read { after: next, revision: None, query: None };
+        let next = Read {
+            after: next,
+            revision: None,
+            query: None,
+        };
         self.pending.insert(id.into(), next.clone());
         Some(next.effect(id))
     }
@@ -117,7 +131,13 @@ impl ActivityWindows {
         true
     }
 
-    pub fn fail(&mut self, id: &str, after: u64, revision: Option<u64>, query: Option<&str>) -> bool {
+    pub fn fail(
+        &mut self,
+        id: &str,
+        after: u64,
+        revision: Option<u64>,
+        query: Option<&str>,
+    ) -> bool {
         let Some(read) = self.pending.remove(id) else {
             return false;
         };
@@ -153,9 +173,7 @@ impl ActivityWindows {
         let mut applied = false;
         for activity in form_activity(bubbles) {
             let history = &activity["history"];
-            if history["id"] == id
-                && history["revision"].as_u64() <= page_revision
-            {
+            if history["id"] == id && history["revision"].as_u64() <= page_revision {
                 activity.clone_from(&page);
                 applied = true;
             }
@@ -172,7 +190,9 @@ impl ActivityWindows {
             let id = text(history, "id");
             if let Some(page) = self.current.get(id) {
                 if page["history"]["revision"].as_u64() >= history["revision"].as_u64()
-                    || (complete(&page["history"]) && !page["query"].is_string() && !complete(history))
+                    || (complete(&page["history"])
+                        && !page["query"].is_string()
+                        && !complete(history))
                 {
                     activity.clone_from(page);
                 } else {
@@ -195,7 +215,12 @@ impl ActivityWindows {
             if let Some(read) = self.pending.get(id)
                 && !self.walks.get(id).is_some_and(|walk| walk.refresh)
             {
-                activity["read_status"] = if read.query.is_some() { "search" } else { "loading" }.into();
+                activity["read_status"] = if read.query.is_some() {
+                    "search"
+                } else {
+                    "loading"
+                }
+                .into();
             } else if let Some(object) = activity.as_object_mut() {
                 object.remove("read_status");
             }
@@ -205,7 +230,12 @@ impl ActivityWindows {
 
 impl Read {
     fn effect(self, id: &str) -> Effect {
-        Effect::ReadActivity { id: id.into(), after: self.after, revision: self.revision, query: self.query }
+        Effect::ReadActivity {
+            id: id.into(),
+            after: self.after,
+            revision: self.revision,
+            query: self.query,
+        }
     }
 }
 
@@ -217,10 +247,15 @@ fn valid(read: &Read, page: &Value, id: &str) -> bool {
     let history = &page["history"];
     history["id"] == id
         && history["after"].as_u64() == Some(read.after)
-        && history["revision"].as_u64().is_some_and(|revision| read.revision.is_none_or(|r| r == revision))
+        && history["revision"]
+            .as_u64()
+            .is_some_and(|revision| read.revision.is_none_or(|r| r == revision))
         && history["total"].is_u64()
         && page["rows"].is_array()
-        && (history["next_after"].is_null() || history["next_after"].as_u64().is_some_and(|after| after > read.after))
+        && (history["next_after"].is_null()
+            || history["next_after"]
+                .as_u64()
+                .is_some_and(|after| after > read.after))
 }
 
 fn merge_page(first: &mut Value, next: &Value) {
@@ -236,7 +271,10 @@ fn merge_page(first: &mut Value, next: &Value) {
 fn merge_rows(first: &mut Vec<Value>, next: &[Value]) {
     for incoming in next {
         let id = text(incoming, "id");
-        let Some(row) = first.iter_mut().find(|row| !id.is_empty() && row["id"] == id) else {
+        let Some(row) = first
+            .iter_mut()
+            .find(|row| !id.is_empty() && row["id"] == id)
+        else {
             first.push(incoming.clone());
             continue;
         };
@@ -245,8 +283,11 @@ fn merge_rows(first: &mut Vec<Value>, next: &[Value]) {
         {
             merge_rows(children, incoming_children);
             let state = ["failed", "running", "cancelled", "succeeded"]
-                .into_iter().find(|state| children.iter().any(|child| child["state"] == *state));
-            let duration = row["duration_ms"].as_u64().unwrap_or_default()
+                .into_iter()
+                .find(|state| children.iter().any(|child| child["state"] == *state));
+            let duration = row["duration_ms"]
+                .as_u64()
+                .unwrap_or_default()
                 .saturating_add(incoming["duration_ms"].as_u64().unwrap_or_default());
             row["state"] = state.into();
             row["duration_ms"] = duration.into();

@@ -144,10 +144,15 @@ fn read(path: &Path) -> Value {
 
 fn main() {
     let schemas = Path::new("../../../../packages/vis-contract/resources/vis-contract/schema");
-    let docs: BTreeMap<_, _> = ["gateway.json", "runtime.json", "runtime-package.json", "activity.json"]
-        .into_iter()
-        .map(|name| (name, read(&schemas.join(name))))
-        .collect();
+    let docs: BTreeMap<_, _> = [
+        "gateway.json",
+        "runtime.json",
+        "runtime-package.json",
+        "activity.json",
+    ]
+    .into_iter()
+    .map(|name| (name, read(&schemas.join(name))))
+    .collect();
     let mut output = String::new();
     let gateway = &docs["gateway.json"];
     for (name, node) in [

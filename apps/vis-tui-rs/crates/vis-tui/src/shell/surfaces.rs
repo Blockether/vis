@@ -551,32 +551,6 @@ impl Runtime {
                     Input::default()
                 }
             }
-            FeatureReply::SessionArtifacts { sid, result } => {
-                if self.inspector_sid.as_deref() != Some(&sid)
-                    || !self
-                        .dialogs
-                        .top()
-                        .is_some_and(|dialog| dialog.id == "media")
-                    || app.active_session().is_none_or(|session| session.id != sid)
-                {
-                    return Input::default();
-                }
-                if let crate::media::Surface::Inspector(inspector) = &mut self.media.surface {
-                    match result {
-                        Ok(produced) => {
-                            inspector
-                                .rows
-                                .extend(crate::media::artifact_inspector::inspector_rows(
-                                    &[],
-                                    &[],
-                                    &produced,
-                                ))
-                        }
-                        Err(_) => inspector.error = Some("Artifact index unavailable".into()),
-                    }
-                }
-                Input { repaint: true, ..Input::default() }
-            }
             FeatureReply::Palette(reply) => self.palette_reply(app, reply, now),
             FeatureReply::Keybinding { sid, label, result } => {
                 use crate::agent_team::notifications::{Level, Notice};
@@ -701,7 +675,6 @@ impl Runtime {
             }
             FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
             FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
-            FeatureReply::AttachmentIndex(sid, result) => self.show_inspector(app, &sid, result),
             FeatureReply::SavedPicture { sid, id, picture } => Input {
                 repaint: self
                     .transcript
@@ -792,10 +765,18 @@ impl Runtime {
                                 Self::transcript_effect(&mut input, &sid, next);
                             } else {
                                 input.repaint = state.apply_activity_page(&page, query.as_deref())
-                                    || state.fail_activity_page(&id, after, revision, query.as_deref());
+                                    || state.fail_activity_page(
+                                        &id,
+                                        after,
+                                        revision,
+                                        query.as_deref(),
+                                    );
                             }
                         }
-                        Err(_) => input.repaint = state.fail_activity_page(&id, after, revision, query.as_deref()),
+                        Err(_) => {
+                            input.repaint =
+                                state.fail_activity_page(&id, after, revision, query.as_deref())
+                        }
                     }
                 }
                 input
@@ -892,6 +873,52 @@ impl Runtime {
             FeatureReply::StagedPreview(dir) => {
                 self.staged_previews.extend(dir);
                 Input::default()
+            }
+            FeatureReply::Artifacts {
+                sid,
+                request_id,
+                result,
+            } if request_id == self.artifact_request_id
+                && app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid) =>
+            {
+                self.show_inspector(app, &sid, result)
+            }
+            FeatureReply::ArtifactOpened { sid, result } => {
+                use crate::agent_team::notifications::{Level, Notice};
+                let (text, level) = match result {
+                    Ok(None) => return Input::default(),
+                    Ok(Some((path, shown))) => {
+                        let path = path.to_string_lossy();
+                        let location =
+                            super::paths::abbreviate_home(&path, &super::paths::user_home());
+                        if shown {
+                            (format!("Saved to {location}"), Level::Info)
+                        } else {
+                            (
+                                format!("Saved to {location}. No file manager could show it."),
+                                Level::Warn,
+                            )
+                        }
+                    }
+                    Err(message) => (message.into(), Level::Warn),
+                };
+                let now = crate::clock::now_ms() as i64;
+                self.team.notifications.push(
+                    Notice {
+                        id: format!("artifact-{now}-{sid}"),
+                        text,
+                        level,
+                        ttl_ms: Some(level.ttl()),
+                        ..Notice::default()
+                    },
+                    now,
+                );
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
             }
             FeatureReply::Media(Some(message)) => {
                 crate::media::update(&mut self.media, message);

@@ -118,9 +118,17 @@ pub enum SessionMsg {
     Metadata(Value),
     Model(Value),
     Queue(QueueMsg),
-    Submit { client_id: String, now_ms: u64 },
-    Cancel { now_ms: u64 },
-    TaskStopPending { id: String, pending: bool },
+    Submit {
+        client_id: String,
+        now_ms: u64,
+    },
+    Cancel {
+        now_ms: u64,
+    },
+    TaskStopPending {
+        id: String,
+        pending: bool,
+    },
     CancelTask(String),
     StopAllTasks(Vec<String>),
     SubmitCommand {

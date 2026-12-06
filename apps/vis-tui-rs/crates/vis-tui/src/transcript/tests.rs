@@ -86,6 +86,7 @@ fn gallery_body(
         usize::from(area.width) - 4,
         &folds,
         answer_band,
+        false,
     );
     let mut p = Painter::new(area, b, palette);
     for y in 0..usize::from(area.height) {
@@ -466,7 +467,7 @@ fn reference_bubble_grids() {
                             row.render(Rect::new(2, i as u16, cols as u16, 1), b, &palette);
                         }
                     } else {
-                        let rows = bubble::layout(&bubble, cols, &folds, answer_band);
+                        let rows = bubble::layout(&bubble, cols, &folds, answer_band, false);
                         for (i, row) in rows.iter().enumerate() {
                             p.row_at_time(1, i + 2, row, now);
                         }
@@ -570,7 +571,7 @@ fn live_and_retained_forms_keep_emission_order_and_show_silent_code() {
         bubble.iterations = vec![super::projection::iteration(entry)];
         let mut folds = Disclosure::default();
         folds.set_all(true);
-        let body = bubble::layout(&bubble, 80, &folds, false)
+        let body = bubble::layout(&bubble, 80, &folds, false, false)
             .iter()
             .map(Row::text)
             .collect::<Vec<_>>()
@@ -582,7 +583,7 @@ fn live_and_retained_forms_keep_emission_order_and_show_silent_code() {
         single.forms = vec![entry.forms[1].clone()];
         bubble.iterations = vec![super::projection::iteration(&single)];
         assert!(
-            bubble::layout(&bubble, 80, &folds, false)
+            bubble::layout(&bubble, 80, &folds, false, false)
                 .iter()
                 .map(Row::text)
                 .any(|line| line.contains(sources[1]))
