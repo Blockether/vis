@@ -2964,6 +2964,12 @@
           (spit lock "{}")
           (expect (= {:exit 0 :output "-T:build jail-prebuild :reuse true\n"} (run!)))
           (expect (= {:exit 0 :output ""} (run!)))
+          (let [runtime-source (io/file checkout "src/java/com/blockether/vis/runtime/FrameReader.java")]
+            (io/make-parents runtime-source)
+            (spit runtime-source "")
+            (.setLastModified runtime-source (+ 2000 (.lastModified marker)))
+            (expect (= {:exit 0 :output "-T:build jail-prebuild :reuse true\n"} (run!))
+                    "a new engine Java source outside jail/ prepares the classes again"))
           (finally (delete-tree! root))))))
 
 ;; Regression: a source run from any directory other than the checkout

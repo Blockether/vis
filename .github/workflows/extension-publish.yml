@@ -155,7 +155,7 @@ jobs:
             ~/.clojure/.cpcache
           key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
           restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: clojure -X:deps prep
+      - run: bin/prepare-jvm
         working-directory: .
       - uses: actions/setup-node@v6
         with:

@@ -24,8 +24,8 @@
             [com.blockether.vis.internal.session.state-migration :as state-migration]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
-  (:import (java.io BufferedInputStream
-                    ByteArrayOutputStream
+  (:import (com.blockether.vis.runtime FrameReader FrameReader$TooLargeException)
+           (java.io ByteArrayOutputStream
                     Closeable
                     IOException
                     InputStream
@@ -65,16 +65,13 @@
   value)
 
 (defn- read-frame!
-  [^InputStream in]
-  (let [out (ByteArrayOutputStream.)]
-    (loop []
-
-      (let [b (.read in)]
-        (cond (= -1 b) (fail! :runtime/stopped "The runtime worker closed its control connection.")
-              (= 10 b) (packages/read-object! (.toByteArray out) "Invalid runtime protocol JSON.")
-              (= frame-limit (.size out)) (fail! :runtime/protocol
-                                                 "The runtime frame exceeds the byte limit.")
-              :else (do (.write out b) (recur)))))))
+  "Read one newline-terminated frame through the connection's FrameReader."
+  [^FrameReader in]
+  (let [frame (try (.next in)
+                   (catch FrameReader$TooLargeException _
+                     (fail! :runtime/protocol "The runtime frame exceeds the byte limit.")))]
+    (when-not frame (fail! :runtime/stopped "The runtime worker closed its control connection."))
+    (packages/read-object! frame "Invalid runtime protocol JSON.")))
 
 (defn- send!
   [{:keys [^SocketChannel socket write-lock]} definition frame]
@@ -447,7 +444,7 @@
           (drain! (.getErrorStream process))
           (let [socket (accept! listener process deadline)
                 context (vreset! resources (assoc context :socket socket))
-                in (BufferedInputStream. (Channels/newInputStream socket))
+                in (FrameReader. (Channels/newInputStream socket) (int frame-limit))
                 context (assoc context :in in)
                 reply (request! context
                                 "hello"
