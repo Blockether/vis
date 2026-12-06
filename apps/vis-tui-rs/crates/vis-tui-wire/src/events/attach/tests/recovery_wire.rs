@@ -144,7 +144,7 @@ impl Rig {
             .unwrap()
     }
     async fn session(&mut self, kind: &str, seq: u64, resume: ResumeStatus) -> Stamp {
-        let Signal::Session { stamp, frame } = self.next().await else {
+        let Signal::Session { stamp, frame, .. } = self.next().await else {
             panic!("expected {kind}");
         };
         assert_eq!(frame["type"], kind);
@@ -576,4 +576,27 @@ async fn an_unknown_lease_header_before_eof_registers_a_new_client_and_attaches(
     reply(req, "200 OK", ok(&plan)).await;
     rig.session("session.attached", 1, ResumeStatus::Ready)
         .await;
+}
+
+#[tokio::test]
+async fn reconnect_backoff_increases_until_snapshot_proof() {
+    let mut rig = Rig::start(vec![watched(S1, 1)]).await;
+    let stream = rig.stream("first").await;
+    let (req, plan) = rig.control("first").await;
+    reply(req, "200 OK", ok(&plan)).await;
+    drop(stream);
+    assert_eq!(rig.next().await, Signal::Disconnected);
+    let stream = rig.stream("next").await;
+    let (req, plan) = rig.control("next").await;
+    reply(req, "200 OK", ok(&plan)).await;
+    sleep(Duration::from_millis(5200)).await;
+    drop(stream);
+    assert_eq!(rig.next().await, Signal::Disconnected);
+    let started = Instant::now();
+    let _ = rig.stream("third").await;
+    assert!(
+        started.elapsed() >= Duration::from_millis(450),
+        "second unproved stream reset backoff at {} ms",
+        started.elapsed().as_millis()
+    );
 }

@@ -172,7 +172,11 @@ fn event(app: &mut App, raw: Value, now_ms: u64) -> Update {
     })
 }
 
-fn snapshot(app: &mut App, stream: u64, mut frame: Value) -> Update {
+fn snapshot(app: &mut App, stream: u64, frame: Value) -> Update {
+    attach_snapshot(app, stream, frame, false)
+}
+
+fn attach_snapshot(app: &mut App, stream: u64, mut frame: Value, recovery: bool) -> Update {
     frame["type"] = json!("session.attached");
     frame["session_id"] = json!("s");
     let stamp = Stamp {
@@ -180,7 +184,7 @@ fn snapshot(app: &mut App, stream: u64, mut frame: Value) -> Update {
         attach: 1,
         token: session(app).epoch,
     };
-    app.reduce(Message::AttachFrames(vec![(stamp, frame, 100)]))
+    app.reduce(Message::AttachFrames(vec![(stamp, frame, 100, recovery)]))
 }
 
 fn reply(
@@ -2380,3 +2384,6 @@ fn older_history_reads_from_the_oldest_offset_down_to_explicit_zero() {
     assert_eq!(turns.first().unwrap().request, "Prompt 000");
     assert_eq!(turns.last().unwrap().request, "Prompt 095");
 }
+
+#[path = "attach_recovery_tests.rs"]
+mod attach_recovery;

@@ -1,7 +1,8 @@
 //! Network effects for the first screen. This module never draws to the TTY.
 
 use crate::state::{
-    Effect, Message, QueueCommand, RepairPart, SessionRequest, TurnRead, ingress, request_body,
+    Effect, Message, QueueCommand, RepairPart, SessionRequest, TurnRead, TurnStatus, ingress,
+    request_body,
 };
 use crate::{
     cli::{Launch, version},
@@ -1016,7 +1017,7 @@ async fn serve(
                         Some(Message::SessionNotLive(tab))
                     }
                     Some(Signal::Blocked(message)) => Some(Message::GatewayError(message.into())),
-                    Some(Signal::Session { stamp, frame }) => {
+                    Some(Signal::Session { stamp, frame, recovery }) => {
                         if let Some(id) = frame["session_id"].as_str() {
                             match frame["type"].as_str() {
                                 Some("session.attached") => attached.send_modify(|rows| { rows.insert(id.to_owned(), (stamp.token, true)); }),
@@ -1026,9 +1027,9 @@ async fn serve(
                         }
                         let delta = frame["type"] == "content.block.delta";
                         if frame["type"] == "session.attached" || frame["type"] == "session.deleted" {
-                            frames.retain(|(previous, _, _)| *previous != stamp);
+                            frames.retain(|(previous, _, _, _)| *previous != stamp);
                         }
-                        frames.push((stamp, frame, now_ms()));
+                        frames.push((stamp, frame, now_ms(), recovery));
                         if !delta || frames.len() >= 128 || tokio::time::Instant::now() >= next_paint {
                             next_paint = tokio::time::Instant::now() + batch;
                             Some(Message::AttachFrames(std::mem::take(&mut frames)))
@@ -1152,6 +1153,18 @@ async fn write_when_attached(
     execute(client, effect).await
 }
 
+fn complete_trace(turn: &Value, trace: &Value) -> bool {
+    trace["iterations"].as_array().is_some_and(|rows| {
+        !rows.is_empty()
+            && turn["iteration_count"]
+                .as_u64()
+                .is_none_or(|n| rows.len() as u64 == n)
+            && rows.iter().enumerate().all(|(i, row)| {
+                row["position"].as_u64() == Some(i as u64 + 1) && row["is_partial"] != true
+            })
+    })
+}
+
 async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut Value) {
     if matches!(
         row["status"].as_str(),
@@ -1163,7 +1176,7 @@ async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut
     }
 }
 
-async fn read_effect(
+pub(crate) async fn read_effect(
     client: &Client,
     effect: Effect,
     cancel: Option<AbortRegistration>,
@@ -1209,6 +1222,9 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
             None
         }
         Effect::Session { id, epoch, request } => {
+            if matches!(&request, SessionRequest::Repair(base) if !base.needed()) {
+                return None;
+            }
             let result = read_or_write(client, &id, &request)
                 .await
                 .map_err(|error| error.to_string());
@@ -1341,10 +1357,16 @@ async fn read_or_write(
         SessionRequest::Turn { turn_id, purpose } => match purpose {
             TurnRead::Earlier { .. } => client.state_trace(id, turn_id).await,
             TurnRead::Seed { .. } => client.state_turn(id, turn_id).await,
-            TurnRead::Recovery { .. } => {
+            TurnRead::Recovery { trace, .. } => {
                 let mut row = client.state_turn(id, turn_id).await?;
-                let trace = client.state_trace(id, turn_id).await?;
-                row["iterations"] = trace.get("iterations").cloned().ok_or(Error::Decode)?;
+                if *trace
+                    && row["turn_id"] == turn_id.as_str()
+                    && TurnStatus::from_wire(&row["status"]).is_some_and(TurnStatus::is_terminal)
+                    && let Ok(body) = client.state_trace(id, turn_id).await
+                    && complete_trace(&row, &body)
+                {
+                    row["iterations"] = body["iterations"].clone();
+                }
                 Ok(row)
             }
             _ => {
@@ -1356,7 +1378,9 @@ async fn read_or_write(
         SessionRequest::AttachmentWords { turn_id, .. } => {
             client.state_attachment_words(id, turn_id).await
         }
-        SessionRequest::View { id: view, .. } => client.state_view(id, view).await,
+        SessionRequest::View { id: view, .. } | SessionRequest::RecoverView { id: view, .. } => {
+            client.state_view(id, view).await
+        }
         SessionRequest::ProviderLimits { provider, .. } => {
             client.state_provider_limits(id, provider).await
         }

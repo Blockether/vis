@@ -92,7 +92,7 @@ pub enum Message {
     },
     StreamDisconnected,
     SessionNotLive(vis_tui_wire::events::Watch),
-    AttachFrames(Vec<(Stamp, Value, u64)>),
+    AttachFrames(Vec<(Stamp, Value, u64, bool)>),
     Gateway {
         event: Event,
         now_ms: u64,
@@ -214,6 +214,12 @@ pub enum SessionRequest {
         since: i64,
         revision: u64,
     },
+    RecoverView {
+        id: String,
+        stamp: Stamp,
+        epoch: u64,
+        through: u64,
+    },
     ProviderLimits {
         provider: String,
         revision: u64,
@@ -239,7 +245,7 @@ pub enum TurnRead {
     Terminal { generation: u64 },
     Earlier { generation: u64, before: usize },
     Seed { generation: u64 },
-    Recovery { stamp: Stamp },
+    Recovery { stamp: Stamp, trace: bool },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -559,8 +565,8 @@ impl App {
                 }
             }
             Message::AttachFrames(frames) => {
-                for (stamp, frame, now) in frames {
-                    self.attach_frame(stamp, frame, now, &mut out);
+                for (stamp, frame, now, recovery) in frames {
+                    self.attach_frame(stamp, frame, now, recovery, &mut out);
                 }
             }
             Message::Gateway { event, now_ms } => self.gateway(event, now_ms, &mut out),
@@ -850,7 +856,14 @@ impl App {
         true
     }
 
-    fn attach_frame(&mut self, stamp: Stamp, mut frame: Value, now: u64, out: &mut Update) {
+    fn attach_frame(
+        &mut self,
+        stamp: Stamp,
+        mut frame: Value,
+        now: u64,
+        recovery: bool,
+        out: &mut Update,
+    ) {
         let Some(id) = frame["session_id"].as_str().map(str::to_owned) else {
             return;
         };
@@ -866,7 +879,7 @@ impl App {
             Some("session.attached") => {
                 // A snapshot and its missed events become visible together.
                 let missed = frame.get_mut("missed").map(Value::take);
-                model.begin_attach(stamp, &frame);
+                model.begin_attach(stamp, &frame, recovery);
                 for event in missed
                     .and_then(|v| v.as_array().cloned())
                     .unwrap_or_default()

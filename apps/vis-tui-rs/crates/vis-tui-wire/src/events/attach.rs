@@ -57,7 +57,11 @@ pub enum Signal {
     NotLive(Watch),
     Blocked(&'static str),
     Fleet(Value),
-    Session { stamp: Stamp, frame: Value },
+    Session {
+        stamp: Stamp,
+        frame: Value,
+        recovery: bool,
+    },
 }
 
 #[derive(Default)]
@@ -169,6 +173,7 @@ struct Feed {
     epoch: Option<String>,
     detach_retry: Option<Instant>,
     detach_failures: u32,
+    proved: bool,
 }
 
 type Held = BTreeMap<(String, u64), Resume>;
@@ -184,6 +189,7 @@ impl Feed {
             epoch: None,
             detach_retry: None,
             detach_failures: 0,
+            proved: false,
         }
     }
 
@@ -416,6 +422,7 @@ impl Feed {
                     resume.ready = true;
                     resume.blocked_at = None;
                     if let Some(remote) = remote {
+                        self.proved |= remote.wanted && resume.seq.is_some();
                         remote.recover = None;
                         if remote.retry_recovery {
                             remote.retry = None;
@@ -449,6 +456,7 @@ impl Feed {
             .filter(|r| r.wanted && !r.missing)?;
         let kind = frame["type"].as_str()?;
         let id = frame["attach_id"].as_u64();
+        let mut recovery = false;
         let stamp = if kind == "session.attached" {
             let id = id?;
             let active_id = remote.active.map_or(0, |a| a.stamp.attach);
@@ -473,6 +481,7 @@ impl Feed {
                 return remote.active.is_some().then(|| remote.mark_not_live(&sid));
             };
             let stamp = pending.stamp;
+            recovery = pending.recovery;
             let key = (sid.clone(), stamp.token);
             let applied = held
                 .get(&key)
@@ -556,7 +565,11 @@ impl Feed {
             }
             active.stamp
         };
-        Some(Signal::Session { stamp, frame })
+        Some(Signal::Session {
+            stamp,
+            frame,
+            recovery,
+        })
     }
 }
 
@@ -592,7 +605,6 @@ pub async fn run(
     let mut attempt = 0;
     loop {
         generation += 1;
-        let started = Instant::now();
         let result = tokio::select! {
             () = out.closed() => return,
             result = one_feed(client, generation, &mut feed, &mut wanted, &mut ack, &mut held, &out, &mut resync) => result,
@@ -621,7 +633,10 @@ pub async fn run(
                 }
             }
         }
-        if started.elapsed() > Duration::from_secs(5) {
+        while let Ok(applied) = ack.try_recv() {
+            feed.acknowledge(applied, &mut held);
+        }
+        if feed.generation == generation && feed.proved {
             attempt = 0;
         }
         let delay = sleep(backoff(attempt));
@@ -636,7 +651,11 @@ pub async fn run(
                 },
             }
         }
-        attempt = (attempt + 1).min(5);
+        attempt = if feed.generation == generation && feed.proved {
+            1
+        } else {
+            (attempt + 1).min(5)
+        };
     }
 }
 
@@ -1175,7 +1194,8 @@ mod tests {
             let mut stale = snapshot.clone();
             stale["attach_id"] = json!(6);
             assert!(feed.frame(stale, &mut held).is_none());
-            let Some(Signal::Session { stamp, frame }) = feed.frame(snapshot.clone(), &mut held)
+            let Some(Signal::Session { stamp, frame, .. }) =
+                feed.frame(snapshot.clone(), &mut held)
             else {
                 panic!("{}", case["name"])
             };
