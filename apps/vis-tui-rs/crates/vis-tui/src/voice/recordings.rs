@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tempfile::{NamedTempFile, TempPath};
-use vis_tui_wire::{Client, target::vis_home};
+use vis_tui_wire::{Attachment, Client, target::vis_home};
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_FILES: usize = 1024;
@@ -45,6 +45,10 @@ pub struct Recording {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Location {
+    Inline {
+        id: Option<String>,
+        data: String,
+    },
     Turn {
         turn_id: String,
         attachment_id: String,
@@ -127,6 +131,34 @@ pub fn staged_recording(
         source: Source::User,
         path: Some(path.into()),
         location: None,
+    })
+}
+
+/// Project recording descriptors without opening a file or decoding attachment bytes.
+pub fn recording_descriptors(
+    turn_id: Option<&str>,
+    attachments: &[Value],
+) -> impl Iterator<Item = Recording> {
+    attachments.iter().filter_map(move |att| {
+        if text(att, "source") != Some("user") {
+            return None;
+        }
+        let mut entry = audio_entry(att, Source::User)?;
+        let id = text(att, "id").filter(|s| !s.is_empty());
+        entry.location = if let Some(data) = text(att, "base64") {
+            Some(Location::Inline {
+                id: id.map(Into::into),
+                data: data.into(),
+            })
+        } else {
+            turn_id
+                .zip(id)
+                .map(|(turn_id, attachment_id)| Location::Turn {
+                    turn_id: turn_id.into(),
+                    attachment_id: attachment_id.into(),
+                })
+        };
+        entry.location.is_some().then_some(entry)
     })
 }
 
@@ -326,6 +358,17 @@ impl RecordingCache {
             return Ok(AudioFile::Local(path.clone()));
         }
         match &entry.location {
+            Some(Location::Inline { id, data }) => {
+                let cache = self.clone();
+                let filename = entry.filename.clone();
+                let id = id.clone();
+                let data = data.clone();
+                let path = tokio::task::spawn_blocking(move || {
+                    cache.store_inline(id.as_deref(), &filename, &data)
+                })
+                .await??;
+                Ok(AudioFile::Local(path))
+            }
             Some(Location::Turn {
                 turn_id,
                 attachment_id,
@@ -333,15 +376,16 @@ impl RecordingCache {
                 let target = self.path(attachment_id, &entry.filename);
                 if !target.is_file() {
                     let stage = self.stage(&entry.filename)?;
+                    let mut out = tokio::fs::File::from_std(stage.reopen()?);
+                    let attachment = Attachment::Turn {
+                        session: sid.into(),
+                        turn: turn_id.clone(),
+                        id: attachment_id.clone(),
+                    };
                     client
-                        .fetch_turn_recording(
-                            sid,
-                            turn_id,
-                            attachment_id,
-                            stage.path(),
-                            self.max_bytes,
-                        )
+                        .download_attachment(&attachment, &mut out, Some(self.max_bytes))
                         .await?;
+                    drop(out);
                     self.publish(stage, Some(target.clone()))?;
                 }
                 Ok(AudioFile::Local(target))
@@ -352,8 +396,14 @@ impl RecordingCache {
                 ..
             }) => {
                 let stage = temp_audio(&entry.filename)?;
+                let mut out = tokio::fs::File::create(&stage).await?;
+                let attachment = Attachment::Iteration {
+                    session: sid.into(),
+                    iteration: iteration_id.clone(),
+                    index: *index,
+                };
                 client
-                    .fetch_iteration_recording(sid, iteration_id, *index, &stage)
+                    .download_attachment(&attachment, &mut out, None)
                     .await?;
                 Ok(AudioFile::Temporary(stage))
             }

@@ -86,6 +86,7 @@ pub struct VoiceState {
     output_status: Slot,
     conversation_status: Slot,
     picker: Option<RecordingPicker>,
+    notification: Slot,
 }
 
 impl VoiceState {
@@ -99,6 +100,18 @@ impl VoiceState {
         .filter(|s| s.status.is_some() && s.expires.is_none_or(|expires| self.now_ms < expires))
         .max_by_key(|s| s.sequence)
         .and_then(|s| s.status.as_ref())
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        self.now_ms
+    }
+
+    pub fn notification(&self) -> Option<&Status> {
+        self.notification.status.as_ref().filter(|_| {
+            self.notification
+                .expires
+                .is_none_or(|expires| self.now_ms < expires)
+        })
     }
 
     pub fn picker(&self) -> Option<&RecordingPicker> {
@@ -250,7 +263,7 @@ pub enum VoiceMsg {
     StopPlayback,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum VoiceEffect {
     Notify {
         text: String,
@@ -644,6 +657,17 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
             }
         }
         VoiceMsg::StopPlayback => state.stop_playback(&mut effects),
+    }
+    for effect in &effects {
+        if let VoiceEffect::Notify {
+            text,
+            level,
+            ttl_ms,
+        } = effect
+        {
+            state.notification.set(state.sequence, text, *level);
+            state.notification.expires = Some(state.now_ms.saturating_add(ttl_ms.unwrap_or(3000)));
+        }
     }
     effects
 }

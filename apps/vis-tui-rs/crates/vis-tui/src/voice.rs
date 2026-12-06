@@ -14,7 +14,9 @@ mod tests;
 #[cfg(test)]
 mod wire_tests;
 
-pub use picker::{RECORDINGS_DIALOG, recording_modal, recording_selection};
+pub use picker::{
+    RECORDINGS_DIALOG, recording_input, recording_modal, recording_selection, sync_recording_modal,
+};
 pub use runtime::VoiceRuntime;
 pub use state::{
     Level, RecordingPicker, Status, VoiceEffect, VoiceMsg, VoiceOwner, VoiceState, update,

@@ -187,14 +187,24 @@ impl Client {
             .timeout(SPEECH_WAIT);
         let response = self.send(request).await?;
         match response.status() {
-            StatusCode::OK => self.write_audio(response, file, None).await,
+            StatusCode::OK => self.write_audio(response, file).await,
             StatusCode::ACCEPTED => {
                 let job: Value = response.json().await.map_err(|e| self.transport(e))?;
                 let path = direction.job_path(sid, job_id(&job)?);
                 let result = async {
                     self.await_voice_job(&path, &mut progress).await?;
-                    self.read_voice_file(&format!("{path}/audio"), file, None)
-                        .await
+                    let audio = self
+                        .send(
+                            self.request(Method::GET, &format!("{path}/audio"))
+                                .timeout(COLD_WAIT),
+                        )
+                        .await?;
+                    if audio.status() != StatusCode::OK {
+                        return Err(Error::Http(
+                            "The gateway has no bytes for this recording".into(),
+                        ));
+                    }
+                    self.write_audio(audio, file).await
                 }
                 .await;
                 self.forget_voice_job(&path).await;
@@ -204,76 +214,9 @@ impl Client {
         }
     }
 
-    /// Download bytes for a persisted recording. Stop if the cache cannot hold them.
-    pub async fn fetch_turn_recording(
-        &self,
-        sid: &str,
-        turn: &str,
-        attachment: &str,
-        file: &Path,
-        limit: u64,
-    ) -> Result<(), Error> {
-        let path = format!(
-            "/v1/sessions/{}/turns/{}/attachments/{}",
-            encoded(sid),
-            encoded(turn),
-            encoded(attachment)
-        );
-        self.read_voice_file(&path, file, Some(limit)).await
-    }
-
-    /// Download a produced recording without storing its body in memory.
-    pub async fn fetch_iteration_recording(
-        &self,
-        sid: &str,
-        iteration: &str,
-        index: u64,
-        file: &Path,
-    ) -> Result<(), Error> {
-        let path = format!(
-            "/v1/sessions/{}/iterations/{}/attachments/{index}",
-            encoded(sid),
-            encoded(iteration)
-        );
-        self.read_voice_file(&path, file, None).await
-    }
-
-    async fn read_voice_file(
-        &self,
-        path: &str,
-        file: &Path,
-        limit: Option<u64>,
-    ) -> Result<(), Error> {
-        let response = self
-            .send(self.request(Method::GET, path).timeout(COLD_WAIT))
-            .await?;
-        if response.status() != StatusCode::OK {
-            return Err(Error::Http(
-                "The gateway has no bytes for this recording".into(),
-            ));
-        }
-        self.write_audio(response, file, limit).await
-    }
-
-    async fn write_audio(
-        &self,
-        mut response: Response,
-        file: &Path,
-        limit: Option<u64>,
-    ) -> Result<(), Error> {
-        let too_large = || Error::Http("The recording exceeds the attachment cache limit".into());
-        if let Some((limit, len)) = limit.zip(response.content_length())
-            && len > limit
-        {
-            return Err(too_large());
-        }
+    async fn write_audio(&self, mut response: Response, file: &Path) -> Result<(), Error> {
         let mut out = File::create(file).await.map_err(local_error)?;
-        let mut size = 0u64;
         while let Some(bytes) = response.chunk().await.map_err(|e| self.transport(e))? {
-            size = size.saturating_add(bytes.len() as u64);
-            if limit.is_some_and(|max| size > max) {
-                return Err(too_large());
-            }
             out.write_all(&bytes).await.map_err(local_error)?;
         }
         out.flush().await.map_err(local_error)

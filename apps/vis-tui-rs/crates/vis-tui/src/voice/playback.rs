@@ -364,3 +364,22 @@ fn convert_wav(path: &Path, current: &impl Fn() -> bool) -> anyhow::Result<Optio
         String::from_utf8_lossy(&text).trim()
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn pcm_wave_decodes_signed_samples_without_a_speaker() {
+        let mut file = NamedTempFile::new().unwrap();
+        file.write_all(b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x08\0\0\0\0\x80\0\0\0\x40\0\xc0").unwrap();
+        let mut decoder = Decoder::open(file.path()).unwrap();
+        assert_eq!((decoder.channels, decoder.rate), (1, 16_000));
+        let mut pcm = Vec::new();
+        assert!(decoder.next(&mut pcm).unwrap());
+        assert_eq!(pcm, [-1.0, 0.0, 0.5, -0.5]);
+        assert!(!decoder.next(&mut pcm).unwrap());
+        assert!(play(Path::new("no-file"), true, || false, |_, _| unreachable!()).is_ok());
+    }
+}
