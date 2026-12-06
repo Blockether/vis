@@ -327,6 +327,44 @@ async fn reads_capabilities() {
 }
 
 #[tokio::test]
+async fn artifact_revision_requires_a_positive_integer_version() {
+    // Same UTF-8 input and invalid receipts as the reference client fixture.
+    let body = json!({"filename":"PLAN-search.md", "media_type":"text/markdown", "base64":"WmHFvMOzxYLEhw=="});
+    let step = |response: Value| {
+        Exchange::json(
+            "POST /v1/sessions/s1/iterations/i1/attachments",
+            body.clone(),
+            &response,
+        )
+    };
+    let mut missing = step(json!({}));
+    missing.status = 404;
+    mock_calls(
+        vec![
+            step(json!({"version":4})),
+            step(json!({"version":"4"})),
+            step(json!({"version":0})),
+            step(json!({})),
+            missing,
+        ],
+        async |client| {
+            let write = || {
+                client.save_artifact_text("s1", "i1", "PLAN-search.md", "text/markdown", "Zażółć")
+            };
+            assert_eq!(write().await.unwrap()["version"], 4);
+            for _ in 0..3 {
+                assert_eq!(
+                    write().await.unwrap_err().to_string(),
+                    "The artifact revision could not be saved"
+                );
+            }
+            assert_eq!(write().await.unwrap_err().to_string(), "gateway HTTP 404");
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn reads_workspace() {
     let step = Exchange::recorded("GET /v1/sessions/:sid/workspace", 0, "");
     let sid = step.segment(3);
