@@ -53,6 +53,7 @@ pub enum Disclosure {
         session: String,
         iteration: String,
         index: usize,
+        receipt: bool,
     },
     QueueSend {
         session: String,
@@ -111,6 +112,10 @@ impl HitMap {
 
     pub fn current(&self) -> &[Region] {
         &self.current
+    }
+
+    pub(super) fn staging(&self) -> &[Region] {
+        &self.staged
     }
 
     pub fn labels(&self) -> impl Iterator<Item = (char, &Region)> {

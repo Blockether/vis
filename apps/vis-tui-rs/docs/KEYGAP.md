@@ -40,7 +40,7 @@ are separate from the actions within the bands.
 | Key | Action | Clojure contract | Rust route |
 |---|---|---|---|
 | `C-x h` | `toggle-help` | `keymap.json:74` | `shell/runtime.rs::open_help` |
-| `C-x s n` | `new-session` | `keymap.json:80` | PARTIAL: carries launch options and the active project or group; requires a creation replay |
+| `C-x s n` | `new-session` | `keymap.json:80` | DONE: `keys-shared-new` verifies a saved group-scoped tab from the gateway in both themes |
 | `C-x s s` | `show-sessions` | `keymap.json:87` | `shell/surfaces.rs::open_browser` |
 | `C-x s r` | `rename-session` | `keymap.json:94` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s d` | `delete-session` | `keymap.json:101` | `shell/runtime.rs::command` → `session_action` |
@@ -57,16 +57,16 @@ are separate from the actions within the bands.
 | `C-x g s` | `group-settings` | `keymap.json:186` | `shell/runtime.rs::command` → scoped settings |
 | `C-x g a` | `group-archive` | `keymap.json:194` | MISSING: no matching shell action |
 | `C-x g d` | `group-delete` | `keymap.json:202` | MISSING: no matching shell action |
-| `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: reads the session route and cycles its configured models; requires a provider replay |
+| `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: proof to run after integration; `keys-shared-model` checks the default and the next configured provider model in both themes |
 | `C-x m c` | `pick-model` | `keymap.json:217` | `network.rs::Feature::Models` |
-| `C-x m r` | `pick-reasoning` | `keymap.json:224` | PARTIAL: cycles simplified levels or opens the detailed choices; requires a provider replay |
+| `C-x m r` | `pick-reasoning` | `keymap.json:224` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-model-settings` checks that the Rust chip reflects the saved simplified level in both themes; the detailed picker still needs a replay |
 | `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | PARTIAL: writes speed at session scope for Codex; requires a provider replay |
 | `C-x m l` | `cycle-verbosity` | `keymap.json:240` | PARTIAL: writes verbosity at session scope only when the model supports it; requires a provider replay |
-| `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | PARTIAL: writes the session setting only when the model supports it; requires a provider replay |
+| `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-model-settings` checks the Rust chip changes from summarized to omitted after a saved toggle in both themes |
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
 | `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
-| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords/disclosure-labels`, `label-cancel` and `label-selected` in both themes; live cards and notice frames still open |
+| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | DONE: `keys-shared-chords` and `keys-shared-queue-labels` match labels, cancel and selection. `keys-shared-activity` reads both pages through operation 35. `keys-shared-live-badges` matches the digest and recorded receipt before and after labels in both themes. |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
 | `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: guard and toggle implemented; keygap4 owns panel input and app routing |
 | `C-x b o` | `session-apps` | `keymap.json:299` | PARTIAL: keygap4 routes `session-apps`; compare the picker and its placements after integration |
@@ -75,10 +75,10 @@ are separate from the actions within the bands.
 | `C-x b l` | `toggle-agent-timeline` | `keymap.json:321` | `agent_team::update` |
 | `C-x b b` | `background-tasks` | `keymap.json:328` | `shell/surfaces.rs::open_background` |
 | `C-x b s` | `background-stop-all` | `keymap.json:336` | `shell/surfaces.rs::open_background` |
-| `C-x a a` | `pick-file` | `keymap.json:344` | MISSING: no matching shell action |
-| `C-x a i` | `focus-attachments` | `keymap.json:351` | `composer.rs::prefix_key` focuses the staged attachment list |
-| `C-x a v` | `view-images` | `keymap.json:358` | PARTIAL: opens the inspector, not the image viewer |
-| `C-x a o` | `open-newest-image` | `keymap.json:367` | PARTIAL: opens the inspector, not the newest image |
+| `C-x a a` | `pick-file` | `keymap.json:344` | DONE: `keys-shared-files/picker`, `typed-file` and `staged-file` match in both themes |
+| `C-x a i` | `focus-attachments` | `keymap.json:351` | DONE: `keys-shared-files` checks staged items, `keys-shared-saved-image` checks saved pictures, and `keys-shared-produced-file` compares the produced row and return in both themes. Both clients give the host opener the same saved PNG and produced file bytes. |
+| `C-x a v` | `view-images` | `keymap.json:358` | DONE: `keys-shared-images/text-terminal-gallery` matches the text-terminal notice. `keys-shared-native-gallery` matches open, zoom, fit and close in both themes. Kitty places the same PNG bytes at the same coordinates. |
+| `C-x a o` | `open-newest-image` | `keymap.json:367` | DONE: `keys-shared-images/after-open-newest` compares both themes and checks the local path given to the host opener. `keys-shared-saved-image` matches the saved preview in both themes and checks the PNG bytes at both openers. |
 | `C-x a p` | `play-recording` | `keymap.json:376` | `voice::recording_input` |
 | `C-x v v` | `toggle-voice-recording` | `keymap.json:385` | `main.rs` → `App::voice_action` |
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |
@@ -96,16 +96,16 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 
 | Palette ID | Reference | Rust route | Local slash route |
 |---|---|---|---|
-| `show-sessions` | `dialogs.clj:9711` | `shell/surfaces.rs::open_browser` | PARTIAL: `/show-sessions` routes locally; no matching PTY proof |
-| `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | PARTIAL: `/new-session` routes locally; no matching PTY proof |
-| `rename-session` | `dialogs.clj:9713` | PARTIAL: `keys-palette-session/palette-rename` matches the prompt; test a saved rename. | PARTIAL: `slash-rename` matches the prompt; test a saved rename. |
-| `fork-session` | `dialogs.clj:9719` | PARTIAL: `keys-palette-saved-fork` checks the saved fork and new tab; the notice is not checked. | PARTIAL: local route; test the new tab. |
-| `fork-at-turn` | `dialogs.clj:9724` | PARTIAL: `keys-palette-fork-transfer/palette-fork-at-turn` matches the picker; test a saved fork. | PARTIAL: `slash-fork-at-turn` matches the picker; test a saved fork. |
-| `session-metrics` | `dialogs.clj:9729` | MISSING: no matching shell action | MISSING: `/session-metrics` local route |
+| `show-sessions` | `dialogs.clj:9711` | DONE: `keys-palette-lifecycle/switch-session` checks the picker and session switch. | DIFFERENT: the reference counts its command text as a dirty draft; Rust clears the local alias. |
+| `new-session` | `dialogs.clj:9712` | DONE: `keys-palette-new-session-typed` checks the Starting tab, Enter while the session starts, and the answer after it binds. | DONE: `keys-palette-new-session` checks the seed in the Starting tab, the answer, and the draft kept through the bind. |
+| `rename-session` | `dialogs.clj:9713` | DONE: `keys-palette-rename` checks the saved title after the write. | DONE: `keys-palette-session/slash-rename` checks the same prompt and uses the same write. |
+| `fork-session` | `dialogs.clj:9719` | DONE: `keys-palette-saved-fork` checks the new tab. | DONE: `keys-palette-lifecycle/forked-tab` checks the saved fork. |
+| `fork-at-turn` | `dialogs.clj:9724` | DONE: `keys-palette-fork-turn-saved` checks the picker and saved fork. | DONE: `keys-palette-fork-transfer/slash-fork-at-turn` checks the same picker and uses the same write. |
+| `session-metrics` | `dialogs.clj:9729` | DONE: `keys-palette-metrics` checks saved token use and cost in both themes. | DONE: the same scenario checks `/session-metrics`. |
 | `export-session` | `dialogs.clj:9733` | DONE: `keys-palette-saved-transfer` checks the ATIF file bytes and the notice. `keys-palette-fork-transfer` checks the format picker. | Not a local alias |
-| `import-session` | `dialogs.clj:9738` | PARTIAL: `keys-palette-fork-transfer/palette-import` matches the prompt. Live import needs a fixture with an installed session runtime. | Not a local alias |
-| `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/archive-session` routes locally; no matching PTY proof |
-| `delete-session` | `dialogs.clj:9746` | PARTIAL: `keys-palette-session/palette-delete` matches the confirmation; test a saved deletion. | PARTIAL: `slash-delete` matches the confirmation; test a saved deletion. |
+| `import-session` | `dialogs.clj:9738` | DONE: `keys-palette-import` imports the ATIF, shows the notice, and opens the saved tab in the current project. | Not a local alias |
+| `archive-session` | `dialogs.clj:9742` | Uses the same write as the alias. | DONE: `keys-palette-lifecycle` checks archive and restore with their notices. |
+| `delete-session` | `dialogs.clj:9746` | DONE: `keys-palette-session/palette-delete` checks the confirmation. | DONE: `keys-palette-lifecycle/deleted-session` checks deletion and return to the first tab. `keys-palette-delete-last/empty-project-tab` checks the empty tab after the last open tab in a project is deleted. |
 | `close-tab` | `dialogs.clj:9750` | DIFFERENT by intent: reference defect `screen.clj:11041–11229` (no `run-command!` case). Rust closes the tab. | `keys-palette-close-tab` checks that the original saved tab is active after closing the fork. |
 | `group-new` | `dialogs.clj:9754` | DONE: `keys-palette-groups` opens both prompts and creates the group. | Routes through the same action. |
 | `group-rename` | `dialogs.clj:9758` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/rename-group` and the saved rename. |
@@ -113,29 +113,29 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | `group-archive` | `dialogs.clj:9766` | Uses the same write as the alias. | DONE: `keys-palette-groups` records archive and restore writes. |
 | `group-delete` | `dialogs.clj:9770` | Uses the same confirmation and write as the alias. | DONE: `keys-palette-groups` confirms the delete and shows the notice. |
 | `search-open` | `dialogs.clj:9774` | DONE: `keys-palette-conversation/palette-search` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
-| `pick-file` | `dialogs.clj:9778` | MISSING: no matching shell action | MISSING: `/pick-file` local route |
-| `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | PARTIAL: `/toggle-voice-recording` routes locally; no matching PTY proof |
-| `toggle-thinking-summary` | `dialogs.clj:9788` | MISSING: no matching shell action | MISSING: `/toggle-thinking-summary` local route |
+| `pick-file` | `dialogs.clj:9778` | DONE: `keys-palette-tools/palette-attach` | DONE: `keys-palette-tools/slash-attach` |
+| `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | DONE: `keys-palette-tools/palette-voice-choice` shows the command. OPEN: To compare capture from either route, use an isolated audio input or grant use of a microphone. |
+| `toggle-thinking-summary` | `dialogs.clj:9788` | DIFFERENT by intent: Clojure keeps the old footer after `POST thinking_summary`. `settings? false` omits this row from the catalog that it reads again. `thinking_summary_toggle_uses_the_scoped_value_not_the_settings_catalog` proves that Rust uses the scoped value. | Same local action. The slash is offered only on a model that supports it. |
 | `toggle-all-details` | `dialogs.clj:9793` | DONE: `keys-palette-conversation/palette-fold` | DONE: `keys-palette-conversation/slash-fold` |
-| `toggle-detail-labels` | `dialogs.clj:9797` | MISSING: no matching shell action | MISSING: `/toggle-detail-labels` local route |
+| `toggle-detail-labels` | `dialogs.clj:9797` | DONE: `keys-palette-fold-labels/palette-labels` and `palette-fold-selected` | DONE: `keys-palette-fold-labels/slash-labels` and `slash-labels-cancelled` |
 | `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | DONE: `keys-palette-aliases/slash-settings` |
-| `session-settings` | `dialogs.clj:9802` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/session-settings` routes locally; no matching PTY proof |
-| `group-settings` | `dialogs.clj:9806` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/group-settings` routes locally; no matching PTY proof |
-| `project-settings` | `dialogs.clj:9810` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/project-settings` routes locally; no matching PTY proof |
-| `providers` | `dialogs.clj:9814` | `shell/runtime.rs::command` → settings | PARTIAL: `/providers` routes locally; no matching PTY proof |
-| `mcp` | `dialogs.clj:9818` | `shell/runtime.rs::command` → settings with MCP focus | PARTIAL: `/mcp` routes locally; no matching PTY proof |
-| `automations` | `dialogs.clj:9819` | MISSING: no matching shell action | MISSING: `/automations` local route |
+| `session-settings` | `dialogs.clj:9802` | DONE: `keys-palette-settings/palette-session-settings` | DONE: `keys-palette-settings/slash-session-settings` |
+| `group-settings` | `dialogs.clj:9806` | DONE: `keys-palette-group-settings/palette-group-settings` and `keys-palette-settings/palette-group-no-group` | DONE: `keys-palette-group-settings/slash-group-settings` and `keys-palette-settings/slash-group-settings-no-group`. |
+| `project-settings` | `dialogs.clj:9810` | DONE: `keys-palette-settings/palette-project` | DONE: `keys-palette-settings/slash-project-settings` |
+| `providers` | `dialogs.clj:9814` | DONE: `keys-palette-settings/palette-providers` | DONE: `keys-palette-settings/slash-providers` |
+| `mcp` | `dialogs.clj:9818` | DONE: `keys-palette-settings/palette-mcp` | DONE: `keys-palette-settings/slash-mcp` |
+| `automations` | `dialogs.clj:9819` | DONE: `keys-palette-tools/palette-automations` | DONE: `keys-palette-tools/slash-automations` |
 | `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | DONE: `keys-palette-aliases/slash-help` |
-| `agent-team` | `screen.clj:1603` | PARTIAL: opens the timeline rather than the team inspector | Not a local alias |
+| `agent-team` | `screen.clj:1603` | DONE: `keys-palette-team/palette-team` and `palette-team-refreshed` | Not a local alias. |
 | `agent-parent` | `screen.clj:1609` | `agent_team/model.rs::breadcrumb` | Not a local alias |
 
 | Slash source or rule | Reference | Rust route |
 |---|---|---|
-| Session extension and built-in commands from the gateway (names vary by session). | `client.clj:653`; `screen.clj:1453–1596` | PARTIAL: Rust reads the session catalog and completes gateway names; catalog reload and local fallback are not proved. |
-| Top-level and nested local manifest commands; omit unavailable, hidden and non-leaf entries. | `screen.clj:1386–1446` | MISSING: TUI-local manifest fallback and local metadata merge. Do not copy extension names into the binary. |
-| `/workspace`, `/workspace list`; do not intercept `/workspace new`. | `screen.clj:1638–1657` | MISSING: exact-path navigator intent. |
-| Missing argument prompt, for example `/goal` and `/session-title`; pass explicit arguments to the engine. | `screen.clj:1659–1671` | MISSING: local missing-argument prompt. |
-| Extension run key dispatch | `screen.clj:543–585` | PARTIAL: `keys-extensions` runs the gateway binding and keeps the draft. The prefix hints are absent and the result notice differs in both themes. |
+| Session extension and built-in commands from the gateway (names vary by session). | `client.clj:653`; `screen.clj:1453–1596` | DONE: The gateway owns the catalog. `reload_discards_old_catalog_and_ignores_out_of_order_replies` tests a reload, a nested name, and a late reply. |
+| Top-level and nested local manifest commands; omit unavailable, hidden and non-leaf entries. | `screen.clj:1386–1446` | N/A: `client.clj` reads `slash-cache*`, but does not write to it. There are no local manifest rows to merge. |
+| `/workspace`, `/workspace list`; do not intercept `/workspace new`. | `screen.clj:1638–1657` | N/A: The empty local manifest exposes no navigator intent. Both clients sent the same workspace inputs to the gateway. |
+| Missing argument prompt, for example `/goal` and `/session-title`; pass explicit arguments to the engine. | `screen.clj:1659–1671` | N/A: The empty local manifest exposes no argument prompt. With the slash token complete, the editor forwards the text with its arguments. `commands_without_local_intent_keep_the_text_for_gateway_submission` checks the draft and submit route. |
+| Extension run key dispatch | `screen.clj:543–585` | DONE: `keys-extensions` runs the gateway binding and keeps the draft. The prefix hints and result notice match in both themes (`68dcbd932`). |
 | Slash filter, PgUp/PgDn, Enter complete and run, Tab completes. | `screen.clj:11579–11610`; `command_suggest.clj:79–89` | `composer/suggest.rs` filters the wire catalog. `composer.rs` handles page movement and completion. `state/session.rs::is_command` handles nested paths. |
 
 ## Sidebar

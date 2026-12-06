@@ -17,23 +17,14 @@ pub(super) fn session_bubbles(
     session: &SessionState,
     offset: UtcOffset,
     thinking: bool,
+    pictures: &std::collections::BTreeMap<String, Option<crate::media::saved_picture::Picture>>,
 ) -> Vec<Bubble> {
     session
         .transcript_turns()
         .iter()
         .enumerate()
         .filter(|(_, turn)| turn.status != TurnStatus::Deleted)
-        .flat_map(|(i, turn)| {
-            turn_bubbles(
-                turn,
-                &session.id,
-                &session.summary.agent_name,
-                offset,
-                thinking,
-                turn.status == TurnStatus::Running && session.cancelling(),
-                i,
-            )
-        })
+        .flat_map(|(i, turn)| turn_bubbles(turn, session, offset, thinking, pictures, i))
         .collect()
 }
 
@@ -108,11 +99,15 @@ fn date(ms: Option<u64>, offset: UtcOffset) -> Option<String> {
         .ok()
 }
 
-fn request(turn: &Turn) -> String {
+fn request(
+    turn: &Turn,
+    pictures: &std::collections::BTreeMap<String, Option<crate::media::saved_picture::Picture>>,
+) -> String {
     let mut request = turn
         .request_preview
         .clone()
         .unwrap_or_else(|| turn.request.clone());
+    let mut image_number = 0;
     for (i, item) in turn
         .attachments
         .iter()
@@ -122,6 +117,16 @@ fn request(turn: &Turn) -> String {
         let name = text(item, "filename");
         let n = i + 1;
         let media = text(item, "media_type");
+        if media.starts_with("image/")
+            && let Some(picture) = item["id"]
+                .as_str()
+                .and_then(|id| pictures.get(id))
+                .and_then(Option::as_ref)
+        {
+            image_number += 1;
+            request.push_str(&picture.fence(image_number, name));
+            continue;
+        }
         let token = if media.starts_with("image/") {
             "Image"
         } else {
@@ -143,11 +148,10 @@ fn request(turn: &Turn) -> String {
 
 fn turn_bubbles(
     turn: &Turn,
-    session: &str,
-    agent: &str,
+    session: &SessionState,
     offset: UtcOffset,
     thinking: bool,
-    cancelling: bool,
+    pictures: &std::collections::BTreeMap<String, Option<crate::media::saved_picture::Picture>>,
     index: usize,
 ) -> Vec<Bubble> {
     let id = turn
@@ -160,17 +164,19 @@ fn turn_bubbles(
     } else {
         turn.status
     };
-    let mut user = Bubble::user(format!("{id}:user"), request(turn));
+    let mut user = Bubble::user(format!("{id}:user"), request(turn, pictures));
     user.position = turn.position.filter(|n| *n > 0);
     user.time = date(turn.created_ms, offset);
     user.request_kind = turn.request_kind.clone().unwrap_or_default();
     user.council = turn.council.clone().unwrap_or_default();
     let mut assistant = Bubble::assistant(id, markdown_content(&turn.content));
-    assistant.session = turn.id.as_ref().map(|_| session.to_owned());
+    assistant.session = turn.id.as_ref().map(|_| session.id.clone());
     assistant.position = user.position;
     assistant.time =
         date(turn.wire["client_completed_at"].as_u64(), offset).or_else(|| user.time.clone());
-    assistant.agent_name = nonblank(agent).unwrap_or("Vis").to_owned();
+    assistant.agent_name = nonblank(&session.summary.agent_name)
+        .unwrap_or("Vis")
+        .to_owned();
     assistant.status = match status {
         TurnStatus::Running => "running",
         TurnStatus::Queued => "queued",
@@ -188,7 +194,7 @@ fn turn_bubbles(
         assistant.progress = Some(std::sync::Arc::new(super::status::LiveProgress::turn(
             turn,
             &assistant.agent_name,
-            cancelling,
+            turn.status == TurnStatus::Running && session.cancelling(),
         )));
     }
     if status == TurnStatus::Cancelled {

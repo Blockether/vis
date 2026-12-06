@@ -34,6 +34,26 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn produced(value: &Value) -> Self {
+        Self {
+            source: Source::Produced,
+            filename: value["filename"].as_str().unwrap_or("artifact").to_owned(),
+            media_type: value["media_type"]
+                .as_str()
+                .unwrap_or("application/octet-stream")
+                .to_owned(),
+            version_count: None,
+            value: value.clone(),
+        }
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.media_type.split(';').next().is_some_and(|mime| {
+            mime.trim()
+                .eq_ignore_ascii_case("application/vnd.vis.live+ndjson")
+        })
+    }
+
     pub fn reference(&self) -> bool {
         self.value["storage"] == "reference"
     }
@@ -134,7 +154,10 @@ pub fn inspector_rows(staged: &[Value], sent: &[Value], produced: &[Value]) -> V
     for value in produced.iter().rev() {
         let name = get_name(value, Source::Produced);
         if seen.insert(name.clone()) {
-            rows.push(row(value, Source::Produced, counts.get(&name).copied()));
+            rows.push(Row {
+                version_count: counts.get(&name).copied(),
+                ..Row::produced(value)
+            });
         }
     }
     rows

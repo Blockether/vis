@@ -323,22 +323,33 @@ fn colors() -> Vec<Item> {
         .clone()
 }
 
-pub fn sidebar_move(project: String, sessions: Vec<String>, wire: &Value) -> Request {
-    let groups = wire["groups"]
+fn move_groups(wire: &Value) -> Vec<(String, String)> {
+    wire["groups"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|group| {
-            (
-                text(group, "id").into(),
+        .filter_map(|group| {
+            Some((
+                group["id"].as_str()?.into(),
                 format!("{}  ({})", text(group, "name"), num(group, "session_count")),
-            )
+            ))
         })
-        .collect();
+        .collect()
+}
+
+pub fn sidebar_move(project: String, sessions: Vec<String>, wire: &Value) -> Request {
     sidebar_action(Dialog::Move {
         project,
         sessions,
-        groups,
+        groups: move_groups(wire),
+    })
+}
+
+pub fn move_session(project: String, session: String, wire: &Value) -> Request {
+    action(Dialog::Move {
+        project,
+        sessions: vec![session],
+        groups: move_groups(wire),
     })
 }
 

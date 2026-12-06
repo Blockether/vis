@@ -30,7 +30,7 @@ impl Runtime {
             &self.agents,
             parent.as_deref(),
             true,
-            false,
+            app.active_session().is_some_and(|s| s.team.stale),
             self.dialogs.area.width,
             self.navigator.now_ms,
         );
@@ -58,6 +58,7 @@ impl Runtime {
             PickerOptions {
                 filter: true,
                 content_height: true,
+                require_value: true,
                 ..PickerOptions::default()
             },
         );

@@ -746,14 +746,15 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         [Effect::ReadActivity {
             id: id.into(),
             after: 1,
-            revision: Some(4)
+            revision: Some(4),
+            query: None,
         }]
     );
     assert!(update(&mut state, activate(next_target.clone())).is_empty());
-    state.fail_activity_page(id, 1, Some(4));
+    state.fail_activity_page(id, 1, Some(4), None);
     assert_eq!(update(&mut state, activate(next_target)).len(), 1);
-    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1])));
-    assert!(state.apply_activity_page(&next));
+    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1]), None));
+    assert!(state.apply_activity_page(&next, None));
     update(&mut state, replace(bubble.clone()));
     assert_eq!(
         state.messages()[0].iterations[0]["forms"][0]["activity"],
@@ -783,7 +784,7 @@ fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
         state.messages()[0].iterations[0]["forms"][0]["activity"],
         newer
     );
-    assert!(!state.apply_activity_page(&next));
+    assert!(!state.apply_activity_page(&next, None));
 }
 
 #[test]
@@ -865,4 +866,18 @@ fn image_fences_paint_file_cards_in_text_terminals() {
     assert!(rows[1].text().ends_with("Open  │"));
     assert!(matches!(&rows[1].hits[..], [(_, _, Target::Path(name))] if name == "/tmp/sample.png"));
     assert!(!rows.iter().any(|row| row.text().contains("/tmp/")));
+}
+
+#[test]
+fn text_picture_card_does_not_expand_user_padding() {
+    let source = "Keep this picture and make a note\n\n````vis-image\n[Image #1: saved.png]\n/tmp/saved.png\nimage/png\n3x2\n72B\n````";
+    let bubble = Bubble::user("user", source);
+    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    let top = rows.iter().find(|row| row.text().contains('┌')).unwrap();
+    assert!(matches!(top.fill, Some((2, 60, _))));
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(38));
+
+    let bubble = Bubble::user("user", source.replace(" and make a note", ""));
+    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(31));
 }

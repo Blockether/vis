@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 
 use crate::{
     dialogs::{self, DialogResult, DialogsMsg, Key},
+    media::gallery,
     navigator::{
         self,
         browser::{self, BrowserMsg},
@@ -175,6 +176,8 @@ impl Runtime {
                     .push(Feature::Settings(effect, self.settings.session.clone())),
             }
         }
+        self.dialogs
+            .set_title(settings::dialog::SETTINGS_ID, self.settings.title());
         input
     }
 
@@ -182,7 +185,7 @@ impl Runtime {
         self.navigator.now_ms = now as i64;
         let session = app.active_session();
         self.navigator.active_session = session.map(|s| s.id.clone());
-        self.navigator.active_project = session.and_then(|s| s.project_id.clone());
+        self.navigator.active_project = app.active_project_id().map(str::to_owned);
         if let Some((project, session)) = self.navigator.active_project.as_ref().zip(session) {
             self.sidebar_project_tabs
                 .insert(project.clone(), session.id.clone());
@@ -208,28 +211,59 @@ impl Runtime {
         root: Option<String>,
         project: Option<String>,
         group: Option<String>,
+        local_tab: Option<String>,
     ) -> Feature {
-        Feature::CreateScopedSession(navigator::session::Create {
-            launch: self.launch.clone(),
-            root: root.filter(|s| !s.is_empty()),
-            project: project.filter(|s| !s.is_empty()),
-            group: group.filter(|s| !s.is_empty()),
-        })
+        Feature::CreateScopedSession(
+            navigator::session::Create {
+                launch: self.launch.clone(),
+                root: root.filter(|s| !s.is_empty()),
+                project: project.filter(|s| !s.is_empty()),
+                group: group.filter(|s| !s.is_empty()),
+            },
+            local_tab,
+        )
     }
 
-    pub(super) fn new_session_here(&self, session: Option<&SessionState>) -> Input {
-        let project = session.and_then(|s| s.project_id.clone());
-        let root = self.navigator.projects.iter().find_map(|p| {
-            (p["id"].as_str() == project.as_deref())
-                .then(|| p["workspace_root"].as_str().map(str::to_owned))
-                .flatten()
-        });
+    pub fn new_session_here(&mut self, app: &App, seed: Option<String>, now_ms: u64) -> Input {
+        let Some(key) = app.build_key() else {
+            self.navigator_warning("Too many open tabs");
+            return Input {
+                repaint: true,
+                ..Input::default()
+            };
+        };
+        let session = app.active_session();
+        let project = app.active_project_id().map(str::to_owned);
+        let root = project
+            .as_deref()
+            .and_then(|project| {
+                self.navigator.projects.iter().find_map(|p| {
+                    (p["id"].as_str() == Some(project))
+                        .then(|| p["workspace_root"].as_str().map(str::to_owned))
+                        .flatten()
+                })
+            })
+            .or_else(|| session.and_then(|s| s.workspace_root.clone()))
+            .or_else(|| app.local_tab()?.workspace_root.clone());
+        let mut messages = vec![Message::StartLocal {
+            key: key.clone(),
+            project_id: project.clone(),
+            workspace_root: root.clone(),
+        }];
+        if let Some(seed) = seed {
+            messages.push(Message::Session {
+                id: key.clone(),
+                action: self.prompt.bare_command(seed, now_ms),
+            });
+        }
         Input {
             requests: vec![self.scoped_create(
                 root,
                 project,
                 session.and_then(|s| s.group_id.clone()),
+                Some(key),
             )],
+            messages,
             repaint: true,
             ..Input::default()
         }
@@ -412,7 +446,7 @@ impl Runtime {
                     self.navigator.opening = None;
                     input
                         .requests
-                        .push(self.scoped_create(Some(root), Some(project), group));
+                        .push(self.scoped_create(Some(root), Some(project), group, None));
                 }
                 Help { open: true } => self.open_sidebar_modal(modal::help()),
                 _ => {}
@@ -535,6 +569,15 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::fold_labels::SEARCH_ACTIVITY {
+            return self.finish_activity_search(result);
+        }
+        if id == super::attachment_keys::ID {
+            return self.finish_file_picker(result);
+        }
+        if super::automations::owns(id) {
+            return self.finish_automation(id, result);
+        }
         if let Some(sid) = id.strip_prefix(super::team_keys::PREFIX) {
             return self.finish_team_key(sid, result);
         }
@@ -631,7 +674,16 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply, now: u64) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::LocalNotice(message) => Input {
+                messages: vec![message],
+                repaint: true,
+                ..Input::default()
+            },
+            FeatureReply::FleetAppAction { id, kind, outcome } => {
+                self.global_action_reply(id, kind, outcome)
+            }
             FeatureReply::Palette(reply) => self.palette_reply(app, reply, now),
+            FeatureReply::Automations(reply) => self.automation_reply(reply),
             FeatureReply::Keybinding { sid, label, result } => {
                 use crate::agent_team::notifications::{Level, Notice};
                 let (text, level) = match result {
@@ -664,7 +716,7 @@ impl Runtime {
                         id: format!("binding:{sid}:{now}"),
                         text,
                         level,
-                        ttl_ms: Some(3000),
+                        ttl_ms: Some(level.ttl()),
                         ..Notice::default()
                     },
                     now as i64,
@@ -673,34 +725,6 @@ impl Runtime {
                     repaint: true,
                     ..Input::default()
                 }
-            }
-            FeatureReply::AttachmentPicker(sid, picker) => {
-                if app
-                    .active_session()
-                    .is_some_and(|session| session.id == sid)
-                {
-                    self.attachment_picker_reply(picker)
-                } else {
-                    Input::default()
-                }
-            }
-            FeatureReply::StagedAttachments(sid, admission) => {
-                if app
-                    .active_session()
-                    .is_some_and(|session| session.id == sid)
-                {
-                    self.attachment_admission(admission)
-                } else {
-                    Input::default()
-                }
-            }
-            FeatureReply::LocalNotice(message) => Input {
-                messages: vec![message],
-                repaint: true,
-                ..Input::default()
-            },
-            FeatureReply::FleetAppAction { id, kind, outcome } => {
-                self.global_action_reply(id, kind, outcome)
             }
             FeatureReply::BrowserCatalog(Ok(value)) => self.browser_input(BrowserMsg::Catalog {
                 projects: value["projects"].as_array().cloned().unwrap_or_default(),
@@ -779,21 +803,11 @@ impl Runtime {
                 if !self.dialogs.is_active()
                     && app.active_session().is_some_and(|s| s.id == session)
                 {
-                    let groups = result
-                        .as_ref()
-                        .ok()
-                        .and_then(|row| row["groups"].as_array())
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|row| {
-                            Some((row["id"].as_str()?.into(), row["name"].as_str()?.into()))
-                        })
-                        .collect();
-                    self.open_navigator_modal(modal::action(navigator::menu::Dialog::Move {
+                    self.open_palette_modal(modal::move_session(
                         project,
-                        sessions: vec![session],
-                        groups,
-                    }));
+                        session,
+                        &result.unwrap_or_default(),
+                    ));
                 }
                 Input {
                     repaint: true,
@@ -885,6 +899,35 @@ impl Runtime {
                     ..Input::default()
                 }
             }
+            FeatureReply::RecordedView(sid, pane) => {
+                if let Some(mut pane) = pane {
+                    let state = self.live.entry(sid).or_default();
+                    pane.viewer = true;
+                    pane.reopened = false;
+                    state.panes.retain(|old| old.id() != pane.id());
+                    state.panes.push(*pane);
+                } else {
+                    return self.command_notice(
+                        "Live view record unavailable. Click to retry.".into(),
+                        crate::agent_team::notifications::Level::Warn,
+                    );
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::SavedPicture { sid, id, picture } => Input {
+                repaint: self
+                    .transcript
+                    .get_mut(&sid)
+                    .is_some_and(|state| state.save_picture(id, picture)),
+                ..Input::default()
+            },
+            FeatureReply::FilePicker { sid, result } => self.show_file_picker(app, &sid, result),
+            FeatureReply::FilesAttached { sid, result } => {
+                self.files_attached(app, &sid, result, now)
+            }
             FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
             FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
             FeatureReply::Models(sid, entries) => {
@@ -897,7 +940,11 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::Created(Err(vis_tui_wire::Error::NoProvider)) => {
+            FeatureReply::Created(Err(vis_tui_wire::Error::NoProvider), local_tab) => {
+                let mut input = Input::default();
+                if let Some(key) = local_tab {
+                    input.messages.push(Message::FailLocal(key));
+                }
                 let chord = self
                     .prompt
                     .editor
@@ -908,9 +955,9 @@ impl Runtime {
                     .startup
                     .missing(app.active_session().map(|s| s.id.clone()), &chord)
                 {
-                    return self.open_settings(msg);
+                    input.merge(self.open_settings(msg));
                 }
-                Input::default()
+                input
             }
             FeatureReply::SidebarProject {
                 project,
@@ -925,7 +972,7 @@ impl Runtime {
                         ..Input::default()
                     },
                     Ok(None) => Input {
-                        requests: vec![self.scoped_create(Some(root), Some(project), None)],
+                        requests: vec![self.scoped_create(Some(root), Some(project), None, None)],
                         repaint: true,
                         ..Input::default()
                     },
@@ -938,7 +985,42 @@ impl Runtime {
                     }
                 }
             }
-            FeatureReply::Created(Ok(value)) => {
+            FeatureReply::Created(Ok(mut value), Some(key)) => {
+                // The create reply contains a resume cursor for this new, empty session.
+                value["turn_count"] = serde_json::json!(0);
+                value["live"] = serde_json::json!(false);
+                value["status"] = serde_json::json!("idle");
+                value["workspace"] = value["resume"]["workspace"].clone();
+                value["agent_name"] = serde_json::json!(
+                    value["workspace"]["agent_name"]
+                        .as_str()
+                        .unwrap_or_default()
+                );
+                let session: vis_tui_wire::model::Session =
+                    match serde_json::from_value(value.clone()) {
+                        Ok(session) => session,
+                        Err(_) => {
+                            return self.feature_reply(
+                                app,
+                                FeatureReply::Created(Err(vis_tui_wire::Error::Decode), Some(key)),
+                                now,
+                            );
+                        }
+                    };
+                self.startup.bound();
+                Input {
+                    messages: vec![Message::BindLocal {
+                        key,
+                        session,
+                        cursor: value["resume"]["cursor"].as_i64().unwrap_or_default(),
+                        data: value,
+                        now_ms: now,
+                    }],
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::Created(Ok(value), None) => {
                 self.startup.bound();
                 Input {
                     open: value["id"]
@@ -955,22 +1037,32 @@ impl Runtime {
                 id,
                 after,
                 revision,
+                query,
                 page,
             } => {
-                let repaint = self
-                    .transcript
-                    .get_mut(&sid)
-                    .is_some_and(|state| match page {
-                        Ok(page) => state.apply_activity_page(&page),
-                        Err(_) => {
-                            state.fail_activity_page(&id, after, revision);
-                            false
+                let mut input = Input::default();
+                if let Some(state) = self.transcript.get_mut(&sid) {
+                    match page {
+                        Ok(page) => {
+                            if let Some(next) = state.continue_activity_walk(&id, &page) {
+                                Self::transcript_effect(&mut input, &sid, next);
+                            } else {
+                                input.repaint = state.apply_activity_page(&page, query.as_deref())
+                                    || state.fail_activity_page(
+                                        &id,
+                                        after,
+                                        revision,
+                                        query.as_deref(),
+                                    );
+                            }
                         }
-                    });
-                Input {
-                    repaint,
-                    ..Input::default()
+                        Err(_) => {
+                            input.repaint =
+                                state.fail_activity_page(&id, after, revision, query.as_deref())
+                        }
+                    }
                 }
+                input
             }
             FeatureReply::LiveRepair {
                 sid,
@@ -1131,12 +1223,13 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::Created(Err(error)) => {
+            FeatureReply::Created(Err(error), local_tab) => {
                 self.settings_editor(settings::Editor::Message {
                     title: "Cannot start session".into(),
                     body: error.to_string(),
                 });
                 Input {
+                    messages: local_tab.into_iter().map(Message::FailLocal).collect(),
                     repaint: true,
                     ..Input::default()
                 }
@@ -1170,6 +1263,10 @@ impl Runtime {
     }
 
     pub fn resize_surfaces(&mut self, area: Rect) {
+        if let Some(top) = self.dialogs.top_mut().filter(|top| top.id == gallery::ID) {
+            top.host.content_width = Some(usize::from(area.width.saturating_sub(10).max(20)));
+            top.host.content_height = Some(usize::from(area.height.saturating_sub(8).max(6)));
+        }
         let columns = self.sidebar_columns(area);
         if let Some(top) = self.dialogs.top_mut() {
             if top.host.region.is_some() {

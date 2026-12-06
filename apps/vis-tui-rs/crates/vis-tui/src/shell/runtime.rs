@@ -20,7 +20,10 @@ use crate::{
     },
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
-    media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
+    media::{
+        self, MediaMsg, MediaState,
+        artifact_inspector::{InspectorAction, InspectorMsg, Source},
+    },
     navigator::{
         NavigatorState,
         browser::BrowserState,
@@ -44,9 +47,8 @@ pub struct Runtime {
     pub launch: crate::cli::Launch,
     pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
-    pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
-    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
     pub(super) navigator_tick_ms: Option<u64>,
+    pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
     pub startup: startup::Phase,
@@ -76,8 +78,14 @@ pub struct Runtime {
     inspector_session: Option<String>,
     pub cell_size: crate::media::terminal_image::Pixels,
     pub native_images: bool,
+    pub gallery: Option<media::gallery::Gallery>,
+    pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
+    pub(super) file_picker_pending: Option<String>,
     pub show_details: bool,
-    pub detail_labels: Vec<(char, super::hit::Region)>,
+    pub(super) automation: super::automations::State,
+    pub(super) now_ms: u64,
+    pub(super) fold_labels: Option<Vec<(char, super::hit::Disclosure, Action)>>,
+    pub(super) activity_search: Option<(String, String)>,
     pub zen: bool,
 }
 
@@ -87,7 +95,7 @@ pub struct Input {
     pub requests: Vec<Feature>,
     pub open: Option<String>,
     pub copy: Option<String>,
-    pub command: Option<String>,
+    pub command: Option<(String, bool)>,
     pub sidebar_command: Option<SidebarCommand>,
     pub repaint: bool,
 }
@@ -123,15 +131,61 @@ fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
 }
 
 impl Runtime {
+    pub(super) fn command_notice(
+        &mut self,
+        text: String,
+        level: crate::agent_team::notifications::Level,
+    ) -> Input {
+        let now = self.now_ms;
+        self.team.notifications.push(
+            crate::agent_team::notifications::Notice {
+                id: format!("command:{now}"),
+                text,
+                level,
+                ttl_ms: Some(level.ttl()),
+                ..crate::agent_team::notifications::Notice::default()
+            },
+            now as i64,
+        );
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
+    pub(super) fn info_notice(&mut self, text: &str, ttl: i64) {
+        self.keyboard_notice(text, ttl, self.navigator.active_session.clone());
+    }
+
+    pub(super) fn global_info_notice(&mut self, text: &str, ttl: i64) {
+        self.keyboard_notice(text, ttl, None);
+    }
+
+    fn keyboard_notice(&mut self, text: &str, ttl: i64, session_id: Option<String>) {
+        use crate::agent_team::notifications::{Level, Notice};
+        self.team.notifications.push(
+            Notice {
+                id: format!("keyboard:{text}"),
+                text: text.into(),
+                session_id,
+                level: Level::Info,
+                ttl_ms: Some(ttl),
+                ..Notice::default()
+            },
+            self.now_ms as i64,
+        );
+    }
+
     pub fn set_launch(&mut self, launch: crate::cli::Launch) {
         self.launch = launch;
     }
 
-    pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
+    pub fn sync(&mut self, app: &App, now: u64) -> Input {
         self.navigator.now_ms = now as i64;
+        self.now_ms = now;
         self.prompt.sync(app);
         self.sync_navigator(app, now);
-        let mut messages = Vec::new();
+        let mut input = Input::default();
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
                 model::wire_rows(&session.team.agents, &session.team.clocks);
@@ -158,12 +212,7 @@ impl Runtime {
             let state = self.transcript.entry(session.id.clone()).or_default();
             transcript::update(state, TranscriptMsg::Clock(now));
             for effect in state.sync(session) {
-                if matches!(effect, TranscriptEffect::ReadBefore { .. }) {
-                    messages.push(Message::Session {
-                        id: session.id.clone(),
-                        action: SessionMsg::ReadOlder,
-                    });
-                }
+                Self::transcript_effect(&mut input, &session.id, effect);
             }
         } else {
             self.agents.clear();
@@ -171,20 +220,22 @@ impl Runtime {
             self.background = Background::default();
         }
         self.sync_layers(app, now);
+        input.messages.extend(self.sync_global_app(app, now));
         // The reference leaves a completed alias visible behind a modal dialog.
         // Help is a screen toggle, so it clears the alias as soon as it opens.
         if self.dialogs.top().is_none_or(|modal| modal.id == "help")
             && !self.palette.waiting()
+            && !self.automation.waiting()
+            && self.file_picker_pending != self.local_command_session
             && let Some(id) = self.local_command_session.take()
         {
             self.prompt.clear_local_command(&id);
-            messages.push(Message::Session {
+            input.messages.push(Message::Session {
                 id,
                 action: SessionMsg::ClearDraft,
             });
         }
-        messages.extend(self.sync_global_app(app, now));
-        messages
+        input
     }
 
     pub fn chords(&self) -> Chords {
@@ -225,12 +276,13 @@ impl Runtime {
         &mut self,
         sid: Option<&str>,
         action: crate::composer::keymap::Action,
+        from_key: bool,
         now: u64,
     ) -> Input {
         use crate::composer::keymap::Action;
         let mut input = Input::default();
         match action {
-            Action::Verb(verb) => input.command = Some(verb),
+            Action::Verb(verb) => input.command = Some((verb, from_key)),
             Action::Command(text) => {
                 if let Some(sid) = sid {
                     input.messages.push(Message::Session {
@@ -270,8 +322,9 @@ impl Runtime {
         let picker = super::palette::build(
             self.prompt.editor.keymap(),
             session.is_some_and(|s| !s.turns.is_empty()),
-            session.is_some(),
+            session.is_some_and(|s| s.subagents_enabled),
             session.is_some_and(|s| model::breadcrumb(&s.id, &self.agents).is_some()),
+            session.is_some_and(crate::state::SessionState::thinking_summary_available),
         );
         dialogs::update(
             &mut self.dialogs,
@@ -353,19 +406,20 @@ impl Runtime {
                         id,
                         result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
-                        input.command = item.id.as_str().map(str::to_owned);
+                        input.command = item.id.as_str().map(|verb| (verb.to_owned(), false));
                     }
                     dialogs::Effect::QueryChanged { id, query }
-                        if id == super::attachments::PICKER =>
+                        if id == super::attachment_keys::ID =>
                     {
-                        input.merge(self.attachment_query(query));
-                    }
-                    dialogs::Effect::Finished { id, result }
-                        if id == super::attachments::PICKER =>
-                    {
-                        input.merge(self.attachment_selection(result));
+                        self.attachment_query(query);
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == media::gallery::ID => {
+                        input.merge(self.gallery_key(key));
+                    }
+                    dialogs::Effect::Finished { id, .. } if id == media::gallery::ID => {
+                        self.gallery = None;
+                    }
                     dialogs::Effect::CustomKey { id, key } if id == "media" => {
                         input.merge(self.media_key(key))
                     }
@@ -376,6 +430,7 @@ impl Runtime {
                         self.task_log = None;
                     }
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
+                        self.inspector_session = None;
                         media::update(&mut self.media, MediaMsg::Close);
                     }
                     dialogs::Effect::CustomKey { id, key } => {
@@ -448,11 +503,11 @@ impl Runtime {
         let Some(session) = app.active_session() else {
             return;
         };
-        let sent = session
-            .turns
-            .iter()
-            .flat_map(|t| t.attachments.iter().cloned())
-            .collect();
+        let sent = super::attachment_keys::session_pictures(
+            session,
+            self.transcript.get(&session.id),
+            true,
+        );
         self.inspector_session = Some(session.id.clone());
         let (produced, error) = match artifacts {
             Ok(rows) => (rows, None),
@@ -489,6 +544,7 @@ impl Runtime {
             Key::PageDown => InspectorMsg::PageDown,
             Key::Home => InspectorMsg::Home,
             Key::End => InspectorMsg::End,
+            Key::Delete | Key::Backspace => InspectorMsg::Remove,
             key @ (Key::Enter
             | Key::Char {
                 ch: 'o',
@@ -556,12 +612,42 @@ impl Runtime {
                 &mut self.dialogs,
                 DialogsMsg::Close(dialogs::DialogResult::Closed),
             );
-            if let media::Effect::Inspector(media::artifact_inspector::InspectorAction::Open(row)) =
-                effect
-                && row.source == media::artifact_inspector::Source::Produced
-                && let Some(sid) = self.inspector_session.take()
-            {
-                input.requests.push(Feature::OpenArtifact { sid, row });
+            let media::Effect::Inspector(action) = effect else {
+                continue;
+            };
+            let sid = self.inspector_session.take();
+            match action {
+                InspectorAction::Remove(row) => {
+                    if let Some(id) = row.value["id"].as_str() {
+                        input
+                            .messages
+                            .extend(self.prompt.remove(id.into(), self.now_ms).messages);
+                    }
+                    if let Some(sid) = sid {
+                        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+                        input.requests.push(Feature::InspectArtifacts {
+                            sid,
+                            request_id: self.artifact_request_id,
+                        });
+                    }
+                }
+                InspectorAction::Open(row) if row.source == Source::Produced => {
+                    if let Some(sid) = sid {
+                        input.requests.push(Feature::OpenArtifact { sid, row });
+                    }
+                }
+                InspectorAction::Open(row) if row.source == Source::Staged => {
+                    input.requests.push(Feature::OpenMedia {
+                        node: serde_json::json!({"data": row.value["base64"], "media_type": row.media_type}),
+                        before: false,
+                    });
+                }
+                InspectorAction::View(row) | InspectorAction::Open(row) => {
+                    input
+                        .requests
+                        .extend(super::attachment_keys::picture_request(&row.value));
+                }
+                InspectorAction::Close => {}
             }
         }
         input
@@ -576,41 +662,47 @@ impl Runtime {
             ..Input::default()
         };
         for effect in transcript::update(state, msg) {
-            match effect {
-                TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
-                    id: sid.into(),
-                    action: SessionMsg::ReadOlder,
-                }),
-                TranscriptEffect::Copy(text) => input.copy = Some(text),
-                TranscriptEffect::ExportActivity { id, revision } => {
-                    input.requests.push(Feature::ExportActivity {
-                        sid: sid.into(),
-                        id,
-                        revision,
-                    })
-                }
-                TranscriptEffect::ReadActivity {
-                    id,
-                    after,
-                    revision,
-                } => input.requests.push(Feature::Activity {
-                    sid: sid.into(),
-                    id,
-                    after,
-                    revision,
-                }),
-                TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
-                    input.requests.push(Feature::OpenTarget(url))
-                }
-                TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
-                    vis_tui_wire::navigator::Mutation::ForkSession {
-                        id: session,
-                        through: Some(turn),
-                    },
-                )),
-            }
+            Self::transcript_effect(&mut input, sid, effect);
         }
         input
+    }
+
+    pub(super) fn transcript_effect(input: &mut Input, sid: &str, effect: TranscriptEffect) {
+        match effect {
+            TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
+                id: sid.into(),
+                action: SessionMsg::ReadOlder,
+            }),
+            TranscriptEffect::Copy(text) => input.copy = Some(text),
+            TranscriptEffect::ExportActivity { id, revision } => {
+                input.requests.push(Feature::ExportActivity {
+                    sid: sid.into(),
+                    id,
+                    revision,
+                })
+            }
+            TranscriptEffect::ReadActivity {
+                id,
+                after,
+                revision,
+                query,
+            } => input.requests.push(Feature::Activity {
+                sid: sid.into(),
+                id,
+                after,
+                revision,
+                query,
+            }),
+            TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
+                input.requests.push(Feature::OpenTarget(url))
+            }
+            TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
+                vis_tui_wire::navigator::Mutation::ForkSession {
+                    id: session,
+                    through: Some(turn),
+                },
+            )),
+        }
     }
 
     pub fn find_input(&mut self, sid: &str, event: &Event) -> Option<Input> {
@@ -764,7 +856,13 @@ impl Runtime {
         self.apply_transcript(sid, msg)
     }
 
-    pub fn command(&mut self, app: &App, host: &mut super::ShellState, verb: &str) -> Input {
+    pub fn command(
+        &mut self,
+        app: &App,
+        host: &mut super::ShellState,
+        verb: &str,
+        from_key: bool,
+    ) -> Input {
         if let Some(input) = self.palette_action(app, verb) {
             return input;
         }
@@ -791,8 +889,18 @@ impl Runtime {
                 self.open_palette(app);
                 None
             }
+            "queue-send-all-now" => {
+                if let Some(id) = sid {
+                    input.messages.push(Message::Session {
+                        id: id.into(),
+                        action: SessionMsg::Queue(crate::state::QueueMsg::SendNow),
+                    });
+                }
+                None
+            }
             "show-sessions" => return self.open_browser(app),
             "session-apps" => return self.pick_global_app(app, self.global_app.now_ms),
+            "automations" => return self.open_automations(),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
                 let msg = if self.navigator.open {
@@ -824,13 +932,24 @@ impl Runtime {
                     _ => None,
                 };
                 if scoped.is_none() && verb.ends_with("-settings") && verb != "open-settings" {
-                    return Input::default();
+                    let scope = verb.trim_end_matches("-settings");
+                    return self.command_notice(
+                        format!("This session has no {scope}"),
+                        crate::agent_team::notifications::Level::Warn,
+                    );
                 }
                 return self.open_settings(SettingsMsg::Open {
                     target: scoped.map_or_else(Target::default, |(id, scope)| Target {
                         id: id.into(),
                         scope: scope.into(),
-                        label: String::new(),
+                        label: if scope == "session" {
+                            app.opened
+                                .as_ref()
+                                .and_then(|row| row.title.clone())
+                                .unwrap_or_default()
+                        } else {
+                            id.into()
+                        },
                     }),
                     session: sid.map(str::to_owned),
                     focus: match verb {
@@ -844,7 +963,7 @@ impl Runtime {
                 input.messages.push(Message::ClosedSession);
                 None
             }
-            "new-session" => return self.new_session_here(session),
+            "new-session" => return self.new_session_here(app, None, self.navigator.now_ms as u64),
             "delete-session" | "archive-session" | "session-group" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
             }
@@ -872,8 +991,9 @@ impl Runtime {
                 }
                 None
             }
-            "pick-file" => return self.pick_attachments(app),
-            "focus-attachments" | "view-images" | "open-newest-image" => return self.inspect(app),
+            "pick-file" => return self.pick_files(session),
+            "focus-attachments" => return self.inspect(app),
+            "view-images" | "open-newest-image" => return self.image_key(session, verb),
             "toggle-zen-mode" => {
                 self.zen = !self.zen;
                 None
@@ -884,7 +1004,23 @@ impl Runtime {
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
             "toggle-detail-labels" => {
-                self.toggle_detail_labels(&host.frame.hits);
+                if !from_key {
+                    self.fold_labels = Some(super::fold_labels::freeze(&host.frame.hits));
+                } else if self.fold_labels.take().is_none() {
+                    let labels = super::fold_labels::freeze(&host.frame.hits);
+                    if labels.is_empty() {
+                        self.global_info_notice(
+                            "No collapsible elements on screen to label.",
+                            2000,
+                        );
+                    } else {
+                        self.fold_labels = Some(labels);
+                        self.global_info_notice(
+                            "Jump to fold: press a highlighted letter · Esc / C-g to cancel",
+                            4000,
+                        );
+                    }
+                }
                 None
             }
             "toggle-all-details" => {
@@ -957,13 +1093,32 @@ impl Runtime {
                 }
             }
             Action::InspectAttachment(_) => return self.inspect(app),
-            Action::Model => input.command = Some("pick-model".into()),
-            Action::Reasoning => input.command = Some("pick-reasoning".into()),
-            Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),
+            Action::Model => input.command = Some(("pick-model".into(), false)),
+            Action::Reasoning => input.command = Some(("pick-reasoning".into(), false)),
+            Action::ThinkingSummary => {
+                input.command = Some(("toggle-thinking-summary".into(), false))
+            }
             Action::SwitchSession(id) => input.open = Some(id),
             Action::CopyId(id) => input.copy = super::header::marked_session_id(&id),
             Action::RemoveAttachment(id) => {
                 input.messages.extend(self.prompt.remove(id, now).messages)
+            }
+            Action::Transcript(
+                transcript::Target::Artifact(value)
+                | transcript::Target::LiveArtifact { value, .. },
+            ) => {
+                if let Some(sid) = sid {
+                    let row = crate::media::artifact_inspector::Row::produced(&value);
+                    input.requests.push(Feature::OpenArtifact {
+                        sid: sid.into(),
+                        row,
+                    });
+                }
+            }
+            Action::Transcript(transcript::Target::ActivitySearch(id)) => {
+                if let Some(sid) = sid {
+                    return self.prompt_activity_search(sid, id);
+                }
             }
             Action::Transcript(target) => {
                 if let Some(sid) = sid {

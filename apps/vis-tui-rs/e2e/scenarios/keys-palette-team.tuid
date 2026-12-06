@@ -1,0 +1,17 @@
+# Inspect the active session team and refresh its current snapshot.
+wait-text "Scratch pad" 120000
+wait-idle 650
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Agent team"
+wait-text "Inspect tasks, budgets and subagents" 15000
+wait-idle 500
+keys Enter
+wait-text "No subagents yet. Delegate a task to create one." 15000
+wait-idle 650
+snap palette-team
+keys Enter
+wait-text "No subagents yet. Delegate a task to create one." 15000
+wait-idle 650
+snap palette-team-refreshed
+keys Esc

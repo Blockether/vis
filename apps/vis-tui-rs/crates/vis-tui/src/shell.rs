@@ -1,18 +1,20 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
-pub(crate) mod attachments;
+pub(crate) mod attachment_keys;
+pub(crate) mod automations;
 pub mod compose;
+mod fold_labels;
 pub mod footer;
 mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;
-pub mod labels;
 pub(crate) mod layers;
 pub mod layout;
 pub mod model_keys;
 pub mod paint;
 mod palette;
+pub(crate) use fold_labels::register_transcript_hit;
 pub(crate) mod palette_action;
 pub mod paths;
 mod prefix;
