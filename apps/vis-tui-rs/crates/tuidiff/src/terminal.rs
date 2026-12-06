@@ -388,15 +388,19 @@ fn key_bytes(key: &str, application: bool) -> Result<Vec<u8>> {
         };
     }
     // Shift+Meta arrows use the xterm modifier parameter (1 + Shift + Meta).
-    if let Some(direction) = key.strip_prefix("M-S-") {
+    if let Some((direction, modifier)) = key
+        .strip_prefix("M-S-")
+        .map(|key| (key, 4))
+        .or_else(|| key.strip_prefix("S-").map(|key| (key, 2)))
+    {
         let last = match direction {
             "Up" => 'A',
             "Down" => 'B',
             "Right" => 'C',
             "Left" => 'D',
-            _ => bail!("invalid Shift+Meta arrow {key}"),
+            _ => bail!("invalid modified arrow {key}"),
         };
-        return Ok(format!("\x1b[1;4{last}").into_bytes());
+        return Ok(format!("\x1b[1;{modifier}{last}").into_bytes());
     }
     if let Some(meta) = key.strip_prefix("M-") {
         let mut out = vec![27];
