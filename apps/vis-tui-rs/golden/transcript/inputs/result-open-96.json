@@ -1,0 +1,84 @@
+{
+  "id": "result-open",
+  "iterations": [
+    {
+      "forms": [
+        {
+          "activity":
+          {
+            "counts":
+            {
+              "cancelled": 0,
+              "failed": 0,
+              "running": 0,
+              "succeeded": 1
+            },
+            "rows": [
+              {
+                "argument_key": "3509189c018d140fd26cbfff5ff0ea04f81b5c0f3f3bc4b57c70ce67fc917e75",
+                "duration_ms": 1200,
+                "evidence": [
+                  {
+                    "kind": "arguments",
+                    "text": "[\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\"]"
+                  }],
+                "handle_id": "job-1",
+                "id": "shell-line-count",
+                "operation": "bash",
+                "presentation":
+                {
+                  "content": [
+                    {
+                      "command": ["wc -l src/com/blockether/vis/internal/activity/*.clj"],
+                      "exit": 0,
+                      "lines": [
+                        {
+                          "stream": "stdout",
+                          "text": "     241 src/com/blockether/vis/internal/activity/block.clj"
+                        },
+                        {
+                          "stream": "stdout",
+                          "text": "     514 src/com/blockether/vis/internal/activity/core.clj"
+                        },
+                        {
+                          "stream": "stdout",
+                          "text": "     911 src/com/blockether/vis/internal/activity/event.clj"
+                        },
+                        {
+                          "stream": "stdout",
+                          "text": "     879 src/com/blockether/vis/internal/activity/presenter.clj"
+                        },
+                        {
+                          "stream": "stdout",
+                          "text": "    2545 total"
+                        }],
+                      "type": "terminal"
+                    }],
+                  "headline": "wc -l src/com/blockether/vis/internal/activity/*.clj",
+                  "summary": "",
+                  "verdict": "passed"
+                },
+                "presenter": "bash",
+                "resources": [
+                  {
+                    "id": "job-1",
+                    "type": "bash-handle"
+                  }],
+                "result_summary": "{\"command\":\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"     241 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/block.clj\\n     514 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/core.clj\\n     911 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/event.clj\\n     879 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/presenter.clj\\n    2545 total\\n\",\"exit\":0}",
+                "sequence": 1,
+                "signal": "generic",
+                "state": "succeeded",
+                "summary": "wc -l src/com/blockether/vis/internal/activity/*.clj"
+              }],
+            "state": "succeeded"
+          },
+          "code": "print(2 + 2)",
+          "duration_ms": 1200,
+          "stdout": "4"
+        }]
+    }],
+  "open": true,
+  "role": "assistant",
+  "text": "",
+  "width": 96
+}

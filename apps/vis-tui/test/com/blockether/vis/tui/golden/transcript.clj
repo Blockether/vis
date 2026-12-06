@@ -11,6 +11,7 @@
             [com.blockether.vis.tui.progress :as progress]
             [com.blockether.vis.tui.render :as render]
             [com.blockether.vis.tui.rich-activity-test :as rich]
+            [com.blockether.vis.tui.shell-gallery-test :as shell]
             [com.blockether.vis.tui.shared-theme :as shared-theme]
             [com.blockether.vis.tui.theme :as theme]
             [com.blockether.vis.tui.virtual :as virtual])
@@ -92,99 +93,113 @@
 
 (defn- cases
   []
-  (concat (rich-cases)
-          (ticker-cases)
-          (let [stream
-                {:message "Stream ended before terminal marker."
-                 :data {:type :svar.core/stream-truncated}}
+  (concat
+    (rich-cases)
+    (ticker-cases)
+    (let [activity
+          (#'shell/projection
+           (filter #(= "wc -l src/com/blockether/vis/internal/activity/*.clj" (get % "command"))
+                   (#'shell/entries)))
 
-                other
-                {:message "Execution failed during the next step."}]
+          trace
+          [{:forms [{:code "print(2 + 2)" :stdout "4" :duration-ms 1200 :activity activity}]}]]
 
-            [{:id "traceerror-repeated"
-              :role :assistant
-              :text ""
-              :iterations (vec (repeat 11 {:error stream}))}
-             {:id "traceerror-separate"
-              :role :assistant
-              :text "The final step succeeded."
-              :iterations [{:error other} {:error stream} {:error other}]}
-             {:id "traceerror-provider"
-              :role :assistant
-              :text ""
-              :iterations [{:error {:message "The provider is not available."
-                                    :provider-error-info
-                                    {:kind :transport
-                                     :explanation "EXPLANATION: The provider connection closed."
-                                     :next-step "NEXT STEP: Retry or use another provider."
-                                     :facts [["Provider" "anthropic"] ["Request" "req_171"]]
-                                     :body "Disconnected during the request."}
-                                    :data {:raw-data "socket closed" :received-type "text"}}}]}])
-          (for [[id rows] [["test" [@#'rich/test-receipt]] ["lint" [@#'rich/lint-receipt]]
-                           ["both" [@#'rich/test-receipt @#'rich/lint-receipt]]]]
-            {:id (str "receipt-" id)
-             :role :assistant
-             :text ""
-             :iterations [{:forms [{:activity {:rows rows}}]}]
-             :open true})
-          [{:id "receipt-closed"
-            :role :assistant
-            :text ""
-            :iterations [{:forms [{:activity {:rows [@#'rich/test-receipt]}}]}]
-            :digest-open true}]
-          (for [[id entry]
-                [["git" #'blocks/git-fence-entry] ["value" #'blocks/plain-value-entry]
-                 ["value-error" #'blocks/value-error-entry] ["cancelled" #'blocks/cancelled-entry]
-                 ["timeout" #'blocks/timeout-entry] ["merged" #'blocks/merged-fences-entry]]]
-            {:id (str "block-" id) :role :assistant :text "" :iterations [(entry)] :open true})
-          [{:id "error-provider"
-            :role :assistant
-            :content [{"id" "provider-error-167"
-                       "type" "error"
-                       "code" "provider_rate_limit"
-                       "title" "Provider rate-limited"
-                       "explanation" "the provider is throttling new requests."
-                       "next_step" "wait and retry, or switch provider/model."
-                       "message" "Flattened fallback must not be painted."
-                       "status" 429
-                       "provider" "anthropic"
-                       "request_id" "req_167"
-                       "attempts" [{"provider" "anthropic"
-                                    "model" "claude-opus-4"
-                                    "status" 429
-                                    "reason" "rate-limit"}]}]}
-           {:id "error-mixed"
-            :role :assistant
-            :content [{"type" "prose" "markdown" "The first step worked."}
-                      {"type" "error" "code" "runtime_failed" "message" "The next step failed."}]}
-           {:id "error-legacy"
-            :role :assistant
-            :content [{"type" "error" "code" "runtime_failed" "message" "The next step failed."}]}
-           {:id "council-closed"
-            :role :user
-            :text council/request-text
-            :request-kind :council
-            :council council/council-entry}
-           {:id "council-open"
-            :role :user
-            :text council/request-text
-            :request-kind :council
-            :council council/council-entry
-            :open true}
-           {:id "code-python"
-            :role :assistant
-            :text (str "```python\nmessage = \"" (apply str (repeat 60 "ab")) "\"\n```")}
-           {:id "code-plain"
-            :role :assistant
-            :text (str "```\njavascript:(function(){" (apply str (repeat 100 "ab")) "})();\n```")}
-           {:id "code-ansi"
-            :role :assistant
-            :text (str "```clojure\n\u001b[32m" (apply str (repeat 100 "ab")) "\u001b[0m\n```")}]
-          (map-indexed (fn [i data]
-                         {:id (str "link-" i) :role :user :text (get data "text")})
-                       (get (json/read-json (slurp (io/resource
-                                                     "vis-contract/fixtures/message-links.json")))
-                            "cases"))))
+      [{:id "result-open" :role :assistant :text "" :iterations trace :open true}
+       {:id "result-under-closed-code"
+        :role :assistant
+        :text ""
+        :iterations trace
+        :digest-open true}])
+    (let [stream
+          {:message "Stream ended before terminal marker."
+           :data {:type :svar.core/stream-truncated}}
+
+          other
+          {:message "Execution failed during the next step."}]
+
+      [{:id "traceerror-repeated"
+        :role :assistant
+        :text ""
+        :iterations (vec (repeat 11 {:error stream}))}
+       {:id "traceerror-separate"
+        :role :assistant
+        :text "The final step succeeded."
+        :iterations [{:error other} {:error stream} {:error other}]}
+       {:id "traceerror-provider"
+        :role :assistant
+        :text ""
+        :iterations [{:error {:message "The provider is not available."
+                              :provider-error-info
+                              {:kind :transport
+                               :explanation "EXPLANATION: The provider connection closed."
+                               :next-step "NEXT STEP: Retry or use another provider."
+                               :facts [["Provider" "anthropic"] ["Request" "req_171"]]
+                               :body "Disconnected during the request."}
+                              :data {:raw-data "socket closed" :received-type "text"}}}]}])
+    (for [[id rows] [["test" [@#'rich/test-receipt]] ["lint" [@#'rich/lint-receipt]]
+                     ["both" [@#'rich/test-receipt @#'rich/lint-receipt]]]]
+      {:id (str "receipt-" id)
+       :role :assistant
+       :text ""
+       :iterations [{:forms [{:activity {:rows rows}}]}]
+       :open true})
+    [{:id "receipt-closed"
+      :role :assistant
+      :text ""
+      :iterations [{:forms [{:activity {:rows [@#'rich/test-receipt]}}]}]
+      :digest-open true}]
+    (for [[id entry] [["git" #'blocks/git-fence-entry] ["value" #'blocks/plain-value-entry]
+                      ["value-error" #'blocks/value-error-entry]
+                      ["cancelled" #'blocks/cancelled-entry] ["timeout" #'blocks/timeout-entry]
+                      ["merged" #'blocks/merged-fences-entry]]]
+      {:id (str "block-" id) :role :assistant :text "" :iterations [(entry)] :open true})
+    [{:id "error-provider"
+      :role :assistant
+      :content
+      [{"id" "provider-error-167"
+        "type" "error"
+        "code" "provider_rate_limit"
+        "title" "Provider rate-limited"
+        "explanation" "the provider is throttling new requests."
+        "next_step" "wait and retry, or switch provider/model."
+        "message" "Flattened fallback must not be painted."
+        "status" 429
+        "provider" "anthropic"
+        "request_id" "req_167"
+        "attempts"
+        [{"provider" "anthropic" "model" "claude-opus-4" "status" 429 "reason" "rate-limit"}]}]}
+     {:id "error-mixed"
+      :role :assistant
+      :content [{"type" "prose" "markdown" "The first step worked."}
+                {"type" "error" "code" "runtime_failed" "message" "The next step failed."}]}
+     {:id "error-legacy"
+      :role :assistant
+      :content [{"type" "error" "code" "runtime_failed" "message" "The next step failed."}]}
+     {:id "council-closed"
+      :role :user
+      :text council/request-text
+      :request-kind :council
+      :council council/council-entry}
+     {:id "council-open"
+      :role :user
+      :text council/request-text
+      :request-kind :council
+      :council council/council-entry
+      :open true}
+     {:id "code-python"
+      :role :assistant
+      :text (str "```python\nmessage = \"" (apply str (repeat 60 "ab")) "\"\n```")}
+     {:id "code-plain"
+      :role :assistant
+      :text (str "```\njavascript:(function(){" (apply str (repeat 100 "ab")) "})();\n```")}
+     {:id "code-ansi"
+      :role :assistant
+      :text (str "```clojure\n\u001b[32m" (apply str (repeat 100 "ab")) "\u001b[0m\n```")}]
+    (map-indexed (fn [i data]
+                   {:id (str "link-" i) :role :user :text (get data "text")})
+                 (get (json/read-json (slurp (io/resource
+                                               "vis-contract/fixtures/message-links.json")))
+                      "cases"))))
 
 (defn- paint
   [{:keys [content iterations text open ticker digest-open] :as message} width opts]
