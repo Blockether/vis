@@ -832,10 +832,11 @@
                                                            (java.util.Date.)))
                                       fields
                                       ;; Use the turn ID to scope disclosure and copy actions.
-                                      {:session-turn-id (get q "turn_id")
-                                       :turn-position (get q "position")
-                                       :request-kind (some-> (get q "request_kind") keyword)
-                                       :council (get q "council")})
+                                      (cond-> {:session-turn-id (get q "turn_id")
+                                               :turn-position (get q "position")
+                                               :request-kind (some-> (get q "request_kind") keyword)
+                                               :council (get q "council")}
+                                        (get q "idempotency_key") (assoc :client-turn-id (get q "idempotency_key"))))
                   ;; `:prior-outcome :cancelled` is how the
                   ;; persistance layer marks an aborted turn (the
                   ;; sweep + cancel paths both write that value).
@@ -978,6 +979,12 @@
                :data (exception->log-data e)
                :msg (str "Failed to rebuild history: " (ex-message e))})
       [])))
+
+(defn stored-terminal-messages
+  "Project a stored terminal row as transcript messages."
+  [row]
+  (when (contains? gateway-contract/turn-settled-statuses (get row "status"))
+    (turns->messages [row])))
 
 (defn rebuild-history
   "Read the whole transcript for non-interactive callers."
@@ -1341,7 +1348,7 @@
       ;; Remove the queue row. The tab shows the turn when it gets
       ;; `turn.started` or the attach snapshot.
       "turn.queued.drained"
-      {:phase :queue-sync :op :delete :turn-id (event-get event :turn-id)}
+      {:phase :queue-sync :op :delete :turn-id (event-get event :turn-id) :started? true}
 
       ;; A marked row left the queue because the running turn TOOK it at its
       ;; next step (gateway `take-marked-queued!`). Drop the mirrored entry; the
@@ -1541,7 +1548,8 @@
       "event.elided"
       {:phase :gateway-elided :turn-id (event-get event :turn-id)
        :event-type (event-get event :event-type) :reason (event-get event :reason)
-       :view-id (event-get event :view-id) :iteration (event-get event :iteration)}
+       :view-id (event-get event :view-id) :iteration (event-get event :iteration)
+       :seq (event-get event :seq)}
 
       "session.detail"
       {:phase :session-detail
@@ -1810,41 +1818,53 @@
   "Project the frames of one tab. A snapshot emits one state change, not chunks."
   [session-id on-chunk]
   (let [blocks (atom {})
-        open-step (volatile! nil)]
-    (vis/subscribe-tab!
-      session-id
-      (fn [event]
-        (case (get event "type")
-          "gateway.disconnected" (on-chunk {:phase :stream-lost})
+        open-step (volatile! nil)
+        receive! (fn [event]
+          (case (get event "type")
+            "gateway.disconnected" (on-chunk {:phase :stream-lost})
 
-          "session.attached"
-          (let [turn (get event "turn")
-                open-iteration (get turn "iteration")
-                now (System/currentTimeMillis)]
-            (reset! blocks {})
-            (vreset! open-step open-iteration)
-            (on-chunk {:phase :session-attached
-                       :epoch (get event "epoch")
-                        :reset? (true? (get event "reset"))
-                        :complete-reset! (:complete-reset! (meta event))
-                       :missed (into [] (mapcat gateway-event->chunks) (get event "missed"))
-                       :turn (when turn (assoc (fold-turn-frames blocks (get turn "frames") now)
-                                               :id (get turn "turn_id")
-                                               :open-iteration open-iteration
-                                               :truncated? (true? (get turn "is_truncated"))))}))
-
-          (let [type (get event "type")
-                iteration (get event "iteration")]
-            (when (or (= "turn.started" type)
-                      (and (pos-int? iteration) (> iteration (long (or @open-step 0)))))
+            "session.attached"
+            (let [turn (get event "turn")
+                  open-iteration (get turn "iteration")
+                  now (System/currentTimeMillis)]
               (reset! blocks {})
-              (vreset! open-step iteration))
-            (binding [*stream-blocks* blocks]
-              (doseq [chunk (gateway-event->chunks event)]
-                (on-chunk (if (contains? gateway-contract/turn-stream-event-types type)
-                            (cond-> (assoc chunk :stream-turn-id (get event "turn_id"))
-                              (= "content.block.delta" type) (assoc :stream-delta? true))
-                            chunk))))))))))
+              (vreset! open-step open-iteration)
+              (on-chunk {:phase :session-attached
+                         :epoch (get event "epoch")
+                         :seq (get event "seq")
+                         :elisions (into []
+                                         (comp (filter #(= "event.elided" (get % "type")))
+                                               (map gateway-event->chunk))
+                                         (get turn "frames"))
+                         :reset? (true? (get event "reset"))
+                         :complete-reset! (:complete-reset! (meta event))
+                          :current-reset? (:current-reset? (meta event))
+                         :recovery (:recovery (meta event))
+                         :missed (into [] (mapcat gateway-event->chunks) (get event "missed"))
+                         :turn (when turn (assoc (fold-turn-frames blocks (get turn "frames") now)
+                                                 :id (get turn "turn_id")
+                                                 :open-iteration open-iteration
+                                                 :truncated? (true? (get turn "is_truncated"))
+                                                 :stream-proof (into #{}
+                                                                     (keep (fn [frame]
+                                                                             (let [type (get frame "type")]
+                                                                               (when (gateway-contract/turn-stream-event-types type)
+                                                                                 [(get frame "seq") type (get frame "turn_id")]))))
+                                                                     (get turn "frames"))))}))
+
+            (let [type (get event "type")
+                  iteration (get event "iteration")]
+              (when (or (= "turn.started" type)
+                        (and (pos-int? iteration) (> iteration (long (or @open-step 0)))))
+                (reset! blocks {})
+                (vreset! open-step iteration))
+              (binding [*stream-blocks* blocks]
+                (doseq [chunk (gateway-event->chunks event)]
+                  (on-chunk (if (contains? gateway-contract/turn-stream-event-types type)
+                              (cond-> (assoc chunk :stream-turn-id (get event "turn_id"))
+                                (= "content.block.delta" type) (assoc :stream-delta? true))
+                              chunk)))))))]
+    (vis/subscribe-tab! session-id (with-meta receive! (meta on-chunk)))))
 
 (defonce ^:private launch-session-options* (atom {}))
 
@@ -1977,7 +1997,7 @@
 (defn turn!
   "Submit through the tab's attach and wait for the stored result."
   [session text {:keys [reasoning-default extra-body turn-features workspace
-                        idempotency-key display-text attachments]}]
+                        idempotency-key display-text attachments on-accepted]}]
   (let [sid (:id session)]
     (vis/await-tab-attach! sid)
     (let [response (vis/gateway-submit-turn! sid (cond-> {:request text}
@@ -1989,7 +2009,9 @@
                                                   (seq attachments) (assoc :attachments attachments)
                                                   (seq workspace) (assoc :workspace workspace)))]
       (if-let [tid (get-in response [:turn "turn_id"])]
-        (vis/await-turn-result! sid tid)
+        (do
+          (when on-accepted (on-accepted (:turn response)))
+          (vis/await-turn-result! sid tid))
         {"error" (or (get response "message") (get response "error") "Turn submission failed.")}))))
 
 (defn dispose!

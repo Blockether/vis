@@ -2282,38 +2282,97 @@
        (take max-sessions)
        (mapv key)))
 
+(def ^:private attach-snapshot-timeout-ms 70000)
+(def ^:private attach-snapshot-miss-limit 3)
+
+(defn- attach-snapshot-wait-ms
+  [unknown-outcomes]
+  (min 120000 (* (long attach-snapshot-timeout-ms) (bit-shift-left 1 (min 7 (long (or unknown-outcomes 0)))))))
+
+(defn- attach-backoff-ms
+  [failures]
+  (min 5000 (* (long sse-reconnect-backoff-ms) (bit-shift-left 1 (min 5 (long failures))))))
+
+(defn- attach-pause!
+  [ms]
+  (Thread/sleep (long ms)))
+
+(defn- prior-registration?
+  [{:keys [phase token attach-id]} prior-token]
+  (and (= :attached phase) (some? attach-id) prior-token (identical? token prior-token)))
+
+(defn- retire-attach
+  [{:keys [pending-attach requested-recovery] :as tab}]
+  (cond-> (dissoc tab :phase :attach-id :generation :attach-boundary? :pending-attach
+                  :attach-retry-at :attach-failures :attach-unknown? :unknown-outcomes :snapshot-misses)
+    (and (:recovery pending-attach) (not requested-recovery))
+    (assoc :requested-recovery (:recovery pending-attach))))
+
+(defn- prepare-attach
+  [tab prior-token attach-id]
+  (cond-> (-> tab
+              (dissoc :requested-recovery :attach-retry-at)
+              (assoc :pending-attach {:id attach-id :recovery (:requested-recovery tab)
+                                      :due (+ (now-ms) (long (attach-snapshot-wait-ms (:unknown-outcomes tab))))}))
+    (not (prior-registration? tab prior-token))
+    (-> (dissoc :attach-id :generation) (assoc :phase :attaching))))
+
 (defn- attach-plan
-  "Update the local generations before sending the control request. The
-   snapshot can arrive before the control response."
-  [{:keys [sessions remote next-id] :as hub}]
-  (let [wanted (wanted-sessions hub)
+  "Plan the replacement before the POST. Keep the prior registration live."
+  [{:keys [sessions remote next-id detach-retry-at] :as hub}]
+  (let [now (now-ms)
+        sessions (update-vals sessions
+                              (fn [{:keys [requested-recovery pending-attach attach-retry-at] :as tab}]
+                                (let [recovery (or requested-recovery (when attach-retry-at (:recovery pending-attach)))]
+                                  (cond-> (dissoc tab :requested-recovery)
+                                    (and recovery ((:needed? recovery))) (assoc :requested-recovery recovery)))))
+        hub (assoc hub :sessions sessions)
+        wanted (wanted-sessions hub)
         wanted? (set wanted)
-        detach (into [] (remove wanted?) (keys remote))
+        detach (if (and detach-retry-at (> (long detach-retry-at) now))
+                 [] (into [] (remove wanted?) (keys remote)))
         ;; A new attach ID replaces the old watch without a detach.
-        add (remove (fn [sid]
-                      (let [{:keys [token missing?]} (get sessions sid)]
-                        (or missing? (and (contains? remote sid) (identical? token (get remote sid))))))
-                    wanted)
+        ready (remove (fn [sid]
+                        (let [{:keys [token missing? requested-recovery pending-attach attach-retry-at attach-unknown?]}
+                              (get sessions sid)]
+                          (or missing?
+                              (if attach-retry-at (> (long attach-retry-at) now) pending-attach)
+                              (and (not attach-unknown?) (not requested-recovery)
+                                   (identical? token (get remote sid))))))
+                      wanted)
+        ordinary (remove #(get-in sessions [% :attach-unknown?]) ready)
+        ;; Do not put an unproved registration ahead of another session again.
+        isolated (when-not (or (seq ordinary) (seq detach))
+                   (first (sort-by #(get-in sessions [% :attach-retry-at] 0) ready)))
+        add (if isolated [isolated] ordinary)
         requests (mapv (fn [sid id]
-                         (let [{:keys [epoch applied-seq can-resume?]} (get sessions sid)]
+                         (let [{:keys [epoch applied-seq can-resume? sink requested-recovery]} (get sessions sid)
+                               incomplete? (:unresolved-elision? (meta sink))]
                            (cond-> {:session_id sid :attach_id id}
-                             (and can-resume? epoch (some? applied-seq))
+                             (and can-resume? epoch (some? applied-seq) (not requested-recovery)
+                                  (not (and incomplete? (incomplete?))))
                              (assoc :after applied-seq :epoch epoch))))
                        add (iterate inc (inc (long next-id))))]
     [(-> hub
+         (update :sessions
+                 (fn [tabs]
+                   (reduce-kv (fn [tabs sid {:keys [token requested-recovery attach-unknown? pending-attach] :as tab}]
+                                (cond
+                                  (and (not (wanted? sid)) (not (contains? remote sid)))
+                                  (assoc tabs sid (retire-attach tab))
+
+                                  (and (wanted? sid) (not (or requested-recovery attach-unknown? pending-attach))
+                                       (identical? token (get remote sid)))
+                                  (assoc tabs sid (dissoc tab :attach-retry-at))
+
+                                  :else tabs))
+                              tabs tabs)))
          (assoc :next-id (+ (long next-id) (count requests)))
          (update :remote #(apply dissoc % detach))
-         (update :sessions (fn [sessions]
-                             (reduce (fn [m sid]
-                                       (if (contains? m sid)
-                                         (update m sid dissoc :phase :attach-id :generation)
-                                         m))
-                                     sessions detach)))
          (as-> h (reduce (fn [h {:keys [session_id attach_id]}]
                            (-> h
                                (assoc-in [:remote session_id] (get-in h [:sessions session_id :token]))
-                               (update-in [:sessions session_id] assoc
-                                          :phase :attaching :attach-id attach_id :generation (Object.))))
+                               (update-in [:sessions session_id] prepare-attach (get remote session_id) attach_id)))
                          h requests)))
      {:attach requests :detach detach}]))
 
@@ -2348,47 +2407,89 @@
     (vreset! forms next-forms)
     decoded))
 
+(defn- notify-tab-disconnected!
+  [sink]
+  (try (sink {"type" "gateway.disconnected"}) (catch Exception _ nil)))
+
+(defn- mark-attach-not-live!
+  [hub sid]
+  (let [path [:sessions sid]
+        {:keys [sink attach-not-live?]} (get-in @hub path)]
+    (when (and sink (not attach-not-live?))
+      (swap! hub assoc-in (conj path :attach-not-live?) true)
+      (notify-tab-disconnected! sink))))
+
 (defn- apply-attach-frame!
   [hub forms event]
   (locking hub
     (let [sid (get event "session_id")
           type (get event "type")
           seq (get event "seq")
-          {:keys [sink phase attach-id applied-seq generation]} (get-in @hub [:sessions sid])
-          matches? (= attach-id (get event "attach_id"))]
+          {:keys [sink phase attach-id applied-seq epoch pending-attach attach-boundary?]} (get-in @hub [:sessions sid])
+          frame-id (get event "attach_id")]
       (cond
         (= "fleet" (get event "scope"))
         (doseq [[_ sink] (:fleet @hub)]
           (try (sink event) (catch Exception _ nil)))
 
-        (and sink (= "session.deleted" type))
+        (and sink (not attach-boundary?) (= "session.deleted" type))
         (do (sink event) (wake-waiters! sid event))
 
         (= "session.attached" type)
-        (when (and sink (= :attaching phase) matches?)
-          (vswap! forms #(into {} (remove (fn [[[session-id] _]] (= sid session-id))) %))
-          (doseq [frame (get-in event ["turn" "frames"])]
-            (decode-activity! forms frame))
-          (let [reset? (true? (get event "reset"))
-                complete! (when reset?
-                            (fn []
-                              (locking hub
-                                (when (identical? generation (get-in @hub [:sessions sid :generation]))
-                                  (swap! hub assoc-in [:sessions sid :can-resume?] true)))))]
-            (swap! hub assoc-in [:sessions sid :can-resume?] (not reset?))
-            (sink (with-meta event {:complete-reset! complete!}))
-            (when (identical? generation (get-in @hub [:sessions sid :generation]))
-              (swap! hub update-in [:sessions sid] assoc :phase :attached
-                     :applied-seq seq :epoch (get event "epoch"))))
-          (note-stream-seen! sid)
-          (doseq [missed (get event "missed")] (wake-waiters! sid missed))
-          (wake-waiters! sid event)
-          (.notifyAll ^Object hub))
+        (cond
+          (and sink pending-attach (= frame-id (:id pending-attach)))
+          (do
+            (vswap! forms #(into {} (remove (fn [[[session-id] _]] (= sid session-id))) %))
+            (doseq [frame (get-in event ["turn" "frames"])]
+              (decode-activity! forms frame))
+            (let [reset? (true? (get event "reset"))
+                  generation (Object.)
+                  current? #(identical? generation (get-in @hub [:sessions sid :generation]))
+                  complete! (when reset?
+                              (fn []
+                                (locking hub
+                                  (when (current?)
+                                    (swap! hub assoc-in [:sessions sid :can-resume?] true)))))
+                  event (if (and (not reset?) (= epoch (get event "epoch")) (number? applied-seq))
+                          (update event "missed" #(filterv (fn [frame] (> (long (get frame "seq")) (long applied-seq))) %))
+                          event)]
+              (swap! hub update-in [:sessions sid]
+                     #(cond-> (-> % (dissoc :pending-attach)
+                                  (assoc :attach-id frame-id :generation generation :can-resume? (not reset?)))
+                        (identical? (get-in pending-attach [:recovery :token]) (get-in % [:requested-recovery :token]))
+                        (dissoc :requested-recovery)))
+              (sink (with-meta event {:complete-reset! complete! :current-reset? current?
+                                      :recovery (get-in pending-attach [:recovery :token])}))
+              (when (current?)
+                (swap! hub (fn [h]
+                             (let [h (update-in h [:sessions sid]
+                                                #(-> % (dissoc :attach-failures :attach-retry-at :attach-unknown? :attach-not-live?
+                                                               :attach-boundary? :unknown-outcomes :snapshot-misses)
+                                                     (assoc :phase :attached :applied-seq seq :epoch (get event "epoch"))))]
+                               ;; A healthy sibling does not end a reconnect for a tab that still needs a snapshot.
+                               (cond-> h
+                                 (and (:reconnect-failures h)
+                                      (every? (fn [sid]
+                                                (let [{:keys [phase missing? attach-not-live?]} (get-in h [:sessions sid])]
+                                                  (or (and (= :attached phase) (not attach-not-live?)) missing?)))
+                                              (wanted-sessions h)))
+                                 (dissoc :reconnect-failures))))))
+              (signal-controls! @hub)
+              (note-stream-seen! sid)
+              (doseq [missed (get event "missed")] (wake-waiters! sid missed))
+              (wake-waiters! sid event))
+            (.notifyAll ^Object hub))
+
+          (and sink (number? frame-id) (number? attach-id) (> (long frame-id) (long attach-id)))
+          ;; The following ordinary frames belong to this unproved generation.
+          (do (swap! hub assoc-in [:sessions sid :attach-boundary?] true)
+              (mark-attach-not-live! hub sid)))
 
         (= "session.detail" type)
-        (when (and sink (= :attached phase) matches?) (sink event))
+        (when (and sink (= :attached phase) (not attach-boundary?) (= frame-id attach-id)) (sink event))
 
-        (and sink (= :attached phase) (number? seq) (> (long seq) (long applied-seq)))
+        (and sink (= :attached phase) (not attach-boundary?)
+             (number? seq) (number? applied-seq) (> (long seq) (long applied-seq)))
         (do (sink (decode-activity! forms event))
             (when (= attach-id (get-in @hub [:sessions sid :attach-id]))
               (swap! hub assoc-in [:sessions sid :applied-seq] seq))
@@ -2404,29 +2505,160 @@
   ;; Do not report the control URL. Its last part is a secret.
   (checked-json (request! :post (str "/v1/attach/" (enc stream-id)) {:body body})))
 
+(defn- recheck-recoveries!
+  [hub before body]
+  (let [needed? (fn [{:keys [session_id attach_id]}]
+                  (let [path [:sessions session_id]
+                        {:keys [pending-attach] :as tab} (get-in @hub path)
+                        recovery (:recovery pending-attach)]
+                    (if (and (= attach_id (:id pending-attach)) recovery (not ((:needed? recovery))))
+                      (if (and (not (:attach-unknown? tab))
+                               (prior-registration? tab (get-in before [:remote session_id])))
+                        (do (swap! hub update-in path dissoc :pending-attach)
+                            false)
+                        (do (swap! hub update-in (conj path :pending-attach) dissoc :recovery) true))
+                      true)))]
+    (update body :attach #(filterv needed? %))))
+
+(defn- attach-blocked-message
+  [error]
+  (let [{:keys [http-status type]} (ex-data error)]
+    (cond
+      (#{401 403} http-status) "The gateway refused authentication. Check the gateway token and permissions."
+      (or (= 426 http-status) (= :gateway/incompatible type))
+      "The gateway protocol is incompatible. Update Vis and the gateway.")))
+
+(defn- block-attach!
+  [hub message]
+  (when-not (:attach-blocked @hub)
+    (swap! hub assoc :attach-blocked message)
+    (notifications/notify! message :level :error)
+    (.notifyAll ^Object hub)))
+
+(defn- delay-attach!
+  [hub sid outcome]
+  (let [path [:sessions sid]
+        {:keys [pending-attach attach-failures snapshot-misses unknown-outcomes]} (get-in @hub path)
+        failures (long (or attach-failures 0))
+        misses (if (= :deadline outcome) (inc (long (or snapshot-misses 0))) 0)
+        unknowns (if (= :refused outcome) 0 (min 7 (inc (long (or unknown-outcomes 0)))))
+        retry-at (+ (now-ms) (long (attach-backoff-ms failures)))
+        ;; A transport timeout does not cancel registration at the gateway.
+        retry-at (if (= :timeout outcome)
+                   (max retry-at (+ (long (:due pending-attach))
+                                    (- (long (attach-snapshot-wait-ms unknowns))
+                                       (long (attach-snapshot-wait-ms unknown-outcomes)))))
+                   retry-at)]
+    (when (>= misses (long attach-snapshot-miss-limit))
+      (throw (ex-info "No attach snapshots arrived." {})))
+    (swap! hub update-in path
+           #(cond-> (-> % (update :pending-attach dissoc :due)
+                        (assoc :attach-retry-at retry-at :unknown-outcomes unknowns
+                               :attach-failures (inc failures) :snapshot-misses misses))
+              (and (:recovery pending-attach) (not (:requested-recovery %)))
+              (assoc :requested-recovery (:recovery pending-attach))
+
+              (= :refused outcome) (dissoc :pending-attach)
+              (not= :refused outcome) (assoc :attach-unknown? true)))))
+
+(defn- expire-attach-controls!
+  [hub]
+  (let [now (now-ms)]
+    (doseq [sid (wanted-sessions @hub)
+            :let [due (get-in @hub [:sessions sid :pending-attach :due])]
+            :when (and due (<= (long due) now))]
+      (mark-attach-not-live! hub sid)
+      (delay-attach! hub sid :deadline))))
+
+(defn- next-attach-due
+  [{:keys [detach-retry-at remote] :as hub}]
+  (let [wanted (wanted-sessions hub)
+        wanted? (set wanted)]
+    (reduce (fn [due sid]
+              (let [{:keys [pending-attach attach-retry-at]} (get-in hub [:sessions sid])
+                    next (or (:due pending-attach) attach-retry-at)]
+                (if next (if due (min (long due) (long next)) next) due)))
+            (when (some (complement wanted?) (keys remote)) detach-retry-at) wanted)))
+
+(defn- await-attach-control-slot!
+  [hub ^Semaphore changes]
+  (if-let [due (locking hub (next-attach-due @hub))]
+    (.tryAcquire changes (max 0 (- (long due) (now-ms))) java.util.concurrent.TimeUnit/MILLISECONDS)
+    (.acquire changes)))
+
+(defn- finish-attach-control!
+  [hub before {:keys [attach detach]} response]
+  (let [status (:http-status (ex-data response))
+        failed? (instance? Exception response)
+        refused? (#{400 409 413} status)
+        timed-out? (and failed? (some #(or (instance? java.net.http.HttpTimeoutException %)
+                                          (instance? java.net.SocketTimeoutException %))
+                                      (take-while some? (iterate ex-cause response))))]
+    (if failed?
+      (when (seq detach)
+        ;; Track possible watches until an idempotent detach succeeds.
+        (let [n (long (:detach-failures @hub 0))]
+          (swap! hub #(-> % (update :remote merge (select-keys (:remote before) detach))
+                         (assoc :detach-failures (inc n) :detach-retry-at (+ (now-ms) (long (attach-backoff-ms n)))))))
+        (when-not refused?
+          (doseq [sid detach :when (get-in @hub [:sessions sid])]
+            (swap! hub assoc-in [:sessions sid :attach-unknown?] true)
+            (mark-attach-not-live! hub sid))))
+      (when (seq detach)
+        (swap! hub dissoc :detach-retry-at :detach-failures)
+        (doseq [sid detach :when (get-in @hub [:sessions sid])]
+          (swap! hub update-in [:sessions sid] retire-attach))))
+    (doseq [{:keys [session_id attach_id]} attach
+            :let [path [:sessions session_id]
+                  tab (get-in @hub path)]
+            :when (= attach_id (get-in tab [:pending-attach :id]))]
+      (cond
+        refused?
+        (let [token (get-in before [:remote session_id])]
+          (swap! hub update :remote #(if token (assoc % session_id token) (dissoc % session_id)))
+          (when-not (prior-registration? tab token) (mark-attach-not-live! hub session_id))
+          (delay-attach! hub session_id :refused))
+
+        failed?
+        (do (mark-attach-not-live! hub session_id)
+            (delay-attach! hub session_id (if timed-out? :timeout :unknown)))
+
+        (some #{session_id} (get response "missing"))
+        (do (mark-attach-not-live! hub session_id)
+            (swap! hub #(-> % (update :remote dissoc session_id)
+                            (update-in path (fn [tab]
+                                              (assoc (retire-attach tab) :phase :detached :missing? true))))))))
+    (.notifyAll ^Object hub)))
+
 (defn- run-attach-controls!
   [hub ^Semaphore changes in stream-id]
   (try (loop []
-         (.acquire changes)
+         (await-attach-control-slot! hub changes)
          (.drainPermits changes)
-         (when-let [{:keys [attach detach] :as body}
+         (when-let [[before body]
                     (locking hub
                       (when (identical? changes (:changes @hub))
-                        (let [[next body] (attach-plan @hub)]
+                        (expire-attach-controls! hub)
+                        (let [before @hub
+                              [next body] (attach-plan before)]
                           (reset! hub next)
-                          body)))]
-           (when (or (seq attach) (seq detach))
-             (let [missing (get (send-attach-control! stream-id body) "missing")]
+                          [before (recheck-recoveries! hub before body)])))]
+           (when (or (seq (:attach body)) (seq (:detach body)))
+             (let [response (try (send-attach-control! stream-id body)
+                                 (catch InterruptedException e (throw e))
+                                 (catch Exception e e))]
+               (when (or (= 404 (:http-status (ex-data response))) (attach-blocked-message response))
+                 (throw response))
                (locking hub
                  (when (identical? changes (:changes @hub))
-                   (doseq [sid missing]
-                     (swap! hub update :remote dissoc sid)
-                     (when (get-in @hub [:sessions sid])
-                       (swap! hub update-in [:sessions sid] assoc :phase :detached :missing? true)))
-                   (.notifyAll ^Object hub)))))
+                   (finish-attach-control! hub before body response)))))
            (recur)))
        (catch InterruptedException _ nil)
-       (catch Exception _ (close-attach-body! in))))
+       (catch Exception e
+         (when-let [message (attach-blocked-message e)]
+           (locking hub
+             (when (identical? changes (:changes @hub)) (block-attach! hub message))))
+         (close-attach-body! in))))
 
 (defn- attach-ready!
   [hub changes in ready]
@@ -2447,10 +2679,14 @@
   (locking hub
     (swap! hub (fn [h]
                  (-> h
-                     (dissoc :stream :changes :remote)
-                     (update :sessions update-vals #(dissoc % :phase :attach-id :generation :missing?)))))
+                     (dissoc :stream :changes :remote :detach-retry-at :detach-failures)
+                     (update :sessions update-vals
+                              (fn [{:keys [pending-attach requested-recovery] :as tab}]
+                                (cond-> (dissoc tab :phase :attach-id :generation :attach-boundary? :missing? :pending-attach :snapshot-misses)
+                                  (and (:recovery pending-attach) (not requested-recovery))
+                                  (assoc :requested-recovery (:recovery pending-attach))))))))
     (doseq [[_ {:keys [sink]}] (:sessions @hub)]
-      (try (sink {"type" "gateway.disconnected"}) (catch Exception _ nil)))
+      (notify-tab-disconnected! sink))
     (.notifyAll ^Object hub)))
 
 (defn- read-attach-stream!
@@ -2474,21 +2710,36 @@
 
 (defn- run-attach-stream!
   [hub]
-  (loop [attempt 0]
-    (when-not @client-finalizing?
-      (let [started (now-ms)]
-        (try (read-attach-stream! hub) (catch Exception _ nil)
-             (finally (attach-stream-lost! hub)))
-        (let [attempt (if (> (- (now-ms) started) 5000) 0 attempt)
-              delay (min 5000 (* (long sse-reconnect-backoff-ms) (inc (long attempt))))]
-          (Thread/sleep delay)
-          (recur (inc (long attempt))))))))
+  (loop []
+    (when (locking hub
+            (if (or @client-finalizing? (:attach-blocked @hub))
+              (do (swap! hub dissoc :future) false)
+              true))
+      (try (read-attach-stream! hub)
+           (catch Exception e
+             (when-let [message (attach-blocked-message e)]
+               (locking hub (block-attach! hub message))))
+           (finally (attach-stream-lost! hub)))
+      (when-not (or @client-finalizing? (:attach-blocked @hub))
+        (let [[before _] (swap-vals! hub update :reconnect-failures (fnil inc 0))]
+          (attach-pause! (attach-backoff-ms (:reconnect-failures before 0)))))
+      (recur))))
 
 (defn- ensure-attach-stream!
   []
   (when-not (or @client-finalizing? (:future @attach-hub))
     (ensure-release-hook!)
     (swap! attach-hub assoc :future (future (run-attach-stream! attach-hub)))))
+
+(defn resync-attach!
+  "Try the attach stream again after an access or protocol refusal."
+  []
+  (locking attach-hub
+    (when (:attach-blocked @attach-hub)
+      (reset! target-checked? false)
+      (reset! client-id nil)
+      (swap! attach-hub dissoc :attach-blocked)
+      (ensure-attach-stream!))))
 
 (defn focus-session!
   "Give the foreground tab the first attach slot."
@@ -2525,6 +2776,15 @@
       (swap! stream-seen* dissoc sid)
       nil)))
 
+(defn refresh-tab-attach!
+  "Request a fresh snapshot on the shared stream. Do not send a resume cursor."
+  [sid token needed?]
+  (let [path [:sessions (str sid)]]
+    (locking attach-hub
+      (when (and (get-in @attach-hub path) (needed?))
+        (swap! attach-hub assoc-in (conj path :requested-recovery) {:token token :needed? needed?})
+        (signal-controls! @attach-hub)))))
+
 (defn fleet-subscribe!
   "Read the fleet feed on the same connection as the tabs."
   [sink]
@@ -2544,7 +2804,9 @@
       (loop []
         (let [tab (get-in @attach-hub [:sessions sid])
               remaining (- deadline (now-ms))]
-          (cond (= :attached (:phase tab)) true
+          (cond (:attach-blocked @attach-hub)
+                (throw (ex-info (:attach-blocked @attach-hub) {:vis/user-error true}))
+                (and (= :attached (:phase tab)) (not (:attach-not-live? tab))) true
                 (or (:missing? tab) (not (pos? remaining)))
                 (throw (ex-info "The session tab is not attached." {}))
                 :else (do (.wait ^Object attach-hub remaining) (recur))))))))

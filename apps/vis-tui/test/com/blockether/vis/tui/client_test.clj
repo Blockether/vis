@@ -6,6 +6,7 @@
             [com.blockether.vis.contract.gateway :as gateway]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as client]
+            [com.blockether.vis.tui.notifications :as notifications]
             [com.blockether.vis.tui.paths :as paths]
             [taoensso.telemere :as tel]
             [lazytest.core :refer [defdescribe expect it]]))
@@ -1083,6 +1084,577 @@
                             "detached" ["b"] "missing" []})}
           #(#'client/run-attach-controls! hub changes nil "stream"))
         (expect (= [{:attach [{:session_id "a" :attach_id 3}] :detach ["b"]}] @sent)))))
+
+(defdescribe attach-generation-boundary
+  (it "applies missed frames once after a superseded snapshot"
+    (let [seen (atom [])
+          hub (attach-hub [["a" #(swap! seen conj %)]])
+          forms (volatile! {})
+          clock (atom 0)
+          needed? (atom true)
+          read! #(#'client/apply-attach-frame! hub forms %)
+          frame (fn [seq] {"type" "session.title_updated" "session_id" "a" "seq" seq})]
+      (plan! hub)
+      (read! (snapshot "a" 1 10 false))
+      (swap! hub assoc-in [:sessions "a" :requested-recovery] {:token (Object.) :needed? #(deref needed?)})
+      (with-redefs-fn {#'client/now-ms (fn ^long [] (long @clock))}
+        (fn []
+          (let [before @hub control (plan! hub)]
+            (expect (= 2 (get-in control [:attach 0 :attach_id])))
+            (locking hub
+              (#'client/finish-attach-control! hub before control (java.io.IOException. "Response lost"))))
+          (reset! needed? false)
+          (reset! clock 251)
+          (expect (= {:session_id "a" :attach_id 3 :after 10 :epoch "e1"}
+                     (get-in (plan! hub) [:attach 0])))
+          (read! (snapshot "a" 2 11 true))
+          (read! (frame 12))
+          (expect (= 10 (get-in @hub [:sessions "a" :applied-seq])))
+          (expect (get-in @hub [:sessions "a" :attach-not-live?]))
+          (read! (assoc (snapshot "a" 3 12 false) "missed" [(frame 11) (frame 12)]))
+          (read! (frame 12))
+          (read! (frame 13))
+          (expect (= [10 12 13] (into [] (keep #(get % "seq")) @seen)))
+          (expect (= [11 12] (mapv #(get % "seq") (get (nth @seen 2) "missed"))))
+          (expect (= 13 (get-in @hub [:sessions "a" :applied-seq])))
+          (expect (not (get-in @hub [:sessions "a" :attach-not-live?]))))))))
+
+(defdescribe attach-control-deadlines
+  (it "keeps slow serialized registrations valid after the HTTP limit"
+    (let [clock (atom 0)
+          tail (atom 0)
+          jobs (atom [])
+          posts (atom [])
+          hub (attach-hub [["a" identity] ["b" identity] ["c" identity]])
+          changes (java.util.concurrent.Semaphore. 1)
+          forms (volatile! {})
+          tick! (fn [deadline]
+                  (doseq [[at sid id] (take-while #(<= (first %) deadline) @jobs)]
+                    (swap! jobs subvec 1)
+                    (reset! clock at)
+                    (#'client/apply-attach-frame! hub forms (snapshot sid id 10 false)))
+                  (reset! clock deadline))]
+      (swap! hub assoc :changes changes :max-sessions 3)
+      (with-redefs-fn {#'client/now-ms (fn ^long [] (long @clock))
+                       #'client/target! (constantly {:base-url "http://127.0.0.1:17939"
+                                                      :host "127.0.0.1" :port 17939})
+                       #'client/ensure-client! (constantly nil)
+                       #'http/request
+                       (fn [{:keys [body timeout]}]
+                         (let [deadline (+ @clock timeout)]
+                           (expect (>= timeout 30000))
+                           (swap! posts conj (get (wire/parse-json body) "attach"))
+                           (doseq [{sid "session_id" id "attach_id"} (peek @posts)]
+                             (let [ready (swap! tail #(-> (max % @clock) (+ 25500)))]
+                               (swap! jobs conj [ready sid id])))
+                           (tick! (min deadline @tail))
+                           (when (< deadline @tail)
+                             (throw (java.net.http.HttpTimeoutException. "Control timed out")))
+                           {:status 200 :body "{}"}))
+                       #'client/await-attach-control-slot!
+                       (fn [_ _]
+                         (when (seq @posts)
+                           (when (or (>= @clock 120000) (not-any? :pending-attach (vals (:sessions @hub))))
+                             (throw (InterruptedException.)))
+                           (tick! (min (or (ffirst @jobs) 120000)
+                                       (or (#'client/next-attach-due @hub) 120000)))))}
+        #(#'client/run-attach-controls! hub changes nil "stream"))
+      (expect (= 1 (count @posts)))
+      (expect (= 76500 @clock))
+      (expect (every? #(= :attached (:phase %)) (vals (:sessions @hub))))))
+  (it "doubles the snapshot deadline up to the cap and resets it on proof"
+    (let [hub (attach-hub [["a" identity]])
+          clock (atom 0)
+          forms (volatile! {})
+          post! (fn [response]
+                  (let [before @hub body (plan! hub) tab (get-in @hub [:sessions "a"])]
+                    (locking hub (#'client/finish-attach-control! hub before body response))
+                    (- (get-in tab [:pending-attach :due]) @clock)))]
+      (with-redefs-fn {#'client/now-ms (fn ^long [] (long @clock))
+                       #'client/attach-snapshot-timeout-ms 30000}
+        (fn []
+          (doseq [wait [30000 60000 120000 120000]]
+            (expect (= wait (post! (java.io.IOException. "Response lost"))))
+            (reset! clock (get-in @hub [:sessions "a" :attach-retry-at])))
+          (#'client/apply-attach-frame! hub forms (snapshot "a" 4 10 false))
+          (swap! hub assoc-in [:sessions "a" :requested-recovery] {:token (Object.) :needed? (constantly true)})
+          (expect (= 30000 (post! {}))))))))
+
+(defdescribe attach-control-failure
+  (it "retries an unknown detach but does not retry proved attaches"
+    (doseq [all-proved? [true false]]
+      (let [hub (attach-hub [["a" identity] ["c" identity]])
+            changes (proxy [java.util.concurrent.Semaphore] [1]
+                      (acquire [] (when-not (.tryAcquire ^java.util.concurrent.Semaphore this)
+                                    (throw (InterruptedException.)))))
+            forms (volatile! {})
+            posts (atom [])
+            closed? (atom false)
+            in (proxy [java.io.ByteArrayInputStream] [(byte-array 0)]
+                 (close [] (reset! closed? true)))
+            read! #(#'client/apply-attach-frame! hub forms %)]
+        (plan! hub)
+        (read! (snapshot "a" 1 10 true))
+        (read! (snapshot "c" 2 10 true))
+        (swap! hub assoc :changes changes)
+        (swap! hub assoc-in [:sessions "b"] {:token (Object.) :recent 3 :sink identity})
+        (swap! hub assoc-in [:sessions "a" :requested-recovery] {:token (Object.) :needed? (constantly true)})
+        (with-redefs-fn {#'client/send-attach-control!
+                         (fn [_ body]
+                           (if (= 1 (count (swap! posts conj body)))
+                             (do (read! (snapshot "a" 3 12 true))
+                                 (when all-proved? (read! (snapshot "b" 4 12 true)))
+                                 (throw (java.io.IOException. "Response lost")))
+                             (do (when-let [id (get-in body [:attach 0 :attach_id])]
+                                   (read! (snapshot "b" id 12 true)))
+                                 {})))
+                         #'client/sse-reconnect-backoff-ms 0}
+          #(#'client/run-attach-controls! hub changes in "stream"))
+        (expect (= (cond-> [{:attach [{:session_id "a" :attach_id 3} {:session_id "b" :attach_id 4}]
+                             :detach ["c"]}
+                            {:attach [] :detach ["c"]}]
+                     (not all-proved?) (conj {:attach [{:session_id "b" :attach_id 5}] :detach []}))
+                   @posts))
+        (expect (not @closed?))
+        (expect (= [:attached :attached nil] (mapv #(get-in @hub [:sessions % :phase]) ["a" "b" "c"]))))))
+  (it "keeps the prior registration live and retries an unknown control result"
+    (let [failure (java.io.IOException. "Request did not arrive")]
+      (let [seen (atom [])
+            hub (attach-hub [["a" #(swap! seen conj %)]])
+            forms (volatile! {})
+            changes (java.util.concurrent.Semaphore. 1)
+            posted (atom [])
+            read! #(#'client/apply-attach-frame! hub forms %)]
+        (plan! hub)
+        (read! (snapshot "a" 1 10 true))
+        (swap! hub assoc :changes changes)
+        (swap! hub assoc-in [:sessions "a" :requested-recovery] {:token (Object.) :needed? (constantly true)})
+        (with-redefs-fn {#'client/send-attach-control!
+                         (fn [_ body]
+                           (let [id (get-in body [:attach 0 :attach_id])]
+                             (if (= 1 (count (swap! posted conj id)))
+                               (do (read! {"type" "session.detail" "session_id" "a" "attach_id" 1})
+                                   (read! {"type" "turn.started" "session_id" "a" "seq" 11})
+                                   (throw failure))
+                               (do (read! (snapshot "a" id 12 true))
+                                   (swap! hub dissoc :changes)
+                                   (.release changes)
+                                   {"attached" [{"session_id" "a" "attach_id" id}]}))))}
+          #(#'client/run-attach-controls! hub changes nil "stream"))
+        (expect (= ["session.attached" "session.detail" "turn.started" "gateway.disconnected" "session.attached"]
+                   (mapv #(get % "type") @seen)))
+        (expect (= [2 3] @posted))
+        (expect (= :attached (get-in @hub [:sessions "a" :phase]))))))
+  (it "retains the active registration when the control is rejected"
+    (let [seen (atom [])
+          hub (attach-hub [["a" #(swap! seen conj %)]])
+          forms (volatile! {})
+          changes (java.util.concurrent.Semaphore. 1)
+          posts (atom 0)
+          read! #(#'client/apply-attach-frame! hub forms %)]
+      (plan! hub)
+      (read! (snapshot "a" 1 10 true))
+      (swap! hub assoc :changes changes)
+      (swap! hub assoc-in [:sessions "a" :requested-recovery] {:token (Object.) :needed? (constantly true)})
+      (with-redefs-fn {#'client/send-attach-control!
+                       (fn [_ _]
+                         (swap! posts inc)
+                         (throw (ex-info "Control rejected" {:http-status 409})))
+                       #'client/await-attach-control-slot!
+                       (let [wait! @#'client/await-attach-control-slot!]
+                         (fn [hub changes]
+                           (if (zero? @posts) (wait! hub changes) (throw (InterruptedException.)))))}
+        #(#'client/run-attach-controls! hub changes nil "stream"))
+      (read! {"type" "session.detail" "session_id" "a" "attach_id" 1})
+      (expect (= 1 @posts))
+      (expect (nil? (get-in @hub [:sessions "a" :pending-attach])))
+      (expect (= ["session.attached" "session.detail"] (mapv #(get % "type") @seen)))))
+  (it "keeps an evicted registration live until its detach succeeds"
+    (let [seen (atom [])
+          hub (attach-hub [["a" identity] ["b" #(swap! seen conj %)]])
+          forms (volatile! {})
+          changes (java.util.concurrent.Semaphore. 1)
+          posts (atom [])
+          read! #(#'client/apply-attach-frame! hub forms %)]
+      (plan! hub)
+      (read! (snapshot "b" 2 10 true))
+      (swap! hub assoc :changes changes :max-sessions 1)
+      (with-redefs-fn {#'client/send-attach-control!
+                       (fn [_ body]
+                         (swap! posts conj body)
+                         (read! {"type" "session.detail" "session_id" "b" "attach_id" 2})
+                         (if (= 1 (count @posts))
+                           (do (.release changes)
+                               (throw (ex-info "Control rejected" {:http-status 409})))
+                           {"detached" ["b"]}))
+                       #'client/await-attach-control-slot!
+                       (let [wait! @#'client/await-attach-control-slot!]
+                         (fn [hub changes]
+                           (if (< (count @posts) 2) (wait! hub changes) (throw (InterruptedException.)))))}
+        #(#'client/run-attach-controls! hub changes nil "stream"))
+      (read! {"type" "session.detail" "session_id" "b" "attach_id" 2})
+      (expect (= (repeat 2 {:attach [] :detach ["b"]}) @posts))
+      (expect (= ["session.attached" "session.detail" "session.detail"] (mapv #(get % "type") @seen)))
+      (expect (nil? (get-in @hub [:sessions "b" :phase])))))
+  (it "opens a fresh stream only after three accepted controls without a snapshot"
+    (let [hub (attach-hub [["a" identity]])
+          changes (java.util.concurrent.Semaphore. 1)
+          posts (atom [])
+          closed? (atom false)
+          in (proxy [java.io.ByteArrayInputStream] [(byte-array 0)]
+               (close [] (reset! closed? true)))]
+      (swap! hub assoc :changes changes)
+      (with-redefs-fn {#'client/send-attach-control! (fn [_ body] (swap! posts conj (get-in body [:attach 0 :attach_id])) {})
+                       #'client/attach-snapshot-timeout-ms 0
+                       #'client/sse-reconnect-backoff-ms 0}
+        #(#'client/run-attach-controls! hub changes in "stream"))
+      (expect (= [[1 2 3] true] [@posts @closed?]))))
+  (it "keeps reconnect backoff until wanted tabs have their snapshots"
+    (let [hub (attach-hub [["a" identity] ["b" identity]])
+          forms (volatile! {})]
+      (swap! hub assoc :reconnect-failures 5)
+      (plan! hub)
+      (#'client/apply-attach-frame! hub forms (snapshot "b" 2 10 true))
+      (expect (= 5 (:reconnect-failures @hub)))
+      (#'client/apply-attach-frame! hub forms (snapshot "a" 1 11 true))
+      (expect (nil? (:reconnect-failures @hub)))))
+  (it "keeps the prior registration live until the snapshot deadline"
+    (let [seen (atom [])
+          hub (attach-hub [["a" #(swap! seen conj (get % "type"))]])
+          clock (atom 0)
+          forms (volatile! {})]
+      (plan! hub)
+      (#'client/apply-attach-frame! hub forms (snapshot "a" 1 10 true))
+      (swap! hub assoc-in [:sessions "a" :requested-recovery] {:token (Object.) :needed? (constantly true)})
+      (with-redefs-fn {#'client/now-ms (fn ^long [] (long @clock))
+                       #'client/attach-snapshot-timeout-ms 1000}
+        (fn []
+          (let [before @hub
+                body (plan! hub)]
+            (locking hub
+              (#'client/finish-attach-control! hub before body {"attached" [{"session_id" "a" "attach_id" 2}]}))
+            (expect (= ["session.attached"] @seen))
+            (reset! clock 1000)
+            (#'client/expire-attach-controls! hub)
+            (expect (= ["session.attached" "gateway.disconnected"] @seen))
+            (expect (get-in @hub [:sessions "a" :attach-unknown?])))))))
+  (it "does not retry a deadline when the matching snapshot applies"
+    (let [hub (attach-hub [["a" identity]])
+          changes (java.util.concurrent.Semaphore. 1)
+          forms (volatile! {})
+          posts (atom [])
+          waits (atom 0)]
+      (swap! hub assoc :changes changes)
+      (with-redefs-fn {#'client/send-attach-control! (fn [_ body] (swap! posts conj body) {})
+                       #'client/attach-snapshot-timeout-ms 0
+                       #'client/await-attach-control-slot!
+                       (fn [_ _]
+                         (case (swap! waits inc)
+                           1 nil
+                           2 (#'client/apply-attach-frame! hub forms (snapshot "a" 1 11 true))
+                           (throw (InterruptedException.))))}
+        #(#'client/run-attach-controls! hub changes nil "stream"))
+      (expect (= [{:attach [{:session_id "a" :attach_id 1}] :detach []}] @posts))
+      (expect (= :attached (get-in @hub [:sessions "a" :phase])))))
+  (it "does not retry a missing session on the first use of an attach ID"
+    (let [hub (attach-hub [["a" identity]])
+          changes (java.util.concurrent.Semaphore. 1)
+          posts (atom 0)
+          closed? (atom false)
+          in (proxy [java.io.ByteArrayInputStream] [(byte-array 0)]
+               (close [] (reset! closed? true)))]
+      (swap! hub assoc :changes changes)
+      (with-redefs-fn {#'client/send-attach-control! (fn [_ _] (swap! posts inc) {"missing" ["a"]})
+                       #'client/await-attach-control-slot!
+                       (fn [_ _] (when (pos? @posts) (throw (InterruptedException.))))}
+        #(#'client/run-attach-controls! hub changes in "stream"))
+      (expect (= [1 false true] [@posts @closed? (get-in @hub [:sessions "a" :missing?])]))
+      (expect (empty? (:attach (plan! hub))))))
+  (it "does not replay a missed event already applied by the prior registration"
+    (let [seen (atom [])
+          hub (attach-hub [["a" #(swap! seen conj %)]])
+          forms (volatile! {})
+          read! #(#'client/apply-attach-frame! hub forms %)
+          live {"type" "turn.started" "session_id" "a" "seq" 11}]
+      (plan! hub)
+      (read! (snapshot "a" 1 10 true))
+      (swap! hub assoc-in [:sessions "a" :requested-recovery] {:token (Object.) :needed? (constantly true)})
+      (plan! hub)
+      (read! live)
+      (read! (assoc (snapshot "a" 2 12 false) "missed" [live (assoc live "seq" 12)]))
+      (expect (= [10 11 12] (mapv #(get % "seq") @seen)))
+      (expect (= [12] (mapv #(get % "seq") (get (last @seen) "missed")))))))
+
+(defn- attach-failure-run
+  "Run the control and reconnect loops with a test clock."
+  [prior? failure failures]
+  (let [clock (atom 0)
+        failed (atom 0)
+        stopped? (atom false)
+        opened (atom 0)
+        posted (atom [])
+        seen (atom [])
+        live-seqs (atom [])
+        notices (atom [])
+        closed? (atom false)
+        hub (attach-hub [["a" #(swap! seen conj %)]])
+        forms (volatile! {})
+        read! #(#'client/apply-attach-frame! hub forms %)
+        pause! (fn [ms]
+                 (when (>= (swap! clock + ms) 120000)
+                   (reset! stopped? true)
+                   (throw (InterruptedException.))))
+        changes! (fn [] (proxy [java.util.concurrent.Semaphore] [1]
+                          (acquire [] (when-not (.tryAcquire ^java.util.concurrent.Semaphore this)
+                                        (reset! stopped? true)
+                                        (throw (InterruptedException.))))
+                          (tryAcquire
+                            ([] (proxy-super tryAcquire))
+                            ([ms _unit] (if (proxy-super tryAcquire) true (do (pause! ms) false))))))
+        open! (fn [_]
+                (let [n (swap! opened inc)
+                      changes (changes!)
+                      in (proxy [java.io.ByteArrayInputStream] [(byte-array 0)]
+                           (close [] (reset! closed? true)))]
+                  (reset! closed? false)
+                  (when (and prior? (= 1 n))
+                    (plan! hub)
+                    (read! (snapshot "a" 1 10 true))
+                    (swap! hub assoc-in [:sessions "a" :requested-recovery]
+                           {:token (Object.) :needed? (constantly true)}))
+                  (swap! hub assoc :changes changes :remote (:remote @hub {}) :next-id (:next-id @hub))
+                  (when-not (= 1 n) (swap! hub assoc :next-id 0))
+                  (#'client/run-attach-controls! hub changes in "stream")
+                  (when-not @closed? (reset! stopped? true))))
+        post! (fn [_ body]
+                (let [id (get-in body [:attach 0 :attach_id])
+                      stream @opened
+                      retry? (= [stream id] (peek @posted))]
+                  (when (> (count (swap! posted conj [stream id])) 130)
+                    (reset! stopped? true)
+                    (throw (InterruptedException.)))
+                  (when (and prior? (#{400 409 413} failure) (< @failed failures))
+                    (let [seq (+ 11 @failed)]
+                      (swap! live-seqs conj seq)
+                      (read! {"type" "turn.started" "session_id" "a" "seq" seq})))
+                  (cond
+                    (and (#{500 504} failure) retry?) {"missing" ["a"]}
+                    (>= @failed failures)
+                    (do (read! (snapshot "a" id 99 true)) (reset! stopped? true) {})
+                    (= :missing failure)
+                    (do (swap! failed inc) {"missing" ["a"]})
+                    :else
+                    (do (swap! failed inc)
+                        (cond (integer? failure) (throw (ex-info "Control failed" {:http-status failure}))
+                              (= :lost failure) (throw (java.io.IOException. "Response lost"))
+                              :else {})))))]
+    (with-redefs-fn {#'client/client-finalizing? stopped?
+                     #'client/now-ms (fn ^long [] (long @clock))
+                     #'client/attach-snapshot-timeout-ms 1000
+                     #'client/read-attach-stream! open!
+                     #'client/send-attach-control! post!
+                     #'client/attach-pause! pause!
+                     #'notifications/notify! (fn [text & _] (swap! notices conj text))}
+      #(try (#'client/run-attach-stream! hub) (catch InterruptedException _ nil)))
+    {:seen @seen :posts @posted :opens @opened :live-seqs @live-seqs :failed @failed
+     :elapsed @clock :blocked (:attach-blocked @hub) :notices @notices}))
+
+(defn- attach-failure-batch
+  "Reserve all IDs before installing watches in order."
+  [scenario]
+  (let [lose-response? (= :lost scenario)
+        live-sibling? (= :live-sibling scenario)
+        clock (atom 0)
+        last-id (atom 0)
+        watches (atom {})
+        posts (atom [])
+        failures (atom 0)
+        seen (atom [])
+        live-seq (atom (if live-sibling? 10 20))
+        hub (attach-hub [["a" identity] ["b" #(swap! seen conj %)]])
+        forms (volatile! {})
+        closed? (atom false)
+        changes (proxy [java.util.concurrent.Semaphore] [1]
+                  (acquire [] (when-not (.tryAcquire ^java.util.concurrent.Semaphore this)
+                                (throw (InterruptedException.))))
+                  (tryAcquire
+                    ([] (proxy-super tryAcquire))
+                    ([ms _] (if (proxy-super tryAcquire) true (do (swap! clock + ms) false)))))
+        in (proxy [java.io.ByteArrayInputStream] [(byte-array 0)]
+             (close [] (reset! closed? true)))
+        emit! (fn []
+                (when (get @watches "b")
+                  (#'client/apply-attach-frame! hub forms {"type" "turn.started" "session_id" "b"
+                                                          "seq" (swap! live-seq inc)})))
+        register! (fn [sid id seq]
+                    (swap! watches assoc sid id)
+                    (#'client/apply-attach-frame! hub forms (snapshot sid id seq true))
+                    (when (= "b" sid) ((:complete-reset! (meta (peek @seen))))))
+        post! (fn [_ {:keys [attach detach]}]
+                (swap! posts conj (mapv (juxt :session_id :attach_id) attach))
+                (when (some (fn [{:keys [session_id attach_id]}]
+                              (and (<= attach_id @last-id) (not= attach_id (get @watches session_id)))) attach)
+                  (throw (ex-info "Old ID" {:http-status 400})))
+                (swap! last-id #(reduce max % (map :attach_id attach)))
+                (swap! watches #(apply dissoc % detach))
+                (doseq [{:keys [session_id attach_id]} attach]
+                  (swap! watches dissoc session_id)
+                  (when (and (= "a" session_id) (or (not lose-response?) (zero? @failures)))
+                    (swap! failures inc)
+                    (emit!)
+                    (if lose-response? (throw (java.io.IOException. "Response lost"))
+                        (throw (ex-info "Watch was removed" {:http-status 500}))))
+                  (register! session_id attach_id 20))
+                {})]
+    (when-not live-sibling?
+      (swap! hub assoc-in [:sessions "b" :recent] -1)
+      (swap! hub assoc :max-sessions 1))
+    (plan! hub)
+    (register! "a" 1 10)
+    (when live-sibling? (register! "b" 2 10))
+    (reset! last-id (if live-sibling? 2 1))
+    (swap! hub assoc :max-sessions 2)
+    (swap! hub assoc-in [:sessions "a" :requested-recovery] {:token (Object.) :needed? (constantly true)})
+    (swap! hub assoc :changes changes)
+    (with-redefs-fn {#'client/now-ms (fn ^long [] (long @clock))
+                     #'client/await-attach-control-slot!
+                     (let [wait! @#'client/await-attach-control-slot!]
+                       (fn [hub changes]
+                         (if (> (count @posts) 6) (throw (InterruptedException.)) (wait! hub changes))))
+                     #'client/send-attach-control! post!}
+      #(#'client/run-attach-controls! hub changes in "stream"))
+    {:hub hub :seen @seen :posts @posts :watches @watches :closed? @closed?}))
+
+(defdescribe attach-recent-recovery
+  (it "services a retained watch after focus changes, or detaches it when the slot is full"
+    (doseq [limit [2 1]]
+      (let [clock (atom 0)
+            seen (atom [])
+            hub (attach-hub [["a" #(swap! seen conj %)] ["b" identity]])
+            forms (volatile! {})
+            read! #(#'client/apply-attach-frame! hub forms %)
+            frame {"type" "session.title_updated" "session_id" "a" "seq" 11}]
+        (swap! hub assoc :max-sessions limit :clock 0)
+        (doseq [{:keys [session_id attach_id]} (:attach (plan! hub))]
+          (read! (snapshot session_id attach_id 10 false)))
+        (with-redefs-fn {#'client/attach-hub hub
+                         #'client/now-ms (fn ^long [] (long @clock))}
+          (fn []
+            (let [needed? (atom true)]
+              (client/refresh-tab-attach! "a" (Object.) #(deref needed?))
+              (let [before @hub control (plan! hub)]
+                (expect (= ["a"] (mapv :session_id (:attach control))))
+                (locking hub
+                  (#'client/finish-attach-control! hub before control (ex-info "Watch was removed" {:http-status 500}))))
+              (reset! needed? false))
+            (client/focus-session! "b")
+            (if (= 1 limit)
+              (let [before @hub control (plan! hub)]
+                (expect (= ["a"] (:detach control)))
+                (doseq [{:keys [session_id attach_id]} (:attach control)]
+                  (read! (snapshot session_id attach_id 10 false)))
+                (locking hub (#'client/finish-attach-control! hub before control {"detached" ["a"]}))
+                (expect (nil? (get-in @hub [:sessions "a" :attach-retry-at])))
+                (client/focus-session! "a"))
+              (do (expect (empty? (:attach (plan! hub))))
+                  (reset! clock (get-in @hub [:sessions "a" :attach-retry-at]))))
+            (let [control (plan! hub)
+                  [{:keys [session_id attach_id after]}] (:attach control)]
+              (expect (= ["a" 10] [session_id after]))
+              (read! (assoc (snapshot "a" attach_id 11 false) "missed" [frame]))
+              (client/focus-session! "a")
+              (expect (empty? (:attach (plan! hub)))))))
+        (expect (= :attached (get-in @hub [:sessions "a" :phase])))
+        (expect (= [11] (mapv #(get % "seq") (get (peek @seen) "missed"))))))))
+
+(defdescribe attach-control-isolation
+  (it "keeps a healthy sibling live during repeated failures of the first watch"
+    (let [{:keys [hub seen watches posts closed?]} (attach-failure-batch :live-sibling)]
+      (expect (not closed?))
+      (expect (= 2 (get watches "b")))
+      (expect (every? #(= ["a"] (mapv first %)) posts))
+      (expect (= (vec (range 10 (+ 10 (count seen)))) (mapv #(get % "seq") seen)))
+      (#'client/attach-stream-lost! hub)
+      (swap! hub assoc :remote {} :next-id 0)
+      (expect (= (get (last seen) "seq") (some #(when (= "b" (:session_id %)) (:after %)) (:attach (plan! hub)))))))
+  (it "attaches a new sibling despite permanent failure of the first batch entry"
+    (let [{:keys [hub seen watches posts closed?]} (attach-failure-batch :new-sibling)]
+      (expect (not closed?))
+      (expect (= [["a" 2] ["b" 3]] (first posts)))
+      (expect (every? #(= 1 (count %)) (rest posts)))
+      (expect (= 5 (get watches "b")))
+      (expect (= [20 21 22 23 24] (into [] (keep #(get % "seq")) seen)))
+      (expect (get-in @hub [:sessions "a" :attach-retry-at]))
+      (expect (not (get-in @hub [:sessions "b" :attach-not-live?])))
+      (#'client/attach-stream-lost! hub)
+      (swap! hub assoc :remote {} :next-id 0)
+      (expect (= 24 (some #(when (= "b" (:session_id %)) (:after %)) (:attach (plan! hub)))))))
+  (it "recovers both watches when the partial batch failure response is lost"
+    (let [{:keys [hub watches posts closed?]} (attach-failure-batch :lost)]
+      (expect (not closed?))
+      (expect (= [["a" 2] ["b" 3]] (first posts)))
+      (expect (= 3 (count posts)))
+      (expect (every? #(= 1 (count %)) (rest posts)))
+      (expect (= ["a" "b"] (sort (keys watches))))
+      (expect (= watches (update-vals (:sessions @hub) :attach-id))))))
+
+(defdescribe attach-control-reconnect
+  (it "recovers every attach failure without user action"
+    (doseq [prior? [false true]
+            failure [400 409 413 404 500 504 :lost :no-snapshot]
+            failures [1 3 6]]
+      (let [{:keys [seen posts opens live-seqs failed]} (attach-failure-run prior? failure failures)
+            label (str [prior? failure failures])]
+        (expect (= failures failed) label)
+        (expect (some #(= 99 (get % "seq")) seen) label)
+        (let [n (inc failures)
+              expected (case failure
+                         404 [n n]
+                         :no-snapshot [n (inc (quot failures 3))]
+                         [n 1])]
+          (expect (= expected [(count posts) opens]) label))
+        (when (and prior? (#{400 409 413} failure))
+          (expect (= live-seqs (into [] (keep #(when (= "turn.started" (get % "type")) (get % "seq"))) seen)) label)
+          (expect (= 1 opens) label))
+        (expect (= (count posts) (count (distinct posts))) label)
+        (when (#{500 504 :lost :no-snapshot} failure)
+          (expect (some #(= "gateway.disconnected" (get % "type")) seen) label))
+        (when (and (not prior?) (#{400 409 413} failure))
+          (expect (= (mapv #(vector 1 %) (range 1 (+ 2 failures))) posts) label)))))
+  (it "limits control and stream attempts during a permanent failure"
+    (doseq [prior? [false true]
+            failure [400 409 413 404 500 504 :lost :no-snapshot]]
+      (let [{:keys [posts opens seen elapsed]} (attach-failure-run prior? failure Long/MAX_VALUE)
+            label (str [prior? failure])]
+        (expect (>= elapsed 120000) label)
+        (expect (<= 1 opens 28) label)
+        (expect (<= 1 (count posts) 84) label)
+        (when-not (and prior? (#{400 409 413} failure))
+          (expect (some #(= "gateway.disconnected" (get % "type")) seen) label)))))
+  (it "stops missing sessions and access or upgrade refusals"
+    (doseq [prior? [false true] status [:missing 401 403 426] failures [1 3 6 Long/MAX_VALUE]]
+      (let [{:keys [posts opens seen blocked notices]} (attach-failure-run prior? status failures)]
+        (expect (= [1 1] [(count posts) opens]) (str [prior? status failures]))
+        (expect (not-any? #(= 99 (get % "seq")) seen))
+        (if (= :missing status)
+          (expect (nil? blocked))
+          (do (expect (str/includes? blocked (if (= status 426) "Update" "authentication")))
+              (expect (= [blocked] notices)))))))
+  (it "clears the access stop on explicit resync and attaches again"
+    (let [hub (attach-hub [["a" identity]])
+          starts (atom 0)
+          consulted? (atom true)
+          client-id (atom "client")]
+      (swap! hub assoc :attach-blocked "Authentication failed")
+      (with-redefs-fn {#'client/attach-hub hub
+                       #'client/target-checked? consulted?
+                       #'client/client-id client-id
+                       #'client/ensure-attach-stream! (fn [] (swap! starts inc))}
+        (fn [] (client/resync-attach!) (client/resync-attach!)))
+      (expect (= [nil false nil 1] [(:attach-blocked @hub) @consulted? @client-id @starts]))
+      (plan! hub)
+      (#'client/apply-attach-frame! hub (volatile! {}) (snapshot "a" 1 11 true))
+      (expect (= :attached (get-in @hub [:sessions "a" :phase]))))))
 
 (defdescribe attach-cold-cursor
   (it "omits an incomplete cursor and ignores completion of an old attach"

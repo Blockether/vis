@@ -1069,8 +1069,8 @@
                     "turn_id" "q1"
                     "reason" "cancelled"
                     "request" "queued words"}))))
-    (it "turn.queued.drained (gateway auto-start) projects to :delete"
-        (expect (= {:phase :queue-sync :op :delete :turn-id "q1"}
+    (it "marks a queue removal that starts a turn"
+        (expect (= {:phase :queue-sync :op :delete :turn-id "q1" :started? true}
                    (g->c {"type" "turn.queued.drained" "turn_id" "q1"}))))
     (it "refreshes recording words, not measures the terminal does not show"
         (let [frame {"type" "turn.attachment_updated" "turn_id" "t1" "attachment_id" "a1" "seq" 7}]
