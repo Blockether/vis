@@ -109,7 +109,7 @@ async fn load(client: &Client, target: Target, session: Option<String>) -> Reply
 async fn load_inventory(client: &Client, target: Target, session: Option<String>) -> SettingsMsg {
     let scope = scope(&target);
     let machine = target.scope() == "global";
-    let (catalog, mcp, router, agent, thinking) = tokio::join!(
+    let (catalog, mcp, router, (agent, thinking)) = tokio::join!(
         client.settings(scope, session.as_deref()),
         client.mcp_servers(scope),
         async {
@@ -121,19 +121,14 @@ async fn load_inventory(client: &Client, target: Target, session: Option<String>
         },
         async {
             if machine {
-                client.setting(scope, "agent_name").await.ok()
-            } else {
-                None
-            }
-        },
-        async {
-            if machine {
-                client
+                let agent = client.setting(scope, "agent_name").await.ok();
+                let thinking = client
                     .setting(scope, "simplified_thinking_modes")
                     .await
-                    .ok()
+                    .ok();
+                (agent, thinking)
             } else {
-                None
+                (None, None)
             }
         },
     );

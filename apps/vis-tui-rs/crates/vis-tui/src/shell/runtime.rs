@@ -35,6 +35,7 @@ pub struct Runtime {
     pub navigator: NavigatorState,
     pub navigator_intents: BTreeMap<String, Intent>,
     pub settings: SettingsState,
+    pub(super) settings_edit: Option<super::settings_editor::Intent>,
     pub startup: startup::Phase,
     pub attempted_startup: bool,
     pub painted: Painted,
@@ -94,6 +95,7 @@ impl Runtime {
             );
             // Do not store layout in the application reducer.
             let state = self.transcript.entry(session.id.clone()).or_default();
+            transcript::update(state, TranscriptMsg::Clock(now));
             for effect in state.sync(session) {
                 if matches!(effect, TranscriptEffect::ReadBefore { .. }) {
                     messages.push(Message::Session {
@@ -210,6 +212,25 @@ impl Runtime {
     }
 
     pub fn overlay_input(&mut self, event: Event) -> Input {
+        if self
+            .dialogs
+            .top()
+            .is_some_and(|m| m.id == crate::settings::dialog::SETTINGS_ID)
+        {
+            match event {
+                Event::Key(key) if key.code == KeyCode::F(1) => {
+                    return self.settings_input(crate::settings::SettingsMsg::Details);
+                }
+                Event::Paste(text) => {
+                    let mut input = Input::default();
+                    for ch in text.chars().filter(|ch| !ch.is_control()) {
+                        input.merge(self.settings_input(crate::settings::SettingsMsg::Search(ch)));
+                    }
+                    return input;
+                }
+                _ => {}
+            }
+        }
         if self
             .dialogs
             .top()
@@ -499,6 +520,9 @@ impl Runtime {
             "new-session" => {
                 input.requests.push(Feature::CreateSession);
                 None
+            }
+            "delete-session" | "rename-session" | "archive-session" => {
+                return session.map_or(input, |session| self.session_action(session, verb));
             }
             "pick-model" => {
                 if let Some(sid) = sid {

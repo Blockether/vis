@@ -10,6 +10,7 @@ pub mod layout;
 pub mod paint;
 pub mod paths;
 pub mod runtime;
+mod settings_editor;
 mod surfaces;
 
 use crate::composer::keymap::{BUILTIN, Keymap};
@@ -94,6 +95,7 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
         }
         ShellMsg::Input(Event::Key(key)) => route_key(state, key),
         ShellMsg::Input(Event::Mouse(mouse)) if state.frame.overlay_active => {
+            state.pointer = Some(Position::new(mouse.column, mouse.row));
             vec![Effect::Input(Slot::Overlay, Event::Mouse(mouse))]
         }
         ShellMsg::Input(Event::Mouse(mouse)) => {

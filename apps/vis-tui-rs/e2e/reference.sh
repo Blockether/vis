@@ -56,6 +56,6 @@ fi
 
 TZ=UTC "$tuidiff" run --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
   --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
-  --script "e2e/scenarios/$mode.tuid" --out "$out" -- \
+  --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   java -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \
   clojure.main -m com.blockether.vis.tui.main --gateway "$gateway" --gateway-token fixture ${args[@]+"${args[@]}"}

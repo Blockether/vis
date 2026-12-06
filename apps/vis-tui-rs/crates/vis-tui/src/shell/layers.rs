@@ -73,7 +73,11 @@ impl Runtime {
                     pane.view = model::materialize(view_value(id, &record.data, record.seq));
                 }
             } else {
-                let mut pane = live_views::Pane::opened(view_value(id, &record.data, record.seq));
+                let seq = record.data["seq"]
+                    .as_i64()
+                    .or_else(|| record.data["last_seq"].as_i64())
+                    .unwrap_or_default();
+                let mut pane = live_views::Pane::opened(view_value(id, &record.data, seq));
                 for patch in &record.patches {
                     let _ = pane.patch(patch);
                 }
@@ -84,13 +88,17 @@ impl Runtime {
             if session.views.live.contains_key(pane.id()) || pane.settlement.is_some() {
                 continue;
             }
-            if let Some(row) = session
-                .views
-                .recorded
-                .iter()
-                .rev()
-                .find(|r| r["view_id"].as_str().or_else(|| r["id"].as_str()) == Some(pane.id()))
-            {
+            if let Some(row) = session.views.recorded.iter().rev().find(|r| {
+                r["view_id"]
+                    .as_str()
+                    .or_else(|| r["id"].as_str())
+                    .or_else(|| r["view"]["view_id"].as_str())
+                    .or_else(|| r["view"]["id"].as_str())
+                    == Some(pane.id())
+            }) {
+                for patch in row["patches"].as_array().into_iter().flatten() {
+                    let _ = pane.patch(patch);
+                }
                 pane.settle(
                     row.get("result").unwrap_or(row),
                     row["ended_at"].as_i64().unwrap_or(now),
@@ -616,5 +624,60 @@ pub(crate) fn apply_live_paint(
                 action: hit.action,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ViewMsg;
+    use serde_json::json;
+    use vis_tui_wire::model::Session;
+
+    #[test]
+    fn switching_to_a_live_view_replays_patches_and_close_keeps_its_result() {
+        let mut session = SessionState::new(Session {
+            id: "session".into(),
+            channel: None,
+            title: None,
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            modified_at: None,
+            runtime_id: None,
+        });
+        session.views.apply(ViewMsg::Open {
+            kind: "live".into(),
+            data: json!({"view_id":"v","seq":4,"nodes":[]}),
+        });
+        session.views.apply(ViewMsg::Patch {
+            id: "v".into(),
+            patch: json!({"view_id":"v","seq":5,"ops":[{"op":"agent-note","text":"Ready"}]}),
+            first_seq: Some(5),
+            last_seq: Some(5),
+            elided: false,
+        });
+        let mut runtime = Runtime::default();
+        runtime.sync_live(&session, 10);
+        assert_eq!(runtime.live["session"].panes[0].view["agent_note"], "Ready");
+
+        session.views.apply(ViewMsg::Patch {
+            id: "v".into(),
+            patch: json!({"view_id":"v","seq":6,"ops":[]}),
+            first_seq: Some(6),
+            last_seq: Some(6),
+            elided: false,
+        });
+        session.views.apply(ViewMsg::Close {
+            id: "v".into(),
+            result: json!({"reason":"complete","artifact_id":"a"}),
+        });
+        runtime.sync_live(&session, 20);
+        let pane = &runtime.live["session"].panes[0];
+        assert_eq!(pane.view["seq"], 6);
+        let result = pane.settlement.as_ref().unwrap();
+        assert_eq!(result.reason, "complete");
+        assert_eq!(result.artifact_id.as_deref(), Some("a"));
     }
 }

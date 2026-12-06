@@ -11,7 +11,7 @@ use crate::{
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
-    state::App,
+    state::{App, SessionState},
 };
 
 use super::runtime::{Input, Runtime};
@@ -111,19 +111,6 @@ impl Runtime {
         input
     }
 
-    fn settings_editor(&mut self, editor: settings::Editor) {
-        if let settings::Editor::Message { title, body } = editor {
-            dialogs::update(
-                &mut self.dialogs,
-                DialogsMsg::Open(dialogs::Modal::new(
-                    "settings/message",
-                    title,
-                    dialogs::Dialog::Text(dialogs::TextView::new(vec![body], false, false)),
-                )),
-            );
-        }
-    }
-
     fn navigator_effects(&mut self, effects: Vec<navigator::Effect>) -> Input {
         let mut input = Input::default();
         for effect in effects {
@@ -165,6 +152,36 @@ impl Runtime {
         input
     }
 
+    pub(super) fn session_action(&mut self, session: &SessionState, verb: &str) -> Input {
+        use navigator::menu::{Dialog, Target};
+        use vis_tui_wire::navigator::Mutation;
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        let target = Target::Session {
+            project: session.project_id.clone().unwrap_or_default(),
+            group: session.group_id.clone(),
+            id: session.id.clone(),
+        };
+        match verb {
+            "delete-session" => self.open_navigator_modal(modal::action(Dialog::Delete {
+                targets: vec![target],
+                label: "this session".into(),
+            })),
+            "rename-session" => self.open_navigator_modal(modal::action(Dialog::Rename {
+                target,
+                current: session.summary.title.clone().unwrap_or_default(),
+            })),
+            "archive-session" => input.requests.push(Feature::Mutate(Mutation::EditSession {
+                id: session.id.clone(),
+                edit: serde_json::json!({"archived": !session.archived}),
+            })),
+            _ => {}
+        }
+        input
+    }
+
     fn open_navigator_modal(&mut self, request: modal::Request) {
         self.navigator_intents
             .insert(request.modal.id.clone(), request.intent);
@@ -188,6 +205,9 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::settings_editor::ID {
+            return self.finish_settings_editor(result);
+        }
         if id == modal::BROWSER_ID {
             return self.browser_input(BrowserMsg::Close);
         }
@@ -406,6 +426,46 @@ impl Runtime {
                 height: layout.content.height,
                 indent: 2,
             },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use vis_tui_wire::{model::Session, navigator::Mutation};
+
+    #[test]
+    fn current_session_delete_targets_only_the_confirmed_session() {
+        let session = SessionState::new(Session {
+            id: "saved".into(),
+            title: Some("Saved session".into()),
+            channel: None,
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            modified_at: None,
+            runtime_id: None,
+        });
+        let mut runtime = Runtime::default();
+        let event = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        let open = runtime.session_action(&session, "delete-session");
+        assert!(open.requests.is_empty());
+        assert_eq!(runtime.dialogs.top().unwrap().title, "Delete session");
+        assert!(
+            runtime
+                .overlay_input(event(KeyCode::Esc))
+                .requests
+                .is_empty()
+        );
+        assert!(!runtime.dialogs.is_active());
+
+        runtime.session_action(&session, "delete-session");
+        assert!(
+            matches!(runtime.overlay_input(event(KeyCode::Enter)).requests.as_slice(),
+            [Feature::Mutate(Mutation::DeleteSession { id })] if id == "saved")
         );
     }
 }

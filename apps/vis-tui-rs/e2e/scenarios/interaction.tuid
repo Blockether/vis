@@ -1,0 +1,45 @@
+# Review an existing turn without sending or deleting anything.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x s s
+wait-text "Audit the sample" 15000
+keys "Audit"
+wait-idle 800
+keys Enter
+wait-text "Sample result" 15000
+keys C-x Tab
+wait-text "ACTIVITY" 15000
+keys C-x b j
+wait-text "wc -l" 15000
+wait-idle 500
+snap activity-expanded
+mouse wheel-up 14 38
+wait-idle 400
+snap transcript-wheel
+resize 80 24
+wait-idle 500
+snap narrow
+resize 200 60
+wait-idle 500
+snap wide
+paste "Draft from the clipboard"
+wait-text "Draft from the clipboard" 15000
+wait-idle 500
+snap paste-draft
+keys C-x p
+wait-text "Command Palette" 15000
+wait-idle 500
+snap command-palette
+keys Esc
+wait-idle 500
+keys C-x m c
+wait-text "Session model" 15000
+wait-idle 500
+snap model-picker
+keys Esc
+wait-idle 400
+keys C-x s d
+wait-text "Delete session" 15000
+wait-idle 500
+snap cancel-delete
+keys Esc
