@@ -67,6 +67,13 @@ for scene in "$@"; do
       done
       file="home/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
       cmp -- "$out/$scene-$theme-reference/$file" "$out/$scene-$theme-candidate/$file"
+    elif [[ "$scene" == queue-labels ]]; then
+      # An incremental Clojure paint can append the live fold after the queue hit.
+      # Use full paint order to test the fold and queue labels together.
+      for client in reference candidate; do
+        VIS_FORCE_FULL_FRAME=1 TUIDIFF_COLS="$cols" TUIDIFF_WORKSPACE="$workspace" \
+          "./e2e/$client.sh" "$mode" "$theme" "$out/$scene-$theme-$client"
+      done
     else
       TUIDIFF_COLS="$cols" TUIDIFF_WORKSPACE="$workspace" ./e2e/reference.sh "$mode" "$theme" "$out/$scene-$theme-reference"
       TUIDIFF_WORLD="${candidate_world:-$world}" TUIDIFF_COLS="$cols" TUIDIFF_WORKSPACE="$workspace" \

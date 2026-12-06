@@ -1,4 +1,4 @@
-# Send all queued prompts at the next iteration boundary.
+# Show jump labels on the open turn and the queue control.
 clock 1796527199999
 wait-text "Scratch pad" 240000
 wait-text "No git" 60000
@@ -12,12 +12,13 @@ wait-text "QUEUED · 1" 60000
 wait-text "Send (C-x q 1)" 60000
 tick 654
 keys C-x b z
-wait-text "Jump to fold" 15000
-sleep 550
-snap queue-label-notice
+wait-text "Jump to fold"
+tick 1
+snap queue-label-notice 13 3 "A THINKING" 33 103 "SSend"
 tick 4200
-sleep 550
-snap queue-labels
-keys Esc
-sleep 550
+wait-gone "Jump to fold"
+snap queue-labels 13 3 "A THINKING" 33 103 "SSend"
+keys C-g
+wait-text "▸ THINKING"
+tick 1
 snap queue-labels-cancelled

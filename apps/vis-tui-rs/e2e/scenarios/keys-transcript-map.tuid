@@ -1,7 +1,8 @@
 # Open the canvas map from the transcript without opening the side panel.
 clock 1800000000000
 wait-text "The report board is ready." 240000
-sleep 2800
+release 1
+release 2
 keys F4
 wait-text "0 fit" 15000
 sleep 400

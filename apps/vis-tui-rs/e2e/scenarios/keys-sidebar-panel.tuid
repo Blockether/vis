@@ -1,6 +1,7 @@
 # Cycle through the panel, sidebar, and chat while the live panel is open.
 wait-text "The report board is ready." 240000
-sleep 2800
+release 1
+release 2
 keys C-x b w
 wait-text "Projects" 15000
 keys C-x b p
