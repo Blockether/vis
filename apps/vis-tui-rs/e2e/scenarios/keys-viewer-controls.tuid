@@ -16,9 +16,9 @@ keys Down
 wait-idle 500
 snap viewer-navigation
 keys Esc
-wait-text "Checking inline Activity rendering" 15000
+wait-gone "Live view controls"
+wait-text "Checking inline Activity rendering"
 wait-idle 500
 snap viewer-controls-closed
 keys Esc
-wait-idle 500
-snap viewer-closed
+snap viewer-closed 13 3 "The report board is ready."

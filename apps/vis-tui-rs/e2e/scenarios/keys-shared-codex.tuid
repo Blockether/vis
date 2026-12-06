@@ -1,5 +1,6 @@
 # Cycle the session speed for a routed OpenAI Codex model.
-wait-text "gpt-5.3-codex" 120000
+wait-text "Scratch pad" 120000
+wait-text "gpt-5.3-codex"
 wait-idle 500
 snap codex-normal
 keys C-x m f
