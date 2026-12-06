@@ -145,7 +145,7 @@ impl SessionPicker {
             Key::Pointer(super::Pointer {
                 kind: super::PointerKind::Wheel(step),
                 ..
-            }) => step as isize,
+            }) => step,
             Key::Enter => {
                 return self.sessions.get(self.selected).map(|row| {
                     DialogResult::Item(Item {
