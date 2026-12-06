@@ -73,7 +73,7 @@ four states of the disclosure labels.
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
 | `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
-| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords` and `keys-shared-queue-labels` match labels, cancel and selection. `keys-shared-activity` reads both pages before it shows operation 35, and compares labels. Live artifact badges still need a check. |
+| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords` and `keys-shared-queue-labels` match labels, cancel and selection. `keys-shared-activity` reads both pages before it shows operation 35 and matches the clipped row and labels in both themes. Live artifact badges still need a check. |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
 | `C-x b p` | `live-panel` | `keymap.json:291` | DONE: `keys-shared-live-panel` matches the selected side app before hide and after restore, and the footer while hidden, in both themes; integration `live-canvas` covers live view patches |
 | `C-x b o` | `session-apps` | `keymap.json:299` | DONE: `keys-session-apps` checks this chord, app choices and placements in both themes |
