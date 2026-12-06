@@ -879,7 +879,7 @@ fn text_picture_card_does_not_expand_user_padding() {
 
     let bubble = Bubble::user("user", source.replace(" and make a note", ""));
     let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
-    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(30));
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(31));
 }
 
 #[test]

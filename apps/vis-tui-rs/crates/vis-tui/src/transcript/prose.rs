@@ -429,7 +429,9 @@ fn image_card(bodies: &[String], cols: usize, inset: usize, user: bool) -> Vec<R
         }
         let mut row = band();
         if user {
-            let measured = (2 + width(&image.name) + width(&image.label)).min(cols);
+            // The authored row includes a card marker and two spaces.
+            // Its padding also includes one cell outside the Rust content lane.
+            let measured = (4 + width(&image.name) + width(&image.label)).min(cols);
             row.source_width = u16::try_from(measured)
                 .ok()
                 .and_then(std::num::NonZeroU16::new);
