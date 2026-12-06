@@ -385,6 +385,45 @@ mod tests {
         ] if draft.text == "/workspace list "));
     }
 
+    #[test]
+    fn commands_without_local_intent_keep_the_text_for_gateway_submission() {
+        for text in [
+            "/workspace ",
+            "/workspace list",
+            "/workspace new",
+            "/goal ",
+            "/goal sample",
+            "/session-title ",
+            "/session-title sample",
+        ] {
+            let mut prompt = Prompt {
+                session: Some("current".into()),
+                ..Prompt::default()
+            };
+            prompt.editor.commands =
+                super::super::palette::slash_aliases(prompt.editor.keymap(), false, false);
+            prompt.local_commands = prompt.editor.commands.len();
+            let paste = prompt.input(Event::Paste(text.into()), 1);
+            assert!(matches!(paste.messages.as_slice(), [Message::Session {
+                action: SessionMsg::SetDraft(draft), ..
+            }] if draft.text == text));
+            let enter = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(enter.action.is_none());
+            assert_eq!(prompt.saved.text, text);
+            assert!(
+                enter.messages.iter().any(|message| matches!(
+                    message,
+                    Message::Session {
+                        action: SessionMsg::Submit { .. },
+                        ..
+                    }
+                )),
+                "gateway submission missing for {text}: {:?}",
+                enter.messages
+            );
+        }
+    }
+
     #[tokio::test]
     async fn file_drop_uses_the_gateway_contract_and_keeps_paths_out_of_the_draft() {
         let mut file = tempfile::NamedTempFile::new().unwrap();

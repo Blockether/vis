@@ -37,3 +37,12 @@ wait-text "No automations. Create one in the Companion app." 15000
 wait-idle 500
 snap slash-automations
 keys Esc
+# The recording entry is visible. Do not start the host microphone.
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Voice Recording"
+wait-text "Start or stop voice input" 15000
+wait-idle 500
+snap palette-voice-choice
+keys Esc

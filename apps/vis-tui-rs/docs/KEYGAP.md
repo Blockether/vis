@@ -114,8 +114,8 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | `group-delete` | `dialogs.clj:9770` | PARTIAL: uses the active session’s project and group; no saved action proof. | PARTIAL: local route; no matching PTY proof. |
 | `search-open` | `dialogs.clj:9774` | DONE: `keys-palette-conversation/palette-search` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
 | `pick-file` | `dialogs.clj:9778` | DONE: `keys-palette-tools/palette-attach` | DONE: `keys-palette-tools/slash-attach` |
-| `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | OPEN: Playback and ASR have fixture tests. To compare recording, use an isolated audio input or grant use of a microphone. |
-| `toggle-thinking-summary` | `dialogs.clj:9788` | OPEN: The setting is scoped to the current session. A replay with a model that supports the setting is needed. | Same local action. The slash is offered only on a model that supports it. |
+| `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | DONE: `keys-palette-tools/palette-voice-choice` shows the command. OPEN: To compare capture from either route, use an isolated audio input or grant use of a microphone. |
+| `toggle-thinking-summary` | `dialogs.clj:9788` | DIFFERENT by intent: Clojure keeps the old footer after `POST thinking_summary`. `settings? false` omits this row from the catalog that it reads again. `thinking_summary_toggle_uses_the_scoped_value_not_the_settings_catalog` proves that Rust uses the scoped value. | Same local action. The slash is offered only on a model that supports it. |
 | `toggle-all-details` | `dialogs.clj:9793` | DONE: `keys-palette-conversation/palette-fold` | DONE: `keys-palette-conversation/slash-fold` |
 | `toggle-detail-labels` | `dialogs.clj:9797` | DONE: `keys-palette-fold-labels/palette-labels` and `palette-fold-selected` | DONE: `keys-palette-fold-labels/slash-labels` and `slash-labels-cancelled` |
 | `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | DONE: `keys-palette-aliases/slash-settings` |
@@ -134,7 +134,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | Session extension and built-in commands from the gateway (names vary by session). | `client.clj:653`; `screen.clj:1453–1596` | DONE: The gateway owns the catalog. `reload_discards_old_catalog_and_ignores_out_of_order_replies` tests a reload, a nested name, and a late reply. |
 | Top-level and nested local manifest commands; omit unavailable, hidden and non-leaf entries. | `screen.clj:1386–1446` | N/A: `client.clj` reads `slash-cache*`, but does not write to it. There are no local manifest rows to merge. |
 | `/workspace`, `/workspace list`; do not intercept `/workspace new`. | `screen.clj:1638–1657` | N/A: The empty local manifest exposes no navigator intent. Forward the text to the gateway. |
-| Missing argument prompt, for example `/goal` and `/session-title`; pass explicit arguments to the engine. | `screen.clj:1659–1671` | N/A: The empty local manifest exposes no argument prompt. Forward the text to the gateway. |
+| Missing argument prompt, for example `/goal` and `/session-title`; pass explicit arguments to the engine. | `screen.clj:1659–1671` | N/A: The empty local manifest exposes no argument prompt. With the slash token complete, the editor forwards the text with its arguments. `commands_without_local_intent_keep_the_text_for_gateway_submission` checks the draft and submit route. |
 | Extension run key dispatch | `screen.clj:543–585` | DONE: `keys-extensions` runs the gateway binding and keeps the draft. The prefix hints and result notice match in both themes (`68dcbd932`). |
 | Slash filter, PgUp/PgDn, Enter complete and run, Tab completes. | `screen.clj:11579–11610`; `command_suggest.clj:79–89` | `composer/suggest.rs` filters the wire catalog. `composer.rs` handles page movement and completion. `state/session.rs::is_command` handles nested paths. |
 

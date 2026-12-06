@@ -1601,12 +1601,11 @@ fn merge_words(attachments: &mut [Value], words: &[Value]) {
 }
 
 #[cfg(test)]
-mod slash_tests {
+mod command_tests {
     use super::*;
 
-    #[test]
-    fn reload_discards_old_catalog_and_ignores_out_of_order_replies() {
-        let row = Session {
+    fn fixture() -> SessionState {
+        SessionState::new(Session {
             id: "fixture".into(),
             channel: Some("tui".into()),
             title: None,
@@ -1616,8 +1615,40 @@ mod slash_tests {
             live: false,
             modified_at: None,
             runtime_id: None,
-        };
-        let mut session = SessionState::new(row);
+        })
+    }
+
+    #[test]
+    fn thinking_summary_toggle_uses_the_scoped_value_not_the_settings_catalog() {
+        let mut session = fixture();
+        let mut update = Update::default();
+        session.action(SessionMsg::ToggleThinkingSummary, &mut update);
+        assert!(update.effects.is_empty());
+
+        session.model =
+            Some(json!({"provider":"fixture", "model":"fixture", "thinking_summary":true}));
+        session.action(SessionMsg::ToggleThinkingSummary, &mut update);
+        assert!(matches!(update.effects.as_slice(), [Effect::Session {
+            id, request: SessionRequest::ToggleThinkingSummary, ..
+        }] if id == "fixture"));
+
+        for enabled in [false, true] {
+            let mut painted = Update::default();
+            session.response(
+                SessionRequest::ToggleThinkingSummary,
+                Ok(json!({"id":"thinking_summary", "value":enabled, "enabled":enabled})),
+                1,
+                &mut painted,
+            );
+            assert!(painted.repaint);
+            assert!(session.thinking_summary_available());
+            assert_eq!(session.model.as_ref().unwrap()["thinking_summary"], enabled);
+        }
+    }
+
+    #[test]
+    fn reload_discards_old_catalog_and_ignores_out_of_order_replies() {
+        let mut session = fixture();
         let mut update = Update::default();
         let old = json!({"commands":[{"name":"/old", "saveable":true}]});
         let new = json!({"commands":[{"name":"/fixture inspect", "saveable":true}]});
