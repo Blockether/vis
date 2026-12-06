@@ -151,13 +151,13 @@ rows have fixed times, so relative dates cannot change the comparison.
 | `Enter` | `open` | `keymap.clj:495` | `navigator/reducer.rs::activate` |
 | `n` | `new-session` | `keymap.clj:496` | PARTIAL: sends group at creation or assigns the project after creation; project and group PTY cases still open |
 | `y` | `copy-session-id` | `keymap.clj:497` | PARTIAL: copies the marked `vis_session_id#…` value; clipboard capture still open |
-| `G` | `new-group` | `keymap.clj:498` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `G` | `new-group` | `keymap.clj:498` | DONE: `keys-sidebar-actions/new-group` and `group-colour`; a saved group appears after refresh in both themes |
 | `a` | `add-project` | `keymap.clj:499` | `navigator/reducer.rs::open_folder` |
 | `p` | `use-project` | `keymap.clj:500` | PARTIAL: opens a retained tab, the first saved session, or a new session in that project; test each branch |
 | `F` | `change-folder` | `keymap.clj:501` | `navigator/reducer.rs::open_folder` |
 | `s` | `settings` | `keymap.clj:502` | PARTIAL: opens settings for the selected scope and target; scoped PTY replay still open |
 | `Space` | `select` | `keymap.clj:503` | DONE: `keys-sidebar-rows/selected-project` and `selected-session` in both themes |
-| `m` | `move` | `keymap.clj:504` | PARTIAL: handles create-group-and-move; group list, selected rows and partial failure need PTY cases |
+| `m` | `move` | `keymap.clj:504` | PARTIAL: `keys-sidebar-actions/move-session` compares the searchable picker; group assignment and partial failure need PTY cases |
 | `u` | `ungroup` | `keymap.clj:505` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
 | `d` | `details` | `keymap.clj:506` | PARTIAL: opens metrics for the selected session without activation; compare the metric rows |
 | `e` | `export` | `keymap.clj:507` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |

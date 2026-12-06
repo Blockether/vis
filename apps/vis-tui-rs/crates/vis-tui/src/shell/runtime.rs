@@ -34,7 +34,7 @@ pub struct Runtime {
     pub navigator: NavigatorState,
     pub launch: crate::cli::Launch,
     pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
-    pub navigator_intents: BTreeMap<String, Intent>,
+    pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
     pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,

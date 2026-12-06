@@ -314,6 +314,34 @@ fn colors() -> Vec<Item> {
         .clone()
 }
 
+pub fn sidebar_move(project: String, sessions: Vec<String>, wire: &Value) -> Request {
+    let groups = wire["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|group| {
+            (
+                text(group, "id").into(),
+                format!("{}  ({})", text(group, "name"), num(group, "session_count")),
+            )
+        })
+        .collect();
+    sidebar_action(Dialog::Move {
+        project,
+        sessions,
+        groups,
+    })
+}
+
+pub fn sidebar_action(dialog: Dialog) -> Request {
+    let moving = matches!(dialog, Dialog::Move { .. });
+    let mut request = action(dialog);
+    if moving {
+        request.modal.title = "Move sessions to group…".into();
+    }
+    request
+}
+
 pub fn action(dialog: Dialog) -> Request {
     let id = "navigator/action";
     let modal = match &dialog {
@@ -358,7 +386,7 @@ pub fn action(dialog: Dialog) -> Request {
         },
         Dialog::Move { groups, .. } => picker(
             id,
-            "Move to group…",
+            "Move session to group…",
             groups
                 .iter()
                 .map(|(id, name)| item(id.clone(), name))
@@ -367,7 +395,11 @@ pub fn action(dialog: Dialog) -> Request {
                     item(Value::Null, "Remove from group"),
                 ])
                 .collect(),
-            PickerOptions::default(),
+            PickerOptions {
+                filter: true,
+                placeholder: Some("Type to filter groups…".into()),
+                ..content("move")
+            },
         ),
         Dialog::Export { .. } => picker(
             id,

@@ -64,6 +64,9 @@ pub enum Query {
     },
     Sessions(SessionWindow),
     Search(SessionSearch),
+    GroupChoices {
+        project: String,
+    },
     Groups {
         project: String,
         archived: bool,
@@ -237,6 +240,9 @@ impl Client {
                 let req = optional(req, "group_ids", q.groups.as_ref().map(|ids| ids.join(",")));
                 param(req, "dirty", &q.dirty)
             }
+            Query::GroupChoices { project } => {
+                get("/v1/session-groups").query(&[("project", project)])
+            }
             Query::Groups {
                 project,
                 archived,
@@ -301,8 +307,7 @@ impl Client {
                 let mut body = json!({"name": name});
                 if !project.is_empty() {
                     body["project_id"] = project.clone().into();
-                }
-                if !root.is_empty() {
+                } else if !root.is_empty() {
                     body["root"] = root.clone().into();
                 }
                 if let Some(color) = color {

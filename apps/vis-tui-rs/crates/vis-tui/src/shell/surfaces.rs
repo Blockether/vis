@@ -268,7 +268,7 @@ impl Runtime {
                         });
                     }
                 }
-                Dialog(intent) => self.open_navigator_modal(modal::action(intent)),
+                Dialog(intent) => self.open_sidebar_modal(modal::sidebar_action(intent)),
                 ChooseSearchProject(projects) => {
                     self.open_navigator_modal(modal::search_project(&projects))
                 }
@@ -294,7 +294,7 @@ impl Runtime {
                         .requests
                         .push(self.scoped_create(Some(root), Some(project), group));
                 }
-                Help { open: true, items } => self.open_navigator_modal(modal::help(items)),
+                Help { open: true, items } => self.open_sidebar_modal(modal::help(items)),
                 _ => {}
             }
         }
@@ -353,8 +353,32 @@ impl Runtime {
     }
 
     fn open_navigator_modal(&mut self, request: modal::Request) {
+        self.open_navigator_modal_in(request, None);
+    }
+
+    fn open_sidebar_modal(&mut self, request: modal::Request) {
+        let area = self.dialogs.area;
+        let region = dialogs::Region {
+            anchor_row: navigator::anchor_row(&self.navigator, area.height),
+        };
+        self.open_navigator_modal_in(request, Some(region));
+    }
+
+    fn sidebar_columns(&self, area: ratatui::layout::Rect) -> Option<(u16, u16)> {
+        navigator::geometry(area, &self.navigator).map(|g| (g.rail.x, g.rail.width))
+    }
+
+    fn open_navigator_modal_in(
+        &mut self,
+        mut request: modal::Request,
+        region: Option<dialogs::Region>,
+    ) {
+        request.modal.host.region = region;
+        if region.is_some() {
+            request.modal.columns = self.sidebar_columns(self.dialogs.area);
+        }
         self.navigator_intents
-            .insert(request.modal.id.clone(), request.intent);
+            .insert(request.modal.id.clone(), (request.intent, region));
         dialogs::update(&mut self.dialogs, DialogsMsg::Open(request.modal));
     }
 
@@ -408,11 +432,11 @@ impl Runtime {
             return self.settings_input(SettingsMsg::Escape);
         }
         let mut input = Input::default();
-        if let Some(intent) = self.navigator_intents.remove(id) {
+        if let Some((intent, region)) = self.navigator_intents.remove(id) {
             for outcome in modal::finish(intent, result) {
                 match outcome {
                     Outcome::Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
-                    Outcome::Show(next) => self.open_navigator_modal(*next),
+                    Outcome::Show(next) => self.open_navigator_modal_in(*next, region),
                     Outcome::CreateGroupAndMove {
                         project,
                         root,
@@ -518,6 +542,31 @@ impl Runtime {
                 generation,
                 result,
             }),
+            FeatureReply::Navigation(
+                Reply::SidebarMoveGroups {
+                    project,
+                    sessions,
+                    index,
+                },
+                result,
+            ) => {
+                if self.navigator.open
+                    && self.navigator.focused
+                    && self.navigator.index == index
+                    && !self.dialogs.is_active()
+                {
+                    match result {
+                        Ok(wire) => {
+                            self.open_sidebar_modal(modal::sidebar_move(project, sessions, &wire))
+                        }
+                        Err(_) => self.navigator_warning("Could not load project groups"),
+                    }
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
             FeatureReply::Navigation(Reply::MoveGroups { project, session }, result) => {
                 if !self.dialogs.is_active()
                     && app.active_session().is_some_and(|s| s.id == session)
@@ -773,6 +822,18 @@ impl Runtime {
     }
 
     pub fn resize_surfaces(&mut self, area: Rect) {
+        if let Some(top) = self.dialogs.top()
+            && self
+                .navigator_intents
+                .get(&top.id)
+                .is_some_and(|(_, region)| region.is_some())
+        {
+            let id = top.id.clone();
+            let columns = self.sidebar_columns(area);
+            if top.columns != columns {
+                dialogs::update(&mut self.dialogs, DialogsMsg::SetColumns { id, columns });
+            }
+        }
         let metrics = self.dialogs.metrics;
         modal::resize_browser(&mut self.browser, area, metrics);
         let state = &mut self.settings;

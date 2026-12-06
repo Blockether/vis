@@ -32,17 +32,50 @@ pub enum Hit {
 pub enum Reply {
     Projects,
     Overview,
-    Page { project: String, generation: u64 },
-    GroupHead { project: String, generation: u64 },
-    Current { project: String, generation: u64 },
-    Groups { project: String, generation: u64 },
-    Search { generation: u64 },
-    Directory { generation: u64 },
-    Metrics { session: String },
-    ForkPoints { session: String },
-    MoveGroups { project: String, session: String },
-    BrowserPage { generation: u64 },
-    BrowserPreview { session: String, generation: u64 },
+    Page {
+        project: String,
+        generation: u64,
+    },
+    GroupHead {
+        project: String,
+        generation: u64,
+    },
+    Current {
+        project: String,
+        generation: u64,
+    },
+    Groups {
+        project: String,
+        generation: u64,
+    },
+    Search {
+        generation: u64,
+    },
+    Directory {
+        generation: u64,
+    },
+    Metrics {
+        session: String,
+    },
+    ForkPoints {
+        session: String,
+    },
+    MoveGroups {
+        project: String,
+        session: String,
+    },
+    SidebarMoveGroups {
+        project: String,
+        sessions: Vec<String>,
+        index: usize,
+    },
+    BrowserPage {
+        generation: u64,
+    },
+    BrowserPreview {
+        session: String,
+        generation: u64,
+    },
 }
 
 #[derive(Clone, Debug)]

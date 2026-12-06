@@ -23,7 +23,9 @@ pub use model::{
 };
 pub use paint::{cursor, render};
 pub use reducer::{Hit, NavigatorMsg, Reply, hit, update};
-pub use rows::{Counts, PageKind, Row, RowKind, Section, entries, focused_entry, visible_entries};
+pub use rows::{
+    Counts, PageKind, Row, RowKind, Section, anchor_row, entries, focused_entry, visible_entries,
+};
 
 use serde_json::Value;
 use vis_tui_wire::navigator::{Mutation, Query};

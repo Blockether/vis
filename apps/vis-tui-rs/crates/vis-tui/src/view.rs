@@ -96,6 +96,12 @@ impl Features for PromptView<'_> {
             _ => false,
         }
     }
+    fn sidebar_overlay(&self) -> bool {
+        self.runtime
+            .dialogs
+            .top()
+            .is_some_and(|modal| modal.host.region.is_some())
+    }
     fn foreground(
         &mut self,
         layout: &shell::layout::Layout,

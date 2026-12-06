@@ -642,6 +642,13 @@ pub(super) fn preserve_focus(state: &mut NavigatorState, before: Option<&Row>) {
         .unwrap_or(state.index.min(new.len()));
 }
 
+pub fn anchor_row(state: &NavigatorState, height: u16) -> Option<u16> {
+    let index = visible_entries(state, height)
+        .iter()
+        .position(|row| row.index == state.index)?;
+    u16::try_from(index + top(state)).ok()
+}
+
 pub fn focused_entry(state: &NavigatorState) -> Option<Row> {
     entries(state)
         .into_iter()

@@ -576,22 +576,16 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
                 })
             })
             .collect(),
-        (Verb::Move, target @ Target::Session { .. }) => {
-            let sessions = selected_sessions(state, &target);
-            let groups = state
-                .groups
-                .get(&project)
-                .into_iter()
-                .flatten()
-                .filter(|g| !present(g, "archived_at"))
-                .map(|r| (text(r, "id").into(), text(r, "name").into()))
-                .collect();
-            vec![Effect::Dialog(Dialog::Move {
+        (Verb::Move, target @ Target::Session { .. }) => vec![Effect::Query {
+            query: Query::GroupChoices {
+                project: project.clone(),
+            },
+            reply: super::Reply::SidebarMoveGroups {
                 project,
-                sessions,
-                groups,
-            })]
-        }
+                sessions: selected_sessions(state, &target),
+                index: state.index,
+            },
+        }],
         (Verb::Ungroup, target) => selected_sessions(state, &target)
             .into_iter()
             .map(|id| Effect::Mutate(Mutation::AssignGroup { id, group: None }))
