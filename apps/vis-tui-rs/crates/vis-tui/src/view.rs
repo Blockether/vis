@@ -249,7 +249,7 @@ impl Features for PromptView<'_> {
                     }
                 }
                 for hit in regions {
-                    hits.register(hit.bounds, Action::Transcript(hit.target));
+                    shell::labels::register_transcript(hits, &session.id, hit);
                 }
                 if let Some(count) = state.remaining_message_count() {
                     let keymap = self.runtime.prompt.editor.keymap();
