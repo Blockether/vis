@@ -160,11 +160,9 @@ use the same IDs for the two newly created sessions.
 restore, and delete. The recordings include the saved session updates.
 `e2e/check-sidebar.sh panel` uses the live-canvas world from `cdbc91e91`
 and the shared side-panel code from `tuirs/keygap5` (`7db455854`).
-`e2e/check-sidebar.sh export` uses the shared transfer worker and capture
-scripts from `01e2ed3ff` and `73577cbd5`. Both clients get the same saved
-ATIF bytes from the gateway.
-`e2e/check-sidebar.sh import` uses the replay gates from `5cce185e5`.
-The recordings keep the import response and the saved project page. Both
+`e2e/check-sidebar.sh export import` uses the shared transfer worker and
+replay gates from `5cce185e5`. Both tests use the same recordings. The
+recordings keep the import response and the saved project page. Both
 clients use the same session ID and file bytes. The reference also asks
 for a shorter page after the import. The three saved rows fit both pages.
 `e2e/check-sidebar-live.sh` starts a new gateway for each client. Run it
