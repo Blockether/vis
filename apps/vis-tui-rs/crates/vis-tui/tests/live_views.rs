@@ -152,9 +152,6 @@ fn run_grids(report: bool) {
         ),
     ] {
         for id in ids {
-            if !report && matches!(id, "primitives-44" | "primitives-96") {
-                continue;
-            }
             let themes = Theme::all().count();
             let matches = Theme::all()
                 .filter(|theme| compare_case(family, id, theme, report))

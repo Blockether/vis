@@ -5,6 +5,7 @@ pub mod cli;
 pub mod composer;
 pub mod diagnostic;
 pub mod live_views;
+pub mod media;
 pub mod navigator;
 pub mod network;
 pub mod shell;
