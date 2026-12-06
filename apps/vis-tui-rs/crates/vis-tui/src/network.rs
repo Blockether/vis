@@ -5,7 +5,7 @@ use crate::state::{
 };
 use crate::{
     cli::version,
-    navigator, settings,
+    live_views, media, navigator, settings,
     voice::{VoiceEffect, VoiceRuntime},
 };
 use futures::{
@@ -37,19 +37,70 @@ pub enum Request {
 
 pub enum Feature {
     Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
+    BrowserCatalog,
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
     CreateSession,
     SelectModel(String, Option<settings::provider::ModelPick>),
+    Activity {
+        sid: String,
+        id: String,
+        after: u64,
+        revision: Option<u64>,
+    },
+    CancelTask {
+        sid: String,
+        id: String,
+    },
+    TaskLog {
+        sid: String,
+        id: String,
+    },
+    Live {
+        sid: String,
+        effect: live_views::Effect,
+    },
+    ViewAction {
+        sid: String,
+        id: String,
+        body: Value,
+    },
+    OpenTarget(String),
+    OpenMedia {
+        node: Value,
+        before: bool,
+    },
+    Media(media::Effect),
 }
 
 pub enum FeatureReply {
     Navigation(navigator::Reply, Result<Value, String>),
+    BrowserCatalog(Result<Value, String>),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
     Created(Result<Value, Error>),
     Written(Result<Value, String>),
+    Activity {
+        sid: String,
+        id: String,
+        after: u64,
+        revision: Option<u64>,
+        page: Result<Value, String>,
+    },
+    TaskLog(Result<Value, String>),
+    LiveRepair {
+        sid: String,
+        id: String,
+        state: Result<Value, String>,
+    },
+    LogPage {
+        sid: String,
+        id: String,
+        request_id: u64,
+        page: Result<Value, String>,
+    },
+    Media(Option<media::MediaMsg>),
 }
 
 impl Feature {
@@ -59,6 +110,12 @@ impl Feature {
             Self::Navigation(query, reply) => {
                 FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
             }
+            Self::BrowserCatalog => FeatureReply::BrowserCatalog(
+                client
+                    .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })
+                    .await
+                    .map_err(error),
+            ),
             Self::Mutate(mutation) => {
                 FeatureReply::Written(client.navigator_mutation(&mutation).await.map_err(error))
             }
@@ -83,6 +140,106 @@ impl Feature {
                 };
                 FeatureReply::Created(created)
             }
+            Self::Activity {
+                sid,
+                id,
+                after,
+                revision,
+            } => {
+                let page = client
+                    .state_activity_page(&sid, &id, after, revision)
+                    .await
+                    .map_err(error);
+                FeatureReply::Activity {
+                    sid,
+                    id,
+                    after,
+                    revision,
+                    page,
+                }
+            }
+            Self::CancelTask { sid, id } => {
+                FeatureReply::Written(client.state_cancel_task(&sid, &id).await.map_err(error))
+            }
+            Self::TaskLog { sid, id } => {
+                FeatureReply::TaskLog(client.state_task_log(&sid, &id).await.map_err(error))
+            }
+            Self::ViewAction { sid, id, body } => FeatureReply::Written(
+                client
+                    .state_view_action(&sid, &id, &body)
+                    .await
+                    .map_err(error),
+            ),
+            Self::Live { sid, effect } => match effect {
+                live_views::Effect::Repair(id) => {
+                    let state = client.state_view(&sid, &id).await.map_err(error);
+                    FeatureReply::LiveRepair { sid, id, state }
+                }
+                live_views::Effect::Stop { id, note } => {
+                    let body = note.map_or_else(
+                        || json!({"action":"interrupt"}),
+                        |note| json!({"action":"interrupt", "note":note}),
+                    );
+                    FeatureReply::Written(
+                        client
+                            .state_view_action(&sid, &id, &body)
+                            .await
+                            .map_err(error),
+                    )
+                }
+                live_views::Effect::Answer { id, answer } => {
+                    let body = match answer {
+                        live_views::form::Answer::Submit(values) => {
+                            json!({"action":"submit", "values":values})
+                        }
+                        live_views::form::Answer::Cancel => json!({"action":"cancel"}),
+                    };
+                    // Do not surface a gateway error that could echo input values.
+                    FeatureReply::Written(
+                        client
+                            .state_view_action(&sid, &id, &body)
+                            .await
+                            .map_err(|_| "The gateway did not accept the form answer.".into()),
+                    )
+                }
+                live_views::Effect::SearchLog {
+                    id,
+                    node,
+                    query,
+                    from,
+                    request_id,
+                } => {
+                    let page = client
+                        .state_view_log(&sid, &id, &node, &query, from)
+                        .await
+                        .map_err(error);
+                    FeatureReply::LogPage {
+                        sid,
+                        id,
+                        request_id,
+                        page,
+                    }
+                }
+            },
+            Self::OpenTarget(url) => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                FeatureReply::Written(
+                    media::external_opener::open(&cwd, &url, false)
+                        .await
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Cannot open the target.".into()),
+                )
+            }
+            Self::OpenMedia { node, before } => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let result = media::open_media(&cwd, &node, before).await;
+                FeatureReply::Written(if matches!(result, media::OpenMedia::Failed) {
+                    Err("Cannot open the media.".into())
+                } else {
+                    Ok(Value::Null)
+                })
+            }
+            Self::Media(effect) => FeatureReply::Media(media::raster_effect(effect).await),
             Self::SelectModel(sid, choice) => FeatureReply::Written(
                 client
                     .change_session_model(

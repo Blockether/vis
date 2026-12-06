@@ -220,6 +220,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         inputs.extend(picks.into_iter().map(Message::Voice));
                         repaint = true;
                         None
+                    } else if let Some(change) = runtime.background_event(&event) {
+                        features.extend(change.requests);
+                        inputs.extend(change.messages);
+                        if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
+                        repaint |= change.repaint;
+                        None
                     } else {
                         let effects = shell::update(&mut host, ShellMsg::Input(event));
                         let mut message = None;
@@ -232,7 +238,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
                                         ShellEffect::Input(Slot::Overlay, event) => runtime.overlay_input(event),
                                         ShellEffect::Input(slot, event) => {
-                                            if slot == Slot::Sidebar {
+                                            if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
+                                                change
+                                            } else if slot == Slot::Sidebar {
                                                 use vis_tui::navigator::NavigatorMsg;
                                                 let area = host.frame.layout.area(slot);
                                                 runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
@@ -252,11 +260,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                             {
                                                 let result = runtime.prompt.input(event, clock_ms());
                                                 if result.quit { return Ok(0); }
+                                                let agent = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
                                                 FeatureInput {
                                                     messages: result.messages,
                                                     command: result.action.and_then(|verb| match verb { PromptAction::Verb(verb) => Some(verb), _ => None }),
                                                     repaint: true,
-                                                    ..FeatureInput::default()
+                                                    ..agent
                                                 }
                                             } else {
                                                 if let Event::Key(key) = event {

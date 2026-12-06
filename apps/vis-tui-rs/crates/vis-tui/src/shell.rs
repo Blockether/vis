@@ -5,6 +5,7 @@ pub mod footer;
 pub mod header;
 pub mod help;
 pub mod hit;
+pub(crate) mod layers;
 pub mod layout;
 pub mod paint;
 pub mod paths;
@@ -196,6 +197,15 @@ pub trait Features {
     fn shows(&self, _slot: Slot) -> bool {
         false
     }
+    fn foreground(
+        &mut self,
+        _layout: &Layout,
+        _buf: &mut Buffer,
+        _hits: &mut HitMap,
+        _palette: &dyn Palette,
+    ) -> Option<Position> {
+        None
+    }
     fn paint(
         &mut self,
         _slot: Slot,
@@ -343,6 +353,9 @@ pub fn render(
                 }
             }
         }
+        cursor = features
+            .foreground(&layout, buf, &mut hits, palette)
+            .or(cursor);
     } else {
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);
     }

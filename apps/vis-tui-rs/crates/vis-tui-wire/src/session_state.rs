@@ -16,6 +16,84 @@ fn turn_path(session: &str, turn: &str) -> String {
 }
 
 impl Client {
+    pub async fn state_activity_page(
+        &self,
+        sid: &str,
+        activity: &str,
+        after: u64,
+        revision: Option<u64>,
+    ) -> Result<Value, Error> {
+        let mut req = self
+            .request(
+                Method::GET,
+                &path(sid, &format!("/activity/{}", encoded(activity))),
+            )
+            .query(&[("after", after)]);
+        if let Some(revision) = revision {
+            req = req.query(&[("revision", revision)]);
+        }
+        self.json(req, READ_WAIT).await
+    }
+
+    pub async fn state_cancel_task(&self, sid: &str, id: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(
+                Method::POST,
+                &path(sid, &format!("/tasks/{}/cancel", encoded(id))),
+            ),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_task_log(&self, sid: &str, id: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(
+                Method::GET,
+                &path(sid, &format!("/tasks/{}/log", encoded(id))),
+            ),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_view_action(
+        &self,
+        sid: &str,
+        id: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.json(
+            self.request(
+                Method::POST,
+                &path(sid, &format!("/views/{}/actions", encoded(id))),
+            )
+            .json(body),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    pub async fn state_view_log(
+        &self,
+        sid: &str,
+        id: &str,
+        node: &str,
+        query: &str,
+        from: usize,
+    ) -> Result<Value, Error> {
+        self.json(
+            self.request(
+                Method::GET,
+                &path(sid, &format!("/views/live/{}/log", encoded(id))),
+            )
+            .query(&[("node", node), ("query", query)])
+            .query(&[("from", from)]),
+            READ_WAIT,
+        )
+        .await
+    }
+
     pub async fn session_detail(&self, id: &str) -> Result<(Session, Value), Error> {
         let data: Value = self
             .json(

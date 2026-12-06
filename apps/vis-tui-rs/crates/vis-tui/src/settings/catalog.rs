@@ -432,7 +432,12 @@ pub fn assemble(
             out.insert(0, Row::new(Kind::Section, "general", "General"));
             (0, 1)
         });
-        out.splice(end..end, prefs());
+        let thinking = &catalog["simplified_thinking_modes"];
+        let mut view = prefs();
+        if thinking["type"] == "boolean" {
+            view.push(Row::gateway(thinking, false, 0));
+        }
+        out.splice(end..end, view);
         let mut agent_row = Row::new(Kind::Gateway, "agent_name", "Agent name");
         agent_row.description = "Shared by all gateway clients. Overrides project names.".into();
         if let Some(agent) = agent {

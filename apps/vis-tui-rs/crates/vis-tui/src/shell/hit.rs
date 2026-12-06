@@ -15,7 +15,19 @@ pub enum Action {
     InspectAttachment(String),
     Transcript(crate::transcript::Target),
     Dock(crate::agent_team::dock::Action),
-    Feature { kind: String, payload: String },
+    Background,
+    Toast {
+        id: String,
+        action: crate::agent_team::toasts::ToastAction,
+    },
+    Live {
+        id: String,
+        action: crate::live_views::paint::Action,
+    },
+    Feature {
+        kind: String,
+        payload: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]

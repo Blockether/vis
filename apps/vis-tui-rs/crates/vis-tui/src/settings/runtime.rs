@@ -109,7 +109,7 @@ async fn load(client: &Client, target: Target, session: Option<String>) -> Reply
 async fn load_inventory(client: &Client, target: Target, session: Option<String>) -> SettingsMsg {
     let scope = scope(&target);
     let machine = target.scope() == "global";
-    let (catalog, mcp, router, agent) = tokio::join!(
+    let (catalog, mcp, router, agent, thinking) = tokio::join!(
         client.settings(scope, session.as_deref()),
         client.mcp_servers(scope),
         async {
@@ -126,16 +126,34 @@ async fn load_inventory(client: &Client, target: Target, session: Option<String>
                 None
             }
         },
+        async {
+            if machine {
+                client
+                    .setting(scope, "simplified_thinking_modes")
+                    .await
+                    .ok()
+            } else {
+                None
+            }
+        },
     );
     match catalog {
-        Ok(catalog) => SettingsMsg::Loaded {
-            target,
-            session,
-            catalog,
-            mcp: mcp.map_err(|e| e.to_string()),
-            router: router.map(|result| result.map_err(|e| e.to_string())),
-            agent,
-        },
+        Ok(mut catalog) => {
+            if let Some(groups) = catalog.get_mut("groups") {
+                *groups = super::catalog::sanitize_catalog(groups.take());
+            }
+            if let Some(thinking) = thinking.filter(|row| row["type"] == "boolean") {
+                catalog["simplified_thinking_modes"] = thinking;
+            }
+            SettingsMsg::Loaded {
+                target,
+                session,
+                catalog,
+                agent,
+                mcp: mcp.map_err(|e| e.to_string()),
+                router: router.map(|result| result.map_err(|e| e.to_string())),
+            }
+        }
         Err(error) => SettingsMsg::InventoryFailed {
             target,
             session,

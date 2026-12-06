@@ -154,7 +154,8 @@ fn model_row(s: &Footer, model_only: bool, keymap: &Keymap) -> Vec<Span> {
                 Lane::Right,
                 2,
             )
-            .ink("footer-fg-strong", true),
+            .ink("footer-fg-strong", true)
+            .chip(Action::Background),
         );
     }
     spans.push(git_span(s.git.as_ref()));

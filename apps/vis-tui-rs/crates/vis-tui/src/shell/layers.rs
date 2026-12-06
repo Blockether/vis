@@ -1,0 +1,620 @@
+//! Foreground team, live view, and media layers.
+
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Position, Rect},
+};
+use serde_json::Value;
+use vis_tui_theme::Palette;
+
+use crate::{
+    agent_team::{
+        self, AgentTeamMsg, background,
+        notifications::{Lane, Notice},
+        toasts,
+    },
+    dialogs::{self, Dialog, DialogsMsg, Modal},
+    live_views::{self, LiveViewsMsg, form::FormKey, layout::Control, model, paint},
+    media::{self, MediaMsg, terminal_image::Pixels},
+    network::Feature,
+    state::{App, SessionState},
+};
+
+use super::{
+    hit::{Action, HitMap},
+    layout::{Layout, Slot},
+    runtime::{Input, Runtime},
+};
+
+impl Runtime {
+    pub fn sync_layers(&mut self, app: &App, now: u64) {
+        let now = now as i64;
+        let sid = app.active_session().map(|session| session.id.clone());
+        let notifications = &mut self.team.notifications;
+        notifications.show(sid, now);
+        for notice in &app.notices {
+            let Some(id) = notice["notice_id"]
+                .as_str()
+                .or_else(|| notice["id"].as_str())
+            else {
+                continue;
+            };
+            if self.seen_notices.insert(id.to_owned()) {
+                let mut row = notice.clone();
+                row["id"] = Value::String(id.into());
+                if let Ok(notice) = Notice::from_wire(row) {
+                    notifications.push(notice, now);
+                }
+            }
+        }
+        notifications.tick(now);
+        if let Some(session) = app.active_session() {
+            self.sync_live(session, now);
+        }
+        if self.team.popover.open {
+            self.team
+                .popover
+                .reconcile(&self.background, now, self.dialogs.area.width);
+        }
+    }
+
+    fn sync_live(&mut self, session: &SessionState, now: i64) {
+        let state = self.live.entry(session.id.clone()).or_default();
+        state.now_ms = now;
+        for (id, record) in &session.views.live {
+            if let Some(pane) = state.panes.iter_mut().find(|pane| pane.id() == id) {
+                for patch in &record.patches {
+                    let _ = pane.patch(patch);
+                }
+                if record.seq > pane.view["seq"].as_i64().unwrap_or_default()
+                    && record.patches.is_empty()
+                {
+                    pane.view = model::materialize(view_value(id, &record.data, record.seq));
+                }
+            } else {
+                let mut pane = live_views::Pane::opened(view_value(id, &record.data, record.seq));
+                for patch in &record.patches {
+                    let _ = pane.patch(patch);
+                }
+                state.panes.push(pane);
+            }
+        }
+        for pane in &mut state.panes {
+            if session.views.live.contains_key(pane.id()) || pane.settlement.is_some() {
+                continue;
+            }
+            if let Some(row) = session
+                .views
+                .recorded
+                .iter()
+                .rev()
+                .find(|r| r["view_id"].as_str().or_else(|| r["id"].as_str()) == Some(pane.id()))
+            {
+                pane.settle(
+                    row.get("result").unwrap_or(row),
+                    row["ended_at"].as_i64().unwrap_or(now),
+                );
+            } else {
+                pane.settle(&Value::Null, now);
+            }
+        }
+        let request = session.views.input.last();
+        let request_id = |request: &Value| {
+            request["id"]
+                .as_str()
+                .or_else(|| request["request_id"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        if state.form.as_ref().map(|form| form.id().to_owned()) != request.map(request_id) {
+            state.form = request.map(|request| {
+                let mut request = request.clone();
+                request["id"] = Value::String(request_id(&request));
+                live_views::form::FormState::new(request)
+            });
+        }
+    }
+
+    pub fn open_agent(&mut self, app: &App, digit: usize) -> Input {
+        let turn = app
+            .active_session()
+            .and_then(|s| s.active_turn.as_ref()?.turn.id.as_deref());
+        let effects = agent_team::update(
+            &mut self.team,
+            AgentTeamMsg::OpenAgent {
+                agents: &self.agents,
+                turn,
+                digit,
+            },
+        );
+        self.team_effects(effects)
+    }
+
+    pub fn open_background(&mut self, confirm: bool) -> Input {
+        if self.team.popover.open && !confirm {
+            return self.background_input(background::Input::Toggle);
+        }
+        if self.background.rows.is_empty() {
+            return Input::default();
+        }
+        agent_team::update(&mut self.team, AgentTeamMsg::ShowBackground { confirm });
+        self.team
+            .popover
+            .reconcile(&self.background, 0, self.dialogs.area.width);
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
+    pub fn background_event(&mut self, event: &Event) -> Option<Input> {
+        if !self.team.popover.open || self.dialogs.is_active() {
+            return None;
+        }
+        let key = match event {
+            Event::Key(key) => match key.code {
+                KeyCode::Up => background::Input::Up,
+                KeyCode::Down => background::Input::Down,
+                KeyCode::Enter => background::Input::Open,
+                KeyCode::Esc => background::Input::Escape,
+                KeyCode::Delete | KeyCode::Backspace => background::Input::Stop,
+                KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    background::Input::Escape
+                }
+                _ => return None,
+            },
+            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                background::Input::Press {
+                    x: mouse.column.into(),
+                    y: mouse.row.into(),
+                }
+            }
+            _ => return None,
+        };
+        Some(self.background_input(key))
+    }
+
+    fn background_input(&mut self, key: background::Input) -> Input {
+        let chords = self.chords();
+        let effects = agent_team::update(
+            &mut self.team,
+            AgentTeamMsg::BackgroundInput {
+                key,
+                dock: &self.background,
+                geometry: self.background_geometry,
+                chords: &chords,
+            },
+        );
+        self.team_effects(effects)
+    }
+
+    pub fn toast_input(&mut self, id: &str, action: toasts::ToastAction, now: u64) -> Input {
+        let effects = agent_team::update(
+            &mut self.team,
+            AgentTeamMsg::Toast {
+                id,
+                action,
+                now: now as i64,
+            },
+        );
+        self.team_effects(effects)
+    }
+
+    fn team_effects(&mut self, effects: Vec<agent_team::Effect>) -> Input {
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        for effect in effects {
+            use agent_team::Effect::*;
+            match effect {
+                OpenSession { id } => input.open = Some(id),
+                CancelTask { sid, id } => input.requests.push(Feature::CancelTask { sid, id }),
+                StopAll { sid } => input
+                    .requests
+                    .extend(self.background.rows.iter().map(|row| Feature::CancelTask {
+                        sid: sid.clone(),
+                        id: row.id.clone(),
+                    })),
+                OpenTaskLog { sid, row } => {
+                    input.requests.push(Feature::TaskLog { sid, id: row.id })
+                }
+                OpenView { id } => input.merge(
+                    self.live_input(&self.background.sid.clone(), LiveViewsMsg::Restore(id)),
+                ),
+                OpenLink(link) => input.merge(self.toast_link(link)),
+                _ => {}
+            }
+        }
+        input
+    }
+
+    fn toast_link(&self, link: toasts::LinkTarget) -> Input {
+        let target = match link {
+            toasts::LinkTarget::Path(path) | toasts::LinkTarget::Url(path) => path,
+        };
+        Input {
+            requests: vec![Feature::OpenTarget(target)],
+            ..Input::default()
+        }
+    }
+
+    pub fn live_event(&mut self, sid: &str, slot: Slot, event: &Event) -> Option<Input> {
+        let state = self.live.get(sid)?;
+        if let Event::Mouse(mouse) = event {
+            if slot != Slot::Panel
+                && !self
+                    .live_band_area
+                    .is_some_and(|area| area.contains(Position::new(mouse.column, mouse.row)))
+            {
+                return None;
+            }
+            let delta = match mouse.kind {
+                MouseEventKind::ScrollUp => -3,
+                MouseEventKind::ScrollDown => 3,
+                _ => return None,
+            };
+            let id = if slot == Slot::Panel {
+                state.panel.selected.as_deref()
+            } else {
+                state
+                    .panes
+                    .iter()
+                    .rev()
+                    .find(|p| p.placement() != "panel" && !p.dormant())
+                    .map(|p| p.id())
+            }?;
+            let id = id.to_owned();
+            return Some(self.live_input(sid, LiveViewsMsg::Scroll { id, delta }));
+        }
+        let form = state.form.is_some();
+        let stopping = state
+            .panes
+            .iter()
+            .rev()
+            .find(|p| p.stop.is_some())
+            .map(|p| p.id().to_owned());
+        if form || stopping.is_some() {
+            let key = match event {
+                Event::Paste(text) => FormKey::Paste(text.clone()),
+                Event::Key(key) => match key.code {
+                    KeyCode::Tab | KeyCode::Down => FormKey::Next,
+                    KeyCode::BackTab | KeyCode::Up => FormKey::Prev,
+                    KeyCode::Left => FormKey::Left,
+                    KeyCode::Right => FormKey::Right,
+                    KeyCode::Home => FormKey::Home,
+                    KeyCode::End => FormKey::End,
+                    KeyCode::PageUp => FormKey::PageUp,
+                    KeyCode::PageDown => FormKey::PageDown,
+                    KeyCode::Enter if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        FormKey::Submit
+                    }
+                    KeyCode::Enter => FormKey::Enter,
+                    KeyCode::Esc => FormKey::Cancel,
+                    KeyCode::Backspace => FormKey::Backspace,
+                    KeyCode::Delete => FormKey::Delete,
+                    KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        FormKey::Cancel
+                    }
+                    KeyCode::Char(ch)
+                        if !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    {
+                        FormKey::Char(ch)
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            return Some(self.live_input(
+                sid,
+                stopping.map_or_else(
+                    || LiveViewsMsg::FormKey(key.clone()),
+                    |id| LiveViewsMsg::StopKey {
+                        id,
+                        key: key.clone(),
+                    },
+                ),
+            ));
+        }
+        if slot == Slot::Panel && matches!(event, Event::Key(key) if key.code == KeyCode::Esc) {
+            self.live_panel = false;
+            return Some(Input {
+                repaint: true,
+                ..Input::default()
+            });
+        }
+        None
+    }
+
+    pub fn live_click(&mut self, sid: &str, id: String, action: paint::Action) -> Input {
+        let Some(state) = self.live.get_mut(sid) else {
+            return Input::default();
+        };
+        let message = match action {
+            paint::Action::Minimize => LiveViewsMsg::Minimize(id),
+            paint::Action::Restore | paint::Action::Row(Control::Restore) => {
+                LiveViewsMsg::Restore(id)
+            }
+            paint::Action::Close => {
+                if state
+                    .panes
+                    .iter()
+                    .any(|pane| pane.id() == id && pane.settlement.is_some())
+                {
+                    LiveViewsMsg::Reopen(id)
+                } else {
+                    LiveViewsMsg::ArmStop(id)
+                }
+            }
+            paint::Action::Fold => {
+                if !state.panel.folded.remove(&id) {
+                    state.panel.folded.insert(id);
+                }
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
+            }
+            paint::Action::Tab(tab) => {
+                state.panel.tab = Some(tab);
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
+            }
+            paint::Action::Row(Control::Expand(node)) => LiveViewsMsg::Expand { id, node },
+            paint::Action::Row(Control::ExpandGroup { node, group }) => {
+                if let Some(pane) = state.panes.iter_mut().find(|pane| pane.id() == id) {
+                    let pair = (node, group);
+                    if !pane.groups.remove(&pair) {
+                        pane.groups.insert(pair);
+                    }
+                }
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
+            }
+            paint::Action::Row(Control::SearchLog(node)) => {
+                LiveViewsMsg::LogSearchOpen { id, node }
+            }
+            paint::Action::Row(Control::Activate(node)) => {
+                return self.view_action(
+                    sid,
+                    id,
+                    serde_json::json!({"action":"activate", "node_id":node}),
+                );
+            }
+            paint::Action::Row(Control::Select { node, item }) => {
+                return self.view_action(
+                    sid,
+                    id,
+                    serde_json::json!({"action":"select", "node_id":node, "item_ids":[item]}),
+                );
+            }
+            paint::Action::Row(Control::OpenLink { target, .. }) => {
+                return Input {
+                    requests: vec![Feature::OpenTarget(target)],
+                    ..Input::default()
+                };
+            }
+            paint::Action::Row(Control::OpenMedia { node, before, play }) => {
+                let Some(node) = state
+                    .panes
+                    .iter()
+                    .find(|pane| pane.id() == id)
+                    .and_then(|pane| model::node_at(&pane.view, &node))
+                    .cloned()
+                else {
+                    return Input::default();
+                };
+                if node["kind"] == "image" && !play {
+                    return self.open_picture(node);
+                }
+                return Input {
+                    requests: vec![Feature::OpenMedia { node, before }],
+                    ..Input::default()
+                };
+            }
+            _ => return Input::default(),
+        };
+        self.live_input(sid, message)
+    }
+
+    pub(super) fn live_input(&mut self, sid: &str, message: LiveViewsMsg) -> Input {
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        if let Some(state) = self.live.get_mut(sid) {
+            for effect in live_views::update(state, message) {
+                input.requests.push(Feature::Live {
+                    sid: sid.to_owned(),
+                    effect,
+                });
+            }
+        }
+        input
+    }
+
+    fn view_action(&self, sid: &str, id: String, body: Value) -> Input {
+        Input {
+            requests: vec![Feature::ViewAction {
+                sid: sid.into(),
+                id,
+                body,
+            }],
+            ..Input::default()
+        }
+    }
+
+    fn open_picture(&mut self, node: Value) -> Input {
+        let requests = media::update(
+            &mut self.media,
+            MediaMsg::PreparePicture {
+                node,
+                cols: self.dialogs.area.width,
+                cell: Pixels::default(),
+            },
+        )
+        .into_iter()
+        .map(Feature::Media)
+        .collect();
+        dialogs::update(
+            &mut self.dialogs,
+            DialogsMsg::Open(Modal::new("media", "Picture", Dialog::Custom)),
+        );
+        Input {
+            repaint: true,
+            requests,
+            ..Input::default()
+        }
+    }
+
+    pub fn paint_layers(
+        &mut self,
+        app: &App,
+        layout: &Layout,
+        buf: &mut Buffer,
+        hits: &mut HitMap,
+        palette: &dyn Palette,
+        now: u64,
+    ) -> Option<Position> {
+        self.live_band_area = None;
+        let full = layout.area(Slot::Overlay);
+        let transcript = layout.area(Slot::Transcript);
+        let footer = layout.area(Slot::Footer).y;
+        if let Some(state) = app.active_session().and_then(|s| self.live.get_mut(&s.id)) {
+            let area = Rect::new(transcript.x, full.y, transcript.width, full.height);
+            let prompt = full.bottom().saturating_sub(layout.area(Slot::Composer).y);
+            if state.form.is_some() {
+                live_views::render_band(area, buf, state, palette, prompt);
+            } else {
+                let painted = paint::band(area, buf, &state.panes, palette, prompt, state.now_ms);
+                self.live_band_area = painted.rows.map(|(top, bottom)| {
+                    Rect::new(
+                        area.x,
+                        top,
+                        area.width,
+                        bottom.saturating_sub(top).saturating_add(1),
+                    )
+                });
+                apply_live_paint(state, hits, painted);
+                if let Some(pane) = state
+                    .panes
+                    .iter()
+                    .rev()
+                    .find(|p| p.dormant() && p.placement() == "inline")
+                    && let Some(hit) = paint::inline(
+                        Rect::new(
+                            transcript.x + 1,
+                            transcript.y,
+                            transcript.width.saturating_sub(2),
+                            1,
+                        ),
+                        buf,
+                        pane,
+                        palette,
+                    )
+                {
+                    hits.register(
+                        hit.area,
+                        Action::Live {
+                            id: hit.id,
+                            action: hit.action,
+                        },
+                    );
+                }
+            }
+            if self.live_panel && layout.area(Slot::Panel).is_empty() {
+                let geo = live_views::panel_geometry(full.width);
+                let panel = Rect::new(full.x + geo.left, full.y, geo.width, full.height);
+                let painted = paint::panel(
+                    panel,
+                    buf,
+                    &state.panes,
+                    &state.panel,
+                    palette,
+                    state.now_ms,
+                );
+                apply_live_paint(state, hits, painted);
+            }
+        }
+        let notices = &self.team.notifications;
+        for card in toasts::cards(
+            notices.pager(Lane::Global, now as i64),
+            notices.pager(Lane::Session, now as i64),
+            full,
+            transcript,
+        )
+        .iter()
+        .flatten()
+        {
+            toasts::paint(card, buf, palette);
+            for hit in card.hit_regions() {
+                hits.register(
+                    hit.bounds,
+                    Action::Toast {
+                        id: hit.id,
+                        action: hit.action,
+                    },
+                );
+            }
+        }
+        if self.team.popover.open {
+            self.team.popover.pin_frame(full, footer);
+            self.background_geometry = self.team.popover.measure_frame(full, footer);
+            background::render(
+                full,
+                buf,
+                &self.team.popover,
+                background::PaintInput {
+                    dock: &self.background,
+                    footer,
+                    now: now as i64,
+                    chords: &self.chords(),
+                },
+                palette,
+            );
+        } else {
+            self.background_geometry = None;
+        }
+        None
+    }
+}
+
+pub(super) fn view_value(id: &str, data: &Value, seq: i64) -> Value {
+    let mut view = data.get("view").unwrap_or(data).clone();
+    view["id"] = Value::String(id.into());
+    if view["seq"].is_null() {
+        view["seq"] = Value::from(seq);
+    }
+    view
+}
+
+pub(crate) fn apply_live_paint(
+    state: &mut live_views::LiveViewsState,
+    hits: &mut HitMap,
+    painted: paint::PaintResult,
+) {
+    if let Some(pane) = painted
+        .view_id
+        .as_ref()
+        .and_then(|id| state.panes.iter_mut().find(|pane| pane.id() == id))
+        && let Some(plan) = &painted.plan
+    {
+        pane.measured(plan, painted.offset, painted.visible);
+    }
+    for hit in painted.hits {
+        hits.register(
+            hit.area,
+            Action::Live {
+                id: hit.id,
+                action: hit.action,
+            },
+        );
+    }
+}

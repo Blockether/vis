@@ -3,7 +3,7 @@
 use crate::{
     agent_team::{self, dock, model as team_model},
     composer::{self, keymap::Keymap},
-    dialogs, media, navigator, settings,
+    dialogs, live_views, media, navigator, settings,
     shell::{
         self, Features, FrameMeta, Model, ShellState,
         footer::Footer,
@@ -47,6 +47,10 @@ impl Features for PromptView<'_> {
             Slot::Sidebar => {
                 navigator::geometry(area, &self.runtime.navigator).map_or(0, |g| g.rail.width)
             }
+            Slot::Panel => {
+                let geo = live_views::panel_geometry(area.width);
+                if geo.docked { geo.width } else { 0 }
+            }
             Slot::Composer => composer::height(
                 area.width,
                 (area.height / 3).max(1),
@@ -81,6 +85,7 @@ impl Features for PromptView<'_> {
         match slot {
             Slot::Overlay => self.runtime.dialogs.is_active(),
             Slot::Sidebar => self.runtime.navigator.open,
+            Slot::Panel => self.runtime.live_panel,
             Slot::Dock => self
                 .app
                 .active_session()
@@ -89,6 +94,16 @@ impl Features for PromptView<'_> {
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
             _ => false,
         }
+    }
+    fn foreground(
+        &mut self,
+        layout: &shell::layout::Layout,
+        buf: &mut Buffer,
+        hits: &mut HitMap,
+        palette: &dyn Palette,
+    ) -> Option<Position> {
+        self.runtime
+            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms)
     }
     fn paint(
         &mut self,
@@ -102,6 +117,20 @@ impl Features for PromptView<'_> {
             Slot::Sidebar => {
                 navigator::render(area, buf, &self.runtime.navigator, palette);
                 navigator::cursor(area, &self.runtime.navigator).map(|(x, y)| Position::new(x, y))
+            }
+            Slot::Panel => {
+                let session = self.app.active_session()?;
+                let state = self.runtime.live.get_mut(&session.id)?;
+                let painted = live_views::paint::panel(
+                    area,
+                    buf,
+                    &state.panes,
+                    &state.panel,
+                    palette,
+                    state.now_ms,
+                );
+                shell::layers::apply_live_paint(state, hits, painted);
+                None
             }
             Slot::Transcript => {
                 let session = self.app.active_session()?;
@@ -263,7 +292,6 @@ pub fn draw(
                 })
                 .into_iter()
                 .collect(),
-            ..Header::default()
         },
         footer: Footer {
             reasoning: Some("balanced".into()),

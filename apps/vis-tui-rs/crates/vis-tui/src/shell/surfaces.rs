@@ -40,6 +40,7 @@ impl Runtime {
         let modal = modal::browser_modal(&self.browser, self.dialogs.area);
         dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
         let mut input = self.navigator_effects(effects);
+        input.requests.push(Feature::BrowserCatalog);
         input.repaint = true;
         input
     }
@@ -215,6 +216,15 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::BrowserCatalog(Ok(value)) => self.browser_input(BrowserMsg::Catalog {
+                projects: value["projects"].as_array().cloned().unwrap_or_default(),
+                groups: value["session_groups"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| Some((row["id"].as_str()?.to_owned(), row.clone())))
+                    .collect(),
+            }),
             FeatureReply::Navigation(Reply::BrowserPage { generation }, result) => {
                 self.browser_input(BrowserMsg::Page { generation, result })
             }
@@ -282,7 +292,94 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::Written(Err(message)) | FeatureReply::Settings(Err(message)) => {
+            FeatureReply::Activity {
+                sid,
+                id,
+                after,
+                revision,
+                page,
+            } => {
+                let repaint = self
+                    .transcript
+                    .get_mut(&sid)
+                    .is_some_and(|state| match page {
+                        Ok(page) => state.apply_activity_page(&page),
+                        Err(_) => {
+                            state.fail_activity_page(&id, after, revision);
+                            false
+                        }
+                    });
+                Input {
+                    repaint,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::LiveRepair {
+                sid,
+                id,
+                state: Ok(state),
+            } => {
+                let seq = state["seq"].as_i64().unwrap_or_default();
+                self.live_input(
+                    &sid,
+                    crate::live_views::LiveViewsMsg::Open(super::layers::view_value(
+                        &id, &state, seq,
+                    )),
+                )
+            }
+            FeatureReply::LogPage {
+                sid,
+                id,
+                request_id,
+                page: Ok(page),
+            } => self.live_input(
+                &sid,
+                crate::live_views::LiveViewsMsg::LogSearchLoaded {
+                    id,
+                    request_id,
+                    page,
+                },
+            ),
+            FeatureReply::Media(Some(message)) => {
+                crate::media::update(&mut self.media, message);
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::TaskLog(Ok(page)) => {
+                let rows = page["lines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|line| line.as_str().map(str::to_owned))
+                    .collect();
+                dialogs::update(
+                    &mut self.dialogs,
+                    DialogsMsg::Open(dialogs::Modal::new(
+                        "task-log",
+                        "Task output",
+                        dialogs::Dialog::Text(dialogs::TextView::new(rows, false, true)),
+                    )),
+                );
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::Created(Err(error)) => {
+                self.settings_editor(settings::Editor::Message {
+                    title: "Cannot start session".into(),
+                    body: error.to_string(),
+                });
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::TaskLog(Err(message))
+            | FeatureReply::Written(Err(message))
+            | FeatureReply::Settings(Err(message)) => {
                 self.settings_editor(settings::Editor::Message {
                     title: "Gateway request failed".into(),
                     body: message,

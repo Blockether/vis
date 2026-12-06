@@ -1,6 +1,6 @@
 //! Foreground feature state and input adapters.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -18,6 +18,7 @@ use crate::{
     },
     composer::keymap::{Action as Command, Group},
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
+    live_views::LiveViewsState,
     media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
     navigator::{NavigatorState, browser::BrowserState, modal::Intent},
     network::Feature,
@@ -42,9 +43,14 @@ pub struct Runtime {
     pub help_prefix: bool,
     pub transcript: BTreeMap<String, TranscriptState>,
     pub team: AgentTeamState,
+    pub seen_notices: BTreeSet<String>,
+    pub live: BTreeMap<String, LiveViewsState>,
+    pub live_panel: bool,
+    pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
+    pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
     pub show_details: bool,
     pub hide_answer_band: bool,
@@ -84,7 +90,7 @@ impl Runtime {
                 session.tasks.rows.iter(),
                 self.agents.iter().filter(|a| a.active()).count(),
                 &session.tasks.pending,
-                std::iter::empty(),
+                session.views.live.keys(),
             );
             // Do not store layout in the application reducer.
             let state = self.transcript.entry(session.id.clone()).or_default();
@@ -101,7 +107,7 @@ impl Runtime {
             self.clocks.clear();
             self.background = Background::default();
         }
-        agent_team::update(&mut self.team, AgentTeamMsg::Tick { now: now as i64 });
+        self.sync_layers(app, now);
         messages
     }
 
@@ -362,7 +368,25 @@ impl Runtime {
                     action: SessionMsg::ReadOlder,
                 }),
                 TranscriptEffect::Copy(text) => input.copy = Some(text),
-                _ => {}
+                TranscriptEffect::ReadActivity {
+                    id,
+                    after,
+                    revision,
+                } => input.requests.push(Feature::Activity {
+                    sid: sid.into(),
+                    id,
+                    after,
+                    revision,
+                }),
+                TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
+                    input.requests.push(Feature::OpenTarget(url))
+                }
+                TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
+                    vis_tui_wire::navigator::Mutation::ForkSession {
+                        id: session,
+                        through: Some(turn),
+                    },
+                )),
             }
         }
         input
@@ -499,7 +523,25 @@ impl Runtime {
                 self.show_details = !self.show_details;
                 Some(TranscriptMsg::SetAll(self.show_details))
             }
-            "toggle-agent-dock" | "toggle-agent-timeline" => {
+            "live-panel" => {
+                self.live_panel = !self.live_panel;
+                host.focus = if self.live_panel {
+                    super::Focus::Panel
+                } else {
+                    super::Focus::Chat
+                };
+                None
+            }
+            "background-tasks" | "background-stop-all" => {
+                return self.open_background(verb == "background-stop-all");
+            }
+            "agent-parent" => {
+                input.open = sid
+                    .and_then(|sid| model::breadcrumb(sid, &self.agents))
+                    .map(|b| b.parent_id);
+                None
+            }
+            "toggle-agent-dock" | "toggle-agent-timeline" | "agent-team" => {
                 if let Some(sid) = sid {
                     let msg = if verb == "toggle-agent-dock" {
                         AgentTeamMsg::ToggleDock { sid }
@@ -529,6 +571,13 @@ impl Runtime {
         };
         match action {
             Action::Help => self.open_help(),
+            Action::Background => return self.open_background(false),
+            Action::Toast { id, action } => return self.toast_input(&id, action, now),
+            Action::Live { id, action } => {
+                if let Some(sid) = sid {
+                    return self.live_click(sid, id, action);
+                }
+            }
             Action::InspectAttachment(_) => self.inspect(app),
             Action::Model => input.command = Some("pick-model".into()),
             Action::Reasoning => input.command = Some("pick-reasoning".into()),
