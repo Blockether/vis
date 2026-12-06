@@ -81,6 +81,8 @@ def check_resize(binary, home, gateway, mode=None):
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         os.environ["TERM"] = "xterm-256color"
+        os.environ["HOME"] = home
+        os.environ["VIS_HOME"] = str(Path(home) / ".vis")
         if mode == "images":
             os.environ["TERM_PROGRAM"] = "kitty"
             os.environ.pop("TMUX", None)
@@ -98,7 +100,6 @@ def check_resize(binary, home, gateway, mode=None):
             binary,
             [
                 binary,
-                f"-Duser.home={home}",
                 "--gateway",
                 gateway,
                 "--gateway-token",
@@ -125,15 +126,21 @@ def check_resize(binary, home, gateway, mode=None):
             params, _, command = match.groups()
             if command == b"m":
                 values = params.split(b";")
-                if len(values) == 5 and values[:2] == [b"38", b"2"]:
-                    foreground = tuple(values[2:])
-                elif params in (b"", b"0", b"39"):
-                    foreground = None
+                for i, value in enumerate(values):
+                    if value == b"38" and values[i + 1 : i + 2] == [b"2"]:
+                        foreground = tuple(values[i + 2 : i + 5])
+                        break
+                    if value == b"38" and values[i + 1 : i + 2] == [b"5"]:
+                        foreground = tuple(values[i + 2 : i + 3])
+                        break
+                else:
+                    if params in (b"", b"0", b"39"):
+                        foreground = None
             end = match.end()
         return colors
 
     def screen_lines():
-        """Reconstruct Lanterna's absolute-positioned writes, including delta frames."""
+        """Reconstruct absolute-positioned writes, including delta frames."""
         row, col, end = 1, 1, 0
         cells = {}
         for match in sequence.finditer(output + b"\x1b[m"):
@@ -395,27 +402,29 @@ def check_resize(binary, home, gateway, mode=None):
                 print("native theme restored after restart", flush=True)
                 return
             output = b""
-            # C-x m p: the Model group opens Settings on its Providers page.
-            os.write(master, b"\x18mp")
-            await_bottom(8, text=b"Settings")
-            os.write(master, b"Theme\r")
-            await_bottom(8, text=b"Themes")
-            # At 80x24 the picker has one theme per page: Auto, Vis Light, Vis Dark.
-            os.write(master, b"n")
-            await_bottom(8, text=b"Vis Light")
-            os.write(master, b"n")
-            await_bottom(8, text=b"Vis Dark")
+            await_bottom(8, text=b"Show Python syntax.")
+            os.write(master, b"\x18p")
+            await_bottom(8, text=b"Command Palette")
+            os.write(master, b"Settings")
+            await_bottom(8, text=b"Open all settings")
+            os.write(master, b"\r")
+            await_bottom(8, text=b"Search settings")
+            os.write(master, b"Theme")
+            await_bottom(8, text=b"tokyonight-night")
+            os.write(master, b"\r")
+            # The picker starts on the saved theme. Move past Tokyo Night Storm.
+            os.write(master, b"\x1b[B\x1b[B")
+            await_bottom(8, text=b"vis-dark")
             output = b""
-            os.write(master, b"a")
+            os.write(master, b"\r")
             await_bottom(8, background=b"0c/0e/12")
-            await_bottom(8, text=b"current")  # Paint completes after persistence.
             saved = json.loads(config_file.read_text())
             assert saved["theme_name"] == "vis-dark", saved
             assert saved["show_code"] is False, saved
             assert "show_python_code" not in saved, saved
             assert saved["unrelated"] == "preserved", saved
-            # Close the picker, clear Settings' search, then close Settings.
-            os.write(master, b"\x07\x07\x07theme-live-marker")
+            # Clear the search, then close Settings.
+            os.write(master, b"\x07\x07theme-live-marker")
             await_bottom(8, text=b"theme-live-marker")
             # The reported reset occurred after a few minutes, without exiting.
             await_bottom(125, idle=True)
@@ -430,7 +439,9 @@ def check_resize(binary, home, gateway, mode=None):
                 master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)
             )
             await_bottom(8)
-            assert b"\x1b[48;2;12;14;18m" in output, "resize restored the old palette"
+            assert re.search(rb"(?:\x1b\[|;)48;2;12;14;18(?:m|;)", output), (
+                "resize restored the old palette"
+            )
             print("native theme persisted through idle and repaint", flush=True)
             return
         if clipboard_mode:
@@ -461,6 +472,7 @@ def check_resize(binary, home, gateway, mode=None):
             print(f"native clipboard verified: {clipboard_mode}", flush=True)
             return
         if newline_mode:
+            await_bottom(8, text=b"Show Python syntax.")
             # Shift+Enter breaks the draft line in each encoding terminals send for it,
             # then Enter sends the draft as ONE message, which the gateway stub records.
             if mode == "newline-wt":
@@ -507,7 +519,7 @@ def check_resize(binary, home, gateway, mode=None):
             # C-x m opens the Model group: c chooses a model, m cycles to the next.
             os.write(master, b"\x18m" + model_key.encode())
             if model_key == "c":
-                await_bottom(2, text=b"Session model")
+                await_bottom(8, text=b"Session model")
                 os.write(master, b"\x1b[B\r")
             os.write(master, b"responsive-marker")
             await_bottom(2, text=b"responsive-marker")

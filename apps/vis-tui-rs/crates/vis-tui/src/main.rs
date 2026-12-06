@@ -87,6 +87,19 @@ fn theme_preference() -> String {
         .into()
 }
 
+fn detect_system_theme(messages: mpsc::Sender<Message>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            if let Some(scheme) = system::detect(|key| std::env::var(key).ok()).await
+                && messages.send(Message::Scheme(scheme)).await.is_err()
+            {
+                break;
+            }
+            sleep(Duration::from_secs(3)).await;
+        }
+    })
+}
+
 async fn run(opts: Options, target: Target) -> Result<u8> {
     let log = diagnostic::Log::open(opts.debug);
     log.note("Start terminal client");
@@ -94,7 +107,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut signals = Signals::new()?;
     let (surface, mut tty) = terminal::Surface::enter()?;
     let mut app = App::new(Some(theme_preference()));
-    let auto = Theme::follows_system(app.theme_id.as_deref());
+    let mut auto = Theme::follows_system(app.theme_id.as_deref());
     let mut input = terminal::Input::new()?;
     let mut native = NativeGraphics::new(terminal::image_protocol());
     let graphics = native.enabled();
@@ -149,16 +162,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
         shutdown,
     ));
     let mut detector = if auto && report.is_none() {
-        Some(tokio::spawn(async move {
-            loop {
-                if let Some(scheme) = system::detect(|key| std::env::var(key).ok()).await
-                    && message_out.send(Message::Scheme(scheme)).await.is_err()
-                {
-                    break;
-                }
-                sleep(Duration::from_secs(3)).await;
-            }
-        }))
+        Some(detect_system_theme(message_out.clone()))
     } else {
         None
     };
@@ -247,6 +251,26 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 Some(reply) = feature_replies.recv() => {
                     let now = clock_ms();
                     runtime.sample_clock(now);
+                    if let network::FeatureReply::Settings(Ok(
+                        vis_tui::settings::runtime::Reply::PreferenceSaved { theme: Some(theme) },
+                    )) = &reply
+                        && app.theme_id.as_ref() != Some(theme)
+                    {
+                        app.theme_id = Some(theme.clone());
+                        let follows_system = Theme::follows_system(app.theme_id.as_deref());
+                        if auto != follows_system {
+                            auto = follows_system;
+                            terminal::set_report_mode(&mut tty, auto)?;
+                            if let Some(detector) = detector.take() {
+                                detector.abort();
+                            }
+                            if auto && report.is_none() {
+                                detector = Some(detect_system_theme(message_out.clone()));
+                            }
+                        }
+                        sync_theme = true;
+                        repaint = true;
+                    }
                     let created = matches!(reply, network::FeatureReply::Created(Ok(_), None));
                     let change = runtime.feature_reply(&app, reply, now);
                     if let Some(text) = change.copy { copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await; }
@@ -259,7 +283,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     None
                 }
                 message = messages.recv(), if !messages.is_closed() => match message {
-                    Some(Message::Scheme(_)) if report.is_some() => None,
+                    Some(Message::Scheme(_)) if !auto || report.is_some() => None,
                     Some(Message::FleetGap) => {
                         let change = runtime.fleet_gap();
                         features.extend(change.requests);

@@ -14,7 +14,9 @@ pub enum Reply {
         inventory: Box<SettingsMsg>,
         report: extensions::Report,
     },
-    PreferenceSaved,
+    PreferenceSaved {
+        theme: Option<String>,
+    },
     Editor(Box<Editor>),
     Close,
 }
@@ -45,6 +47,9 @@ pub async fn run(
             })
         }
         Effect::SavePreference { key, value } => {
+            let theme = (key == "theme_name")
+                .then(|| value.as_str().map(str::to_owned))
+                .flatten();
             let home = home.to_path_buf();
             tokio::task::spawn_blocking(move || {
                 config::update(&home, |prefs| {
@@ -54,7 +59,7 @@ pub async fn run(
             .await
             .map_err(|_| Error::Http("Cannot save TUI preferences.".into()))?
             .map_err(|_| Error::Http("Cannot save TUI preferences.".into()))?;
-            Ok(Reply::PreferenceSaved)
+            Ok(Reply::PreferenceSaved { theme })
         }
         Effect::ChangeSetting {
             target,

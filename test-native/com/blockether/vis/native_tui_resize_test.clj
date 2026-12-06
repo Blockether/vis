@@ -105,17 +105,30 @@
                               (slurp (.getRequestBody exchange)))]
 
                 (when requests (swap! requests conj [method path request]))
-                (when (and slow-model? (str/ends-with? path "/model")) (Thread/sleep 5000))
-                (if (and (= "GET" method) (= "/v1/attach" path))
+                (when (and slow-model? (= "PATCH" method) (str/ends-with? path "/model"))
+                  (Thread/sleep 5000))
+                (cond
+                  (and (= "GET" method) (= "/v1/attach" path))
                   (stream-attach! exchange streams)
+
+                  (and (= "GET" method) (str/includes? path "/turns/native-images/attachments/"))
+                  (if-let [row (some #(when (str/ends-with? path (str "/" (get % "id"))) %) images)]
+                    (let [data (.decode (java.util.Base64/getDecoder) ^String (get row "base64"))]
+                      (.set (.getResponseHeaders exchange) "Content-Type" "image/png")
+                      (.sendResponseHeaders exchange 200 (alength data))
+                      (.write (.getResponseBody exchange) data))
+                    (.sendResponseHeaders exchange 404 -1))
+
+                  :else
                   (let [body
                         (case path
                           "/healthz"
                           {"status" "ok"
+                           "id" stub-epoch
                            "protocol" (wire/->wire (gateway/handshake {:version "resize-test"}))}
 
                           "/v1/clients"
-                          {"client_id" "resize-test"}
+                          {"client_id" "resize-test" "status" {"status" "running"}}
 
                           "/v1/router"
                           {"providers" [{"id" "openai"
@@ -128,7 +141,12 @@
                           {"id" "00000000-0000-0000-0000-000000000001"}
 
                           "/v1/sessions/00000000-0000-0000-0000-000000000001"
-                          {"id" "00000000-0000-0000-0000-000000000001" "status" "idle"}
+                          {"id" "00000000-0000-0000-0000-000000000001"
+                           "status" "idle" "live" false
+                           "agent_name" "Vis" "turn_count" 1}
+
+                          "/v1/sessions/00000000-0000-0000-0000-000000000001/model"
+                          {"model" {"provider" "openai" "model" "model-a"}}
 
                           "/v1/sessions/00000000-0000-0000-0000-000000000001/transcript"
                           {"offset" 0
@@ -138,7 +156,7 @@
                                       {"turn_id" "native-images"
                                        "status" "completed"
                                        "request" "Inspect both images."
-                                       "attachments" images
+                                       "attachments" (mapv #(dissoc % "base64") images)
                                        "content" []}
                                       {"turn_id" "native-highlighting"
                                        "status" "completed"
@@ -155,9 +173,14 @@
                                                 "vis_identifier_marker = \"vis_string_marker\"\n"
                                                 "```"))}]})]}
 
-                          (if-let [queue (when (= "POST" method) (get @streams path))]
-                            (control-attach! queue request)
-                            {}))
+                          (cond
+                            (and (= "DELETE" method) (= "/v1/clients/resize-test" path))
+                            {"released" true}
+
+                            (and (= "POST" method) (get @streams path))
+                            (control-attach! (get @streams path) request)
+
+                            :else {}))
                         data (.getBytes ^String (json/write-json-str body) "UTF-8")]
 
                     (.sendResponseHeaders exchange 200 (alength data))
@@ -180,9 +203,9 @@
         (contains? #{"osc52" "clip.exe"} mode)
 
         binary
-        (io/file (or (System/getenv "VIS_TUI_NATIVE_BIN") "apps/vis-tui/target/vis-tui"))]
+        (io/file (or (System/getenv "VIS_TUI_NATIVE_BIN") "apps/vis-tui-rs/target/release/vis-tui"))]
 
-    (expect (.canExecute binary) "Build apps/vis-tui with clojure -T:build native first")
+    (expect (.canExecute binary) "Build vis-tui with cargo build --locked --release -p vis-tui first")
     (when (.canExecute binary)
       (let [requests
             (atom [])
@@ -279,7 +302,7 @@
                (check-native-tui! "theme")))
 
 (defdescribe native-tui-image-scrolling-test
-             ;; #257: exercise persisted attachments, viewport clipping and the Java encoder
+             ;; #257: exercise persisted attachments, viewport clipping and the Rust encoder
              ;; through the built native executable, not just isolated escape builders.
              (it "places both images while scrolling and removes only departed placements"
                  (check-native-tui! "images")))

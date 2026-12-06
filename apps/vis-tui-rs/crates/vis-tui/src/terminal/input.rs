@@ -338,7 +338,14 @@ mod unix {
                             .flatten()
                             .map(InputEvent::Width)
                     })
-                    .or_else(|| csi(&sequence[2..], mouse).and_then(event));
+                    .or_else(|| {
+                        if sequence == "\x1bOM" {
+                            // Konsole reports Shift+Enter as application keypad Enter.
+                            event(key(KeyCode::Enter, KeyModifiers::SHIFT))
+                        } else {
+                            csi(&sequence[2..], mouse).and_then(event)
+                        }
+                    });
                 (end + 1, e)
             }
             _ => {
