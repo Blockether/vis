@@ -41,6 +41,7 @@ pub enum Request {
 pub enum Feature {
     Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
     BrowserCatalog,
+    Palette(crate::shell::palette_action::Request),
     ReorderProjectSession {
         id: String,
         delta: isize,
@@ -48,7 +49,29 @@ pub enum Feature {
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
+    TeamEnabled(String),
+    ModelKey {
+        sid: String,
+        key: crate::shell::model_keys::ModelKey,
+    },
+    RunKeybinding {
+        sid: String,
+        extension: String,
+        key: String,
+        group: Option<String>,
+        label: String,
+    },
     CreateSession,
+    CreateScopedSession(navigator::session::Create),
+    PickSidebarProject {
+        project: String,
+        root: String,
+    },
+    MoveSidebarSessions(navigator::session::MoveSessions),
+    CreateGroupAndMove {
+        mutation: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     SelectModel(String, Option<settings::provider::ModelPick>),
     Activity {
         sid: String,
@@ -125,9 +148,32 @@ pub enum FeatureReply {
     },
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
+    Palette(crate::shell::palette_action::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
+    TeamEnabled {
+        sid: String,
+        enabled: bool,
+    },
+    ModelKey {
+        sid: String,
+        result: Result<crate::shell::model_keys::ResultRow, String>,
+    },
+    Keybinding {
+        sid: String,
+        label: String,
+        result: Result<Value, String>,
+    },
     Created(Result<Value, Error>),
+    SidebarProject {
+        project: String,
+        root: String,
+        result: Result<Option<String>, String>,
+    },
+    MovedSidebarSessions {
+        project: String,
+        result: Result<navigator::session::MoveReport, String>,
+    },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
     Activity {
@@ -179,6 +225,7 @@ impl Feature {
             Self::Navigation(query, reply) => {
                 FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
             }
+            Self::Palette(request) => FeatureReply::Palette(request.run(client).await),
             Self::BrowserCatalog => FeatureReply::BrowserCatalog(
                 client
                     .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })
@@ -194,9 +241,57 @@ impl Feature {
                     .await
                     .map_err(error),
             ),
+            Self::ModelKey { sid, key } => {
+                let result = key.run(client, &sid).await.map_err(error);
+                FeatureReply::ModelKey { sid, result }
+            }
+            Self::TeamEnabled(sid) => {
+                let scope = vis_tui_wire::settings::Scope {
+                    name: "session",
+                    target_id: Some(&sid),
+                };
+                let enabled = client
+                    .setting(scope, "subagents")
+                    .await
+                    .is_ok_and(|row| row["enabled"] == true);
+                FeatureReply::TeamEnabled { sid, enabled }
+            }
             Self::Models(sid) => {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
                 FeatureReply::Models(sid, entries)
+            }
+            Self::RunKeybinding {
+                sid,
+                extension,
+                key,
+                group,
+                label,
+            } => {
+                let result = client
+                    .run_session_keybinding(&sid, &extension, &key, group.as_deref())
+                    .await
+                    .map_err(error);
+                FeatureReply::Keybinding { sid, label, result }
+            }
+            Self::CreateScopedSession(options) => FeatureReply::Created(options.run(client).await),
+            Self::PickSidebarProject { project, root } => {
+                let result = navigator::session::pick_project(client, &project)
+                    .await
+                    .map_err(error);
+                FeatureReply::SidebarProject {
+                    project,
+                    root,
+                    result,
+                }
+            }
+            Self::MoveSidebarSessions(request) => {
+                let project = request.project.clone();
+                let result = request.run(client).await.map_err(error);
+                FeatureReply::MovedSidebarSessions { project, result }
+            }
+            Self::CreateGroupAndMove { mutation, sessions } => {
+                let result = navigator::session::create_and_move(client, &mutation, sessions).await;
+                FeatureReply::Mutated(mutation, result.map_err(error))
             }
             Self::CreateSession => {
                 let root = std::env::current_dir().ok();
@@ -204,7 +299,7 @@ impl Feature {
                 let body = create_body(launch, root.as_deref(), &id);
                 FeatureReply::Created(
                     client
-                        .create_session_with_launch(&body)
+                        .create_session_with_options(&body)
                         .await
                         .and_then(|session| {
                             serde_json::to_value(session).map_err(|_| Error::Decode)
@@ -981,6 +1076,9 @@ async fn read_or_write(
         }
         SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
         SessionRequest::Slashes => client.state_slashes(id).await,
+        SessionRequest::Keybindings { .. } => {
+            client.session_keybindings(id).await.map(Value::Array)
+        }
     }
 }
 

@@ -308,6 +308,14 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
+        self.create_session_with_options(body).await
+    }
+
+    /// Send launch options supported by the session creation route.
+    pub async fn create_session_with_options(
+        &self,
+        body: &impl serde::Serialize,
+    ) -> Result<SessionCreated, Error> {
         let mut body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
         let proposed = body
             .as_object_mut()
@@ -339,17 +347,6 @@ impl Client {
             .get_or_try_init(|| self.json(self.request(Method::GET, "/v1/capabilities"), READ_WAIT))
             .await
             .cloned()
-    }
-
-    /// The reference sends launch filters before the shared request type declares them.
-    pub async fn create_session_with_launch(
-        &self,
-        body: &serde_json::Value,
-    ) -> Result<SessionCreated, Error> {
-        let req = self
-            .request(Method::POST, "/v1/sessions?include=resume")
-            .json(body);
-        self.json(req, COLD_WAIT).await
     }
 
     pub async fn runtimes(&self) -> Result<RuntimeList, Error> {

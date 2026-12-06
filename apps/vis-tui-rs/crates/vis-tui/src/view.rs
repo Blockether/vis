@@ -112,6 +112,13 @@ impl Features for PromptView<'_> {
             _ => false,
         }
     }
+    fn sidebar_overlay(&self) -> bool {
+        let dialogs = &self.runtime.dialogs;
+        dialogs.layers().any(|modal| modal.keep_sidebar)
+            || dialogs
+                .top()
+                .is_some_and(|modal| modal.host.region.is_some())
+    }
     fn foreground(
         &mut self,
         layout: &shell::layout::Layout,
@@ -119,8 +126,26 @@ impl Features for PromptView<'_> {
         hits: &mut HitMap,
         palette: &dyn Palette,
     ) -> Option<Position> {
-        self.runtime
-            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms)
+        let cursor = self
+            .runtime
+            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms);
+        let band = self.runtime.paint_prefix(self.app, layout, buf, palette);
+        if !band.is_empty() {
+            let dock = layout.area(Slot::Dock);
+            if !dock.is_empty() {
+                self.paint(
+                    Slot::Dock,
+                    Rect {
+                        y: band.y.saturating_sub(dock.height),
+                        ..dock
+                    },
+                    buf,
+                    hits,
+                    palette,
+                );
+            }
+        }
+        cursor
     }
     fn paint(
         &mut self,
@@ -168,7 +193,7 @@ impl Features for PromptView<'_> {
                     bar.paint(buf, palette);
                 }
                 for hit in transcript::body_hits(content, state) {
-                    hits.register(hit.bounds, Action::Transcript(hit.target));
+                    shell::labels::register_transcript(hits, &session.id, hit);
                 }
                 if let Some(count) = state.remaining_message_count() {
                     let keymap = self.runtime.prompt.editor.keymap();
@@ -249,6 +274,15 @@ impl Features for PromptView<'_> {
                         &runtime.dialogs,
                         palette,
                         |modal, layout, buf, palette| match modal.id.as_str() {
+                            navigator::modal::METRICS_ID => {
+                                runtime.metrics.as_ref().and_then(|(_, state)| {
+                                    let columns =
+                                        navigator::metrics::text_width(modal.area(area).width);
+                                    navigator::modal::paint_metrics(
+                                        layout, buf, state, columns, palette,
+                                    )
+                                })
+                            }
                             navigator::modal::BROWSER_ID => {
                                 let cursor = navigator::modal::paint_browser(
                                     layout,
@@ -364,6 +398,7 @@ pub fn draw(
     now_ms: u64,
 ) -> FrameMeta {
     let theme = app.theme();
+    runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
     runtime.dialogs.metrics = dialogs::Metrics::from(theme);
     dialogs::update(
         &mut runtime.dialogs,
@@ -378,6 +413,13 @@ pub fn draw(
     let model_text = |field: &str| {
         model_row
             .and_then(|model| model[field].as_str())
+            .map(str::to_owned)
+    };
+    let model_settings = session.and_then(|s| runtime.model_settings.get(&s.id));
+    let model_setting = |key| model_settings.and_then(|settings| settings.get(key));
+    let setting_text = |key| {
+        model_setting(key)
+            .and_then(|v| v.as_str())
             .map(str::to_owned)
     };
     let provider = model_text("provider");
@@ -419,10 +461,15 @@ pub fn draw(
         footer: Footer {
             provider,
             model: model_text("model"),
-            reasoning: model_text("reasoning_level").or_else(|| Some("balanced".into())),
-            verbosity: model_text("verbosity"),
-            thinking_summary: model_row.and_then(|row| row["thinking_summary"].as_bool()),
-            speed: model_text("speed"),
+            reasoning: setting_text("reasoning_effort")
+                .or_else(|| setting_text("reasoning_level"))
+                .or_else(|| model_text("reasoning_level"))
+                .or_else(|| Some("balanced".into())),
+            verbosity: setting_text("verbosity").or_else(|| model_text("verbosity")),
+            thinking_summary: model_setting("thinking_summary")
+                .and_then(|v| v.as_bool())
+                .or_else(|| model_row.and_then(|row| row["thinking_summary"].as_bool())),
+            speed: setting_text("codex_fast_mode").or_else(|| model_text("speed")),
             limits,
             git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),
@@ -468,12 +515,23 @@ pub fn draw(
         theme,
     );
     geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
+    if geometry.dialog.is_none() {
+        shell::labels::paint(
+            frame.buffer_mut(),
+            &geometry.hits,
+            &runtime.detail_labels,
+            theme,
+        );
+    }
     let body = geometry.layout.area(Slot::Transcript);
     if (host.session_picker || app.opened.is_none())
         && !runtime.dialogs.is_active()
         && runtime.global_app.view.is_none()
     {
         navigator::draw(frame, body, app);
+    }
+    if runtime.prompt.editor.prefix_group().is_some() {
+        geometry.cursor = None;
     }
     if let Some(cursor) = geometry.cursor {
         frame.set_cursor_position(cursor);

@@ -53,12 +53,14 @@ pub struct SessionState {
     pub views: ViewsState,
     pub group_id: Option<String>,
     pub project_id: Option<String>,
+    pub(crate) workspace_root: Option<String>,
     pub archived: bool,
     pub group_archived: bool,
     pub goal: Option<String>,
     pub model: Option<Value>,
     pub provider_limits: BTreeMap<String, Value>,
     pub slashes: Value,
+    pub keybindings: Vec<Value>,
     pub workspace: Value,
     pub notice: Option<String>,
     pub turns: Vec<Turn>,
@@ -79,6 +81,7 @@ pub struct SessionState {
     limits_revision: BTreeMap<String, u64>,
     limits_poll: Option<(String, u64)>,
     model_revision: u64,
+    extension_revision: u64,
     attachment_words: BTreeMap<String, (i64, Vec<Value>)>,
     attachment_requests: BTreeMap<String, i64>,
     queue_deletes: BTreeMap<String, (usize, QueueRow)>,
@@ -105,12 +108,14 @@ impl SessionState {
             views: ViewsState::default(),
             group_id: None,
             project_id: None,
+            workspace_root: None,
             archived: false,
             group_archived: false,
             goal: None,
             model: None,
             provider_limits: BTreeMap::new(),
             slashes: Value::Null,
+            keybindings: Vec::new(),
             workspace: Value::Null,
             notice: None,
             turns: Vec::new(),
@@ -129,6 +134,7 @@ impl SessionState {
             limits_revision: BTreeMap::new(),
             limits_poll: None,
             model_revision: 0,
+            extension_revision: 0,
             attachment_words: BTreeMap::new(),
             attachment_requests: BTreeMap::new(),
             queue_deletes: BTreeMap::new(),
@@ -173,6 +179,9 @@ impl SessionState {
         }
         if let Some(value) = row.get("project_id") {
             self.project_id = string(value);
+        }
+        if let Some(value) = row.get("workspace") {
+            self.workspace_root = string(&value["root"]);
         }
         if let Some(value) = row.get("goal") {
             self.goal = string(value);
@@ -291,6 +300,13 @@ impl SessionState {
             },
         );
         self.send(out, SessionRequest::Slashes);
+        self.extension_revision = self.extension_revision.wrapping_add(1);
+        self.send(
+            out,
+            SessionRequest::Keybindings {
+                revision: self.extension_revision,
+            },
+        );
     }
 
     fn cancel_task(&mut self, id: String, out: &mut Update) {
@@ -341,7 +357,22 @@ impl SessionState {
             }
             SessionMsg::Metadata(data) => self.metadata(&data),
             SessionMsg::Queue(msg) => self.queue_action(msg, out),
-            SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, out),
+            SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, None, out),
+            SessionMsg::SubmitCommand {
+                text,
+                client_id,
+                now_ms,
+            } => {
+                self.submit(
+                    client_id,
+                    now_ms,
+                    Some(Draft {
+                        text,
+                        ..Draft::default()
+                    }),
+                    out,
+                );
+            }
             SessionMsg::Cancel { now_ms } => self.cancel(now_ms, out),
             SessionMsg::CancelTask(id) => self.cancel_task(id, out),
             SessionMsg::StopAllTasks(mut ids) => {
@@ -416,23 +447,27 @@ impl SessionState {
         }
     }
 
-    fn submit(&mut self, client_id: String, now: u64, out: &mut Update) {
-        if !self.draft.is_dirty() || client_id.is_empty() {
+    fn submit(&mut self, client_id: String, now: u64, bare: Option<Draft>, out: &mut Update) {
+        let draft = bare.as_ref().unwrap_or(&self.draft);
+        if !draft.is_dirty() || client_id.is_empty() {
             return;
         }
         if self.cancelling() {
             self.notice = Some("Wait for the cancel to finish.".into());
             return;
         }
-        if self.queue.duplicate(&self.draft, now) {
+        if self.queue.duplicate(draft, now) {
             self.notice = Some("This message is already queued.".into());
             return;
         }
-        let draft = std::mem::take(&mut self.draft);
-        self.history.finish_recall();
-        if self.history_enabled() {
-            self.history.remember(&draft.text);
-        }
+        let draft = bare.unwrap_or_else(|| {
+            let draft = std::mem::take(&mut self.draft);
+            self.history.finish_recall();
+            if self.history_enabled() {
+                self.history.remember(&draft.text);
+            }
+            draft
+        });
         let command = self.is_command(&draft.text);
         let row = QueueRow {
             client_id: Some(client_id.clone()),
@@ -1506,6 +1541,13 @@ impl SessionState {
                     && let Ok(data) = result
                 {
                     self.model = present(&data["model"]).or_else(|| present(&data["default"]));
+                }
+            }
+            SessionRequest::Keybindings { revision } => {
+                if revision == self.extension_revision
+                    && let Ok(Value::Array(rows)) = result
+                {
+                    self.keybindings = rows;
                 }
             }
             SessionRequest::Slashes => {

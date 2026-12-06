@@ -32,21 +32,62 @@ pub enum Hit {
 pub enum Reply {
     Projects,
     Overview,
-    Page { project: String, generation: u64 },
-    GroupHead { project: String, generation: u64 },
-    Current { project: String, generation: u64 },
-    Groups { project: String, generation: u64 },
-    Search { generation: u64 },
-    Directory { generation: u64 },
-    Metrics { session: String },
-    ForkPoints { session: String },
-    BrowserPage { generation: u64 },
-    BrowserPreview { session: String, generation: u64 },
+    Page {
+        project: String,
+        generation: u64,
+    },
+    GroupHead {
+        project: String,
+        generation: u64,
+    },
+    Current {
+        project: String,
+        generation: u64,
+    },
+    Groups {
+        project: String,
+        generation: u64,
+    },
+    Search {
+        generation: u64,
+    },
+    Directory {
+        generation: u64,
+    },
+    Metrics {
+        session: String,
+    },
+    ForkPoints {
+        session: String,
+    },
+    MoveGroups {
+        project: String,
+        session: String,
+    },
+    SidebarMoveGroups {
+        project: String,
+        sessions: Vec<String>,
+        index: usize,
+    },
+    SidebarExport {
+        session: String,
+        index: usize,
+    },
+    BrowserPage {
+        generation: u64,
+    },
+    BrowserPreview {
+        session: String,
+        generation: u64,
+    },
 }
 
 #[derive(Clone, Debug)]
 pub enum NavigatorMsg {
-    Open { focused: bool, height: u16 },
+    Open {
+        focused: bool,
+        height: u16,
+    },
     Close,
     Focus(bool),
     Key(KeyEvent, u16),
@@ -54,11 +95,25 @@ pub enum NavigatorMsg {
     Paste(String, u16),
     Wire(Reply, Result<Value, String>),
     Mutation(Mutation, Result<Value, String>, u16),
-    Command(Command, u16),
     SavedSessionDeleted(String),
+    SessionsMoved {
+        project: String,
+        sessions: Vec<String>,
+        height: u16,
+    },
     Refresh(u16),
-    SafetyPoll { now: u64, dirty: Vec<String> },
-    Clock { now_ms: i64, utc_offset: i32 },
+    SafetyPoll {
+        now: u64,
+        dirty: Vec<String>,
+    },
+    RefreshImportedProject {
+        project: Option<String>,
+        height: u16,
+    },
+    Clock {
+        now_ms: i64,
+        utc_offset: i32,
+    },
 }
 
 pub fn refresh(state: &mut NavigatorState) -> Vec<Effect> {
@@ -322,7 +377,18 @@ fn command(state: &mut NavigatorState, command: Command, height: u16) -> Vec<Eff
             }
             Vec::new()
         }
-        _ => command_effects(state, command),
+        _ => {
+            let nested_group = matches!(command.target, Target::Group { .. })
+                && focused_entry(state)
+                    .is_some_and(|row| matches!(row.kind, RowKind::Session { .. }));
+            command_effects(state, command)
+                .into_iter()
+                .map(|effect| match effect {
+                    Effect::Dialog(dialog) if nested_group => Effect::UnanchoredDialog(dialog),
+                    effect => effect,
+                })
+                .collect()
+        }
     }
 }
 
@@ -385,10 +451,8 @@ fn fold(state: &mut NavigatorState, open: bool, height: u16) -> Vec<Effect> {
 
 fn help(state: &mut NavigatorState) -> Vec<Effect> {
     state.help_open = !state.help_open;
-    let items = focused_entry(state).map_or_else(Vec::new, |row| row_menu_items(state, &row));
     vec![Effect::Help {
         open: state.help_open,
-        items,
     }]
 }
 
@@ -870,15 +934,16 @@ fn apply_reply(
                         .expanded
                         .retain(|pid| state.projects.iter().any(|p| text(p, "id") == pid));
                 }
-                Err(error) => state.error = Some(error),
+                Err(_) => state.error = Some("Load failed · r retry".into()),
             }
         }
-        Reply::Overview => {
-            if let Ok(value) = result {
+        Reply::Overview => match result {
+            Ok(value) => {
                 with_gateway_counts(&mut state.projects, &value);
                 state.overview = Some(value);
             }
-        }
+            Err(_) => state.error = Some("Load failed · r retry".into()),
+        },
         Reply::Page {
             project,
             generation,
@@ -1062,12 +1127,17 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
         NavigatorMsg::Open { focused, height } => {
             state.open = true;
             state.focused = focused;
+            state.index = 0;
+            state.folder = None;
+            // Opening already reads these windows. Start the safety interval here.
+            state.last_safety_poll = Some((state.now_ms.max(0) as u64, dirty_ids(state)));
             return refresh_with_windows(state, height);
         }
         NavigatorMsg::Close => {
             state.open = false;
             state.focused = false;
             state.help_open = false;
+            state.opening = None;
             state.hover = None;
         }
         NavigatorMsg::Focus(focused) => state.focused = focused,
@@ -1077,8 +1147,27 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
         }
         NavigatorMsg::Key(event, height) => return key(state, event, height),
         NavigatorMsg::Pointer(event, area) => return pointer(state, event, area),
-        NavigatorMsg::Command(cmd, height) => return command(state, cmd, height),
         NavigatorMsg::Refresh(height) => return refresh_with_windows(state, height),
+        NavigatorMsg::RefreshImportedProject { project, height } => {
+            let Some(project) = project.filter(|id| {
+                state
+                    .projects
+                    .iter()
+                    .any(|row| row["id"].as_str() == Some(id))
+            }) else {
+                return refresh_with_windows(state, height);
+            };
+            let mut effects = vec![Effect::Query {
+                query: Query::Overview {
+                    dirty: dirty_ids(state),
+                },
+                reply: Reply::Overview,
+            }];
+            if state.expanded.contains(&project) {
+                effects.extend(page_query(state, &project, height));
+            }
+            return effects;
+        }
         NavigatorMsg::SafetyPoll { now, dirty } => {
             let due = state
                 .last_safety_poll
@@ -1119,6 +1208,18 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
             }
         }
         NavigatorMsg::SavedSessionDeleted(id) => clear_session(state, &id),
+        NavigatorMsg::SessionsMoved {
+            project,
+            sessions,
+            height,
+        } => {
+            if let Some(selected) = state.selected_sessions.get_mut(&project) {
+                for id in sessions {
+                    selected.remove(&id);
+                }
+            }
+            return refresh_with_windows(state, height);
+        }
         NavigatorMsg::Mutation(mutation, result, height) => match result {
             Ok(value) => {
                 let mut effects = Vec::new();

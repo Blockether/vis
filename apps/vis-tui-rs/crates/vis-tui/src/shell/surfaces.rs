@@ -1,5 +1,6 @@
 //! Bind the navigator and settings reducers to the foreground dialog stack.
 
+use crossterm::event::{KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
 use crate::{
@@ -7,7 +8,7 @@ use crate::{
     navigator::{
         self,
         browser::{self, BrowserMsg},
-        modal::{self, Outcome},
+        modal::{self, Outcome, SidebarCommand},
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
@@ -109,6 +110,34 @@ impl Runtime {
         input
     }
 
+    pub fn sidebar_menu_command(
+        &mut self,
+        host: &mut super::ShellState,
+        command: SidebarCommand,
+    ) -> Input {
+        use navigator::NavigatorMsg;
+        match command {
+            SidebarCommand::Key(code) => {
+                let change = self.navigator_input(NavigatorMsg::Key(
+                    KeyEvent::new(code, KeyModifiers::NONE),
+                    self.dialogs.area.height,
+                ));
+                if !self.navigator.focused || change.open.is_some() {
+                    host.focus = super::Focus::Chat;
+                }
+                change
+            }
+            SidebarCommand::Hide => {
+                host.focus = super::Focus::Chat;
+                self.navigator_input(NavigatorMsg::Close)
+            }
+            SidebarCommand::FocusNext => Input {
+                repaint: super::cycle_focus(host),
+                ..Input::default()
+            },
+        }
+    }
+
     pub fn open_settings(&mut self, msg: SettingsMsg) -> Input {
         let mut preferences = settings::config::defaults();
         preferences.extend(settings::config::load_raw(&vis_tui_wire::target::vis_home()));
@@ -149,6 +178,110 @@ impl Runtime {
         input
     }
 
+    pub(super) fn sync_navigator(&mut self, app: &App, now: u64) {
+        self.navigator.now_ms = now as i64;
+        let session = app.active_session();
+        self.navigator.active_session = session.map(|s| s.id.clone());
+        self.navigator.active_project = session.and_then(|s| s.project_id.clone());
+        if let Some((project, session)) = self.navigator.active_project.as_ref().zip(session) {
+            self.sidebar_project_tabs
+                .insert(project.clone(), session.id.clone());
+        }
+        self.navigator.tabs = app
+            .tabs()
+            .map(|s| navigator::LocalTab {
+                project_id: s.project_id.clone().unwrap_or_default(),
+                session_id: s.id.clone(),
+                label: s.summary.title.clone().unwrap_or_default(),
+                waiting: !s.views.input.is_empty(),
+                running: s.active_turn.is_some(),
+                unread: s.unread,
+                draft: s.draft.text.clone(),
+                attachments: s.draft.attachments.len(),
+                queued: s.queue.rows.len(),
+            })
+            .collect();
+    }
+
+    fn scoped_create(
+        &self,
+        root: Option<String>,
+        project: Option<String>,
+        group: Option<String>,
+    ) -> Feature {
+        Feature::CreateScopedSession(navigator::session::Create {
+            launch: self.launch.clone(),
+            root: root.filter(|s| !s.is_empty()),
+            project: project.filter(|s| !s.is_empty()),
+            group: group.filter(|s| !s.is_empty()),
+        })
+    }
+
+    pub(super) fn new_session_here(&self, session: Option<&SessionState>) -> Input {
+        let project = session.and_then(|s| s.project_id.clone());
+        let root = self.navigator.projects.iter().find_map(|p| {
+            (p["id"].as_str() == project.as_deref())
+                .then(|| p["workspace_root"].as_str().map(str::to_owned))
+                .flatten()
+        });
+        Input {
+            requests: vec![self.scoped_create(
+                root,
+                project,
+                session.and_then(|s| s.group_id.clone()),
+            )],
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
+    fn navigator_warning(&mut self, text: &str) {
+        self.navigator_notice(text, crate::agent_team::notifications::Level::Warn);
+    }
+
+    fn navigator_notice(&mut self, text: &str, level: crate::agent_team::notifications::Level) {
+        self.navigator_notice_with_ttl(text, level, level.ttl());
+    }
+
+    fn navigator_notice_with_ttl(
+        &mut self,
+        text: &str,
+        level: crate::agent_team::notifications::Level,
+        ttl_ms: i64,
+    ) {
+        use crate::agent_team::notifications::Notice;
+        let now = self.navigator.now_ms;
+        self.team.notifications.push(
+            Notice {
+                id: format!("navigator:{text}"),
+                text: text.into(),
+                level,
+                ttl_ms: Some(ttl_ms),
+                ..Notice::default()
+            },
+            now,
+        );
+    }
+
+    pub(super) fn metrics_open(&mut self, sid: String, model: Option<&serde_json::Value>) {
+        use navigator::metrics::MetricsState;
+        let field = |key| model.and_then(|m| m[key].as_str()).map(str::to_owned);
+        let state = MetricsState {
+            model: field("model"),
+            provider: field("provider"),
+            ..MetricsState::default()
+        };
+        let key = self
+            .prompt
+            .editor
+            .keymap()
+            .chord("session-metrics")
+            .unwrap_or_default();
+        let modal = modal::metrics_modal(&state, self.dialogs.area, &key);
+        self.metrics = Some((sid, state));
+        dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
+    }
+
     fn navigator_effects(&mut self, effects: Vec<navigator::Effect>) -> Input {
         let mut input = Input::default();
         for effect in effects {
@@ -162,35 +295,100 @@ impl Runtime {
                         search.limit = 60;
                         search.include_archived = !search.only_archived;
                     }
+                    if let navigator::Reply::Metrics { session } = &reply {
+                        self.metrics_open(session.clone(), None);
+                        let area = self.dialogs.area;
+                        let columns = self.sidebar_columns(area);
+                        let region = dialogs::Region {
+                            anchor_row: navigator::anchor_row(&self.navigator, area.height),
+                        };
+                        if let Some(top) = self.dialogs.top_mut() {
+                            top.host.region = Some(region);
+                            top.columns = columns;
+                        }
+                    }
                     input.requests.push(Feature::Navigation(query, reply));
                 }
                 Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
                 ReorderSession { id, delta } => input
                     .requests
                     .push(Feature::ReorderProjectSession { id, delta }),
-                OpenSession(id) => input.open = Some(id),
+                MoveSessions {
+                    project,
+                    sessions,
+                    group,
+                } => input
+                    .requests
+                    .extend(sidebar_move(project, sessions, group)),
+                OpenSession(id) => {
+                    self.navigator.opening = None;
+                    input.open = Some(id);
+                }
+                UseProject { id, root } => {
+                    let mut candidate = self
+                        .navigator
+                        .tabs
+                        .iter()
+                        .filter(|tab| tab.project_id == id);
+                    let remembered = self.sidebar_project_tabs.get(&id);
+                    if let Some(tab) = candidate
+                        .clone()
+                        .find(|tab| Some(&tab.session_id) == remembered)
+                        .or_else(|| candidate.next())
+                    {
+                        self.navigator.opening = None;
+                        input
+                            .messages
+                            .push(crate::state::Message::Activate(tab.session_id.clone()));
+                    } else if self.navigator.opening.as_deref() != Some(&id) {
+                        self.navigator.opening = Some(id.clone());
+                        input
+                            .requests
+                            .push(Feature::PickSidebarProject { project: id, root });
+                    }
+                }
                 SessionDeleted(id) => input
                     .messages
                     .push(crate::state::Message::DeleteSession(id)),
                 Settings(target) => {
                     use navigator::menu::Target::*;
+                    let label = navigator::menu::target_label(&self.navigator, &target);
                     let (scope, id) = match target {
+                        Project(id) if id.is_empty() => ("global", id),
                         Project(id) => ("project", id),
                         Group { id, .. } => ("group", id),
                         Session { id, .. } => ("session", id),
                     };
+                    let session = (scope == "session").then(|| id.clone());
                     input.merge(self.open_settings(SettingsMsg::Open {
                         target: settings::Target {
                             scope: scope.into(),
                             id,
-                            label: String::new(),
+                            label,
                         },
-                        session: self.browser.active.clone(),
+                        session,
                         focus: None,
                     }));
+                    if let Some(top) = self.dialogs.top_mut() {
+                        top.keep_sidebar = true;
+                    }
                 }
                 Copy(text) => input.copy = Some(text),
-                Dialog(intent) => self.open_navigator_modal(modal::action(intent)),
+                Warn(text) => self.navigator_warning(text),
+                Metrics { session, data } => {
+                    if let Some((id, state)) = &mut self.metrics
+                        && *id == session
+                    {
+                        state.phase = data.map_or(navigator::metrics::Phase::Error, |value| {
+                            navigator::metrics::Phase::Ready(value["usage"].clone())
+                        });
+                    }
+                }
+                Dialog(intent) => self.open_sidebar_modal(modal::sidebar_action(intent)),
+                UnanchoredDialog(intent) => self.open_navigator_modal_in(
+                    modal::sidebar_action(intent),
+                    Some(dialogs::Region { anchor_row: None }),
+                ),
                 ChooseSearchProject(projects) => {
                     self.open_navigator_modal(modal::search_project(&projects))
                 }
@@ -205,8 +403,18 @@ impl Runtime {
                         self.open_navigator_modal(request);
                     }
                 }
-                NewSession { .. } => input.requests.push(Feature::CreateSession),
-                Help { open: true, items } => self.open_navigator_modal(modal::help(items)),
+                NewSession {
+                    project,
+                    root,
+                    group,
+                } => {
+                    self.navigator.focused = false;
+                    self.navigator.opening = None;
+                    input
+                        .requests
+                        .push(self.scoped_create(Some(root), Some(project), group));
+                }
+                Help { open: true } => self.open_sidebar_modal(modal::help()),
                 _ => {}
             }
         }
@@ -226,7 +434,28 @@ impl Runtime {
             id: session.id.clone(),
         };
         match verb {
-            "delete-session" => self.open_navigator_modal(modal::action(Dialog::Delete {
+            "session-group" => {
+                if let Some(project) = session.project_id.as_ref().filter(|id| !id.is_empty()) {
+                    input.requests.push(Feature::Navigation(
+                        vis_tui_wire::navigator::Query::Groups {
+                            project: project.clone(),
+                            archived: false,
+                            limit: None,
+                            offset: 0,
+                        },
+                        navigator::Reply::MoveGroups {
+                            project: project.clone(),
+                            session: session.id.clone(),
+                        },
+                    ));
+                } else {
+                    self.info_notice(
+                        "Add this session to a project first - groups live inside one",
+                        4000,
+                    );
+                }
+            }
+            "delete-session" => self.open_palette_modal(modal::action(Dialog::Delete {
                 targets: vec![target],
                 label: "this session".into(),
             })),
@@ -234,18 +463,46 @@ impl Runtime {
                 target,
                 current: session.summary.title.clone().unwrap_or_default(),
             })),
-            "archive-session" => input.requests.push(Feature::Mutate(Mutation::EditSession {
-                id: session.id.clone(),
-                edit: serde_json::json!({"archived": !session.archived}),
-            })),
+            "archive-session" => {
+                input
+                    .requests
+                    .push(super::palette_action::mutate(Mutation::EditSession {
+                        id: session.id.clone(),
+                        edit: serde_json::json!({"archived": !session.archived}),
+                    }))
+            }
             _ => {}
         }
         input
     }
 
-    fn open_navigator_modal(&mut self, request: modal::Request) {
+    pub(super) fn open_navigator_modal(&mut self, request: modal::Request) {
+        self.open_navigator_modal_in(request, None);
+    }
+
+    fn open_sidebar_modal(&mut self, request: modal::Request) {
+        let area = self.dialogs.area;
+        let region = dialogs::Region {
+            anchor_row: navigator::anchor_row(&self.navigator, area.height),
+        };
+        self.open_navigator_modal_in(request, Some(region));
+    }
+
+    fn sidebar_columns(&self, area: ratatui::layout::Rect) -> Option<(u16, u16)> {
+        navigator::geometry(area, &self.navigator).map(|g| (g.rail.x, g.rail.width))
+    }
+
+    fn open_navigator_modal_in(
+        &mut self,
+        mut request: modal::Request,
+        region: Option<dialogs::Region>,
+    ) {
+        request.modal.host.region = region;
+        if region.is_some() {
+            request.modal.columns = self.sidebar_columns(self.dialogs.area);
+        }
         self.navigator_intents
-            .insert(request.modal.id.clone(), request.intent);
+            .insert(request.modal.id.clone(), (request.intent, region));
         dialogs::update(&mut self.dialogs, DialogsMsg::Open(request.modal));
     }
 
@@ -253,8 +510,20 @@ impl Runtime {
         let Some(top) = self.dialogs.top() else {
             return Input::default();
         };
-        let layout = dialogs::measure_dialog(self.dialogs.area, top.host, self.dialogs.metrics);
+        let area = top.area(self.dialogs.area);
+        let layout = dialogs::measure_dialog(area, top.host, self.dialogs.metrics);
         match id {
+            modal::METRICS_ID => {
+                if let Some((_, state)) = &mut self.metrics {
+                    let columns = navigator::metrics::text_width(area.width);
+                    modal::metrics_key(state, layout, columns, key);
+                    if state.closed {
+                        self.metrics = None;
+                        dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
+                    }
+                }
+                Input::default()
+            }
             modal::BROWSER_ID => {
                 let effects = modal::browser_key(&mut self.browser, layout, key);
                 self.after_browser(effects)
@@ -266,6 +535,19 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if let Some(sid) = id.strip_prefix(super::team_keys::PREFIX) {
+            return self.finish_team_key(sid, result);
+        }
+        if id.starts_with(super::model_keys::REASONING_PREFIX) {
+            return self.finish_model_key(id, result);
+        }
+        if id == modal::METRICS_ID {
+            self.metrics = None;
+            return Input::default();
+        }
+        if id == modal::SIDEBAR_HELP_ID {
+            self.navigator.help_open = false;
+        }
         if id == super::settings_editor::ID {
             return self.finish_settings_editor(result);
         }
@@ -276,27 +558,122 @@ impl Runtime {
             return self.settings_input(SettingsMsg::Escape);
         }
         let mut input = Input::default();
-        if let Some(intent) = self.navigator_intents.remove(id) {
+        let palette = self.palette.take_modal(id);
+        if let Some((intent, region)) = self.navigator_intents.remove(id) {
             for outcome in modal::finish(intent, result) {
                 match outcome {
-                    Outcome::Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
-                    Outcome::Show(next) => self.open_navigator_modal(*next),
+                    Outcome::Mutate(mutation) => input.requests.push(if palette {
+                        super::palette_action::mutate(mutation)
+                    } else {
+                        Feature::Mutate(mutation)
+                    }),
+                    Outcome::Show(next) if palette => self.open_palette_modal(*next),
+                    Outcome::Show(next) => self.open_navigator_modal_in(*next, region),
+                    Outcome::MoveSidebarSessions {
+                        project,
+                        sessions,
+                        group,
+                    } => {
+                        input
+                            .requests
+                            .extend(sidebar_move(project, sessions, group));
+                    }
+                    Outcome::CreateGroupAndMove {
+                        project,
+                        root,
+                        name,
+                        color,
+                        sessions,
+                    } => {
+                        let mutation = vis_tui_wire::navigator::Mutation::CreateGroup {
+                            project: project.clone(),
+                            root,
+                            name,
+                            color,
+                        };
+                        input.requests.push(if region.is_some() {
+                            Feature::MoveSidebarSessions(navigator::session::MoveSessions {
+                                project,
+                                sessions,
+                                destination: navigator::session::GroupDestination::New(mutation),
+                            })
+                        } else {
+                            Feature::CreateGroupAndMove { mutation, sessions }
+                        });
+                    }
+                    Outcome::SidebarCommand(command) => input.sidebar_command = Some(command),
+                    Outcome::Import { path, place } => input.requests.push(Feature::Palette(
+                        super::palette_action::Request::Import { path, place },
+                    )),
+                    Outcome::Export {
+                        session,
+                        format,
+                        file_name,
+                    } => input.requests.push(Feature::Palette(
+                        super::palette_action::Request::Export {
+                            session,
+                            format,
+                            file_name,
+                        },
+                    )),
                     Outcome::SearchProject(project) => {
                         input.merge(self.browser_input(BrowserMsg::Project(project)))
                     }
                     Outcome::SearchGroups(groups) => {
                         input.merge(self.browser_input(BrowserMsg::Groups(groups)))
                     }
-                    _ => {}
                 }
             }
         }
         input
     }
 
-    pub fn feature_reply(&mut self, app: &App, reply: FeatureReply) -> Input {
+    pub fn feature_reply(&mut self, app: &App, reply: FeatureReply, now: u64) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::Palette(reply) => self.palette_reply(app, reply, now),
+            FeatureReply::Keybinding { sid, label, result } => {
+                use crate::agent_team::notifications::{Level, Notice};
+                let (text, level) = match result {
+                    Err(error) => (format!("{label} failed: {error}"), Level::Error),
+                    Ok(data) => {
+                        let text = data["title"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                data["body"]
+                                    .as_str()?
+                                    .lines()
+                                    .next()
+                                    .filter(|s| !s.is_empty())
+                            });
+                        if data["status"] == "error" {
+                            (
+                                text.map_or_else(|| format!("{label} failed"), str::to_owned),
+                                Level::Error,
+                            )
+                        } else if let Some(text) = text {
+                            (text.into(), Level::Info)
+                        } else {
+                            return Input::default();
+                        }
+                    }
+                };
+                self.team.notifications.push(
+                    Notice {
+                        id: format!("binding:{sid}:{now}"),
+                        text,
+                        level,
+                        ttl_ms: Some(3000),
+                        ..Notice::default()
+                    },
+                    now as i64,
+                );
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
             FeatureReply::AttachmentPicker(sid, picker) => {
                 if app
                     .active_session()
@@ -348,11 +725,139 @@ impl Runtime {
                 generation,
                 result,
             }),
+            FeatureReply::Navigation(
+                Reply::SidebarMoveGroups {
+                    project,
+                    sessions,
+                    index,
+                },
+                result,
+            ) => {
+                if self.navigator.open
+                    && self.navigator.focused
+                    && self.navigator.index == index
+                    && !self.dialogs.is_active()
+                {
+                    match result {
+                        Ok(wire) => {
+                            self.open_sidebar_modal(modal::sidebar_move(project, sessions, &wire))
+                        }
+                        Err(_) => self.navigator_warning("Could not load project groups"),
+                    }
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::Navigation(Reply::SidebarExport { session, index }, result) => {
+                if self.navigator.open
+                    && self.navigator.focused
+                    && self.navigator.index == index
+                    && !self.dialogs.is_active()
+                {
+                    let soul = result.unwrap_or_default();
+                    if soul["turn_count"].as_u64() == Some(0) {
+                        self.navigator_notice_with_ttl(
+                            "No turns to export yet",
+                            crate::agent_team::notifications::Level::Warn,
+                            1500,
+                        );
+                    } else {
+                        let title = soul["title"].as_str().unwrap_or_default().into();
+                        self.open_sidebar_modal(modal::sidebar_action(
+                            navigator::menu::Dialog::Export { session, title },
+                        ));
+                    }
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::Navigation(Reply::MoveGroups { project, session }, result) => {
+                if !self.dialogs.is_active()
+                    && app.active_session().is_some_and(|s| s.id == session)
+                {
+                    let groups = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|row| row["groups"].as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|row| {
+                            Some((row["id"].as_str()?.into(), row["name"].as_str()?.into()))
+                        })
+                        .collect();
+                    self.open_navigator_modal(modal::action(navigator::menu::Dialog::Move {
+                        project,
+                        sessions: vec![session],
+                        groups,
+                    }));
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
             FeatureReply::Navigation(reply, result) => {
                 self.navigator_input(navigator::NavigatorMsg::Wire(reply, result))
             }
+            FeatureReply::MovedSidebarSessions { project, result } => {
+                use crate::agent_team::notifications::Level;
+                match result {
+                    Ok(report) => {
+                        let moved = report.moved.len();
+                        let (text, level) = if report.failed > 0 {
+                            (
+                                format!(
+                                    "Could not move {} of {} sessions",
+                                    report.failed,
+                                    moved + report.failed,
+                                ),
+                                Level::Warn,
+                            )
+                        } else {
+                            let verb = if report.grouped { "Moved" } else { "Ungrouped" };
+                            (format!("{verb} {moved} sessions"), Level::Success)
+                        };
+                        self.navigator_notice_with_ttl(&text, level, 1500);
+                        self.navigator_input(navigator::NavigatorMsg::SessionsMoved {
+                            project,
+                            sessions: report.moved,
+                            height: self.dialogs.area.height,
+                        })
+                    }
+                    Err(_) => {
+                        self.navigator_warning(
+                            "Could not create that group - the name may already be taken",
+                        );
+                        Input {
+                            repaint: true,
+                            ..Input::default()
+                        }
+                    }
+                }
+            }
             FeatureReply::Mutated(mutation, result) => {
+                use crate::agent_team::notifications::Level;
+                use vis_tui_wire::navigator::Mutation;
                 let error = result.as_ref().err().cloned();
+                if error.is_none() {
+                    let notice = match &mutation {
+                        Mutation::CreateGroup { .. } => Some("Created group"),
+                        Mutation::DeleteGroup {
+                            delete_sessions: true,
+                            ..
+                        } => Some("Deleted group and its sessions"),
+                        Mutation::DeleteGroup { .. } => Some("Deleted group"),
+                        Mutation::DeleteSession { .. } => Some("Deleted session"),
+                        _ => None,
+                    };
+                    if let Some(notice) = notice {
+                        self.navigator_notice(notice, Level::Success);
+                    }
+                }
                 let input = self.navigator_input(navigator::NavigatorMsg::Mutation(
                     mutation,
                     result,
@@ -380,6 +885,8 @@ impl Runtime {
                     ..Input::default()
                 }
             }
+            FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
+            FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
             FeatureReply::Models(sid, entries) => {
                 dialogs::update(
                     &mut self.dialogs,
@@ -404,6 +911,32 @@ impl Runtime {
                     return self.open_settings(msg);
                 }
                 Input::default()
+            }
+            FeatureReply::SidebarProject {
+                project,
+                root,
+                result,
+            } if self.navigator.opening.as_deref() == Some(&project) => {
+                self.navigator.opening = None;
+                match result {
+                    Ok(Some(id)) => Input {
+                        open: Some(id),
+                        repaint: true,
+                        ..Input::default()
+                    },
+                    Ok(None) => Input {
+                        requests: vec![self.scoped_create(Some(root), Some(project), None)],
+                        repaint: true,
+                        ..Input::default()
+                    },
+                    Err(error) => {
+                        self.navigator.error = Some(format!("Choose failed · {error}"));
+                        Input {
+                            repaint: true,
+                            ..Input::default()
+                        }
+                    }
+                }
             }
             FeatureReply::Created(Ok(value)) => {
                 self.startup.bound();
@@ -637,6 +1170,20 @@ impl Runtime {
     }
 
     pub fn resize_surfaces(&mut self, area: Rect) {
+        let columns = self.sidebar_columns(area);
+        if let Some(top) = self.dialogs.top_mut() {
+            if top.host.region.is_some() {
+                top.columns = columns;
+            }
+            if top.id == modal::METRICS_ID
+                && let Some((_, state)) = &self.metrics
+            {
+                let size = top.area(area);
+                top.host.content_width = Some(navigator::metrics::content_width(size.width).into());
+                top.host.content_height =
+                    Some(navigator::metrics::content_height(state, size.width, size.height).into());
+            }
+        }
         let metrics = self.dialogs.metrics;
         modal::resize_browser(&mut self.browser, area, metrics);
         let state = &mut self.settings;
@@ -651,6 +1198,16 @@ impl Runtime {
             },
         );
     }
+}
+
+fn sidebar_move(project: String, sessions: Vec<String>, group: Option<String>) -> Option<Feature> {
+    (!sessions.is_empty()).then_some(Feature::MoveSidebarSessions(
+        navigator::session::MoveSessions {
+            project,
+            sessions,
+            destination: navigator::session::GroupDestination::Existing(group),
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -690,7 +1247,7 @@ mod tests {
         runtime.session_action(&session, "delete-session");
         assert!(
             matches!(runtime.overlay_input(event(KeyCode::Enter)).requests.as_slice(),
-            [Feature::Mutate(Mutation::DeleteSession { id })] if id == "saved")
+            [Feature::Palette(super::super::palette_action::Request::Mutate(Mutation::DeleteSession { id }))] if id == "saved")
         );
     }
 }

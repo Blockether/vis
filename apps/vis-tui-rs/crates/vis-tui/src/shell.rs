@@ -7,14 +7,20 @@ mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;
+pub mod labels;
 pub(crate) mod layers;
 pub mod layout;
+pub mod model_keys;
 pub mod paint;
 mod palette;
+pub(crate) mod palette_action;
 pub mod paths;
+mod prefix;
 pub mod runtime;
 mod settings_editor;
 mod surfaces;
+mod team_keys;
+mod transfer;
 pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};
@@ -177,26 +183,29 @@ fn route_key(state: &mut ShellState, key: KeyEvent) -> Vec<Effect> {
         return vec![Effect::Input(Slot::Overlay, Event::Key(key))];
     }
     if (key.code, key.modifiers) == (KeyCode::Char('o'), KeyModifiers::CONTROL) {
-        let available: Vec<_> = [
-            (Focus::Sidebar, state.frame.sidebar_active),
-            (Focus::Chat, true),
-            (Focus::Panel, state.frame.panel_active),
-        ]
-        .into_iter()
-        .filter_map(|(focus, shown)| shown.then_some(focus))
-        .collect();
-        let i = available
-            .iter()
-            .position(|&f| f == state.focus)
-            .unwrap_or(0);
-        let next = available[(i + 1) % available.len()];
-        if next == state.focus {
-            return Vec::new();
-        }
-        state.focus = next;
-        return vec![Effect::Repaint];
+        return cycle_focus(state)
+            .then_some(Effect::Repaint)
+            .into_iter()
+            .collect();
     }
     vec![Effect::Input(focus_slot(state.focus), Event::Key(key))]
+}
+
+fn cycle_focus(state: &mut ShellState) -> bool {
+    let available: Vec<_> = [
+        (Focus::Sidebar, state.frame.sidebar_active),
+        (Focus::Chat, true),
+        (Focus::Panel, state.frame.panel_active),
+    ]
+    .into_iter()
+    .filter_map(|(focus, shown)| shown.then_some(focus))
+    .collect();
+    let i = available
+        .iter()
+        .position(|&f| f == state.focus)
+        .unwrap_or(0);
+    let next = available[(i + 1) % available.len()];
+    next != std::mem::replace(&mut state.focus, next)
 }
 
 #[derive(Default)]
@@ -224,6 +233,9 @@ pub trait Features {
         0
     }
     fn shows(&self, _slot: Slot) -> bool {
+        false
+    }
+    fn sidebar_overlay(&self) -> bool {
         false
     }
     fn foreground(
@@ -260,7 +272,8 @@ pub fn render(
     let side = features.shows(Slot::Sidebar);
     let panel_open = features.shows(Slot::Panel);
     let overlay = features.shows(Slot::Overlay);
-    let rail = if side && !overlay {
+    let sidebar_overlay = overlay && features.sidebar_overlay();
+    let rail = if side && (!overlay || sidebar_overlay) {
         features.size(Slot::Sidebar, area)
     } else {
         0
@@ -388,7 +401,7 @@ pub fn render(
         false,
         &mut chrome,
     );
-    if !overlay {
+    if !overlay || sidebar_overlay {
         for (slot, focused) in [
             (Slot::Sidebar, state.focus == Focus::Sidebar),
             (Slot::Panel, state.focus == Focus::Panel),
@@ -401,12 +414,16 @@ pub fn render(
             }
         }
         if !layout.panel.is_empty() {
-            fade_panel_focus(buf, area, &layout, state.focus, palette);
+            fade_unfocused(buf, area, &layout, state.focus, palette);
         }
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
-    } else {
+        if !sidebar.is_empty() && layout.panel.is_empty() {
+            fade_unfocused(buf, area, &layout, state.focus, palette);
+        }
+    }
+    if overlay {
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);
     }
     hits.commit_frame();
@@ -421,7 +438,7 @@ pub fn render(
     }
 }
 
-fn fade_panel_focus(
+fn fade_unfocused(
     buf: &mut Buffer,
     area: Rect,
     layout: &Layout,

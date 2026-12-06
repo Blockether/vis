@@ -13,7 +13,7 @@ use tokio::{
 use vis_tui::{
     cli::{self, Command, Options},
     clock::{self, now_ms as clock_ms},
-    composer::{clipboard::Clipboard, keymap::Action as PromptAction},
+    composer::clipboard::Clipboard,
     diagnostic,
     media::native::NativeGraphics,
     network,
@@ -139,6 +139,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
     let mut host = ShellState::default();
     let mut runtime = Runtime::default();
+    runtime.set_launch(opts.launch.clone());
     runtime.cell_size = cell;
     runtime.native_images = graphics;
     let full_frame = terminal::force_full_frame();
@@ -219,7 +220,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     repaint = true;
                     None
                 }
-                _ = animation.tick(), if scrolling || clock::test_enabled() => {
+                _ = animation.tick(), if scrolling || runtime.team.notifications.is_timed() || clock::test_enabled() => {
                     repaint = clock::test_enabled() && clock_ms() != painted_ms;
                     if scrolling && let Some(sid) = sid {
                         runtime.apply_transcript(sid, TranscriptMsg::Tick);
@@ -234,7 +235,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 },
                 Some(reply) = feature_replies.recv() => {
                     let created = matches!(reply, network::FeatureReply::Created(Ok(_)));
-                    let change = runtime.feature_reply(&app, reply);
+                    let change = runtime.feature_reply(&app, reply, clock_ms());
                     if let Some(text) = change.copy { copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await; }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
@@ -304,7 +305,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                             Some(Message::Scheme(new.scheme()))
                         } else { None }
                     }
-                    Some(terminal::InputEvent::Terminal(event)) => if let Some(picks) = voice::recording_input(
+                    Some(terminal::InputEvent::Terminal(event)) => if let Some(change) = runtime.detail_label_event(&app, &host.frame.hits, &event, clock_ms()) {
+                        features.extend(change.requests);
+                        inputs.extend(change.messages);
+                        if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
+                        repaint |= change.repaint;
+                        None
+                    } else if let Some(picks) = voice::recording_input(
                         &mut runtime.dialogs,
                         host.frame.dialog,
                         &event,
@@ -338,21 +345,26 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
                                             } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
                                                 change
-                                            } else if slot == Slot::Sidebar {
+                                            } else if slot == Slot::Sidebar && !runtime.prompt.prefix_input(&event) {
                                                 use vis_tui::navigator::NavigatorMsg;
                                                 let area = host.frame.layout.area(slot);
                                                 runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
-                                                match event {
+                                                let is_key = matches!(event, Event::Key(_));
+                                                let change = match event {
                                                     Event::Key(key) => runtime.navigator_input(NavigatorMsg::Key(key, area.height)),
                                                     Event::Mouse(mouse) => runtime.navigator_input(NavigatorMsg::Pointer(mouse, area)),
                                                     Event::Paste(text) => runtime.navigator_input(NavigatorMsg::Paste(text, area.height)),
                                                     _ => FeatureInput::default(),
+                                                };
+                                                if !runtime.navigator.focused || (is_key && change.open.is_some()) {
+                                                    host.focus = shell::Focus::Chat;
                                                 }
+                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
-                                            } else if slot == Slot::Composer
+                                            } else if (slot == Slot::Composer || slot == Slot::Sidebar && runtime.prompt.prefix_input(&event))
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))
                                             {
@@ -381,13 +393,16 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                     runtime.prompt.input(event, now)
                                                 };
                                                 if result.quit { return Ok((0, None)); }
-                                                let agent = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
-                                                FeatureInput {
-                                                    messages: result.messages,
-                                                    command: result.action.and_then(|verb| match verb { PromptAction::Verb(verb) => Some(verb), _ => None }),
-                                                    repaint: true,
-                                                    ..agent
+                                                let mut change = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
+                                                change.messages.extend(result.messages);
+                                                if result.local_route {
+                                                    runtime.local_command_session = sid.map(str::to_owned);
                                                 }
+                                                change.repaint = true;
+                                                if let Some(action) = result.action {
+                                                    change.merge(runtime.composer_action(sid, action, now));
+                                                }
+                                                change
                                             } else {
                                                 if let Event::Key(key) = event {
                                                     match (key.code, key.modifiers) {
@@ -412,6 +427,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         }
                                         _ => unreachable!(),
                                     };
+                                    if let Some(command) = change.sidebar_command.take() {
+                                        change.merge(runtime.sidebar_menu_command(&mut host, command));
+                                    }
                                     if let Some(verb) = change.command.take() {
                                         let binding = runtime.prompt.editor.keymap().chord(&verb).unwrap_or_default();
                                         if let Some(message) = app.voice_action(&verb, &binding) {
@@ -463,6 +481,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             repaint |= voice::sync_recording_modal(&mut runtime.dialogs, app.voice.picker());
             // The state and the terminal must use the same sample for this frame.
             let now = clock_ms();
+            repaint |= runtime.team.notifications.has_expired(now as i64);
             for message in runtime.sync(&app, now) {
                 let update = app.reduce(message);
                 repaint |= update.repaint;

@@ -9,6 +9,15 @@ revision is `ad498d85c`. A named route is not a proof of end-to-end parity.
 `MISSING` means that the binary does not implement the reference action.
 Use the tests for positive evidence and the open work at the end for cutover.
 
+## Keyboard replay checks
+
+From `apps/vis-tui-rs`, build with `CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p vis-tui -p tuidiff`.
+Run `bash e2e/check-keys.sh` to compare navigation, palette and local search
+commands in both themes. Run `bash e2e/check-keys.sh sidebar` to see the
+remaining sidebar difference. The dark `sidebar-hidden` frame matches. The
+open frame lacks the reference `Load failed · r retry` row. Both replay logs
+show that this session world has no matching project response.
+
 ## Shared chords
 
 `keymap.clj` reads `schema/keymap.json`; `input.clj:1038,1063,1141` resolves
@@ -26,20 +35,20 @@ are separate from the actions within the bands.
 | `C-x v` (voice) | `keymap.json:44` | `composer/keymap.rs` prefix band |
 | `C-x q` (queue) | `keymap.json:50` | `composer/keymap.rs` prefix band |
 | `C-x t` (agents) | `keymap.json:56` | `composer/keymap.rs` prefix band |
-| `C-x e` (extensions) | `keymap.json:62` | PARTIAL: prefix parser exists; session bindings are not loaded by the shell |
+| `C-x e` (extensions) | `keymap.json:62` | PARTIAL: the shell loads session bindings; test the extension band with a recorded session |
 
 | Key | Action | Clojure contract | Rust route |
 |---|---|---|---|
 | `C-x h` | `toggle-help` | `keymap.json:74` | `shell/runtime.rs::open_help` |
-| `C-x s n` | `new-session` | `keymap.json:80` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope |
+| `C-x s n` | `new-session` | `keymap.json:80` | PARTIAL: carries launch options and the active project or group; requires a creation replay |
 | `C-x s s` | `show-sessions` | `keymap.json:87` | `shell/surfaces.rs::open_browser` |
 | `C-x s r` | `rename-session` | `keymap.json:94` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s d` | `delete-session` | `keymap.json:101` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s a` | `archive-session` | `keymap.json:109` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s f` | `fork-session` | `keymap.json:116` | MISSING: no matching shell action |
 | `C-x s t` | `fork-at-turn` | `keymap.json:124` | MISSING: no matching shell action |
-| `C-x s m` | `session-group` | `keymap.json:132` | MISSING: no matching shell action |
-| `C-x s u` | `session-metrics` | `keymap.json:140` | MISSING: no matching shell action |
+| `C-x s m` | `session-group` | `keymap.json:132` | PARTIAL: fetches groups for the current project and opens a single-session move picker; commit proof is open |
+| `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: uses the sidebar metrics route and queries the current session; compare metric rows |
 | `C-x s e` | `export-session` | `keymap.json:147` | MISSING: no matching shell action |
 | `C-x s i` | `import-session` | `keymap.json:155` | MISSING: no matching shell action |
 | `C-x g n` | `group-new` | `keymap.json:162` | MISSING: no matching shell action |
@@ -48,19 +57,19 @@ are separate from the actions within the bands.
 | `C-x g s` | `group-settings` | `keymap.json:186` | `shell/runtime.rs::command` → scoped settings |
 | `C-x g a` | `group-archive` | `keymap.json:194` | MISSING: no matching shell action |
 | `C-x g d` | `group-delete` | `keymap.json:202` | MISSING: no matching shell action |
-| `C-x m m` | `cycle-model` | `keymap.json:210` | MISSING: no matching shell action |
+| `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: reads the session route and cycles its configured models; requires a provider replay |
 | `C-x m c` | `pick-model` | `keymap.json:217` | `network.rs::Feature::Models` |
-| `C-x m r` | `pick-reasoning` | `keymap.json:224` | MISSING: no matching shell action |
-| `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | MISSING: no matching shell action |
-| `C-x m l` | `cycle-verbosity` | `keymap.json:240` | MISSING: no matching shell action |
-| `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | MISSING: no matching shell action |
+| `C-x m r` | `pick-reasoning` | `keymap.json:224` | PARTIAL: cycles simplified levels or opens the detailed choices; requires a provider replay |
+| `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | PARTIAL: writes speed at session scope for Codex; requires a provider replay |
+| `C-x m l` | `cycle-verbosity` | `keymap.json:240` | PARTIAL: writes verbosity at session scope only when the model supports it; requires a provider replay |
+| `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | PARTIAL: writes the session setting only when the model supports it; requires a provider replay |
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
-| `C-x b f` | `search-open` | `keymap.json:261` | `shell/runtime.rs::find_input` |
+| `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
-| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | MISSING: no matching shell action |
+| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords/disclosure-labels`, `label-cancel` and `label-selected` in both themes; live cards and notice frames still open |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
-| `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: `shell/runtime.rs::command` toggles panel; no full keyboard routing |
-| `C-x b o` | `session-apps` | `keymap.json:299` | MISSING: no matching shell action |
+| `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: guard and toggle implemented; keygap4 owns panel input and app routing |
+| `C-x b o` | `session-apps` | `keymap.json:299` | PARTIAL: keygap4 routes `session-apps`; compare the picker and its placements after integration |
 | `C-x b w` | `switch-project` | `keymap.json:307` | `shell/runtime.rs::command` → `navigator_input` |
 | `C-x b a` | `toggle-agent-dock` | `keymap.json:314` | `agent_team::update` |
 | `C-x b l` | `toggle-agent-timeline` | `keymap.json:321` | `agent_team::update` |
@@ -75,7 +84,7 @@ are separate from the actions within the bands.
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |
 | `C-x q s` | `queue-send-all-now` | `keymap.json:400` | MISSING: `QueueMsg::SendNow` exists but `C-x q s` does not dispatch it |
 | `C-x q e` | `queue-edit` | `keymap.json:408` | MISSING: `C-x q e` does not enter queue focus; numbered chords route separately |
-| `C-x t t` | `agent-team` | `keymap.json:416` | PARTIAL: opens the timeline rather than the team inspector |
+| `C-x t t` | `agent-team` | `keymap.json:416` | PARTIAL: `keys-shared-chords/team-inspector` in both themes; child selection and refresh need a populated team |
 | `C-x t b` | `agent-parent` | `keymap.json:425` | `agent_team/model.rs::breadcrumb` |
 
 ## Palette and slash commands
@@ -87,36 +96,36 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 
 | Palette ID | Reference | Rust route | Local slash route |
 |---|---|---|---|
-| `show-sessions` | `dialogs.clj:9711` | `shell/surfaces.rs::open_browser` | MISSING: `/show-sessions` local route |
-| `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | MISSING: `/new-session` local route |
-| `rename-session` | `dialogs.clj:9713` | `shell/runtime.rs::command` → `session_action` | MISSING: `/rename-session` local route |
-| `fork-session` | `dialogs.clj:9719` | MISSING: no matching shell action | MISSING: `/fork-session` local route |
-| `fork-at-turn` | `dialogs.clj:9724` | MISSING: no matching shell action | MISSING: `/fork-at-turn` local route |
+| `show-sessions` | `dialogs.clj:9711` | `shell/surfaces.rs::open_browser` | PARTIAL: `/show-sessions` routes locally; no matching PTY proof |
+| `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | PARTIAL: `/new-session` routes locally; no matching PTY proof |
+| `rename-session` | `dialogs.clj:9713` | PARTIAL: `keys-palette-session/palette-rename` matches the prompt; test a saved rename. | PARTIAL: `slash-rename` matches the prompt; test a saved rename. |
+| `fork-session` | `dialogs.clj:9719` | PARTIAL: `keys-palette-saved-fork` checks the saved fork and new tab; the notice is not checked. | PARTIAL: local route; test the new tab. |
+| `fork-at-turn` | `dialogs.clj:9724` | PARTIAL: `keys-palette-fork-transfer/palette-fork-at-turn` matches the picker; test a saved fork. | PARTIAL: `slash-fork-at-turn` matches the picker; test a saved fork. |
 | `session-metrics` | `dialogs.clj:9729` | MISSING: no matching shell action | MISSING: `/session-metrics` local route |
-| `export-session` | `dialogs.clj:9733` | MISSING: no matching shell action | Not a local alias |
-| `import-session` | `dialogs.clj:9738` | MISSING: no matching shell action | Not a local alias |
-| `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | MISSING: `/archive-session` local route |
-| `delete-session` | `dialogs.clj:9746` | `shell/runtime.rs::command` → `session_action` | MISSING: `/delete-session` local route |
-| `close-tab` | `dialogs.clj:9750` | `Message::ClosedSession` | MISSING: `/close-tab` local route |
-| `group-new` | `dialogs.clj:9754` | MISSING: no matching shell action | MISSING: `/group-new` local route |
-| `group-rename` | `dialogs.clj:9758` | MISSING: no matching shell action | MISSING: `/group-rename` local route |
-| `group-recolour` | `dialogs.clj:9762` | MISSING: no matching shell action | MISSING: `/group-recolour` local route |
-| `group-archive` | `dialogs.clj:9766` | MISSING: no matching shell action | MISSING: `/group-archive` local route |
-| `group-delete` | `dialogs.clj:9770` | MISSING: no matching shell action | MISSING: `/group-delete` local route |
-| `search-open` | `dialogs.clj:9774` | `shell/runtime.rs::find_input` | MISSING: `/search-open` local route |
+| `export-session` | `dialogs.clj:9733` | DONE: `keys-palette-saved-transfer` checks the ATIF file bytes and the notice. `keys-palette-fork-transfer` checks the format picker. | Not a local alias |
+| `import-session` | `dialogs.clj:9738` | PARTIAL: `keys-palette-fork-transfer/palette-import` matches the prompt. Live import needs a fixture with an installed session runtime. | Not a local alias |
+| `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/archive-session` routes locally; no matching PTY proof |
+| `delete-session` | `dialogs.clj:9746` | PARTIAL: `keys-palette-session/palette-delete` matches the confirmation; test a saved deletion. | PARTIAL: `slash-delete` matches the confirmation; test a saved deletion. |
+| `close-tab` | `dialogs.clj:9750` | DIFFERENT by intent: reference defect `screen.clj:11041–11229` (no `run-command!` case). Rust closes the tab. | `keys-palette-close-tab` checks that the original saved tab is active after closing the fork. |
+| `group-new` | `dialogs.clj:9754` | DONE: `keys-palette-groups` opens both prompts and creates the group. | Routes through the same action. |
+| `group-rename` | `dialogs.clj:9758` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/rename-group` and the saved rename. |
+| `group-recolour` | `dialogs.clj:9762` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/recolour-group` and the saved colour. |
+| `group-archive` | `dialogs.clj:9766` | Uses the same write as the alias. | DONE: `keys-palette-groups` records archive and restore writes. |
+| `group-delete` | `dialogs.clj:9770` | Uses the same confirmation and write as the alias. | DONE: `keys-palette-groups` confirms the delete and shows the notice. |
+| `search-open` | `dialogs.clj:9774` | DONE: `keys-palette-conversation/palette-search` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
 | `pick-file` | `dialogs.clj:9778` | MISSING: no matching shell action | MISSING: `/pick-file` local route |
-| `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | MISSING: `/toggle-voice-recording` local route |
+| `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | PARTIAL: `/toggle-voice-recording` routes locally; no matching PTY proof |
 | `toggle-thinking-summary` | `dialogs.clj:9788` | MISSING: no matching shell action | MISSING: `/toggle-thinking-summary` local route |
-| `toggle-all-details` | `dialogs.clj:9793` | MISSING: no matching shell action | MISSING: `/toggle-all-details` local route |
+| `toggle-all-details` | `dialogs.clj:9793` | DONE: `keys-palette-conversation/palette-fold` | DONE: `keys-palette-conversation/slash-fold` |
 | `toggle-detail-labels` | `dialogs.clj:9797` | MISSING: no matching shell action | MISSING: `/toggle-detail-labels` local route |
-| `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | MISSING: `/settings` local route |
-| `session-settings` | `dialogs.clj:9802` | `shell/runtime.rs::command` → scoped settings | MISSING: `/session-settings` local route |
-| `group-settings` | `dialogs.clj:9806` | `shell/runtime.rs::command` → scoped settings | MISSING: `/group-settings` local route |
-| `project-settings` | `dialogs.clj:9810` | `shell/runtime.rs::command` → scoped settings | MISSING: `/project-settings` local route |
-| `providers` | `dialogs.clj:9814` | `shell/runtime.rs::command` → settings | MISSING: `/providers` local route |
-| `mcp` | `dialogs.clj:9818` | `shell/runtime.rs::command` → settings with MCP focus | MISSING: `/mcp` local route |
+| `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | DONE: `keys-palette-aliases/slash-settings` |
+| `session-settings` | `dialogs.clj:9802` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/session-settings` routes locally; no matching PTY proof |
+| `group-settings` | `dialogs.clj:9806` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/group-settings` routes locally; no matching PTY proof |
+| `project-settings` | `dialogs.clj:9810` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/project-settings` routes locally; no matching PTY proof |
+| `providers` | `dialogs.clj:9814` | `shell/runtime.rs::command` → settings | PARTIAL: `/providers` routes locally; no matching PTY proof |
+| `mcp` | `dialogs.clj:9818` | `shell/runtime.rs::command` → settings with MCP focus | PARTIAL: `/mcp` routes locally; no matching PTY proof |
 | `automations` | `dialogs.clj:9819` | MISSING: no matching shell action | MISSING: `/automations` local route |
-| `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | MISSING: `/toggle-help` local route |
+| `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | DONE: `keys-palette-aliases/slash-help` |
 | `agent-team` | `screen.clj:1603` | PARTIAL: opens the timeline rather than the team inspector | Not a local alias |
 | `agent-parent` | `screen.clj:1609` | `agent_team/model.rs::breadcrumb` | Not a local alias |
 
@@ -126,6 +135,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | Top-level and nested local manifest commands; omit unavailable, hidden and non-leaf entries. | `screen.clj:1386–1446` | MISSING: TUI-local manifest fallback and local metadata merge. Do not copy extension names into the binary. |
 | `/workspace`, `/workspace list`; do not intercept `/workspace new`. | `screen.clj:1638–1657` | MISSING: exact-path navigator intent. |
 | Missing argument prompt, for example `/goal` and `/session-title`; pass explicit arguments to the engine. | `screen.clj:1659–1671` | MISSING: local missing-argument prompt. |
+| Extension run key dispatch | `screen.clj:543–585` | PARTIAL: `keys-extensions` runs the gateway binding and keeps the draft. The prefix hints are absent and the result notice differs in both themes. |
 | Slash filter, PgUp/PgDn, Enter complete and run, Tab completes. | `screen.clj:11579–11610`; `command_suggest.clj:79–89` | `composer/suggest.rs` filters the wire catalog. `composer.rs` handles page movement and completion. `state/session.rs::is_command` handles nested paths. |
 
 ## Sidebar
@@ -133,45 +143,70 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 Reference dispatcher: `screen.clj:9310`, `projects.clj:1798`.
 Rust sidebar key resolution is in `navigator/reducer.rs::key`. A reducer
 intent requires a live consumer. The table gives the component route where
-one exists; it does not assert that every mutation runs.
+one exists; it does not assert that every mutation runs. `keys-sidebar-rows`
+replays a test gateway with one project and two saved sessions. Its saved
+rows have fixed times, so relative dates cannot change the comparison.
+
+Run `e2e/check-sidebar.sh groups star` to replay the saved writes. The group
+scenario uses separate recordings from the same fixture because the clients
+make different conditional reads between writes. It compares all terminal cells.
+
+Run `e2e/check-sidebar.sh inspection` to check metrics and scoped settings.
+The settings dialogs keep the rail visible. The metrics dialog opens without
+activating the session. `e2e/check-sidebar.sh project` uses the scoped model
+footer from `41b5ced6b` and the replay gates from `5cce185e5`. The recordings
+use the same IDs for the two newly created sessions.
+`e2e/check-sidebar.sh lifecycle` checks session rename, archive, show,
+restore, and delete. The recordings include the saved session updates.
+`e2e/check-sidebar.sh panel` uses the live-canvas world from `cdbc91e91`
+and the shared side-panel code from `tuirs/keygap5` (`7db455854`).
+`e2e/check-sidebar.sh export import` uses the shared transfer worker and
+replay gates from `5cce185e5`. Both tests use the same recordings. The
+recordings keep the import response and the saved project page. Both
+clients use the same session ID and file bytes. The reference also asks
+for a shorter page after the import. The three saved rows fit both pages.
+`e2e/check-sidebar-live.sh` starts a new gateway for each client. Run it
+with `cascade` or `move-failure` and `dark` or `light`. The fixture keeps
+the saved row dates the same. The move failure check closes one selected
+session after the picker opens and checks the warning and the saved move.
 
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
 | `Enter` | `open` | `keymap.clj:495` | `navigator/reducer.rs::activate` |
-| `n` | `new-session` | `keymap.clj:496` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `y` | `copy-session-id` | `keymap.clj:497` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `G` | `new-group` | `keymap.clj:498` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `n` | `new-session` | `keymap.clj:496` | DONE: `keys-sidebar-project/new-in-group` and `keys-sidebar-new-project/new-in-project` compare creation in the selected group and project in both themes |
+| `y` | `copy-session-id` | `keymap.clj:497` | DONE: `copy_on_the_focused_saved_row_uses_the_marked_session_id`; copies the marked ID without a visible notice |
+| `G` | `new-group` | `keymap.clj:498` | DONE: `keys-sidebar-actions/new-group` and `group-colour`; a saved group appears after refresh in both themes |
 | `a` | `add-project` | `keymap.clj:499` | `navigator/reducer.rs::open_folder` |
-| `p` | `use-project` | `keymap.clj:500` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `p` | `use-project` | `keymap.clj:500` | DONE: `keys-sidebar-project` opens the retained view, the first saved session in another project, and a new session in an empty project in both themes |
 | `F` | `change-folder` | `keymap.clj:501` | `navigator/reducer.rs::open_folder` |
-| `s` | `settings` | `keymap.clj:502` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `Space` | `select` | `keymap.clj:503` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `m` | `move` | `keymap.clj:504` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `u` | `ungroup` | `keymap.clj:505` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `d` | `details` | `keymap.clj:506` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `e` | `export` | `keymap.clj:507` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `i` | `import` | `keymap.clj:508` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `f` | `star` | `keymap.clj:509` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `R` | `rename` | `keymap.clj:510` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `c` | `recolour` | `keymap.clj:511` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `A` | `archive` | `keymap.clj:512` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `v` | `show-archived` | `keymap.clj:513` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `V` | `show-archived-groups` | `keymap.clj:514` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `D` | `delete` | `keymap.clj:515` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `N` | `rename-group` | `keymap.clj:516` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `S` | `group-settings` | `keymap.clj:517` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `H` | `archive-group` | `keymap.clj:518` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `X` | `delete-group` | `keymap.clj:519` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `s` | `settings` | `keymap.clj:502` | DONE: `keys-sidebar-inspection` compares project, group, and session settings in both themes |
+| `Space` | `select` | `keymap.clj:503` | DONE: `keys-sidebar-rows/selected-project` and `selected-session` in both themes |
+| `m` | `move` | `keymap.clj:504` | DONE: `keys-sidebar-groups` checks an existing target; `keys-sidebar-cascade` creates a target; `keys-sidebar-move-failure` checks a partial failure in both themes |
+| `u` | `ungroup` | `keymap.clj:505` | DONE: `keys-sidebar-groups/ungrouped` moves the row back to Sessions and keeps it focused in both themes |
+| `d` | `details` | `keymap.clj:506` | DONE: `keys-sidebar-inspection/metrics` and `metrics-end` compare the list and scroll result in both themes |
+| `e` | `export` | `keymap.clj:507` | DONE: `keys-sidebar-export` compares the picker, notice, and ATIF file bytes in both themes |
+| `i` | `import` | `keymap.clj:508` | DONE: `keys-sidebar-import` uses the row project, compares the file field and saved row, and opens the imported session in both themes |
+| `f` | `star` | `keymap.clj:509` | DONE: `keys-sidebar-star/starred` checks the saved row moves to the start of Sessions and gets a star in both themes |
+| `R` | `rename` | `keymap.clj:510` | DONE: `keys-sidebar-lifecycle`; rename-session and renamed-session compare in both themes |
+| `c` | `recolour` | `keymap.clj:511` | DONE: `keys-sidebar-groups/archived-recoloured` checks the new group colour in both themes |
+| `A` | `archive` | `keymap.clj:512` | DONE: `keys-sidebar-lifecycle`; archived-hidden and restored-session compare in both themes |
+| `v` | `show-archived` | `keymap.clj:513` | DONE: `keys-sidebar-lifecycle`; archived-visible and archived-hidden compare in both themes |
+| `V` | `show-archived-groups` | `keymap.clj:514` | DONE: `keys-sidebar-groups/archived-recoloured` includes the archived group and its session; `keys-sidebar-actions/archived-groups` checks the empty view |
+| `D` | `delete` | `keymap.clj:515` | DONE: `keys-sidebar-lifecycle`; delete-session and deleted-session compare in both themes |
+| `N` | `rename-group` | `keymap.clj:516` | DONE: `keys-sidebar-groups/rename-group` opens the group rename from its session; `archived-recoloured` shows the saved name in both themes |
+| `S` | `group-settings` | `keymap.clj:517` | DONE: `keys-sidebar-inspection/session-group-settings` opens the group settings from its session in both themes |
+| `H` | `archive-group` | `keymap.clj:518` | DONE: `keys-sidebar-groups/archived-recoloured` archives the group from its session; the scenario restores it before deletion in both themes |
+| `X` | `delete-group` | `keymap.clj:519` | DONE: `keys-sidebar-groups` keeps the sessions and `keys-sidebar-cascade` deletes the group with its sessions in both themes |
 | `+` | `add-here` | `keymap.clj:520` | `navigator/reducer.rs::add_here` |
 | `/` | `search` | `keymap.clj:521` | `navigator/reducer.rs::initialize_search` |
-| `r` | `refresh` | `keymap.clj:521` | `navigator/reducer.rs::refresh_with_windows` |
-| `C-h / ?` | `help` | `keymap.clj:522` | `navigator/reducer.rs::help` |
-| `Esc · Tab` | `back` | `keymap.clj:523` | `navigator/reducer.rs::key` blurs the rail |
-| `C-o` | `areas` | `keymap.clj:524` | `shell.rs::update` cycles visible regions |
-| `C-x b w` | `hide` | `keymap.clj:525` | `shell/runtime.rs::command` → `navigator_input` |
-| `↑ ↓ · C-p C-n` | `rows` | `keymap.clj:526` | `navigator/reducer.rs::move_cursor` |
-| `← →` | `fold` | `keymap.clj:527` | `navigator/reducer.rs::fold` |
-| `PgUp PgDn · Home End` | `jump` | `keymap.clj:528` | `navigator/reducer.rs::key` |
+| `r` | `refresh` | `keymap.clj:521` | DONE: `keys-sidebar-focus/retried` in both themes |
+| `C-h / ?` | `help` | `keymap.clj:522` | DONE: `keys-sidebar-help` checks the full menu on a project and a session, list movement, close, and a command in both themes. |
+| `Esc · Tab` | `back` | `keymap.clj:523` | DONE: `keys-sidebar-focus/escape-to-composer` and `tab-to-composer` in both themes |
+| `C-o` | `areas` | `keymap.clj:524` | DONE: `keys-sidebar-panel` checks panel → sidebar → chat → panel in both themes |
+| `C-x b w` | `hide` | `keymap.clj:525` | DONE: `keys-sidebar-focus/load-failed` and `hidden` in both themes |
+| `↑ ↓ · C-p C-n` | `rows` | `keymap.clj:526` | DONE: `keys-sidebar-rows/focused-project` and `first-row` in both themes |
+| `← →` | `fold` | `keymap.clj:527` | DONE: `keys-sidebar-rows/folded-project` and `unfolded-project` in both themes |
+| `PgUp PgDn · Home End` | `jump` | `keymap.clj:528` | DONE: `keys-sidebar-rows/page-up`, `page-down`, `first-row` and `last-row` in both themes |
 
 ## Other keyboard input
 
@@ -180,18 +215,18 @@ resolve outside the shared verb registry.
 
 | Keys or input | Reference | Rust route |
 |---|---|---|
-| `C-x p`, `C-x C-p`, `M-x` | `input.clj:586,1063` | `composer/keymap.rs` → `shell/runtime.rs::open_palette` |
+| `C-x p`, `C-x C-p`, `M-x` | `input.clj:586,1063` | DONE: `keys-navigation/prefix-palette`, `control-palette`, and `meta-palette` |
 | `C-x Tab` / reverse Tab | `input.clj:1063` | `shell/runtime.rs::command` → `TranscriptMsg::SetAll` |
 | `C-x s Backspace/Delete` | `input.clj:1038` | `composer/keymap.rs` → `session_action` |
 | `C-x q 1`–`9`, `C-x t 1`–`9` | `input.clj:1038` | PARTIAL: `shell/compose.rs` edits queue row; verify marking and ordering. `shell/surfaces.rs::open_agent` opens team row. |
-| Extension chords, subgroups, case, collisions and reserved keys | `keymap.clj:1–489`; `input.clj:1038`; `screen.clj:10854–11504` | MISSING: `composer/keymap.rs` can represent bindings, but shell neither fetches them nor handles `Action::Run` or `Action::Command`. |
+| Extension chords, subgroups, case, collisions and reserved keys | `keymap.clj:1–489`; `input.clj:1038`; `screen.clj:10854–11504` | PARTIAL: loads and runs the session bindings; `bare_keybinding_command_sends_no_draft_attachments_or_pastes` checks the request. Need a PTY replay with extension bindings. |
 | `C-c`: clear draft, or exit if empty | `input.clj:1141` | `composer.rs::input` → quit or edit |
 | `C-g` / Esc: cancel active mode; otherwise clear draft or interrupt | `input.clj:78,1141`; `screen.clj:11686–11708` | `terminal.rs::normalize_abort` → current owner; `composer.rs` for draft/turn |
 | `C-o`: cycle visible areas | `screen.clj:11702–11709` | `shell.rs::update` |
 | `C-l`, `M->`, `C-End`; `M-<`; PgUp/PgDn, `M-v`/`C-v` | `input.clj:1141` | `composer.rs` → `shell/runtime.rs::command` for transcript recenter, endpoints and viewport-relative paging |
 | `C-a/e/b/f/p/n/k/u/w/d/t`, `M-b/f` and Option-arrows | `input.clj:1141`; Lanterna `TextEditKeymap` | `composer/editor.rs`, `terminal/input.rs`; physical Option sequences still need a terminal test |
 | Enter; Shift/Alt+Enter; Backspace/Delete; arrows; Home/End; history Up/Down | `input.clj:1141` | `composer.rs` and `composer/editor.rs` |
-| Alt+Shift+Up/Down: session navigator | `input.clj:1141` | `composer.rs::key_event` → `show-sessions` → `shell/surfaces.rs::open_browser` |
+| Alt+Shift+Up/Down: session navigator | `input.clj:1141` | DONE: `keys-navigation/alternate-navigator-up` and `alternate-navigator-down` |
 | Tab/reverse Tab: suggestions or contextual focus | `screen.clj:10854–11504`; `human_input.clj:556` | PARTIAL: `composer.rs` owns slash completion; contextual focus depends on the active surface. |
 | Attachment focus: arrows, Tab/reverse Tab, Enter, Delete/Backspace, Esc | `screen.clj:11628–11637` | PARTIAL: `composer.rs` has focus navigation and deletion; the shell drops `InspectAttachment` from Enter. |
 | Find: Enter / `C-n`, `C-p`, `M-c`, Backspace, text, paste, Esc | `screen.clj:11545–11570` | `shell/runtime.rs::find_input`; `find_owns_emacs_keys_and_clears_on_abort` |

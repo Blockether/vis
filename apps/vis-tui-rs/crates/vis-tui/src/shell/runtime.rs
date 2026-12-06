@@ -21,7 +21,11 @@ use crate::{
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
     media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
-    navigator::{NavigatorState, browser::BrowserState, modal::Intent},
+    navigator::{
+        NavigatorState,
+        browser::BrowserState,
+        modal::{Intent, SidebarCommand},
+    },
     network::Feature,
     settings::{SettingsState, startup},
     state::{App, Message, SessionMsg},
@@ -31,12 +35,18 @@ use crate::{
 #[derive(Default)]
 pub struct Runtime {
     pub prompt: Prompt,
-    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
+    pub local_command_session: Option<String>,
+    pub(super) palette: super::palette_action::State,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
+    pub(super) sidebar_project_tabs: BTreeMap<String, String>,
+    pub launch: crate::cli::Launch,
+    pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
+    pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
+    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
     pub(super) navigator_tick_ms: Option<u64>,
-    pub navigator_intents: BTreeMap<String, Intent>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
     pub startup: startup::Phase,
@@ -67,6 +77,7 @@ pub struct Runtime {
     pub cell_size: crate::media::terminal_image::Pixels,
     pub native_images: bool,
     pub show_details: bool,
+    pub detail_labels: Vec<(char, super::hit::Region)>,
     pub zen: bool,
 }
 
@@ -77,6 +88,7 @@ pub struct Input {
     pub open: Option<String>,
     pub copy: Option<String>,
     pub command: Option<String>,
+    pub sidebar_command: Option<SidebarCommand>,
     pub repaint: bool,
 }
 
@@ -87,6 +99,7 @@ impl Input {
         self.open = next.open.or(self.open.take());
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
+        self.sidebar_command = next.sidebar_command.or(self.sidebar_command.take());
         self.repaint |= next.repaint;
     }
 }
@@ -110,9 +123,14 @@ fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
 }
 
 impl Runtime {
+    pub fn set_launch(&mut self, launch: crate::cli::Launch) {
+        self.launch = launch;
+    }
+
     pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
         self.navigator.now_ms = now as i64;
         self.prompt.sync(app);
+        self.sync_navigator(app, now);
         let mut messages = Vec::new();
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
@@ -153,6 +171,18 @@ impl Runtime {
             self.background = Background::default();
         }
         self.sync_layers(app, now);
+        // The reference leaves a completed alias visible behind a modal dialog.
+        // Help is a screen toggle, so it clears the alias as soon as it opens.
+        if self.dialogs.top().is_none_or(|modal| modal.id == "help")
+            && !self.palette.waiting()
+            && let Some(id) = self.local_command_session.take()
+        {
+            self.prompt.clear_local_command(&id);
+            messages.push(Message::Session {
+                id,
+                action: SessionMsg::ClearDraft,
+            });
+        }
         messages.extend(self.sync_global_app(app, now));
         messages
     }
@@ -189,6 +219,41 @@ impl Runtime {
                 axis_marks: &|_| Vec::new(),
             },
         }
+    }
+
+    pub fn composer_action(
+        &mut self,
+        sid: Option<&str>,
+        action: crate::composer::keymap::Action,
+        now: u64,
+    ) -> Input {
+        use crate::composer::keymap::Action;
+        let mut input = Input::default();
+        match action {
+            Action::Verb(verb) => input.command = Some(verb),
+            Action::Command(text) => {
+                if let Some(sid) = sid {
+                    input.messages.push(Message::Session {
+                        id: sid.into(),
+                        action: self.prompt.bare_command(text, now),
+                    });
+                }
+            }
+            Action::Run(binding) => {
+                if let (Some(sid), Some(extension), Some(key)) =
+                    (sid, binding["extension"].as_str(), binding["key"].as_str())
+                {
+                    input.requests.push(Feature::RunKeybinding {
+                        sid: sid.into(),
+                        extension: extension.into(),
+                        key: key.into(),
+                        group: binding["group"].as_str().map(str::to_owned),
+                        label: binding["label"].as_str().unwrap_or(key).into(),
+                    });
+                }
+            }
+        }
+        input
     }
 
     pub fn open_help(&mut self) {
@@ -700,6 +765,9 @@ impl Runtime {
     }
 
     pub fn command(&mut self, app: &App, host: &mut super::ShellState, verb: &str) -> Input {
+        if let Some(input) = self.palette_action(app, verb) {
+            return input;
+        }
         let session = app.active_session();
         let sid = session.map(|s| s.id.as_str());
         let visible = usize::from(
@@ -776,13 +844,28 @@ impl Runtime {
                 input.messages.push(Message::ClosedSession);
                 None
             }
-            "new-session" => {
-                input.requests.push(Feature::CreateSession);
-                None
-            }
-            "delete-session" | "rename-session" | "archive-session" => {
+            "new-session" => return self.new_session_here(session),
+            "delete-session" | "archive-session" | "session-group" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
             }
+            "session-metrics" => {
+                if let Some(session) = session {
+                    let sid = session.id.clone();
+                    self.metrics_open(sid.clone(), session.model.as_ref());
+                    input.requests.push(Feature::Navigation(
+                        vis_tui_wire::navigator::Query::Usage {
+                            session: sid.clone(),
+                        },
+                        crate::navigator::Reply::Metrics { session: sid },
+                    ));
+                }
+                None
+            }
+            "cycle-model"
+            | "pick-reasoning"
+            | "cycle-codex-speed"
+            | "cycle-verbosity"
+            | "toggle-thinking-summary" => return self.model_key(sid, verb),
             "pick-model" => {
                 if let Some(sid) = sid {
                     input.requests.push(Feature::Models(sid.into()));
@@ -800,11 +883,24 @@ impl Runtime {
             "scroll-to-top" => Some(TranscriptMsg::Top),
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
+            "toggle-detail-labels" => {
+                self.toggle_detail_labels(&host.frame.hits);
+                None
+            }
             "toggle-all-details" => {
                 self.show_details = !self.show_details;
                 Some(TranscriptMsg::SetAll(self.show_details))
             }
             "live-panel" => {
+                if !sid.and_then(|id| self.live.get(id)).is_some_and(|state| {
+                    state
+                        .panes
+                        .iter()
+                        .any(|pane| pane.placement() == "panel" && !pane.dormant())
+                }) {
+                    self.info_notice("No view uses the side panel in this session.", 4000);
+                    return input;
+                }
                 self.live_panel = !self.live_panel;
                 host.focus = if self.live_panel {
                     super::Focus::Panel
@@ -822,7 +918,8 @@ impl Runtime {
                     .map(|b| b.parent_id);
                 None
             }
-            "toggle-agent-dock" | "toggle-agent-timeline" | "agent-team" => {
+            "agent-team" => return sid.map_or(input, |sid| self.team_key(sid)),
+            "toggle-agent-dock" | "toggle-agent-timeline" => {
                 if let Some(sid) = sid {
                     let msg = if verb == "toggle-agent-dock" {
                         AgentTeamMsg::ToggleDock { sid }
@@ -914,7 +1011,7 @@ mod artifact_tests {
             sid: "s".into(),
             request_id: 1,
             result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
-        });
+        }, 0);
         assert!(
             matches!(runtime.media_key(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
         );
