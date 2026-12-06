@@ -11,6 +11,14 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+arboard.workspace = true
+base64.workspace = true
+image = { workspace = true, features = ["bmp", "gif", "jpeg", "webp"] }
+re_mp4.workspace = true
+regex.workspace = true
+rust_h264 = { workspace = true, features = ["dev-internals"] }
+url.workspace = true
+tempfile.workspace = true
 crossterm.workspace = true
 futures.workspace = true
 ratatui.workspace = true
@@ -25,7 +33,6 @@ vis-tui-text.workspace = true
 vis-tui-syntax.workspace = true
 vis-tui-mermaid.workspace = true
 time.workspace = true
-base64.workspace = true
 sha2.workspace = true
 zip.workspace = true
 

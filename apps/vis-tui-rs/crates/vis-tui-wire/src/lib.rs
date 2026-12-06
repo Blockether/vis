@@ -11,5 +11,5 @@ pub mod model {
     include!(concat!(env!("OUT_DIR"), "/startup.rs"));
 }
 
-pub use client::{Client, Error};
+pub use client::{Attachment, Client, Error};
 pub use target::Target;
