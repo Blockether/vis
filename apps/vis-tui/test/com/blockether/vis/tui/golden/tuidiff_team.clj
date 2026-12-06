@@ -83,6 +83,28 @@
       (Thread/sleep 5500)
       (view/patch-live! id [{:op :append :node-id "board" :cards [(last (:cards (canvas stage)))]}]))))
 
+(defn- play-motion! []
+  (let [watched? (requiring-resolve 'com.blockether.vis.internal.gateway.state/client-watched?)]
+    (while (not (watched? leader)) (Thread/sleep 50)))
+  (Thread/sleep 1000)
+  (let [board {:id "moving-board" :type :canvas
+               :cards [{:id "plan" :title "Plan" :kind :frame}
+                       {:id "check" :title "Check the samples" :animation :pulse
+                        :edges [{:from "plan" :label "next" :is-active true :animation :flow}]}]}
+        progress {:id "ready" :type :progress :done 1 :total 4}
+        spinner {:id "checking" :type :spinner :text "Checking the records"
+                 :variant :braille :is-active true}
+        id (:id (binding [view/*live-owner* {:extension "tuidiff-fixture"}]
+                  (view/open-live! {:title "Sample progress" :session-id leader :placement :panel
+                                    :key "moving-board" :nodes [spinner progress board]})))]
+    (Thread/sleep 14000)
+    (view/patch-live! id [{:op :set :node-id "ready" :done 3}])))
+
+(defn- seed-motion! [store root]
+  (let [team (turn! store leader "Open the board." "The report board is ready.")
+        child (child! store root team "Check the samples" "running" 1)]
+    (db/db-agent-update! store child {:started_at 1800000000000})))
+
 (defn -main [port mode root]
   (when-not (seq (System/getenv "VIS_HOME"))
     (throw (ex-info "Set VIS_HOME to an empty temporary folder" {})))
@@ -96,8 +118,12 @@
         (case mode
           ("team-dock" "team-navigation") (seed-team! store root project)
           "live-canvas" (turn! store leader "Open the board." "The report board is ready.")
-          (throw (ex-info "Use team-dock or live-canvas" {})))
+          "live-motion" (seed-motion! store root)
+          (throw (ex-info "Unknown PTY fixture" {:mode mode})))
         (println (str "Gateway ready at http://" host ":" port))
         (flush)
-        (when (= mode "live-canvas") (play-canvas!))
+        (case mode
+          "live-canvas" (play-canvas!)
+          "live-motion" (play-motion!)
+          nil)
         @(promise)))))

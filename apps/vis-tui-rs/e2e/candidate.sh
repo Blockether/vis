@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s empty|session|team-dock|team-navigation|live-canvas dark|light OUT [GATEWAY_URL]
+  printf 'Usage: %s empty|session|team-dock|team-navigation|live-canvas|live-motion dark|light OUT [GATEWAY_URL]
 ' "$0" >&2
   exit 2
 }
@@ -10,7 +10,7 @@ usage() {
 case "$1" in
   empty) mode=empty; args=() ;;
   session) mode=session; args=(--session-id c55b6250-1526-4b99-88a5-45eb99d89f51) ;;
-  team-dock|team-navigation|live-canvas) mode=$1; args=(--session-id a43e2fd6-ecf0-4202-8aca-dbfc0e447496) ;;
+  team-dock|team-navigation|live-canvas|live-motion) mode=$1; args=(--session-id a43e2fd6-ecf0-4202-8aca-dbfc0e447496) ;;
   *) usage ;;
 esac
 case "$2" in dark|light) theme=$2 ;; *) usage ;; esac
@@ -36,7 +36,7 @@ cleanup() {
 trap cleanup EXIT
 
 # These scenarios test the chosen palette, not terminal theme reports.
-if [[ "$mode" == team-navigation ]]; then
+if [[ "$mode" == team-navigation || "$mode" == live-motion ]]; then
   mkdir -p -- "$private/tui"
   printf '{"theme_name":"blockether-%s"}\n' "$theme" >"$private/tui/config.json"
 fi
@@ -44,7 +44,7 @@ fi
 cd -- "$app"
 if [[ -z "$gateway" ]]; then
   timing=()
-  case "$mode" in team-*|live-canvas) timing=(--timing) ;; esac
+  case "$mode" in team-*|live-canvas|live-motion) timing=(--timing) ;; esac
   "$tuidiff" gateway replay "e2e/worlds/$mode.json" --port 0 ${timing[@]+"${timing[@]}"} >"$out/replay-$mode.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
